@@ -183,8 +183,9 @@ def read_automation(beads: Any) -> Automation:
     state.enrolments = [e for e in (_enrolment(item) for item in raw[:ENROLMENTS_MAX]) if e is not None]
     if len(state.enrolments) != len(raw[:ENROLMENTS_MAX]):
         state.unreadable = state.unreadable or "an enrolment record is malformed; withdraw and enrol it again"
-    state.audit = [a for a in (meta.get("audit") if isinstance(meta.get("audit"), list) else [])[-AUDIT_MAX:]
-                   if isinstance(a, dict) and isinstance(a.get("op"), str)]
+    state.audit = [{key: a[key][:REASON_MAX] for key in ("at", "op", "via", "detail")}
+                   for a in (meta.get("audit") if isinstance(meta.get("audit"), list) else [])[-AUDIT_MAX:]
+                   if isinstance(a, dict) and all(isinstance(a.get(key), str) for key in ("at", "op", "via", "detail"))]
     return state
 
 
@@ -387,3 +388,120 @@ def automation_section(facts: AutomationFacts) -> dict[str, Any]:
             "errors": config_errors(state.policy, facts.max_leads), "paused": state.paused,
             "checks": checks, "enrolments": active, "withdrawn": history[-10:], "candidates": candidates[:50],
             "next": nxt, "explanation": explanation, "merges": MERGES, "audit": list(reversed(state.audit))[:20]}
+
+
+# --- writes ----------------------------------------------------------------------------------------
+
+@dataclass
+class AutomationWrites:
+    """`create(doc)` makes the plan record carrying the state; `update(id, doc)` replaces its value."""
+    create: Callable[[dict], str]
+    update: Callable[[str, dict], None]
+
+
+def check_fields(fields: Any) -> dict[str, Any]:
+    """The fields of one write, checked strictly before anything is read or locked."""
+    if not isinstance(fields, dict) or fields.get("op") not in OPS:
+        raise Refused("usage", f"an automation write is one of {', '.join(OPS)}")
+    version = fields.get("version")
+    if isinstance(version, str) and version.isdigit():
+        version = int(version)
+    if _whole(version, 0, plans.VERSION_MAX) is None:
+        raise Refused("usage", "version is a whole number")
+    checked = {"op": fields["op"], "version": version}
+    if fields["op"] == "policy":
+        checked["policy"] = check_policy(fields.get("policy"))
+    if fields["op"] == "pause":
+        reason = fields.get("reason")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > REASON_MAX):
+            raise Refused("usage", f"a pause reason is at most {REASON_MAX} characters")
+        checked["reason"] = reason
+    if fields["op"] in ("enrol", "withdraw"):
+        target = fields.get("target")
+        if not isinstance(target, str) or not plans.BEAD_ID.fullmatch(target):
+            raise Refused("usage", "target names one ticket")
+        checked["target"] = target
+    if fields["op"] == "enrol":
+        if not isinstance(fields.get("digest"), str) or not DIGEST.fullmatch(fields["digest"]):
+            raise Refused("usage", "digest is the 64-hex release scope digest the preview showed")
+        checked["digest"] = fields["digest"]
+    return checked
+
+
+def _audit(state: Automation, now: datetime, op: str, via: str, detail: str) -> list[dict[str, Any]]:
+    return (state.audit + [{"at": plans._stamp(now), "op": op, "via": via, "detail": detail[:REASON_MAX]}])[-AUDIT_MAX:]
+
+
+def write_automation(facts: AutomationFacts, fields: Any, writes: AutomationWrites, via: str,
+                     clean: Callable[[str], str] = lambda text: text) -> dict[str, Any]:
+    """Decide one write against the facts of this moment, never the browser's view. Checks in order: the
+    fields (`usage`), the version (`automation_changed`), then the op's own rule. A write changes only
+    `nogg_automation`; no Bead of a change, no release and no session is touched."""
+    checked = check_fields(fields)
+    state = read_automation(facts.beads)
+    now = facts.now
+    if checked["version"] != state.version:
+        raise Refused("automation_changed", f"the automation policy is at version {state.version}, not "
+                      f"{checked['version']}; read it again", version=state.version)
+    op = checked["op"]
+    if state.newer:   # never overwrite what a newer reader wrote
+        raise Refused("unreadable", state.unreadable, version=state.version)
+    if state.unreadable and op not in ("policy", "pause"):
+        raise Refused("unreadable", state.unreadable, version=state.version)
+    changes: dict[str, Any]
+    if op == "policy":
+        if checked["policy"] == state.policy and not state.unreadable:
+            raise Refused("unchanged", "the policy already is that", version=state.version)
+        changed = [k for k in POLICY_FIELDS if checked["policy"].get(k) != state.policy.get(k)]
+        changes, detail = {"policy": checked["policy"]}, "changed " + ", ".join(changed or ["the stored policy"])
+    elif op == "pause":
+        if state.paused is not None:
+            raise Refused("unchanged", "automatic starts are already paused", version=state.version)
+        reason = clean(checked["reason"] or "")[:REASON_MAX] or None
+        changes = {"paused": {"at": plans._stamp(now), "reason": reason}}
+        detail = "paused new automatic starts" + (f": {reason}" if reason else "")
+    elif op == "resume":
+        if state.paused is None:
+            raise Refused("unchanged", "automatic starts are not paused", version=state.version)
+        changes, detail = {"paused": None}, "resumed automatic starts"
+    elif op == "enrol":
+        ticket = checked["target"]
+        scope = facts.scopes.get(ticket)
+        if scope is None:
+            raise Refused("not_released", f"{ticket} has no open release with a reviewed scope; release it first",
+                          version=state.version)
+        if scope.get("digest") != checked["digest"]:
+            raise Refused("scope_changed", f"the release scope of {ticket} changed since the preview; read it again",
+                          version=state.version)
+        if facts.plan_commit(scope["change"]) != scope.get("plan_commit"):
+            raise Refused("plan_changed", f"the plan of {scope['change']} changed since {ticket} was released; "
+                          "release it again before enrolling", version=state.version)
+        if any(e["ticket"] == ticket and not e["revoked_at"] and e["digest"] == checked["digest"]
+               for e in state.enrolments):
+            raise Refused("unchanged", f"{ticket} is already enrolled at that scope", version=state.version)
+        kept = [dict(e, revoked_at=plans._stamp(now), revoked_reason="replaced by a new enrolment")
+                if e["ticket"] == ticket and not e["revoked_at"] else e for e in state.enrolments]
+        entry = {"ticket": ticket, "change": scope["change"], "plan_commit": scope["plan_commit"],
+                 "tasks": list(scope.get("tasks") or []), "digest": checked["digest"],
+                 "policy_version": state.version, "enrolled_at": plans._stamp(now), "revoked_at": None,
+                 "revoked_reason": None}
+        kept.append(entry)
+        while len(kept) > ENROLMENTS_MAX:
+            gone = next((e for e in kept if e["revoked_at"]), None)
+            if gone is None:
+                raise Refused("too_many", f"at most {ENROLMENTS_MAX} enrolments", version=state.version)
+            kept.remove(gone)
+        changes, detail = {"enrolments": kept}, f"enrolled {ticket} at plan {scope['plan_commit'][:12]}"
+    else:
+        ticket = checked["target"]
+        if not any(e["ticket"] == ticket and not e["revoked_at"] for e in state.enrolments):
+            raise Refused("not_enrolled", f"{ticket} is not enrolled", version=state.version)
+        changes = {"enrolments": [dict(e, revoked_at=plans._stamp(now), revoked_reason="withdrawn")
+                                  if e["ticket"] == ticket and not e["revoked_at"] else e for e in state.enrolments]}
+        detail = f"withdrew {ticket}"
+    doc = state.document(now, **changes, audit=_audit(state, now, op, via, detail))
+    if state.bead_id is None:
+        writes.create(doc)
+    else:
+        writes.update(state.bead_id, doc)
+    return {"result": op, "version": doc["version"], "detail": detail}

@@ -49,6 +49,16 @@ def check(section, name):
     return next(c for c in section["checks"] if c["check"] == name)
 
 
+class Writes:
+    def __init__(self):
+        self.created, self.updated = [], []
+        self.create = lambda doc: self.created.append(doc) or "SPEC-plan"
+        self.update = lambda identifier, doc: self.updated.append((identifier, doc))
+
+    def writes(self):
+        return ca.AutomationWrites(create=self.create, update=self.update)
+
+
 class Defaults(unittest.TestCase):
     def test_nothing_stored_is_disabled_and_starts_nothing(self):
         section = ca.automation_section(facts([]))
@@ -216,6 +226,90 @@ class Drift(unittest.TestCase):
         section = ca.automation_section(facts([record(stored(enrolments=[enrolment(revoked="2026-12-13T01:00:00Z")]))]))
         self.assertEqual(section["enrolments"], [])
         self.assertEqual(section["withdrawn"][0]["ticket"], "SPEC-t1")
+
+
+class Write(unittest.TestCase):
+    def write(self, beads, fields, **kwargs):
+        sink = Writes()
+        result = ca.write_automation(facts(beads, **kwargs), fields, sink.writes(), "grant")
+        return result, sink
+
+    def test_the_first_policy_creates_the_record(self):
+        result, sink = self.write([], {"op": "policy", "version": 0, "policy": POLICY})
+        self.assertEqual(result["version"], 1)
+        doc = sink.created[0]
+        self.assertEqual(doc["policy"]["timezone"], "Europe/Berlin")
+        self.assertEqual(doc["audit"][0]["via"], "grant")
+        self.assertNotIn("who", json.dumps(doc))
+
+    def test_a_stale_version_is_refused(self):
+        with self.assertRaises(ca.Refused) as caught:
+            self.write([record(stored())], {"op": "pause", "version": 2})
+        self.assertEqual(caught.exception.code, "automation_changed")
+        self.assertEqual(caught.exception.extra["version"], 3)
+
+    def test_pause_and_resume(self):
+        result, sink = self.write([record(stored())], {"op": "pause", "version": 3, "reason": "freeze"})
+        doc = sink.updated[0][1]
+        self.assertEqual(doc["paused"]["reason"], "freeze")
+        with self.assertRaises(ca.Refused):
+            self.write([record(doc)], {"op": "pause", "version": 4})
+        _, sink = self.write([record(doc)], {"op": "resume", "version": 4})
+        self.assertIsNone(sink.updated[0][1]["paused"])
+
+    def test_enrol_binds_the_exact_scope_and_replaces_an_older_one(self):
+        old = enrolment(digest="c" * 64)
+        result, sink = self.write([record(stored(enrolments=[old]))],
+                                  {"op": "enrol", "version": 3, "target": "SPEC-t1", "digest": DIGEST})
+        kept = sink.updated[0][1]["enrolments"]
+        self.assertEqual([e["revoked_reason"] for e in kept], ["replaced by a new enrolment", None])
+        self.assertEqual(kept[1]["plan_commit"], PLAN)
+        self.assertEqual(kept[1]["policy_version"], 3)
+
+    def test_enrol_refusals(self):
+        cases = [({"target": "SPEC-none", "digest": DIGEST}, {}, "not_released"),
+                 ({"target": "SPEC-t1", "digest": "e" * 64}, {}, "scope_changed"),
+                 ({"target": "SPEC-t1", "digest": DIGEST}, {"plan": "b" * 40}, "plan_changed")]
+        for given, extra, code in cases:
+            with self.assertRaises(ca.Refused) as caught:
+                self.write([record(stored())], {"op": "enrol", "version": 3, **given}, **extra)
+            self.assertEqual(caught.exception.code, code)
+        with self.assertRaises(ca.Refused) as caught:
+            self.write([record(stored(enrolments=[enrolment()]))],
+                       {"op": "enrol", "version": 3, "target": "SPEC-t1", "digest": DIGEST})
+        self.assertEqual(caught.exception.code, "unchanged")
+
+    def test_withdraw_keeps_history(self):
+        _, sink = self.write([record(stored(enrolments=[enrolment()]))], {"op": "withdraw", "version": 3, "target": "SPEC-t1"})
+        entry = sink.updated[0][1]["enrolments"][0]
+        self.assertEqual(entry["revoked_reason"], "withdrawn")
+        self.assertIsNotNone(entry["revoked_at"])
+        with self.assertRaises(ca.Refused) as caught:
+            self.write([record(sink.updated[0][1])], {"op": "withdraw", "version": 4, "target": "SPEC-t1"})
+        self.assertEqual(caught.exception.code, "not_enrolled")
+
+    def test_fields_are_checked_first(self):
+        for bad in ({"op": "merge", "version": 0}, {"op": "pause", "version": -1}, {"op": "enrol", "version": 0},
+                    {"op": "enrol", "version": 0, "target": "SPEC-t1", "digest": "short"},
+                    {"op": "pause", "version": 0, "reason": "x" * 201}):
+            with self.assertRaises(ca.Refused) as caught:
+                ca.check_fields(bad)
+            self.assertEqual(caught.exception.code, "usage")
+
+    def test_a_malformed_state_can_be_paused_or_fixed_only(self):
+        beads = [record(stored(enrolments=[{"ticket": "x"}]))]
+        with self.assertRaises(ca.Refused) as caught:
+            self.write(beads, {"op": "withdraw", "version": 3, "target": "SPEC-t1"})
+        self.assertEqual(caught.exception.code, "unreadable")
+        _, sink = self.write(beads, {"op": "pause", "version": 3})
+        self.assertIsNotNone(sink.updated[0][1]["paused"])
+
+    def test_a_newer_state_is_never_overwritten(self):
+        beads = [record(dict(stored(), schema=2))]
+        for fields in ({"op": "pause", "version": 3}, {"op": "policy", "version": 3, "policy": POLICY}):
+            with self.assertRaises(ca.Refused) as caught:
+                self.write(beads, fields)
+            self.assertEqual(caught.exception.code, "unreadable")
 
 
 if __name__ == "__main__":
