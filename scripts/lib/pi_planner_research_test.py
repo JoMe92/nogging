@@ -232,23 +232,31 @@ class BrokerTests(unittest.TestCase):
         self.assertTrue(console.withdrawn.wait(5), "closing Pi's connection withdraws the Console request")
         self.assertEqual(self.calls, [])
 
-    def test_the_key_is_read_once_from_a_private_regular_file_and_its_fd_closed(self):
-        key_file = self.dir / "key"
-        key_file.write_text(KEY + "\n")
-        os.chmod(key_file, 0o600)
-        fd = os.open(key_file, os.O_RDONLY)
-        self.assertEqual(broker.read_key_fd(fd), (KEY, ""))
-        with self.assertRaises(OSError):
-            os.fstat(fd)
-        os.chmod(key_file, 0o640)
-        self.assertEqual(broker.read_key_fd(os.open(key_file, os.O_RDONLY)), (None, "unsafe_key"))
-        os.chmod(key_file, 0o600)
-        key_file.write_text("short\n")
-        self.assertEqual(broker.read_key_fd(os.open(key_file, os.O_RDONLY)), (None, "unsafe_key"))
-        read_end, write_end = os.pipe()
-        os.close(write_end)
-        self.assertEqual(broker.read_key_fd(read_end), (None, "unsafe_key"), "a pipe is not a private file")
+    def test_the_key_copy_is_read_once_and_unlinked(self):
+        runtime = self.dir / "runtime-copy"
+        os.mkdir(runtime, 0o700)
+        copy = runtime / "key"
 
+        def make(text, mode=0o600):
+            copy.write_text(text)
+            os.chmod(copy, mode)
+            return str(copy)
+
+        self.assertEqual(broker.read_key_copy(make(KEY + "\n")), (KEY, ""))
+        self.assertFalse(copy.exists(), "the copy is gone after one read")
+        self.assertEqual(broker.read_key_copy(str(copy)), (None, "unsafe_key"), "a second read finds nothing")
+        self.assertEqual(broker.read_key_copy(make(KEY, 0o640)), (None, "unsafe_key"))
+        self.assertFalse(copy.exists(), "an unsafe copy is removed too")
+        self.assertEqual(broker.read_key_copy(make("short")), (None, "unsafe_key"))
+        target = self.dir / "elsewhere"
+        target.write_text(KEY)
+        os.chmod(target, 0o600)
+        os.symlink(target, copy)
+        self.assertEqual(broker.read_key_copy(str(copy)), (None, "unsafe_key"), "a link is never followed")
+        self.assertTrue(target.exists(), "the link's target is not touched")
+        os.unlink(copy)
+        os.chmod(runtime, 0o755)
+        self.assertEqual(broker.read_key_copy(make(KEY)), (None, "unsafe_key"), "the copy's directory must be private")
 
 if __name__ == "__main__":
     unittest.main()

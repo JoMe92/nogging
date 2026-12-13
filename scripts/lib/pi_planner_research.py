@@ -1,8 +1,8 @@
 """Host-side public search broker for trusted Pi planning sessions (pi-planner-research TASK-PLR-001).
 
 The launcher starts this process beside Pi (design Decisions 1, 2 and 4). It holds the provider key,
-which it reads once from a private file descriptor; it never takes the key from argv or its
-environment. Pi reaches it only through a private Unix socket and sends one closed request
+which it reads once from a per-launch copy that it unlinks at once; it never takes the key from
+argv or its environment. Pi reaches it only through a private Unix socket and sends one closed request
 `{"v":1,"action":"search","query":"..."}`; nothing Pi sends can grant consent.
 
 For each request the broker scrubs the query with the Console planner adapter's policy and asks the
@@ -59,23 +59,33 @@ class Refused(Exception):
         self.message = message
 
 
-def read_key_fd(fd: int) -> tuple[str | None, str]:
-    """Read the provider key once from `fd` and close it. The fd must name a regular file of this
-    user with no group or other access. Returns (key, "") or (None, reason)."""
+def read_key_copy(path: str) -> tuple[str | None, str]:
+    """Read the launcher's per-launch key copy once and unlink it, whatever it holds. The copy must
+    be a regular file of this user with no group or other access, in a directory of this user with
+    no group or other access, and never a link. Returns (key, "") or (None, reason)."""
+    data = b""
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            return None, "unsafe_key"
-        if info.st_size > MAX_KEY_BYTES + 2:
-            return None, "unsafe_key"
-        data = os.read(fd, MAX_KEY_BYTES + 3)
+        parent = os.lstat(os.path.dirname(os.path.abspath(path)))
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
         return None, "unsafe_key"
+    try:
+        info = os.fstat(fd)
+        safe = (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077
+                and info.st_size <= MAX_KEY_BYTES + 2 and stat.S_ISDIR(parent.st_mode)
+                and parent.st_uid == os.getuid() and not parent.st_mode & 0o077)
+        if safe:
+            data = os.read(fd, MAX_KEY_BYTES + 3)
+    except OSError:
+        safe = False
     finally:
+        os.close(fd)
         try:
-            os.close(fd)
+            os.unlink(path)
         except OSError:
             pass
+    if not safe:
+        return None, "unsafe_key"
     key = data.decode("ascii", "replace").strip()
     return (key, "") if KEY_RE.fullmatch(key) else (None, "unsafe_key")
 
@@ -317,24 +327,24 @@ def wait_for_socket(socket_path: str, seconds: float = 5) -> int:
 
 
 def main(argv: list[str] | None = None, *, search_fn=None) -> int:
-    """`--serve SOCKET --session NAME --console-socket PATH (--key-fd N | --no-key REASON)` or `--wait SOCKET`."""
+    """`--serve SOCKET --session NAME --console-socket PATH (--key-file COPY | --no-key REASON)` or `--wait SOCKET`."""
     args = list(sys.argv[1:] if argv is None else argv)
     if len(args) == 2 and args[0] == "--wait":
         return wait_for_socket(args[1])
     if len(args) != 8 or args[0] != "--serve" or args[2] != "--session" or args[4] != "--console-socket":
         print("usage: pi_planner_research.py --serve SOCKET --session NAME --console-socket PATH "
-              "(--key-fd N | --no-key REASON)", file=sys.stderr)
+              "(--key-file COPY | --no-key REASON)", file=sys.stderr)
         return 2
     socket_path, session, console_socket, how, value = args[1], args[3], args[5], args[6], args[7]
     if not SESSION_RE.fullmatch(session):
         print("pi_planner_research.py: invalid session name", file=sys.stderr)
         return 2
-    if how == "--key-fd" and value.isdigit():
-        key, problem = read_key_fd(int(value))
+    if how == "--key-file":
+        key, problem = read_key_copy(value)
     elif how == "--no-key" and value in ("provider_unconfigured", "unsafe_key"):
         key, problem = None, value
     else:
-        print("pi_planner_research.py: give --key-fd N or --no-key REASON", file=sys.stderr)
+        print("pi_planner_research.py: give --key-file COPY or --no-key REASON", file=sys.stderr)
         return 2
     broker = Broker(session=session, console_socket=console_socket, key=key, key_problem=problem, search_fn=search_fn)
     return broker.serve(socket_path)
