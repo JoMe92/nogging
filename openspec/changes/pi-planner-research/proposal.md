@@ -6,11 +6,14 @@ planning research steps with explicit consent and bounded, read-only access.
 
 ## What Changes
 
-- Add a consented Pi `web_search` tool that reuses the Console planner's host-side search adapter
-  and limits, without exposing its provider credential to Pi.
+- Add a Pi `web_search` tool that reuses the Console planner's bounded host adapter and requires
+  approval from an authenticated Console owner session outside the Pi process.
+- Keep the provider key out of launcher and Pi environments, and bound broker request reads and
+  concurrency.
 - Add read-only analysis of a public GitHub repository by URL using a shallow clone in a
   temporary directory outside the checkout, without hooks, checkout or code execution, and with
   size and time limits and cleanup.
+- Close the reviewed PLR-002 text-sanitization, resource-limit-test and scratch-location gaps.
 - Record a live acceptance of both tools with real Pi and a public repository.
 - Keep `web_fetch` as the existing bounded page reader. Do not enable an OpenAI API login or
   change personal settings.

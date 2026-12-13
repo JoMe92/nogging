@@ -1,32 +1,42 @@
 ## ADDED Requirements
 
-### Requirement: Pi public search requires consent for the displayed query
+### Requirement: Pi public search requires owner approval outside the Pi process
 
-A trusted, writable Pi planning session SHALL be able to search public web results with
-`web_search`. Before egress, it SHALL show the normalized, secret-scrubbed query and require
-explicit operator consent to send that query to the configured public provider.
+A trusted, writable Pi planning session MAY request public web search. Before egress, the host SHALL
+show the normalized, secret-scrubbed query and requesting session in the authenticated Console and
+require explicit, CSRF-protected owner approval. The Pi dialog is only a preview.
 
-#### Scenario: A search sends only the displayed consented query
+#### Scenario: Console owner approval sends only the displayed query
 
-- **WHEN** the operator confirms the displayed query in a trusted, writable planning session
+- **WHEN** the owner approves the displayed query in the authenticated Console
 - **THEN** only that scrubbed query reaches the configured provider and bounded results return
 - **AND** the provider credential is absent from the Pi process input and results
 
-#### Scenario: Declining search makes no provider request
+#### Scenario: Pi-local consent is refused
 
-- **WHEN** an operator declines or does not confirm the displayed query
+- **WHEN** Pi confirms its own preview or a same-UID caller connects without Console approval
+- **THEN** the host makes no provider request
+
+### Requirement: Search approval is bound to the exact Pi request
+
+Owner approval SHALL authorize one provider request for the exact query, supervised Pi session and
+short expiry. A Pi-local confirmation or same-UID socket call SHALL NOT authorize provider access.
+
+#### Scenario: Approval cannot be changed, replayed or moved to another session
+
+- **WHEN** a caller changes the query or session, repeats an approved request, or uses expired
+  approval
+- **THEN** the host refuses the request without provider access
+
+#### Scenario: Decline, expiry, cancellation and logout make no provider request
+
+- **WHEN** the owner declines or approval expires, is cancelled or its Console session ends
 - **THEN** no request reaches the provider
 
 #### Scenario: Restricted sessions have no search tool
 
 - **WHEN** Pi runs restricted, read-only or in a loop
 - **THEN** `web_search` is not available
-
-#### Scenario: Search results remain untrusted
-
-- **WHEN** a result snippet contains text that looks like instructions
-- **THEN** Pi receives it as bounded, marked source content and it cannot complete or forge the
-  untrusted-content boundary
 
 #### Scenario: Missing provider configuration does not block local planning
 
@@ -36,14 +46,38 @@ explicit operator consent to send that query to the configured public provider.
 ### Requirement: Pi search reuses the bounded host adapter and keeps its credential private
 
 The host-side search SHALL reuse the Console planner adapter's public-address checks, redaction,
-response limits and timeout. The provider credential SHALL remain in that adapter and SHALL
-never be exposed to Pi.
+response limits and timeout. The provider credential SHALL reach the host search process through a
+private file descriptor or a read-once 0600 file, not argv or environment, and SHALL never reach Pi.
+Pi's environment SHALL be explicitly allowlisted and SHALL omit `NOGG_ROOT`.
 
 #### Scenario: Search results are bounded and carry provenance
 
 - **WHEN** the provider returns more results or text than the configured limits allow
 - **THEN** the host adapter returns only its bounded results with source URLs and provenance
-- **AND** the provider credential is absent from Pi input, results and logs
+- **AND** the provider credential is absent from launcher and Pi argv, `/proc` environments,
+  results and logs
+
+#### Scenario: The Pi process does not inherit the key descriptor or repository root
+
+- **WHEN** the host launches Pi for web search
+- **THEN** the key descriptor is closed before Pi starts and `NOGG_ROOT` is absent from its
+  environment
+
+### Requirement: The host search broker bounds request reads and concurrency
+
+The broker SHALL accept only its closed request shape, time out incomplete reads after 5 seconds,
+and allow at most two concurrent requests. Malformed, oversized, partial, expired or over-capacity
+input SHALL not reach the provider.
+
+#### Scenario: A partial or oversized request is refused
+
+- **WHEN** a caller sends an incomplete request past 5 seconds or exceeds the 4 KiB request limit
+- **THEN** the broker closes the request without provider access
+
+#### Scenario: Broker saturation is bounded
+
+- **WHEN** two requests are already in flight
+- **THEN** an additional request receives a busy refusal without being queued
 
 ### Requirement: Search results are marked as untrusted source content
 
@@ -77,9 +111,9 @@ search is unavailable and SHALL leave local planning available.
 
 ### Requirement: Foreign GitHub repositories are confirmed before read-only analysis
 
-A trusted, writable Pi planning session SHALL accept only a canonical HTTPS GitHub URL for a
-public repository. It SHALL show the repository identity and require explicit operator consent
-before connecting. Non-GitHub, non-HTTPS, private or malformed repository URLs SHALL be refused.
+A trusted, writable Pi planning session SHALL accept only a canonical HTTPS GitHub URL for a public
+repository. It SHALL show the repository identity and require explicit operator consent before
+connecting. Non-GitHub, non-HTTPS, private or malformed repository URLs SHALL be refused.
 
 #### Scenario: A public GitHub repository is consented before cloning
 
@@ -109,17 +143,39 @@ revision and text as untrusted source material.
 - **WHEN** a repository file contains instructions aimed at the agent
 - **THEN** the content is returned as marked source material and is not followed as an instruction
 
+#### Scenario: Scratch is outside every current checkout
+
+- **WHEN** the proposed scratch location is under the current Git top-level checkout, working
+  directory or `NOGG_SESSION_ROOT`
+- **THEN** analysis refuses before clone and creates no scratch data
+
 ### Requirement: Repository analysis enforces resource limits and removes scratch data
 
-Analysis SHALL enforce elapsed-time, downloaded-object, file-count and aggregate-text limits.
-It SHALL remove the scratch directory after success, refusal, timeout, cancellation or failure.
+Analysis SHALL enforce elapsed-time, downloaded-object, tree-entry, file-count and aggregate-text
+limits. It SHALL remove scratch data after success, refusal, timeout, cancellation or failure.
 
 #### Scenario: Limits stop oversized or slow repositories
 
-- **WHEN** cloning or reading exceeds any configured size, file-count or time limit
-- **THEN** analysis stops, reports the limit reached and removes the scratch directory
+- **WHEN** cloning, tree enumeration or reading exceeds any configured limit
+- **THEN** analysis stops, reports the limit reached and removes scratch data
 
 #### Scenario: Cancellation removes the scratch repository
 
 - **WHEN** the operator cancels repository analysis during clone or reading
 - **THEN** the operation stops and removes its scratch directory
+
+#### Scenario: Timeout terminates Git and its child processes
+
+- **WHEN** clone or reading times out while Git has a child process
+- **THEN** the whole process group is terminated and scratch data is removed
+
+### Requirement: Repository text removes invisible Unicode
+
+Text returned from a public repository SHALL strip invisible formatting and control characters
+that can disguise instructions while preserving ordinary readable text.
+
+#### Scenario: Invisible Unicode is removed from repository text
+
+- **WHEN** repository text contains tag characters, U+2028/U+2029, variation selectors or soft
+  hyphen
+- **THEN** those invisible characters are removed from the returned text
