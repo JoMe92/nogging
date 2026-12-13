@@ -1,0 +1,230 @@
+// TASK-PLR-001 (pi-planner-research Decision 1): a Pi public search waits in this Console's memory
+// until the logged-in owner approves the exact displayed query with the session's CSRF token.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { request } from 'node:http';
+import { createConnection } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createConsoleServer } from '../server/server.js';
+import { createAuth } from '../server/auth.js';
+import { createLoginCode } from '../server/login-codes.js';
+import { rotateSecret } from '../server/secret.js';
+import { checkMethod } from '../server/policy.js';
+import { ApprovalRefused, createApprovals, listenApprovals, parseSubmission, SOCKET_NAME } from '../server/pi-search.js';
+
+const cleanups = [];
+after(async () => {
+  for (const fn of cleanups.reverse()) await fn();
+});
+
+function tempDir() {
+  const dir = mkdtempSync(join(tmpdir(), 'nogg-pi-search-'));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const SUBMISSION = { v: 1, session: 'sf-plan-x', query: 'pi coding agent extensions' };
+
+// ---- small: the request policy -----------------------------------------------------------
+
+test('only the closed, normalized request shape is accepted', () => {
+  assert.deepEqual(parseSubmission(SUBMISSION), { session: 'sf-plan-x', query: 'pi coding agent extensions' });
+  for (const doc of [null, [], 'x', {}, { ...SUBMISSION, v: 2 }, { ...SUBMISSION, grant: 'a' }, { session: 'a', query: 'b' },
+    { ...SUBMISSION, session: '../x' }, { ...SUBMISSION, session: '' }, { ...SUBMISSION, query: '  padded  query ' },
+    { ...SUBMISSION, query: 'line\nbreak' }, { ...SUBMISSION, query: 'x'.repeat(501) }, { ...SUBMISSION, query: 7 }]) {
+    assert.throws(() => parseSubmission(doc), ApprovalRefused, JSON.stringify(doc));
+  }
+});
+
+test('Approval is bound to the exact scrubbed query and supervised session, expires and is consumed once', () => {
+  let now = 1_000;
+  const timers = [];
+  const approvals = createApprovals({ now: () => now, ttlMs: 60_000, setTimer: (fn) => (timers.push(fn), {}), clearTimer: () => {} });
+  const decisions = [];
+  const ticket = approvals.submit({ session: 'sf-plan-x', query: 'one query' }, (d) => decisions.push(d));
+  assert.deepEqual(approvals.list().map(({ id, session, query, expires_in_s }) => ({ id, session, query, expires_in_s })),
+    [{ id: ticket.id, session: 'sf-plan-x', query: 'one query', expires_in_s: 60 }]);
+  assert.throws(() => approvals.approve(ticket.id, { session: 'sf-plan-x', query: 'one query!' }), /exactly/);
+  assert.throws(() => approvals.approve(ticket.id, { session: 'sf-plan-y', query: 'one query' }), /exactly/);
+  assert.throws(() => approvals.approve(ticket.id, {}), /exactly/);
+  assert.deepEqual(decisions, [], 'a mismatch decides nothing');
+  assert.deepEqual(approvals.approve(ticket.id, { session: 'sf-plan-x', query: 'one query' }), { id: ticket.id, decision: 'approved' });
+  assert.deepEqual(decisions, [{ decision: 'approved' }]);
+  assert.throws(() => approvals.approve(ticket.id, { session: 'sf-plan-x', query: 'one query' }), /already decided/, 'one use');
+  assert.throws(() => approvals.decline(ticket.id), /already decided/);
+
+  const late = approvals.submit({ session: 'sf-plan-x', query: 'late' }, (d) => decisions.push(d));
+  now += 60_000;
+  assert.throws(() => approvals.approve(late.id, { session: 'sf-plan-x', query: 'late' }), /expired/);
+  assert.deepEqual(decisions.at(-1), { decision: 'expired' });
+  assert.deepEqual(approvals.list(), []);
+
+  const withdrawn = approvals.submit({ session: 'sf-plan-x', query: 'gone' }, (d) => decisions.push(d));
+  withdrawn.cancel();
+  assert.equal(decisions.length, 2, 'a cancelled request delivers nothing');
+  assert.throws(() => approvals.approve(withdrawn.id, { session: 'sf-plan-x', query: 'gone' }), /cancelled/);
+  for (const fn of timers) fn();
+  assert.equal(decisions.length, 2, 'a settled request is never settled again');
+});
+
+test('pending requests are capped and closing settles every one as unavailable', () => {
+  const approvals = createApprovals({ maxPending: 2 });
+  const decisions = [];
+  approvals.submit({ session: 'a', query: 'q1' }, (d) => decisions.push(d));
+  approvals.submit({ session: 'a', query: 'q2' }, (d) => decisions.push(d));
+  assert.throws(() => approvals.submit({ session: 'a', query: 'q3' }, () => {}), (error) => error.code === 'busy');
+  approvals.closeAll();
+  assert.deepEqual(decisions, [{ decision: 'unavailable' }, { decision: 'unavailable' }]);
+});
+
+test('only a decision path takes a POST, with an Origin and JSON', () => {
+  const json = { origin: 'http://127.0.0.1:1', 'content-type': 'application/json' };
+  const id = 'a'.repeat(32);
+  assert.deepEqual(checkMethod('POST', `/api/v1/pi-search/${id}/approve`, json), { ok: true });
+  assert.deepEqual(checkMethod('POST', `/api/v1/pi-search/${id}/decline`, json), { ok: true });
+  assert.equal(checkMethod('POST', `/api/v1/pi-search/${id}/approve`, { 'content-type': 'application/json' }).status, 403);
+  for (const path of ['/api/v1/pi-search', `/api/v1/pi-search/${id}`, `/api/v1/pi-search/${id}/grant`, '/api/v1/pi-search/x/approve']) {
+    assert.equal(checkMethod('POST', path, json).status, 405, path);
+  }
+});
+
+// ---- medium: a temporary Console server and broker-side sockets --------------------------
+
+function http(port, { method = 'GET', path, cookie, csrf, body }) {
+  const headers = { host: `127.0.0.1:${port}` };
+  if (cookie) headers.cookie = cookie;
+  if (csrf) headers['x-nogg-csrf'] = csrf;
+  if (body !== undefined) Object.assign(headers, { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' });
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve({ status: res.statusCode, headers: res.headers, json: text ? JSON.parse(text) : null });
+      });
+    });
+    req.on('error', reject);
+    req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+}
+
+/** What a broker does: send one line and wait for the one decision line. */
+function brokerAsk(path, line) {
+  const conn = createConnection(path);
+  let text = '';
+  const decided = new Promise((resolve) => {
+    conn.on('data', (chunk) => { text += chunk.toString('utf8'); });
+    conn.on('close', () => resolve(text ? JSON.parse(text.trim()) : null));
+    conn.on('error', () => {});
+  });
+  conn.on('connect', () => line !== null && conn.write(line));
+  return { conn, decided };
+}
+
+async function waitFor(check, what) {
+  const until = Date.now() + 3000;
+  while (Date.now() < until) {
+    const value = await check();
+    if (value) return value;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function consoleFixture(deps = {}) {
+  const stateDir = tempDir();
+  const auth = createAuth({ stateDir });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, auth, ...deps } });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  const socket = join(stateDir, SOCKET_NAME);
+  await waitFor(() => existsSync(socket), 'the approval socket');
+  const login = async () => {
+    const { code } = createLoginCode(stateDir);
+    const done = await http(port, { method: 'POST', path: '/api/v1/login', body: { code } });
+    assert.equal(done.status, 200);
+    const cookie = done.headers['set-cookie'][0].split(';')[0];
+    const csrf = (await http(port, { path: '/api/v1/csrf', cookie })).json.token;
+    return { cookie, csrf };
+  };
+  const pending = async (owner) => (await http(port, { path: '/api/v1/pi-search', ...owner })).json.requests;
+  return { stateDir, port, socket, login, pending, server };
+}
+
+test('The owner approves the exact query through login and CSRF', async () => {
+  const f = await consoleFixture();
+  assert.equal(statSync(f.socket).mode & 0o777, 0o600, 'the approval socket is private');
+  const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  assert.equal((await http(f.port, { path: '/api/v1/pi-search' })).status, 401, 'nobody logged out sees a request');
+  const owner = await f.login();
+  const [shown] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
+  assert.equal(shown.session, 'sf-plan-x');
+  assert.equal(shown.query, SUBMISSION.query);
+  const path = `/api/v1/pi-search/${shown.id}/approve`;
+  const exact = { session: shown.session, query: shown.query };
+  assert.equal((await http(f.port, { method: 'POST', path, cookie: owner.cookie, body: exact })).status, 403, 'no CSRF token');
+  assert.equal((await http(f.port, { method: 'POST', path, csrf: owner.csrf, body: exact })).status, 401, 'no session');
+  assert.equal((await http(f.port, { method: 'POST', path, ...owner, body: { ...exact, query: 'other' } })).status, 409, 'another query');
+  assert.equal((await http(f.port, { method: 'POST', path, ...owner, body: { ...exact, grant: 'x' } })).status, 400, 'an extra field');
+  const approved = await http(f.port, { method: 'POST', path, ...owner, body: exact });
+  assert.deepEqual([approved.status, approved.json.decision], [200, 'approved']);
+  assert.deepEqual(await ask.decided, { decision: 'approved' });
+  assert.equal((await http(f.port, { method: 'POST', path, ...owner, body: exact })).status, 404, 'consumed once');
+});
+
+test('Decline, expiry, cancellation and logout make no provider request', async () => {
+  const f = await consoleFixture({ piSearch: createApprovals({ ttlMs: 600 }) });
+  const owner = await f.login();
+  const declined = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  const [first] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
+  assert.equal((await http(f.port, { method: 'POST', path: `/api/v1/pi-search/${first.id}/decline`, ...owner, body: {} })).status, 200);
+  assert.deepEqual(await declined.decided, { decision: 'declined' });
+
+  const expired = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  assert.deepEqual(await expired.decided, { decision: 'expired' });
+
+  const cancelled = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  await waitFor(async () => (await f.pending(owner)).length === 1, 'the request');
+  cancelled.conn.destroy();
+  await waitFor(async () => (await f.pending(owner)).length === 0, 'the withdrawal');
+
+  const loggedOut = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  const [last] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
+  rotateSecret(f.stateDir);
+  const after = await http(f.port, { method: 'POST', path: `/api/v1/pi-search/${last.id}/approve`, ...owner, body: { session: last.session, query: last.query } });
+  assert.equal(after.status, 401, 'an ended Console session approves nothing');
+  assert.deepEqual(await loggedOut.decided, { decision: 'expired' });
+});
+
+test('Malformed, partial and oversized submissions are refused and never shown', async () => {
+  const stateDir = tempDir();
+  const approvals = createApprovals();
+  const listener = await listenApprovals(approvals, stateDir, { readMs: 150 });
+  cleanups.push(() => listener.close());
+  const cases = [
+    ['not json\n', 'bad_request'],
+    [`${JSON.stringify({ ...SUBMISSION, grant: 'x' })}\n`, 'bad_request'],
+    [`${JSON.stringify(SUBMISSION)}\n{}\n`, 'bad_request'],
+    [`${JSON.stringify({ ...SUBMISSION, query: 'x'.repeat(5000) })}\n`, 'too_large'],
+    ['{"v":1,', 'timeout'],
+    [null, 'timeout'],
+  ];
+  for (const [line, code] of cases) {
+    const ask = brokerAsk(listener.path, line);
+    assert.deepEqual(await ask.decided, { decision: 'refused', code }, String(line).slice(0, 40));
+  }
+  assert.equal(approvals.size(), 0);
+});
+
+test('closing the Console settles a waiting request as unavailable and removes its socket', async () => {
+  const f = await consoleFixture();
+  const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  const owner = await f.login();
+  await waitFor(async () => (await f.pending(owner)).length === 1, 'the request');
+  await f.server.close();
+  assert.deepEqual(await ask.decided, { decision: 'unavailable' });
+  assert.equal(existsSync(f.socket), false);
+});

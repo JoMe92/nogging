@@ -24,6 +24,7 @@ import planner from './planner.js';
 import plannerInterview from './planner-interview.js';
 import plannerArtifacts from './planner-artifacts.js';
 import plannerTransfer from './planner-transfer.js';
+import piSearch from './pi-search.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, build, planner, plannerInterview, plannerArtifacts, plannerTransfer, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, build, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);

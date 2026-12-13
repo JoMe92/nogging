@@ -53,10 +53,22 @@ test('Only three command words are started', async () => {
   }
 });
 
+// One exception (pi-planner-research Decision 1): the Pi search approvals listen on one private Unix
+// socket in the state directory. That module may import only `createServer` from node:net, never
+// connect anywhere, and no other module may import node:net.
+const SOCKET_EXCEPTION = 'server/pi-search.js';
+
 test('no module opens another socket or worker', () => {
   for (const file of SOURCE) {
-    assert.doesNotMatch(read(file), /(['"])(node:)?(net|dgram|tls|https|worker_threads|cluster|vm)\1/, rel(file));
+    const text = read(file);
+    if (rel(file) === SOCKET_EXCEPTION) {
+      assert.match(text, /^import \{ createServer \} from 'node:net';$/m, rel(file));
+      assert.doesNotMatch(text, /(['"])(node:)?(dgram|tls|https?|worker_threads|cluster|vm)\1|\b(connect|createConnection)\s*\(|\.listen\(\s*\{|\.listen\(\s*\d/, rel(file));
+      continue;
+    }
+    assert.doesNotMatch(text, /(['"])(node:)?(net|dgram|tls|https|worker_threads|cluster|vm)\1/, rel(file));
   }
+  assert.ok(SOURCE.some((file) => rel(file) === SOCKET_EXCEPTION), 'the exception names a real module');
 });
 
 test('no module reads Nogging state, Beads or the herdr socket directly', () => {
@@ -140,7 +152,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'evidence', 'build', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'evidence', 'build', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');
