@@ -9,7 +9,7 @@
 // fake document; mountContext() is the controller. Text from a file or a record is only ever a
 // text node; an image preview is an <img> of the Console's own sandboxed preview route.
 import { el, clear } from '../dom.js';
-import { button, field, input, notice, panel, select } from '../components.js';
+import { button, field, input, notice, panel, select, textarea } from '../components.js';
 import { fileProblem } from '../planner-client.js';
 import { sha256Hex } from '../planner-resume.js';
 
@@ -23,7 +23,7 @@ export const CONTEXT_NOTE = 'Attached files and project records go with your nex
 const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} bytes`);
 
 /** One attachment: what it is, its revision, whether it was sent, its preview and its limits. */
-export function attachmentNode(item, { previewHref, remove }) {
+export function attachmentNode(item, { previewHref, remove, refreshSource, proposal, pinRefresh }) {
   const facts = [item.reference ? `${item.reference.kind} at ${item.reference.revision}` : item.kind.toUpperCase(), sizeText(item.size)];
   if (item.width) facts.push(`${item.width}\u00d7${item.height} px`);
   if (item.pages) facts.push(`${item.pages} ${item.pages === 1 ? 'page' : 'pages'}`);
@@ -34,9 +34,17 @@ export function attachmentNode(item, { previewHref, remove }) {
   return el('li', { class: 'planner-attachment', 'data-state': item.state },
     el('p', { class: 'planner-attachment-name' }, item.name),
     el('p', { class: 'planner-chat-meta' }, `${facts.join(' \u00b7 ')} \u00b7 ${item.state === 'sent' ? 'sent with a message' : 'goes with your next message'}`),
+    item.reference?.claim ? el('p', { class: 'planner-chat-meta' }, `Supports: ${item.reference.claim}`) : null,
+    item.source_state === 'changed' ? el('p', { class: 'planner-chat-meta', role: 'status' }, 'Source changed since this excerpt was pinned.') : null,
+    item.source_state === 'missing' ? el('p', { class: 'planner-chat-meta', role: 'status' }, 'Source is missing from the current project snapshot.') : null,
+    item.source_state === 'unknown' ? el('p', { class: 'planner-chat-meta', role: 'status' }, 'Source freshness could not be checked.') : null,
     preview,
     ...item.limits.map((text) => el('p', { class: 'planner-chat-meta' }, text)),
-    item.state === 'sent' ? null : el('div', { class: 'ds-actions' }, button({ label: 'Remove', variant: 'quiet', on: { click: () => remove(item) } })));
+    item.reference?.kind === 'source' ? el('div', { class: 'ds-actions' }, button({ label: 'Propose refresh', variant: 'secondary', on: { click: () => refreshSource(item) } })) : null,
+    proposal ? el('details', { open: true }, el('summary', null, `Proposed excerpt at ${proposal.commit}`),
+      el('pre', { class: 'planner-attachment-text' }, proposal.text),
+      proposal.changed ? button({ label: 'Pin refreshed excerpt', variant: 'primary', on: { click: () => pinRefresh(item, proposal) } }) : el('p', { class: 'planner-chat-meta' }, 'This excerpt is still current.')) : null,
+    item.state === 'sent' && item.reference?.kind !== 'source' ? null : el('div', { class: 'ds-actions' }, button({ label: 'Remove', variant: 'quiet', on: { click: () => remove(item) } })));
 }
 
 /** The chooser's results: directories open, a file offers a line range, a record offers Attach. */
@@ -60,9 +68,16 @@ export function choiceNodes(state, on) {
         field({ id: 'planner-range-count', label: 'Lines', control: count })),
       el('div', { class: 'ds-actions' },
         button({ label: 'Show these lines', variant: 'secondary', on: { click: () => on.open(found.path, range()) } }),
-        button({ label: 'Attach these lines', variant: 'primary', on: { click: () => on.attach({ kind: 'source', path: found.path, start: found.start, count: found.end - found.start + 1 }) } }),
+        button({ label: 'Pin these lines', variant: 'primary', on: { click: () => on.attach({ kind: 'source', path: found.path, start: found.start, count: found.end - found.start + 1, commit: found.commit }) } }),
         button({ label: 'Back to the folder', variant: 'quiet', on: { click: () => on.open(found.path.split('/').slice(0, -1).join('/')) } }))];
   }
+  if (found.kind === 'search') return [el('p', { class: 'planner-chat-meta' }, `${found.results.length} matches in ${found.path || 'the project root'} at commit ${found.commit}${found.truncated ? ' (search limits reached; narrow the folder)' : ''}`),
+    ...found.results.map((item) => el('article', { class: 'planner-source-result' },
+      el('p', { class: 'planner-choice-title' }, `${item.path}, lines ${item.start}-${item.end}`),
+      el('pre', { class: 'planner-attachment-text' }, item.text),
+      button({ label: 'Pin evidence', variant: 'secondary', on: { click: () => on.attach({
+        kind: 'source', path: item.path, start: item.start, count: item.end - item.start + 1, commit: item.commit,
+      }) } })))];
   if (!found.items.length) return [el('p', { class: 'planner-chat-meta' }, 'Nothing matches.')];
   return [el('p', { class: 'planner-chat-meta' }, `Read ${found.fetched_at}${found.stale ? ' (the list may be out of date)' : ''}`),
     el('ul', { class: 'planner-choices' }, ...found.items.map((item) => el('li', null,
@@ -75,18 +90,23 @@ export function contextNodes(state, on) {
   const file = input({ type: 'file', name: 'attachment', accept: ACCEPT, on: { change: (event) => on.file(event.target.files?.[0] ?? null) } });
   const kind = select({ name: 'kind', value: state.kind, options: KINDS, on: { change: (event) => on.kind(event.target.value) } });
   const query = input({ type: 'search', name: 'q', value: state.query, placeholder: 'Filter by id or title' });
+  const scope = input({ type: 'text', name: 'scope', value: state.sourcePath, placeholder: 'Folder path, or blank for project root' });
+  const claim = textarea({ name: 'claim', rows: 2, value: state.claim, maxlength: '240', placeholder: 'Which claim should this excerpt support?' });
   const limits = state.limits ? `Up to ${state.limits.attachments} attachments, ${sizeText(state.limits.file_bytes)} each: text, Markdown, PDF text, PNG or JPEG. A message carries at most ${sizeText(state.limits.prompt_bytes)} of attached text.` : '';
   return [
     el('p', { class: 'planner-note' }, CONTEXT_NOTE),
     limits ? el('p', { class: 'planner-chat-meta' }, limits) : null,
     state.problem ? notice({ kind: 'danger', title: 'Not attached' }, el('p', null, state.problem)) : null,
     state.progress ? el('p', { class: 'planner-chat-meta', role: 'status' }, state.progress) : null,
-    el('ul', { class: 'planner-attachments' }, ...state.attachments.map((item) => attachmentNode(item, on))),
+    el('ul', { class: 'planner-attachments' }, ...state.attachments.map((item) => attachmentNode(item, { ...on, proposal: on.proposal?.(item) ?? null }))),
     field({ id: 'planner-attach-file', label: 'Attach a file or screenshot', control: file }),
-    el('form', { class: 'planner-chooser', on: { submit: (event) => { event.preventDefault(); on.find(query.value); } } },
+    el('form', { class: 'planner-chooser', on: { submit: (event) => { event.preventDefault(); on.find(query.value, scope.value, claim.value); } } },
       field({ id: 'planner-attach-kind', label: 'Attach from the project', control: kind }),
-      state.kind === 'source' ? null : field({ id: 'planner-attach-q', label: 'Filter', control: query }),
-      el('div', { class: 'ds-actions' }, button({ label: state.kind === 'source' ? 'Browse the project' : 'Find', variant: 'secondary', type: 'submit' }))),
+      state.kind === 'source' ? field({ id: 'planner-source-scope', label: 'Project folder', control: scope }) : field({ id: 'planner-attach-q', label: 'Filter', control: query }),
+      state.kind === 'source' ? field({ id: 'planner-source-query', label: 'Search committed project text', control: query }) : null,
+      state.kind === 'source' ? field({ id: 'planner-source-claim', label: 'Claim supported by this evidence', control: claim }) : null,
+      el('div', { class: 'ds-actions' }, button({ label: state.kind === 'source' ? 'Search project' : 'Find', variant: 'secondary', type: 'submit' }),
+        state.kind === 'source' ? button({ label: 'Browse folder', variant: 'quiet', on: { click: () => on.find('', scope.value, claim.value) } }) : null)),
     ...choiceNodes(state, on),
   ];
 }
@@ -96,7 +116,7 @@ export function contextNodes(state, on) {
  * @returns {{refresh: () => Promise<void>, leave: () => void}}
  */
 export function mountContext(container, { api, draftId, readFile = (file) => file.arrayBuffer() }) {
-  const state = { attachments: [], limits: null, kind: 'source', query: '', choices: null, problem: null, progress: null, closed: false };
+  const state = { attachments: [], limits: null, kind: 'source', query: '', sourcePath: '', claim: '', choices: null, proposals: {}, problem: null, progress: null, closed: false };
   const body = el('div', { class: 'planner-context-body' });
   container.append(panel({ title: 'Attached material' }, body));
   const paint = () => {
@@ -113,21 +133,47 @@ export function mountContext(container, { api, draftId, readFile = (file) => fil
   }
   const on = {
     previewHref: (id) => api.previewHref(draftId, id),
+    proposal: (item) => state.proposals[item.id] ?? null,
+    async refreshSource(item) {
+      const r = await api.refreshSource(draftId, item.id);
+      if (said(r)) state.proposals[item.id] = r.body;
+      paint();
+    },
+    async pinRefresh(item, proposal) {
+      const { changed, proposal: source } = proposal;
+      if (!changed) return;
+      const r = await api.attach(draftId, { kind: 'source', path: source.path, start: source.start, count: source.count, commit: source.commit, claim: source.claim });
+      if (said(r)) delete state.proposals[item.id];
+      await refresh();
+    },
     async remove(item) { said(await api.detach(draftId, item.id)); await refresh(); },
     kind(value) { Object.assign(state, { kind: value, choices: null, query: '' }); paint(); },
-    async find(query) {
+    async find(query, path, supportedClaim) {
       state.query = query;
-      if (state.kind === 'source') return on.open('');
+      if (state.kind === 'source') {
+        state.sourcePath = path;
+        state.claim = supportedClaim.trim();
+        if (!query.trim()) return on.open(path);
+        const r = await api.choices(draftId, { kind: 'source', path, q: query });
+        state.choices = said(r) ? r.body : null;
+        return paint();
+      }
       const r = await api.choices(draftId, { kind: state.kind, q: query });
       state.choices = said(r) ? r.body : null;
       return paint();
     },
     async open(path, range = {}) {
+      state.sourcePath = path;
       const r = await api.choices(draftId, { kind: 'source', path, ...(range.start ? { start: range.start, count: range.count } : {}) });
       if (said(r)) state.choices = r.body;
       paint();
     },
-    async attach(reference) { said(await api.attach(draftId, reference)); await refresh(); },
+    async attach(reference) {
+      const selected = reference.kind === 'source' ? { ...reference, claim: state.claim.trim() } : reference;
+      if (reference.kind === 'source' && !selected.claim) { state.problem = 'Name the claim this source supports.'; paint(); return; }
+      said(await api.attach(draftId, selected));
+      await refresh();
+    },
     async file(chosen) {
       if (!chosen) return;
       const problem = fileProblem(chosen, state.attachments.length);
