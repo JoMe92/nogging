@@ -24,7 +24,7 @@ const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)}
 
 /** One attachment: what it is, its revision, whether it was sent, its preview and its limits. */
 export function attachmentNode(item, { previewHref, remove, refreshSource, proposal, pinRefresh }) {
-  const facts = [item.reference ? `${item.reference.kind} at ${item.reference.revision}` : item.kind.toUpperCase(), sizeText(item.size)];
+  const facts = [`Source ID ${item.id}`, item.reference ? `${item.reference.kind} at ${item.reference.revision}` : item.kind.toUpperCase(), sizeText(item.size)];
   if (item.width) facts.push(`${item.width}\u00d7${item.height} px`);
   if (item.pages) facts.push(`${item.pages} ${item.pages === 1 ? 'page' : 'pages'}`);
   if (item.metadata_removed) facts.push(`${sizeText(item.metadata_removed)} of metadata removed`);

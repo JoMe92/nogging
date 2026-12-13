@@ -123,6 +123,7 @@ export function turnNodes(turn, on) {
 
 function actionsOf(turn, on) {
   const actions = [
+    turn.status === 'completed' && turn.text && on?.suggest ? button({ label: 'Propose reply in Plan', variant: 'quiet', on: { click: () => on.suggest(turn.text) } }) : null,
     (canRetry(turn) || turn.status === 'abandoned') && on?.retry ? button({ label: 'Retry', variant: 'quiet', on: { click: () => on.retry(turn) } }) : null,
     turn.status === 'unknown' && on?.resolve ? button({ label: 'Resolve', variant: 'secondary', on: { click: () => on.resolve(turn) } }) : null,
     canFork(turn) && on?.fork ? button({ label: 'Fork from here', variant: 'quiet', on: { click: () => on.fork(turn) } }) : null,
@@ -162,7 +163,7 @@ export function chatPanel(on) {
  * Mount the chat of draft `draftId` into `container`. `api` is planner-client's chat calls.
  * @returns {{leave: () => void}}
  */
-export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft, onTurnEnd = () => {} }) {
+export function mountChat(container, { api, draftId, readUsage = async () => null, storage = sessionStore(), onForked = openDraft, onTurnEnd = () => {}, onSuggestion = () => {} }) {
   const state = { caps: null, choice: null, quota: null, turns: [], active: null, abort: null, closed: false, copy: null, timer: null,
     pinApplied: false, consent: null };
   const view = chatPanel({ send: (text) => send(text), stop: () => stop() });
@@ -186,7 +187,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
   const paintTurns = () => {
     if (state.closed) return;
     clear(view.transcript);
-    view.transcript.append(...state.turns.map((turn) => turnNodes(turn, { retry: (t) => send(t.message), resolve, fork: forkFrom })));
+    view.transcript.append(...state.turns.map((turn) => turnNodes(turn, { retry: (t) => send(t.message), resolve, fork: forkFrom, suggest: onSuggestion })));
     const last = state.turns.at(-1);
     view.status.textContent = last ? announce(last) : '';
     view.stop.disabled = !state.active;

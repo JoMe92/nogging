@@ -11,6 +11,7 @@ export const SECTION_MAX = 6000;
 export const PLAN_MAX = 24000;
 export const COMMENT_MAX = 1000;
 export const REVISION_LIMIT = 100;
+export const HEAD_MAX_BYTES = 48 * 1024;
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 export class ArtifactRefused extends DraftRefused {}
@@ -41,7 +42,7 @@ export function validCommentAnchor(text, quote, start, end) {
     && text.slice(start, end) === quote;
 }
 
-export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
+export function createPlanArtifacts(state, drafts, { now = Date.now, evidenceIds = () => null } = {}) {
   const stamp = () => new Date(now()).toISOString();
   const refuse = (status, code, message, extra = {}) => { throw new ArtifactRefused(status, code, message, extra); };
 
@@ -61,12 +62,18 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
     if (!OPAQUE_ID.test(revision ?? '')) refuse(400, 'bad_revision', 'not a plan revision id');
     const doc = readDoc(revisionPath(owner, id, revision));
     if (!doc || doc.id !== revision || doc.owner !== owner || doc.draft !== id) refuse(404, 'unknown_revision', 'that plan revision is not available');
+    let sections;
+    try { sections = sectionsOf(doc.sections); } catch { throw new PlannerUnavailable('state_corrupt', 'a plan revision has invalid sections'); }
+    if (doc.digest !== digest(JSON.stringify(sections)) || !['manual', 'suggestion', 'restore'].includes(doc.reason)
+      || (doc.parent !== null && !OPAQUE_ID.test(doc.parent ?? ''))) {
+      throw new PlannerUnavailable('state_corrupt', 'a plan revision failed its integrity check');
+    }
     return doc;
   }
   function mutate(owner, id, version, fn, { allowStale = false } = {}) {
     check(owner, id);
-    if (!Number.isInteger(version)) refuse(400, 'bad_request', 'a plan change names the version it was made against');
-        state.ensure('owners', owner, 'plans', id, 'revisions');
+    if (!Number.isInteger(version) || version < 0) refuse(400, 'bad_request', 'a plan change names the version it was made against');
+    state.ensure('owners', owner, 'plans', id, 'revisions');
     const lock = state.path('owners', owner, 'plans', `${id}.lock`);
     try {
       return withFileLock(lock, () => {
@@ -75,6 +82,7 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
           refuse(409, 'stale_version', 'the plan changed on another device; reload it first', { plan: view(owner, id, head) });
         }
         fn(head);
+        if (Buffer.byteLength(JSON.stringify(head), 'utf8') > HEAD_MAX_BYTES) refuse(409, 'plan_full', 'this plan has reached its saved suggestion limit; reject suggestions you no longer need');
         head.version += 1;
         head.updated_at = stamp();
         writeDoc(state.path('owners', owner, 'plans', id, 'head.json'), head);
@@ -87,6 +95,7 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
   }
   function makeRevision(owner, id, head, sections, parent, reason = 'edit') {
     if (head.revisions.length >= REVISION_LIMIT) refuse(409, 'revision_limit', `a plan keeps at most ${REVISION_LIMIT} revisions`);
+    checkEvidence(owner, id, sections);
     const rev = { id: newId(), owner, draft: id, parent, reason, sections, digest: digest(JSON.stringify(sections)), created_at: stamp() };
     writeDoc(revisionPath(owner, id, rev.id), rev);
     head.current = rev.id;
@@ -97,12 +106,27 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
     return { draft: id, version: head.version, current: current ? { ...current } : null,
       revisions: head.revisions.map((rid) => { const r = readRevision(owner, id, rid); return { id: r.id, parent: r.parent, reason: r.reason, digest: r.digest, created_at: r.created_at }; }),
       proposals: head.proposals.map((p) => ({ ...p, sections: { ...p.sections }, changes: [...p.changes] })),
-      comments: readDoc(state.path('owners', owner, 'plans', id, 'comments.json'))?.comments ?? [], updated_at: head.updated_at };
+      comments: commentsOf(owner, id), updated_at: head.updated_at };
+  }
+  function commentsOf(owner, id) {
+    const doc = readDoc(state.path('owners', owner, 'plans', id, 'comments.json'));
+    if (!doc) return [];
+    if (doc.owner !== owner || doc.draft !== id || !Array.isArray(doc.comments)) throw new PlannerUnavailable('state_corrupt', 'a plan comment record names another owner or draft');
+    return doc.comments;
   }
   function proposal(head, proposalId) {
     const p = head.proposals.find((item) => item.id === proposalId);
     if (!p) refuse(404, 'unknown_proposal', 'that plan suggestion is not available');
     return p;
+  }
+  function checkEvidence(owner, id, sections) {
+    const known = evidenceIds(owner, id);
+    if (!known) return;
+    for (const source of sections.source_ids.split(/[\s,]+/).filter(Boolean)) {
+      if (!OPAQUE_ID.test(source) || !known.has(source)) {
+        refuse(409, 'missing_evidence', 'a source ID is missing from this draft\'s Sources; attach it again before saving the plan', { source });
+      }
+    }
   }
 
   return {
@@ -114,6 +138,7 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
     /** Keep a model suggestion separate until each changed section is accepted against its base. */
     propose(owner, id, { version, base_revision: baseRevision, sections }) {
       const next = sectionsOf(sections);
+      if (baseRevision !== null && !OPAQUE_ID.test(baseRevision ?? '')) refuse(400, 'bad_revision', 'not a plan revision id');
       return mutate(owner, id, version, (head) => {
         if (baseRevision !== null && !head.revisions.includes(baseRevision)) refuse(404, 'unknown_revision', 'the suggestion base is not a revision of this plan');
         const before = baseRevision ? readRevision(owner, id, baseRevision).sections : sectionsOf({});
@@ -130,6 +155,7 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
         const current = head.current ? readRevision(owner, id, head.current).sections : sectionsOf({});
         if (current[section] !== p.base_sections[section]) refuse(409, 'rebase_conflict', 'this section changed after the suggestion was made; review both versions before editing', { section, current: current[section], suggested: p.sections[section], base: p.base_sections[section] });
         const next = { ...current, [section]: p.sections[section] };
+        checkEvidence(owner, id, next);
         makeRevision(owner, id, head, next, head.current, 'suggestion');
         p.changes = p.changes.filter((key) => key !== section);
         if (!p.changes.length) head.proposals = head.proposals.filter((item) => item.id !== p.id);
@@ -154,10 +180,10 @@ export function createPlanArtifacts(state, drafts, { now = Date.now } = {}) {
         const rev = readRevision(owner, id, revision);
         if (!validCommentAnchor(rev.sections[section], quote, start, end)) refuse(409, 'comment_anchor_missing', 'that text is no longer at this comment anchor');
         const file = state.path('owners', owner, 'plans', id, 'comments.json');
-        const comments = readDoc(file)?.comments ?? [];
+        const comments = commentsOf(owner, id);
         if (comments.length >= 40) refuse(409, 'comment_limit', 'this plan has reached its comment limit');
         comments.push({ id: newId(), revision, section, start, end, quote, text: cleanText, created_at: stamp() });
-        writeDoc(file, { comments });
+        writeDoc(file, { owner, draft: id, comments });
       });
     },
     compare(owner, id, left, right) {

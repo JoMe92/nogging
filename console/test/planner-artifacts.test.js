@@ -11,13 +11,13 @@ import { createPlanArtifacts, PLAN_SECTIONS, validCommentAnchor } from '../serve
 const OWNER = 'a'.repeat(32);
 const cleanup = [];
 after(() => cleanup.splice(0).forEach((fn) => fn()));
-function fixture() {
+function fixture(knownSources = new Set()) {
   const root = mkdtempSync(join(tmpdir(), 'nogg-plan-artifact-'));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const stateDir = join(root, '.nogging', 'state', 'console'); mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const state = openPlannerState({ root, stateDir }); const drafts = createDrafts(state);
   const draft = drafts.create(OWNER, {});
-  return { draft, plans: createPlanArtifacts(state, drafts) };
+  return { draft, plans: createPlanArtifacts(state, drafts, { evidenceIds: () => knownSources }) };
 }
 
 test('a manual edit creates a recoverable immutable revision and a stale tab cannot replace it', async () => {
@@ -69,4 +69,49 @@ test('invalid sections and unowned drafts are refused', async () => {
   const { draft, plans } = fixture();
   assert.throws(() => plans.edit(OWNER, draft.id, { version: 0, sections: { script: '<script>' } }), (e) => e.code === 'bad_plan');
   assert.throws(() => plans.get('b'.repeat(32), draft.id), (e) => e.code === 'unknown_draft');
+});
+
+test('a plan cannot save a source ID that is missing from this draft\'s evidence', async () => {
+  const known = new Set(['d'.repeat(32)]);
+  const { draft, plans } = fixture(known);
+  assert.throws(() => plans.edit(OWNER, draft.id, { version: 0, sections: { source_ids: 'e'.repeat(32) } }), (e) => e.code === 'missing_evidence');
+  const saved = await plans.edit(OWNER, draft.id, { version: 0, sections: { source_ids: [...known][0] } });
+  assert.equal(saved.current.sections.source_ids, 'd'.repeat(32));
+});
+
+test('Chat, Plan and Sources tabs switch panes without unmounting the chat', async () => {
+  const { find, textOf } = await import('./helpers/fake-dom.js');
+  const { plannerPanes } = await import('../web/views/planner-panes.js');
+  const workspace = plannerPanes();
+  const transcript = document.createElement('p'); transcript.append('unsent message');
+  workspace.panes.chat.append(transcript);
+  const tab = (name) => find(workspace.tabs, (node) => node.tag === 'button' && textOf(node) === name);
+  tab('Plan').listeners.click[0]();
+  assert.equal(workspace.panes.chat.hasAttribute('hidden'), true);
+  assert.equal(workspace.panes.plan.hasAttribute('hidden'), false);
+  assert.equal(tab('Plan').getAttribute('aria-selected'), 'true');
+  tab('Sources').listeners.click[0]();
+  assert.equal(workspace.panes.sources.hasAttribute('hidden'), false);
+  tab('Chat').listeners.click[0]();
+  assert.equal(workspace.panes.chat.children[0], transcript);
+  assert.equal(textOf(transcript), 'unsent message');
+});
+
+test('a completed planner reply is offered as a proposal without accepting it', async () => {
+  const { find, textOf } = await import('./helpers/fake-dom.js');
+  const { turnNodes } = await import('../web/views/planner-chat-panel.js');
+  let proposed = null;
+  const turn = turnNodes({ status: 'completed', message: 'Plan this', text: 'Start with the user goal.' }, { suggest: (text) => { proposed = text; } });
+  const action = find(turn, (node) => node.tag === 'button' && textOf(node) === 'Propose reply in Plan');
+  action.listeners.click[0]();
+  assert.equal(proposed, 'Start with the user goal.');
+});
+
+test('plan API routes are restricted to the draft plan endpoints', async () => {
+  const { artifactRoute } = await import('../server/routes/planner-artifacts.js');
+  const id = 'c'.repeat(32);
+  assert.deepEqual(artifactRoute(`/api/v1/planner/drafts/${id}/plan`), { id, action: null });
+  assert.deepEqual(artifactRoute(`/api/v1/planner/drafts/${id}/plan/accept`), { id, action: 'accept' });
+  assert.equal(artifactRoute(`/api/v1/planner/drafts/${id}/plan/../delete`), null);
+  assert.equal(artifactRoute(`/api/v1/planner/drafts/${id}/plan/edit/extra`), null);
 });
