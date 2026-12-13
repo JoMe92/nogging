@@ -1,6 +1,6 @@
 # Planner evidence hardening
 
-- [ ] TASK-PEH-001 [security] [~120 loc: security fix] Preserve safe PDF evidence classification and scanning. Keep image dictionaries classified as images within the bounded lookup, and ensure active-name checks still run for unsupported non-Flate filter chains. Check: `console/test/planner-context.test.js`, `scripts/console-planner-context.test.sh`.
+- [x] TASK-PEH-001 [security] [~120 loc: security fix] Preserve safe PDF evidence classification and scanning. Keep image dictionaries classified as images within the bounded lookup, and ensure active-name checks still run for unsupported non-Flate filter chains. Check: `console/test/planner-context.test.js`, `scripts/console-planner-context.test.sh`.
   Tests: small (long image dictionary remains excluded from text; non-Flate active filter is refused; benign unsupported filter remains bounded).
 
 - [ ] TASK-PEH-002 [security] [~160 loc: security fix] Protect project source search and claim display. Refuse credential files, scrub before matching, pass option-like queries safely, and strip control characters from claims. Check: `scripts/lib/planner_source_test.py`, `console/test/nogg-client.test.js`, `console/test/planner-context.test.js`, `console/test/planner-sources.test.js`, `scripts/console-planner-context.test.sh`.
