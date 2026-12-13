@@ -9,6 +9,20 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.15.0] - 2026-12-13
+
+### Added
+
+- Limit a Console release to a versioned, explicitly reviewed set of plan tasks, and inspect its scope, prerequisites, access profile and task groups before starting Leads. (NCW-022, PR #711)
+- Guide or stop the current Lead with bounded, confirmed interventions; hand scope changes to the Planner without copying intervention text. (NCW-025, PR #713)
+- Review open feature work in the Console with scoped pull requests, CI, summaries, screenshots, test evidence, plan comparisons, acceptance gaps and review history. Owners can defer a ticket or return rejected work through the existing ticket paths. (NCW-029, PR #715)
+- Review private evidence against approved plan criteria, including its source, tested revision, result and age, and identify missing, failed, conflicting or superseded proof. (WDT-004, PR #716)
+- Enrol or withdraw a reviewed release for optional automatic work under an owner-configured schedule, budget, harness and capacity policy. Drifted scopes, unknown facts and paused starts fail closed; this controls eligibility and does not itself release or launch work. (NCW-027, PR #714)
+
+### Planned
+
+- None.
+
 ## [3.14.0] - 2026-12-13
 
 ### Added
