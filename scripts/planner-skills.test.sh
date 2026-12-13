@@ -113,4 +113,27 @@ grep -q "{ from: '.agents/skills', to: '.agents/skills' }" "$root/bin/lib/manife
   && ok "the installer ships .agents/skills, the skill's single source" \
   || bad "bin/lib/manifest.js no longer ships .agents/skills"
 
+
+# TASK-NCW-016: source review is one advice-only skill, shipped by the existing skill installer.
+source_skill="$root/templates/skills/source-review/SKILL.md"
+source_fixtures="$root/scripts/fixtures/planner-skills/source-review.json"
+if [[ -f "$source_skill" && -f "$source_fixtures" ]] \
+  && grep -q '^name: source-review$' "$source_skill" \
+  && grep -q 'Deep research' "$source_skill" \
+  && grep -q 'Conflicting claims' "$source_skill" \
+  && ! grep -q '^allowed-tools:' "$source_skill"; then
+  ok "the source-review skill is versioned, bounded and grants no tool"
+else
+  bad "the source-review skill or provider-independent fixtures are incomplete"
+fi
+grep -q "skillsFrom: 'templates/skills'" "$root/bin/lib/manifest.js" \
+  && ok "the installer ships the source-review skill from its single template" \
+  || bad "the installer no longer ships template skills"
+python3 - "$source_fixtures" <<'PYFIX'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+assert doc.get("skill_version") == "1"
+assert {row.get("kind") for row in doc.get("fixtures", [])} == {"positive", "ambiguous", "hostile", "unavailable-tool"}
+PYFIX
+
 exit "$fail"
