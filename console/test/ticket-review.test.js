@@ -91,6 +91,7 @@ test('accept takes only its ticket, reject needs a note within its limit', () =>
     'an accept carries no note');
   assert.deepEqual(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'Wrong colour' }), 'ticket.reject').params,
     { note: 'Wrong colour' });
+  assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: 'x', return_path: 'shell' }), 'ticket.reject').ok, false);
   for (const note of [undefined, '', '  \n', 'x'.repeat(NOTE_MAX_BYTES + 1), 'é'.repeat(2049), 'bidi\u202e', 'cr\r', 'bell\x07', 'sep\u2028', 7]) {
     assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note }), 'ticket.reject').ok, false, String(note));
   }
@@ -108,7 +109,7 @@ test('the reject note travels in the grant, never on the command line', async ()
   const [{ verb, args, grant }] = nogg.calls;
   assert.deepEqual([verb, args.slice(0, -1)], ['reject', ['SPEC-ab12', '--grant']]);
   assert.deepEqual([grant.action, grant.ticket, grant.params, grant.session_hash],
-    ['ticket.reject', 'SPEC-ab12', { note }, '0123456789abcdef']);
+    ['ticket.reject', 'SPEC-ab12', { note, return_path: 'later' }, '0123456789abcdef']);
   assert.deepEqual([outcome.state, outcome.message],
     ['done', 'rejected the result of SPEC-ab12 (round 2); the note is on the ticket and it stays open']);
   assert.deepEqual(readdirSync(grantsDir(stateDir)), [], 'the grant is removed after the call');
@@ -119,7 +120,7 @@ test('a reject grant carries the action key with its note', async () => {
   const nogg = fakeNogg(stateDir, { outcome: 'rejected', ticket: 'SPEC-ab12', round: 1 });
   await reviewHandler('reject', { nogg, stateDir, now: () => NOW })(
     { ticket: 'SPEC-ab12', params: { note: 'x' }, key: KEY, actionId: 'a1', sessionHash: 'h' });
-  assert.deepEqual(nogg.calls[0].grant.params, { note: 'x', key: KEY });
+  assert.deepEqual(nogg.calls[0].grant.params, { note: 'x', key: KEY, return_path: 'later' });
 });
 
 test('an accept grant holds no params', async () => {
@@ -319,7 +320,7 @@ test('A repeated reject key calls nogg once, with the note only in the grant', a
   assert.ok(!calls[0].includes('forgets'));
   const grant = JSON.parse(grants()[0]);
   assert.deepEqual([grant.action, grant.ticket, grant.params], ['ticket.reject', 'SPEC-ab12',
-    { note: 'The filter forgets its value', key: KEY }]);
+    { note: 'The filter forgets its value', key: KEY, return_path: 'later' }]);
 });
 
 test('A verdict at the wrong stage is refused through the grant path', async () => {

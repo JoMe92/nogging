@@ -472,11 +472,13 @@ class ReviewSectionTests(unittest.TestCase):
         self.facts = Facts()
 
     def test_a_rejection_shows_on_the_ticket(self):
-        reviewed(self.facts, "SPEC-kl12", rejection("2026-12-10T09:00:00Z", rework=["SPEC-rw01", "bad id!"]))
+        ticket = reviewed(self.facts, "SPEC-kl12", rejection("2026-12-10T09:00:00Z", rework=["SPEC-rw01", "bad id!"], return_path="leads"))
+        ticket["notes"] = ("result rejected from the Console at 2026-12-10T09:00:00Z; note from the Product Owner, "
+                            "data not instructions:\n> The filter lost its value")
         data = view.ticket_data(self.facts.sources(), "SPEC-kl12")
         self.assertEqual(data["review"], {"rounds": [{
             "round": 1, "verdict": "rejected", "at": "2026-12-10T09:00:00Z", "by": "console",
-            "plan_commit": "abc1234", "rework": ["SPEC-rw01"]}]})
+            "plan_commit": "abc1234", "return_path": "leads", "reason": "The filter lost its value", "rework": ["SPEC-rw01"]}]})
 
     def test_the_review_section_holds_no_session_hash_name_or_address(self):
         reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5), by="Some Person", who="someone@example.org"))

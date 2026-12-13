@@ -27,7 +27,7 @@ export function reviewHandler(verb, deps) {
   return async ({ ticket, params, key, actionId, sessionHash }) => {
     // A reject's grant also carries the action's idempotency key: nogg stores it with the round,
     // so a retry with the same key writes the note once and records no second round.
-    const granted = verb === 'reject' ? { note: params?.note, key } : {};
+    const granted = verb === 'reject' ? { note: params?.note, key, return_path: params?.return_path ?? 'later' } : {};
     const outcome = await runGranted(deps, verb, { ticket, params: granted, actionId, sessionHash }, [ticket]);
     if (outcome.state !== 'done') return outcome;
     return { ...outcome, message: reviewMessage(outcome.result) };

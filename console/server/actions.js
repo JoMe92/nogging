@@ -212,6 +212,7 @@ export const BODY_RULES = Object.freeze({
     fields: {
       note: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.noteBytes
         && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
+      return_path: (v) => ['later', 'planner', 'leads'].includes(v),
     },
   },
 });

@@ -17,6 +17,17 @@ export function reviewCandidates(tickets, limit = 20) {
     .filter((ticket) => BEAD_ID.test(ticket.id));
 }
 
+/** The existing ticket.move action to defer one review, with a specific confirmation. */
+export function deferReviewRequest(ticket) {
+  if (!ticket || !BEAD_ID.test(String(ticket.id ?? '')) || ticket.kind !== 'ticket' || ticket.status !== 'open' || ticket.stage !== 'review') return null;
+  const id = safeText(ticket.id, 64);
+  const change = safeText(ticket.plan?.change ?? ticket.change, 120) || 'not linked';
+  return { name: 'ticket.move', ticket: id, fields: { to: 'deferred' }, confirm: true,
+    title: `Defer review of ${id}?`,
+    lines: [`Change: ${change}.`, 'The ticket moves to Deferred. No verdict is recorded and no work or report is changed.'],
+  };
+}
+
 const STATUS_WORDS = Object.freeze({ proven: 'proven', stale: 'stale', failed: 'failed', missing: 'missing', unknown: 'unknown' });
 
 /** One ticket's review evidence. Missing facts stay missing; none are inferred from a green CI badge. */
@@ -47,6 +58,7 @@ export function reviewEvidence(ticket) {
     round: Number.isInteger(round?.round) ? round.round : index + 1,
     verdict: ['accepted', 'rejected'].includes(round?.verdict) ? round.verdict : 'unknown',
     at: safeText(round?.at, 40), planCommit: /^[0-9a-f]{7,64}$/.test(round?.plan_commit ?? '') ? round.plan_commit : null,
+    reason: safeText(round?.reason, 4096), returnPath: ['later', 'planner', 'leads'].includes(round?.return_path) ? round.return_path : 'unknown',
     rework: asArray(round?.rework).filter((id) => typeof id === 'string').slice(0, 20).map((id) => safeText(id, 64)),
   }));
   const comparison = ticket?.plan ? planComparison(ticket) : null;

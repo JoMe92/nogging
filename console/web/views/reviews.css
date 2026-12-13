@@ -1,6 +1,7 @@
 .reviews { display: grid; gap: var(--space-4); min-width: 0; }
 .review-card { display: grid; gap: var(--space-3); min-width: 0; }
 .review-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.review-card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .review-card-head h3, .review-evidence-bead h4 { margin: 0; }
 .review-evidence-list, .review-gaps, .review-history { display: grid; gap: var(--space-3); padding-inline-start: var(--space-4); }
 .review-evidence-bead { display: grid; gap: var(--space-2); min-width: 0; }
@@ -14,5 +15,5 @@
 .review-evidence-bead .result-shots img { display: block; max-width: min(100%, 28rem); max-height: 18rem; object-fit: contain; border-radius: var(--radius-2); }
 @media (max-width: 480px) {
   .review-card-head { display: grid; }
-  .review-card-head .ds-btn { width: 100%; }
+  .review-card-actions .ds-btn { width: 100%; }
 }

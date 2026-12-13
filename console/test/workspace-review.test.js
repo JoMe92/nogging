@@ -1,14 +1,14 @@
 // TASK-NCW-029: keep review evidence bounded and separate from the human verdict.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewCandidates, reviewEvidence } from '../web/workspace-review.js';
+import { deferReviewRequest, reviewCandidates, reviewEvidence } from '../web/workspace-review.js';
 import { readReviews } from '../web/views/reviews.js';
 
 const SHA = 'a'.repeat(64);
 const ticket = (extra = {}) => ({ kind: 'ticket', id: 'SPEC-a1', stage: 'review', status: 'open', change: 'example',
   plan: { change: 'example', plan_commit: 'c'.repeat(40), release: { plan_commit: 'a'.repeat(40) },
     comparison: { plan_commit: 'c'.repeat(40), released_commit: 'a'.repeat(40), status: 'changed', paths: ['spec.md'] } },
-  review: { rounds: [{ round: 1, verdict: 'rejected', plan_commit: 'b'.repeat(40), rework: ['SPEC-r1'] }] },
+  review: { rounds: [{ round: 1, verdict: 'rejected', plan_commit: 'b'.repeat(40), rework: ['SPEC-r1'], return_path: 'leads', reason: 'Wrong behavior' }] },
   results: { beads: [{ bead_id: 'SPEC-b1', summary: 'Implemented the criterion.', pr: { number: 42, state: 'open', ci: 'passing' },
     screenshots: [{ sha256: SHA, type: 'image/png' }], checks: { technical: { stages: [{ stage: 'commit', status: 'stale', reason: 'changed file', changed_files: ['src/a.js'] }],
       scenarios: ['Criterion one'] }, handoff: { complete: true }, decision: { reason: 'CI passed; no verdict yet' } } }] }, ...extra });
@@ -25,6 +25,14 @@ test('review candidates include only open human tickets at review and stay bound
   assert.equal(reviewCandidates(Array.from({ length: 60 }, (_, i) => ({ id: `SPEC-${i}`, kind: 'ticket', status: 'open', stage: 'review' }))).length, 20);
 });
 
+test('deferring a review uses the existing confirmed ticket.move path and refuses stale tickets', () => {
+  const request = deferReviewRequest({ id: 'SPEC-a1', kind: 'ticket', status: 'open', stage: 'review', plan: { change: 'example' } });
+  assert.deepEqual(request, { name: 'ticket.move', ticket: 'SPEC-a1', fields: { to: 'deferred' }, confirm: true,
+    title: 'Defer review of SPEC-a1?', lines: ['Change: example.', 'The ticket moves to Deferred. No verdict is recorded and no work or report is changed.'] });
+  assert.equal(deferReviewRequest({ id: 'SPEC-a1', kind: 'ticket', status: 'closed', stage: 'review' }), null);
+  assert.equal(deferReviewRequest({ id: 'SPEC-a1', kind: 'task', status: 'open', stage: 'review' }), null);
+});
+
 test('review evidence keeps CI, test proof, gaps, original revision and rejection history distinct', () => {
   const model = reviewEvidence(ticket());
   assert.equal(model.change, 'example');
@@ -35,6 +43,8 @@ test('review evidence keeps CI, test proof, gaps, original revision and rejectio
   assert.deepEqual(model.gaps, ['1 required test stage is not currently proven.', 'The plan changed or its comparison is unavailable; inspect the current requirements before judging.']);
   assert.equal(model.rounds[0].verdict, 'rejected');
   assert.equal(model.rounds[0].rework[0], 'SPEC-r1');
+  assert.equal(model.rounds[0].returnPath, 'leads');
+  assert.equal(model.rounds[0].reason, 'Wrong behavior');
 });
 
 test('partial and hostile review evidence remains explicit and cannot supply an unsafe image', () => {

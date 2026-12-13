@@ -6,11 +6,12 @@ import { el, clear } from '../dom.js';
 import { button, card, emptyState, errorState, loadingState, pageHeading, panel } from '../components.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { evidenceSrc, safePrUrl, sizeLabel } from '../ticket-results.js';
-import { reviewCandidates, reviewEvidence } from '../workspace-review.js';
+import { deferReviewRequest, reviewCandidates, reviewEvidence } from '../workspace-review.js';
+import { browserDeps, runAction } from '../actions.js';
 
 const MAX_DETAILS = 20;
 
-function evidenceCard(ticket, evidence) {
+function evidenceCard(ticket, evidence, onDefer, busy) {
   const beads = evidence.beads.map((bead) => {
     const prUrl = safePrUrl(bead.pr?.url, ticket.results?.pr_host, bead.pr?.number) ?? null;
     const screenshots = bead.screenshots.map((shot) => {
@@ -38,7 +39,9 @@ function evidenceCard(ticket, evidence) {
     el('header', { class: 'review-card-head' },
       el('div', null, el('h3', null, el('a', { href: `#/ticket/${encodeURIComponent(ticket.id)}` }, ticket.title || ticket.id)),
         el('p', { class: 'detail-none' }, `${ticket.id}${evidence.change ? ` · ${evidence.change}` : ''}`)),
-      button({ label: 'Open review actions', variant: 'primary', class: 'review-open', on: { click: () => { globalThis.location.hash = `#/ticket/${encodeURIComponent(ticket.id)}`; } } })),
+      el('div', { class: 'review-card-actions' },
+        button({ label: 'Open review actions', variant: 'primary', class: 'review-open', on: { click: () => { globalThis.location.hash = `#/ticket/${encodeURIComponent(ticket.id)}`; } } }),
+        button({ label: busy ? 'Deferring…' : 'Defer review', disabled: busy, class: 'review-defer', on: { click: () => onDefer(ticket) } }))),
     panel({ title: 'Evidence', id: `review-evidence-${ticket.id}` },
       beads.length ? el('ul', { class: 'task-list review-evidence-list' }, beads) : el('p', { class: 'review-gap' }, 'No scoped implementation evidence is available.')),
     panel({ title: 'Acceptance gaps and changed requirements', id: `review-gaps-${ticket.id}` },
@@ -51,6 +54,8 @@ function evidenceCard(ticket, evidence) {
     panel({ title: 'Review history', id: `review-history-${ticket.id}` },
       evidence.rounds.length ? el('ol', { class: 'review-history' }, evidence.rounds.map((round) => el('li', null,
         `Round ${round.round}: ${round.verdict}${round.at ? ` at ${round.at}` : ''}`,
+        ` · return path: ${round.returnPath}`,
+        round.reason ? ` · reason: ${round.reason}` : '',
         round.planCommit ? ` · plan ${round.planCommit}` : '', round.rework.length ? ` · rework ${round.rework.join(', ')}` : '')))
         : el('p', { class: 'detail-none' }, 'No prior review rounds.')));
 }
@@ -76,12 +81,16 @@ export async function readReviews(read = readJson) {
 export function reviewsNodes(state) {
   if (state.loading) return [loadingState({ title: 'Loading Reviews…', hint: 'Open tickets at stage review' })];
   if (state.failure && state.tickets.length === 0) return [errorState({ title: 'Reviews are unavailable', text: state.failure })];
-  if (state.tickets.length === 0) return [emptyState({ title: 'Nothing waits for review', text: 'Open feature tickets appear here after their implementation enters review.' })];
+  if (state.tickets.length === 0) return [
+    state.notice ? el('p', { class: 'review-notice', role: 'status' }, state.notice) : null,
+    emptyState({ title: 'Nothing waits for review', text: 'Open feature tickets appear here after their implementation enters review.' }),
+  ].filter(Boolean);
   return [
+    state.notice ? el('p', { class: 'review-notice', role: 'status' }, state.notice) : null,
     state.failure ? el('p', { class: 'detail-none', role: 'status' }, `Some review evidence could not be refreshed: ${state.failure}`) : null,
     state.omitted ? el('p', { class: 'detail-none' }, `${state.omitted} more review tickets were omitted to keep this read bounded.`) : null,
     state.fetchedAt ? el('p', { class: 'freshness', role: 'status' }, `Updated ${freshnessText({ fetched_at: state.fetchedAt }, Date.now(), 'reviews')}.`) : null,
-    ...state.tickets.map(({ ticket, evidence }) => evidenceCard(ticket, evidence)),
+    ...state.tickets.map(({ ticket, evidence }) => evidenceCard(ticket, evidence, state.onDefer, state.busyId === ticket.id)),
   ].filter(Boolean);
 }
 
@@ -91,14 +100,29 @@ registerView('reviews', {
     const body = el('div', { class: 'reviews' });
     const refresh = button({ label: 'Refresh' });
     container.append(pageHeading('Reviews', { actions: refresh }), body);
-    const state = { loading: true, failure: null, tickets: [], omitted: 0, fetchedAt: null };
+    const state = { loading: true, failure: null, tickets: [], omitted: 0, fetchedAt: null, notice: '', busyId: null };
     const paint = () => { clear(body); body.append(...reviewsNodes(state)); };
+    const deferReview = async (ticket) => {
+      if (state.busyId) return;
+      state.busyId = ticket.id;
+      state.notice = '';
+      paint();
+      const request = deferReviewRequest(ticket);
+      const action = request ? await runAction(request, browserDeps()) : { state: 'refused', message: 'the ticket is no longer at review' };
+      state.notice = action.state === 'done' ? `${ticket.id} was set aside for later.`
+        : action.state === 'cancelled' ? '' : `The review was not deferred: ${action.message || action.code || action.state}.`;
+      state.busyId = null;
+      const refreshed = await readReviews();
+      Object.assign(state, refreshed, { loading: false, onDefer: deferReview });
+      paint();
+    };
     const load = async () => {
       refresh.disabled = true;
       state.loading = true;
       paint();
       const result = await readReviews();
       Object.assign(state, result, { loading: false });
+      state.onDefer = deferReview;
       refresh.disabled = false;
       paint();
     };
