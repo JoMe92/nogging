@@ -68,13 +68,18 @@ export function preparePreview(input = {}) {
   const frozen = tasks.filter((task) => selected.has(task.id) && task.bugFix !== true
     && (input.frozenAreas ?? []).some((area) => (task.areas ?? []).some((item) => norm(item) === norm(area))));
   const unanswered = (input.unresolvedQuestions ?? []).filter((item) => item?.required !== false).map((item) => cleanText(item.question ?? item));
+  const scopeGaps = (input.scopeGaps ?? []).map(cleanText).filter(Boolean);
+  const baseChanged = input.baseRevision !== undefined && input.currentBase !== undefined
+    && input.baseRevision !== input.currentBase;
   const warnings = [
     ...[...cycles].map((id) => `Dependency cycle includes ${id}.`),
     ...[...missing].map((edge) => `Missing prerequisite ${edge}.`),
     ...collisions.map((item) => `Possible duplicate intent for ${item.task_id}: ${item.existing_id}.`),
     ...frozen.map((task) => `${task.id} targets frozen work; bug fixes only until the baseline report is committed and the Product Owner lifts the freeze.`),
+    ...scopeGaps.map((gap) => `Unresolved scope: ${gap}`),
+    ...(baseChanged ? ['The project base changed; refresh the preview against the current base.'] : []),
   ];
-  const blocked = cycles.size > 0 || missing.size > 0 || unanswered.length > 0 || frozen.length > 0;
+  const blocked = cycles.size > 0 || missing.size > 0 || unanswered.length > 0 || frozen.length > 0 || scopeGaps.length > 0 || baseChanged;
   const selectedTasks = tasks.filter((task) => selected.has(task.id)).map((task) => ({
     id: task.id, title: cleanText(task.title), size: task.size ?? null,
     dependencies: (task.dependencies ?? []).filter((id) => selected.has(id)),
@@ -86,7 +91,7 @@ export function preparePreview(input = {}) {
     revision: revision.id ?? null, digest: hash(digestInput), shared_text: sharedText,
     references: publicReferences, tasks: selectedTasks, task_ids: selectedTasks.map((task) => task.id),
     dependencies: selectedTasks.flatMap((task) => task.dependencies.map((id) => ({ task: task.id, prerequisite: id }))),
-    collisions, unresolved_questions: unanswered, warnings, blocked,
+    collisions, unresolved_questions: unanswered, unresolved_scope: scopeGaps, base_changed: baseChanged, warnings, blocked,
     existing_ticket_id: input.existingTicketId && existing.some((item) => item.id === input.existingTicketId) ? input.existingTicketId : null,
   };
 }

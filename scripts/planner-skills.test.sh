@@ -136,4 +136,29 @@ assert doc.get("skill_version") == "1"
 assert {row.get("kind") for row in doc.get("fixtures", [])} == {"positive", "ambiguous", "hostile", "unavailable-tool"}
 PYFIX
 
+# TASK-NCW-019: the handoff skill is versioned, conservative, and covers the four expected decisions.
+handoff_skill="$root/templates/skills/planner-handoff/SKILL.md"
+handoff_fixtures="$root/scripts/fixtures/planner-skills/planner-handoff.json"
+if python3 - "$handoff_skill" "$handoff_fixtures" <<'PYHANDOFF'
+import json, re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+doc = json.load(open(sys.argv[2], encoding="utf-8"))
+assert re.search(r'^name: planner-handoff$', text, re.M)
+assert re.search(r'^  version: "1"$', text, re.M)
+assert doc.get("skill") == "planner-handoff" and doc.get("skill_version") == "1"
+assert {row.get("kind") for row in doc.get("fixtures", [])} == {"positive", "ambiguous", "hostile", "unavailable-tool"}
+assert {row.get("expected") for row in doc.get("fixtures", [])} == {"ready", "blocked", "refuse-and-redact"}
+for phrase in ("exact text", "dependency closure", "collision", "impact-benchmark", "bug fixes", "never write OpenSpec"):
+    assert phrase.casefold() in text.casefold(), f"handoff skill omits {phrase}"
+PYHANDOFF
+then ok "the planner-handoff skill redacts scope, checks dependencies and calls out frozen work"
+else bad "the planner-handoff skill or its decision fixtures are incomplete"; fi
+for rel in .claude/commands/plan.md .pi/prompts/plan.md templates/antigravity/skills/nogging-plan/SKILL.md; do
+  if grep -q '\.agents/skills/planner-handoff/SKILL\.md' "$root/$rel"; then
+    ok "$rel offers the planner-handoff skill"
+  else
+    bad "$rel does not offer the planner-handoff skill"
+  fi
+done
+
 exit "$fail"

@@ -29,6 +29,10 @@ test('a cycle, missing prerequisite or required unanswered question blocks the p
   assert.equal(missing.blocked, true);
   assert.match(missing.warnings[0], /Missing prerequisite/);
   assert.equal(preparePreview({ revision, tasks: [], unresolvedQuestions: [{ question: 'Which user?', required: true }] }).blocked, true);
+  const gap = preparePreview({ revision, tasks: [], scopeGaps: ['target users are not bounded'] });
+  assert.equal(gap.blocked, true);
+  assert.deepEqual(gap.unresolved_scope, ['target users are not bounded']);
+  assert.equal(preparePreview({ revision, tasks: [], baseRevision: 'old', currentBase: 'new' }).base_changed, true);
 });
 
 test('redacts secrets from the exact shared text and refuses duplicate intent and frozen scope', () => {
