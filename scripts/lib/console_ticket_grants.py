@@ -34,15 +34,16 @@ CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
-               "answer", "transfer")
+               "answer", "transfer", "automation")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
-           "queue": "ticket.queue", "answer": "ticket.answer", "transfer": "ticket.transfer"}
+           "queue": "ticket.queue", "answer": "ticket.answer", "transfer": "ticket.transfer",
+           "automation": "ticket.automation"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue", "answer", "transfer")
+                "queue", "answer", "transfer", "automation")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "transfer")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "transfer", "automation")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -71,6 +72,10 @@ GRANT_PARAMS = {
     # digest the owner confirmed, the project, the target (`new` or the previewed ticket), the title
     # and the brief, the preview's exact shared text, which never travels in an argument.
     "ticket.transfer": ("receipt", "digest", "project", "target", "title", "brief"),
+    # An automation write (console-product-workspace TASK-NCW-027): the op and the automation version it
+    # was read at, then the op's own fields: the whole policy, a pause reason, or the ticket and the
+    # release scope digest an enrolment binds. The target ticket travels here, never as `--ticket`.
+    "ticket.automation": ("op", "version", "policy", "reason", "target", "digest"),
     # A planning-chat turn (console-product-workspace TASK-NCW-008): the chat, the client's request
     # id, the model and effort, and the SHA-256 of the message, which itself arrives on stdin.
     # A turn of another client than Pi (TASK-NCW-012) also names it: `runtime` (GRANT_PARAMS_OPTIONAL).
@@ -83,7 +88,8 @@ GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
 GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
-GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind")}
+GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind"),
+                       "ticket.automation": ("op", "version")}
 
 
 class GateRefused(Exception):

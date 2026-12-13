@@ -8653,7 +8653,7 @@ def console_ticket_sources(api, records, signals, now_fn):
         plan_commit=console_ticket_plan_commit, plan_compare=comparer.compare,
         worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
         ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
-        results=console_ticket_results(now_fn))
+        results=console_ticket_results(now_fn), automation_inputs=lambda: console_automation_inputs(api, signals, now_fn))
 
 def console_evidence_root():
     """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
@@ -8916,6 +8916,69 @@ def console_ticket_queue(api, args, grant, via, records, now_fn):
         return cq.write_queue(tickets.queue_facts(src, rows, graph, open_changes), fields, queue_writes, now_fn())
     try:
         cq.check_fields(fields)   # the fields first: nothing is read or locked for a malformed write
+        return _roadmap_plan_locked(write)
+    except plans.PlanRefused as refused:
+        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
+
+
+def console_automation_inputs(api, signals, now_fn):
+    """The usage and setup facts an enabled automation policy checks (TASK-NCW-027), all read only and
+    local: the loops as `nogg api loops` lists them, today's metered tokens (None when the store is
+    absent or the total partial) and each harness's quota windows from `nogg api usage`. Never a probe."""
+    try:
+        loops = console_loops_data(api, signals).get("loops") or []
+    except Exception:
+        loops = []
+    usage = console_usage_data(now_fn)
+    tokens = usage.get("tokens") or {}
+    total = ((tokens.get("today") or {}).get("total") or {}) if tokens.get("state") == "ok" else {}
+    today = total.get("total_tokens") if total and not total.get("partial") else None
+    quota = {entry.get("harness"): entry for entry in (usage.get("quota") or {}).get("harnesses") or []
+             if isinstance(entry, dict)}
+    return {"loops": loops, "tokens_today": today, "quota": quota}
+
+
+def console_ticket_automation(api, args, grant, via, records, now_fn):
+    """`nogg ticket automation --policy-file F | --pause | --resume | --enrol T --digest D | --withdraw T`
+    behind the gate (TASK-NCW-027): the fields from the grant (a command-line field must equal it) or the
+    operator's flags, then, under the roadmap write lock, one read of the Beads and the release scopes and
+    the decision of console_automation. An allowed write is one Beads update of the plan record's
+    `nogg_automation` under the fixed actor. It releases, starts, merges and signs nothing."""
+    import console_api_tickets as tickets
+    import console_automation as automation
+    import console_roadmap_plan as plans
+    import console_ticket_grants as grants
+    import session_signals as signals
+    given = {}
+    if args.policy_file is not None:
+        try:
+            with open(args.policy_file, encoding="utf-8") as handle:
+                given.update(op="policy", policy=json.loads(handle.read(16 * 1024 + 1)[:16 * 1024]))
+        except (OSError, ValueError):
+            raise grants.GateRefused("usage", "--policy-file names a readable JSON policy") from None
+    for op in ("pause", "resume"):
+        if getattr(args, f"auto_{op}", False):
+            given["op"] = op
+    if args.auto_reason is not None:
+        given["reason"] = args.auto_reason
+    for op in ("enrol", "withdraw"):
+        if getattr(args, f"auto_{op}", None) is not None:
+            given.update(op=op, target=getattr(args, f"auto_{op}"))
+    if args.auto_digest is not None:
+        given["digest"] = args.auto_digest
+    if args.automation_version is not None:
+        given["version"] = int(args.automation_version) if args.automation_version.isdigit() else args.automation_version
+    fields = grants.bind_params(grant, given)
+    src = console_ticket_sources(api, records, signals, now_fn)
+    writes = _roadmap_plan_writes(_ticket_actor(via), key=automation.AUTOMATION_KEY)
+    clean = lambda text: signals.scrub_secrets(redact(text))
+    def write(rows):
+        graph = tickets.build_graph(rows, [])
+        facts = tickets.automation_facts(src, rows, graph, None)
+        return automation.write_automation(facts, fields, automation.AutomationWrites(writes.create, writes.update),
+                                           via, clean)
+    try:
+        automation.check_fields(fields)   # the fields first: nothing is read or locked for a malformed write
         return _roadmap_plan_locked(write)
     except plans.PlanRefused as refused:
         raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
@@ -9516,6 +9579,8 @@ def console_ticket_command(args):
             data = console_ticket_roadmap(api, args, claimed.get("doc"), via, records, now_fn)
         elif args.verb == "queue":
             data = console_ticket_queue(api, args, claimed.get("doc"), via, records, now_fn)
+        elif args.verb == "automation":
+            data = console_ticket_automation(api, args, claimed.get("doc"), via, records, now_fn)
         elif args.verb == "answer":
             data = console_ticket_answer(api, args, claimed.get("doc"), via, now_fn)
         elif args.verb == "transfer":
@@ -20459,6 +20524,23 @@ def main():
     tqueue.add_argument("--version", dest="queue_version", default=None, metavar="V",
                         help="the queue version it was read at (nogg api roadmap: queue.version)")
     tqueue.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tauto = ticket_sub.add_parser("automation", help="set the automation policy, pause or resume automatic "
+                                  "starts, or enrol or withdraw one released ticket (the operator or a Console grant)")
+    taop = tauto.add_mutually_exclusive_group()
+    taop.add_argument("--policy-file", dest="policy_file", default=None, metavar="FILE",
+                      help="replace the whole policy with this JSON object (nogg api roadmap: automation.policy)")
+    taop.add_argument("--pause", dest="auto_pause", action="store_true", help="pause new automatic starts")
+    taop.add_argument("--resume", dest="auto_resume", action="store_true", help="resume automatic starts")
+    taop.add_argument("--enrol", dest="auto_enrol", default=None, metavar="TICKET",
+                      help="enrol this released ticket's exact scope for automatic starts")
+    taop.add_argument("--withdraw", dest="auto_withdraw", default=None, metavar="TICKET",
+                      help="withdraw this ticket's enrolment")
+    tauto.add_argument("--reason", dest="auto_reason", default=None, help="why starts are paused (with --pause)")
+    tauto.add_argument("--digest", dest="auto_digest", default=None,
+                       help="the release scope digest the enrolment binds (nogg api ticket: release scope digest)")
+    tauto.add_argument("--version", dest="automation_version", default=None, metavar="V",
+                       help="the automation version it was read at (nogg api roadmap: automation.version)")
+    tauto.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     tanswer = ticket_sub.add_parser("answer", help="answer the current question of one live Lead with a verified "
                                     "receipt (the operator or a Console grant)")
     tanswer.add_argument("--session", default=None, help="the Lead session (nogg api question <session>: session)")
