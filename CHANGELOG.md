@@ -11,7 +11,7 @@ and GitHub Releases for that history.
 
 ### Added
 
-- Let trusted, writable Pi planning sessions use `web_search` only after the authenticated Console owner approves the exact normalized, secret-scrubbed query. The host broker keeps the provider key out of Pi and returns bounded, untrusted snippets; restricted, read-only and loop sessions do not get the tool. (SPEC-ayap)
+- A trusted, writable Pi planning session with `web-fetch` enabled can use `web_search` only after the owner approves the exact, secret-scrubbed query in the Console Inbox; a Pi dialog cannot approve it. The host broker reads the Brave key from a private file descriptor or read-once 0600 file, never argv or environment; Pi starts with an explicit environment allowlist without `NOGG_ROOT`; broker reads are capped at 4 KiB and 5 s with two searches at a time. Up to five bounded, untrusted snippets return with citation URLs; restricted, read-only and loop sessions do not get the tool. (SPEC-ayap)
 
 ### Fixed
 
@@ -80,6 +80,7 @@ and GitHub Releases for that history.
 ### Security
 
 - Pi public-repository analysis strips invisible Unicode tag characters, U+2028/U+2029, variation selectors and soft hyphen; refuses scratch paths under the working directory, session root or Git checkout; and enforces receive, tree and process-group bounds including grandchild cleanup. (SPEC-xbo9)
+=======
 
 ## [3.13.0] - 2026-12-13
 
