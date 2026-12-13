@@ -180,6 +180,14 @@ test('a long image dictionary holding the word obj is still an image, not text',
   assert.equal(pdfText(doc).text, 'seen');
 });
 
+test('a long run of digits before a stream costs linear time', () => {
+  const doc = Buffer.from(`%PDF-1.4\n${'1 '.repeat(100_000)}${'9'.repeat(200_000)} obj << >> stream\nBT (seen) Tj ET\nendstream endobj\n`, 'latin1');
+  const started = process.hrtime.bigint();
+  assert.equal(pdfText(doc).text, 'seen');
+  const ms = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(ms < 2000, `took ${ms} ms`);
+});
+
 test('an active name hidden behind a non-Flate filter chain is refused', () => {
   const hex = Buffer.from('<< /S /JavaScript /JS (x) >>').toString('hex');
   const doc = Buffer.from(`%PDF-1.4\n1 0 obj << /Filter /ASCIIHexDecode >> stream\n${hex}>\nendstream endobj\n`, 'latin1');

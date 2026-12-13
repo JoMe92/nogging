@@ -316,8 +316,12 @@ export function pdfText(bytes) {
     const between = raw.slice(after, found.index);
     // The dictionary starts at the last object header: a bare `obj` inside a string of the
     // dictionary (an image's long padding, say) does not cut its /Subtype off.
+    // Linear: walk back over each `obj` and look at no more than 32 bytes before it.
     let header = -1;
-    for (const h of between.matchAll(/\d+\s+\d+\s+obj\b/g)) header = h.index;
+    for (let at = between.lastIndexOf('obj'); at >= 0; at = at > 0 ? between.lastIndexOf('obj', at - 1) : -1) {
+      if (/\w/.test(between[at + 3] ?? '')) continue;
+      if (/\d\s+\d+\s+$/.test(between.slice(Math.max(0, at - 32), at))) { header = at; break; }
+    }
     const dict = header < 0 ? between : between.slice(header);
     pattern.lastIndex = end + 9;
     after = end + 9;
