@@ -62,7 +62,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
 
 ## 3. Planner Evidence
 
-- [ ] TASK-NCW-014 [complex] [security] [~760 loc] Find project evidence with verifiable source references.
+- [x] TASK-NCW-014 [complex] [security] [~760 loc] Find project evidence with verifiable source references.
   Follow design §4–5 and the planner-evidence requirement with the same title. Build project-only lookup over bounded repository snapshots and explicitly allowed Bead and OpenSpec fields. Link claims to paths, commit and exact excerpt. Let the owner inspect, pin, remove and refresh stale evidence. Keep non-selected private history out.
   Tests: small (source deduplication, exclusions and changed commits). Medium (local lookup with outbound network disabled and a missing source). Check: scripts/planner-project-search.test.sh, console/test/planner-sources.test.js.
 
