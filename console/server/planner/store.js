@@ -14,7 +14,7 @@
 // repositories never answers there.
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  closeSync, constants, fstatSync, linkSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
+  closeSync, constants, fstatSync, futimesSync, linkSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDir } from '../secret.js';
@@ -195,7 +195,40 @@ export function withFileLock(lock, fn, { waitMs = LOCK_WAIT_MS, staleMs = LOCK_S
   const run = () => {
     let result;
     try { result = fn(); } catch (error) { release(); throw error; }
-    if (result && typeof result.then === 'function') return Promise.resolve(result).finally(release);
+    if (result && typeof result.then === 'function') {
+      let fd;
+      let timer;
+      try {
+        fd = openSync(lock, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+        const held = fstatSync(fd);
+        const current = lstatSync(lock);
+        const document = JSON.parse(readFileSync(fd, 'utf8'));
+        if (!held.isFile() || held.dev !== current.dev || held.ino !== current.ino || document.nonce !== nonce) {
+          closeSync(fd);
+          fd = undefined;
+        } else {
+          const refresh = () => {
+            try {
+              const pathStat = lstatSync(lock);
+              if (pathStat.dev === held.dev && pathStat.ino === held.ino) {
+                const at = new Date();
+                futimesSync(fd, at, at);
+              }
+            } catch { /* release or takeover already replaced this lock */ }
+          };
+          timer = setInterval(refresh, Math.max(1, Math.floor(staleMs / 3)));
+          timer.unref?.();
+        }
+      } catch {
+        if (fd !== undefined) closeSync(fd);
+        fd = undefined;
+      }
+      return Promise.resolve(result).finally(() => {
+        if (timer) clearInterval(timer);
+        if (fd !== undefined) closeSync(fd);
+        release();
+      });
+    }
     release();
     return result;
   };
