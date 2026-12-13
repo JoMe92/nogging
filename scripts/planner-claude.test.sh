@@ -118,12 +118,12 @@ chat=0123456789abcdef0123456789abcdef
 
 # grant <id> <message> [chat] [runtime]: a planner.turn grant of a Claude turn for that message.
 grant() {
-  python3 - "$grants/$1.json" "$2" "${3:-$chat}" "${4:-claude}" <<'PY'
+  python3 - "$grants/$1.json" "$2" "${3:-$chat}" "${4:-claude}" "${5:-$2}" <<'PY'
 import datetime as dt, hashlib, json, os, sys
-path, message, chat, runtime = sys.argv[1:5]
+path, message, chat, runtime, digest_message = sys.argv[1:6]
 now = dt.datetime.now(dt.timezone.utc)
 params = {"chat": chat, "request": "req-00000001", "provider": "anthropic", "model": "claude-opus-5-5", "thinking": "high",
-          "message_sha256": hashlib.sha256(message.encode()).hexdigest(), "runtime": runtime}
+          "message_sha256": hashlib.sha256(digest_message.encode()).hexdigest(), "runtime": runtime}
 doc = {"action": "planner.turn", "ticket": None, "created_at": now.isoformat(),
        "expires_at": (now + dt.timedelta(seconds=120)).isoformat(), "action_id": "a", "session_hash": "h", "params": params}
 fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -273,8 +273,8 @@ check "$events" "$work/bin/claude.log" "status=failed,code=session_missing" >/de
 [[ -z "$(find "$work/bin/projects" -name '01234567-*')" ]] || { echo "FAIL - a missing session was replaced"; exit 1; }
 echo "ok   - a missing Claude conversation is reported, never silently replaced"
 
-# A Pi grant is not a Claude turn, and an unknown client is refused.
-grant 14141414141414141414141414141414 "hello" "$chat" codex
+# A Codex grant bound to another message is rejected before this host's missing CLI is revealed.
+grant 14141414141414141414141414141414 "hello" "$chat" codex "not hello"
 events="$(turn normal 14141414141414141414141414141414 "hello" hold 2>/dev/null || true)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1])[-1]; assert d["code"]=="bad_grant", d' "$events"
 echo out >"$work/bin/auth"
@@ -289,7 +289,8 @@ caps="$(cd "$repo" && PATH="$work/bin:$PATH" NOGGING_ROOT="$repo" PI_NOGG_AUTH_C
 python3 -c '
 import json,sys
 d=json.loads(sys.argv[1])["data"]
-assert d["runtime"]=="pi" and [c["runtime"] for c in d["clients"]]==["pi","claude"], d
+assert d["runtime"]=="pi" and [c["runtime"] for c in d["clients"]]==["pi","claude","codex"], d
+assert not next(c for c in d["clients"] if c["runtime"]=="codex")["available"], d["clients"]
 claude=d["clients"][1]
 assert not claude["available"] and "signed in" in claude["reason"] and claude["tools"]==[], claude
 assert all(m["reason"] for m in claude["modes"] if not m["available"]), claude["modes"]
