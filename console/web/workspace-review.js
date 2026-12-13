@@ -61,9 +61,20 @@ export function reviewEvidence(ticket) {
     reason: safeText(round?.reason, 4096), returnPath: ['later', 'planner', 'leads'].includes(round?.return_path) ? round.return_path : 'unknown',
     rework: asArray(round?.rework).filter((id) => typeof id === 'string').slice(0, 20).map((id) => safeText(id, 64)),
   }));
+  const criteria = asArray(results?.criteria).slice(0, 500).map((item) => ({
+    id: safeText(item?.id, 400), requirement: safeText(item?.requirement, 200), title: safeText(item?.title, 200),
+    status: ['current', 'failed', 'absent', 'conflicting', 'superseded'].includes(item?.status) ? item.status : 'absent',
+    reason: safeText(item?.reason, 120),
+    evidence: asArray(item?.evidence).slice(0, 20).filter((entry) => BEAD_ID.test(String(entry?.bead_id ?? ''))
+      && /^[0-9a-f]{40,64}$/.test(entry?.tested_revision ?? '')
+      && ['passed', 'failed'].includes(entry?.result) && ['summary', 'screenshot'].includes(entry?.source))
+      .map((entry) => ({ beadId: entry.bead_id, revision: entry.tested_revision, result: entry.result,
+        source: entry.source, ageSeconds: Number.isInteger(entry.age_seconds) && entry.age_seconds >= 0 ? entry.age_seconds : null })),
+  })).filter((item) => item.id);
   const comparison = ticket?.plan ? planComparison(ticket) : null;
   const gaps = [];
   if (beads.length === 0) gaps.push('No scoped implementation evidence is available.');
+  if (criteria.some((item) => item.status !== 'current')) gaps.push(`${criteria.filter((item) => item.status !== 'current').length} approved criterion(s) lack unambiguous current passing evidence.`);
   if (incomplete.length) gaps.push(`${incomplete.length} required test stage${incomplete.length === 1 ? ' is' : 's are'} not currently proven.`);
   if (ciUnclear.length) gaps.push(`CI is not confirmed passing for ${ciUnclear.join(', ')}.`);
   if (missingScreenshots.length) gaps.push(`No screenshot evidence for ${missingScreenshots.join(', ')}.`);
@@ -73,9 +84,11 @@ export function reviewEvidence(ticket) {
   const releaseCommit = ticket?.plan?.release?.plan_commit;
   return {
     change: safeText(ticket?.plan?.change ?? ticket?.change, 120),
+    criteriaAvailable: Array.isArray(results?.criteria),
+    approvedRevision: /^[0-9a-f]{40,64}$/.test(results?.approved_revision ?? '') ? results.approved_revision : null,
     originalRevision: /^[0-9a-f]{7,64}$/.test(planCommit ?? '') ? planCommit : null,
     releasedRevision: /^[0-9a-f]{7,64}$/.test(releaseCommit ?? '') ? releaseCommit : null,
     comparison: comparison ? { status: comparison.status, headline: safeText(comparison.headline), next: safeText(comparison.next) } : null,
-    beads, gaps, rounds,
+    beads, criteria, gaps, rounds,
   };
 }

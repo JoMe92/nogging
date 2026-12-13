@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,9 +62,9 @@ class ResultsTests(unittest.TestCase):
             evidence_root=self.root, gh=self.gh, clean=lambda text: text.replace("someone@example.org", "<address>"),
             cache=results.PrCache(self.base / "cache", now=self.clock) if cache else None)
 
-    def store(self, bead, summary=None, shots=()):
+    def store(self, bead, summary=None, shots=(), criteria=None):
         items = ([ev.check_summary("s.md", summary)] if summary else []) + [ev.check_screenshot("x.png", s) for s in shots]
-        ev.store(self.root, bead, items, NOW)
+        ev.store(self.root, bead, items, NOW, criteria=criteria)
 
     def test_the_pr_number_from_a_signal_and_from_notes(self):
         done = {"event": "done", "excerpt": "PR #482 open"}
@@ -233,6 +234,91 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual(view["handoff"]["reason"], "pull request #482 open, CI passing")
         schema = json.loads((SCHEMAS / "ticket.schema.json").read_text())
         self.assertTrue(helpers.validate_subset(data, schema["$defs"]["results"], schema))
+
+    def test_approved_criterion_checklist_links_only_explicit_current_revision_proof(self):
+        spec = "openspec/changes/demo/specs/search/spec.md"
+        files = [{"path": spec, "text": "## Search\n\n### Requirement: Empty search\n\n"
+                 "#### Scenario: No matches\n\n- **WHEN** none\n- **THEN** empty\n\n"
+                 "#### Scenario: Results exist\n\n- **WHEN** yes\n- **THEN** show them\n"}]
+        criteria = results.criterion_snapshot(files)
+        self.assertEqual(len(criteria), 2)
+        self.assertEqual(criteria[0]["id"], f"{spec}#empty-search--no-matches")
+        ref = criteria[0]["id"]
+        ref_record = {"id": ref, "tested_revision": "a" * 40, "result": "passed", "source": "summary"}
+        self.store("SPEC-a1", summary=b"Checked.", criteria=[{**ref_record, "at": "2026-12-10T12:00:00Z"}])
+        beads = [{"bead_id": "SPEC-a1", **results.bead_evidence(self.root, "SPEC-a1", str)}]
+        view = results.criteria_view(criteria, beads, "a" * 40, NOW)
+        self.assertEqual([row["status"] for row in view], ["current", "absent"])
+        source = self.sources()
+        source.criteria = lambda change, revision: criteria
+        data = results.results_data([{"bead_id": "SPEC-a1", "notes": "", "signal": None,
+                                      "change": "demo", "approved_revision": "a" * 40}], source)
+        self.assertEqual([row["status"] for row in data["criteria"]], ["current", "absent"])
+
+    def test_conflicting_checks_and_old_revision_stay_visible(self):
+        criterion = {"id": "specs/search/spec.md#empty-search--no-matches", "requirement": "Empty search", "title": "No matches"}
+        linked = [
+            {"id": criterion["id"], "tested_revision": "a" * 40, "result": "passed", "source": "summary",
+             "at": "2026-12-10T12:00:00Z", "bead_id": "SPEC-a1"},
+            {"id": criterion["id"], "tested_revision": "a" * 40, "result": "failed", "source": "screenshot",
+             "at": "2026-12-10T12:00:00Z", "bead_id": "SPEC-a2"},
+        ]
+        view = results.criteria_view([criterion], [{"criteria": linked, "bead_id": "SPEC-a1"}], "a" * 40, NOW)
+        self.assertEqual(view[0]["status"], "conflicting")
+        linked[1]["tested_revision"] = "b" * 40
+        view = results.criteria_view([criterion], [{"criteria": linked, "bead_id": "SPEC-a1"}], "a" * 40, NOW)
+        self.assertEqual(view[0]["status"], "current")
+        self.assertEqual(len(view[0]["evidence"]), 2, "the older record remains inspectable")
+        view = results.criteria_view([criterion], [{"criteria": [linked[1]], "bead_id": "SPEC-a1"}], "a" * 40, NOW)
+        self.assertEqual(view[0]["status"], "superseded")
+
+    def test_criterion_parser_refuses_unsafe_or_oversized_sources(self):
+        self.assertIsNone(results.criterion_snapshot([{"path": "openspec/changes/demo/specs/../spec.md", "text": ""}]))
+        self.assertIsNone(results.criterion_snapshot([{"path": "openspec/changes/demo/specs/search/spec.md",
+                                                        "text": "x" * (results.CRITERION_FILE_BYTES + 1)}]))
+
+    def test_duplicate_scenario_names_get_distinct_local_identities(self):
+        path = "openspec/changes/demo/specs/search/spec.md"
+        criteria = results.criterion_snapshot([{"path": path, "text": "### Requirement: Search\n"
+            "#### Scenario: Empty\n- **WHEN** a\n#### Scenario: Empty\n- **WHEN** b\n"}])
+        self.assertEqual([item["id"] for item in criteria],
+                         [f"{path}#search--empty", f"{path}#search--empty-2"])
+
+    def test_two_released_revisions_keep_old_proof_and_manual_decision_separate(self):
+        project = self.base / "project"
+        project.mkdir()
+        def git(*args):
+            return subprocess.run(["git", "-C", str(project), *args], check=True, capture_output=True,
+                                  text=True, timeout=5).stdout.strip()
+        git("init", "-q")
+        git("config", "user.name", "Evidence Test")
+        git("config", "user.email", "evidence@example.invalid")
+        path = "openspec/changes/demo/specs/search/spec.md"
+        spec_path = project / path
+        spec_path.parent.mkdir(parents=True)
+        spec_path.write_text("### Requirement: Empty search\n#### Scenario: No matches\n- **WHEN** empty\n", encoding="utf-8")
+        git("add", path)
+        git("commit", "-qm", "release one")
+        first = git("rev-parse", "HEAD")
+        spec_path.write_text("### Requirement: Empty search\n#### Scenario: No matches\n- **WHEN** empty\n"
+                             "#### Scenario: Whitespace query\n- **WHEN** spaces\n", encoding="utf-8")
+        git("add", path)
+        git("commit", "-qm", "release two")
+        second = git("rev-parse", "HEAD")
+        def snapshot(revision):
+            text = git("show", f"{revision}:{path}")
+            return results.criterion_snapshot([{"path": path, "text": text}])
+        earlier = snapshot(first)
+        later = snapshot(second)
+        self.store("SPEC-a1", summary=b"Reviewed the first release.", criteria=[
+            {"id": earlier[0]["id"], "tested_revision": first, "result": "passed", "source": "summary"}])
+        bead = {"bead_id": "SPEC-a1", **results.bead_evidence(self.root, "SPEC-a1", str)}
+        view = results.criteria_view(later, [bead], second, NOW)
+        self.assertEqual([item["status"] for item in view], ["superseded", "absent"])
+        owner_review = {"rounds": [{"verdict": "accepted", "plan_commit": first}]}
+        self.assertEqual(owner_review["rounds"][0]["verdict"], "accepted")
+        self.assertEqual([item["status"] for item in view], ["superseded", "absent"],
+                         "a manual decision does not change the evidence state")
 
     def test_a_broken_check_view_reads_null_and_the_rest_stays(self):
         source = self.sources()

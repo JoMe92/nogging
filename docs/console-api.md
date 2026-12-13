@@ -622,6 +622,14 @@ linked change, each with
 - `summary` and `summary_at`: the stored summary, scrubbed like every ticket text, and when it was
   stored;
 - `screenshots`: `sha256`, `type`, `size` and `at` per stored screenshot (no file name);
+- `criteria` on each Bead: explicit `{id, tested_revision, result, source, at}` references saved
+  with evidence; older records without references remain unlinked. `nogg evidence add` accepts
+  one reference per command using `--criterion-ref`, `--tested-revision` and `--criterion-result`;
+- `approved_revision` and `criteria` on the results section: the full released plan commit and its
+  read-only scenario checklist. Each criterion reports `current`, `failed`, `absent`, `conflicting`
+  or `superseded`, with the linked evidence source, tested SHA, result, timestamp and age. A `null`
+  checklist means the exact source could not be read; an empty list means no structured scenarios
+  were present;
 - `checks`: the view of `nogg bead checks <id> --json` (see [Work context](work-context.md#checks)),
   with the same reason strings, or `null` when it could not be built. `technical` holds `current`
   (where the Bead's work was read, its head and how many paths differ from it) and per stage

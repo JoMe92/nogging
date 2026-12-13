@@ -851,6 +851,41 @@
           "description": "The only host a PR url may point at: github.com, or gh's GH_HOST.",
           "type": "string"
         },
+        "approved_revision": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+        "criteria": {
+          "description": "Read-only criterion proof for the exact released plan revision.",
+          "type": ["array", "null"],
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": ["id", "requirement", "title", "status", "reason", "evidence"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"type": "string", "maxLength": 400},
+              "requirement": {"type": "string", "maxLength": 200},
+              "title": {"type": "string", "maxLength": 200},
+              "status": {"enum": ["current", "failed", "absent", "conflicting", "superseded"]},
+              "reason": {"type": "string", "maxLength": 120},
+              "evidence": {
+                "type": "array", "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": ["id", "tested_revision", "result", "source", "at", "bead_id", "age_seconds"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {"type": "string", "maxLength": 200},
+                    "tested_revision": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+                    "result": {"enum": ["passed", "failed"]},
+                    "source": {"enum": ["summary", "screenshot"]},
+                    "at": {"type": ["string", "null"]},
+                    "bead_id": {"type": "string"},
+                    "age_seconds": {"type": ["integer", "null"]}
+                  }
+                }
+              }
+            }
+          }
+        },
         "beads": {
           "type": "array",
           "items": {

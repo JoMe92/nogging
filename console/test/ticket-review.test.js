@@ -42,6 +42,8 @@ globalThis.document = {
   createTextNode: (text) => new FakeNode('#text', text),
 };
 const { reviewSection, ticketNodes } = await import('../web/views/ticket.js');
+const { reviewsNodes } = await import('../web/views/reviews.js');
+const { reviewEvidence } = await import('../web/workspace-review.js');
 
 const NOW = Date.parse('2026-12-11T09:30:00Z');
 const KEY = '11111111-2222-4333-8444-555555555555';
@@ -227,6 +229,29 @@ test('the review section offers Accept with its unsigned line and Reject behind 
   reject.fire('click');
   buttons[0].fire('click');
   assert.deepEqual(pressed, [['reject', 'The filter forgets its value'], 'accept']);
+});
+
+test('Reviews displays criterion proof and keeps the manual verdict independent', () => {
+  const source = { id: 'SPEC-ab12', title: 'Search result review', kind: 'ticket', stage: 'review', status: 'open',
+    plan: { change: 'search', plan_commit: 'b'.repeat(40), release: { plan_commit: 'a'.repeat(40) } },
+    results: { approved_revision: 'a'.repeat(40), criteria: [
+      { id: 'specs/search/spec.md#empty-search--no-matches', requirement: 'Empty search', title: 'No matches',
+        status: 'current', reason: 'Passing evidence names this approved revision.',
+        evidence: [{ id: 'specs/search/spec.md#empty-search--no-matches', tested_revision: 'a'.repeat(40),
+          result: 'passed', source: 'summary', at: '2026-12-10T12:00:00Z', bead_id: 'SPEC-a1', age_seconds: 3600 }] },
+      { id: 'specs/search/spec.md#empty-search--typed', requirement: 'Empty search', title: 'Typed query',
+        status: 'absent', reason: 'No evidence explicitly references this criterion.', evidence: [] },
+    ], beads: [] }, review: { rounds: [{ round: 1, verdict: 'accepted', return_path: 'unknown' }] } };
+  const evidence = reviewEvidence(source);
+  const nodes = reviewsNodes({ loading: false, failure: null, tickets: [{ ticket: source, evidence }], omitted: 0 });
+  const criteria = nodes.flatMap((root) => find(root, (node) => node.tag === 'li' && node.attrs['data-criterion']));
+  assert.deepEqual(criteria.map((node) => node.attrs['data-criterion']), ['current', 'absent']);
+  const content = nodes.map(textOf).join(' ');
+  assert.ok(content.includes('Typed query'));
+  assert.ok(content.includes('No evidence explicitly references this criterion.'));
+  assert.ok(content.includes('tested aaaaaaaaaaaa'));
+  assert.ok(content.includes('1 h ago'));
+  assert.ok(content.includes('accepted'), 'the independent owner verdict stays visible even with an absent criterion');
 });
 
 test('at stage rejected Accept and the send-backs are offered, and no stage before review offers a control', () => {

@@ -11,6 +11,13 @@ import { browserDeps, runAction } from '../actions.js';
 
 const MAX_DETAILS = 20;
 
+function evidenceAge(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0) return 'age unknown';
+  if (seconds < 3600) return `${Math.max(1, Math.floor(seconds / 60))} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+  return `${Math.floor(seconds / 86400)} d ago`;
+}
+
 function evidenceCard(ticket, evidence, onDefer, busy) {
   const beads = evidence.beads.map((bead) => {
     const prUrl = safePrUrl(bead.pr?.url, ticket.results?.pr_host, bead.pr?.number) ?? null;
@@ -51,6 +58,24 @@ function evidenceCard(ticket, evidence, onDefer, busy) {
         evidence.comparison.headline, ' ', evidence.comparison.next) : null,
       evidence.originalRevision ? el('p', { class: 'detail-none' }, `Current plan revision ${evidence.originalRevision}.`,
         evidence.releasedRevision ? ` Released revision ${evidence.releasedRevision}.` : '') : null),
+    panel({ title: 'Approved acceptance criteria', id: `review-criteria-${ticket.id}` },
+      evidence.criteriaAvailable
+        ? evidence.criteria.length
+          ? el('div', null,
+            evidence.approvedRevision ? el('p', { class: 'detail-none' }, `Approved revision ${evidence.approvedRevision}.`) : null,
+            el('ul', { class: 'review-criteria' }, evidence.criteria.map((criterion) =>
+              el('li', { 'data-criterion': criterion.status },
+                el('strong', null, `${criterion.status}: `, criterion.title),
+                el('p', { class: 'detail-none' }, criterion.requirement, ' · ', criterion.reason),
+                el('code', { class: 'review-criterion-id' }, criterion.id),
+                criterion.evidence.length
+                  ? el('ul', { class: 'related-list' }, criterion.evidence.map((entry) =>
+                    el('li', null, el('a', { href: `#/ticket/${encodeURIComponent(entry.beadId)}` }, entry.beadId),
+                      ` · ${entry.source} ${entry.result} · tested ${entry.revision.slice(0, 12)} · ${evidenceAge(entry.ageSeconds)}`)))
+                  : null))))
+          : el('p', { class: 'detail-none' }, 'The released revision has no structured scenario criteria to list.')
+        : el('p', { class: 'review-gap' }, 'The approved checklist could not be read for this revision. Refresh the ticket and inspect the released plan before judging.'),
+      el('p', { class: 'detail-none' }, 'Unlinked historical evidence stays on its Bead and is not attached by title. The owner decision remains separate from criterion proof.')),
     panel({ title: 'Review history', id: `review-history-${ticket.id}` },
       evidence.rounds.length ? el('ol', { class: 'review-history' }, evidence.rounds.map((round) => el('li', null,
         `Round ${round.round}: ${round.verdict}${round.at ? ` at ${round.at}` : ''}`,

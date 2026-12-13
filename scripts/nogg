@@ -8684,10 +8684,50 @@ def console_ticket_results(now_fn):
     gh = console_gh_pr_view
     host = results.pr_host(os.environ.get("GH_HOST"))
     cache = console_pr_cache(results, now_fn, host)
+    def criteria(change, revision):
+        if not isinstance(change, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,119}", change) \
+                or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+            return None
+        criterion_deadline = time.monotonic() + 5
+        def criterion_git(*args):
+            left = criterion_deadline - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), *args],
+                                      env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+                                      encoding="utf-8", errors="replace", capture_output=True,
+                                      timeout=left, stdin=subprocess.DEVNULL)
+                return done.stdout if done.returncode == 0 else None
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+        prefix = f"openspec/changes/{change}/specs/"
+        names = criterion_git("ls-tree", "-r", "--name-only", revision, "--", prefix)
+        if names is None or len(names.encode("utf-8", "replace")) > 128 * 1024:
+            return None
+        paths = [name for name in names.splitlines() if name.endswith("/spec.md")]
+        if len(paths) > results.CRITERION_FILES:
+            return None
+        files, total = [], 0
+        for path in paths:
+            if not results.CRITERION_PATH.fullmatch(path):
+                continue
+            size_text = criterion_git("cat-file", "-s", f"{revision}:{path}")
+            if size_text is None or not size_text.strip().isdigit():
+                return None
+            size = int(size_text.strip())
+            total += size
+            if size > results.CRITERION_FILE_BYTES or total > results.CRITERION_TOTAL_BYTES:
+                return None
+            text = criterion_git("show", f"{revision}:{path}")
+            if text is None:
+                return None
+            files.append({"path": path, "text": text})
+        return results.criterion_snapshot(files)
     def build(beads, clean):
         return results.results_data(beads, results.ResultSources(
             evidence_root=console_evidence_root(), gh=gh, clean=clean, cache=cache, host=host,
-            checks=console_ticket_checks()))
+            checks=console_ticket_checks(), criteria=criteria, now=now_fn))
     return build
 CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one ticket read
 def console_ticket_checks():
@@ -8754,7 +8794,7 @@ def console_evidence_add(args):
                                      criteria=([{"id": args.criterion_ref, "tested_revision": args.tested_revision,
                                                  "result": args.criterion_result,
                                                  "source": "summary" if args.summary_file else "screenshot"}]
-                                               if args.criterion_ref else []))
+                                               if any((args.criterion_ref, args.tested_revision, args.criterion_result)) else []))
     except evidence.Refused as refused:
         return answer(error=refused.document())
     except Exception as exc:

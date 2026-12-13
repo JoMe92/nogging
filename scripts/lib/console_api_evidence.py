@@ -47,6 +47,59 @@ class UnknownEvidence(Exception):
     """A Bead id or hash that is malformed, not listed, or whose file no longer checks out."""
 
 
+CRITERION_FILES = 100
+CRITERION_FILE_BYTES = 256 * 1024
+CRITERION_TOTAL_BYTES = 2 * 1024 * 1024
+CRITERION_COUNT = 500
+CRITERION_PATH = re.compile(r"^openspec/changes/[a-z0-9][a-z0-9-]{0,119}/specs/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/spec\.md$")
+
+
+def _slug(value: str) -> str:
+    value = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return value[:80].rstrip("-") or "criterion"
+
+
+def criterion_snapshot(files: Any) -> list[dict[str, str]] | None:
+    """Read criterion identities from bounded approved spec files. IDs are local, stable keys;
+    no title matching is used to attach evidence."""
+    if not isinstance(files, list) or len(files) > CRITERION_FILES:
+        return None
+    total, out = 0, []
+    for entry in files:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) \
+                or not CRITERION_PATH.fullmatch(entry["path"]) or ".." in entry["path"].split("/") \
+                or not isinstance(entry.get("text"), str):
+            return None
+        path, source = entry["path"], entry["text"]
+        size = len(source.encode("utf-8", "replace"))
+        total += size
+        if size > CRITERION_FILE_BYTES or total > CRITERION_TOTAL_BYTES:
+            return None
+        req, req_slug, scenarios = None, None, {}
+        for raw in source.splitlines():
+            head = re.match(r"^#{2,6}\s+(.+?)\s*#*\s*$", raw)
+            if not head:
+                continue
+            title = head.group(1).strip()
+            requirement = re.match(r"Requirement:\s*(.+)", title, re.I)
+            scenario = re.match(r"Scenario:\s*(.+)", title, re.I)
+            if requirement:
+                req = requirement.group(1).strip()
+                req_slug = _slug(req)
+                scenarios = {}
+                continue
+            if scenario and req and req_slug:
+                name = scenario.group(1).strip()
+                slug = _slug(name)
+                scenarios[slug] = scenarios.get(slug, 0) + 1
+                suffix = f"-{scenarios[slug]}" if scenarios[slug] > 1 else ""
+                out.append({"id": f"{path}#{req_slug}--{slug}{suffix}",
+                            "requirement": req[:200], "title": name[:200]})
+                if len(out) > CRITERION_COUNT:
+                    return None
+    return out
+
+
 # --- the pull request -----------------------------------------------------------------------
 
 def pr_number(signal: Any, notes: Any) -> int | None:
@@ -340,6 +393,8 @@ class ResultSources:
     workers: int = GH_WORKERS
     monotonic: Callable[[], float] = field(default=time.monotonic)
     host: str = GITHUB_HOST
+    criteria: Callable[[str, str], list[dict[str, Any]]] | None = None
+    now: Callable[[], datetime] = field(default=lambda: datetime.now(timezone.utc))
     # The check view of one Bead (`nogg bead checks`, agent-work-context Decision 7) from its
     # member entry and PR entry; None leaves `checks` out, a failure reads `null`.
     checks: Callable[[dict[str, Any], dict[str, Any] | None], dict[str, Any] | None] | None = None
@@ -380,13 +435,62 @@ def results_data(beads: list[dict[str, Any]], src: ResultSources) -> dict[str, A
     prs = fetch_prs([n for _, _, n in wanted if n], src.gh, src.cache, budget=src.budget, workers=src.workers,
                     monotonic=src.monotonic, host=src.host)
     out = []
+    change = next((item.get("change") for item in beads if isinstance(item.get("change"), str)), None)
+    revision = next((item.get("approved_revision") for item in beads
+                     if isinstance(item.get("approved_revision"), str)), None)
     for item, bead_id, number in wanted:
         entry = {"bead_id": bead_id, "pr": prs.get(number) if number else None}
         entry.update(bead_evidence(src.evidence_root, bead_id, src.clean))
         if src.checks is not None:
             entry["checks"] = checks_entry(src, item, entry["pr"])
         out.append(entry)
-    return {"pr_host": src.host, "beads": out}
+    result = {"pr_host": src.host, "beads": out}
+    if change and revision and src.criteria is not None:
+        try:
+            criteria = src.criteria(change, revision)
+        except Exception:
+            criteria = None
+        result["criteria"] = clean_tree(criteria_view(criteria, out, revision, src.now()), src.clean)
+        result["approved_revision"] = revision
+    return result
+
+
+def criteria_view(criteria: Any, beads: list[dict[str, Any]], revision: str,
+                  now: datetime) -> list[dict[str, Any]] | None:
+    """Join explicit references to exact approved identities. A newer/older revision, PR CI,
+    and an unlinked summary cannot satisfy a criterion."""
+    if not isinstance(criteria, list) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+        return None
+    evidence = []
+    for bead in beads:
+        for item in bead.get("criteria", []):
+            if not isinstance(item, dict):
+                continue
+            at = item.get("at")
+            try:
+                age = max(0, int((now - datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds())) \
+                    if isinstance(at, str) else None
+            except (ValueError, TypeError):
+                age = None
+            evidence.append({**item, "bead_id": bead["bead_id"], "age_seconds": age})
+    rows = []
+    for criterion in criteria[:CRITERION_COUNT]:
+        if not isinstance(criterion, dict) or not isinstance(criterion.get("id"), str):
+            continue
+        linked = [item for item in evidence if item.get("id") == criterion["id"]]
+        current = [item for item in linked if item.get("tested_revision") == revision]
+        outcomes = {item.get("result") for item in current}
+        status = ("conflicting" if len(outcomes) > 1 else "failed" if "failed" in outcomes else
+                  "current" if "passed" in outcomes else "superseded" if linked else "absent")
+        rows.append({"id": criterion["id"], "requirement": criterion.get("requirement", ""),
+                     "title": criterion.get("title", ""), "status": status,
+                     "reason": {"absent": "No evidence explicitly references this criterion.",
+                                "superseded": "Evidence is linked only to an earlier revision.",
+                                "failed": "Current-revision evidence reports a failure.",
+                                "conflicting": "Current-revision evidence reports conflicting results.",
+                                "current": "Passing evidence names this approved revision."}[status],
+                     "evidence": linked[:20]})
+    return rows
 
 
 def evidence_data(root: Path, bead: Any, sha256: Any) -> dict[str, Any]:
