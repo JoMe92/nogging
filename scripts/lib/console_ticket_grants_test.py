@@ -238,6 +238,14 @@ class GrantTest(unittest.TestCase):
             self.dir.write(action="planner.turn", ticket=None, params=params)
             self.refused(lambda: self.dir.claim(action="planner.turn", ticket=None))
 
+    def test_public_research_grant_is_query_bound_and_has_no_other_fields(self):
+        params = {"chat": "c" * 32, "query_sha256": "d" * 64}
+        self.dir.write(action="planner.research", ticket=None, params=params)
+        self.assertEqual(self.dir.claim(action="planner.research", ticket=None)["params"], params)
+        for bad in ({"chat": "c" * 32}, {**params, "url": "https://example.org"}):
+            self.dir.write(action="planner.research", ticket=None, params=bad)
+            self.refused(lambda: self.dir.claim(action="planner.research", ticket=None))
+
     def test_a_release_grant_names_the_plan_commit(self):
         self.dir.write(action="ticket.release", plan_commit="abc1234")
         self.assertEqual(self.dir.claim(action="ticket.release", plan_commit="abc1234")["plan_commit"], "abc1234")
