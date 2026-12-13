@@ -9,10 +9,25 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.12.0] - 2026-12-13
+
 ### Added
 
-- The installed `pre-commit` hook verifies a writer claim before it lets a commit change `openspec/`: `NOGGING_WRITER=planning` needs a fresh planning lock that the committing checkout opened (and, under supervision, the live owning session in its own worktree), and `NOGGING_WRITER=sync` needs a running `nogg sync` of this checkout whose recorded evidence is exactly what is staged, appended execution logs and checkbox ticks of closed Beads. An environment string alone grants nothing, a rename out of `openspec/` no longer escapes the check, and a refusal leaves the index untouched. The task-done tick exception and the `Nogging-Writer:` trailer rule in `commit-msg` and CI are unchanged. A planning lock taken before this release names no checkout: run `plan-end` and `plan-begin` again to commit with it.
-- An optional `session_limits` block caps the concurrent sessions of each agent for one project on one host. `session launch` reserves a slot under a lock after routing and before anything starts, so racing launches never exceed the ceiling. At the ceiling it refuses with the count and scope, without choosing another agent or queueing. Failed launches and crashed launchers give their slot back, unknown liveness counts as live, and a lowered ceiling stops nothing. `doctor` and `session list` show the counts. It is no account-wide quota, and the usage gate and test slots are unchanged.
+- The Console Planner now records durable chat turns with resumable cursors and deduplicated retries, recovers and forks conversations, and supports export, permanent deletion and retention. It can guide a planning interview, attach validated files and project records, and use either Pi or Claude Code with an explicit client selection and consent before forking between them. Owners can also search committed project text offline, pin and inspect source evidence with exact path, commit, blob and excerpt references, and review or propose refreshes without silently changing existing citations; lookup excludes Bead history.
+- Per-agent `session_limits` cap concurrent launches for one project on one host. Launches reserve slots under a lock, return reservations after failed starts, and show counts in `doctor` and `session list`; unknown liveness counts as live and lowering a limit stops nothing.
+- `nogg test report` can show read-only costly-test review candidates and an advisory ratio, and comparable full-run timings now include their provenance.
+
+### Security
+
+- The installed pre-commit hook verifies planning and sync writer authority before allowing changes to `openspec/`. It binds planning locks to the committing checkout and supervised owner, checks sync evidence against staged bytes, logs and closed-Bead ticks, and refuses without changing the index when evidence does not match.
+- Bead notes are filtered before entering execution logs, with bounded matching and checks against forged event keys. Planner readers refuse credential files and directories; planner turns and attached material are bounded, owner updates are locked, revoked devices end turns, and attachment handling validates bytes and strips image metadata.
+- Console owner records are locked and pruned safely, interview and revision growth is capped, planner ledger writes and forks are bounded and locked, and docs-site caches are private and rechecked after creation to close creation races.
+
+### Changed
+
+- Release comparison binds its summary to the commits displayed and bounds tree reads.
+- `session list` and `session log` have compact, filtered read forms; managed Bead writes report contention instead of hiding delayed recovery.
+- The Planner adds a guided interview alongside free chat, and its documentation describes the configured clients and commands.
 
 ## [3.11.0] - 2026-12-12
 
