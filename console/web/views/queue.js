@@ -115,7 +115,8 @@ registerView('queue', {
     stopPolling?.();
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const body = el('div', { class: 'queue' });
-    container.append(pageHeading('Queue', { actions: el('a', { href: '#/roadmap', class: 'ds-btn ds-btn-quiet' }, 'Open the roadmap') }),
+    container.append(pageHeading('Queue', { actions: [el('a', { href: '#/roadmap', class: 'ds-btn ds-btn-quiet' }, 'Open the roadmap'),
+      el('a', { href: '#/automation', class: 'ds-btn ds-btn-quiet' }, 'Automation')] }),
       status, body);
     let closed = false;
     let good = null;

@@ -1,0 +1,16 @@
+/* The Automation panel: layout only. Checks, enrolments and the policy form stack; form rows wrap on a
+   narrow screen, and every control keeps the touch target size. */
+
+.automation > * { margin: 0 0 var(--space-4); }
+.automation h2 { margin: 0 0 var(--space-2); }
+.automation-checks, .automation-enrolled ul, .automation-candidates ul { margin: 0; padding: 0; list-style: none;
+  display: grid; gap: var(--space-2); }
+.automation-check, .automation-entry { padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius);
+  overflow-wrap: anywhere; }
+.automation-held { border-color: var(--warning, var(--border)); }
+.automation-hint, .automation-next, .automation-reason { color: var(--text-2); }
+.automation-reason { margin: var(--space-1) 0 0; }
+.automation-row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.automation-choice { display: inline-flex; align-items: center; min-height: var(--target); margin-inline-end: var(--space-3); }
+.automation-days, .automation-agents { border: 0; padding: 0; margin: 0 0 var(--space-3); }
+.automation-entry .ds-btn { margin-top: var(--space-2); }
