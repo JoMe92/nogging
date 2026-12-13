@@ -6,5 +6,5 @@
 - [x] TASK-PEH-002 [security] [~160 loc: security fix] Protect project source search and claim display. Refuse credential files, scrub before matching, pass option-like queries safely, and strip control characters from claims. Check: `scripts/lib/planner_source_test.py`, `console/test/nogg-client.test.js`, `console/test/planner-context.test.js`, `console/test/planner-sources.test.js`, `scripts/console-planner-context.test.sh`.
   Tests: small (newly denied filenames, secret-prefix search, option-like query, and control characters in claim text).
 
-- [ ] TASK-PEH-003 [security] [~90 loc: security fix] Bound concurrent freshness checks for project evidence. Keep per-source freshness results correct while limiting simultaneous subprocess work and continuing queued checks after a completion. Check: `console/test/planner-context.test.js`, `scripts/console-planner-context.test.sh`.
+- [x] TASK-PEH-003 [security] [~90 loc: security fix] Bound concurrent freshness checks for project evidence. Keep per-source freshness results correct while limiting simultaneous subprocess work and continuing queued checks after a completion. Check: `console/test/planner-context.test.js`, `scripts/console-planner-context.test.sh`.
   Tests: small (many source attachments never exceed the concurrency cap and every source receives its current or stale result).
