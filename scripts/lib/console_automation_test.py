@@ -389,7 +389,8 @@ class Revocation(unittest.TestCase):
 
 class PauseReason(unittest.TestCase):
     def test_control_zero_width_and_bidi_characters_are_refused(self):
-        for code in (0x00, 0x07, 0x1B, 0x7F, 0x85, 0x9F, 0x200B, 0x200F, 0x2028, 0x202A, 0x202E, 0x2060, 0x2064, 0xFEFF):
+        for code in (0x00, 0x07, 0x1B, 0x7F, 0x85, 0x9F, 0x00AD, 0x061C, 0x180E, 0x200B, 0x200F, 0x2028,
+                     0x2029, 0x202A, 0x202E, 0x2060, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0xFEFF, 0xE0001):
             with self.assertRaises(ca.Refused) as caught:
                 ca.check_fields({"op": "pause", "version": 0, "reason": f"freeze{chr(code)}now"})
             self.assertEqual(caught.exception.code, "usage", hex(code))

@@ -9,9 +9,12 @@ export const AUTOMATION_LIMITS = Object.freeze({ reasonChars: 200, budgetMax: 10
 const POLICY_KEYS = Object.freeze(['enabled', 'timezone', 'window', 'budget_tokens', 'agents', 'quota_percent', 'capacity']);
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ZONE = /^(UTC|[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2})$/;
-// Control and invisible format characters, by code point: C0, C1, zero-width, bidi overrides, BOM.
-const CONTROL = new RegExp(`[${[[0x00, 0x1f], [0x7f, 0x9f], [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2064], [0xfeff, 0xfeff]]
-  .map(([low, high]) => `${String.fromCharCode(low)}-${String.fromCharCode(high)}`).join('')}]`);
+// Control and invisible format characters, as nogg refuses them: the categories Cc and Cf (C0, C1,
+// zero-width, bidi marks, overrides and isolates, the BOM), the line and paragraph separators, and the
+// same code point ranges.
+const CONTROL = new RegExp(`[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}${[[0x00, 0x1f], [0x7f, 0x9f], [0x061c, 0x061c], [0x180e, 0x180e],
+  [0x200b, 0x200f], [0x2028, 0x202e], [0x2060, 0x2069], [0xfeff, 0xfeff]]
+  .map(([low, high]) => `${String.fromCharCode(low)}-${String.fromCharCode(high)}`).join('')}]`, 'u');
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const wholeIn = (v, low, high) => v === null || (Number.isInteger(v) && v >= low && v <= high);
 const subset = (v, allowed) => Array.isArray(v) && new Set(v).size === v.length && v.every((item) => allowed.includes(item));

@@ -219,6 +219,7 @@ test('ticket.automation takes only its fields, runs nogg ticket automation with 
     { op: 'policy', version: 1, policy: { ...POLICY, agents: ['gpt'] } }, { op: 'policy', version: 1, policy: [] },
     { op: 'enrol', version: 1, target: 'SPEC-t1', digest: 'short' }, { op: 'enrol', version: 1, target: 'bad id!', digest: DIGEST },
     { op: 'pause', version: 1, reason: 'x'.repeat(201) }, { op: 'pause', version: 1, reason: `a${String.fromCharCode(0x202e)}b` },
+    ...[0x061c, 0x180e, 0x2066, 0x2069, 0x00ad].map((code) => ({ op: 'pause', version: 1, reason: `a${String.fromCharCode(code)}b` })),
     { op: 'pause', version: 1, ticket: 'SPEC-t1' }]) {
     assert.equal(parseActionBody(body(bad), 'ticket.automation').ok, false, JSON.stringify(bad));
   }

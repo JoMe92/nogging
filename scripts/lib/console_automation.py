@@ -32,6 +32,7 @@ import hashlib
 import hmac
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -54,10 +55,19 @@ AUDIT_MAX = 50
 ENROLMENTS_MAX = 100
 REASON_MAX = 200
 SIGNATURE_CONTEXT = b"nogg-automation-v1\n"
-# Control and invisible format characters a pause reason never holds: C0, C1, zero-width marks, the line
-# and paragraph separators, bidi embeddings and overrides, invisible operators and the BOM.
+# Control and invisible format characters a pause reason never holds: every character of the Unicode
+# categories Cc (C0, C1) and Cf (zero-width marks, bidi marks, embeddings, overrides and isolates, the Arabic
+# letter mark, invisible operators, the BOM), the line and paragraph separators, and these ranges by code
+# point too, so an older Unicode table in this Python cannot let one through.
+CONTROL_CATEGORIES = frozenset(("Cc", "Cf", "Zl", "Zp"))
 CONTROL = re.compile("[" + "".join(f"{chr(low)}-{chr(high)}" for low, high in (
-    (0x00, 0x1F), (0x7F, 0x9F), (0x200B, 0x200F), (0x2028, 0x202E), (0x2060, 0x2064), (0xFEFF, 0xFEFF))) + "]")
+    (0x00, 0x1F), (0x7F, 0x9F), (0x061C, 0x061C), (0x180E, 0x180E), (0x200B, 0x200F), (0x2028, 0x202E),
+    (0x2060, 0x2069), (0xFEFF, 0xFEFF))) + "]")
+
+
+def has_control(text: str) -> bool:
+    """True when `text` holds a control, format (zero-width, bidi) or line-separator character."""
+    return bool(CONTROL.search(text)) or any(unicodedata.category(char) in CONTROL_CATEGORIES for char in text)
 MERGES = "Automatic work never merges a pull request or signs an acceptance report; reviews and checks stay as they are."
 DEFAULT_POLICY = {"enabled": False, "timezone": None, "window": None, "budget_tokens": None, "agents": [],
                   "quota_percent": None, "capacity": None}
@@ -481,7 +491,7 @@ def check_fields(fields: Any) -> dict[str, Any]:
         reason = fields.get("reason")
         if reason is not None and (not isinstance(reason, str) or len(reason) > REASON_MAX):
             raise Refused("usage", f"a pause reason is at most {REASON_MAX} characters")
-        if reason is not None and CONTROL.search(reason):
+        if reason is not None and has_control(reason):
             raise Refused("usage", "a pause reason holds no control, zero-width or bidi characters")
         checked["reason"] = reason
     if fields["op"] in ("enrol", "withdraw"):
