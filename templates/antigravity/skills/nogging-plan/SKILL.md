@@ -53,6 +53,9 @@ reorder.
    When the goal is unclear, you may offer the optional guided questions of
    `.agents/skills/planning-interview/SKILL.md` alongside `openspec-explore`;
    free discussion stays open, and a suggestion is never the owner's consent.
+   For an explicit scoped handoff review, offer
+   `.agents/skills/planner-handoff/SKILL.md`; it previews exact redacted text,
+   task dependencies, collisions and freeze findings without transferring scope.
 
 6. **Author or revise the change folder** — `proposal.md`, `design.md`,
    `tasks.md`, and `specs/<capability>/spec.md` — under

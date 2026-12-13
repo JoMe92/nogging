@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Console planner transfer",
+  "description": "The hand-over of one reviewed brief to the formal planner (console-product-workspace TASK-NCW-020): POST /api/v1/planner/drafts/<id>/transfer takes `confirmation` and answers `{transfer}` (201 for a new receipt, 200 with `duplicate: true` for a repeat); POST .../transfer/<receipt>/retry answers `{transfer}`; GET .../transfer answers `{project, target, preview, transfers}` with the Prepare preview the server built. A refusal is the planner contract's `error`: consent_required, digest_mismatch, target_mismatch, project_mismatch, scope_blocked, idempotency_conflict, brief_too_large or no_revision.",
+  "$defs": {
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request", "digest", "project", "target", "consent"],
+      "properties": {
+        "request": { "type": "string", "pattern": "^[0-9a-f][0-9a-f-]{15,63}$" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "project": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "target": { "type": "string", "pattern": "^(new|[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$" },
+        "consent": { "const": true }
+      },
+      "examples": [
+        { "request": "0f8fad5b-d9cb-469f-a165-70867728950e", "digest": "9f2c4a1e0b7d3c5a6e8f1b2d4c6a8e0f9f2c4a1e0b7d3c5a6e8f1b2d4c6a8e0f",
+          "project": "7ba8f7f6f90839bb97b32389cf42136d", "target": "new", "consent": true }
+      ]
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receipt", "draft", "digest", "target", "state", "ticket", "ticket_outcome", "session", "lock_owner", "retry",
+        "code", "message", "attempts", "retryable", "created_at", "updated_at"],
+      "properties": {
+        "receipt": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "draft": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "target": { "type": "string" },
+        "state": { "enum": ["requested", "unknown", "waiting_for_lock", "not_started", "planning", "refused"] },
+        "ticket": { "type": ["string", "null"] },
+        "ticket_outcome": { "enum": [null, "created", "existing", "duplicate", "linked"] },
+        "session": { "type": ["string", "null"] },
+        "lock_owner": { "type": ["string", "null"] },
+        "retry": { "type": ["string", "null"], "maxLength": 200 },
+        "code": { "type": ["string", "null"] },
+        "message": { "type": ["string", "null"], "maxLength": 300 },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "retryable": { "type": "boolean" },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": "string" },
+        "duplicate": { "type": "boolean" }
+      },
+      "examples": [
+        { "receipt": "3c9d2b7e8f1a4c6d9e0b2a4c6e8f1a3b", "draft": "5e1f0c3b2a4d6e8f0a1b3c5d7e9f1a2b",
+          "digest": "9f2c4a1e0b7d3c5a6e8f1b2d4c6a8e0f9f2c4a1e0b7d3c5a6e8f1b2d4c6a8e0f", "target": "new", "state": "waiting_for_lock",
+          "ticket": "SPEC-t1", "ticket_outcome": "created", "session": null, "lock_owner": "sf-planning-other-tmux",
+          "retry": "the ticket stands; retry this receipt once the planning lock is free", "code": null, "message": "the planning lock is held by sf-planning-other-tmux; press again once it is free",
+          "attempts": 1, "retryable": true, "created_at": "2026-12-13T12:00:00.000Z", "updated_at": "2026-12-13T12:00:01.000Z", "duplicate": false }
+      ]
+    }
+  }
+}

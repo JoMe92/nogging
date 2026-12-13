@@ -100,6 +100,7 @@ the right column arises.
 | Specialists | `.agents/skills/nogging-specialists/SKILL.md` (also `.claude/skills/nogging-specialists/SKILL.md`) | you delegate work to a specialist or run as one |
 | Recovery | `.agents/skills/nogging-recovery/SKILL.md` (also `.claude/skills/nogging-recovery/SKILL.md`) | a session starts, `recover` reports something, or a run was interrupted |
 | Source review | `.agents/skills/source-review/SKILL.md` (also `.claude/skills/source-review/SKILL.md`) | you compare alternatives, use bounded research, or review evidence quality and conflicting claims |
+| Planner handoff | `.agents/skills/planner-handoff/SKILL.md` (also `.claude/skills/planner-handoff/SKILL.md`) | you review a scoped brief before formal planning |
 
 A mode change in `.nogging/config.json` takes effect at the next update.
 Update Nogging itself with `npx github:JoMe92/nogging update`.

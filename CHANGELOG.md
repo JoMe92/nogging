@@ -9,6 +9,21 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.14.0] - 2026-12-13
+
+### Added
+
+- Prepare a scoped brief from a Console planning ticket, hand one reviewed brief to the formal planner as a single-use ticket-bound transfer, and compare the resulting plan with the approved brief before release. (SPEC-dc5b, SPEC-fuab, NCW-021)
+- A trusted Pi planning session with `web-fetch` can read bounded text from a public GitHub repository through a shallow, read-only clone outside the checkout. The repository is confirmed before access, returned text is marked untrusted, and scratch files are removed on exit. (SPEC-br35)
+### Planned
+
+- The Pi planning research plan covers consented web search and bounded repository analysis, while deferring Pi orchestrator support. (PR #702)
+- The Pi search consent plan places approval in the owner-authenticated Console and binds it to one normalized query, one Pi session and a short expiry; the provider credential stays outside the Pi process. (PR #706)
+
+### Security
+
+- Pi public-repository analysis strips invisible Unicode tag characters, U+2028/U+2029, variation selectors and soft hyphen; refuses scratch paths under the working directory, session root or Git checkout; and enforces receive, tree and process-group bounds including grandchild cleanup. (SPEC-xbo9)
+
 ## [3.13.0] - 2026-12-13
 
 ### Added

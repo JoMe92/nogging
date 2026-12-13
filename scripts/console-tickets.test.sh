@@ -250,7 +250,12 @@ PY
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$STUB_LOG"
 [[ "$1" == --readonly ]] && shift 2
-member() { printf '{"id":"SPEC-e00%s","status":"open","labels":["openspec:change:board-filters","openspec:task:TASK-BF-00%s"]}' "$1" "$1"; }
+member() {
+  local dependencies='[]'
+  [[ "$1" == 1 ]] || dependencies="[{\"issue_id\":\"SPEC-e00$1\",\"depends_on_id\":\"SPEC-e001\",\"type\":\"blocks\"}]"
+  printf '{"id":"SPEC-e00%s","status":"open","labels":["openspec:change:board-filters","openspec:task:TASK-BF-00%s"],"dependencies":%s}' \
+    "$1" "$1" "$dependencies"
+}
 case "$1" in
   show) meta="$(cat "$STUB_META" 2>/dev/null || printf '{}')"
         printf '[{"id":"SPEC-ab12","title":"Board filters","status":"open","labels":["nogg:change:board-filters"],"metadata":%s}]\n' "$meta" ;;
@@ -283,10 +288,19 @@ STUB
   chmod +x "$work/bin/bd" "$work/bin/tmux" "$work/scripts/nogg"
   printf -- '- [ ] TASK-BF-001 [standard] One.\n- [ ] TASK-BF-002 [standard] Two.\n- [ ] TASK-BF-003 [standard] Three.\n' \
     >"$work/openspec/changes/board-filters/tasks.md"
+  cat >"$work/openspec/changes/board-filters/design.md" <<'MD'
+## Implementation dependencies
+| Task | Requires |
+| --- | --- |
+| TASK-BF-001 | None |
+| TASK-BF-002 | TASK-BF-001 |
+| TASK-BF-003 | TASK-BF-001 |
+MD
   git -C "$work" init -q -b develop
   git -C "$work" add openspec
   git -C "$work" -c user.name=t -c user.email=t@invalid commit -q -m "plan"
   plan="$(git -C "$work" rev-parse HEAD)"
+  git -C "$work" update-ref refs/remotes/origin/develop "$plan"
   export STUB_LOG="$work/calls.log" STUB_META="$work/meta.json" STUB_LIVE="$work/live" \
     STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"
@@ -399,6 +413,13 @@ esac
 STUB
   chmod +x "$work/bin/bd" "$work/bin/tmux" "$work/scripts/nogg"
   printf -- '- [ ] TASK-BF-001 [standard] One.\n- [ ] TASK-BF-002 [standard] Two. Accept: filters stay.\n' >"$change/tasks.md"
+  cat >"$change/design.md" <<'MD'
+## Implementation dependencies
+| Task | Requires |
+| --- | --- |
+| TASK-BF-001 | None |
+| TASK-BF-002 | None |
+MD
   printf -- '#### Scenario: Filter\n- **THEN** the board narrows\n' >"$change/specs/board/spec.md"
   commit() {
     git -C "$work" add openspec
@@ -407,6 +428,7 @@ STUB
   }
   git -C "$work" init -q -b develop
   released="$(commit plan)"
+  git -C "$work" update-ref refs/remotes/origin/develop "$released"
   export STUB_LOG="$work/calls.log" STUB_META="$work/meta.json" STUB_LIVE="$work/live" \
     STUB_SESSIONS="$work/.nogging/state/sessions" PATH="$work/bin:$PATH"
   grants="$work/.nogging/state/console/grants"
@@ -478,6 +500,30 @@ PY
   check "$(comparison)" 'c["status"] == "unavailable" and c["reason"] == "missing_object"'
   [[ "$(git -C "$work" rev-parse HEAD)" == "$head_before" && -z "$(git -C "$work" status --porcelain -- openspec)" ]] \
     || { echo "FAIL - reading the comparison changed the repository"; exit 1; }
+  # A worker-base proof with no design file or an unparsable dependency table is unavailable,
+  # never an empty dependency set that lets release start Leads.
+  for kind in missing malformed; do
+    if [[ "$kind" == missing ]]; then
+      rm "$change/design.md"
+    else
+      printf '## Implementation dependencies\n| not a valid table |\n' >"$change/design.md"
+    fi
+    bad_plan="$(commit "$kind design")"
+    git -C "$work" update-ref refs/remotes/origin/develop "$bad_plan"
+    grant=33333333333333333333333333333333
+    [[ "$kind" == malformed ]] && grant=44444444444444444444444444444444
+    : >"$STUB_LOG"
+    set +e
+    out="$(release "$grant" "$bad_plan")"
+    set -e
+    python3 - "$out" "$STUB_LOG" <<'PY'
+import json, sys
+error = json.loads(sys.argv[1])["error"]
+assert error["code"] == "plan_base_unavailable" and error["base_status"] == "unavailable", error
+calls = open(sys.argv[2]).read().splitlines()
+assert not any(c.startswith("nogg session") or "--set-metadata" in c for c in calls), calls
+PY
+  done
 )
 echo "ok   - nogg api ticket explains a progress-only commit; a stale release is still refused plan_changed"
 

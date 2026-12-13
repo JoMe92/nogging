@@ -481,6 +481,8 @@ def release_facts(beads=7, ready=None, records=(), bead=None, **extra):
     members = [member(n) for n in range(1, beads + 1)]
     base = {"ticket": "SPEC-ab12", "bead": LINKED if bead is None else bead,
             "plan_commit": lambda change: PLAN if change == "board-filters" else None,
+            "worker_base": lambda change, commit: {"status": "integrated", "included": True,
+                                                    "base_ref": "origin/develop", "plan_commit": commit},
             "change_beads": lambda change: members if change == "board-filters" else [],
             "ready": {m["id"] for m in members} if ready is None else set(ready),
             "mapped_tasks": lambda change: {f"TASK-BF-{n:03d}" for n in range(1, 13)} if change == "board-filters" else set(),
@@ -635,6 +637,43 @@ class ReleaseTicket(unittest.TestCase):
                            (lambda: release_facts(bead={**LINKED, "status": "closed"}), "ticket_closed")):
             _, rec = self.refused(code, read)
             self.assertEqual(rec.calls, [], code)
+
+    def test_a_local_plan_not_in_the_worker_base_cannot_release_or_start_a_lead(self):
+        for status, code in (("missing_base", "plan_base_missing"), ("unavailable", "plan_base_unavailable"),
+                             ("mapping_mismatch", "plan_base_missing")):
+            rec = ReleaseRecorder()
+            error, _ = self.refused(code, lambda: release_facts(worker_base=lambda change, commit: {
+                "status": status, "included": False, "base_ref": "origin/develop"}), rec)
+            self.assertIn("origin/develop", error.message)
+            self.assertIn("git fetch origin develop", error.message)
+            self.assertEqual(rec.calls, [], status)
+
+    def test_stale_confirmation_is_reported_before_an_unintegrated_base(self):
+        reads = []
+        error, rec = self.refused("plan_changed", lambda: release_facts(confirmed=NEWER,
+            worker_base=lambda change, commit: reads.append((change, commit)) or {
+                "status": "missing_base", "included": False}), ReleaseRecorder())
+        self.assertIn("changed after it was confirmed", error.message)
+        self.assertEqual(reads, [])
+        self.assertEqual(rec.calls, [])
+
+    def test_required_dependency_edges_must_be_wired_before_release(self):
+        rec = ReleaseRecorder()
+        error, _ = self.refused("plan_dependencies_unwired", lambda: release_facts(
+            worker_base=lambda change, commit: {"status": "integrated", "included": True,
+                "dependencies": [["TASK-BF-001", "TASK-BASE-001"]]},
+            all_beads=lambda: [member(1), member(2)]), rec)
+        self.assertIn("missing required edges", error.message)
+        self.assertEqual(rec.calls, [])
+
+    def test_extra_dependency_edges_do_not_block_release(self):
+        rec = ReleaseRecorder()
+        second = {**member(2), "dependencies": [{"depends_on_id": "SPEC-e001"}]}
+        data = ct.release_ticket(lambda: release_facts(
+            worker_base=lambda change, commit: {"status": "integrated", "included": True, "dependencies": []},
+            all_beads=lambda: [member(1), second]), rec.effects())
+        launched = {entry["bead"] for entry in data["launched"]}
+        self.assertTrue({"SPEC-e001", "SPEC-e002"}.issubset(launched))
 
     def test_a_usage_denial_for_one_bead_leaves_the_others_launched(self):
         rec = ReleaseRecorder(answers={"SPEC-e002": (75, "usage gate: claude is over its limit; resets 2026-12-11T12:00:00Z")})
