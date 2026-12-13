@@ -13,6 +13,7 @@ source "$here/lib/test-env.sh"
 
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/planner_transfer_test.py"
 echo "ok   - planner transfer unit tests"
+node --test "$root/console/test/planner-transfer.test.js"
 
 (
   while IFS='=' read -r name _; do
