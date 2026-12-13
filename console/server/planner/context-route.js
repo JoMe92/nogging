@@ -201,16 +201,35 @@ export async function handleContext(ctx, { kind, id, item, owner, body, search, 
 
 /** Mark source excerpts changed or missing at the current repository snapshot. Keep their saved
  * revision and text intact; refresh is a separate preview followed by a new explicit pin. */
-async function freshness(ctx, listed) {
-  const attachments = await Promise.all(listed.attachments.map(async (attachment) => {
+export async function freshness(ctx, listed, { limit = FRESHNESS_CONCURRENCY, read = source } = {}) {
+  const attachments = await mapBounded(listed.attachments, limit, async (attachment) => {
     const ref = attachment.reference;
     if (!ref || ref.kind !== 'source' || !ref.path || !Number.isInteger(ref.start) || !Number.isInteger(ref.end)) return attachment;
     try {
-      const current = await source(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
+      const current = await read(ctx, { path: ref.path, start: ref.start, count: ref.end - ref.start + 1 });
       return { ...attachment, source_state: current.blob === ref.blob ? 'current' : 'changed', current_commit: current.commit };
     } catch (error) {
       return { ...attachment, source_state: error?.code === 'not_found' ? 'missing' : 'unknown' };
     }
-  }));
+  });
   return { ...listed, attachments };
+}
+
+/** At most this many source reads (each a subprocess) run at once for one freshness check. */
+export const FRESHNESS_CONCURRENCY = 4;
+
+/** Map `items` through async `fn` with at most `limit` calls in flight; each completion starts the
+ * next queued item. Results keep the input order. `fn` must not reject (freshness catches). */
+export async function mapBounded(items, limit, fn) {
+  const results = new Array(items.length);
+  const width = Math.max(1, Math.min(Number.isInteger(limit) ? limit : 1, items.length));
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: width }, worker));
+  return results;
 }
