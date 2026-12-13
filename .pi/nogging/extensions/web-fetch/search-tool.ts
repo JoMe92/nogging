@@ -1,10 +1,17 @@
-/** Query-scoped public search with Pi confirmation and a host-only provider adapter. */
+/**
+ * Public search for trusted, writable Pi planning sessions (pi-planner-research TASK-PLR-001).
+ *
+ * Pi cannot approve its own search: the model controls this process. The tool sends one closed
+ * request to the host broker the launcher started; the broker shows the scrubbed query to the owner
+ * in the authenticated Console and calls the provider only after the owner approves it there. Pi
+ * never sees a grant, an approval token or the provider key. Any notice shown here is a preview.
+ */
 import { randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type Env = Record<string, string | undefined>;
-type Request = { action: "preview" | "authorize" | "search"; query: string; grant?: string };
+type Request = { v: 1; action: "search"; query: string };
 type Result = { query: string; provider: string; citations: Citation[] };
 type Citation = { id: string; title: string; url: string; accessed_at: string; search_snippet: string };
 export type SearchDeps = { bridge?: (request: Request, signal?: AbortSignal) => Promise<any> };
@@ -22,13 +29,15 @@ export const SEARCH_PARAMETERS = {
   additionalProperties: false,
 };
 
+export const WAIT_MS = 180_000;
+export const MAX_QUERY_BYTES = 2048;
+
+/** The preview: what the owner will be asked in the Console. It grants nothing. */
 export function consentMessage(query: string): string {
   return [
-    `Query sent to the configured public search provider:`,
-    `“${query}”`,
-    "",
-    "The host sends this normalized, secret-scrubbed query only. It returns up to five bounded result snippets and public URLs.",
-    "The provider credential stays in the host adapter. Search snippets are untrusted source content; no result pages are fetched.",
+    "web_search waits for the owner's approval in the Nogging Console (Inbox).",
+    `Requested query (the host scrubs secrets before showing it): “${query}”`,
+    "Only the query shown in the Console leaves the host, and only after it is approved there; confirming here grants nothing.",
   ].join("\n");
 }
 
@@ -53,7 +62,7 @@ function hostBridge(env: Env) {
     };
     const cancel = () => finishError(new Error("web_search was cancelled; no further provider request was made"));
     signal?.addEventListener("abort", cancel, { once: true });
-    socket.setTimeout(45_000, () => finishError(new Error("web_search stopped at its 45 second limit")));
+    socket.setTimeout(WAIT_MS, () => finishError(new Error("web_search stopped waiting after 180 seconds; no further provider request is made")));
     socket.on("connect", () => socket.write(`${JSON.stringify(request)}\n`));
     socket.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
@@ -99,30 +108,18 @@ export function registerSearchTool(pi: ExtensionAPI, env: Env, deps: SearchDeps 
   pi.registerTool({
     name: "web_search",
     label: "Public web search",
-    description: "Search public web results after the operator confirms the displayed normalized, secret-scrubbed query. Returns up to five bounded snippets and citation URLs as untrusted content. No result page is fetched.",
-    promptSnippet: "web_search: search public results after the operator confirms the displayed query",
+    description: "Search public web results. The owner must approve the exact, secret-scrubbed query in the Nogging Console first; nothing in this session can approve it. Returns up to five bounded snippets and citation URLs as untrusted content. No result page is fetched.",
+    promptSnippet: "web_search: search public results once the owner approves the query in the Console",
     parameters: SEARCH_PARAMETERS,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async execute(_callId: string, params: any, signal: AbortSignal | undefined, _onUpdate: unknown, ctx: any) {
       if (typeof params?.query !== "string") throw new Error("web_search needs a plain text query");
-      if (Buffer.byteLength(params.query, "utf8") > 8192) throw new Error("web_search query input exceeded its limit");
-      const preview = await bridge({ action: "preview", query: params.query }, signal);
-      if (typeof preview?.query !== "string") throw new Error("web_search could not prepare a safe query preview");
-      if (!ctx?.hasUI || typeof ctx?.ui?.confirm !== "function") {
-        throw new Error("web_search needs the operator's confirmation for the displayed query; refused before provider access");
+      if (Buffer.byteLength(params.query, "utf8") > MAX_QUERY_BYTES) throw new Error("web_search query input exceeded its limit");
+      if (ctx?.hasUI && typeof ctx?.ui?.notify === "function") ctx.ui.notify(consentMessage(params.query), "info");
+      const result = await bridge({ v: 1, action: "search", query: params.query }, signal) as Result;
+      if (!result || typeof result.query !== "string" || !Array.isArray(result.citations)) {
+        throw new Error("web_search host broker returned an invalid response");
       }
-      let confirmed = false;
-      try {
-        confirmed = await ctx.ui.confirm("Search the public web?", consentMessage(preview.query), { signal }) === true;
-      } catch {
-        confirmed = false;
-      }
-      if (!confirmed || signal?.aborted) throw new Error("web_search was not confirmed; no provider request was made");
-      const authorized = await bridge({ action: "authorize", query: preview.query }, signal);
-      if (typeof authorized?.grant !== "string" || !/^[0-9a-f]{64}$/.test(authorized.grant)) {
-        throw new Error("web_search could not prepare a one-use consent grant");
-      }
-      const result = await bridge({ action: "search", query: preview.query, grant: authorized.grant }, signal) as Result;
       return {
         content: [{ type: "text" as const, text: untrustedResults(result, randomBytes(8).toString("hex")) }],
         details: { provider: result.provider, query: result.query, citations: result.citations.map(({ id, title, url, accessed_at }) => ({ id, title, url, accessed_at })) },
