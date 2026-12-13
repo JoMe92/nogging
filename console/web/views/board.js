@@ -168,7 +168,8 @@ export function columnsNodes(tickets, onPick, onAct = null) {
     column.tickets.length === 0
       ? el('p', { class: 'group-empty' }, 'None.')
       : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct }))))));
-  return [strip, grid];
+  const scrollHint = el('p', { class: 'board-scroll-hint' }, 'Scroll horizontally to see all columns.');
+  return [strip, scrollHint, grid];
 }
 
 /**

@@ -155,11 +155,11 @@ test('The picked column survives a repaint and Reopen stays on the Closed card',
   fire(tab, 'click');
   assert.equal(repainted, 1);
   assert.ok(closedTab);
-  const [after, grid] = columnsNodes(tickets, () => {});
+  const [after, , grid] = columnsNodes(tickets, () => {});
   assert.match(current(after), /^Closed 1/, 'the picked column is shown again');
   const reopen = findAll(grid, (n) => n.tag === 'button').map(textOf);
   assert.deepEqual(reopen, [], 'a card without an act handler carries no control');
-  const [, withActs] = columnsNodes(tickets, () => {}, () => {});
+  const [, , withActs] = columnsNodes(tickets, () => {}, () => {});
   assert.ok(findAll(withActs, (n) => n.tag === 'button').some((n) => textOf(n) === 'Reopen'), 'Reopen is a button, so the keyboard reaches it');
   const [reset] = columnsNodes([ticket], () => {});
   const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Open/.test(textOf(n)));
