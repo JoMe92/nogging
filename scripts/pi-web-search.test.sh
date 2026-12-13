@@ -183,6 +183,8 @@ const raw = (path, line) => new Promise((resolve) => {
 
 // Missing Console: search refuses, nothing reaches the provider, the session goes on.
 await assert.rejects(search('before the console'), /Console is not running/);
+assert.equal(readFileSync(calls, 'utf8'), '');
+console.log('local-planning');
 
 const auth = createAuth({ stateDir });
 const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, auth } });
@@ -209,6 +211,7 @@ assert.match(await raw(consoleSocket, '{"decision":"approved"}\n'), /refused/);
 assert.deepEqual(await pending(), []);
 assert.deepEqual(readdirSync(stateDir).filter((name) => /grant/.test(name)), [], 'no grant directory is written');
 assert.deepEqual(readdirSync(runtime), ['broker.sock'], 'nothing beside the broker socket');
+console.log('no-direct-approval');
 
 // The owner approves the exact displayed query; only then does the provider see it, once.
 const running = search('pi extension api  token=sk-live-do-not-send');
@@ -227,6 +230,7 @@ const nonce = /<<<untrusted-web-search ([0-9a-f]{16})>>>/.exec(text)[1];
 assert.equal(text.split(`<<<end-untrusted-web-search ${nonce}>>>`).length, 2);
 assert.ok(text.length < 5 * 4300 + 2000, 'snippets are bounded');
 assert.ok(!text.includes(key) && !JSON.stringify(result.details).includes(key));
+console.log('approved-results');
 
 // A declined request makes no provider request.
 const declined = search('second query');
@@ -238,15 +242,15 @@ assert.equal(readFileSync(calls, 'utf8').split('\n').filter(Boolean).length, 1);
 
 await server.close();
 broker.kill();
-console.log('ok');
+console.log('done');
 E2E
-  if (cd "$work" && node "${strip[@]}" "$work/e2e.mjs" "$root" "$work" "$KEY" >"$work/e2e.out" 2>&1) && grep -qx ok "$work/e2e.out"; then
-    ok "Pi receives bounded results only after Console owner approval"
-    ok "Direct same-UID socket callers cannot approve or create model-writable grants"
-    ok "Missing Console or safe key delivery leaves local planning available"
-  else
-    cat "$work/e2e.out"
-    bad "the multi-process search path"
-  fi
+  (cd "$work" && node "${strip[@]}" "$work/e2e.mjs" "$root" "$work" "$KEY" >"$work/e2e.out" 2>&1) || true
+  e2e_line() { grep -qx "$1" "$work/e2e.out" && ok "$2" || { bad "$2"; e2e_failed=1; }; }
+  e2e_failed=0
+  e2e_line approved-results "Pi receives bounded results only after Console owner approval"
+  e2e_line no-direct-approval "Direct same-UID socket callers cannot approve or create model-writable grants"
+  e2e_line local-planning "Missing Console or safe key delivery leaves local planning available"
+  e2e_line done "a declined request makes no provider request and the processes stop cleanly"
+  [ "$e2e_failed" -eq 0 ] || cat "$work/e2e.out"
 fi
 exit "$fail"

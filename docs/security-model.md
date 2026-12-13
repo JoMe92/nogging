@@ -380,7 +380,10 @@ Console planner adapter's policy and submits the session and query to the
 Console over its private Unix socket (`pi-search.sock`, `0600` in the Console
 state directory). The request is held only in the Console process's memory,
 bound to that session, the exact normalized query, a 120-second expiry and one
-use; at most eight wait. The owner sees it in the Inbox and approves with the
+use; at most eight wait, two from any one session name. Because the model writes
+the query, both the broker and the Console refuse any character the owner could
+not see (control, zero-width, bidi, private-use or unassigned characters, and
+whitespace other than a plain space after normalization). The owner sees it in the Inbox and approves with the
 Console session cookie and its CSRF token, repeating the displayed session and
 query. The decision is delivered only on the broker connection that asked, so
 it cannot be replayed or moved; no grant file or approval token exists and none
@@ -407,8 +410,12 @@ limits and timeouts apply; at most five bounded snippets and citation URLs
 return, no result page is fetched, and every snippet is untrusted content
 between fresh-nonce markers.
 
-**Residual risk.** Same-UID code can read the user's key file and, while the
-Console is not running, could listen on its socket path and answer for it. The
+**Residual risk.** Same-UID code can read the user's key file, and it can
+replace the Console's socket file (while the Console is stopped, or by deleting
+the live one) and answer for it. It can also submit requests under any session
+name; the Inbox shows them, and approving one reaches no provider unless it came
+from a real broker. A stray file at the socket path disables Pi search, not the
+Console. The
 design accepts that a same-UID process is not isolated from the user; what it
 removes is any path by which the model approves its own search through Pi, the
 broker or a grant file. No OpenAI API login or personal Pi setting is created or

@@ -25,6 +25,7 @@ import stat
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 
 import planner_web_search as research
@@ -38,6 +39,7 @@ MAX_CONCURRENT = 2
 APPROVAL_SECONDS = 130.0
 MAX_KEY_BYTES = 512
 MAX_DECISION_BYTES = 1024
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp"})
 SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 KEY_RE = re.compile(r"^[\x21-\x7e]{8,512}$")
 DECISIONS = {
@@ -86,9 +88,13 @@ def parse_request(raw: bytes) -> str:
             or doc.get("action") != "search"):
         raise Refused("bad_request", "The public search request is invalid.")
     try:
-        return research.scrub_query(doc.get("query"))
+        query = research.scrub_query(doc.get("query"))
     except research.Refused as refused:
         raise Refused(refused.code, refused.message) from None
+    # The model writes this query; nothing in it may be invisible to the owner who approves it.
+    if any(unicodedata.category(c) in HIDDEN_CATEGORIES or (c.isspace() and c != " ") for c in query):
+        raise Refused("bad_query", "The query holds invisible or control characters; use plain visible text.")
+    return query
 
 
 def read_line(conn: socket.socket, *, limit: int = MAX_REQUEST_BYTES, seconds: float = READ_SECONDS) -> bytes:
@@ -208,32 +214,34 @@ class Broker:
                 return reply(conn, {"ok": False, "error": {"code": "busy",
                                     "message": "Two public searches are already running; try again later."}})
             try:
-                try:
-                    response = {"ok": True, "result": self.answer(conn)}
-                except Refused as refused:
-                    response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
-                except research.Refused as refused:
-                    response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
-                except Exception:
-                    response = {"ok": False, "error": {"code": "provider_unavailable",
-                                                       "message": "Public search could not be completed."}}
-                reply(conn, response)
+                response = {"ok": True, "result": self.answer(conn)}
+            except (Refused, research.Refused) as refused:
+                response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
+            except Exception:
+                response = {"ok": False, "error": {"code": "provider_unavailable",
+                                                   "message": "Public search could not be completed."}}
             finally:
+                # Free the slot before answering: a caller that has its answer may ask again at once.
                 self.slots.release()
+            reply(conn, response)
 
     def serve(self, socket_path: str) -> int:
         path = Path(socket_path)
         if path.exists() or path.is_symlink():
             raise SystemExit("public search broker socket path already exists")
         os.chmod(path.parent, 0o700)
+        # Bind and listen under a temporary name, then rename: the path appears only once it
+        # accepts, so a waiter never needs a probe connection that would take a slot.
+        staging = path.with_name(path.name + ".staging")
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
         try:
-            server.bind(str(path))
+            server.bind(str(staging))
         finally:
             os.umask(old)
-        os.chmod(path, 0o600)
+        os.chmod(staging, 0o600)
         server.listen(8)
+        os.rename(staging, path)
         try:
             while True:
                 conn, _ = server.accept()
@@ -252,14 +260,15 @@ def reply(conn: socket.socket, response: dict) -> None:
 
 
 def wait_for_socket(socket_path: str, seconds: float = 5) -> int:
+    """Wait until the broker's socket exists; it appears only once the broker accepts."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-                conn.connect(socket_path)
-            return 0
+            if stat.S_ISSOCK(os.lstat(socket_path).st_mode):
+                return 0
         except OSError:
-            time.sleep(0.025)
+            pass
+        time.sleep(0.025)
     print("public search broker did not start", file=sys.stderr)
     return 1
 

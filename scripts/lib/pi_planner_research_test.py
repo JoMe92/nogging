@@ -160,12 +160,25 @@ class BrokerTests(unittest.TestCase):
         conn.close()  # a partial request that ends is refused too
         self.assertEqual(self.calls, [])
 
+    def test_a_query_with_invisible_or_control_characters_never_reaches_the_console(self):
+        path, console = self.start("approved")
+        for query in ("rust async tutorial\u200b\u200c\u200d", "look\u202eright", "tag\U000e0041", "bom\ufeffq",
+                      "private\ue000use"):
+            self.assertEqual(self.ask(path, self.request(query))["error"]["code"], "bad_query", repr(query))
+        self.assertEqual((console.requests, self.calls), ([], []))
+        # Unicode spaces and line separators are folded to one plain space before the owner sees them.
+        for query in ("a\u00a0b", "a\u2028b", "a\u0085b"):
+            self.assertTrue(self.ask(path, self.request(query))["ok"], repr(query))
+        self.assertTrue(self.ask(path, self.request("Größe café 東京"))["ok"], "ordinary text stays")
+        self.assertEqual([r["query"] for r in console.requests], ["a b", "a b", "a b", "Größe café 東京"])
+
     def test_a_full_concurrency_cap_refuses_another_request(self):
         path, console = self.start(decision=None)
         waiting = [self.ask(path, self.request(f"q{i}"), close_after=True) for i in range(2)]
         deadline = time.monotonic() + 5
         while len(console.requests) < 2 and time.monotonic() < deadline:
             time.sleep(0.02)
+        self.assertEqual(len(console.requests), 2, "both requests hold a slot")
         self.assertEqual(self.ask(path, self.request("third"))["error"]["code"], "busy")
         self.assertEqual(len(console.requests), 2)
         for conn in waiting:
