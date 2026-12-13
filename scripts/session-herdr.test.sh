@@ -251,9 +251,29 @@ esac
     attach = run([nogg, "session", "attach", name], env=env, check=False)
     assert attach.returncode == 2 and "unknown command: agent attach" in attach.stderr, attach.stderr
     assert "agent attach" in calls_path.read_text()
+    # A recovered launch can leave only the prepared label/workspace reference
+    # in the record. Stop must resolve that exact fixture pane and close it.
+    stale_path = sessions / (name + ".json")
+    stale = json.loads(stale_path.read_text())
+    stale["backend_ref"].pop("pane_id", None)
+    for key in ("session_pid", "session_pid_start", "session_pid_ns", "terminal_id"):
+        stale["backend_ref"].pop(key, None)
+        stale.pop(key, None)
+    stale["working_dir"] = str(root / "different-checkout")
+    stale_path.write_text(json.dumps(stale))
+    refused_unbound = run([nogg, "session", "stop", name], env=env, check=False)
+    assert refused_unbound.returncode and "liveness is unknown" in refused_unbound.stderr, refused_unbound.stderr
+    assert any(p.get("label") == name for p in json.loads(state_file.read_text()).get("panes", {}).values())
+    stale["working_dir"] = str(root)
+    stale_path.write_text(json.dumps(stale))
+    recovered = run([nogg, "session", "list"], env=env).stdout
+    herdr_row = next(line for line in recovered.splitlines() if name in line)
+    assert "running" in herdr_row and "unknown" not in herdr_row, herdr_row
     run([nogg, "session", "stop", name], env=env)
-    stopped = json.loads((sessions / (name + ".json")).read_text())
+    stopped = json.loads(stale_path.read_text())
     assert stopped["state"] == "stopped"
+    assert not any(p.get("label") == name for p in json.loads(state_file.read_text()).get("panes", {}).values())
+    run([nogg, "session", "cleanup", name], env=env)
 
     # A server restart replaces pane processes. Reap records failure; cleanup closes
     # the orphaned restored pane and leaves the dedicated server running.
