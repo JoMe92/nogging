@@ -173,3 +173,10 @@ test('unwrap: exit 0 with data, 1 with an error document', () => {
   assert.throws(() => unwrap('v', 1, doc({ error: { code: 'x', message: 'y' } })), { code: 'x' });
   assert.throws(() => unwrap('v', 0, doc({})), { code: 'bad_output' });
 });
+
+test('a search beginning with a dash travels as one option argument, never as an option', async () => {
+  const { nogg, calls } = client({});
+  await nogg.plannerSource({ path: 'docs', search: '--dry run' }).catch(() => {});
+  // The stub logs argv joined by spaces: the query is glued to its option, not a bare argument.
+  assert.deepEqual(calls(), ['planner source --path docs --search=--dry run']);
+});
