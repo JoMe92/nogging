@@ -3,9 +3,10 @@
 import { createHash } from 'node:crypto';
 import { DraftRefused } from './drafts.js';
 import { LOCK_STALE_MS, LOCK_WAIT_MS, OPAQUE_ID, PlannerUnavailable, newId, readDoc, withFileLock, writeDoc } from './store.js';
+import { validateDiagramSection } from './diagrams.js';
 
 export const PLAN_SECTIONS = Object.freeze([
-  'goals', 'exclusions', 'users', 'options', 'decisions', 'risks', 'source_ids', 'acceptance_scenarios', 'dependency_proposals',
+  'goals', 'exclusions', 'users', 'options', 'decisions', 'risks', 'source_ids', 'acceptance_scenarios', 'dependency_proposals', 'diagrams',
 ]);
 export const SECTION_MAX = 6000;
 export const PLAN_MAX = 24000;
@@ -32,6 +33,7 @@ function sectionsOf(value) {
     total += Buffer.byteLength(text, 'utf8');
     sections[key] = text.replace(CONTROL, ' ');
   }
+  sections.diagrams = validateDiagramSection(sections.diagrams);
   if (total > PLAN_MAX) throw new ArtifactRefused(400, 'bad_plan', `a plan is at most ${PLAN_MAX} bytes`);
   return sections;
 }

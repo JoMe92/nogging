@@ -62,7 +62,7 @@ test('comment anchors validate against their exact revision and restoration crea
   assert.equal(restored.current.parent, edited.current.id);
   assert.equal(restored.current.sections.goals, 'Build a safe plan');
   assert.equal(restored.comments[0].revision, first.current.id);
-  assert.equal(PLAN_SECTIONS.length, 9);
+  assert.equal(PLAN_SECTIONS.length, 10);
 });
 
 test('invalid sections and unowned drafts are refused', async () => {

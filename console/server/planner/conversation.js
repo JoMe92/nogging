@@ -425,7 +425,7 @@ export function createConversations(state, { drafts, now = Date.now, live = () =
         return {
           format: 'nogging-planner-chat', version: 1, exported_at: iso(), title: draft.title, created_at: draft.created_at,
           provider: head.provider, model: head.model, forked_from: head.forked_from ? { seq: head.forked_from.seq } : null,
-          turns, truncated, research: { citations, comparisons },
+          turns, truncated, research: { citations, comparisons }, plan: null,
         };
       });
     },
