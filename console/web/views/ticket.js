@@ -124,6 +124,37 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
         el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'))
       : el('p', { class: 'detail-none' }, 'No change is linked yet.'));
   if (panel.change) {
+    const integration = panel.integration;
+    const integrationText = {
+      integrated: `${integration.baseRef} contains plan commit ${integration.planCommit || '(commit unavailable)'} and its mapped task list.`,
+      missing_base: `${integration.baseRef} does not contain plan commit ${integration.planCommit || '(commit unavailable)'}. No implementation Lead can start from this base.`,
+      mapping_mismatch: `${integration.baseRef} does not match the approved task mapping. No implementation Lead can start from this base.`,
+      dependency_mismatch: `${integration.baseRef} contains the plan commit, but Bead dependency wiring does not match the approved plan.`,
+      planning: 'The formal plan is still being validated, committed, materialised or integrated.',
+      unavailable: `The implementation base could not be verified. No implementation Lead can start until it can be checked.`,
+    }[integration.status];
+    const integrationNodes = [el('h3', null, 'Worker base'),
+      el('p', { class: 'plan-integration', 'data-integration': integration.status }, integrationText),
+      el('p', { class: 'detail-none plan-validation', 'data-validation': integration.validation.status },
+        `Validation: ${integration.validation.status === 'recorded' ? integration.validation.evidence
+          : `not recorded. ${integration.validation.evidence}`}`),
+      integration.baseCommit ? el('p', { class: 'detail-none' }, `Base commit: ${integration.baseCommit}.`) : null,
+      integration.taskMapping.planned.length
+        ? el('p', { class: 'detail-none' },
+          `Task materialisation: ${integration.taskMapping.materialized.length} of ${integration.taskMapping.planned.length} mapped Beads found.`)
+        : null,
+      el('p', { class: 'detail-none plan-dependencies', 'data-dependencies': integration.dependencyWiring.status },
+        integration.dependencyWiring.status === 'matches'
+          ? `Dependency wiring matches the approved plan (${integration.dependencyWiring.expected.length} edges).`
+          : `Dependency wiring does not match the approved plan. Missing: ${integration.dependencyWiring.missing.join(', ') || 'none'}; unexpected: ${integration.dependencyWiring.unexpected.join(', ') || 'none'}.`),
+      integration.taskMapping?.status === 'mismatch'
+        ? el('p', { class: 'detail-none' },
+          `Task mapping differs: missing ${integration.taskMapping.missing?.join(', ') || 'none'}; `
+          + `unexpected ${integration.taskMapping.unexpected?.join(', ') || 'none'}.`)
+        : null,
+      integration.next ? el('p', { class: 'detail-none plan-integration-next' }, `Next: ${integration.next}`) : null]
+      .filter(Boolean);
+    section.append(...integrationNodes);
     if (panel.progress && panel.tasks.length > 0) {
       section.append(el('p', { class: 'plan-progress' }, `${panel.progress.text} tasks closed`,
         panel.progress.facts ? ` · ${panel.progress.facts}` : '', '.'),

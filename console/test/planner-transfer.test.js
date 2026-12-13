@@ -206,6 +206,10 @@ test('a receipt shows its planner, the lock owner and a retry only where one is 
   assert.equal(transferStatus({ state: 'refused', message: 'no' }).retry, false);
   const nodes = transferNodes({ preview: null, transfers: [{ receipt: 'r'.repeat(32), state: 'unknown' }, { receipt: 'q'.repeat(32), state: 'planning', session: 's' }], busy: false }, {});
   assert.equal(buttonsOf(nodes).filter((b) => dom.textOf(b).includes('Retry')).length, 1);
+  const followed = transferNodes({ preview: null, transfers: [{ receipt: 'z'.repeat(32), state: 'planning', ticket: 'SPEC-t1' }], busy: false }, {});
+  const progressLink = dom.findAll(followed, (node) => node.tag === 'a')[0];
+  assert.equal(progressLink.attrs.href, '#/ticket/SPEC-t1');
+  assert.match(dom.textOf([progressLink]), /Review task mapping and worker base/);
 });
 
 test('the mounted panel confirms with the server digest and retries the receipt it shows', async () => {

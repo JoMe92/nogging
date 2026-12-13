@@ -50,6 +50,9 @@ export function transferNodes(state, on) {
     nodes.push(el('ul', { class: 'planner-transfer-receipts', 'aria-label': 'Hand-overs' }, ...state.transfers.map((t) => {
       const status = transferStatus(t);
       return el('li', { 'data-state': t.state }, el('p', { role: 'status' }, status.text),
+        t.ticket && t.state === 'planning'
+          ? el('a', { class: 'planner-transfer-progress', href: `#/ticket/${encodeURIComponent(t.ticket)}` },
+            'Review task mapping and worker base') : null,
         status.retry ? button({ label: 'Retry this hand-over', disabled: state.busy, on: { click: () => on.retry(t.receipt) } }) : null);
     })));
   }
