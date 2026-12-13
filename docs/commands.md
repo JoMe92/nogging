@@ -304,7 +304,7 @@ Roadmap's order of work.
 
 ```bash
 ./scripts/nogg ticket plan <id> [--grant <g>]
-./scripts/nogg ticket release <id> [--plan-commit <sha>] [--grant <g>]
+./scripts/nogg ticket release <id> [--plan-commit <sha>] [--tasks <ids> [--access <a>] [--max-leads <n>]] [--grant <g>]
 ./scripts/nogg ticket link <id> --change <name>
 ./scripts/nogg ticket create [--title <t>] [--description-file <f>] [--type <t>] [--priority <n>] [--key <k>] [--grant <g>]
 ./scripts/nogg ticket move <id> --to open|deferred|closed [--reason-file <f>] [--grant <g>]

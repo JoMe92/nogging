@@ -96,7 +96,7 @@ write and §7 for recovery. See the dependency table in design.md before allocat
   Follow design §2, 5 and the planner-transfer requirement with the same title. Show evidence for validation, commit, task mapping, dependency wiring and base inclusion. Compare the result against the approved brief. Expose a safe continuation for failed materialisation, divergence or a missing integration. Reuse existing planning commands and never sign or force merge.
   Tests: small (commit ancestry, task identity, mismatched mapping and redacted errors). Medium (crash after commit, repeat materialisation and verify fast-forward recovery). Check: scripts/planner-integration.test.sh, console/test/planner-transfer.test.js.
 
-- [ ] TASK-NCW-022 [complex] [security] [~790 loc] Release only an explicitly reviewed implementation scope.
+- [x] TASK-NCW-022 [complex] [security] [~790 loc] Release only an explicitly reviewed implementation scope.
   Follow design §2, 5 and the planner-transfer requirement with the same title. Show the actual plan, change, task list, parallel groups, access profile, cap, likely starts and unavailable costs. Let the owner keep work in backlog or separately approve a bounded release. Reuse ticket.release and store versioned scope, rechecking it at launch. Keep manual release available.
   Tests: small (scope, changed SHA, capacity, access and non-task Beads). Medium (concurrent manual release, denied grant and ineligible partial plan). Check: console/test/ticket-release.test.js, scripts/planner-release.test.sh.
 

@@ -1295,6 +1295,37 @@ request opens by itself; `--full-access` only when set to `full-access`). The ac
   recorded and the message says so: press again once a Lead ends), `not_planned`,
   `plan_not_on_develop`, `no_beads`, or `bad_config` (`console.max_leads` is not 1 to 5).
 
+### Releasing a reviewed scope
+
+A release from the Console is consent to one exact scope (console-product-workspace
+TASK-NCW-022), not to the whole change. Above the release control the section lists the tasks of
+the approved plan, each with its status; a closed task, or one without its one Bead, cannot be
+selected. By default every open task is selected, or the scope approved earlier for the same plan
+commit. **Keep in backlog** is a choice of its own: it writes nothing and starts nothing.
+
+The confirmation names the change and plan commit, the selected tasks and those kept in the
+backlog, the waves of tasks that may run in parallel, any selected task whose open prerequisite is
+not selected, the Lead access profile and cap, the Beads likely to start now, and the cost, which
+is *not known* because nothing meters a Lead before it runs. It says that it enrolls nothing for
+automatic starts. The tasks, the access profile and the cap travel only inside the single-use
+grant, and `nogg ticket release` checks them again under the release lock:
+
+- `scope_required`: a Console grant without the whole scope releases nothing;
+- `scope_changed`: the access profile, the cap or the plan's task set changed after the dialog
+  was read; the message and the `diff` field name what was confirmed and what is now;
+- `scope_incomplete`: a selected task needs an open task outside the scope (`missing`).
+
+The record in `nogg_release` keeps the scope with a version and a SHA-256 digest, and the ticket
+read shows it as `plan.release.scope` only when the digest matches. Leads start only for Beads of
+its tasks; others wait as *its task is not in the approved scope*. A later call (the Console's next
+press or a manual `nogg ticket release`) checks the recorded scope again and refuses with
+`scope_changed` when the plan commit, access or cap moved on. The plan commit is also read again
+before each Lead starts, so a plan that changes during a release starts no further Lead (*the plan
+changed during this release*). The operator can bound a manual release with `--tasks TASK-A-1,TASK-A-2`;
+without `--tasks` and without a recorded scope a manual release covers the whole plan, as before.
+`nogg api ticket <id>` carries the preview as `plan.release_scope`: its `tasks`, parallel
+`groups`, `dependencies` and `cost`.
+
 Only a Bead of a task in the change's `tasks.md` gets a Lead; a Bead that merely carries the
 change's label waits as *not a task of the plan* (see [Security
 model](security-model.md#launching-leads-from-the-console)). A ready Bead whose earlier Lead has
