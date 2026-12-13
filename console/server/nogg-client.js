@@ -317,7 +317,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     const args = ['--path', path];
     if (typeof search === 'string') {
       if (search.length < 2 || search.length > 120 || /[\0-\x1f]/.test(search)) return Promise.reject(new NoggError('bad_query', 'search needs 2 to 120 plain characters'));
-      args.push('--search', search);
+      args.push(`--search=${search}`); // one argument: a leading dash stays query text
     }
     if (typeof commit === 'string') {
       if (!/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(commit)) return Promise.reject(new NoggError('unknown_snapshot', 'a source revision must be a full commit id'));

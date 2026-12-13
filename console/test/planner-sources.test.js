@@ -86,3 +86,10 @@ test('the nogg client keeps search and old-snapshot arguments separate from shel
   assert.equal(typeof client.plannerSource, 'function');
   assert.deepEqual(calls, []);
 });
+
+test('a claim loses its control characters before it is stored or embedded', async () => {
+  const { ctx } = querySource({ kind: 'blob', path: 'docs/a.md', start: 1, end: 1, total_lines: 1, text: '1: a', commit: COMMIT, blob: BLOB_OLD });
+  const { reference } = await referenceOf(ctx, { kind: 'source', path: 'docs/a.md', start: 1, count: 1, commit: COMMIT, claim: 'safe\u001b[31m\n claim\u202e\u0007' });
+  assert.equal(reference.claim, 'safe [31m claim');
+  assert.doesNotMatch(reference.claim, /[\0-\x1f\x7f-\x9f\u202a-\u202e]/);
+});

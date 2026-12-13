@@ -16,7 +16,7 @@ import {
   LIMITS, Unsupported, checkName, cleanText, contentText, extract, pdfText, stripJpeg, stripPng,
 } from '../server/planner/extract.js';
 import {
-  ATTACHMENTS_HEAD, LIMITS as LIMITS_CTX, UPLOAD_TTL_MS, createContext,
+  ATTACHMENTS_HEAD, LIMITS as LIMITS_CTX, UPLOAD_TTL_MS, createContext, quoteAttachment,
 } from '../server/planner/context.js';
 import { openPlannerState } from '../server/planner/store.js';
 import { createDrafts } from '../server/planner/drafts.js';
@@ -778,4 +778,11 @@ test('a turn that never reached the model gives its attachments back; a crash le
   writeFileSync(join(dir, 'attachments', 'c'.repeat(32), 'data.bin.123.tmp'), 'x', { mode: 0o600 });
   assert.equal(context.list(OWNER, chat).attachments.length, 1);
   assert.ok(!existsSync(join(dir, 'attachments', 'c'.repeat(32))));
+});
+
+test('a stored claim with control characters is embedded without them', () => {
+  const meta = { kind: 'text', name: 'docs/a.md', reference: { kind: 'source', id: 'docs/a.md:1-1', revision: '1'.repeat(40), claim: 'ok\u001b]0;x\u0007 \u202eclaim' } };
+  const quoted = quoteAttachment(meta, '1: a');
+  assert.match(quoted, /claim="ok\]0;x claim"/);
+  assert.doesNotMatch(quoted, /[\0-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]/);
 });
