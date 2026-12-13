@@ -261,7 +261,7 @@ export function htmlToText(html: string): string {
 // tab and newline, DEL, C1 controls, bidirectional controls (U+061C, U+200E,
 // U+200F, U+202A to U+202E, U+2066 to U+2069) and zero-width or invisible
 // format characters (U+200B to U+200D, U+2060 to U+2064, U+FEFF).
-const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g;
+const UNSAFE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 /** Fetched text made safe to show: line ends normalised to LF, unsafe characters removed. */
 export function sanitizeText(text: string): string {
