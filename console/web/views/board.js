@@ -12,7 +12,7 @@
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
-  badge, button, card as cardBox, chip as chipNode, emptyState, field, input, notice, pageHeading, select as selectNode,
+  badge, button, card as cardBox, chip as chipNode, errorState, field, input, notice, pageHeading, select as selectNode,
   setBusy, setField, tab, tabs, textarea,
 } from '../components.js';
 import {
@@ -290,7 +290,7 @@ registerView('board', {
       if (answer?.failure && !answer.data) {
         clear(bar);
         clear(body);
-        body.appendChild(emptyState({ title: 'The board is not available', text: `${answer.failure} The Console tries again shortly.`, hint: 'nogg api tickets' }));
+        body.appendChild(errorState({ title: 'The board is not available', text: `${answer.failure} The Console tries again shortly.`, hint: 'nogg api tickets' }));
         return;
       }
       if (!answer?.data) return;
@@ -306,7 +306,7 @@ registerView('board', {
       if (closed) return;
       if (result.failure) {
         answer = answer?.data ? { ...answer, stale: true } : { failure: result.failure, data: null };
-        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${result.failure}` : result.failure;
+        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${result.failure}` : '';
         paint(false);
         return;
       }
@@ -315,7 +315,7 @@ registerView('board', {
         // No data is "not available", never an empty board.
         const message = reply.error?.message ?? 'The Console has no board to show yet';
         answer = answer?.data ? { ...answer, stale: true } : { failure: `${message}.`, data: null };
-        status.textContent = message;
+        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${message}` : '';
         paint(false);
         return;
       }

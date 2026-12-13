@@ -2,7 +2,8 @@
 // the shared components, so a running act says so and a refused value is explained in its field.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { FakeNode, find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { getView } from '../web/router.js';
 
 const { cardControlsNode, columnsNodes, newTicketForm, card, boardNotes, filterBar } = await import('../web/views/board.js');
 
@@ -18,6 +19,35 @@ const prepare = (form) => {
   return title;
 };
 const ticket = { id: 'SPEC-b1', kind: 'ticket', title: 'A ticket', status: 'open', stage: 'none', priority: 2, labels: [] };
+
+test('A failed first Board read presents its diagnostic once with retry guidance', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 503,
+    json: async () => ({ error: { message: 'The ticket source failed.' } }),
+  });
+  const container = new FakeNode('main');
+  try {
+    getView('board').render(container);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const text = textOf(container);
+    assert.equal(text.match(/The ticket source failed\./g)?.length, 1);
+    const status = find(container, (node) => hasClass(node, 'freshness'));
+    assert.equal(textOf(status), '', 'the status line does not repeat the error');
+    const state = find(container, (node) => hasClass(node, 'ds-state-error'));
+    assert.ok(state, 'the first failed read uses the shared error state');
+    assert.equal(state.getAttribute('role'), 'alert');
+    assert.match(textOf(state), /The ticket source failed\./);
+    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /nogg api tickets/);
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+  }
+});
 
 test('A busy control says so on a running ticket action', () => {
   const idle = cardControlsNode(ticket, [ticket], () => {}, undefined);
