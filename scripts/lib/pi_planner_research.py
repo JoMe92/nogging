@@ -211,8 +211,9 @@ class Broker:
     def handle(self, conn: socket.socket) -> None:
         with conn:
             if not self.slots.acquire(blocking=False):
-                return reply(conn, {"ok": False, "error": {"code": "busy",
-                                    "message": "Two public searches are already running; try again later."}})
+                reply(conn, {"ok": False, "error": {"code": "busy",
+                             "message": "Two public searches are already running; try again later."}})
+                return drain(conn)
             try:
                 response = {"ok": True, "result": self.answer(conn)}
             except (Refused, research.Refused) as refused:
@@ -257,6 +258,26 @@ def reply(conn: socket.socket, response: dict) -> None:
         conn.sendall(json.dumps(response, ensure_ascii=False).encode("utf-8") + b"\n")
     except OSError:
         pass
+
+
+def drain(conn: socket.socket, *, limit: int = MAX_REQUEST_BYTES, seconds: float = 0.5) -> None:
+    """After a refusal sent before reading: stop writing and let the caller finish its (bounded)
+    request, so it reads the refusal instead of meeting a closed socket mid-write."""
+    try:
+        conn.shutdown(socket.SHUT_WR)
+        deadline = time.monotonic() + seconds
+        taken = 0
+        while taken <= limit:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            conn.settimeout(left)
+            chunk = conn.recv(limit + 1 - taken)
+            if not chunk:
+                return
+            taken += len(chunk)
+    except OSError:
+        return
 
 
 def wait_for_socket(socket_path: str, seconds: float = 5) -> int:

@@ -84,6 +84,7 @@ class BrokerTests(unittest.TestCase):
 
     def ask(self, path, payload, *, close_after=False):
         conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(conn.close)
         conn.connect(path)
         conn.settimeout(10)
         if payload is not None:
@@ -180,6 +181,14 @@ class BrokerTests(unittest.TestCase):
             time.sleep(0.02)
         self.assertEqual(len(console.requests), 2, "both requests hold a slot")
         self.assertEqual(self.ask(path, self.request("third"))["error"]["code"], "busy")
+        # A caller still writing when the busy refusal arrives reads it instead of a broken pipe.
+        late = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(late.close)
+        late.connect(path)
+        time.sleep(0.2)
+        late.sendall(json.dumps(self.request("late")).encode() + b"\n")
+        late.settimeout(5)
+        self.assertEqual(json.loads(late.recv(65536))["error"]["code"], "busy")
         self.assertEqual(len(console.requests), 2)
         for conn in waiting:
             conn.close()
