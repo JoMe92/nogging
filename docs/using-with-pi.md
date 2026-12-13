@@ -235,23 +235,35 @@ install -m 600 /dev/null ~/.config/nogging/pi-search.key
 $EDITOR ~/.config/nogging/pi-search.key   # one line: the key
 ```
 
-The launcher opens that file on a descriptor for the broker alone; the broker
-checks its owner and mode, reads it once and closes it. The key is never in an
-argv or an environment. If `NOGG_PLANNER_BRAVE_API_KEY` is set in the launch
-environment, Pi search stays off: a key there is not a safe channel. (The
-Console planner's own search keeps reading that variable from the Console
-service.)
+At each launch the launcher copies the key into the session's private runtime
+directory; the broker reads that copy once and deletes it. The key is never in
+an argv or an environment. A link, or a file that others can read, is refused.
+If `NOGG_PLANNER_BRAVE_API_KEY` is set in the launch environment, Pi search
+stays off: a key there is not a safe channel. (The Console planner's own search
+keeps reading that variable from the Console service.)
+
+**What the approval protects against.** Pi has no OS isolation: it reaches
+Claude's restricted level without it, by decision. The approval is enforced
+against the model only by the Pi guard, which refuses tool calls that touch the
+key file, its setting, the key copy or the Console state with its cookie
+secret. Another program running as your user can still read the key and call
+the provider, or forge a Console login, without any approval. Keep that in mind
+before you store the key on a shared account.
 
 **Pi's environment** is an explicit allowlist: your login, terminal, locale and
-XDG variables, Git configuration, the `NOGG_SESSION_*` facts, tmux and herdr
-pane variables, `PI_*`, Beads settings and the four model provider keys named
-above. Everything else, including `NOGG_ROOT`, `NOGGING_ROOT` and any search key
-variable, is dropped, and Pi receives only the broker's socket path.
+XDG variables, the `NOGG_SESSION_*` facts, tmux and herdr pane variables,
+`PI_*`, `BEADS_DIR` and `BEADS_DOLT_AUTO_START`, `SSH_AUTH_SOCK` for pushes, and
+the four model provider keys named above. Everything else, including
+`NOGG_ROOT`, `NOGGING_ROOT` and any search key variable, is dropped. The
+launcher then hands over to a supervisor with that same environment, so no
+process of the session keeps the launch environment.
 
-**Limits.** The broker reads one request of at most 4 KiB within 5 seconds and
-runs at most two searches at a time; a third gets a busy refusal. Up to five
-bounded snippets return with their source URLs and access times, between
-fresh-nonce markers that label the results as untrusted content. Search does
+**Limits.** The broker reads one request of at most 4 KiB within 5 seconds,
+before a search slot is taken, and runs at most two searches at a time; a third
+gets a busy refusal. The Console accepts requests only from a live Pi planner,
+two at a time per planner. Up to five
+bounded snippets return with their source URLs and access times, without invisible
+Unicode, between fresh-nonce markers that label the results as untrusted content. Search does
 not fetch the result pages; use `web_fetch` for a page you choose. This feature
 does not sign Pi into an OpenAI API account or change personal Pi settings.
 Without a key file, a running Console or a broker, the tool reports that search
