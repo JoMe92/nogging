@@ -16,9 +16,9 @@ import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, lstat, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import {
-  blobDecision, blobText, receivedRefusal, treeRefusal, wanted,
+  blobDecision, blobText, entryDecision, receivedRefusal, treeRefusal,
   MAX_FILE_BYTES, MAX_LISTED_PATHS, MAX_TOTAL_BYTES, TIMEOUT_MS,
 } from "./repo-policy.ts";
 import type { Analysis, Budget, Repo, RepoFile } from "./repo-policy.ts";
@@ -46,8 +46,6 @@ export type ReadOptions = { paths?: string[]; signal?: AbortSignal };
 class Limit extends Error {}
 
 const SKIP_LISTED = 200;
-// Content that is binary by name is not read at all.
-const BINARY_NAME = /\.(png|jpe?g|gif|bmp|ico|webp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|zst|7z|rar|jar|war|class|so|dylib|dll|exe|o|a|lib|bin|dat|wasm|pyc|mp[34]|mov|avi|mkv|wav|flac|ogg|woff2?|ttf|otf|eot|sqlite|db)$/i;
 
 /** The fixed environment every Git process gets: nothing from the session leaks in. */
 export function gitEnv(home: string, ceiling: string, path = process.env.PATH ?? "/usr/bin:/bin"): Record<string, string> {
@@ -148,6 +146,23 @@ function real(path: string): string {
   try { return realpathSync(path); } catch { return path; }
 }
 
+/** Whether a candidate path is the protected path or lies under it. */
+export function pathInside(candidate: string, protectedPath: string): boolean {
+  const rel = relative(protectedPath, candidate);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+/** Resolve the checkout from the invocation directory with Git's ambient configuration stripped. */
+async function checkoutRoot(git: string, base: string, signal: AbortSignal): Promise<string> {
+  const env = gitEnv(join(base, "home"), base);
+  const result = await runGit(git, [...baseConfig(), "rev-parse", "--show-toplevel"], env, process.cwd(), signal, { maxStdout: 4096 });
+  const root = result.stdout.toString("utf8").trim();
+  if (result.code !== 0 || !root || root.includes("\n")) {
+    throw new Error("github_repo_read refused: could not resolve the current Git checkout");
+  }
+  return real(root);
+}
+
 /** A plain, short reason from Git's error output; never the output itself. */
 function cloneFailure(stderr: string): string {
   if (/terminal prompts disabled|could not read Username|Authentication failed|authentication required/i.test(stderr)) {
@@ -198,9 +213,10 @@ export async function readRepository(repo: Repo, options: ReadOptions = {}, deps
   let scratch: string | undefined;
   try {
     const base = real(deps.scratchBase ?? tmpdir());
-    const outside = (deps.outside ?? [process.cwd(), process.env.NOGG_SESSION_ROOT ?? ""]).filter(Boolean).map(real);
+    const root = await checkoutRoot(git, base, signal);
+    const outside = [process.cwd(), process.env.NOGG_SESSION_ROOT ?? "", root, ...(deps.outside ?? [])].filter(Boolean).map(real);
     for (const dir of outside) {
-      if (base === dir || base.startsWith(dir + sep)) {
+      if (pathInside(base, dir)) {
         throw new Error(`github_repo_read refused: the temporary directory ${base} lies inside ${dir}; set TMPDIR outside the checkout`);
       }
     }
@@ -253,11 +269,8 @@ export async function readRepository(repo: Repo, options: ReadOptions = {}, deps
     const skip = (path: string, why: string) => { if (skipped.length < SKIP_LISTED) skipped.push({ path, why }); };
     const candidates: Entry[] = [];
     for (const e of entries) {
-      if (!wanted(e.path, requested)) continue;
-      if (e.type === "commit") { skip(e.path, "a submodule, not fetched"); continue; }
-      if (e.type !== "blob") continue;
-      if (e.mode === "120000") { skip(e.path, "a symbolic link, not followed"); continue; }
-      if (BINARY_NAME.test(e.path)) { skip(e.path, "binary by name"); continue; }
+      const decision = entryDecision(e, requested);
+      if (!decision.read) { if (decision.reason) skip(e.path, decision.reason); continue; }
       candidates.push(e);
     }
     candidates.sort(readOrder);

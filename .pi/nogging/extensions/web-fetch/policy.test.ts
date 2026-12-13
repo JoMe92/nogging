@@ -210,6 +210,15 @@ test("fetched text loses control, bidi and zero-width characters, keeping tabs a
   assert.equal(sanitizeText("Café ☕ \u{1F600} العربية"), "Café ☕ \u{1F600} العربية");
 });
 
+test("repository text loses the requested invisible Unicode ranges", () => {
+  const invisible = [
+    "\u00ad", "\u2028", "\u2029", "\ufe00", "\ufe0f", "\u{e0000}", "\u{e0001}",
+    "\u{e007f}", "\u{e0100}", "\u{e01ef}",
+  ];
+  for (const character of invisible) assert.equal(sanitizeText(`a${character}b`), "ab");
+  assert.equal(sanitizeText("ordinary ASCII, Café and \u{1F600}"), "ordinary ASCII, Café and \u{1F600}");
+});
+
 test("max_chars keeps whole characters", () => {
   assert.deepEqual(limitChars("abcdef", 10), { text: "abcdef", truncated: false });
   assert.deepEqual(limitChars("abcdef", 3), { text: "abc", truncated: true });

@@ -567,6 +567,17 @@ def implementation_worktree_path(bead_id):
         raise RuntimeError(f"implementation worktree path refused: {path} is a symlink or leaves {ROOT.parent}; "
                            "remove the link yourself, or signal blocked naming it")
     return path
+
+
+def require_task_mapping_at_ref(issue, repo, ref):
+    """Refuse a mapped execution session unless its actual base contains that exact task line."""
+    import planner_integration as integration
+    try:
+        integration.require_task_mapping_at_ref(issue, repo, ref)
+    except integration.TaskMappingRefused as exc:
+        raise RuntimeError(str(exc)) from None
+
+
 RESERVATION_LOCK_WAIT = 60
 def reservation_lock(record_path, wait=True):
     """Hold the per-record critical section for an implementation reservation.
@@ -677,6 +688,7 @@ def implementation_worktree(bead_id, branch, location=None):
             raise RuntimeError("could not update origin/develop before allocating an implementation worktree")
         base = resolve_ref("origin/develop")
         if base is None: raise RuntimeError("origin/develop does not resolve after fetch")
+        require_task_mapping_at_ref(issue, ROOT, base)
         preexisting = location.exists()
         record = {"attempt": uuid.uuid4().hex, "bead_id": bead_id, "branch": branch, "created_at": now(),
                   "kind": "implementation", "path": str(location), "state": "allocating", "base_ref": base}
@@ -8563,6 +8575,7 @@ def console_ticket_sources(api, records, signals, now_fn):
     (a failing call is `beads_unavailable`, never a started server); OpenSpec and `develop` are read
     from the canonical checkout; nothing here writes."""
     import console_api_tickets as tickets
+    import planner_integration as integration
     home = ORCHESTRATOR_HOME
     env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
     def bd_json(*args):
@@ -8638,6 +8651,8 @@ def console_ticket_sources(api, records, signals, now_fn):
         changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
         redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
         plan_commit=console_ticket_plan_commit, plan_compare=comparer.compare,
+        worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
+        ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
         results=console_ticket_results(now_fn))
 
 def console_evidence_root():
@@ -10018,6 +10033,12 @@ def console_ticket_mapped_tasks(change):
     return {task["id"] for task in tickets.parse_tasks(done.stdout)} if done.returncode == 0 else set()
 
 
+def console_ticket_worker_base(change, plan_commit):
+    """The plan commit and task file as seen by Leads allocated from origin/develop."""
+    import planner_integration as integration
+    return integration.release_evidence(ORCHESTRATOR_HOME, change, plan_commit)
+
+
 def console_ticket_release(ticket, plan_commit, via, now_fn):
     """`nogg ticket release <id> [--plan-commit <sha>]` behind the gate (console-tickets
     Decision 8): the link, the change on local `develop`, its Beads and the ready list, read
@@ -10034,6 +10055,7 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
         return cleaned.replace(home, "~") if len(home) > 1 else cleaned
     def read_facts():
         bead = console_ticket_bead(ticket)
+        all_beads = _ticket_bd_json("list", "--status", "all", "--limit", "0")
         current = [rec for _, rec in session_records(canonical_sessions_dir())]
         leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
         live_names = set()
@@ -10045,9 +10067,10 @@ def console_ticket_release(ticket, plan_commit, via, now_fn):
         console = CFG.get("console")
         return ct.ReleaseFacts(
             ticket=ticket, bead=bead, plan_commit=console_ticket_plan_commit,
+            worker_base=console_ticket_worker_base,
             mapped_tasks=console_ticket_mapped_tasks,
-            change_beads=lambda change: _ticket_bd_json("list", "--label", f"openspec:change:{change}",
-                                                        "--status", "all", "--limit", "0"),
+            change_beads=lambda change: [item for item in all_beads if ct.change_of(item) == change],
+            all_beads=lambda: all_beads,
             ready={row.get("id") for row in _ticket_bd_json("ready", "--limit", "0")},
             records=current, console_config=console if isinstance(console, dict) else {}, now=now_fn(),
             via=via, confirmed=plan_commit,
@@ -11953,6 +11976,10 @@ def _session_launch(role, bead, cwd, read_only, owner,
             pi_provider_source = pi_prior.get("requested_provider_source")
     records, grants = routed["bead"] if routed else launch_bead_state(
         bead, agent_state, is_planning, lead=role_meta == "lead")
+    if bead and not is_planning and not is_orchestrator and not loop:
+        issue = records[0] if records else None
+        actual_workdir = cwd or ROOT
+        require_task_mapping_at_ref(issue, actual_workdir, "HEAD")
     # Usage admission is the last refusal before helper negotiation, worktree,
     # trust, tmux or record side effects. Routing admitted its chosen entry.
     usage_gate = routed["gate"] if routed else admit_launch_usage(
@@ -18288,9 +18315,11 @@ def recover_scan():
         missing = [t for t in planned if t not in created]
         note = f"journal materialize-{change}.json present"
         if missing:
-            note += f" — still needs a Bead: {', '.join(missing)}"
+            note += (f" — still needs a Bead: {', '.join(missing)}; resume safely with "
+                     f"'./scripts/nogg materialize {shlex.quote(change)}'")
         elif planned:
-            note += " — every planned task has a Bead (journal not cleaned up)"
+            note += (" — every planned task has a Bead (journal not cleaned up); rerun "
+                     f"'./scripts/nogg materialize {shlex.quote(change)}' to verify and clear it")
         mu_lines.append(note)
         attention.append(f"materialize journal for {change}")
     section("Materialized but uncommitted", mu_lines)

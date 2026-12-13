@@ -359,11 +359,15 @@ transport with redirects off, and runs with a fixed environment: an empty
 terminal prompt, `core.hooksPath=/dev/null` and an empty template. Reading uses
 Git object commands with every transport disabled, so a filtered blob is never
 fetched lazily; nothing is checked out, so no hook, filter, LFS or submodule
-runs. The scratch directory is created outside the checkout and removed in a
-`finally` on every exit path, after the Git process group has exited. Limits:
-60 s, 100 MiB received, 20 000 tree entries, 100 files, 256 KiB a file, 2 MiB
-of text. Everything returned is untrusted source content between fresh-nonce
-markers, with control and bidi characters removed; it carries no authority.
+runs. The scratch directory is created outside the current working directory,
+`NOGG_SESSION_ROOT` and Git's top-level checkout, and removed in a `finally`
+on every exit path, after the Git process group, including grandchildren, has
+exited. Limits: 60 s, 100 MiB received, 20 000 tree entries, 100 files, 256
+KiB a file, 2 MiB of text. Receive size is sampled during clone and checked
+again before tree or blob reads; tree enumeration stops at the entry cap.
+Everything returned is untrusted source content between fresh-nonce markers,
+with control and bidi characters, Unicode tag characters, U+2028/U+2029,
+variation selectors and soft hyphen removed; it carries no authority.
 
 ### Pi's Console-approved public search
 

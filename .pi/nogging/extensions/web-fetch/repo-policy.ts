@@ -30,6 +30,8 @@ export const MAX_SHOWN_PATH = 512;
 /** Characters of the tree overview (listed and skipped paths) in one result. */
 export const MAX_OVERVIEW_CHARS = 256 * 1024;
 
+const BINARY_NAME = /\.(png|jpe?g|gif|bmp|ico|webp|tiff?|psd|pdf|zip|gz|tgz|bz2|xz|zst|7z|rar|jar|war|class|so|dylib|dll|exe|o|a|lib|bin|dat|wasm|pyc|mp[34]|mov|avi|mkv|wav|flac|ogg|woff2?|ttf|otf|eot|sqlite|db)$/i;
+
 export type Repo = { owner: string; name: string; canonical: string; cloneUrl: string };
 
 // GitHub account names: letters, digits and single inner hyphens, at most 39 characters.
@@ -83,6 +85,18 @@ export function checkPaths(raw: unknown): { paths: string[] } | { refused: strin
 export function wanted(path: string, requested: string[]): boolean {
   if (!requested.length) return true;
   return requested.some((r) => path === r || path.startsWith(`${r}/`));
+}
+
+/** Classify a tree entry before any blob data is read. */
+export function entryDecision(
+  entry: { mode: string; type: string; path: string }, requested: string[],
+): { read: true } | { read: false; reason?: string } {
+  if (!wanted(entry.path, requested)) return { read: false };
+  if (entry.type === "commit") return { read: false, reason: "a submodule, not fetched" };
+  if (entry.type !== "blob") return { read: false };
+  if (entry.mode === "120000") return { read: false, reason: "a symbolic link, not followed" };
+  if (BINARY_NAME.test(entry.path)) return { read: false, reason: "binary by name" };
+  return { read: true };
 }
 
 /** Why the tree is too large to enumerate, if it is. */

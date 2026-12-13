@@ -26,8 +26,10 @@ work="$(mktemp -d /tmp/cpcontext.XXXXXX)"
 pids=()
 started=
 cleanup() {
-  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
-  wait 2>/dev/null || true
+  for pid in "${pids[@]}"; do
+    kill "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+  done
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -264,4 +266,5 @@ git -C "$repo" cat-file -e HEAD:docs/guide.md
 stop_console
 start_console "$port"
 expect "$(call "$port" "$laptop" GET "$base/context")" 410 "a deleted draft's attachments after a restart"
+stop_console
 echo "ok   - planner context: a restart keeps the attachments; a deletion removes the files and keeps the records"

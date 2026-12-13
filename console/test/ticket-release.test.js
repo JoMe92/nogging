@@ -61,7 +61,8 @@ const bead = (n, extra = {}) => ({ bead_id: `SPEC-e00${n}`, task_id: `TASK-BF-00
   ready: true, sessions: [], signal: null, ...extra });
 const ticket = (stage, beads, release = null) => ({
   id: 'SPEC-ab12', title: 'Board filters', status: 'open', kind: 'ticket', stage,
-  plan: { change: 'board-filters', on_develop: true, plan_commit: PLAN, tasks: [], planners: [], release },
+  plan: { change: 'board-filters', on_develop: true, plan_commit: PLAN, tasks: [], planners: [], release,
+    integration: { status: 'integrated', task_mapping: { status: 'matches' }, dependency_wiring: { status: 'matches' } } },
   progress: { beads },
 });
 const RELEASED = { at: '2026-12-11T09:00:00Z', plan_commit: PLAN };
@@ -81,6 +82,23 @@ test('The controls follow the stage and the remaining ready count', () => {
   assert.equal(releaseOffer(ticket('planning', six)), null);
   assert.equal(releaseOffer({ ...ticket('plan-review', six), status: 'closed' }), null);
   assert.equal(releaseOffer({ ...ticket('plan-review', six), kind: 'execution' }), null);
+  assert.equal(releaseOffer({ ...ticket('plan-review', six), plan: { ...ticket('plan-review', six).plan,
+    integration: { status: 'missing_base' } } }), null, 'no release without worker-base integration evidence');
+  const taskMismatch = { ...ticket('plan-review', six), plan: { ...ticket('plan-review', six).plan,
+    integration: { status: 'integrated', task_mapping: { status: 'mismatch' },
+      dependency_wiring: { status: 'matches' } } } };
+  assert.equal(releaseOffer(taskMismatch), null, 'no release with a mismatched task map');
+  assert.deepEqual(buttons(releaseSection(taskMismatch)), []);
+  const dependencyMismatch = { ...ticket('plan-review', six), plan: { ...ticket('plan-review', six).plan,
+    integration: { status: 'integrated', task_mapping: { status: 'matches' },
+      dependency_wiring: { status: 'mismatch' } } } };
+  assert.equal(releaseOffer(dependencyMismatch), null, 'no release with mismatched dependencies');
+  assert.deepEqual(buttons(releaseSection(dependencyMismatch)), []);
+  const extraDependency = { ...ticket('plan-review', six), plan: { ...ticket('plan-review', six).plan,
+    integration: { status: 'integrated', task_mapping: { status: 'matches' },
+      dependency_wiring: { status: 'matches', expected: ['TASK-BF-002 → TASK-BF-001'],
+        unexpected: ['TASK-BF-003 → TASK-BF-001'] } } } };
+  assert.equal(releaseOffer(extraDependency).label, 'Release plan', 'extra edges do not hide release when required edges are present');
   assert.match(texts(releaseSection({ ...ticket('none', []), plan: { change: null } })), /Nothing to release/);
   // An ended Lead does not hold its Bead.
   const ended = [bead(1, { sessions: [lead('lead-1', 'SPEC-e001', 'ended', 'stopped')] })];
