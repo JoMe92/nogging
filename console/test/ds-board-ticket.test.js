@@ -49,6 +49,32 @@ test('A failed first Board read presents its diagnostic once with retry guidance
   }
 });
 
+test('A successful response without Board data also presents one diagnostic', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ error: { message: 'The Board data is missing' } }),
+  });
+  const container = new FakeNode('main');
+  try {
+    getView('board').render(container);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const text = textOf(container);
+    assert.equal(text.match(/The Board data is missing\./g)?.length, 1);
+    assert.equal(textOf(find(container, (node) => hasClass(node, 'freshness'))), '');
+    const state = find(container, (node) => hasClass(node, 'ds-state-error'));
+    assert.equal(state.getAttribute('role'), 'alert');
+    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /nogg api tickets/);
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('A busy control says so on a running ticket action', () => {
   const idle = cardControlsNode(ticket, [ticket], () => {}, undefined);
   const idleButtons = findAll(idle, (n) => n.tag === 'button');
