@@ -10,7 +10,9 @@
 // presses, two tabs, another request id) finds the same receipt, and nogg finds the receipt's
 // ticket again. A request id names one receipt; reusing it for another preview is a conflict. A
 // lost answer leaves the receipt `unknown` until a retry reconciles it; a held planning lock
-// leaves it `waiting_for_lock` with the owner of the lock. Both retry the same receipt.
+// leaves it `waiting_for_lock` with the owner of the lock. Both retry the same receipt. Only a
+// refusal that no retry can change (PERMANENT) ends a receipt; any other refusal leaves it
+// `not_started`, and a repeat of the confirmation runs it again.
 import { DraftRefused, REQUEST_ID, cleanTitle } from './drafts.js';
 import {
   OPAQUE_ID, PlannerUnavailable, createDoc, lookupOf, newId, namesIn, readDoc, withFileLock, writeDoc,
@@ -27,6 +29,9 @@ export const LIST_LIMIT = 20;
 export const STATES = Object.freeze(['requested', 'unknown', 'waiting_for_lock', 'not_started', 'planning', 'refused']);
 const RETRYABLE = new Set(['requested', 'unknown', 'waiting_for_lock', 'not_started']);
 /** Client codes without a verdict from nogg: the act may or may not have happened. */
+/** Refusals no retry of the same receipt can change: the preview or the target must change first. */
+export const PERMANENT = Object.freeze(['digest_mismatch', 'target_mismatch', 'project_mismatch', 'bad_field', 'ticket_linked',
+  'ticket_closed', 'not_a_ticket', 'unknown_ticket']);
 const NO_VERDICT = new Set(['timeout', 'spawn_failed', 'bad_output', 'output_too_large', 'api_version_mismatch', 'exited',
   'internal', 'grant_unavailable', 'unreachable']);
 // eslint-disable-next-line no-control-regex
@@ -156,7 +161,10 @@ export function createTransfers(state, { nogg, stateDir, now = Date.now, grants 
   async function settle(owner, id, outcome) {
     return locked(owner, () => {
       const doc = load(owner, id);
-      Object.assign(doc, outcome, { attempts: doc.attempts + 1, updated_at: stamp() });
+      // Every outcome field is replaced, so a lock owner, a retry hint or a ticket of an earlier
+      // attempt never lingers beside a later answer that does not name them.
+      Object.assign(doc, { ticket: null, ticket_outcome: null, session: null, lock_owner: null, retry: null, code: null, message: null },
+        outcome, { attempts: doc.attempts + 1, updated_at: stamp() });
       writeDoc(receiptPath(owner, id), doc);
       return doc;
     });
@@ -177,7 +185,7 @@ export function createTransfers(state, { nogg, stateDir, now = Date.now, grants 
       if (!STATES.includes(outcome) || outcome === 'requested' || outcome === 'refused') {
         return { state: 'unknown', code: 'bad_output', message: 'nogg answered without a transfer outcome; retry to reconcile' };
       }
-      return { state: outcome, code: null, message: text(data.plan?.message, 300), ticket: text(data.ticket, 64) ?? doc.ticket,
+      return { state: outcome, code: null, message: text(data.plan?.message, 300), ticket: text(data.ticket, 64),
         ticket_outcome: text(data.ticket_outcome, 20), session: text(data.session, 128), lock_owner: text(data.lock_owner, 128),
         retry: text(data.retry, 200) };
     } catch (error) {
@@ -185,14 +193,17 @@ export function createTransfers(state, { nogg, stateDir, now = Date.now, grants 
       if (NO_VERDICT.has(code)) {
         return { state: 'unknown', code, message: 'the answer was lost; the transfer may have happened. Retry to reconcile it' };
       }
-      return { state: 'refused', code, message: text(String(error?.message ?? ''), 300) };
+      const message = text(String(error?.message ?? ''), 300);
+      // A refusal of the moment (Beads did not answer, a busy lock, an expired grant) is retried.
+      return PERMANENT.includes(code) ? { state: 'refused', code, message } : { state: 'not_started', code, message };
     } finally {
       grants.remove(stateDir, grant);
     }
   }
 
+  const slotOf = (doc) => `${stateDir}\0${doc.owner}\0${doc.id}`;
   function run(doc) {
-    const slot = `${stateDir}\0${doc.owner}\0${doc.id}`;
+    const slot = slotOf(doc);
     if (!inflight.has(slot)) {
       inflight.set(slot, call(doc)
         .then((outcome) => settle(doc.owner, doc.id, outcome))
@@ -204,7 +215,9 @@ export function createTransfers(state, { nogg, stateDir, now = Date.now, grants 
   return {
     /**
      * Confirm one preview: persist its receipt, then hand it over. A repeat of the same request or
-     * preview returns the recorded receipt and runs nothing unless it is still unsettled.
+     * preview returns the recorded receipt; one that is still unsettled (a crash left it
+     * `requested`, an answer was lost, a refusal was transient) is run again, unless a run of it is
+     * already in flight in this process, which the repeat does not wait for.
      */
     async request(owner, draft, { title, preview, body }) {
       const confirmed = checkConfirmation(body, preview, state.project);
@@ -212,7 +225,10 @@ export function createTransfers(state, { nogg, stateDir, now = Date.now, grants 
       if (!brief.trim()) refuse(409, 'scope_blocked', 'the preview shares nothing yet');
       if (Buffer.byteLength(brief, 'utf8') > BRIEF_MAX_BYTES) refuse(409, 'brief_too_large', `a brief holds at most ${BRIEF_MAX_BYTES / 1024} KiB; narrow the scope`);
       const { doc, made } = await receiptFor(owner, draft, cleanTitle(title) ?? 'Planner transfer', confirmed, brief);
-      if (!made) return { ...receiptView(doc), duplicate: true };
+      if (!made) {
+        if (!RETRYABLE.has(doc.state) || inflight.has(slotOf(doc))) return { ...receiptView(doc), duplicate: true };
+        return { ...receiptView(await run(doc)), duplicate: true };
+      }
       return { ...receiptView(await run(doc)), duplicate: false };
     },
     /** Retry an unsettled receipt with its own recorded fields; a settled one is returned as it is. */
@@ -222,10 +238,18 @@ export function createTransfers(state, { nogg, stateDir, now = Date.now, grants 
       return receiptView(await run(doc));
     },
     get: (owner, id) => receiptView(load(owner, id)),
-    /** The newest receipts of one draft. */
+    /** The newest receipts of one draft; a receipt that cannot be read safely is left out, not fatal. */
     list(owner, draft) {
       const names = namesIn(dir(owner)).filter((name) => /^[0-9a-f]{32}\.json$/.test(name));
-      return names.map((name) => load(owner, name.slice(0, 32))).filter((doc) => doc.draft === draft)
+      const docs = names.flatMap((name) => {
+        try {
+          return [load(owner, name.slice(0, 32))];
+        } catch (error) {
+          if (error instanceof TransferRefused || error instanceof PlannerUnavailable) return [];
+          throw error;
+        }
+      });
+      return docs.filter((doc) => doc.draft === draft)
         .sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, LIST_LIMIT).map(receiptView);
     },
   };

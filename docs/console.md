@@ -1753,8 +1753,9 @@ planner state, before anything else happens. Only after that does it run `nogg t
 --receipt <r> --digest <d> --project <p> --target new --grant <g>`. The single-use grant binds
 the receipt, digest, project, target, title and brief, and the brief never travels as an
 argument. Under a checkout-wide lock, nogg finds or creates exactly one human ticket. The brief
-becomes the ticket's description, data the planner reads with `bd show`, never part of its
-kickoff. nogg then hands the ticket to the same `nogg ticket plan` path as **Hand to planner**,
+becomes the new ticket's description, or one comment on an existing target. Each is written
+from a private file, never as an argument that `ps` could show, and is data the planner reads
+with `bd show`, never part of its kickoff. nogg then hands the ticket to the same `nogg ticket plan` path as **Hand to planner**,
 so the planner, its worktree, `plan-begin` and the rest of the planning sequence are unchanged.
 
 Each receipt shows its state:
@@ -1762,9 +1763,15 @@ Each receipt shows its state:
 - **planning**: the planner is named.
 - **waiting_for_lock**: the ticket is recorded, and the planner that holds the planning lock is
   named. Nothing is taken from it; press **Retry this hand-over** once the lock is free.
-- **not_started**: the ticket is recorded, but the launch was refused. Retry to start the planner.
+- **not_started**: a refusal of the moment (Beads did not answer, a lock was busy, the launch was
+  refused, or another call is starting the planner). Retry to send it again.
 - **unknown**: the answer was lost. Retry to reconcile it.
-- **refused**: final; review a fresh preview.
+- **refused**: final, only for a refusal a retry cannot change (`digest_mismatch`,
+  `target_mismatch`, `project_mismatch`, `bad_field`, a linked, closed or unknown ticket); review a
+  fresh preview.
+
+A repeat of the confirmation runs an unsettled receipt again, including one a crash left
+`requested`, unless a run of it is already in flight.
 
 A retry, a second press, a second tab or another request id for the same preview reuses the same
 receipt. nogg finds that receipt's ticket again by its create key `transfer-<receipt>` or its

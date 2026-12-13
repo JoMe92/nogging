@@ -197,6 +197,11 @@ test('a receipt shows its planner, the lock owner and a retry only where one is 
   assert.match(lock.text, /Planner sf-planning-other-tmux holds the planning lock/);
   assert.equal(lock.retry, true);
   assert.match(transferStatus({ state: 'unknown' }).text, /never makes a second ticket/);
+  // Before any ticket exists (Beads did not answer), no ticket is claimed to be recorded.
+  const early = transferStatus({ state: 'not_started', ticket: null, message: 'Beads did not answer' });
+  assert.equal(early.retry, true);
+  assert.doesNotMatch(early.text, /recorded/);
+  assert.match(transferStatus({ state: 'not_started', ticket: 'SPEC-t1' }).text, /Ticket SPEC-t1 is recorded/);
   assert.equal(transferStatus({ state: 'planning', ticket: 'SPEC-t1', session: 's1' }).retry, false);
   assert.equal(transferStatus({ state: 'refused', message: 'no' }).retry, false);
   const nodes = transferNodes({ preview: null, transfers: [{ receipt: 'r'.repeat(32), state: 'unknown' }, { receipt: 'q'.repeat(32), state: 'planning', session: 's' }], busy: false }, {});
@@ -241,4 +246,105 @@ test('the transfer contract: its examples and a live receipt conform', async () 
   const [example] = schema.$defs.confirmation.examples;
   assert.deepEqual(Object.keys(example).sort(), [...schema.$defs.confirmation.required].sort());
   assert.deepEqual(Object.keys(f.confirm()).sort(), Object.keys(example).sort());
+});
+
+test('a transient refusal stays retryable and a re-confirm runs it again', async () => {
+  const f = await fixture((n) => {
+    if (n === 1) throw Object.assign(new Error('Beads did not answer'), { code: 'beads_unavailable' });
+    return { outcome: 'planning', ticket: 'SPEC-t1', ticket_outcome: 'created', session: 'sf-planning-ticket-spec-t1-tmux' };
+  });
+  const first = await f.request(f.confirm());
+  assert.deepEqual([first.state, first.code, first.retryable], ['not_started', 'beads_unavailable', true]);
+  // The same preview confirmed again, under a new request id, runs the same receipt again.
+  const again = await f.request(f.confirm({ request: '3f8fad5b-d9cb-469f-a165-70867728950e' }));
+  assert.deepEqual([again.receipt, again.state, again.duplicate], [first.receipt, 'planning', true]);
+  assert.equal(f.calls.length, 2);
+});
+
+test('a receipt a crash left requested is run by the next confirmation', async () => {
+  const { readDoc, writeDoc } = await import('../server/planner/store.js');
+  const f = await fixture();
+  const done = await f.request(f.confirm());
+  const path = f.state.path('owners', OWNER, 'transfers', `${done.receipt}.json`);
+  const { v, ...doc } = readDoc(path);
+  writeDoc(path, { ...doc, state: 'requested', ticket: null, session: null });
+  const again = await f.request(f.confirm());
+  assert.deepEqual([again.receipt, again.state], [done.receipt, 'planning']);
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[1].grant.params.receipt, done.receipt);
+});
+
+test('a later answer clears what an earlier attempt said, and the listing skips an unreadable receipt', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const f = await fixture((n) => {
+    if (n === 1) return { outcome: 'waiting_for_lock', ticket: 'SPEC-t1', ticket_outcome: 'created', lock_owner: 'sf-planning-other-tmux', retry: 'retry this receipt' };
+    throw Object.assign(new Error('timed out'), { code: 'timeout' });
+  });
+  const waiting = await f.request(f.confirm());
+  const lost = await f.transfers.retry(OWNER, waiting.receipt);
+  assert.equal(lost.state, 'unknown');
+  assert.deepEqual([lost.lock_owner, lost.retry, lost.ticket, lost.ticket_outcome], [null, null, null, null]);
+  writeFileSync(f.state.path('owners', OWNER, 'transfers', `${'e'.repeat(32)}.json`), 'not json', { mode: 0o600 });
+  writeFileSync(f.state.path('owners', OWNER, 'transfers', `${'f'.repeat(32)}.json`), JSON.stringify({ v: 1, id: 'x' }), { mode: 0o600 });
+  assert.deepEqual(f.transfers.list(OWNER, f.draft.id).map((item) => item.receipt), [waiting.receipt]);
+});
+
+// --- medium: the route on a real server ---
+const { createConsoleServer } = await import('../server/server.js');
+const { csrfToken } = await import('../server/csrf.js');
+const plannerRoutes = (await import('../server/routes/planner.js')).default;
+const artifactRoutes = (await import('../server/routes/planner-artifacts.js')).default;
+const transferRoutes = (await import('../server/routes/planner-transfer.js')).default;
+const SECRET = Buffer.alloc(32, 9);
+
+test('the route: CSRF, an enrolled owner, and a retry only of this draft\'s receipt', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'nogg-transfer-route-'));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const calls = [];
+  const nogg = { ticket: async (verb, args) => { calls.push(args); return { outcome: 'waiting_for_lock', ticket: 'SPEC-t1', ticket_outcome: 'created', lock_owner: 'other', retry: 'retry this receipt' }; } };
+  const sessionCheck = { check: (req) => (req.headers['x-test-session'] ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+    : { ok: false, status: 401, code: 'login_required', message: 'log in' }) };
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck,
+    routes: [plannerRoutes, artifactRoutes, transferRoutes], deps: { stateDir, root, nogg, secrets: { current: () => SECRET } } });
+  const { port } = await server.listen();
+  cleanup.push(() => server.close());
+  const origin = `http://127.0.0.1:${port}`;
+  let cookie = null;
+  const call = async (method, path, body, { csrf = true, owner = true } = {}) => {
+    const headers = { 'x-test-session': 's1' };
+    if (cookie && owner) headers.cookie = cookie;
+    if (method === 'POST') Object.assign(headers, { origin, 'content-type': 'application/json', ...(csrf ? { 'x-nogg-csrf': csrfToken(SECRET, 's1') } : {}) });
+    const answer = await fetch(`${origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const set = answer.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return { status: answer.status, body: await answer.json() };
+  };
+  assert.equal((await call('POST', '/api/v1/planner/owner/enrol', {})).status, 201);
+  const draftOf = async (request) => (await call('POST', '/api/v1/planner/drafts', { title: 'Board filters', request_id: request })).body.draft.id;
+  const one = await draftOf('0f8fad5b-d9cb-469f-a165-70867728950a');
+  const two = await draftOf('0f8fad5b-d9cb-469f-a165-70867728950b');
+  for (const id of [one, two]) {
+    assert.equal((await call('POST', `/api/v1/planner/drafts/${id}/plan/edit`, { version: 0, sections: { goals: `Goal of ${id}` } })).status, 200);
+  }
+  const base = `/api/v1/planner/drafts/${one}/transfer`;
+  const read = await call('GET', base);
+  assert.equal(read.status, 200);
+  const body = { request: '1f8fad5b-d9cb-469f-a165-70867728950e', digest: read.body.preview.digest, project: read.body.project, target: 'new', consent: true };
+  assert.deepEqual([(await call('POST', base, body, { csrf: false })).body.error.code], ['csrf_required']);
+  const anonymous = await call('POST', base, body, { owner: false });
+  assert.deepEqual([anonymous.status, anonymous.body.error.code], [403, 'owner_required']);
+  assert.equal((await call('GET', base, null, { owner: false })).status, 403);
+  assert.equal(calls.length, 0);
+  const made = await call('POST', base, body);
+  assert.deepEqual([made.status, made.body.transfer.state, made.body.transfer.lock_owner], [201, 'waiting_for_lock', 'other']);
+  const receipt = made.body.transfer.receipt;
+  const elsewhere = await call('POST', `/api/v1/planner/drafts/${two}/transfer/${receipt}/retry`, {});
+  assert.deepEqual([elsewhere.status, elsewhere.body.error.code], [404, 'unknown_receipt']);
+  assert.equal(calls.length, 1);
+  const retried = await call('POST', `${base}/${receipt}/retry`, {});
+  assert.deepEqual([retried.status, retried.body.transfer.receipt], [200, receipt]);
+  assert.equal(calls.length, 2);
+  assert.equal((await call('GET', `${base}/${receipt}/retry`)).status, 405);
 });

@@ -18,6 +18,7 @@ export function transferStatus(t) {
     case 'waiting_for_lock':
       return { text: `${ticket[0].toUpperCase()}${ticket.slice(1)} is recorded. ${t.lock_owner ? `Planner ${t.lock_owner}` : 'Another planner'} holds the planning lock; retry once it is free. Nothing is taken from it.`, retry: true };
     case 'not_started':
+      if (!t.ticket) return { text: `The hand-over did not reach the planner yet${t.message ? `: ${t.message}` : ''}. Retry to send it; a retry never makes a second ticket.`, retry: true };
       return { text: `${ticket[0].toUpperCase()}${ticket.slice(1)} is recorded, but no planner started${t.message ? `: ${t.message}` : ''}. Retry to start it.`, retry: true };
     case 'unknown':
       return { text: 'The answer was lost, so it is not known whether the hand-over happened. Retry to reconcile it; a retry never makes a second ticket.', retry: true };
