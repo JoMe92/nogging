@@ -109,17 +109,18 @@ export function plannerClient(fetchFn) {
     }
   }
 
-  async function post(path, body = {}) {
+  async function post(path, body = {}, { signal } = {}) {
     try {
       const token = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
       if (token.status !== 200) return answer(token);
       const { token: csrf } = await token.json();
       return await answer(await fetchFn(`${BASE}${path}`, {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
         headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': csrf },
         body: JSON.stringify(body),
       }));
     } catch {
+      if (signal?.aborted) return { ok: false, status: 0, code: 'cancelled', body: null, text: 'Public research was cancelled.' };
       return unreachable;
     }
   }
@@ -232,6 +233,10 @@ export function plannerClient(fetchFn) {
     remove: (id, confirm) => post(`${draft(id)}/delete`, { confirm }),
     // Attached files and project records (TASK-NCW-010).
     context: (id) => get(`${draft(id)}/context`),
+    webSources: (id) => get(`${draft(id)}/research`),
+    previewWebSearch: (id, query) => post(`${draft(id)}/research/preview`, { query }),
+    runWebSearch: (id, query, token, consent, signal) => post(`${draft(id)}/research/run`, { query, token, consent }, { signal }),
+    removeWebSource: (id, source) => post(`${draft(id)}/research/${encodeURIComponent(source)}/remove`),
     choices: (id, query) => get(`${draft(id)}/context/choices?${new URLSearchParams(query).toString()}`),
     attach: (id, reference) => post(`${draft(id)}/context/reference`, reference),
     refreshSource: (id, attachment) => post(`${draft(id)}/context/${encodeURIComponent(attachment)}/refresh`),
