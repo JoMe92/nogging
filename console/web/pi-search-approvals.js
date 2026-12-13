@@ -11,13 +11,14 @@ import { button, notice, panel } from './components.js';
 export const POLL_MS = 3000;
 const ID = /^[0-9a-f]{32}$/;
 
-/** The rows a reading shows: only well-formed requests, in arrival order. */
-export function approvalRows(reply) {
+/** The rows a reading shows: only well-formed requests, in arrival order. `nowMs` fixes each
+ * request's expiry as a clock time, so the card need not change while it is shown. */
+export function approvalRows(reply, nowMs = Date.now()) {
   const requests = Array.isArray(reply?.requests) ? reply.requests : [];
   return requests.filter((row) => row && ID.test(row.id ?? '') && typeof row.session === 'string'
     && typeof row.query === 'string').map((row) => ({
     id: row.id, session: row.session, query: row.query,
-    expiresInS: Number.isFinite(row.expires_in_s) ? Math.max(0, Math.round(row.expires_in_s)) : null,
+    expiresAt: Number.isFinite(row.expires_in_s) ? nowMs + Math.max(0, row.expires_in_s) * 1000 : null,
   }));
 }
 
@@ -53,7 +54,7 @@ function requestCard(row, onDecide) {
     el('p', null, 'Query that leaves the host: ', el('q', { class: 'pi-search-query' }, row.query)),
     el('p', { class: 'inbox-note' }, 'Only this secret-scrubbed query goes to the configured search provider. ',
       'Project files, chat and keys stay local; results return to the planner as untrusted snippets.',
-      row.expiresInS === null ? '' : ` Expires in ${row.expiresInS} s.`),
+      row.expiresAt === null ? '' : ` Expires at ${new Date(row.expiresAt).toLocaleTimeString()}.`),
     el('div', { class: 'inbox-actions' },
       button({ label: 'Approve this search', variant: 'primary', on: { click: () => onDecide(row, 'approve') } }),
       button({ label: 'Decline', on: { click: () => onDecide(row, 'decline') } }))));
@@ -67,28 +68,41 @@ export function approvalNodes(rows, message, onDecide) {
     rows.length === 0 ? null : el('ul', { class: 'inbox-list' }, ...rows.map((row) => requestCard(row, onDecide))))];
 }
 
-/** One panel that reads and repaints itself; `start` and `stop` follow the view. */
+/** One panel that reads and repaints itself; `start` and `stop` follow the view. It repaints only
+ * when the set of waiting requests changes, and never while the pointer is over it, so a card
+ * cannot move under the owner's click when another request appears or is withdrawn. */
 export function createApprovalPanel({ fetch: fetchFn, setInterval: every = globalThis.setInterval, clearInterval: stopEvery = globalThis.clearInterval }) {
   const node = el('div', { class: 'pi-search-approvals' });
   let rows = [];
+  let shown = null;
   let message = null;
   let timer = null;
-  const paint = () => {
+  let pointing = false;
+  node.addEventListener('pointerenter', () => { pointing = true; });
+  node.addEventListener('pointerleave', () => { pointing = false; });
+  const paint = (force = false) => {
+    const key = JSON.stringify([rows.map((row) => row.id), message?.text ?? null]);
+    if (!force && (key === shown || pointing)) return;
+    shown = key;
     clear(node);
     node.append(...approvalNodes(rows, message, onDecide));
   };
-  async function read() {
+  async function read({ force = false } = {}) {
+    let next = [];
     try {
       const answer = await fetchFn('/api/v1/pi-search', { credentials: 'same-origin', cache: 'no-store' });
-      rows = answer.status === 200 ? approvalRows(await answer.json()) : [];
+      next = answer.status === 200 ? approvalRows(await answer.json()) : [];
     } catch {
-      rows = [];
+      next = [];
     }
-    paint();
+    // A request already on screen keeps its card's facts.
+    const known = new Map(rows.map((row) => [row.id, row]));
+    rows = next.map((row) => known.get(row.id) ?? row);
+    paint(force);
   }
   async function onDecide(row, verb) {
     message = await decide(fetchFn, row, verb).catch(() => decisionText(verb, 0, { message: 'the Console could not be reached' }));
-    await read();
+    await read({ force: true });
   }
   return {
     node,

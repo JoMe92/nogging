@@ -18,10 +18,14 @@ import { join } from 'node:path';
 import { validateQuery, ResearchRefused } from './planner/public-research.js';
 import { ensurePrivateDir } from './secret.js';
 
-export const LIMITS = Object.freeze({ requestBytes: 4096, readMs: 5_000, ttlMs: 120_000, pending: 8 });
+export const LIMITS = Object.freeze({ requestBytes: 4096, readMs: 5_000, ttlMs: 120_000, pending: 8, perSession: 2 });
 export const SOCKET_NAME = 'pi-search.sock';
 export const PROTOCOL = 1;
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+// The model writes this query, so nothing in it may be invisible to the owner who approves it:
+// no control, format (zero-width, bidi), private-use, surrogate or unassigned character, and no
+// whitespace but the plain space.
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}\p{Zl}\p{Zp}]|[^\S ]/u;
 
 export class ApprovalRefused extends Error {
   constructor(status, code, message) {
@@ -50,6 +54,7 @@ export function parseSubmission(doc) {
     throw error;
   }
   if (query !== doc.query) throw new ApprovalRefused(400, 'bad_query', 'the query is not in its normalized form');
+  if (HIDDEN.test(query)) throw new ApprovalRefused(400, 'bad_query', 'the query holds invisible or control characters');
   return { session: doc.session, query };
 }
 
@@ -57,7 +62,7 @@ export function parseSubmission(doc) {
  * The in-memory approvals of one Console. `submit` keeps a request with its delivery callback; the
  * owner's `approve` or `decline`, its expiry, or `closeAll` settles it exactly once.
  */
-export function createApprovals({ now = Date.now, ttlMs = LIMITS.ttlMs, maxPending = LIMITS.pending,
+export function createApprovals({ now = Date.now, ttlMs = LIMITS.ttlMs, maxPending = LIMITS.pending, perSession = LIMITS.perSession,
   setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   /** @type {Map<string, {id: string, session: string, query: string, expires: number, deliver: Function, timer: any}>} */
   const pending = new Map();
@@ -85,6 +90,9 @@ export function createApprovals({ now = Date.now, ttlMs = LIMITS.ttlMs, maxPendi
     submit({ session, query }, deliver) {
       for (const id of [...pending.keys()]) live(id);
       if (pending.size >= maxPending) throw new ApprovalRefused(503, 'busy', 'Too many search requests wait for approval.');
+      if ([...pending.values()].filter((entry) => entry.session === session).length >= perSession) {
+        throw new ApprovalRefused(503, 'busy', 'This session already has search requests waiting for approval.');
+      }
       const id = randomBytes(16).toString('hex');
       const timer = setTimer(() => settle(id, { decision: 'expired' }), ttlMs);
       timer?.unref?.();
@@ -125,7 +133,8 @@ export function createApprovals({ now = Date.now, ttlMs = LIMITS.ttlMs, maxPendi
  * line of at most 4 KiB within 5 seconds, or the connection is refused and closed.
  * @returns {Promise<{path: string, close: () => void}>}
  */
-export function listenApprovals(approvals, stateDir, { readMs = LIMITS.readMs, requestBytes = LIMITS.requestBytes } = {}) {
+export async function listenApprovals(approvals, stateDir, { readMs = LIMITS.readMs, requestBytes = LIMITS.requestBytes } = {}) {
+  // Every refusal here rejects the promise; none may throw into the server's listen callback.
   ensurePrivateDir(stateDir);
   const path = join(stateDir, SOCKET_NAME);
   removeStaleSocket(path);
@@ -177,14 +186,22 @@ export function listenApprovals(approvals, stateDir, { readMs = LIMITS.readMs, r
     server.once('error', reject);
     server.listen(path, () => {
       server.off('error', reject);
-      chmodSync(path, 0o600);
+      let inode;
+      try {
+        chmodSync(path, 0o600);
+        inode = lstatSync(path).ino;
+      } catch (error) {
+        server.close();
+        return reject(error);
+      }
       resolve({
         path,
         close() {
           approvals.closeAll();
           for (const conn of connections) conn.destroy();
           server.close();
-          removeStaleSocket(path);
+          // Node unlinks the path on close; remove it here only if it is still this listener's socket.
+          try { if (lstatSync(path).ino === inode) removeStaleSocket(path); } catch { /* already gone */ }
         },
       });
     });

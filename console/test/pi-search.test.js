@@ -2,7 +2,7 @@
 // until the logged-in owner approves the exact displayed query with the session's CSRF token.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -69,12 +69,27 @@ test('Approval is bound to the exact scrubbed query and supervised session, expi
   assert.equal(decisions.length, 2, 'a settled request is never settled again');
 });
 
+test('a query with invisible or control characters is never shown for approval', () => {
+  for (const query of ['rust async tutorial\u200b\u200c\u200d', 'look\u202eright', 'a\u00a0b', 'tag\u{e0041}', 'bom\ufeffq', 'x\u2028y', 'c1\u0085']) {
+    assert.throws(() => parseSubmission({ ...SUBMISSION, query }), (error) => error.code === 'bad_query', JSON.stringify(query));
+  }
+  assert.equal(parseSubmission({ ...SUBMISSION, query: 'Größe café 東京' }).query, 'Größe café 東京', 'ordinary text stays');
+});
+
+test('one session cannot fill every waiting slot', () => {
+  const approvals = createApprovals({ maxPending: 8, perSession: 2 });
+  approvals.submit({ session: 'a', query: 'q1' }, () => {});
+  approvals.submit({ session: 'a', query: 'q2' }, () => {});
+  assert.throws(() => approvals.submit({ session: 'a', query: 'q3' }, () => {}), (error) => error.code === 'busy');
+  assert.doesNotThrow(() => approvals.submit({ session: 'b', query: 'q1' }, () => {}));
+});
+
 test('pending requests are capped and closing settles every one as unavailable', () => {
   const approvals = createApprovals({ maxPending: 2 });
   const decisions = [];
   approvals.submit({ session: 'a', query: 'q1' }, (d) => decisions.push(d));
-  approvals.submit({ session: 'a', query: 'q2' }, (d) => decisions.push(d));
-  assert.throws(() => approvals.submit({ session: 'a', query: 'q3' }, () => {}), (error) => error.code === 'busy');
+  approvals.submit({ session: 'b', query: 'q2' }, (d) => decisions.push(d));
+  assert.throws(() => approvals.submit({ session: 'c', query: 'q3' }, () => {}), (error) => error.code === 'busy');
   approvals.closeAll();
   assert.deepEqual(decisions, [{ decision: 'unavailable' }, { decision: 'unavailable' }]);
 });
@@ -219,6 +234,20 @@ test('Malformed, partial and oversized submissions are refused and never shown',
   assert.equal(approvals.size(), 0);
 });
 
+test('a stray file at the socket path disables Pi search without stopping the Console', async () => {
+  const stateDir = tempDir();
+  writeFileSync(join(stateDir, SOCKET_NAME), 'not a socket');
+  const errors = [];
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(),
+    deps: { stateDir, logError: (message) => errors.push(message) } });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  await waitFor(() => errors.length > 0, 'the logged refusal');
+  assert.match(errors[0], /Pi search approvals are unavailable/);
+  assert.equal((await http(port, { path: '/api/v1/csrf' })).status, 401, 'the Console still answers');
+  assert.equal(readFileSync(join(stateDir, SOCKET_NAME), 'utf8'), 'not a socket', 'the file is left alone');
+});
+
 test('closing the Console settles a waiting request as unavailable and removes its socket', async () => {
   const f = await consoleFixture();
   const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
@@ -250,7 +279,7 @@ test('the Inbox panel shows the session and exact query and sends back exactly w
   const text = textOf(panel.node);
   assert.match(text, /requested by sf-plan-x/);
   assert.match(text, /pi extension api/);
-  assert.match(text, /Expires in 97 s/);
+  assert.match(text, /Expires at /);
   const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Approve this search')[0];
   await approve.listeners.click[0]();
   const post = requests.find((row) => row.method === 'POST');
@@ -259,6 +288,20 @@ test('the Inbox panel shows the session and exact query and sends back exactly w
   assert.deepEqual(JSON.parse(post.body), { session: 'sf-plan-x', query: 'pi extension api' });
   assert.match(textOf(panel.node), /Approved\. The host sends only this query/);
   assert.equal(findAll(panel.node, (node) => node.tag === 'button').length, 0, 'a decided request leaves the panel');
+});
+
+test('the panel does not repaint while the pointer is over it', async () => {
+  let waiting = [{ id: 'e'.repeat(32), session: 's', query: 'first', expires_in_s: 60 }];
+  const panel = createApprovalPanel({ fetch: async () => ({ status: 200, json: async () => ({ requests: waiting }) }), setInterval: () => 1, clearInterval: () => {} });
+  await panel.read();
+  const before = panel.node.children[0];
+  panel.node.listeners.pointerenter[0]();
+  waiting = [{ id: 'f'.repeat(32), session: 's', query: 'decoy', expires_in_s: 60 }, ...waiting];
+  await panel.read();
+  assert.equal(panel.node.children[0], before, 'the cards stay where they were');
+  panel.node.listeners.pointerleave[0]();
+  await panel.read();
+  assert.match(textOf(panel.node), /decoy/);
 });
 
 test('the panel ignores malformed rows and shows nothing when no search waits', async () => {
