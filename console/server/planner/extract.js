@@ -250,6 +250,48 @@ export function contentText(source) {
   return out.split('\n').map((line) => line.replace(/[^\t\x20-\x7e\xa0-\xff]/g, '').trim()).filter(Boolean).join('\n');
 }
 
+// The stream filters this reader decodes. Any other filter (DCT, LZW, CCITT, JBIG2...) leaves a
+// stream it cannot read: its raw bytes were already checked for active names with the whole file.
+const FILTERS = new Set(['FlateDecode', 'Fl', 'ASCIIHexDecode', 'AHx', 'ASCII85Decode', 'A85']);
+
+function filterChain(dict) {
+  const at = /\/Filter\s*(\[[^\]]{0,1024}\]|\/[A-Za-z0-9#._-]{1,64})/.exec(dict);
+  if (!at) return [];
+  return [...at[1].matchAll(/\/([A-Za-z0-9#._-]{1,64})/g)].map((m) => m[1]);
+}
+
+function asciiHex(body) {
+  const text = body.toString('latin1');
+  const end = text.indexOf('>');
+  const hex = (end < 0 ? text : text.slice(0, end)).replace(/[^0-9A-Fa-f]/g, '');
+  return Buffer.from(hex.length % 2 ? `${hex}0` : hex, 'hex');
+}
+
+function ascii85(body) {
+  let text = body.toString('latin1').replace(/^\s*<~/, '');
+  const end = text.indexOf('~>');
+  if (end >= 0) text = text.slice(0, end);
+  text = text.replace(/\s+/g, '');
+  const out = [];
+  let group = [];
+  const flush = (count) => {
+    let value = 0;
+    for (let k = 0; k < 5; k += 1) value = value * 85 + (k < group.length ? group[k] : 84);
+    const bytes = [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+    out.push(...bytes.slice(0, count));
+    group = [];
+  };
+  for (const ch of text) {
+    if (ch === 'z' && group.length === 0) { out.push(0, 0, 0, 0); continue; }
+    const code = ch.charCodeAt(0) - 33;
+    if (code < 0 || code > 84) throw new Error('bad ascii85');
+    group.push(code);
+    if (group.length === 5) flush(4);
+  }
+  if (group.length > 1) flush(group.length - 1);
+  return Buffer.from(out);
+}
+
 /** The inert text of a PDF: no action, script, form, embedded file or encryption; never rendered. */
 export function pdfText(bytes) {
   const raw = bytes.toString('latin1');
@@ -272,20 +314,37 @@ export function pdfText(bytes) {
     // whatever its length, and reads no byte twice, so the cost stays linear in the file however
     // many streams it has.
     const between = raw.slice(after, found.index);
-    const dict = between.slice(Math.max(0, between.lastIndexOf('obj')));
+    // The dictionary starts at the last object header: a bare `obj` inside a string of the
+    // dictionary (an image's long padding, say) does not cut its /Subtype off.
+    let header = -1;
+    for (const h of between.matchAll(/\d+\s+\d+\s+obj\b/g)) header = h.index;
+    const dict = header < 0 ? between : between.slice(header);
     pattern.lastIndex = end + 9;
     after = end + 9;
-    if (/\/Subtype\s*\/Image/.test(dict)) continue;
+    if (/\/Subtype\s*\/Image\b/.test(dict)) continue;
     let body = bytes.subarray(start, end);
-    if (/\/FlateDecode/.test(dict)) {
-      try {
-        body = inflateSync(body, { maxOutputLength: LIMITS.pdfInflateBytes - inflated, finishFlush: 2 });
-      } catch (error) {
-        if (error?.code === 'ERR_BUFFER_TOO_LARGE') throw new Unsupported('too_large', 'that PDF expands to too much to read');
-        continue;
+    // Decode every filter of the chain this reader knows; stop at the first it does not.
+    let readable = true;
+    try {
+      for (const filter of filterChain(dict)) {
+        if (!FILTERS.has(filter)) { readable = false; break; }
+        if (filter === 'FlateDecode' || filter === 'Fl') {
+          body = inflateSync(body, { maxOutputLength: LIMITS.pdfInflateBytes - inflated, finishFlush: 2 });
+        } else body = (filter === 'ASCIIHexDecode' || filter === 'AHx') ? asciiHex(body) : ascii85(body);
+        inflated += body.length;
+        if (inflated > LIMITS.pdfInflateBytes) throw new Unsupported('too_large', 'that PDF expands to too much to read');
       }
-      inflated += body.length;
-    } else if (/\/Filter/.test(dict)) continue; // another encoding: not text this reader decodes
+    } catch (error) {
+      if (error instanceof Unsupported) throw error;
+      if (error?.code === 'ERR_BUFFER_TOO_LARGE') throw new Unsupported('too_large', 'that PDF expands to too much to read');
+      continue;
+    }
+    // What was decoded before an unknown filter is still checked for active names, never read as text.
+    if (!readable) {
+      const partial = activeName(body.toString('latin1'));
+      if (partial) throw new Unsupported('active_content', `that PDF holds active or protected content (/${partial}); print it to a plain PDF or attach its text`);
+      continue;
+    }
     const decoded = body.toString('latin1');
     // A name can hide inside a compressed object stream.
     const hidden = activeName(decoded);
