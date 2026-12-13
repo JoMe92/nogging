@@ -1,10 +1,10 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LOCK_WAIT_MS, withFileLock } from '../server/planner/store.js';
+import { LOCK_WAIT_MS, lockIdentity, takeOver, withFileLock } from '../server/planner/store.js';
 
 const roots = [];
 after(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -32,6 +32,79 @@ test('a bounded lock wait yields to the event loop before refusing a live holder
   } finally { clearInterval(timer); }
   assert.ok(beats > 0);
   assert.ok(LOCK_WAIT_MS > 0);
+});
+
+test('an async lock holder refreshes its mtime so a live long operation cannot be taken over', async () => {
+  const lock = lockInTemp();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let started;
+  const entered = new Promise((resolve) => { started = resolve; });
+  const holder = withFileLock(lock, async () => { started(); await gate; }, { staleMs: 120 });
+  await entered;
+  const aged = new Date(Date.now() - 10_000);
+  let watcher;
+  let timer;
+  const refreshed = new Promise((resolve, reject) => {
+    watcher = watch(lock, { persistent: false }, () => {
+      const current = lockIdentity(lock);
+      if (current && current.mtimeMs > aged.getTime() && current.held?.nonce) resolve();
+    });
+    timer = setTimeout(() => reject(new Error('lock mtime was not refreshed')), 1500);
+  });
+  try {
+    utimesSync(lock, aged, aged);
+    await refreshed;
+  } finally {
+    clearTimeout(timer);
+    watcher.close();
+  }
+  let contenderEntered = false;
+  await assert.rejects(withFileLock(lock, () => { contenderEntered = true; }, { waitMs: 25, staleMs: 120 }), (error) => error.code === 'busy');
+  assert.equal(contenderEntered, false);
+  release();
+  await holder;
+});
+
+test('two processes racing for the stale lock claim let exactly one take over', async () => {
+  const lock = lockInTemp();
+  const results = `${lock}.results`;
+  const old = new Date(Date.now() - 60_000);
+  writeFileSync(lock, JSON.stringify({ v: 1, pid: 2 ** 22 + 17, at: old.toISOString(), nonce: 'stale' }), { mode: 0o600 });
+  utimesSync(lock, old, old);
+  const storeUrl = new URL('../server/planner/store.js', import.meta.url).href;
+  const source = `
+    import { appendFileSync } from 'node:fs';
+    const { lockIdentity, takeOver } = await import(process.argv[1]);
+    const lock = process.argv[2];
+    const judged = lockIdentity(lock);
+    process.send({ ready: Boolean(judged), ino: judged?.ino, mtimeMs: judged?.mtimeMs });
+    process.on('message', (message) => {
+      if (message !== 'go') return;
+      appendFileSync(process.argv[3], String(takeOver(lock, judged, { staleMs: 1000 })) + '\\n');
+      process.exit(0);
+    });
+  `;
+  const workers = [0, 1].map(() => spawn(process.execPath,
+    ['--input-type=module', '-e', source, storeUrl, lock, results], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] }));
+  const ready = workers.map((worker) => new Promise((resolve, reject) => {
+    let stderr = '';
+    worker.stderr.setEncoding('utf8').on('data', (text) => { stderr += text; });
+    worker.once('error', reject);
+    worker.on('message', resolve);
+    worker.once('close', (code) => { if (code !== 0) reject(new Error(stderr || `worker exited ${code}`)); });
+  }));
+  const snapshots = await Promise.all(ready);
+  assert.deepEqual(snapshots.map(({ ready: sawLock }) => sawLock), [true, true]);
+  assert.equal(snapshots[0].ino, snapshots[1].ino);
+  assert.equal(snapshots[0].mtimeMs, snapshots[1].mtimeMs);
+  const closed = workers.map((worker) => new Promise((resolve, reject) => {
+    worker.once('error', reject);
+    worker.once('close', (code) => code === 0 ? resolve() : reject(new Error(`worker exited ${code}`)));
+  }));
+  for (const worker of workers) worker.send('go');
+  await Promise.all(closed);
+  assert.equal(readFileSync(results, 'utf8').trim().split('\n').filter((result) => result === 'true').length, 1);
 });
 
 test('two processes contend for one stale lock without entering together', async () => {
