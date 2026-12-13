@@ -174,6 +174,54 @@ export function leadAccessLine(settings) {
     : 'Access: default (the restricted profile): each Lead asks before running commands and cannot push, so no pull request opens by itself.';
 }
 
+/**
+ * The tasks a release may cover (console-product-workspace TASK-NCW-022), from the ticket read's
+ * `release_scope` preview, or from the progress rows of an older server. A closed task, or one
+ * without its one Bead, cannot be selected. `selected` starts as the approved scope when one is
+ * recorded for the current plan commit, otherwise every open task.
+ */
+export function scopeChoices(ticket, liveState = null) {
+  const plan = asObject(ticket?.plan);
+  const rows = progressRows(ticket, liveState);
+  const preview = asArray(asObject(plan.release_scope).tasks);
+  const source = preview.length ? preview.map((raw) => asObject(raw)).filter((row) => TASK.test(String(row.id)))
+    .map((row) => ({ id: row.id, bead: typeof row.bead === 'string' ? row.bead : '', title: row.title ?? '',
+      status: /^[a-z_]+$/.test(String(row.status)) ? row.status : 'unknown', ready: row.ready === true }))
+    : rows.filter((row) => TASK.test(row.taskId))
+      .map((row) => ({ id: row.taskId, bead: row.beadId, title: row.title, status: row.status, ready: row.ready }));
+  const held = new Set(rows.filter((row) => row.sessions.some((s) => s.live)).map((row) => row.beadId));
+  const recorded = asObject(asObject(plan.release).scope);
+  const approved = sameCommit(recorded.plan_commit, plan.plan_commit) && Array.isArray(recorded.tasks)
+    ? new Set(recorded.tasks) : null;
+  return source.slice(0, 200).map((row) => {
+    const selectable = Boolean(row.bead) && row.status !== 'closed' && row.status !== 'missing';
+    return {
+      id: plainText(row.id, 80), bead: plainText(row.bead, 80), title: plainText(String(row.title ?? ''), 300),
+      status: row.status, ready: row.ready, held: held.has(row.bead), selectable,
+      selected: selectable && (approved ? approved.has(row.id) : true),
+    };
+  });
+}
+
+/** The edges `[task, prerequisite]` of the plan whose task is selected and prerequisite is open and not. */
+export function missingPrerequisites(ticket, selected) {
+  const chosen = new Set(selected);
+  const done = new Set(scopeChoices(ticket).filter((c) => c.status === 'closed').map((c) => c.id));
+  return asArray(asObject(ticket?.plan?.release_scope).dependencies)
+    .filter((edge) => Array.isArray(edge) && edge.length === 2 && edge.every((t) => typeof t === 'string' && TASK.test(t)))
+    .filter(([task, need]) => chosen.has(task) && !chosen.has(need) && !done.has(need));
+}
+
+/** The approved scope's waves of tasks that may run at the same time, as one line. */
+function groupsLine(ticket, selected) {
+  const chosen = new Set(selected);
+  const groups = asArray(asObject(ticket?.plan?.release_scope).groups)
+    .map((group) => asArray(group).filter((task) => typeof task === 'string' && chosen.has(task)))
+    .filter((group) => group.length);
+  if (!groups.length) return 'Parallel groups: not reported; nogg orders the Leads by their dependencies.';
+  return `Parallel groups: ${groups.map((group, i) => `${i + 1}) ${group.join(', ')}`).join('; ')}.`;
+}
+
 /** Room under the cap: `console.max_leads` minus the live Leads of the checkout, never below zero. */
 export function roomLeft(board) {
   const b = asObject(board);
@@ -188,31 +236,56 @@ export function roomLeft(board) {
  * /api/v1/tickets (settings, live Leads), `routing` the data of /api/v1/routing.
  * Returns the dialog and the plan commit the action is sent with.
  */
-export function releaseConfirmation(ticket, board, routing, liveState = null) {
+export function releaseConfirmation(ticket, board, routing, liveState = null, selected = null) {
   const id = plainText(String(ticket?.id ?? ''), 64);
   const plan = asObject(ticket?.plan);
   const change = typeof plan.change === 'string' ? plainText(plan.change, 120) : '';
   const planCommit = typeof plan.plan_commit === 'string' && /^[0-9a-f]{7,64}$/.test(plan.plan_commit) ? plan.plan_commit : null;
-  const ready = readyUnheld(ticket, liveState);
+  // The reviewed scope (TASK-NCW-022): the selected open tasks, or the default selection.
+  const choices = scopeChoices(ticket, liveState);
+  const open = choices.filter((c) => c.selectable);
+  const wanted = Array.isArray(selected) ? new Set(selected) : new Set(open.filter((c) => c.selected).map((c) => c.id));
+  const tasks = open.filter((c) => wanted.has(c.id)).map((c) => c.id);
+  const kept = open.filter((c) => !wanted.has(c.id)).map((c) => c.id);
+  const inScope = new Set(open.filter((c) => wanted.has(c.id)).map((c) => c.bead));
+  const ready = readyUnheld(ticket, liveState).filter((bead) => inScope.has(bead));
   const { cap, running, room } = roomLeft(board);
   const starting = Math.min(ready.length, room);
   const waiting = ready.length - starting;
   const first = ticket?.stage === RELEASE_STAGE;
   const comparison = first ? null : planComparison(ticket);
+  const access = asObject(asObject(board).settings).lead_access === 'full-access' ? 'full-access' : 'default';
+  const missing = missingPrerequisites(ticket, tasks);
+  const cost = asObject(asObject(plan.release_scope).cost);
   return {
     title: first ? `Release the plan of ${id}?` : `Start the next ready tasks of ${id}?`,
     planCommit,
     starting,
     waiting,
+    tasks,
+    missing,
+    // The scope travels in the action's body and from there only inside the single-use grant.
+    fields: tasks.length ? { tasks, access, max_leads: cap } : {},
     lines: [
       change ? `Change: ${change}` : null,
       planCommit ? `Plan commit: ${planCommit.slice(0, 12)}. If the plan changes before this runs, nothing starts.` : 'Plan commit: not known; read the ticket again.',
       comparison ? comparison.headline : null,
       comparison ? comparison.next : null,
       comparison ? COMPARISON_LIMIT : null,
+      tasks.length
+        ? `Scope: ${count(tasks.length, 'task', 'tasks')} of ${open.length} open: ${tasks.join(', ')}.`
+        : 'Scope: no task is selected, so nothing can be released.',
+      kept.length ? `Kept in the backlog: ${kept.join(', ')}. They get no Lead until a later release names them.` : null,
+      tasks.length ? groupsLine(ticket, tasks) : null,
+      missing.length
+        ? `Missing prerequisites: ${missing.map(([task, need]) => `${task} needs ${need}`).join(', ')}. nogg refuses this scope until they are selected.`
+        : null,
       `Ready Beads no Lead holds: ${ready.length}${ready.length ? ` (${ready.join(', ')})` : ''}.`,
       `Lead cap: ${cap}, running now: ${running}, room: ${room}.`,
       `${count(starting, 'Lead', 'Leads')} will start and ${count(waiting, 'Bead', 'Beads')} will wait.`,
+      starting ? `Likely starts now: ${ready.slice(0, starting).join(', ')}.` : null,
+      `Cost: not known${cost.status === 'unavailable' && typeof cost.reason === 'string' ? ` (${plainText(cost.reason, 200)})` : ''}.`,
+      'This approves only these tasks at this plan commit, with the access and cap shown. It enrolls nothing for automatic starts.',
       'Role: Lead, one per ready Bead, each told to implement its Bead and that it belongs to this ticket.',
       first ? null : 'A ready Bead whose earlier Lead session has ended counts as free: it gets a new Lead.',
       roleRoute(routing, 'lead', 'each Lead'),
@@ -220,6 +293,9 @@ export function releaseConfirmation(ticket, board, routing, liveState = null) {
     ].filter(Boolean),
   };
 }
+
+/** What "Keep in backlog" says: nothing is written, released or started. */
+export const BACKLOG_TEXT = 'Kept in the backlog: nothing was released and no Lead started. The plan stays ready for a later reviewed release.';
 
 /** The status line of a running or ended release action, from runAction's answer. */
 export function releaseProgress(action) {
@@ -235,6 +311,9 @@ export function releaseProgress(action) {
       if (a.code === 'lead_cap_reached') return `No Lead started: ${message || 'the Lead cap is full'}.`;
       // Even a task tick after the dialog opened makes the confirmed commit stale: nothing was
       // recorded or started, and the page reads the ticket again for a new confirmation.
+      if (a.code === 'scope_changed' || a.code === 'scope_incomplete' || a.code === 'scope_required') {
+        return `Nothing was released or started: ${message || 'the reviewed scope no longer holds'}. The ticket is read again: review the scope and confirm again.`;
+      }
       if (a.code === 'plan_changed') {
         return 'Nothing was released or started: the plan commit changed after this confirmation was read '
           + '(a task tick is enough). The ticket is read again: check the new plan commit and confirm again.';
