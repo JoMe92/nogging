@@ -403,6 +403,31 @@ test('a long streamed reply stops at the stored byte limit and is marked clipped
   assert.equal(reply.truncated, true);
 });
 
+test('ledger writes coalesce while a save is pending and flush the latest reply once', async () => {
+  let release;
+  const firstSave = new Promise((resolve) => { release = resolve; });
+  const saves = [];
+  const chats = {
+    begin: () => ({ repeat: false, session_ref: 'chat' }),
+    record: (_owner, _chat, _request, entry) => {
+      saves.push(entry);
+      return saves.length === 1 ? firstSave : undefined;
+    },
+  };
+  const ledger = turnLedger(chats, OWNER, 'chat', { now: () => 100, recordEveryMs: 1 });
+  ledger.begin({ request: 'req-coalesce1', message: 'Hello', ...MODEL });
+  ledger.event({ event: 'started' });
+  ledger.event({ event: 'delta', text: 'one' });
+  ledger.event({ event: 'delta', text: ' two' });
+  ledger.event({ event: 'delta', text: ' three' });
+  const finished = ledger.event({ event: 'done', status: 'completed' });
+  release();
+  await finished;
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1].status, 'completed');
+  assert.equal(saves[1].text, 'one two three');
+});
+
 test('a stream that ends without its last event leaves the reply unknown; a failed start is failed', () => {
   let live = true;
   const { drafts, chats } = consoleOver(project(), { live: () => live });

@@ -235,6 +235,7 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
   let last = 0;
   let done = false;
   let pending = null;
+  let trailing = null;
   const boundedText = (text) => {
     const points = [];
     let bytes = 0;
@@ -258,18 +259,26 @@ export function turnLedger(chats, owner, chat, { now = Date.now, maxBytes, recor
     }
     return { text: points.join(''), bytes, truncated: false };
   };
+  const save = (status, extra) => chats.record(owner, chat, request, {
+    status, text: reply.text, truncated: reply.truncated, tools: reply.tools, usage: reply.usage, model: reply.model, ...extra,
+  });
+  const safeSave = (status, extra) => { try { return save(status, extra); } catch { return undefined; } };
   const write = (status, extra = {}) => {
-    const save = () => chats.record(owner, chat, request, {
-      status, text: reply.text, truncated: reply.truncated, tools: reply.tools, usage: reply.usage, model: reply.model, ...extra,
-    });
-    const safeSave = () => { try { return save(); } catch { return undefined; } };
     if (pending) {
-      pending = pending.then(safeSave).then(() => { last = now(); }).catch(() => {});
+      trailing = { status, extra };
       return pending;
     }
-    const result = safeSave();
+    const result = safeSave(status, extra);
     if (result && typeof result.then === 'function') {
-      pending = Promise.resolve(result).then(() => { last = now(); }).catch(() => {});
+      pending = Promise.resolve(result).catch(() => {}).then(async () => {
+        last = now();
+        while (trailing) {
+          const next = trailing;
+          trailing = null;
+          try { await safeSave(next.status, next.extra); } catch { /* the next read reconciles it */ }
+          last = now();
+        }
+      }).catch(() => {}).finally(() => { pending = null; });
       return pending;
     }
     last = now();
