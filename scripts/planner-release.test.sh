@@ -191,3 +191,25 @@ PY
 grep -q -- '--append-notes plan of change board-filters released at commit .* for tasks TASK-BF-001' "$STUB_LOG" \
   || { echo "FAIL - the release note does not name its scope"; cat "$STUB_LOG"; exit 1; }
 echo "ok   - a bounded release starts only its tasks and records the versioned scope"
+
+# The ticket read previews the reviewed scope (tasks, parallel groups, unavailable cost) and shows the
+# recorded scope, valid against the published schema.
+out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" api ticket SPEC-ab12 </dev/null)"
+PYTHONPATH="$here/lib" python3 - "$out" "$root/schemas/console-api/v1/ticket.schema.json" "$here/lib/console_api_test.py" <<'PY'
+import importlib.util, json, sys
+doc = json.loads(sys.argv[1])
+plan = doc["data"]["plan"]
+preview = plan["release_scope"]
+assert [row["id"] for row in preview["tasks"]] == ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"], preview
+assert [row["bead"] for row in preview["tasks"]] == ["SPEC-e001", "SPEC-e002", "SPEC-e003"], preview
+assert preview["groups"] == [["TASK-BF-001"], ["TASK-BF-002", "TASK-BF-003"]], preview
+assert preview["dependencies"] == [["TASK-BF-002", "TASK-BF-001"], ["TASK-BF-003", "TASK-BF-001"]], preview
+assert preview["cost"]["status"] == "unavailable", preview
+assert plan["release"]["scope"]["tasks"] == ["TASK-BF-001"], plan["release"]
+spec = importlib.util.spec_from_file_location("helpers", sys.argv[3])
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.load(open(sys.argv[2]))
+assert helpers.validate_subset(doc, schema, schema), "the ticket read breaks its schema"
+PY
+echo "ok   - the ticket read previews the scope and shows the recorded one"

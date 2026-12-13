@@ -58,6 +58,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(error.extra["diff"], [
             {"field": "access", "confirmed": "default", "current": "full-access"},
             {"field": "max_leads", "confirmed": 3, "current": 2}])
+        self.assertIn("Lead access confirmed default, now full-access; Lead cap confirmed 3, now 2", error.message)
 
     def test_a_task_no_longer_in_the_plan_is_a_diff(self):
         error = self.refused("scope_changed", lambda: check(
@@ -68,6 +69,7 @@ class ScopeTests(unittest.TestCase):
         error = self.refused("scope_incomplete", lambda: check(
             {"tasks": ["TASK-BF-002"], "access": "default", "max_leads": 3}))
         self.assertEqual(error.extra["missing"], [["TASK-BF-002", "TASK-BF-001"]])
+        self.assertIn("TASK-BF-002 needs TASK-BF-001", error.message)
         # A closed prerequisite is done, so the same partial scope is eligible.
         doc = check({"tasks": ["TASK-BF-002"], "access": "default", "max_leads": 3}, closed={"TASK-BF-001"})
         self.assertEqual(doc["tasks"], ["TASK-BF-002"])
@@ -78,6 +80,7 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(rs.recheck(doc, plan_commit=PLAN, **facts), doc)
         error = self.refused("scope_changed", lambda: rs.recheck(doc, plan_commit=NEWER, **facts))
         self.assertEqual(error.extra["diff"], [{"field": "plan_commit", "confirmed": PLAN, "current": NEWER}])
+        self.assertIn("plan commit confirmed aaaaaaaaaaaa, now bbbbbbbbbbbb", error.message)
         error = self.refused("scope_changed", lambda: rs.recheck(doc, plan_commit=PLAN, **{**facts, "max_leads": 5}))
         self.assertEqual(error.extra["diff"][0]["field"], "max_leads")
 

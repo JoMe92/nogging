@@ -21,6 +21,7 @@ from typing import Any, Callable
 from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
 import console_queue as queue
+import release_scope as scopes
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -378,9 +379,14 @@ def release_record(bead: dict, src: Sources) -> dict | None:
     raw = raw_release(bead)
     if raw is None:
         return None
-    # `who` names an actor: it is never returned.
-    return {"at": line(raw.get("at") or raw.get("time"), src, 50),
-            "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
+    # `who` names an actor: it is never returned. A scope is returned only when its digest
+    # matches its own fields (TASK-NCW-022): a tampered or newer one reads as none.
+    scope = scopes.stored_scope(raw.get("scope"))
+    record = {"at": line(raw.get("at") or raw.get("time"), src, 50),
+              "plan_commit": line(raw.get("plan_commit") or raw.get("commit"), src, 64)}
+    if scope:
+        record["scope"] = {key: scope[key] for key in ("version", "plan_commit", "tasks", "access", "max_leads", "digest")}
+    return record
 
 
 REVIEW_KEY = "nogg_review"
@@ -1055,7 +1061,8 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
     integration.setdefault("included", None)
     plan = {"change": link, "on_develop": developed, "plan_commit": commit, "tasks": tasks, **counts,
             "planners": [_live_entry(rec, src) for rec in planners], "release": release,
-            "integration": integration}
+            "integration": integration,
+            "release_scope": release_scope_preview(link, planned_tasks, task_beads, expected_edges, graph, src)}
     if link:
         brief_comparison = approved_brief_comparison(bead, planned_tasks, formal_scope, src)
         if brief_comparison is not None:
@@ -1074,6 +1081,32 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
                          "sessions": [_live_entry(rec, src) for rec in leads],
                          "signal": _signal(leads[-1], src) if leads else None})
     return plan, {"beads": progress}
+
+
+def release_scope_preview(change: str | None, planned: set[str], task_beads: dict[str, list[str]],
+                          edges: set[tuple[str, str]], graph: Graph, src: Sources) -> dict[str, Any]:
+    """What a reviewed release would cover (TASK-NCW-022): each task of the approved plan with its
+    one Bead, status and ready mark, the waves of open tasks that may run in parallel, the plan's
+    dependency edges and the cost, which is never known before Leads run. The access profile and
+    the cap are the board's settings; `nogg ticket release` checks all of them again."""
+    rows, closed = [], set()
+    for task in sorted(planned, key=scopes.task_key)[:scopes.MAX_TASKS]:
+        if not scopes.TASK_ID.fullmatch(task):
+            continue
+        found = task_beads.get(task) or []
+        bead_id = found[0] if len(found) == 1 else None
+        bead = graph.beads.get(bead_id, {}) if bead_id else {}
+        status = bead.get("status") if bead.get("status") in STATUSES else ("open" if bead_id else "missing")
+        if status == "closed":
+            closed.add(task)
+        rows.append({"id": task, "bead": bead_id, "status": status, "ready": bool(bead_id and bead_id in graph.ready),
+                     "title": line(bead.get("title"), src, 300) if bead_id else None})
+    listed = {row["id"] for row in rows}
+    kept = sorted((edge for edge in edges if edge[0] in listed and edge[1] in listed),
+                  key=lambda edge: (scopes.task_key(edge[0]), scopes.task_key(edge[1])))
+    return {"version": scopes.SCOPE_VERSION, "change": change, "tasks": rows,
+            "groups": scopes.parallel_groups(listed, set(kept), closed),
+            "dependencies": [list(edge) for edge in kept], "cost": dict(scopes.COST)}
 
 
 COMPARISON_STATUSES = ("first_release", "identical", "progress_only", "changed", "unavailable")

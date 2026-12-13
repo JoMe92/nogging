@@ -307,6 +307,29 @@
             "comparison": {
               "$ref": "#/$defs/comparison"
             },
+            "release_scope": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["version", "change", "tasks", "groups", "dependencies", "cost"],
+              "properties": {
+                "version": {"const": 1},
+                "change": {"type": ["string", "null"]},
+                "tasks": {"type": "array", "maxItems": 200, "items": {
+                  "type": "object", "additionalProperties": false, "required": ["id", "bead", "status", "ready", "title"],
+                  "properties": {
+                    "id": {"$ref": "#/$defs/task_id"},
+                    "bead": {"type": ["string", "null"], "maxLength": 64},
+                    "status": {"type": "string", "pattern": "^[a-z_]+$"},
+                    "ready": {"type": "boolean"},
+                    "title": {"type": ["string", "null"], "maxLength": 300}
+                  }
+                }},
+                "groups": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/task_id"}}},
+                "dependencies": {"type": "array", "items": {"$ref": "#/$defs/task_edge"}},
+                "cost": {"type": "object", "additionalProperties": false, "required": ["status", "reason"],
+                  "properties": {"status": {"enum": ["unavailable"]}, "reason": {"type": "string", "maxLength": 200}}}
+              }
+            },
             "brief_comparison": {
               "type": "object",
               "additionalProperties": false,
@@ -751,7 +774,19 @@
                 "string",
                 "null"
               ]
-            }
+            },
+            "scope": {"oneOf": [{"type": "null"}, {
+              "type": "object", "additionalProperties": false,
+              "required": ["version", "plan_commit", "tasks", "access", "max_leads", "digest"],
+              "properties": {
+                "version": {"const": 1},
+                "plan_commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"},
+                "tasks": {"type": "array", "minItems": 1, "maxItems": 200, "items": {"$ref": "#/$defs/task_id"}},
+                "access": {"enum": ["default", "full-access"]},
+                "max_leads": {"type": "integer", "minimum": 1, "maximum": 5},
+                "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+              }
+            }]}
           },
           "additionalProperties": false
         },

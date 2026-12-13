@@ -96,6 +96,22 @@ def diff(confirmed: dict[str, Any], current: dict[str, Any]) -> list[dict[str, A
     return changes
 
 
+NAMES = {"plan_commit": "plan commit", "access": "Lead access", "max_leads": "Lead cap"}
+
+
+def describe(changes: list[dict[str, Any]]) -> str:
+    """The diff in words, for a message the Console shows as text: what was confirmed, what is now."""
+    parts = []
+    for change in changes:
+        if change["field"] == "tasks":
+            parts.append(f"no longer in the plan: {', '.join(change['removed'])}")
+        else:
+            shown = [str(change[key])[:12] if change["field"] == "plan_commit" else str(change[key])
+                     for key in ("confirmed", "current")]
+            parts.append(f"{NAMES[change['field']]} confirmed {shown[0]}, now {shown[1]}")
+    return "; ".join(parts)
+
+
 def check_scope(confirmed: dict[str, Any], *, change: str, plan_commit: str, mapped: set[str],
                 closed: set[str], edges: set[tuple[str, str]], access: str, max_leads: int) -> dict[str, Any]:
     """The scope document to record for a confirmed `{tasks, access, max_leads}`, checked against
@@ -120,12 +136,14 @@ def check_scope(confirmed: dict[str, Any], *, change: str, plan_commit: str, map
                "max_leads": max_leads}
     changes = diff(wanted, current)
     if changes:
-        raise ScopeError("scope_changed", "the release scope changed after it was confirmed; nothing was released or "
-                         "started: read the ticket again and confirm the current scope", diff=changes)
+        raise ScopeError("scope_changed", f"the release scope changed after it was confirmed ({describe(changes)}); "
+                         "nothing was released or started: read the ticket again and confirm the current scope",
+                         diff=changes)
     missing = missing_prerequisites(tasks, edges, closed)
     if missing:
-        raise ScopeError("scope_incomplete", "the selected tasks need open tasks outside the scope; add them to the "
-                         "release or keep the work in the backlog", missing=[list(pair) for pair in missing])
+        needs = ", ".join(f"{task} needs {need}" for task, need in missing)
+        raise ScopeError("scope_incomplete", f"the selected tasks need open tasks outside the scope ({needs}); add them "
+                         "to the release or keep the work in the backlog", missing=[list(pair) for pair in missing])
     return scope_document(change, plan_commit, tasks, access, max_leads)
 
 
@@ -138,8 +156,9 @@ def recheck(stored: dict[str, Any], *, plan_commit: str, mapped: set[str], close
                "max_leads": max_leads}
     changes = diff(stored, current)
     if changes:
-        raise ScopeError("scope_changed", "the plan or the Lead settings changed since this scope was approved; "
-                         "nothing was started: read the ticket again and approve the current scope", diff=changes)
+        raise ScopeError("scope_changed", f"the plan or the Lead settings changed since this scope was approved "
+                         f"({describe(changes)}); nothing was started: read the ticket again and approve the current "
+                         "scope", diff=changes)
     missing = missing_prerequisites(stored["tasks"], edges, closed)
     if missing:
         raise ScopeError("scope_incomplete", "the approved tasks need open tasks outside the scope",
