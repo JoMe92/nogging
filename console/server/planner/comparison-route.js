@@ -6,6 +6,7 @@ import { DraftRefused } from './drafts.js';
 import { removeGrant, writeGrant } from '../grants.js';
 
 const previews = new WeakMap();
+const runningComparisons = new WeakMap();
 const TOKEN_TTL_MS = 5 * 60_000;
 const ID = /^[0-9a-f]{32}$/;
 const MODES = new Set(['project', 'auto', 'research', 'deep']);
@@ -137,60 +138,73 @@ export async function handleComparison(ctx, { kind, id, comparison, owner, body,
       if (preview.limits.max_spend_usd !== null && preview.quote === null) return refuse(503, 'metering_missing', 'The provider has no reliable pre-call spend meter; no cost-bounded request was sent.');
       const run = ctx.deps.nogg?.plannerResearch ?? ctx.deps.plannerResearch;
       if (typeof run !== 'function') throw new ResearchRefused('adapter_unavailable', 'The host public research adapter is unavailable.');
-      const result = { id: randomBytes(16).toString('hex'), mode: preview.mode, status: 'running', created_at: iso(), limits: preview.limits,
-        calls: 0, elapsed_seconds: 0, spent_usd: 0, results: [] };
-      const path = comparisonFile(state, owner, id, result.id);
-      state.ensure('owners', owner, 'chats', id, 'comparisons');
-      const started = Date.now();
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), preview.limits.max_elapsed_seconds * 1000);
-      const disconnected = () => { if (!ctx.res?.writableEnded) controller.abort(); };
-      ctx.res?.once('close', disconnected);
-      const save = () => { result.elapsed_seconds = Math.min(preview.limits.max_elapsed_seconds, Math.round((Date.now() - started) / 1000)); writeDoc(path, result); };
-      save();
+      let activeChats = runningComparisons.get(ctx.deps);
+      if (!activeChats) { activeChats = new Set(); runningComparisons.set(ctx.deps, activeChats); }
+      const activeKey = `${owner}/${id}`;
+      if (activeChats.has(activeKey)) return refuse(409, 'comparison_running', 'A comparison is already running for this chat.');
+      activeChats.add(activeKey);
       try {
-        for (const item of preview.queries.slice(0, preview.limits.max_calls)) {
-          if (controller.signal.aborted || Date.now() - started >= preview.limits.max_elapsed_seconds * 1000) { result.status = 'partial'; result.stop_reason = controller.signal.aborted ? 'cancelled_or_time_limit' : 'time_limit'; break; }
-          if (preview.limits.max_spend_usd !== null && result.spent_usd + preview.quote > preview.limits.max_spend_usd) {
-            result.status = 'partial'; result.stop_reason = 'spend_limit'; break;
-          }
-          result.calls += 1;
-          const pending = { name: item.name, query: item.query, citations: [], status: 'running' };
-          result.results.push(pending);
-          save();
-          const queryHash = createHash('sha256').update(item.query).digest('hex');
-          const grant = writeGrant(ctx.deps.stateDir, { action: 'planner.research', ticket: null, actionId: randomBytes(16).toString('hex'),
-            sessionHash: createHash('sha256').update(ctx.session?.id ?? 'no-session').digest('hex'), params: { chat: id, query_sha256: queryHash } });
-          try {
-            const response = await run({ query: item.query, grant, signal: controller.signal });
-            const cost = response?.cost_usd;
-            if (preview.limits.max_spend_usd !== null && Number.isFinite(cost) && (cost < 0 || cost > preview.quote)) {
-              pending.citations = (response?.citations ?? []).slice(0, 1).map((citation) => cleanCitation(citation, item.query, preview.quote)).filter(Boolean);
-              pending.status = 'partial'; pending.error = 'metering_exceeded';
-              result.spent_usd += preview.quote; result.status = 'partial'; result.stop_reason = 'metering_exceeded'; save(); break;
-            }
-            const costUsd = preview.limits.max_spend_usd !== null ? (Number.isFinite(cost) ? cost : preview.quote) : (Number.isFinite(cost) ? cost : null);
-            if (costUsd !== null && result.spent_usd + costUsd > preview.limits.max_spend_usd) {
-              pending.citations = (response?.citations ?? []).slice(0, 1).map((citation) => cleanCitation(citation, item.query, costUsd)).filter(Boolean);
-              pending.status = 'partial'; pending.error = 'spend_limit';
-              result.spent_usd += costUsd; result.status = 'partial'; result.stop_reason = 'spend_limit'; save(); break;
-            }
-            result.spent_usd += costUsd ?? 0;
-            pending.citations = (response?.citations ?? []).slice(0, 1).map((citation) => cleanCitation(citation, item.query, costUsd)).filter(Boolean);
-            pending.status = 'complete'; pending.evidence_type = 'observed_fact';
-            save();
-          } catch (error) {
-            pending.status = 'failed'; pending.error = controller.signal.aborted ? 'cancelled' : (error?.code ?? 'provider_failure');
-            result.status = 'partial'; result.stop_reason = controller.signal.aborted ? 'cancelled' : (error?.code ?? 'provider_failure'); save(); break;
-          } finally { removeGrant(ctx.deps.stateDir, grant); }
-        }
-        if (result.status === 'running') result.status = result.calls >= preview.limits.max_calls && result.calls < preview.queries.length ? 'partial' : 'complete';
-        if (result.status === 'partial' && !result.stop_reason) result.stop_reason = 'call_limit';
+        const result = { id: randomBytes(16).toString('hex'), mode: preview.mode, status: 'running', created_at: iso(), limits: preview.limits,
+          calls: 0, elapsed_seconds: 0, spent_usd: 0, results: [] };
+        const path = comparisonFile(state, owner, id, result.id);
+        state.ensure('owners', owner, 'chats', id, 'comparisons');
+        const started = Date.now();
+        const maxElapsedMs = preview.limits.max_elapsed_seconds * 1000;
+        const controller = new AbortController();
+        let timeLimitReached = false;
+        const timer = setTimeout(() => { timeLimitReached = true; controller.abort(); }, maxElapsedMs);
+        const disconnected = () => { if (!ctx.res?.writableEnded) controller.abort(); };
+        ctx.res?.once('close', disconnected);
+        const save = () => { result.elapsed_seconds = Math.min(preview.limits.max_elapsed_seconds, Math.round((Date.now() - started) / 1000)); writeDoc(path, result); };
         save();
-        return ctx.sendJson(200, publicResult(result));
+        try {
+          for (const item of preview.queries.slice(0, preview.limits.max_calls)) {
+            const remainingMs = maxElapsedMs - (Date.now() - started);
+            if (controller.signal.aborted || remainingMs <= 0) { result.status = 'partial'; result.stop_reason = timeLimitReached || remainingMs <= 0 ? 'time_limit' : 'cancelled'; break; }
+            if (preview.limits.max_spend_usd !== null && result.spent_usd + preview.quote > preview.limits.max_spend_usd) {
+              result.status = 'partial'; result.stop_reason = 'spend_limit'; break;
+            }
+            result.calls += 1;
+            const pending = { name: item.name, query: item.query, citations: [], status: 'running' };
+            result.results.push(pending);
+            save();
+            const queryHash = createHash('sha256').update(item.query).digest('hex');
+            const grant = writeGrant(ctx.deps.stateDir, { action: 'planner.research', ticket: null, actionId: randomBytes(16).toString('hex'),
+              sessionHash: createHash('sha256').update(ctx.session?.id ?? 'no-session').digest('hex'), params: { chat: id, query_sha256: queryHash } });
+            try {
+              const response = await run({ query: item.query, grant, signal: controller.signal, timeoutMs: remainingMs });
+              const cost = response?.cost_usd;
+              if (preview.limits.max_spend_usd !== null && Number.isFinite(cost) && (cost < 0 || cost > preview.quote)) {
+                pending.citations = (response?.citations ?? []).slice(0, 1).map((citation) => cleanCitation(citation, item.query, preview.quote)).filter(Boolean);
+                pending.status = 'partial'; pending.error = 'metering_exceeded';
+                result.spent_usd += preview.quote; result.status = 'partial'; result.stop_reason = 'metering_exceeded'; save(); break;
+              }
+              const costUsd = preview.limits.max_spend_usd !== null ? (Number.isFinite(cost) ? cost : preview.quote) : (Number.isFinite(cost) ? cost : null);
+              if (costUsd !== null && result.spent_usd + costUsd > preview.limits.max_spend_usd) {
+                pending.citations = (response?.citations ?? []).slice(0, 1).map((citation) => cleanCitation(citation, item.query, costUsd)).filter(Boolean);
+                pending.status = 'partial'; pending.error = 'spend_limit';
+                result.spent_usd += costUsd; result.status = 'partial'; result.stop_reason = 'spend_limit'; save(); break;
+              }
+              result.spent_usd += costUsd ?? 0;
+              pending.citations = (response?.citations ?? []).slice(0, 1).map((citation) => cleanCitation(citation, item.query, costUsd)).filter(Boolean);
+              pending.status = 'complete'; pending.evidence_type = 'observed_fact';
+              save();
+            } catch (error) {
+              pending.status = 'failed'; pending.error = timeLimitReached ? 'time_limit' : (controller.signal.aborted ? 'cancelled' : (error?.code ?? 'provider_failure'));
+              result.status = 'partial'; result.stop_reason = pending.error; save(); break;
+            } finally { removeGrant(ctx.deps.stateDir, grant); }
+          }
+          if (result.status === 'running') result.status = result.calls >= preview.limits.max_calls && result.calls < preview.queries.length ? 'partial' : 'complete';
+          if (result.status === 'partial' && !result.stop_reason) result.stop_reason = 'call_limit';
+          save();
+          return ctx.sendJson(200, publicResult(result));
+        } finally {
+          clearTimeout(timer);
+          ctx.res?.removeListener('close', disconnected);
+        }
       } finally {
-        clearTimeout(timer);
-        ctx.res?.removeListener('close', disconnected);
+        activeChats.delete(activeKey);
+        if (activeChats.size === 0) runningComparisons.delete(ctx.deps);
       }
     }
     return refuse(404, 'not_found', 'nothing is served here');
