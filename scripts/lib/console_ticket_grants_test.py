@@ -262,6 +262,20 @@ class GrantTest(unittest.TestCase):
         self.dir.write(action="ticket.release")
         self.refused(lambda: self.dir.claim(action="ticket.release", plan_commit="abc1234"))
 
+    def test_check_grant_refuses_a_release_grant_and_call_without_a_plan_commit(self):
+        # Both sides null used to compare equal: the grant bound no plan commit at all.
+        doc = {"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": None,
+               "params": {"tasks": ["TASK-BF-001"], "access": "default", "max_leads": 3},
+               "created_at": NOW.isoformat(), "expires_at": (NOW + timedelta(seconds=120)).isoformat()}
+        for grant in (doc, {key: value for key, value in doc.items() if key != "plan_commit"}):
+            with self.assertRaises(grants.GateRefused) as caught:
+                grants.check_grant(grant, action="ticket.release", ticket="SPEC-ab12", plan_commit=None, now=NOW)
+            self.assertEqual(caught.exception.code, "bad_grant")
+            self.assertIn("names the plan commit", caught.exception.message)
+        # The same grant with its plan commit, called with it, passes.
+        grants.check_grant({**doc, "plan_commit": "abc1234"}, action="ticket.release", ticket="SPEC-ab12",
+                           plan_commit="abc1234", now=NOW)
+
     def test_a_symlinked_grant_is_refused(self):
         target = self.dir.write("f" * 32)
         os.symlink(target, self.dir.path / f"{GRANT}.json")

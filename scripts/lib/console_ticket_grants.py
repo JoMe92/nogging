@@ -234,7 +234,11 @@ def check_grant(doc: Any, *, action: str, ticket: str | None, plan_commit: str |
         raise GateRefused("bad_grant", "the grant does not name its whole target")
     granted_commit = doc.get("plan_commit")
     if action == ACTIONS["release"]:
-        if granted_commit is not None and (not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit)):
+        # A release grant is consent to one plan commit: without one, a call without
+        # --plan-commit would match it (None == None) and its scope would bind no plan.
+        if granted_commit is None:
+            raise GateRefused("bad_grant", "a release grant names the plan commit it was confirmed for")
+        if not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit):
             raise GateRefused("bad_grant", "the grant holds a malformed plan commit")
         if granted_commit != plan_commit:
             raise GateRefused("bad_grant", "the grant was made for another plan commit")

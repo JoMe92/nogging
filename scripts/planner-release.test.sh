@@ -149,6 +149,9 @@ os.close(fd)
 PY
 out="$(cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket release SPEC-ab12 --grant 11000000000000000000000000000000 </dev/null || true)"
 refused "$out" plan_commit_required
+# The refusal comes before the claim: the grant is not used up (the Console removes its own grant).
+[[ -e "$grants/11000000000000000000000000000000.json" ]] || { echo "FAIL - the refusal claimed the grant"; exit 1; }
+rm -- "$grants/11000000000000000000000000000000.json"
 nothing_happened "a grant without a plan commit"
 echo "ok   - a Console release without its reviewed scope or plan commit is refused"
 

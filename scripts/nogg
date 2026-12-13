@@ -9476,6 +9476,10 @@ def console_ticket_command(args):
                                  orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
         plan_commit = getattr(args, "plan_commit", None)
         ticket = getattr(args, "ticket", None)
+        if args.verb == "release" and klass == "unknown" and getattr(args, "grant", None) and not plan_commit:
+            # Refuse before the grant is claimed, so a call without the plan commit never uses it up.
+            raise grants.GateRefused("plan_commit_required", "a release from the Console needs the plan commit its "
+                                     "confirmation showed; nothing was released")
         grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
         claimed = {}
         def claim():
