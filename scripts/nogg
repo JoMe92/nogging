@@ -8653,7 +8653,8 @@ def console_ticket_sources(api, records, signals, now_fn):
         plan_commit=console_ticket_plan_commit, plan_compare=comparer.compare,
         worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
         ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
-        results=console_ticket_results(now_fn), automation_inputs=lambda: console_automation_inputs(api, signals, now_fn))
+        results=console_ticket_results(now_fn), automation_inputs=lambda: console_automation_inputs(api, signals, now_fn),
+        automation_key=lambda: console_automation_signing(create=False))
 
 def console_evidence_root():
     """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
@@ -8921,6 +8922,17 @@ def console_ticket_queue(api, args, grant, via, records, now_fn):
         raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
 
 
+AUTOMATION_STATE = ".nogging/state/automation"
+
+
+def console_automation_signing(create):
+    """The automation signing key and high-water mark from nogg's state directory (security review of #714).
+    A read never creates the key; the first write does. The key never leaves nogg's own process."""
+    import automation_key as keys
+    folder = ORCHESTRATOR_HOME / AUTOMATION_STATE
+    return {"key": keys.load_key(folder, create=create), "high_water": keys.read_high_water(folder)}
+
+
 def console_automation_inputs(api, signals, now_fn):
     """The usage and setup facts an enabled automation policy checks (TASK-NCW-027), all read only and
     local: the loops as `nogg api loops` lists them, today's metered tokens (None when the store is
@@ -8972,11 +8984,15 @@ def console_ticket_automation(api, args, grant, via, records, now_fn):
     src = console_ticket_sources(api, records, signals, now_fn)
     writes = _roadmap_plan_writes(_ticket_actor(via), key=automation.AUTOMATION_KEY)
     clean = lambda text: signals.scrub_secrets(redact(text))
+    import automation_key as keys
+    src.automation_key = lambda: console_automation_signing(create=True)
+    def committed(doc):
+        keys.write_high_water(ORCHESTRATOR_HOME / AUTOMATION_STATE, doc["version"], automation.doc_digest(doc))
     def write(rows):
         graph = tickets.build_graph(rows, [])
         facts = tickets.automation_facts(src, rows, graph, None, with_usage=False)
-        return automation.write_automation(facts, fields, automation.AutomationWrites(writes.create, writes.update),
-                                           via, clean)
+        return automation.write_automation(facts, fields, automation.AutomationWrites(writes.create, writes.update,
+                                                                                      committed), via, clean)
     try:
         automation.check_fields(fields)   # the fields first: nothing is read or locked for a malformed write
         return _roadmap_plan_locked(write)

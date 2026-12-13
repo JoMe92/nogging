@@ -16,9 +16,14 @@ PLAN = "a" * 40
 DIGEST = "d" * 64
 POLICY = {"enabled": True, "timezone": "Europe/Berlin", "window": {"start": "08:00", "end": "18:00", "days": list(ca.DAYS)},
           "budget_tokens": 1000, "agents": ["claude"], "quota_percent": 80, "capacity": 2}
+KEY = bytes(range(32))
+OTHER_KEY = bytes(range(1, 33))
 
 
-def record(state=None):
+def record(state=None, key=KEY):
+    """The plan record holding `state`, signed under `key` as nogg writes it (key None: stored unsigned)."""
+    if state is not None and key is not None:
+        state = ca.signed(state, key)
     meta = {} if state is None else {ca.AUTOMATION_KEY: json.dumps(state)}
     return {"id": "SPEC-plan", "status": "deferred", "labels": [plans.PLAN_LABEL], "created_at": "2026-12-01T00:00:00Z",
             "metadata": meta}
@@ -35,14 +40,15 @@ def enrolment(ticket="SPEC-t1", change="alpha", digest=DIGEST, plan=PLAN, revoke
 
 
 def facts(beads, *, scopes=None, items=None, plan=PLAN, live=0, max_leads=5, now=NOW, setup=True, tokens=10,
-          quota=None):
+          quota=None, key=KEY, high_water=None):
     scopes = {"SPEC-t1": {"change": "alpha", "plan_commit": PLAN, "tasks": ["TASK-A-1"], "digest": DIGEST}} \
         if scopes is None else scopes
     items = {"alpha": {"change": "alpha", "group": "eligible", "why": None}} if items is None else items
     return ca.AutomationFacts(beads=beads, scopes=scopes, queue_items=items, plan_commit=lambda name: plan,
                               live_leads=live, max_leads=max_leads, now=now,
                               setup={"ready": setup, "reason": None if setup else "no approved admission run"},
-                              tokens_today=tokens, quota={"claude": 20.0} if quota is None else quota)
+                              tokens_today=tokens, quota={"claude": 20.0} if quota is None else quota,
+                              key=key, high_water=high_water)
 
 
 def check(section, name):
@@ -51,12 +57,12 @@ def check(section, name):
 
 class Writes:
     def __init__(self):
-        self.created, self.updated = [], []
+        self.created, self.updated, self.committed = [], [], []
         self.create = lambda doc: self.created.append(doc) or "SPEC-plan"
         self.update = lambda identifier, doc: self.updated.append((identifier, doc))
 
     def writes(self):
-        return ca.AutomationWrites(create=self.create, update=self.update)
+        return ca.AutomationWrites(create=self.create, update=self.update, committed=self.committed.append)
 
 
 class Defaults(unittest.TestCase):
@@ -311,6 +317,91 @@ class Write(unittest.TestCase):
                 self.write(beads, fields)
             self.assertEqual(caught.exception.code, "unreadable")
 
+
+
+class Signature(unittest.TestCase):
+    """The security review of #714: Beads metadata is writable by any `bd` user, so nogg signs what it writes."""
+
+    def test_a_forged_unsigned_state_is_unreadable_even_with_a_copied_digest(self):
+        forged = record(stored(enrolments=[enrolment()]), key=None)   # a valid policy and the release's real digest
+        section = ca.automation_section(facts([forged]))
+        self.assertEqual(section["state"], "unreadable")
+        self.assertIsNone(section["next"])
+        self.assertEqual(section["enrolments"], [])
+        self.assertIn("not signed by nogg", section["explanation"])
+
+    def test_a_tampered_or_foreign_signature_is_unreadable(self):
+        doc = ca.signed(stored(policy=dict(POLICY, enabled=False), enrolments=[enrolment()]), KEY)
+        doc["policy"] = POLICY   # enabled after signing
+        tampered = {"id": "SPEC-plan", "status": "deferred", "labels": [plans.PLAN_LABEL],
+                    "created_at": "2026-12-01T00:00:00Z", "metadata": {ca.AUTOMATION_KEY: json.dumps(doc)}}
+        self.assertEqual(ca.automation_section(facts([tampered]))["state"], "unreadable")
+        foreign = record(stored(enrolments=[enrolment()]), key=OTHER_KEY)
+        self.assertEqual(ca.automation_section(facts([foreign]))["state"], "unreadable")
+        no_key = ca.automation_section(facts([record(stored(enrolments=[enrolment()]))], key=None))
+        self.assertIn("no signing key", no_key["explanation"])
+
+    def test_a_rolled_back_signed_state_is_unreadable(self):
+        older = stored(enrolments=[enrolment()], version=3)
+        newer = ca.signed(stored(enrolments=[enrolment(revoked="2026-12-14T09:00:00Z")], version=4), KEY)
+        mark = {"version": 4, "digest": ca.doc_digest(newer)}
+        section = ca.automation_section(facts([record(older)], high_water=mark))
+        self.assertEqual(section["state"], "unreadable")
+        self.assertIn("rolled back", section["explanation"])
+        self.assertEqual(ca.automation_section(facts([record(newer)], high_water=mark))["state"], "ready")
+        same_version = ca.automation_section(facts([record(stored(version=4))], high_water=mark))
+        self.assertEqual(same_version["state"], "unreadable")
+        broken = ca.automation_section(facts([record(newer)], high_water={"unreadable": True, "version": None, "digest": None}))
+        self.assertEqual(broken["state"], "unreadable")
+
+    def test_writes_are_signed_and_committed(self):
+        sink = Writes()
+        ca.write_automation(facts([]), {"op": "policy", "version": 0, "policy": POLICY}, sink.writes(), "grant")
+        doc = sink.created[0]
+        self.assertEqual(doc["signature"], ca.signature(doc, KEY))
+        self.assertEqual(sink.committed, [doc])
+        self.assertEqual(ca.read_automation([record(doc, key=None)], KEY).unreadable, None)
+        with self.assertRaises(ca.Refused) as caught:
+            ca.write_automation(facts([], key=None), {"op": "pause", "version": 0}, Writes().writes(), "grant")
+        self.assertEqual(caught.exception.code, "no_key")
+
+    def test_a_repair_over_a_forged_state_never_signs_its_enrolments(self):
+        forged = record(stored(enrolments=[enrolment()], paused=None), key=None)
+        sink = Writes()
+        ca.write_automation(facts([forged]), {"op": "policy", "version": 3, "policy": POLICY}, sink.writes(), "operator")
+        doc = sink.updated[0][1]
+        self.assertEqual((doc["enrolments"], doc["version"], len(doc["audit"])), ([], 4, 1))
+        self.assertEqual(ca.automation_section(facts([record(doc, key=None)]))["enrolments"], [])
+        with self.assertRaises(ca.Refused) as caught:
+            ca.write_automation(facts([forged]), {"op": "withdraw", "version": 3, "target": "SPEC-t1"}, Writes().writes(), "grant")
+        self.assertEqual(caught.exception.code, "unreadable")
+
+
+class Revocation(unittest.TestCase):
+    def test_a_malformed_revocation_never_reactivates_an_enrolment(self):
+        for revoked_at, reason in (("not a time", "withdrawn"), ("2026-13-45T99:00:00Z", None), (None, "withdrawn"), (17, None)):
+            entry = dict(enrolment(), revoked_at=revoked_at, revoked_reason=reason)
+            section = ca.automation_section(facts([record(stored(enrolments=[entry]))]))
+            self.assertEqual(section["state"], "unreadable", (revoked_at, reason))
+            self.assertEqual(section["enrolments"], [])
+            self.assertIsNone(section["next"])
+
+
+class PauseReason(unittest.TestCase):
+    def test_control_zero_width_and_bidi_characters_are_refused(self):
+        for code in (0x00, 0x07, 0x1B, 0x7F, 0x85, 0x9F, 0x200B, 0x200F, 0x2028, 0x202A, 0x202E, 0x2060, 0x2064, 0xFEFF):
+            with self.assertRaises(ca.Refused) as caught:
+                ca.check_fields({"op": "pause", "version": 0, "reason": f"freeze{chr(code)}now"})
+            self.assertEqual(caught.exception.code, "usage", hex(code))
+        self.assertEqual(ca.check_fields({"op": "pause", "version": 0, "reason": "Release freeze: Grüße"})["reason"],
+                         "Release freeze: Grüße")
+
+
+class BudgetDay(unittest.TestCase):
+    def test_the_budget_says_it_counts_per_utc_day(self):
+        reason = check(ca.automation_section(facts([record(stored())], tokens=1000)), "budget")
+        self.assertIn("per UTC day", reason["reason"])
+        self.assertIn("00:00 UTC", reason["action"])
 
 if __name__ == "__main__":
     unittest.main()

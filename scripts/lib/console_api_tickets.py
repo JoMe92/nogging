@@ -100,6 +100,9 @@ class Sources:
     # TASK-NCW-027: the usage and setup facts an enabled automation policy checks, `{loops, tokens_today,
     # quota}` (console_automation.AutomationFacts); asked only while the policy is enabled.
     automation_inputs: Callable[[], dict] | None = None
+    # The automation signing key and high-water mark (`{key, high_water}`, automation_key); None, or a reader
+    # that fails, leaves the key out, so any stored automation state reads as unreadable.
+    automation_key: Callable[[], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -934,7 +937,12 @@ def automation_facts(src: Sources, beads: list, graph: Graph, queued: dict | Non
     facts = automation.AutomationFacts(
         beads=beads, scopes=found, queue_items=items, plan_commit=lambda name: _guarded_commit(src, name),
         live_leads=live, max_leads=_settings(src.console_config())[0]["max_leads"], now=now)
-    state = automation.read_automation(beads)
+    try:
+        signing = src.automation_key() if src.automation_key is not None else {}
+        facts.key, facts.high_water = signing.get("key"), signing.get("high_water")
+    except Exception:
+        facts.key, facts.high_water = None, None   # unverifiable: fails closed
+    state = automation.read_automation(beads, facts.key, facts.high_water)
     if with_usage and state.policy.get("enabled") and not state.unreadable and src.automation_inputs is not None:
         try:
             inputs = src.automation_inputs() or {}

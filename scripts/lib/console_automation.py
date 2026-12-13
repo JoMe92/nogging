@@ -19,9 +19,18 @@ The state lives on the one roadmap plan record under its own metadata key `nogg_
                      revoked_at, revoked_reason}], "audit": [{at, op, via, detail}], "updated_at": iso}
 
 No person is stored: the audit names how a write came (`operator` or `grant`), never who.
+
+Beads metadata is writable by any process with `bd` access, so every document nogg writes carries
+`signature`, an HMAC-SHA256 of its canonical JSON under a key nogg keeps outside Beads (automation_key).
+A missing or wrong signature, a missing key, or a document older than the host's high-water mark reads as
+`unreadable`: no start is eligible from it, and a repairing write starts from the defaults, so a forged
+enrolment is never signed over. A process of the same OS user can read the key; see docs/security-model.md.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -44,6 +53,11 @@ BUDGET_MAX = 10 ** 12
 AUDIT_MAX = 50
 ENROLMENTS_MAX = 100
 REASON_MAX = 200
+SIGNATURE_CONTEXT = b"nogg-automation-v1\n"
+# Control and invisible format characters a pause reason never holds: C0, C1, zero-width marks, the line
+# and paragraph separators, bidi embeddings and overrides, invisible operators and the BOM.
+CONTROL = re.compile("[" + "".join(f"{chr(low)}-{chr(high)}" for low, high in (
+    (0x00, 0x1F), (0x7F, 0x9F), (0x200B, 0x200F), (0x2028, 0x202E), (0x2060, 0x2064), (0xFEFF, 0xFEFF))) + "]")
 MERGES = "Automatic work never merges a pull request or signs an acceptance report; reviews and checks stay as they are."
 DEFAULT_POLICY = {"enabled": False, "timezone": None, "window": None, "budget_tokens": None, "agents": [],
                   "quota_percent": None, "capacity": None}
@@ -67,6 +81,7 @@ class Automation:
     audit: list[dict[str, Any]] = field(default_factory=list)
     unreadable: str | None = None
     newer: bool = False
+    untrusted: bool = False   # unsigned, wrongly signed or rolled back: nothing of it is carried into a write
 
     def document(self, now: datetime, **changes: Any) -> dict[str, Any]:
         doc = {"schema": SCHEMA, "version": self.version + 1, "policy": self.policy, "paused": self.paused,
@@ -148,15 +163,57 @@ def _enrolment(raw: Any) -> dict[str, Any] | None:
             and isinstance(tasks, list) and all(isinstance(t, str) and plans.TASK_ID.fullmatch(t) for t in tasks)
             and _stamp_or_none(raw.get("enrolled_at"))):
         return None
+    # A withdrawal is never undone by a value this reader cannot parse: a present revocation must parse,
+    # or the whole enrolment is malformed (and the state unreadable).
+    revoked_at, reason = raw.get("revoked_at"), raw.get("revoked_reason")
+    if (revoked_at is not None or reason is not None) and not _stamp_or_none(revoked_at):
+        return None
+    if reason is not None and not isinstance(reason, str):
+        return None
     return {"ticket": raw["ticket"], "change": raw["change"], "plan_commit": raw["plan_commit"], "tasks": tasks,
             "digest": raw["digest"], "policy_version": _whole(raw.get("policy_version"), 0, plans.VERSION_MAX) or 0,
-            "enrolled_at": raw["enrolled_at"], "revoked_at": _stamp_or_none(raw.get("revoked_at")),
-            "revoked_reason": raw.get("revoked_reason") if isinstance(raw.get("revoked_reason"), str) else None}
+            "enrolled_at": raw["enrolled_at"], "revoked_at": revoked_at, "revoked_reason": reason}
 
 
-def read_automation(beads: Any) -> Automation:
-    """The state on the plan record. A missing value is the disabled default; a newer schema or a policy
-    this reader does not accept is `unreadable` and fails closed."""
+def canonical(doc: dict[str, Any]) -> bytes:
+    """The signed bytes of a document: its canonical JSON without the signature."""
+    plain = {key: value for key, value in doc.items() if key != "signature"}
+    return json.dumps(plain, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def doc_digest(doc: dict[str, Any]) -> str:
+    """SHA-256 of the signed bytes: what the high-water mark records."""
+    return hashlib.sha256(canonical(doc)).hexdigest()
+
+
+def signature(doc: dict[str, Any], key: bytes) -> str:
+    return hmac.new(key, SIGNATURE_CONTEXT + canonical(doc), hashlib.sha256).hexdigest()
+
+
+def signed(doc: dict[str, Any], key: bytes) -> dict[str, Any]:
+    """The document with its signature, as a write stores it."""
+    return {**{k: v for k, v in doc.items() if k != "signature"}, "signature": signature(doc, key)}
+
+
+def trust_problem(meta: dict[str, Any], key: bytes | None, high_water: dict[str, Any] | None) -> str | None:
+    """Why a stored document cannot be trusted, or None. The signature is compared in constant time."""
+    if key is None:
+        return "the automation state cannot be verified: nogg holds no signing key on this host; save the policy again"
+    given = meta.get("signature")
+    if not isinstance(given, str) or not hmac.compare_digest(given, signature(meta, key)):
+        return "the automation state is not signed by nogg (forged or edited outside nogg); save the policy again"
+    if high_water is not None:
+        if high_water.get("unreadable"):
+            return "the automation high-water mark cannot be read; save the policy again"
+        version = _whole(meta.get("version"), 0, plans.VERSION_MAX) or 0
+        if version < high_water["version"] or (version == high_water["version"] and doc_digest(meta) != high_water["digest"]):
+            return "the automation state is older than the last one nogg wrote (rolled back); save the policy again"
+    return None
+
+
+def read_automation(beads: Any, key: bytes | None = None, high_water: dict[str, Any] | None = None) -> Automation:
+    """The state on the plan record. A missing value is the disabled default; a newer schema, a missing or
+    bad signature, a rollback, or a policy this reader does not accept is `unreadable` and fails closed."""
     plan = plans.read_plan(beads)
     if plan.bead_id is None:
         return Automation()
@@ -168,6 +225,10 @@ def read_automation(beads: Any) -> Automation:
     if meta.get("schema") != SCHEMA:
         state.unreadable = "the automation state was written by a newer Nogging; update before enabling it"
         state.newer = True
+        return state
+    problem = trust_problem(meta, key, high_water)
+    if problem:
+        state.unreadable, state.untrusted = problem, True
         return state
     try:
         state.policy = check_policy(meta.get("policy") if meta.get("policy") is not None else {})
@@ -261,6 +322,8 @@ class AutomationFacts:
     setup: dict[str, Any] = field(default_factory=lambda: {"ready": False, "reason": "no operator setup was read"})
     tokens_today: int | None = None
     quota: dict[str, float | None] = field(default_factory=dict)
+    key: bytes | None = field(default=None, repr=False)   # the signing key; never part of any answer
+    high_water: dict[str, Any] | None = None
 
 
 def _check(name: str, ok: bool, reason: str, action: str | None = None) -> dict[str, Any]:
@@ -305,7 +368,8 @@ def gate_checks(state: Automation, facts: AutomationFacts) -> list[dict[str, Any
                              "make token metering available (nogg token-usage)"))
     else:
         checks.append(_check("budget", facts.tokens_today < budget,
-                             f"{facts.tokens_today} of {budget} tokens used today", "wait for the next UTC day"))
+                             f"{facts.tokens_today} of {budget} tokens used today (the budget counts per UTC day, "
+                             "not in the window's time zone)", "wait for 00:00 UTC"))
     agents = policy.get("agents") or []
     ceiling = policy.get("quota_percent")
     usable = [a for a in agents if ceiling is not None and facts.quota.get(a) is not None and facts.quota[a] < ceiling]
@@ -355,7 +419,7 @@ def automation_section(facts: AutomationFacts) -> dict[str, Any]:
     """The `automation` of `nogg api roadmap`: the policy and its errors, the pause, every check, the
     enrolments with their verdicts, the released tickets that can be enrolled, the dry-run choice of the
     next automatic start and the audit. It writes nothing and starts nothing."""
-    state = read_automation(facts.beads)
+    state = read_automation(facts.beads, facts.key, facts.high_water)
     checks = gate_checks(state, facts)
     blocked = next((c for c in checks if not c["ok"]), None)
     order = [i["change"] for i in facts.queue_items.values() if i.get("group") == "eligible"]
@@ -394,9 +458,11 @@ def automation_section(facts: AutomationFacts) -> dict[str, Any]:
 
 @dataclass
 class AutomationWrites:
-    """`create(doc)` makes the plan record carrying the state; `update(id, doc)` replaces its value."""
+    """`create(doc)` makes the plan record carrying the state; `update(id, doc)` replaces its value;
+    `committed(doc)` runs after the store succeeded (the wiring records the high-water mark)."""
     create: Callable[[dict], str]
     update: Callable[[str, dict], None]
+    committed: Callable[[dict], None] = lambda doc: None
 
 
 def check_fields(fields: Any) -> dict[str, Any]:
@@ -415,6 +481,8 @@ def check_fields(fields: Any) -> dict[str, Any]:
         reason = fields.get("reason")
         if reason is not None and (not isinstance(reason, str) or len(reason) > REASON_MAX):
             raise Refused("usage", f"a pause reason is at most {REASON_MAX} characters")
+        if reason is not None and CONTROL.search(reason):
+            raise Refused("usage", "a pause reason holds no control, zero-width or bidi characters")
         checked["reason"] = reason
     if fields["op"] in ("enrol", "withdraw"):
         target = fields.get("target")
@@ -438,7 +506,9 @@ def write_automation(facts: AutomationFacts, fields: Any, writes: AutomationWrit
     fields (`usage`), the version (`automation_changed`), then the op's own rule. A write changes only
     `nogg_automation`; no Bead of a change, no release and no session is touched."""
     checked = check_fields(fields)
-    state = read_automation(facts.beads)
+    if facts.key is None:
+        raise Refused("no_key", "nogg cannot sign the automation state: its signing key is unavailable")
+    state = read_automation(facts.beads, facts.key, facts.high_water)
     now = facts.now
     if checked["version"] != state.version:
         raise Refused("automation_changed", f"the automation policy is at version {state.version}, not "
@@ -448,6 +518,8 @@ def write_automation(facts: AutomationFacts, fields: Any, writes: AutomationWrit
         raise Refused("unreadable", state.unreadable, version=state.version)
     if state.unreadable and op not in ("policy", "pause"):
         raise Refused("unreadable", state.unreadable, version=state.version)
+    if state.untrusted:   # a repairing write signs only what it sets, never what a forger stored
+        state = Automation(bead_id=state.bead_id, version=state.version, unreadable=state.unreadable)
     changes: dict[str, Any]
     if op == "policy":
         if checked["policy"] == state.policy and not state.unreadable:
@@ -499,9 +571,10 @@ def write_automation(facts: AutomationFacts, fields: Any, writes: AutomationWrit
         changes = {"enrolments": [dict(e, revoked_at=plans._stamp(now), revoked_reason="withdrawn")
                                   if e["ticket"] == ticket and not e["revoked_at"] else e for e in state.enrolments]}
         detail = f"withdrew {ticket}"
-    doc = state.document(now, **changes, audit=_audit(state, now, op, via, detail))
+    doc = signed(state.document(now, **changes, audit=_audit(state, now, op, via, detail)), facts.key)
     if state.bead_id is None:
         writes.create(doc)
     else:
         writes.update(state.bead_id, doc)
+    writes.committed(doc)
     return {"result": op, "version": doc["version"], "detail": detail}

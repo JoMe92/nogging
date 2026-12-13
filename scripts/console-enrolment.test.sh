@@ -6,12 +6,15 @@
 # refused, two owners change the policy from the same version and only the first wins, a replayed grant
 # is refused, an enrolment binds the release scope, a pause holds new starts and says so, a changed plan
 # drifts the enrolment, and a withdrawal is read back by a cold process with the release enrolable again.
+# Security review of #714: forged, tampered and rolled-back metadata reads as unreadable, the signing key
+# is a private file nogg creates on the first write, and it never reaches Beads or an API answer.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 source "$here/lib/test-env.sh"
 
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$here/lib" python3 "$here/lib/console_automation_test.py"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$here/lib" python3 "$here/lib/automation_key_test.py"
 echo "ok   - automation unit tests"
 
 (
@@ -89,10 +92,11 @@ STUB
   chmod 700 "$work/.nogging/state/console" "$grants"
 
   python3 - "$work" "$digest" "$plan" <<'PY'
-import json, os, subprocess, sys
+import json, os, stat, subprocess, sys
 from datetime import datetime, timedelta, timezone
 
 work, digest, plan = sys.argv[1], sys.argv[2], sys.argv[3]
+key_dir = work + "/.nogging/state/automation"
 beads, grants = work + "/beads.json", work + "/.nogging/state/console/grants"
 POLICY = {"enabled": True, "timezone": "UTC", "window": {"start": "00:00", "end": "23:59", "days":
           ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]}, "budget_tokens": 1, "agents": ["claude"],
@@ -133,6 +137,7 @@ assert state["version"] == 0 and state["policy"]["enabled"] is False and state["
 assert state["next"] is None and state["candidates"] == [{"ticket": "SPEC-ta", "change": "alpha", "plan_commit": plan,
                                                           "tasks": ["TASK-ALPHA-001"], "digest": digest}], state
 assert "never merges" in state["merges"]
+assert not os.path.exists(key_dir), "a read never creates the signing key"
 print("ok   - nogg api roadmap: automation is off by default and lists the enrolable release")
 
 # No operator terminal and no grant: refused before anything is read.
@@ -154,6 +159,9 @@ assert not os.listdir(grants), "every grant is used up, refused or not"
 rows = json.load(open(beads))
 plan_record = next(r for r in rows if "nogging:roadmap-plan" in r["labels"])
 assert set(plan_record["metadata"]) == {"nogg_automation"} and plan_record["status"] == "deferred", plan_record
+assert stat.S_IMODE(os.stat(key_dir).st_mode) == 0o700 and stat.S_IMODE(os.stat(key_dir + "/signing.key").st_mode) == 0o600
+first_doc = plan_record["metadata"]["nogg_automation"]   # the stub keeps a created value as JSON, an update as text
+assert "signature" in (first_doc if isinstance(first_doc, dict) else json.loads(first_doc))
 print("ok   - nogg ticket automation: concurrent owners and a replayed grant change nothing")
 
 # A grant cannot carry a field of another act, nor enrol a scope the owner did not see.
@@ -168,6 +176,14 @@ code, doc = run("ticket", "queue", "--grant", grant("ee" * 16, {"op": "adopt", "
 assert code == 0, doc
 code, doc = console(grant("e5" * 16, {"op": "enrol", "version": 1, "target": "SPEC-ta", "digest": digest}))
 assert code == 0 and doc["data"]["version"] == 2, doc
+def stored():
+    value = next(r for r in json.load(open(beads)) if r["id"] == "SPEC-plan")["metadata"]["nogg_automation"]
+    return value if isinstance(value, str) else json.dumps(value)
+def store(raw):
+    rows = json.load(open(beads))
+    next(r for r in rows if r["id"] == "SPEC-plan")["metadata"]["nogg_automation"] = raw
+    json.dump(rows, open(beads, "w"))
+enrolled_doc = stored()   # a validly signed state with SPEC-ta enrolled, replayed below
 state = read()
 assert [e["ticket"] for e in state["enrolments"]] == ["SPEC-ta"] and state["candidates"] == [], state
 assert state["enrolments"][0]["plan_commit"] == plan and state["enrolments"][0]["eligible"], state["enrolments"]
@@ -209,5 +225,28 @@ assert all(a["via"] == "grant" for a in state["audit"]), state["audit"]
 log = open(work + "/bd.log").read()
 assert "nogg_release" not in log and "--status in_progress" not in log, "no release or claim is written"
 print("ok   - a withdrawal is read back by a cold process and the audit names every act")
+
+# Any bd user can write the metadata. A forged state (enabled, SPEC-ta enrolled with its real digest and
+# plan commit, no signature), an edit of the signed one, and a replay of the older signed one with SPEC-ta
+# still enrolled all read as unreadable, and nothing would start from them.
+current = json.loads(stored())
+key_hex = open(key_dir + "/signing.key").read().strip()
+head = subprocess.run(["git", "-C", work, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+active = {"ticket": "SPEC-ta", "change": "alpha", "plan_commit": head, "tasks": ["TASK-ALPHA-001"], "digest": digest,
+          "policy_version": 1, "enrolled_at": "2026-12-13T00:00:00Z", "revoked_at": None, "revoked_reason": None}
+forged = dict(current, enrolments=[active])
+forged.pop("signature")
+for label, raw in (("forged", json.dumps(forged)), ("tampered", json.dumps(dict(forged, signature=current["signature"]))),
+                   ("rolled back", enrolled_doc)):
+    store(raw)
+    state = read()
+    assert state["state"] == "unreadable" and state["next"] is None and state["enrolments"] == [], (label, state)
+    assert [c["check"] for c in state["checks"]] == ["readable"], (label, state["checks"])
+store(json.dumps(current))
+assert read()["state"] != "unreadable"
+for path in (beads, work + "/bd.log"):
+    assert key_hex not in open(path).read(), f"the signing key reached {path}"
+assert key_hex not in json.dumps(run("api", "roadmap")[1])
+print("ok   - forged, tampered and rolled-back automation metadata is unreadable; the key stays with nogg")
 PY
 )

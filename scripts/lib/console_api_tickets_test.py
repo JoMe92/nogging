@@ -11,7 +11,7 @@ LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
 import console_api as api  # noqa: E402
-import console_api_tickets as view
+import console_api_tickets as view  # noqa: E402
 import console_automation as automation  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("console_api_test_helpers", LIB / "console_api_test.py")
@@ -1087,15 +1087,22 @@ class QueueFactsTests(unittest.TestCase):
         self.assertTrue(data["changes"])
 
 
+KEY = bytes(range(32))
+
+
 class AutomationFactsTests(unittest.TestCase):
     """The automation section of the roadmap read (TASK-NCW-027): usage and setup are read only when enabled."""
 
     def enabled(self):
         policy = {"enabled": True, "timezone": "UTC", "window": {"start": "00:00", "end": "23:59", "days": list(automation.DAYS)},
                   "budget_tokens": 10_000, "agents": ["claude", "codex"], "quota_percent": 80, "capacity": 2}
-        state = {"schema": 1, "version": 1, "policy": policy, "paused": None, "enrolments": [], "audit": []}
+        state = automation.signed({"schema": 1, "version": 1, "policy": policy, "paused": None, "enrolments": [], "audit": []}, KEY)
         return bead("SPEC-plan", labels=["nogging:roadmap-plan"], status="deferred", issue_type="chore",
                     metadata={automation.AUTOMATION_KEY: state})
+
+    def signing(self, source):
+        source.automation_key = lambda: {"key": KEY, "high_water": None}
+        return source
 
     def test_a_disabled_policy_reads_no_usage(self):
         source = Facts().sources()
@@ -1108,7 +1115,7 @@ class AutomationFactsTests(unittest.TestCase):
         facts.beads.append(self.enabled())
         known = {"state": "ok", "windows": [{"state": "known", "used_percent": 30.0}, {"state": "known", "used_percent": 50.0}]}
         half = {"state": "ok", "windows": [{"state": "known", "used_percent": 10.0}, {"state": "unknown", "used_percent": None}]}
-        source = facts.sources()
+        source = self.signing(facts.sources())
         source.automation_inputs = lambda: {"loops": [], "tokens_today": None, "quota": {"claude": known, "codex": half}}
         section = view.roadmap_data(source)["automation"]
         checks = {c["check"]: c for c in section["checks"]}
@@ -1121,11 +1128,22 @@ class AutomationFactsTests(unittest.TestCase):
     def test_a_write_reads_no_usage_under_the_lock(self):
         facts = Facts()
         facts.beads.append(self.enabled())
-        source = facts.sources()
+        source = self.signing(facts.sources())
         source.automation_inputs = lambda: self.fail("a write read usage")
         graph = view.build_graph(facts.beads, [])
         built = view.automation_facts(source, facts.beads, graph, None, with_usage=False)
         self.assertEqual((built.tokens_today, built.quota, built.setup["ready"]), (None, {}, False))
+
+    def test_without_the_key_or_with_a_failing_key_reader_the_state_is_unreadable(self):
+        facts = Facts()
+        facts.beads.append(self.enabled())
+        source = facts.sources()
+        source.automation_inputs = lambda: self.fail("an unverifiable state reads no usage")
+        self.assertEqual(view.roadmap_data(source)["automation"]["state"], "unreadable")
+        source.automation_key = lambda: (_ for _ in ()).throw(OSError("not private"))
+        data = view.roadmap_data(source)
+        self.assertEqual(data["automation"]["state"], "unreadable")
+        self.assertNotIn(KEY.hex(), json.dumps(data))
 
     def test_setup_needs_a_live_orchestrator_and_an_approved_sending_loop(self):
         records = [{"name": "nogg-orchestrator-x", "role": "orchestrator", "state": "running"}]
@@ -1139,7 +1157,7 @@ class AutomationFactsTests(unittest.TestCase):
     def test_a_broken_reader_denies_instead_of_failing_the_roadmap(self):
         facts = Facts()
         facts.beads.append(self.enabled())
-        source = facts.sources()
+        source = self.signing(facts.sources())
         source.automation_inputs = lambda: (_ for _ in ()).throw(RuntimeError("usage store gone"))
         section = view.roadmap_data(source)["automation"]
         self.assertEqual(section["state"], "setup")
