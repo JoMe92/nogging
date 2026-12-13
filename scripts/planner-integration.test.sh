@@ -44,6 +44,14 @@ cat >"$plan/openspec/changes/demo/tasks.md" <<'MD'
   Tests: small (commit inclusion and recovery). Check: scripts/planner-integration.test.sh.
 MD
 git -C "$plan" add openspec/changes/demo/tasks.md
+cat >"$plan/openspec/changes/demo/design.md" <<'MD'
+## Implementation dependencies
+| Task | Requires |
+| --- | --- |
+| TASK-DEMO-001 | None |
+| TASK-DEMO-002 | TASK-DEMO-001 |
+MD
+git -C "$plan" add openspec/changes/demo/design.md
 git -C "$plan" commit -qm "docs(openspec): approve demo mapping"
 plan_commit="$(git -C "$plan" rev-parse HEAD)"
 
@@ -152,18 +160,21 @@ if [[ "$launch_status" -eq 0 ]] || ! grep -q "task identity does not match" "$wo
   exit 1
 fi
 
-# A divergent local branch must remain untouched when fast-forward integration refuses.
+# Nogging's release evidence must identify diverged develop without attempting a merge.
 diverged="$work/diverged"
 git -C "$repo" worktree add -q -b develop-diverged "$diverged" origin/develop
 printf 'local branch\n' >"$diverged/local-only.txt"
 git -C "$diverged" add local-only.txt
 git -C "$diverged" commit -qm "chore: diverge local integration fixture"
 diverged_head="$(git -C "$diverged" rev-parse HEAD)"
-set +e
-git -C "$diverged" merge --ff-only plan/demo >"$work/divergence.log" 2>&1
-divergence_status=$?
-set -e
-[[ "$divergence_status" -ne 0 ]]
+PYTHONPATH="$here/lib" python3 - "$repo" "$plan_commit" <<'PY'
+import sys
+import planner_integration as pi
+result = pi.release_evidence(sys.argv[1], "demo", sys.argv[2], "develop-diverged")
+assert result["status"] == "diverged", result
+assert result["reason"] == "develop_diverged", result
+assert result["included"] is False, result
+PY
 [[ "$(git -C "$diverged" rev-parse HEAD)" == "$diverged_head" ]]
 
 # The canonical develop ref remains eligible for fast-forward recovery and is published to the

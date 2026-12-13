@@ -34,7 +34,8 @@ class IntegrationTest(unittest.TestCase):
 
     def test_commit_ancestry_is_proven_against_the_exact_worker_base(self):
         git(self.root, "checkout", "-q", "-b", "planning")
-        (self.root / "openspec/changes/board-filters/design.md").write_text("approved plan\n")
+        (self.root / "openspec/changes/board-filters/design.md").write_text(
+            "## Implementation dependencies\n| Task | Requires |\n| --- | --- |\n| TASK-BRD-001 | None |\n")
         git(self.root, "add", ".")
         git(self.root, "commit", "-qm", "docs: complete plan")
         plan = git(self.root, "rev-parse", "HEAD")
@@ -74,7 +75,8 @@ class IntegrationTest(unittest.TestCase):
 
     def test_local_only_plan_is_missing_until_the_worker_base_contains_it(self):
         git(self.root, "checkout", "-q", "-b", "planning")
-        (self.root / "openspec/changes/board-filters/design.md").write_text("approved plan\n")
+        (self.root / "openspec/changes/board-filters/design.md").write_text(
+            "## Implementation dependencies\n| Task | Requires |\n| --- | --- |\n| TASK-BRD-001 | None |\n")
         git(self.root, "add", ".")
         git(self.root, "commit", "-qm", "docs: complete plan")
         plan = git(self.root, "rev-parse", "HEAD")
@@ -157,6 +159,47 @@ class IntegrationTest(unittest.TestCase):
 | TASK-DEMO-001 | TASK-OTHER-002 |
 """
         self.assertEqual(pi.dependency_edges(design, {"TASK-DEMO-001"}), [["TASK-DEMO-001", "TASK-BASE-002"]])
+        self.assertEqual(pi.dependency_edges(design.replace("TASK-BASE-002", "None"), {"TASK-DEMO-001"}), [])
+        self.assertIsNone(pi.dependency_edges("# Design without dependency table\n", {"TASK-DEMO-001"}))
+        self.assertIsNone(pi.dependency_edges(design.replace("| --- | --- |", "| Task | Depends on |"),
+                                              {"TASK-DEMO-001"}))
+
+    def test_release_is_unavailable_without_a_valid_design_dependency_table(self):
+        for content, expected in ((None, "design_file_missing"),
+                                  ("## Implementation dependencies\n| not a table |\n", "dependency_table_invalid")):
+            with self.subTest(expected=expected):
+                git(self.root, "checkout", "-q", "develop")
+                if content is not None:
+                    design = self.root / "openspec/changes/board-filters/design.md"
+                    design.write_text(content, encoding="utf-8")
+                    git(self.root, "add", ".")
+                else:
+                    design = self.root / "openspec/changes/board-filters/design.md"
+                    design.unlink(missing_ok=True)
+                    (self.root / "incomplete-design.marker").write_text("design intentionally absent\n")
+                    git(self.root, "add", "-A")
+                git(self.root, "commit", "-qm", "docs: publish incomplete design")
+                commit = git(self.root, "rev-parse", "HEAD")
+                git(self.root, "update-ref", "refs/remotes/origin/develop", commit)
+                result = pi.release_evidence(self.root, "board-filters", commit)
+                self.assertEqual((result["status"], result["reason"]), ("unavailable", expected))
+
+    def test_release_reports_diverged_develop_using_nogging_evidence(self):
+        git(self.root, "checkout", "-q", "-b", "planning")
+        design = self.root / "openspec/changes/board-filters/design.md"
+        design.write_text("## Implementation dependencies\n| Task | Requires |\n| --- | --- |\n| TASK-BRD-001 | None |\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "docs: complete approved plan")
+        plan = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "checkout", "-q", "develop")
+        (self.root / "unrelated.txt").write_text("develop advanced independently\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "chore: advance develop independently")
+        base = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "update-ref", "refs/remotes/origin/develop", base)
+        result = pi.release_evidence(self.root, "board-filters", plan)
+        self.assertEqual((result["status"], result["reason"], result["included"]),
+                         ("diverged", "develop_diverged", False))
 
 
 if __name__ == "__main__":

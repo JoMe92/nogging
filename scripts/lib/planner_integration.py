@@ -45,22 +45,37 @@ def task_file(change: str) -> str | None:
     return f"openspec/changes/{change}/tasks.md" if CHANGE.fullmatch(change or "") else None
 
 
-def dependency_edges(text: str, task_ids_at_plan: set[str]) -> list[list[str]]:
-    """Read the approved dependency table edges whose dependent is a task in this plan."""
+def dependency_edges(text: str, task_ids_at_plan: set[str]) -> list[list[str]] | None:
+    """Read approved dependency edges, or return None when the design/table is unavailable."""
     if not isinstance(text, str):
-        return []
+        return None
     section = re.search(r"(?ms)^##\s+Implementation dependencies\s*\n(.*?)(?=^##\s|\Z)", text)
     if not section:
-        return []
+        return None
+    lines = section.group(1).splitlines()
+    header = next((index for index, line in enumerate(lines)
+                   if re.fullmatch(r"\s*\|\s*Task\s*\|\s*(?:Depends on|Requires)\s*\|\s*", line, re.I)), None)
+    if header is None or header + 1 >= len(lines) or not re.fullmatch(
+            r"\s*\|\s*:?-{3,}:?\s*\|\s*:?-{3,}:?\s*\|\s*", lines[header + 1]):
+        return None
     edges = set()
-    for line in section.group(1).splitlines():
+    for line in lines[header + 2:]:
+        if not line.strip():
+            continue
         row = re.fullmatch(r"\s*\|\s*(TASK-[A-Z0-9]+-\d+)\s*\|\s*([^|]*)\|\s*", line)
-        if not row:
+        if row is None:
+            if line.lstrip().startswith("|"):
+                return None
             continue
         task, raw = row.groups()
+        prereqs = raw.strip()
+        if prereqs.lower() != "none" and any(not TASK.fullmatch(item) for item in re.findall(r"TASK-[A-Z0-9]+-\d+", prereqs)):
+            return None
+        if prereqs.lower() != "none" and not re.fullmatch(r"(?:TASK-[A-Z0-9]+-\d+)(?:\s*,\s*TASK-[A-Z0-9]+-\d+)*", prereqs):
+            return None
         if task not in task_ids_at_plan:
             continue
-        for prerequisite in re.findall(r"TASK-[A-Z0-9]+-\d+", raw):
+        for prerequisite in re.findall(r"TASK-[A-Z0-9]+-\d+", prereqs):
             edges.add((task, prerequisite))
     return [list(edge) for edge in sorted(edges)]
 
@@ -194,6 +209,15 @@ def release_evidence(repo: str | Path, change: str, plan_commit: str | None, bas
         return {"status": "unavailable", "reason": error, "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": None}
     if included is False:
+        base_in_plan, ancestry_error = is_ancestor(repo, base, plan_commit)
+        if ancestry_error:
+            return {"status": "unavailable", "reason": ancestry_error, "base_ref": base_ref,
+                    "base_commit": base, "plan_commit": plan_commit, "included": False}
+        if base_in_plan is False:
+            return {"status": "diverged", "reason": "develop_diverged", "base_ref": base_ref,
+                    "base_commit": base, "plan_commit": plan_commit, "included": False,
+                    "task_ids": sorted(mapped or []) if mapped is not None else [],
+                    "plan_task_ids": sorted(approved_tasks or []) if approved_tasks is not None else []}
         return {"status": "missing_base", "reason": "plan_commit_not_in_base", "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": False,
                 "task_ids": sorted(mapped or []) if mapped is not None else [],
@@ -214,8 +238,13 @@ def release_evidence(repo: str | Path, change: str, plan_commit: str | None, bas
     if design_result is None:
         return {"status": "unavailable", "reason": "git_unavailable", "base_ref": base_ref,
                 "base_commit": base, "plan_commit": plan_commit, "included": True}
-    dependencies = dependency_edges(design_result.stdout if design_result.returncode == 0 else "",
-                                    approved_tasks or set())
+    if design_result.returncode:
+        return {"status": "unavailable", "reason": "design_file_missing", "base_ref": base_ref,
+                "base_commit": base, "plan_commit": plan_commit, "included": True}
+    dependencies = dependency_edges(design_result.stdout, approved_tasks or set())
+    if dependencies is None:
+        return {"status": "unavailable", "reason": "dependency_table_invalid", "base_ref": base_ref,
+                "base_commit": base, "plan_commit": plan_commit, "included": True}
     return {"status": "integrated", "reason": None, "base_ref": base_ref, "base_commit": base,
             "plan_commit": plan_commit, "included": True, "task_ids": sorted(mapped or []),
             "plan_task_ids": sorted(approved_tasks or []), "dependencies": dependencies}
