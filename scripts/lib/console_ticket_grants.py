@@ -34,16 +34,16 @@ CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
-               "answer", "transfer", "automation")
+               "answer", "intervene", "transfer", "automation")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
-           "queue": "ticket.queue", "answer": "ticket.answer", "transfer": "ticket.transfer",
-           "automation": "ticket.automation"}
+           "queue": "ticket.queue", "answer": "ticket.answer", "intervene": "ticket.intervene",
+           "transfer": "ticket.transfer", "automation": "ticket.automation"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue", "answer", "transfer", "automation")
+                "queue", "answer", "intervene", "transfer", "automation")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "transfer", "automation")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "intervene", "transfer", "automation")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -68,6 +68,8 @@ GRANT_PARAMS = {
     # An answer to one worker question (console-product-workspace §7): the target the owner confirmed
     # (session, instance, Bead, observation) and the answer, an option's number or the owner's text.
     "ticket.answer": ("session", "instance", "bead", "observation", "kind", "option", "text"),
+    # One confirmed same-task instruction or explicit stop, always bound to one live Lead launch.
+    "ticket.intervene": ("action", "session", "instance", "bead", "task", "confirmed", "text", "worktree"),
     # A planner transfer (console-product-workspace TASK-NCW-020): the Console's receipt, the preview
     # digest the owner confirmed, the project, the target (`new` or the previewed ticket), the title
     # and the brief, the preview's exact shared text, which never travels in an argument.
@@ -89,7 +91,8 @@ GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
 GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
 GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind"),
-                       "ticket.automation": ("op", "version")}
+                       "ticket.automation": ("op", "version"),
+                       "ticket.intervene": ("action", "session", "instance", "bead", "task", "confirmed")}
 
 
 class GateRefused(Exception):

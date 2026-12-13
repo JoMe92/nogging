@@ -19,6 +19,6 @@ compatible payloads and focused tests. Keep all existing authorisation checks.
 
 ## 2. After workspace Reviews
 
-- [ ] TASK-WDT-004 [complex] [~760 loc] Show which approved acceptance criteria have current evidence in Reviews.
+- [x] TASK-WDT-004 [complex] [~760 loc] Show which approved acceptance criteria have current evidence in Reviews.
   Follow design §4 and the criterion requirement after NCW-029. Extend its existing evidence and detail model with explicit criterion references, source, tested revision and gaps. Preserve unlinked historical records and manual decisions. Include one worked review checklist and a safe missing-evidence route.
   Tests: small (partial coverage, duplicate identity, conflicting checks, old revision, unsafe link and unlinked suite). Medium (two revisions in a temporary project and a manual decision with outstanding evidence). Check: scripts/lib/console_api_evidence_test.py, scripts/lib/console_ticket_evidence_test.py, console/test/ticket-review.test.js, console/test/ticket-results.test.js.

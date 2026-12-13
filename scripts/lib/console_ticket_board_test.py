@@ -236,7 +236,7 @@ class MoveTest(unittest.TestCase):
         return caught.exception
 
     def test_every_row_of_the_transition_table(self):
-        allowed = {("open", "deferred"): ("none", "planner-ended", "plan-review"),
+        allowed = {("open", "deferred"): ("none", "planner-ended", "plan-review", "review"),
                    ("deferred", "open"): ("none", "planning", "planner-ended", "plan-review", "in-work", "review"),
                    ("open", "closed"): ("none", "planner-ended"), ("deferred", "closed"): ("none", "planner-ended"),
                    ("closed", "open"): ("done",)}

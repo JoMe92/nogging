@@ -1,0 +1,101 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BODY_RULES, parseActionBody } from '../server/actions.js';
+import { interveneHandler } from '../server/actions/intervene.js';
+import { createInterventionPanel } from '../web/session-intervention.js';
+import { FakeNode, find, textOf } from './helpers/fake-dom.js';
+
+const KEY = '123e4567-e89b-12d3-a456-426614174000';
+const TARGET = Object.freeze({ action: 'steer', session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc',
+  task: 'TASK-NCW-025', confirmed: true, text: 'finish the current test' });
+const body = (value) => Buffer.from(JSON.stringify({ ...value, idempotency_key: KEY }));
+
+test('intervention action accepts only confirmed exact-target guidance or stop fields', () => {
+  assert.ok(BODY_RULES['session.intervene']);
+  const steering = parseActionBody(body(TARGET), 'session.intervene');
+  assert.equal(steering.ok, true);
+  assert.equal(steering.ticket, 'SPEC-abc');
+  assert.equal(steering.params.text, TARGET.text);
+  const stop = parseActionBody(body({ action: 'stop', session: TARGET.session, instance: TARGET.instance,
+    bead: TARGET.bead, task: TARGET.task, confirmed: true, worktree: 'b'.repeat(64) }), 'session.intervene');
+  assert.equal(stop.ok, true);
+  for (const bad of [
+    { ...TARGET, confirmed: false }, { ...TARGET, action: 'shell' }, { ...TARGET, text: 'x'.repeat(2049) },
+    { ...TARGET, terminal: 'bash' }, { ...TARGET, action: 'stop', worktree: 'b'.repeat(64) },
+    { ...TARGET, action: 'stop', text: undefined, worktree: 'unknown' },
+  ]) {
+    assert.equal(parseActionBody(body(bad), 'session.intervene').ok, false, JSON.stringify(bad));
+  }
+});
+
+test('intervention handler keeps guidance in the private grant, not the argument vector', async () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'nogg-intervention-test-'));
+  let seen = null;
+  const handler = interveneHandler({
+    stateDir,
+    nogg: { ticket: async (verb, args) => {
+      assert.equal(verb, 'intervene');
+      assert.deepEqual(args, ['--grant', args[1]]);
+      const path = join(stateDir, 'grants', `${args[1]}.json`);
+      seen = JSON.parse(readFileSync(path, 'utf8'));
+      return { action: 'steer', result: 'started', message: 'verified' };
+    } },
+    now: () => 1_800_000_000_000,
+  });
+  try {
+    const ended = await handler({ params: TARGET, actionId: 'c'.repeat(32), sessionHash: 'd'.repeat(16) });
+    assert.equal(ended.state, 'done');
+    assert.equal(ended.message, 'verified');
+    assert.equal(seen.action, 'ticket.intervene');
+    assert.equal(seen.ticket, null);
+    assert.equal(seen.params.text, TARGET.text);
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('the panel sends guidance and stop only for the previewed target and tree', async () => {
+  const calls = [];
+  const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {},
+    run: async (request) => { calls.push(request); return { state: 'done', message: 'confirmed' }; } });
+  const root = new FakeNode('div');
+  root.appendChild(panel.node);
+  panel.update({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true,
+    worktree: { state: 'dirty', paths: ['src/change.js'], fingerprint: 'b'.repeat(64) } });
+  const input = find(root, (node) => node.tag === 'textarea');
+  input.value = 'finish this task';
+  const guide = find(root, (node) => node.tag === 'button' && textOf(node) === 'Review and send guidance');
+  await guide.listeners.click[0]();
+  assert.deepEqual(calls[0].fields, { action: 'steer', session: 'sf-lead-a', instance: 'a'.repeat(16),
+    bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, text: 'finish this task' });
+  const stop = find(root, (node) => node.tag === 'button' && textOf(node) === 'Review and stop Lead');
+  await stop.listeners.click[0]();
+  assert.equal(calls[1].name, 'session.intervene');
+  assert.deepEqual(calls[1].fields, { action: 'stop', session: 'sf-lead-a', instance: 'a'.repeat(16),
+    bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, worktree: 'b'.repeat(64) });
+});
+
+test('scope handoff confirms and creates a private draft with only Bead and task IDs', async () => {
+  const made = [];
+  const confirmed = [];
+  const navigated = [];
+  const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {}, run: async () => ({ state: 'done' }),
+    confirmScope: (decision) => { confirmed.push(decision); return true; },
+    createDraft: async (title, requestId) => { made.push({ title, requestId }); return { ok: true, body: { draft: { id: 'f'.repeat(32) } } }; },
+    navigate: (id) => navigated.push(id),
+  });
+  const root = new FakeNode('div');
+  root.appendChild(panel.node);
+  panel.update({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true,
+    worktree: { state: 'clean', paths: [], fingerprint: 'b'.repeat(64) } });
+  const input = find(root, (node) => node.tag === 'textarea');
+  input.value = 'private agent text must not be copied';
+  const button = find(root, (node) => node.tag === 'button' && textOf(node) === 'Create Planner draft for scope decision');
+  await button.listeners.click[0]();
+  assert.deepEqual(confirmed, [{ ok: true, bead: 'SPEC-abc', task: 'TASK-NCW-025', title: 'SPEC-abc TASK-NCW-025' }]);
+  assert.deepEqual(made, [{ title: 'SPEC-abc TASK-NCW-025', requestId: 'e'.repeat(32) }]);
+  assert.deepEqual(navigated, ['f'.repeat(32)]);
+});

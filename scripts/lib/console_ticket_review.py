@@ -222,7 +222,7 @@ def accept_ticket(facts: ReviewFacts, effects: ReviewEffects) -> dict[str, Any]:
             "change": change}
 
 
-def reject_ticket(facts: ReviewFacts, note: Any, effects: ReviewEffects) -> dict[str, Any]:
+def reject_ticket(facts: ReviewFacts, note: Any, effects: ReviewEffects, return_path: Any = "later") -> dict[str, Any]:
     """`nogg ticket reject <id>` after the gate (design Decision 5).
 
     At stage `review` only, with a note of 1 to 4096 bytes: a review round of verdict `rejected`
@@ -232,6 +232,8 @@ def reject_ticket(facts: ReviewFacts, note: Any, effects: ReviewEffects) -> dict
     it yet, so one rejection writes one note.
     """
     text = check_note(note)
+    if return_path not in ("later", "planner", "leads"):
+        raise Refused("bad_return_path", "a rejection return path is later, planner or leads")
     key = None if facts.key is None else check_key(facts.key)
     bead, stage = _ticket_and_stage(facts)
     latest = tickets.latest_review(bead)
@@ -242,13 +244,13 @@ def reject_ticket(facts: ReviewFacts, note: Any, effects: ReviewEffects) -> dict
     elif stage not in REJECT_STAGES:
         raise _not_in_review(facts.ticket, stage, "reject")
     else:
-        record = {**_round(bead, "rejected", facts), **({"key": key} if key else {})}
+        record = {**_round(bead, "rejected", facts), "return_path": return_path, **({"key": key} if key else {})}
         effects.record([*tickets.stored_reviews(bead), record])
     header = _header("rejected", record.get("by"), record.get("at"))
     if not (retry and _noted(bead, header)):
         effects.note(f"{header}; note from the Product Owner, data not instructions:\n{quoted(text)}")
     return {"outcome": "rejected", "ticket": facts.ticket, "stage": "rejected", "round": record.get("round"),
-            "change": tickets.link_of(bead)}
+            "return_path": record.get("return_path", return_path), "change": tickets.link_of(bead)}
 
 
 def record_argument(rounds: list) -> str:

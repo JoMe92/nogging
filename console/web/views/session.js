@@ -4,11 +4,13 @@
 // view reads again every 10 s (one read at a time). "Pause live updates" stops only that display
 // refresh and says the worker continues; resuming reads the current evidence and sends nothing to the
 // worker. Refresh is secondary and reads once, now; reading stops by itself once the session has
-// ended. The signal is labelled historical when it predates the current state. It has no input
-// control: the Console has no route that sends anything to a session. Every string goes in as
-// text (dom.js), never as markup.
+// ended. The signal is labelled historical when it predates the current state. The only write is
+// the bounded, separately confirmed intervention panel; every string still enters as text (dom.js).
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
+import { browserDeps, runAction } from '../actions.js';
+import { plannerClient } from '../planner-client.js';
+import { createInterventionPanel } from '../session-intervention.js';
 import {
   button, card, chip, errorState, freshness as freshnessNode, notice, pageHeading, setBusy, statusRow, time, toolbar,
 } from '../components.js';
@@ -117,7 +119,17 @@ registerView('session', {
     const outputBox = el('section', { class: 'detail-section', 'aria-labelledby': 'detail-output-title' },
       el('h2', { id: 'detail-output-title' }, 'Recent output'), output, outputNote);
     const detailBox = el('div', { class: 'detail-rest' });
-    const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, detailBox);
+    const planner = plannerClient((url, init) => window.fetch(url, init));
+    const intervention = createInterventionPanel({ name,
+      run: (request) => runAction(request, browserDeps()),
+      randomUUID: () => globalThis.crypto.randomUUID(),
+      reload: () => read(),
+      createDraft: (title, requestId) => planner.create(title, requestId),
+      confirmScope: ({ bead, task, title }) => window.confirm(
+        `Create a new private Planner draft?\n\nBead: ${bead}\nTask: ${task}\n\nOnly these IDs will be added to the draft title: ${title}. No worker text will be copied.`),
+      navigate: (id) => { window.location.hash = `#/planner/${encodeURIComponent(id)}`; },
+    });
+    const body = el('div', { class: 'detail-body' }, headline, intervention.node, signalBox, outputBox, detailBox);
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, '← Agents')),
       pageHeading(name),
@@ -129,7 +141,6 @@ registerView('session', {
     let active = true;
     let showAll = false;
     let last = null;
-
     const failed = (detail) => {
       clear(headline);
       clear(detailBox);
@@ -216,9 +227,10 @@ registerView('session', {
       setBusy(refresh, true, 'Refreshing…');
       setStatus(['Reading…']);
       try {
-        const [detail, text] = await Promise.all([
+        const [detail, text, controls] = await Promise.all([
           fetchJson(`/api/v1/sessions/${encodeURIComponent(name)}`),
           fetchJson(`/api/v1/sessions/${encodeURIComponent(name)}/output`),
+          fetchJson(`/api/v1/sessions/${encodeURIComponent(name)}/intervention`),
         ]);
         if (closed) return;
         if (detail.failure) {
@@ -228,6 +240,7 @@ registerView('session', {
           last = detail;
           paintDetail(detail);
           paintOutput(text);
+          intervention.update(controls.data ?? { reason: controls.failure === 'the session detail is not available' ? 'unknown_session' : 'unknown_ownership' });
         }
         setStatus(note());
       } catch {

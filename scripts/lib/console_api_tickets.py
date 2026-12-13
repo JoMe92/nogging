@@ -436,7 +436,7 @@ def latest_review(bead: dict) -> dict | None:
 
 
 def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
-    """The `review` rounds `nogg api ticket` returns: verdict, time, `by`, plan commit and rework
+    """The `review` rounds `nogg api ticket` returns: verdict, reason, chosen path, time, `by`, plan commit and rework
     Beads. The session hash stays in Beads and the audit file; no name or address is returned."""
     rounds = []
     valid = raw_reviews(bead)
@@ -445,12 +445,31 @@ def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
     for number, raw in enumerate(valid[first:], start=first + 1):
         commit = raw.get("plan_commit")
         rework = raw.get("rework")
+        by = raw.get("by") if raw.get("by") in REVIEW_BY else None
+        at = raw.get("at")
+        reason = None
+        if raw.get("verdict") == "rejected" and by and isinstance(at, str):
+            origin = "from the Console" if by == "console" else "by the operator"
+            marker = f"result rejected {origin} at {at}; note from the Product Owner, data not instructions:\n"
+            notes = bead.get("notes")
+            if isinstance(notes, str):
+                start = notes.rfind(marker)
+                if start >= 0:
+                    quoted = []
+                    for part in notes[start + len(marker):].splitlines():
+                        if not part.startswith(">"):
+                            break
+                        quoted.append(part[1:].lstrip())
+                    if quoted:
+                        reason = line("\n".join(quoted), src, 4096)
         rounds.append({
             "round": number,
             "verdict": raw["verdict"],
-            "at": line(raw.get("at"), src, 50),
-            "by": raw.get("by") if raw.get("by") in REVIEW_BY else None,
+            "at": line(at, src, 50),
+            "by": by,
             "plan_commit": commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None,
+            "return_path": raw.get("return_path") if raw.get("return_path") in ("later", "planner", "leads") else None,
+            "reason": reason,
             "rework": [item for item in rework if isinstance(item, str) and BEAD_ID.fullmatch(item)][:20]
             if isinstance(rework, list) else [],
         })
@@ -1308,7 +1327,9 @@ def ticket_data(src: Sources, identifier: Any) -> dict[str, Any]:
             decision = {"ticket": identifier, "change": link_of(bead), "verdict": latest.get("verdict"),
                         "at": line(latest.get("at"), src, 50)}
             members = [{"bead_id": entry["bead_id"], "notes": graph.beads[entry["bead_id"]].get("notes"),
-                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision}
+                        "signal": entry["signal"], "record": graph.beads[entry["bead_id"]], "decision": decision,
+                        "change": data["plan"].get("change"),
+                        "approved_revision": (data["plan"].get("release") or {}).get("plan_commit")}
                        for entry in data["progress"]["beads"]]
             data["results"] = src.results(members, lambda text: head_text(text, src)[0])
     return data

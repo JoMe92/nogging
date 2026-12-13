@@ -88,6 +88,20 @@ test('an unavailable Codex stays disabled and never falls back to Pi or Claude',
   assert.equal((await laptop.get(`/api/v1/planner/drafts/${draft.id}/conversation`)).body.turns.length, 0, 'nothing is recorded');
 });
 
+test('a scope-decision draft stores only Bead and task IDs and remains owner-private', async () => {
+  const where = project();
+  const { laptop, port } = await enrolled(where, () => capsWith(claudeClient(false), codexClient(false)));
+  const title = 'SPEC-ajln TASK-NCW-025';
+  const created = await laptop.post('/api/v1/planner/drafts', {
+    title, request_id: '123e4567-e89b-12d3-a456-426614174000',
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.body.draft.title, title);
+  assert.deepEqual((await laptop.get('/api/v1/planner/drafts')).body.drafts.map((draft) => draft.id), [created.body.draft.id]);
+  const otherDevice = device(port, 'session-other');
+  assert.equal((await otherDevice.get(`/api/v1/planner/drafts/${created.body.draft.id}`)).status, 403);
+});
+
 test('a Codex turn keeps its selected client and model on the draft', async () => {
   const where = project();
   const codexOnly = () => ({ ...piClient, clients: [piClient, codexClient()] });
