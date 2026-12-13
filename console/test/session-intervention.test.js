@@ -57,7 +57,7 @@ test('intervention handler keeps guidance in the private grant, not the argument
   }
 });
 
-test('the panel separates scope discussion from sending and confirms a dirty-tree stop', async () => {
+test('the panel sends guidance and stop only for the previewed target and tree', async () => {
   const calls = [];
   const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {},
     run: async (request) => { calls.push(request); return { state: 'done', message: 'confirmed' }; } });
@@ -65,13 +65,37 @@ test('the panel separates scope discussion from sending and confirms a dirty-tre
   root.appendChild(panel.node);
   panel.update({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true,
     worktree: { state: 'dirty', paths: ['src/change.js'], fingerprint: 'b'.repeat(64) } });
-  assert.ok(find(root, (node) => node.tag === 'a' && node.getAttribute('href') === '#/planner'));
-  assert.match(textOf(root), /Nothing from this guidance is copied/);
-  assert.match(textOf(root), /src\/change.js/);
+  const input = find(root, (node) => node.tag === 'textarea');
+  input.value = 'finish this task';
+  const guide = find(root, (node) => node.tag === 'button' && textOf(node) === 'Review and send guidance');
+  await guide.listeners.click[0]();
+  assert.deepEqual(calls[0].fields, { action: 'steer', session: 'sf-lead-a', instance: 'a'.repeat(16),
+    bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, text: 'finish this task' });
   const stop = find(root, (node) => node.tag === 'button' && textOf(node) === 'Review and stop Lead');
   await stop.listeners.click[0]();
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].name, 'session.intervene');
-  assert.equal(calls[0].fields.action, 'stop');
-  assert.match(calls[0].lines.join('\n'), /src\/change.js/);
+  assert.equal(calls[1].name, 'session.intervene');
+  assert.deepEqual(calls[1].fields, { action: 'stop', session: 'sf-lead-a', instance: 'a'.repeat(16),
+    bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, worktree: 'b'.repeat(64) });
+});
+
+test('scope handoff confirms and creates a private draft with only Bead and task IDs', async () => {
+  const made = [];
+  const confirmed = [];
+  const navigated = [];
+  const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {}, run: async () => ({ state: 'done' }),
+    confirmScope: (decision) => { confirmed.push(decision); return true; },
+    createDraft: async (title, requestId) => { made.push({ title, requestId }); return { ok: true, body: { draft: { id: 'f'.repeat(32) } } }; },
+    navigate: (id) => navigated.push(id),
+  });
+  const root = new FakeNode('div');
+  root.appendChild(panel.node);
+  panel.update({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true,
+    worktree: { state: 'clean', paths: [], fingerprint: 'b'.repeat(64) } });
+  const input = find(root, (node) => node.tag === 'textarea');
+  input.value = 'private agent text must not be copied';
+  const button = find(root, (node) => node.tag === 'button' && textOf(node) === 'Create Planner draft for scope decision');
+  await button.listeners.click[0]();
+  assert.deepEqual(confirmed, [{ ok: true, bead: 'SPEC-abc', task: 'TASK-NCW-025', title: 'SPEC-abc TASK-NCW-025' }]);
+  assert.deepEqual(made, [{ title: 'SPEC-abc TASK-NCW-025', requestId: 'e'.repeat(32) }]);
+  assert.deepEqual(navigated, ['f'.repeat(32)]);
 });

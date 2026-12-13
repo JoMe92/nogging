@@ -9,6 +9,7 @@
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import { browserDeps, runAction } from '../actions.js';
+import { plannerClient } from '../planner-client.js';
 import { createInterventionPanel } from '../session-intervention.js';
 import {
   button, card, chip, errorState, freshness as freshnessNode, notice, pageHeading, setBusy, statusRow, time, toolbar,
@@ -118,10 +119,15 @@ registerView('session', {
     const outputBox = el('section', { class: 'detail-section', 'aria-labelledby': 'detail-output-title' },
       el('h2', { id: 'detail-output-title' }, 'Recent output'), output, outputNote);
     const detailBox = el('div', { class: 'detail-rest' });
+    const planner = plannerClient((url, init) => window.fetch(url, init));
     const intervention = createInterventionPanel({ name,
       run: (request) => runAction(request, browserDeps()),
       randomUUID: () => globalThis.crypto.randomUUID(),
       reload: () => read(),
+      createDraft: (title, requestId) => planner.create(title, requestId),
+      confirmScope: ({ bead, task, title }) => window.confirm(
+        `Create a new private Planner draft?\n\nBead: ${bead}\nTask: ${task}\n\nOnly these IDs will be added to the draft title: ${title}. No worker text will be copied.`),
+      navigate: (id) => { window.location.hash = `#/planner/${encodeURIComponent(id)}`; },
     });
     const body = el('div', { class: 'detail-body' }, headline, intervention.node, signalBox, outputBox, detailBox);
     container.append(

@@ -17,6 +17,8 @@ export const REASONS = Object.freeze({
   unsupported_transport: 'This Lead has no verified delivery path for guidance.',
   worktree_unknown: 'The worktree state could not be read, so stop is unavailable.',
 });
+const BEAD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const TASK = /^TASK-[A-Z0-9-]{1,40}$/;
 
 export function interventionModel(data) {
   const tree = data?.worktree && ['clean', 'dirty', 'unknown'].includes(data.worktree.state) ? data.worktree : {};
@@ -44,6 +46,7 @@ export function checkGuidance(model, text) {
 export function guidanceConfirmation(model, text) {
   return {
     title: 'Guide this Lead on its current task',
+    target: { session: model.session, instance: model.instance, bead: model.bead, task: model.task, text },
     lines: [
       `Worker: ${model.session} (launch ${model.instance})`,
       `Task: ${model.task} on ${model.bead}`,
@@ -58,6 +61,8 @@ export function stopConfirmation(model) {
   const paths = model.worktree.paths.length ? model.worktree.paths.join(', ') : 'No uncommitted paths';
   return {
     title: 'Stop this Lead and preserve its work',
+    target: { session: model.session, instance: model.instance, bead: model.bead, task: model.task,
+      worktree: { state: model.worktree.state, paths: [...model.worktree.paths], fingerprint: model.worktree.fingerprint } },
     lines: [
       `Worker: ${model.session} (launch ${model.instance})`,
       `Task: ${model.task} on ${model.bead}`,
@@ -66,6 +71,16 @@ export function stopConfirmation(model) {
     ],
     ask: 'Stop this Lead now?',
   };
+}
+
+/** Only the identifiers enter the new private draft; no worker text is accepted here. */
+export function scopeHandoff(model) {
+  if (!model.active || !BEAD.test(model.bead ?? '') || !TASK.test(model.task ?? '')) {
+    return { ok: false, problem: model.reason ?? 'The Bead or task identity is unavailable.' };
+  }
+  const title = `${model.bead} ${model.task}`;
+  if ([...title].length > 120) return { ok: false, problem: 'The Bead and task identifiers exceed the Planner title limit.' };
+  return { ok: true, bead: model.bead, task: model.task, title };
 }
 
 export function actionFields(model, action, text = '') {
@@ -82,17 +97,20 @@ export function resultText(action) {
   return `Nothing was confirmed: ${action?.message || action?.code || 'the Console did not answer'}.`;
 }
 
-export function createInterventionPanel({ name, run, randomUUID, reload }) {
+export function createInterventionPanel({ name, run, randomUUID, reload, createDraft, confirmScope, navigate }) {
   const node = el('section', { class: 'session-intervention', 'aria-labelledby': 'intervention-title' });
   const input = textarea({ rows: 3, maxlength: GUIDANCE_BYTES, 'aria-label': 'Guidance for the current task' });
   const inputField = field({ id: 'intervention-guidance', label: 'Bounded guidance for the current task', control: input,
     live: true, counter: `0 / ${GUIDANCE_BYTES} bytes` });
   const guide = button({ label: 'Review and send guidance', variant: 'primary' });
   const stop = button({ label: 'Review and stop Lead', variant: 'danger' });
+  const handoff = button({ label: 'Create Planner draft for scope decision', variant: 'quiet' });
   const status = el('p', { class: 'session-intervention-status', role: 'status' });
   const controls = el('div', { class: 'session-intervention-controls' });
   let model = interventionModel(null);
   const keys = new Map();
+  let handoffTarget = null;
+  let handoffRequest = null;
   const sync = () => {
     const value = typeof input.value === 'string' ? input.value : '';
     const checked = checkGuidance(model, value);
@@ -121,8 +139,43 @@ export function createInterventionPanel({ name, run, randomUUID, reload }) {
       setBusy(action === 'steer' ? guide : stop, false);
     }
   }
-  guide.addEventListener('click', () => { sync(); const checked = checkGuidance(model, input.value); if (checked.ok) submit('steer', checked.text); else status.textContent = checked.problem; });
+  guide.addEventListener('click', () => {
+    sync();
+    const checked = checkGuidance(model, input.value);
+    if (checked.ok) return submit('steer', checked.text);
+    status.textContent = checked.problem;
+    return undefined;
+  });
   stop.addEventListener('click', () => submit('stop'));
+  handoff.addEventListener('click', async () => {
+    const decision = scopeHandoff(model);
+    if (!decision.ok || typeof createDraft !== 'function') {
+      status.textContent = decision.problem ?? 'Planner draft creation is unavailable.';
+      return;
+    }
+    if (!handoffRequest || handoffTarget !== `${decision.bead}\0${decision.task}`) {
+      handoffTarget = `${decision.bead}\0${decision.task}`;
+      handoffRequest = randomUUID().toLowerCase();
+    }
+    if (typeof confirmScope !== 'function' || !confirmScope(decision)) {
+      status.textContent = 'No Planner draft was created.';
+      return;
+    }
+    setBusy(handoff, true, 'Creating draft…');
+    try {
+      const made = await createDraft(decision.title, handoffRequest);
+      const id = made?.body?.draft?.id;
+      if (!made?.ok || typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) {
+        status.textContent = made?.text || 'The Planner draft was not created.';
+        return;
+      }
+      handoffRequest = null;
+      status.textContent = 'A private Planner draft was created with the Bead and task IDs.';
+      navigate?.(id);
+    } finally {
+      setBusy(handoff, false);
+    }
+  });
 
   function update(data) {
     model = interventionModel(data);
@@ -134,7 +187,8 @@ export function createInterventionPanel({ name, run, randomUUID, reload }) {
       node.append(el('p', { class: 'ds-hint' }, `Lead ${model.session}, task ${model.task} on ${model.bead}. Guidance is limited to this task.`));
       node.append(inputField, controls);
       controls.append(guide, stop);
-      const scope = el('p', { class: 'ds-hint' }, 'A scope change goes to a new private draft. Nothing from this guidance is copied. ',
+      node.append(handoff);
+      const scope = el('p', { class: 'ds-hint' }, 'A scope decision opens a new private draft using only these IDs. ',
         el('a', { href: '#/planner' }, 'Open Planner'));
       node.append(scope);
       if (model.worktree.state === 'dirty') {
