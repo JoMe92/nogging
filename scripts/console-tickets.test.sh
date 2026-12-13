@@ -306,21 +306,23 @@ MD
   grants="$work/.nogging/state/console/grants"
   mkdir -p "$grants"
   chmod 700 "$work/.nogging/state/console" "$grants"
-  release() {
+  release() {   # release <grant> <the Lead cap the confirmation showed>
     local grant="$1"
-    python3 - "$grants/$grant.json" "$plan" <<'PY'
+    python3 - "$grants/$grant.json" "$plan" "$2" <<'PY'
 import json, os, sys
 from datetime import datetime, timedelta, timezone
 now = datetime.now(timezone.utc)
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-os.write(fd, json.dumps({"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": sys.argv[2],
+# The reviewed scope a Console grant must hold (TASK-NCW-022): the whole plan here.
+scope = {"tasks": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"], "access": "default", "max_leads": int(sys.argv[3])}
+os.write(fd, json.dumps({"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": sys.argv[2], "params": scope,
                          "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=120)).isoformat(),
                          "action_id": "a" * 32, "session_hash": "b" * 16}).encode())
 os.close(fd)
 PY
     (cd "$work" && NOGGING_ROOT="$work" "$here/nogg" ticket release SPEC-ab12 --plan-commit "$plan" --grant "$grant" </dev/null)
   }
-  out="$(release 0123456789abcdef0123456789abcdef)"
+  out="$(release 0123456789abcdef0123456789abcdef 2)"
   python3 - "$out" "$STUB_LOG" "$plan" <<'PY'
 import json, sys
 data = json.loads(sys.argv[1])["data"]
@@ -334,16 +336,17 @@ assert sum("--set-metadata nogg_release=" in c for c in calls) == 1, calls
 PY
   : >"$STUB_LOG"
   set_leads 3
-  out="$(release fedcba9876543210fedcba9876543210)"
+  out="$(release fedcba9876543210fedcba9876543210 3)"
   python3 - "$out" "$STUB_LOG" <<'PY'
 import json, sys
 data = json.loads(sys.argv[1])["data"]
 assert [e["bead"] for e in data["launched"]] == ["SPEC-e003"], data
-assert data["release"]["recorded"] is False, data
+# The raised cap is part of the confirmed scope, so the same plan is recorded with its new scope.
+assert data["release"]["recorded"] is True and data["scope"]["max_leads"] == 3, data
 assert {(s["bead"], s["reason"]) for s in data["skipped"]} == {("SPEC-e001", "held"), ("SPEC-e002", "held")}, data
 calls = open(sys.argv[2]).read().splitlines()
 assert [c for c in calls if c.startswith("nogg session launch")] == ["nogg session launch --role lead --bead SPEC-e003"], calls
-assert not any("--set-metadata" in c for c in calls), calls
+assert sum("--set-metadata nogg_release=" in c for c in calls) == 1, calls
 PY
   [[ -z "$(ls -A "$grants")" ]] || { echo "FAIL - a release grant was not used up"; exit 1; }
 )
@@ -440,7 +443,8 @@ import json, os, sys
 from datetime import datetime, timedelta, timezone
 now = datetime.now(timezone.utc)
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-os.write(fd, json.dumps({"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": sys.argv[2],
+scope = {"tasks": ["TASK-BF-001", "TASK-BF-002"], "access": "default", "max_leads": 2}
+os.write(fd, json.dumps({"action": "ticket.release", "ticket": "SPEC-ab12", "plan_commit": sys.argv[2], "params": scope,
                          "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=120)).isoformat(),
                          "action_id": "a" * 32, "session_hash": "b" * 16}).encode())
 os.close(fd)

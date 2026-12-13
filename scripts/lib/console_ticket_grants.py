@@ -46,7 +46,9 @@ NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "transfe
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
-    "ticket.release": (),
+    # A reviewed release scope (console-product-workspace TASK-NCW-022): the tasks the owner
+    # selected and the Lead access profile and cap the confirmation showed; nogg requires all three.
+    "ticket.release": ("tasks", "access", "max_leads"),
     "ticket.create": ("title", "description", "type", "priority", "key"),
     "ticket.move": ("to", "reason"),
     "ticket.order": ("position", "other", "priority"),
@@ -232,7 +234,11 @@ def check_grant(doc: Any, *, action: str, ticket: str | None, plan_commit: str |
         raise GateRefused("bad_grant", "the grant does not name its whole target")
     granted_commit = doc.get("plan_commit")
     if action == ACTIONS["release"]:
-        if granted_commit is not None and (not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit)):
+        # A release grant is consent to one plan commit: without one, a call without
+        # --plan-commit would match it (None == None) and its scope would bind no plan.
+        if granted_commit is None:
+            raise GateRefused("bad_grant", "a release grant names the plan commit it was confirmed for")
+        if not isinstance(granted_commit, str) or not PLAN_COMMIT.match(granted_commit):
             raise GateRefused("bad_grant", "the grant holds a malformed plan commit")
         if granted_commit != plan_commit:
             raise GateRefused("bad_grant", "the grant was made for another plan commit")

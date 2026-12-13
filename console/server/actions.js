@@ -32,6 +32,10 @@ export const ACTION_ID = /^[0-9a-f]{32}$/;
 export const IDEMPOTENCY_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 export const PLAN_COMMIT = /^[0-9a-f]{7,64}$/;
+/** A task id of tasks.md, and the bounds of a reviewed release scope (scripts/lib/release_scope.py). */
+export const TASK_ID = /^TASK-[A-Z0-9]+-\d+$/;
+export const RELEASE_ACCESS = Object.freeze(['default', 'full-access']);
+export const RELEASE_LIMITS = Object.freeze({ tasks: 200, maxLeads: 5 });
 export const ACTION_LIMITS = Object.freeze({ perTicket: 1, total: 2, keep: 100, idempotencyMs: 10 * 60_000 });
 export const STATES = Object.freeze(['running', 'done', 'refused', 'failed']);
 /** The per-ticket key of an action that makes a new ticket: at most one create runs at a time. */
@@ -95,7 +99,18 @@ const NOTE_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
  */
 export const BODY_RULES = Object.freeze({
   'ticket.plan': { ticket: true, fields: {} },
-  'ticket.release': { ticket: true, fields: { plan_commit: (v) => typeof v === 'string' && PLAN_COMMIT.test(v) } },
+  // A release names the reviewed scope its confirmation showed (console-product-workspace
+  // TASK-NCW-022): the selected tasks, the Lead access profile and the cap; nogg checks them again.
+  'ticket.release': {
+    ticket: true,
+    fields: {
+      plan_commit: (v) => typeof v === 'string' && PLAN_COMMIT.test(v),
+      tasks: (v) => Array.isArray(v) && v.length >= 1 && v.length <= RELEASE_LIMITS.tasks
+        && v.every((task) => typeof task === 'string' && TASK_ID.test(task)) && new Set(v).size === v.length,
+      access: (v) => RELEASE_ACCESS.includes(v),
+      max_leads: (v) => Number.isInteger(v) && v >= 1 && v <= RELEASE_LIMITS.maxLeads,
+    },
+  },
   'ticket.create': {
     ticket: false,
     required: ['title'],

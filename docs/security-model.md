@@ -922,6 +922,20 @@ its own limits. What they guarantee and what they do not:
   released Lead with the trusted profile, so it can commit, push its branch and open a pull
   request without asking. The confirmation names the access level and the room under the cap
   before anything is sent, and every release is in the audit file and the ticket's notes.
+- **A Console release is bound to a reviewed scope.**
+  The single-use grant holds the plan commit, the selected tasks, the access profile and the cap
+  the confirmation showed; a grant without them is refused `scope_required`, and a command-line
+  scope that differs from the grant's is `bad_grant`. Under the release lock nogg rechecks the
+  scope against the current plan and settings (`scope_changed`, `scope_incomplete`), records it
+  with a digest, starts Leads only for its tasks, rechecks a recorded scope on every later call,
+  and reads the plan commit again before each launch. A Console grant without a plan commit is
+  refused `plan_commit_required`, and a recorded scope that does not verify is refused
+  `scope_invalid` rather than read as the whole plan. The scope digest is an unkeyed SHA-256 of
+  the scope's own fields: it detects an accidental or partial edit, not a deliberate one, so it
+  is exactly as trustworthy as the `nogg_release` record that holds it, and whoever can write
+  that Bead metadata can write a matching digest. What this does not cover: the scope is
+  consent, not isolation. A started Lead can still read the whole change, and a later
+  `nogg ticket release` by the operator at a terminal may name a new scope with `--tasks`.
 
 ### Ticket results and evidence
 
