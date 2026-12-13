@@ -42,6 +42,15 @@ class PreviewTests(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertEqual(ci.preview(rec, live=live, owner_known=owned, dirty=tree)["reason"], reason)
 
+    def test_owner_present_but_not_the_console_operator_is_not_eligible(self):
+        tree = {"known": True, "paths": [], "fingerprint": "a" * 64}
+        self.assertTrue(ci.owner_matches("operator", "operator"))
+        self.assertFalse(ci.owner_matches("another-operator", "operator"))
+        view = ci.preview(record(owner="another-operator"), live=True,
+                          owner_known=ci.owner_matches("another-operator", "operator"), dirty=tree)
+        self.assertFalse(view["active"])
+        self.assertEqual(view["reason"], "unknown_ownership")
+
     def test_dirty_preview_never_includes_absolute_paths_or_unbounded_names(self):
         view = ci.preview(record(), live=True, owner_known=True,
                           dirty={"known": True, "paths": ["/home/user/private", "src/" + "x" * 500],
@@ -83,6 +92,10 @@ class ConfirmationTests(unittest.TestCase):
                     ci.check_target(view, changed, action="stop", current_fingerprint="d" * 64)
         with self.assertRaisesRegex(ci.Refused, "worktree changed"):
             ci.check_target(view, target, action="stop", current_fingerprint="e" * 64)
+        new_launch = ci.preview(record(started_at="2026-12-13T10:01:00Z"), live=True, owner_known=True,
+                                dirty={"known": True, "paths": [], "fingerprint": "d" * 64})
+        with self.assertRaisesRegex(ci.Refused, "worker or task changed"):
+            ci.check_target(new_launch, target, action="stop", current_fingerprint="d" * 64)
 
     def test_receipt_key_is_bound_to_launch_action_and_content(self):
         first = ci.receipt_key("sf-lead-test", "a" * 16, "steer", ci.digest("steer", {"text": "one"}))
@@ -97,6 +110,10 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual(ci.prior_decision({"action": "steer", "digest": value, "state": "started"}, "steer", value), "started")
         with self.assertRaisesRegex(ci.Refused, "conflicting receipt"):
             ci.prior_decision({"action": "steer", "digest": "0" * 64, "state": "pending"}, "steer", value)
+
+    def test_pre_effect_stop_refusal_drops_receipt_but_ambiguous_stop_stays_unknown(self):
+        self.assertIsNone(ci.stop_failure_receipt(refused_before_effect=True))
+        self.assertEqual(ci.stop_failure_receipt(refused_before_effect=False), "unknown")
 
 
 if __name__ == "__main__":

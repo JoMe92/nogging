@@ -9082,7 +9082,7 @@ def console_intervention_snapshot(api, name, records, signals):
                 dirty = {"known": True, "paths": names[:30], "fingerprint": hashlib.sha256(raw).hexdigest()}
         except (OSError, subprocess.SubprocessError):
             pass
-    owner_known = isinstance(record.get("owner"), str) and bool(record["owner"].strip()) and checkout is not None
+    owner_known = intervention.owner_matches(record.get("owner"), owner_identity()) and checkout is not None
     return record, intervention.preview(record, live=live, owner_known=owner_known, dirty=dirty, task=task)
 
 
@@ -9299,9 +9299,13 @@ def console_ticket_intervene(api, args, grant, now_fn):
                 store.write(directory, issue, receipt)
                 try:
                     with redirect_stdout(io.StringIO()):
-                        session_stop(name, "stopped by owner in Console")
+                        session_stop(name, "stopped by owner in Console", expected_instance=canonical["instance"])
+                except SessionStopRefusedBeforeEffect as exc:
+                    store.remove(directory, issue)
+                    raise ci.Refused("stop_refused", str(exc)) from None
                 except Exception:
-                    receipt.update(state="unknown", updated_at=now_fn().isoformat())
+                    receipt.update(state=ci.stop_failure_receipt(refused_before_effect=False),
+                                   updated_at=now_fn().isoformat())
                     store.write(directory, issue, receipt)
                     return {"session": name, "instance": canonical["instance"], "bead": canonical["bead"],
                             "task": canonical["task"], "action": action, "result": "unknown", "repeat": False,
@@ -9317,7 +9321,8 @@ def console_ticket_intervene(api, args, grant, now_fn):
                             "the decision to the owner; do not broaden the task.")
             try:
                 with redirect_stdout(io.StringIO()):
-                    route = _send_serialized(name, safe_message, verify=True, attempt=attempt, hold_when_working=True)
+                    route = _send_serialized(name, safe_message, verify=True, attempt=attempt, hold_when_working=True,
+                                             expected_instance=canonical["instance"])
             except ci.Refused as refused:
                 raise refused
             except Exception:
@@ -13175,11 +13180,31 @@ def session_cleanup(name, reap=False):
         print("no active sessions remain; Nogging tmux server stopped")
     if refused:
         raise RuntimeError("\n".join(refused))
-def session_stop(name, reason):
+class SessionStopRefusedBeforeEffect(RuntimeError):
+    """The stop was refused before any signal or kill could be sent."""
+
+
+def session_stop(name, reason, expected_instance=None):
     """Interrupt the Claude process, terminate the pane/session after a grace
     period, and record a terminal state. Idempotent: a second stop on an
     already-terminal record is a reported no-op."""
     path, rec = load_session(name)
+    effect_started = False
+    def verify_expected_instance():
+        if expected_instance is None:
+            return
+        current_path, current = load_session(name)
+        import console_intervention as intervention
+        if current_path != path or intervention.instance_of(current) != expected_instance:
+            message = f"{name} no longer names the confirmed launch"
+            if effect_started:
+                raise RuntimeError(f"{message}; stop outcome may be unknown")
+            raise SessionStopRefusedBeforeEffect(f"{message}; nothing was stopped")
+
+    if expected_instance is not None:
+        import console_intervention as intervention
+        if intervention.instance_of(rec) != expected_instance:
+            raise SessionStopRefusedBeforeEffect(f"{name} no longer names the confirmed launch; nothing was stopped")
     if rec.get("state") in SESSION_TERMINAL_STATES:
         release_planning_lock(session_record=rec)
         print(f"{name} already {rec.get('state')} "
@@ -13187,7 +13212,10 @@ def session_stop(name, reason):
         return
     alive, unknown = session_liveness([(path, rec)])
     if record_backend_name(rec) != "tmux" and rec.get("name") in unknown:
-        raise RuntimeError(f"{name} backend liveness is unknown; stop refused without proof the session can be reached")
+        refusal = f"{name} backend liveness is unknown; stop refused without proof the session can be reached"
+        if expected_instance is not None:
+            raise SessionStopRefusedBeforeEffect(refusal)
+        raise RuntimeError(refusal)
     if (rec.get("agent") == "pi" and rec.get("pi_session_id") and not rec.get("pi_session_file")):
         try:
             pi_record_reported_file(name, path, rec)   # while its process still runs
@@ -13201,13 +13229,18 @@ def session_stop(name, reason):
     grace = float(scfg("session_stop_grace_seconds", 10))
     stop_started = time.monotonic()
     if record_backend_name(rec) == "herdr" and name in alive:
+        verify_expected_instance()
         session_action(name, "kill")
+        effect_started = True
     if tmux_has_session(name):
+        verify_expected_instance()
         session_action(name, "send_keys", "ctrl+c", check=False)      # interrupt agent
+        effect_started = True
         deadline = stop_started + grace
         while time.monotonic() < deadline and tmux_has_session(name):
             time.sleep(0.2)
         if tmux_has_session(name):
+            verify_expected_instance()
             session_action(name, "kill")      # hard terminate
     planning_state = canonical_repository_state(ROOT) if rec.get("role") == "planning" else None
     lock_path = Path(planning_state["locks_dir"]) / "planning.lock" if planning_state else None
@@ -13224,6 +13257,7 @@ def session_stop(name, reason):
             deadline = stop_started + grace
             while planning_lock_live(lock_owner) and time.monotonic() < deadline:
                 time.sleep(min(0.2, max(0, deadline - time.monotonic())))
+    verify_expected_instance()
     transition(path, rec, "stopped", exit_reason=(reason or "stopped by operator"),
                usage_monotonic_end_ms=monotonic_ms(), usage_end_boot_id=boot_id())
     print(f"stopped {name} (reason: {rec['exit_reason']})")
@@ -15452,7 +15486,7 @@ def session_send(name, message, verify=False, hold_when_working=False):
     _send_serialized(name, message, verify, hold_when_working=hold_when_working)
 
 def _send_serialized(name, message, verify=False, attempt=None, hold_when_working=False,
-                     pi_inbox_required=False, codex_queue=True):
+                     pi_inbox_required=False, codex_queue=True, expected_instance=None):
     """The delivery half of `session_send`: take the delivery lock and send.
     Callers have already established readiness (once per operation). Returns
     the route the message took."""
@@ -15462,6 +15496,10 @@ def _send_serialized(name, message, verify=False, attempt=None, hold_when_workin
     deadline = time.monotonic() + timing["session_delivery_timeout_seconds"]
     with _locked_delivery(name, deadline):
         path, rec = _require_running(name)
+        if expected_instance is not None:
+            import console_intervention as intervention
+            if intervention.instance_of(rec) != expected_instance:
+                raise intervention.Refused("stale", "the confirmed launch changed before delivery; nothing was sent")
         agent = rec.get("agent") or "claude"
         pi_session_identity(name, path, rec, timing)
         if rec.get("role") == "orchestrator" and rec.get("control") == "happier":

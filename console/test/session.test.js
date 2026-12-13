@@ -14,7 +14,7 @@ import { parseRoute, getView } from '../web/router.js';
 import { FakeNode, find, hasClass, textOf } from './helpers/fake-dom.js';
 import { activityLine, displayControl, refreshNote, signalHeading } from '../web/activity-model.js';
 import { detailFields, outputBlock } from '../web/views/session.js';
-import { actionFields, checkGuidance, guidanceConfirmation, interventionModel, stopConfirmation } from '../web/session-intervention.js';
+import { actionFields, checkGuidance, guidanceConfirmation, interventionModel, scopeHandoff, stopConfirmation } from '../web/session-intervention.js';
 import { atBottom, collapseLifecycle, describeTime, nextScrollTop, signalSummary, statusText } from '../web/format.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
 
@@ -128,27 +128,35 @@ test('bounded same-task guidance has a preview and refuses scope-breaking text l
   assert.equal(checkGuidance(model, 'x'.repeat(2049)).ok, false);
   assert.equal(checkGuidance(model, 'hidden\u200b').ok, false);
   const preview = guidanceConfirmation(model, 'finish the current test');
-  assert.match(preview.lines.join('\n'), /TASK-NCW-025 on SPEC-abc/);
-  assert.match(preview.lines.join('\n'), /this launch only/);
+  assert.deepEqual(preview.target, { session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc',
+    task: 'TASK-NCW-025', text: 'finish the current test' });
   assert.deepEqual(actionFields(model, 'steer', 'finish the current test'), {
     action: 'steer', session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
     confirmed: true, text: 'finish the current test',
   });
 });
 
-test('stop preview names dirty files and says the worktree is preserved without restarting', () => {
+test('stop preview and action retain the exact dirty-tree snapshot', () => {
   const model = interventionModel({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
     active: true, worktree: { state: 'dirty', paths: ['src/a.js', 'test/a.js'], fingerprint: 'b'.repeat(64) } });
   const preview = stopConfirmation(model);
-  assert.match(preview.lines.join('\n'), /src\/a.js, test\/a.js/);
-  assert.match(preview.lines.join('\n'), /No cleanup or automatic restart/);
-  assert.equal(actionFields(model, 'stop').worktree, 'b'.repeat(64));
+  assert.deepEqual(preview.target, { session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025',
+    worktree: { state: 'dirty', paths: ['src/a.js', 'test/a.js'], fingerprint: 'b'.repeat(64) } });
+  assert.deepEqual(actionFields(model, 'stop'), { action: 'stop', session: 'sf-lead-a', instance: 'a'.repeat(16),
+    bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, worktree: 'b'.repeat(64) });
 });
 
 test('unknown ownership and unsupported worker targets are read-only', () => {
-  assert.equal(interventionModel({ active: false, reason: 'unknown_ownership' }).active, false);
-  assert.match(interventionModel({ active: false, reason: 'unknown_ownership' }).reason, /Ownership could not be verified/);
+  const foreign = interventionModel({ active: false, reason: 'unknown_ownership' });
+  assert.equal(foreign.active, false);
+  assert.equal(scopeHandoff(foreign).ok, false);
   assert.equal(interventionModel({ active: false, reason: 'unsupported_transport' }).active, false);
+});
+
+test('scope handoff data is bounded to the current Bead and task identifiers', () => {
+  const model = interventionModel({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true });
+  assert.deepEqual(scopeHandoff(model), { ok: true, bead: 'SPEC-abc', task: 'TASK-NCW-025', title: 'SPEC-abc TASK-NCW-025' });
+  assert.equal(scopeHandoff(interventionModel({ active: false, reason: 'unknown_task' })).ok, false);
 });
 
 test('current activity is told from a historical signal', () => {

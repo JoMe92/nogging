@@ -28,6 +28,18 @@ class Refused(Exception):
         self.code, self.message = code, message
 
 
+def owner_matches(record_owner: Any, expected_owner: Any) -> bool:
+    """Only a Lead recorded under the Console process's operator identity is actionable."""
+    return (isinstance(record_owner, str) and bool(record_owner.strip())
+            and isinstance(expected_owner, str) and bool(expected_owner.strip())
+            and record_owner == expected_owner)
+
+
+def stop_failure_receipt(*, refused_before_effect: bool) -> str | None:
+    """A known pre-effect refusal is retryable; an ambiguous stop stays consumed."""
+    return None if refused_before_effect else "unknown"
+
+
 def _digest(*parts: str) -> str:
     return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
 
