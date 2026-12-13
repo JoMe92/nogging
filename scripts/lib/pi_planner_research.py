@@ -1,26 +1,51 @@
-"""One-query, consent-grant bridge from trusted Pi planning sessions to the host search adapter."""
+"""Host-side public search broker for trusted Pi planning sessions (pi-planner-research TASK-PLR-001).
+
+The launcher starts this process beside Pi (design Decisions 1, 2 and 4). It holds the provider key,
+which it reads once from a private file descriptor; it never takes the key from argv or its
+environment. Pi reaches it only through a private Unix socket and sends one closed request
+`{"v":1,"action":"search","query":"..."}`; nothing Pi sends can grant consent.
+
+For each request the broker scrubs the query with the Console planner adapter's policy and asks the
+authenticated Console to show it to the owner (console/server/pi-search.js), holding that connection
+open. Only an `approved` decision read on that connection lets it call the provider, once, for that
+exact query; a decline, expiry, cancellation, closed Console or missing key makes no provider
+request. Reads stop after 5 seconds or 4 KiB, and at most two requests run at once.
+
+The socket is not an authentication boundary: any same-UID caller can reach it, and that caller can
+still only ask. The Console owner's action is the consent authority.
+"""
 from __future__ import annotations
 
-import fcntl
-import hashlib
 import json
 import os
 import re
-import secrets
-import shutil
+import select
 import socket
-import socketserver
+import stat
 import sys
+import threading
 import time
 from pathlib import Path
 
 import planner_web_search as research
 import session_signals as signals
 
-GRANT_TTL = 60
-MAX_REQUEST_BYTES = 64 * 1024
+PROTOCOL = 1
+MAX_REQUEST_BYTES = 4096
+READ_SECONDS = 5.0
+MAX_CONCURRENT = 2
+# The Console keeps a request for 120 s; the broker waits a little longer for its answer.
+APPROVAL_SECONDS = 130.0
+MAX_KEY_BYTES = 512
+MAX_DECISION_BYTES = 1024
 SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-GRANT_RE = re.compile(r"^[0-9a-f]{64}$")
+KEY_RE = re.compile(r"^[\x21-\x7e]{8,512}$")
+DECISIONS = {
+    "declined": "The owner declined this search in the Console; no provider request was made.",
+    "expired": "The search was not approved in the Console in time; no provider request was made.",
+    "unavailable": "The Console closed before approving this search; no provider request was made.",
+    "refused": "The Console refused this search request; no provider request was made.",
+}
 
 
 class Refused(Exception):
@@ -30,87 +55,115 @@ class Refused(Exception):
         self.message = message
 
 
-def session_facts(env: dict[str, str] | None = None) -> tuple[str, str]:
-    env = os.environ if env is None else env
-    name = env.get("NOGG_SESSION_NAME", "")
-    role = env.get("NOGG_SESSION_ROLE", "")
-    if (env.get("NOGG_SESSION_AUTHORITY") != "trusted" or role != "planning"
-            or env.get("NOGG_SESSION_READ_ONLY", "") not in ("", "0")
-            or not SESSION_RE.fullmatch(name)):
-        raise Refused("not_allowed", "Public search is available only in a trusted, writable planning session.")
-    return name, role
-
-
-def grants_dir(env: dict[str, str] | None = None) -> Path:
-    env = os.environ if env is None else env
-    name, _ = session_facts(env)
-    root = Path(env.get("NOGGING_ROOT", Path.cwd())).resolve()
-    directory = root / ".nogging" / "state" / "pi-research-grants" / name
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(directory.parent, 0o700)
-    os.chmod(directory, 0o700)
-    return directory
-
-
-def authorize(query: object, *, env: dict[str, str] | None = None, now: float | None = None) -> str:
-    session, _ = session_facts(env)
-    safe_query = research.scrub_query(query)
-    token = secrets.token_hex(32)
-    doc = {"session": session, "query_sha256": hashlib.sha256(safe_query.encode("utf-8")).hexdigest(),
-           "expires_at": (time.time() if now is None else now) + GRANT_TTL}
-    path = grants_dir(env) / f"{token}.json"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump(doc, handle, separators=(",", ":"))
-        handle.flush()
-        os.fsync(handle.fileno())
-    return token
-
-
-def claim(token: object, query: object, *, env: dict[str, str] | None = None,
-          now: float | None = None) -> str:
-    session, _ = session_facts(env)
-    if not isinstance(token, str) or not GRANT_RE.fullmatch(token):
-        raise Refused("bad_grant", "The public search consent grant is invalid or expired.")
-    safe_query = research.scrub_query(query)
-    path = grants_dir(env) / f"{token}.json"
-    lock_path = path.with_suffix(".lock")
-    lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+def read_key_fd(fd: int) -> tuple[str | None, str]:
+    """Read the provider key once from `fd` and close it. The fd must name a regular file of this
+    user with no group or other access. Returns (key, "") or (None, reason)."""
     try:
-        with os.fdopen(lock_fd, "r+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                raise Refused("bad_grant", "The public search consent grant is invalid or expired.") from None
-            path.unlink(missing_ok=True)
-            now_value = time.time() if now is None else now
-            if (not isinstance(doc, dict) or doc.get("session") != session
-                    or doc.get("query_sha256") != hashlib.sha256(safe_query.encode("utf-8")).hexdigest()
-                    or not isinstance(doc.get("expires_at"), (int, float)) or now_value >= doc["expires_at"]):
-                raise Refused("bad_grant", "The public search consent grant is invalid or expired.")
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return None, "unsafe_key"
+        if info.st_size > MAX_KEY_BYTES + 2:
+            return None, "unsafe_key"
+        data = os.read(fd, MAX_KEY_BYTES + 3)
+    except OSError:
+        return None, "unsafe_key"
     finally:
         try:
-            lock_path.unlink(missing_ok=True)
+            os.close(fd)
         except OSError:
             pass
-    return safe_query
+    key = data.decode("ascii", "replace").strip()
+    return (key, "") if KEY_RE.fullmatch(key) else (None, "unsafe_key")
 
 
-def search(query: object, token: object, *, env: dict[str, str] | None = None,
-           now: float | None = None, search_fn=None) -> dict:
-    safe_query = claim(token, query, env=env, now=now)
-    config = os.environ if env is None else env
-    key = config.get("NOGG_PLANNER_BRAVE_API_KEY")
-    if not isinstance(key, str) or not key.strip():
-        raise Refused("provider_unconfigured", "Public search is not configured on this host; local planning can continue.")
+def parse_request(raw: bytes) -> str:
+    """The one request shape Pi may send, as its scrubbed, normalized query."""
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise Refused("bad_request", "The public search request is invalid.") from None
+    if (not isinstance(doc, dict) or set(doc) != {"v", "action", "query"} or doc.get("v") != PROTOCOL
+            or doc.get("action") != "search"):
+        raise Refused("bad_request", "The public search request is invalid.")
+    try:
+        return research.scrub_query(doc.get("query"))
+    except research.Refused as refused:
+        raise Refused(refused.code, refused.message) from None
+
+
+def read_line(conn: socket.socket, *, limit: int = MAX_REQUEST_BYTES, seconds: float = READ_SECONDS) -> bytes:
+    """One newline-terminated line within `seconds` in total and `limit` bytes, else Refused."""
+    deadline = time.monotonic() + seconds
+    data = b""
+    while b"\n" not in data:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Refused("timeout", "The public search request was not read in time.")
+        conn.settimeout(left)
+        try:
+            chunk = conn.recv(limit + 1 - len(data))
+        except (socket.timeout, TimeoutError):
+            raise Refused("timeout", "The public search request was not read in time.") from None
+        if not chunk:
+            raise Refused("bad_request", "The public search request was incomplete.")
+        data += chunk
+        if len(data) > limit:
+            raise Refused("too_large", "The public search request exceeded its limit.")
+    line, rest = data.split(b"\n", 1)
+    if rest:
+        raise Refused("bad_request", "The public search request is invalid.")
+    return line
+
+
+def ask_console(console_socket: str, session: str, query: str, client: socket.socket | None = None,
+                *, seconds: float = APPROVAL_SECONDS) -> str:
+    """Show the request in the Console and wait for the owner's decision on this connection.
+    If `client` (Pi's connection) closes or sends anything, the request is withdrawn."""
+    console = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        console.settimeout(2)
+        console.connect(console_socket)
+    except OSError:
+        console.close()
+        raise Refused("console_unavailable", "The Console is not running, so nobody can approve this search; "
+                      "no provider request was made. Local planning can continue.") from None
+    with console:
+        console.sendall(json.dumps({"v": 1, "session": session, "query": query},
+                                   ensure_ascii=False).encode("utf-8") + b"\n")
+        deadline = time.monotonic() + seconds
+        data = b""
+        watched = [console] + ([client] if client is not None else [])
+        while b"\n" not in data:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Refused("expired", DECISIONS["expired"])
+            ready, _, _ = select.select(watched, [], [], left)
+            if client is not None and client in ready:
+                raise Refused("cancelled", "The search was cancelled; no provider request was made.")
+            if console in ready:
+                chunk = console.recv(MAX_DECISION_BYTES + 1 - len(data))
+                if not chunk:
+                    break
+                data += chunk
+                if len(data) > MAX_DECISION_BYTES:
+                    break
+    try:
+        decision = json.loads(data.split(b"\n", 1)[0].decode("utf-8")).get("decision")
+    except (UnicodeDecodeError, ValueError, AttributeError):
+        decision = None
+    if decision == "approved":
+        return decision
+    code = decision if decision in DECISIONS else "unavailable"
+    raise Refused(code, DECISIONS[code])
+
+
+def search(query: str, key: str, *, search_fn=None) -> dict:
+    """One provider request for the approved query: bounded snippets and public URLs, no page fetch."""
     deadline = time.monotonic() + research.MAX_TOTAL_SECONDS
     request = research.brave_search if search_fn is None else search_fn
-    items = request(safe_query, key.strip(), deadline=deadline)[:research.MAX_RESULTS]
+    items = request(query, key, deadline=deadline)[:research.MAX_RESULTS]
     citations = []
     for index, item in enumerate(items, 1):
-        if time.monotonic() >= deadline:
-            raise Refused("timeout", "Public search reached its time limit.")
         if not isinstance(item, dict):
             continue
         title = signals.clean_excerpt(str(item.get("title", "")), limit=300) or ""
@@ -123,105 +176,83 @@ def search(query: object, token: object, *, env: dict[str, str] | None = None,
         citations.append({"id": str(index), "title": title, "url": url,
                           "accessed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                           "search_snippet": snippet})
-    return {"query": safe_query, "provider": "brave", "citations": citations}
+    return {"query": query, "provider": "brave", "citations": citations}
 
 
-def handle(payload: object, *, env: dict[str, str] | None = None,
-           search_fn=None, now: float | None = None) -> dict:
-    if not isinstance(payload, dict) or set(payload) - {"action", "query", "grant"}:
-        raise Refused("bad_request", "The public search request is invalid.")
-    action = payload.get("action")
-    if action == "preview" and set(payload) == {"action", "query"}:
-        session_facts(env)
-        return {"query": research.scrub_query(payload.get("query"))}
-    if action == "authorize" and set(payload) == {"action", "query"}:
-        return {"grant": authorize(payload.get("query"), env=env, now=now)}
-    if action == "search" and set(payload) == {"action", "query", "grant"}:
-        return search(payload.get("query"), payload.get("grant"), env=env, now=now, search_fn=search_fn)
-    raise Refused("bad_request", "The public search request is invalid.")
+class Broker:
+    def __init__(self, *, session: str, console_socket: str, key: str | None, key_problem: str = "",
+                 search_fn=None, read_seconds: float = READ_SECONDS, approval_seconds: float = APPROVAL_SECONDS):
+        self.session = session
+        self.console_socket = console_socket
+        self._key = key
+        self.key_problem = key_problem or ("" if key else "provider_unconfigured")
+        self.search_fn = search_fn
+        self.read_seconds = read_seconds
+        self.approval_seconds = approval_seconds
+        self.slots = threading.BoundedSemaphore(MAX_CONCURRENT)
 
+    def answer(self, conn: socket.socket) -> dict:
+        line = read_line(conn, seconds=self.read_seconds)
+        query = parse_request(line)
+        if self._key is None:
+            if self.key_problem == "unsafe_key":
+                raise Refused("unsafe_key", "The host's search key could not be delivered safely, so public search "
+                              "is unavailable; local planning can continue.")
+            raise Refused("provider_unconfigured", "Public search is not configured on this host; local planning can continue.")
+        ask_console(self.console_socket, self.session, query, conn, seconds=self.approval_seconds)
+        return search(query, self._key, search_fn=self.search_fn)
 
-def main() -> int:
-    if len(sys.argv) == 3 and sys.argv[1] == "--serve":
-        return serve(sys.argv[2])
-    if len(sys.argv) == 3 and sys.argv[1] == "--wait":
-        return wait_for_socket(sys.argv[2])
-    try:
-        raw = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
-        if len(raw) > MAX_REQUEST_BYTES:
-            raise Refused("bad_request", "The public search request exceeded its limit.")
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            raise Refused("bad_request", "The public search request is invalid.") from None
-        result = handle(payload)
-        print(json.dumps({"ok": True, "result": result}, ensure_ascii=False))
-        return 0
-    except Refused as refused:
-        print(json.dumps({"ok": False, "error": {"code": refused.code, "message": refused.message}}, ensure_ascii=False))
-        return 1
-    except Exception:
-        print(json.dumps({"ok": False, "error": {"code": "provider_unavailable", "message": "Public search could not be completed."}}, ensure_ascii=False))
-        return 1
-
-
-def serve(socket_path: str) -> int:
-    """Keep the provider credential in a host-side process, outside Pi's environment."""
-    path = Path(socket_path)
-    if path.exists():
-        raise SystemExit("public search bridge socket path already exists")
-
-    class Handler(socketserver.StreamRequestHandler):
-        def handle(self):
-            raw = self.rfile.readline(MAX_REQUEST_BYTES + 1)
+    def handle(self, conn: socket.socket) -> None:
+        with conn:
+            if not self.slots.acquire(blocking=False):
+                return reply(conn, {"ok": False, "error": {"code": "busy",
+                                    "message": "Two public searches are already running; try again later."}})
             try:
-                if len(raw) > MAX_REQUEST_BYTES or not raw.endswith(b"\n"):
-                    raise Refused("bad_request", "The public search request exceeded its limit.")
-                payload = json.loads(raw.decode("utf-8"))
-                result = handle_request(payload)
-                response = {"ok": True, "result": result}
-            except Refused as refused:
-                response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
-            except (UnicodeDecodeError, ValueError):
-                response = {"ok": False, "error": {"code": "bad_request", "message": "The public search request is invalid."}}
-            except Exception:
-                response = {"ok": False, "error": {"code": "provider_unavailable", "message": "Public search could not be completed."}}
-            self.wfile.write(json.dumps(response, ensure_ascii=False).encode("utf-8") + b"\n")
+                try:
+                    response = {"ok": True, "result": self.answer(conn)}
+                except Refused as refused:
+                    response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
+                except research.Refused as refused:
+                    response = {"ok": False, "error": {"code": refused.code, "message": refused.message}}
+                except Exception:
+                    response = {"ok": False, "error": {"code": "provider_unavailable",
+                                                       "message": "Public search could not be completed."}}
+                reply(conn, response)
+            finally:
+                self.slots.release()
 
-    class Server(socketserver.ThreadingUnixStreamServer):
-        daemon_threads = True
-        allow_reuse_address = False
-
-    server = Server(str(path), Handler)
-    os.chmod(path, 0o600)
-    try:
-        server.serve_forever(poll_interval=0.25)
-    finally:
-        server.server_close()
-        path.unlink(missing_ok=True)
+    def serve(self, socket_path: str) -> int:
+        path = Path(socket_path)
+        if path.exists() or path.is_symlink():
+            raise SystemExit("public search broker socket path already exists")
+        os.chmod(path.parent, 0o700)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old = os.umask(0o177)
         try:
-            shutil.rmtree(grants_dir())
-        except (OSError, Refused):
-            pass
-    return 0
+            server.bind(str(path))
+        finally:
+            os.umask(old)
+        os.chmod(path, 0o600)
+        server.listen(8)
+        try:
+            while True:
+                conn, _ = server.accept()
+                threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+        finally:
+            server.close()
+            path.unlink(missing_ok=True)
 
 
-def handle_request(payload: object) -> dict:
-    if not isinstance(payload, dict) or set(payload) - {"action", "query", "grant"}:
-        raise Refused("bad_request", "The public search request is invalid.")
-    action = payload.get("action")
-    if action == "preview" and set(payload) == {"action", "query"}:
-        session_facts()
-        return {"query": research.scrub_query(payload.get("query"))}
-    if action == "authorize" and set(payload) == {"action", "query"}:
-        return {"grant": authorize(payload.get("query"))}
-    if action == "search" and set(payload) == {"action", "query", "grant"}:
-        return search(payload.get("query"), payload.get("grant"))
-    raise Refused("bad_request", "The public search request is invalid.")
+def reply(conn: socket.socket, response: dict) -> None:
+    try:
+        conn.settimeout(2)
+        conn.sendall(json.dumps(response, ensure_ascii=False).encode("utf-8") + b"\n")
+    except OSError:
+        pass
 
 
-def wait_for_socket(socket_path: str) -> int:
-    deadline = time.monotonic() + 5
+def wait_for_socket(socket_path: str, seconds: float = 5) -> int:
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
@@ -229,8 +260,32 @@ def wait_for_socket(socket_path: str) -> int:
             return 0
         except OSError:
             time.sleep(0.025)
-    print("public search bridge did not start", file=sys.stderr)
+    print("public search broker did not start", file=sys.stderr)
     return 1
+
+
+def main(argv: list[str] | None = None, *, search_fn=None) -> int:
+    """`--serve SOCKET --session NAME --console-socket PATH (--key-fd N | --no-key REASON)` or `--wait SOCKET`."""
+    args = list(sys.argv[1:] if argv is None else argv)
+    if len(args) == 2 and args[0] == "--wait":
+        return wait_for_socket(args[1])
+    if len(args) != 8 or args[0] != "--serve" or args[2] != "--session" or args[4] != "--console-socket":
+        print("usage: pi_planner_research.py --serve SOCKET --session NAME --console-socket PATH "
+              "(--key-fd N | --no-key REASON)", file=sys.stderr)
+        return 2
+    socket_path, session, console_socket, how, value = args[1], args[3], args[5], args[6], args[7]
+    if not SESSION_RE.fullmatch(session):
+        print("pi_planner_research.py: invalid session name", file=sys.stderr)
+        return 2
+    if how == "--key-fd" and value.isdigit():
+        key, problem = read_key_fd(int(value))
+    elif how == "--no-key" and value in ("provider_unconfigured", "unsafe_key"):
+        key, problem = None, value
+    else:
+        print("pi_planner_research.py: give --key-fd N or --no-key REASON", file=sys.stderr)
+        return 2
+    broker = Broker(session=session, console_socket=console_socket, key=key, key_problem=problem, search_fn=search_fn)
+    return broker.serve(socket_path)
 
 
 if __name__ == "__main__":

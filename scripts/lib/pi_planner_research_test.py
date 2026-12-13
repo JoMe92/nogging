@@ -1,94 +1,194 @@
-"""One-query consent, session binding and bounded results for Pi's host bridge."""
+"""TASK-PLR-001: the Pi search broker asks the Console and reaches the provider only on owner approval."""
+import json
+import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import pi_planner_research as bridge  # noqa: E402
+import pi_planner_research as broker  # noqa: E402
+
+KEY = "synthetic-provider-key-0123"
 
 
-class BridgeTests(unittest.TestCase):
+class FakeConsole:
+    """A Console approval socket: records each request and answers with `decision`, or holds it."""
+
+    def __init__(self, path: str, decision: str | None = "approved"):
+        self.path = path
+        self.decision = decision
+        self.requests: list[dict] = []
+        self.withdrawn = threading.Event()
+        self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.server.bind(path)
+        self.server.listen(8)
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while True:
+            try:
+                conn, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._one, args=(conn,), daemon=True).start()
+
+    def _one(self, conn):
+        with conn:
+            data = b""
+            while b"\n" not in data:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                data += chunk
+            self.requests.append(json.loads(data))
+            if self.decision is None:
+                if conn.recv(1) == b"":
+                    self.withdrawn.set()
+                return
+            conn.sendall(json.dumps({"decision": self.decision}).encode() + b"\n")
+
+    def close(self):
+        self.server.close()
+
+
+class BrokerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        self.env = {"NOGGING_ROOT": str(self.root), "NOGG_SESSION_NAME": "sf-plan-fixture",
-                    "NOGG_SESSION_ROLE": "planning", "NOGG_SESSION_AUTHORITY": "trusted",
-                    "NOGG_PLANNER_BRAVE_API_KEY": "provider-secret"}
+        self.dir = Path(self.tmp.name)
+        self.calls: list[tuple[str, str]] = []
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_only_the_displayed_scrubbed_query_is_authorized(self):
-        preview = bridge.handle({"action": "preview", "query": "  research password=secret123  "}, env=self.env)
-        self.assertEqual(preview["query"], "research password=***REDACTED***")
-        grant = bridge.handle({"action": "authorize", "query": preview["query"]}, env=self.env)["grant"]
-        sent = []
+    def provider(self, query, key, *, deadline):
+        self.calls.append((query, key))
+        return [{"title": f"Result {i}", "url": f"https://example.com/{i}", "snippet": "s" * 9000} for i in range(9)] + [
+            {"title": "private", "url": "http://127.0.0.1/admin", "snippet": "x"}]
 
-        def fake_provider(query, key, *, deadline):
-            sent.append((query, key))
-            return [{"title": "Result", "url": "https://example.com/a", "snippet": "safe snippet"}]
+    def start(self, decision="approved", key=KEY, problem="", read_seconds=broker.READ_SECONDS, console=True):
+        console_path = str(self.dir / "console.sock")
+        fake = FakeConsole(console_path, decision) if console else None
+        if fake:
+            self.addCleanup(fake.close)
+        b = broker.Broker(session="sf-plan-fixture", console_socket=console_path, key=key, key_problem=problem,
+                          search_fn=self.provider, read_seconds=read_seconds)
+        path = str(self.dir / "runtime" / "broker.sock")
+        os.mkdir(self.dir / "runtime", 0o700)
+        threading.Thread(target=b.serve, args=(path,), daemon=True).start()
+        self.assertEqual(broker.wait_for_socket(path), 0)
+        return path, fake
 
-        result = bridge.handle({"action": "search", "query": preview["query"], "grant": grant},
-                               env=self.env, search_fn=fake_provider)
-        self.assertEqual(sent, [(preview["query"], "provider-secret")])
-        self.assertEqual(result["query"], preview["query"])
-        self.assertNotIn("provider-secret", repr(result))
+    def ask(self, path, payload, *, close_after=False):
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.connect(path)
+        conn.settimeout(10)
+        if payload is not None:
+            conn.sendall(payload if isinstance(payload, bytes) else json.dumps(payload).encode() + b"\n")
+        if close_after:
+            return conn
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        conn.close()
+        return json.loads(data)
 
-    def test_declined_or_expired_grant_makes_no_provider_request(self):
-        calls = []
-        with self.assertRaises(bridge.Refused):
-            bridge.handle({"action": "search", "query": "q", "grant": "0" * 64}, env=self.env,
-                          search_fn=lambda *a, **k: calls.append((a, k)))
-        token = bridge.authorize("q", env=self.env, now=10)
-        with self.assertRaisesRegex(bridge.Refused, "invalid or expired"):
-            bridge.search("q", token, env=self.env, now=10 + bridge.GRANT_TTL,
-                          search_fn=lambda *a, **k: calls.append((a, k)))
-        self.assertEqual(calls, [])
+    def request(self, query="research password=secret123"):
+        return {"v": 1, "action": "search", "query": query}
 
-    def test_grant_cannot_be_replayed_or_used_by_another_session(self):
-        token = bridge.authorize("q", env=self.env)
-        other = {**self.env, "NOGG_SESSION_NAME": "sf-plan-other"}
-        with self.assertRaises(bridge.Refused):
-            bridge.claim(token, "q", env=other)
-        self.assertTrue((bridge.grants_dir(self.env) / f"{token}.json").exists())
-        bridge.claim(token, "q", env=self.env)
-        again = bridge.authorize("q", env=self.env)
-        bridge.claim(again, "q", env=self.env)
-        with self.assertRaises(bridge.Refused):
-            bridge.claim(again, "q", env=self.env)
+    def test_approved_search_sends_only_the_scrubbed_query_and_returns_bounded_snippets(self):
+        path, console = self.start("approved")
+        answer = self.ask(path, self.request("  research   password=secret123 "))
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(console.requests, [{"v": 1, "session": "sf-plan-fixture",
+                                             "query": "research password=***REDACTED***"}])
+        self.assertEqual(self.calls, [("research password=***REDACTED***", KEY)])
+        citations = answer["result"]["citations"]
+        self.assertEqual(len(citations), 5)
+        self.assertTrue(all(len(c["search_snippet"]) <= 4000 and c["url"].startswith("https://") for c in citations))
+        self.assertNotIn(KEY, json.dumps(answer))
 
-    def test_restricted_read_only_and_loop_sessions_cannot_use_the_bridge(self):
-        for changes in ({"NOGG_SESSION_AUTHORITY": "restricted"},
-                        {"NOGG_SESSION_READ_ONLY": "1"},
-                        {"NOGG_SESSION_ROLE": "loop"},
-                        {"NOGG_SESSION_ROLE": "lead"}):
-            with self.subTest(changes=changes), self.assertRaises(bridge.Refused):
-                bridge.handle({"action": "preview", "query": "q"}, env={**self.env, **changes})
+    def test_Pi_confirmation_or_a_same_UID_socket_call_alone_makes_no_provider_request(self):
+        for decision in ("declined", "expired", "unavailable", "refused", "maybe"):
+            with self.subTest(decision=decision):
+                self.tearDown(); self.setUp()
+                path, console = self.start(decision)
+                answer = self.ask(path, self.request("q"))
+                self.assertFalse(answer["ok"])
+                self.assertEqual(len(console.requests), 1)
+                self.assertEqual(self.calls, [])
+        # The old Pi-local consent steps and a self-made grant are not part of the protocol.
+        self.tearDown(); self.setUp()
+        path, console = self.start("approved")
+        for payload in ({"action": "authorize", "query": "q"}, {"v": 1, "action": "search", "query": "q", "grant": "a" * 64},
+                        {"v": 1, "action": "search", "query": "q", "confirmed": True}, {"v": 1, "action": "approve", "query": "q"}):
+            self.assertEqual(self.ask(path, payload)["error"]["code"], "bad_request", payload)
+        self.assertEqual((console.requests, self.calls), ([], []))
 
-    def test_missing_provider_configuration_leaves_local_planning_available(self):
-        token = bridge.authorize("q", env=self.env)
-        with self.assertRaisesRegex(bridge.Refused, "local planning can continue"):
-            bridge.search("q", token, env={k: v for k, v in self.env.items() if k != "NOGG_PLANNER_BRAVE_API_KEY"},
-                          search_fn=lambda *a, **k: self.fail("provider called"))
+    def test_a_missing_console_or_key_leaves_search_unavailable_without_provider_access(self):
+        path, _ = self.start(console=False)
+        self.assertEqual(self.ask(path, self.request("q"))["error"]["code"], "console_unavailable")
+        self.tearDown(); self.setUp()
+        path, console = self.start(key=None, problem="unsafe_key")
+        self.assertEqual(self.ask(path, self.request("q"))["error"]["code"], "unsafe_key")
+        self.tearDown(); self.setUp()
+        path, console = self.start(key=None)
+        error = self.ask(path, self.request("q"))["error"]
+        self.assertEqual(error["code"], "provider_unconfigured")
+        self.assertIn("local planning can continue", error["message"])
+        self.assertEqual((console.requests, self.calls), ([], []))
 
-    def test_bounded_snippets_keep_citation_fields_and_drop_bad_urls(self):
-        token = bridge.authorize("q", env=self.env)
-        rows = [{"title": "T" * 500, "url": "https://example.com/a", "snippet": "S" * 5000}]
-        result = bridge.search("q", token, env=self.env, search_fn=lambda *a, **k: rows)
-        citation = result["citations"][0]
-        self.assertEqual(set(citation), {"id", "title", "url", "accessed_at", "search_snippet"})
-        self.assertEqual(len(citation["title"]), 300)
-        self.assertEqual(len(citation["search_snippet"]), bridge.research.MAX_EXCERPT)
-        self.assertEqual(len(result["citations"]), 1)
+    def test_malformed_partial_oversized_and_timed_out_reads_are_refused(self):
+        path, console = self.start(read_seconds=0.3)
+        cases = [(b"not json\n", "bad_request"), (b"{}\n", "bad_request"),
+                 (json.dumps(self.request("q")).encode() + b"\n{}\n", "bad_request"),
+                 (b"{" + b" " * 5000 + b"}\n", "too_large"),
+                 (b'{"v":1,', "timeout"), (None, "timeout"),
+                 (json.dumps(self.request("x" * 600)).encode() + b"\n", "bad_query")]
+        for payload, code in cases:
+            started = time.monotonic()
+            self.assertEqual(self.ask(path, payload)["error"]["code"], code, payload)
+            self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual((console.requests, self.calls), ([], []))
+        conn = self.ask(path, b'{"v":1,', close_after=True)
+        conn.close()  # a partial request that ends is refused too
+        self.assertEqual(self.calls, [])
 
-    def test_provider_credential_never_enters_preview_or_grant(self):
-        preview = bridge.handle({"action": "preview", "query": "q"}, env=self.env)
-        grant = bridge.handle({"action": "authorize", "query": "q"}, env=self.env)
-        self.assertNotIn("provider-secret", repr(preview))
-        self.assertNotIn("provider-secret", repr(grant))
-        data = (bridge.grants_dir(self.env) / f"{grant['grant']}.json").read_text()
-        self.assertNotIn("provider-secret", data)
+    def test_a_full_concurrency_cap_refuses_another_request(self):
+        path, console = self.start(decision=None)
+        waiting = [self.ask(path, self.request(f"q{i}"), close_after=True) for i in range(2)]
+        deadline = time.monotonic() + 5
+        while len(console.requests) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.ask(path, self.request("third"))["error"]["code"], "busy")
+        self.assertEqual(len(console.requests), 2)
+        for conn in waiting:
+            conn.close()
+        self.assertTrue(console.withdrawn.wait(5), "closing Pi's connection withdraws the Console request")
+        self.assertEqual(self.calls, [])
+
+    def test_the_key_is_read_once_from_a_private_regular_file_and_its_fd_closed(self):
+        key_file = self.dir / "key"
+        key_file.write_text(KEY + "\n")
+        os.chmod(key_file, 0o600)
+        fd = os.open(key_file, os.O_RDONLY)
+        self.assertEqual(broker.read_key_fd(fd), (KEY, ""))
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+        os.chmod(key_file, 0o640)
+        self.assertEqual(broker.read_key_fd(os.open(key_file, os.O_RDONLY)), (None, "unsafe_key"))
+        os.chmod(key_file, 0o600)
+        key_file.write_text("short\n")
+        self.assertEqual(broker.read_key_fd(os.open(key_file, os.O_RDONLY)), (None, "unsafe_key"))
+        read_end, write_end = os.pipe()
+        os.close(write_end)
+        self.assertEqual(broker.read_key_fd(read_end), (None, "unsafe_key"), "a pipe is not a private file")
 
 
 if __name__ == "__main__":
