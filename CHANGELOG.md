@@ -13,7 +13,7 @@ and GitHub Releases for that history.
 
 ### Added
 
-- The Console Planner now records durable chat turns with resumable cursors and deduplicated retries, recovers and forks conversations, and supports export, permanent deletion and retention. It can guide a planning interview, attach validated files and project records, and use either Pi or Claude Code with an explicit client selection and consent before forking between them.
+- The Console Planner now records durable chat turns with resumable cursors and deduplicated retries, recovers and forks conversations, and supports export, permanent deletion and retention. It can guide a planning interview, attach validated files and project records, and use either Pi or Claude Code with an explicit client selection and consent before forking between them. Owners can also search committed project text offline, pin and inspect source evidence with exact path, commit, blob and excerpt references, and review or propose refreshes without silently changing existing citations; lookup excludes Bead history.
 - Per-agent `session_limits` cap concurrent launches for one project on one host. Launches reserve slots under a lock, return reservations after failed starts, and show counts in `doctor` and `session list`; unknown liveness counts as live and lowering a limit stops nothing.
 - `nogg test report` can show read-only costly-test review candidates and an advisory ratio, and comparable full-run timings now include their provenance.
 
