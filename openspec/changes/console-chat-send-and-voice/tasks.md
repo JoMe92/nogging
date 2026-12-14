@@ -22,7 +22,7 @@
 
 ## 5. Dedicated Console phone port
 
-- [ ] TASK-CVS-005 [complex] [security] [~240 loc: security fix for live-host port collision] Keep Console phone access available on its dedicated Tailscale HTTPS port when another app owns the default port. Accept a verified empty Serve configuration; preserve mappings on other ports; refuse conflicts or public Funnel state on the Console port without mutation; include the port in the generated URL and HTTPS Host/Origin checks. Update `docs/console.md` and `docs/security-model.md` with the port and ownership behavior.
+- [ ] TASK-CVS-005 [complex] [security] [~240 loc: security fix for live-host port collision] Use a dedicated Tailscale HTTPS port for Console phone access beside a foreign root listener. Accept verified empty Serve state, preserve mappings on other ports, refuse conflicts or Funnel on the Console port without mutation, and include the port in the URL and Host/Origin checks. Update `docs/console.md` and `docs/security-model.md`.
   Tests: small (empty Serve state, dedicated-port URL and Host/Origin checks, foreign mapping preservation); medium (stub Tailscale CLI: enable beside a foreign port 443 mapping, enable from empty state, refuse a conflicting port 8443 mapping without mutation, disable removes only the Console port).
   Check: console/test/tailscale-serve.test.js; console/test/service.test.js; console/test/login.test.js; scripts/console.test.sh.
 
