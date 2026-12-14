@@ -341,3 +341,15 @@ test('Reads at once are bounded', async () => {
   assert.equal(answers, null, 'the hanging reads are still waiting');
   assert.ok(calls().length <= 4, `${calls().length} processes for 8 requests`);
 });
+
+test('TASK-CAG-001: the session list and page link a supported conversation and send nothing', () => {
+  for (const file of ['views/session.js', 'views/agents.js']) {
+    const source = readFileSync(join(CONSOLE_DIR, 'web', file), 'utf8');
+    assert.match(source, /chatEligible\(/, file);
+    assert.match(source, /href: chatHref\(/, file);
+  }
+  const chatView = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.js'), 'utf8');
+  // Only the existing Orchestrator reply path posts; reading other roles is GET-only.
+  assert.match(chatView, /if \(replyAllowed\(identity\)\)/);
+  assert.doesNotMatch(chatView, /method: 'POST'/);
+});

@@ -359,3 +359,77 @@ test('the reply composer is typed-only when this page offers no microphone (TASK
   assert.equal(findAll(flow.node, hasCls('chat-voice')).length, 0);
   assert.ok(!paths.some((p) => p.includes('chat-voice')), 'no voice request without a microphone');
 });
+
+test('TASK-CAG-001: recorded supervised sessions of each runtime and role offer chat, others do not', async () => {
+  const { chatEligible, chatHref, replyAllowed } = await import('../web/chat.js');
+  for (const harness of ['claude', 'codex', 'pi']) {
+    for (const role of ['orchestrator', 'planning', 'lead', 'specialist:code-reviewer']) {
+      assert.equal(chatEligible({ name: 's-' + harness, harness, role }), true, harness + ' ' + role);
+    }
+  }
+  assert.equal(chatEligible({ name: 'x', harness: 'agy', role: 'lead' }), false);
+  assert.equal(chatEligible({ name: 'x', harness: 'pi', role: 'loop' }), false);
+  assert.equal(chatEligible({ name: 'x', harness: 'pi', role: 'researcher' }), false);
+  assert.equal(chatEligible({ harness: 'pi', role: 'lead' }), false);
+  assert.equal(chatHref('a b/../c'), '#/chat/a%20b%2F..%2Fc');
+  // Reading a Planner, Lead, specialist or Pi conversation adds no sending.
+  assert.equal(replyAllowed({ agent: 'claude', role: 'orchestrator', conversation: 'c' }), true);
+  assert.equal(replyAllowed({ agent: 'codex', conversation: 'c' }), true);
+  for (const role of ['planning', 'lead', 'specialist:x']) assert.equal(replyAllowed({ agent: 'claude', role, conversation: 'c' }), false);
+  assert.equal(replyAllowed({ agent: 'pi', role: 'orchestrator', conversation: 'c' }), false);
+});
+
+test('TASK-CAG-001: unread cursors of different sessions never collide', () => {
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const lead = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  const planner = { session: 'sf-plan-b', agent: 'claude', role: 'planning', conversation: 'c-1' };
+  writeChatCursor(storage, lead, 90);
+  assert.equal(readChatCursor(storage, planner), null);
+  writeChatCursor(storage, planner, 7);
+  assert.equal(readChatCursor(storage, lead), 90);
+  assert.equal(readChatCursor(storage, planner), 7);
+});
+
+test('TASK-CAG-001: a Pi Lead conversation renders as inert text with a Pi sender', () => {
+  const restore = globalThis.document;
+  const panel = createChatPanel({ identity: { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' } });
+  panel.apply({ cursor: 20, first: { cursor: 10, sender: 'owner', text: 'hi' }, latest: { cursor: 20, sender: 'agent', text: '<img src=x onerror=alert(1)>\u202e' },
+    messages: [{ cursor: 10, sender: 'owner', text: 'hi' }, { cursor: 20, sender: 'agent', text: '<img src=x onerror=alert(1)>\u202e' }] });
+  const text = textOf(panel.node);
+  assert.match(text, /Pi/);
+  assert.match(text, /<img src=x onerror=alert\(1\)>/);
+  assert.equal(findAll(panel.node, (node) => node.tagName === 'IMG' || node.tagName === 'img').length, 0);
+  assert.equal(text.includes('\u202e'), false);
+  globalThis.document = restore;
+});
+
+test('TASK-CAG-001: authenticated Planning, Lead and specialist reads on every runtime call only nogg api chat', async () => {
+  for (const agent of ['claude', 'codex', 'pi']) {
+    for (const role of ['orchestrator', 'planning', 'lead', 'specialist:test-runner']) {
+      const name = `s-${agent}-${role.replace(/[^a-z-]/g, '-')}`;
+      const calls = [];
+      const answer = { identity: { session: name, agent, role, conversation: 'id' }, first: null, latest: null,
+        messages: [], cursor: 0, floor: 0, truncated: false };
+      const endpoint = await serverFor({ authorized: true, call: async (verb, args) => { calls.push([verb, args]); return answer; } });
+      const read = await send({ ...endpoint, path: `/api/v1/chat/${name}` });
+      assert.equal(read.status, 200);
+      const gap = await send({ ...endpoint, path: `/api/v1/chat/${name}/events?cursor=0` });
+      assert.equal(gap.status, 200);
+      assert.deepEqual(calls, [['chat', [name]], ['chat', [name, '--cursor', '0']]]);
+      // A read never reaches a send, steer, stop or other session action.
+      const post = await send({ ...endpoint, method: 'POST', path: `/api/v1/chat/${name}` });
+      assert.notEqual(post.status, 200);
+      assert.equal(calls.length, 2);
+    }
+  }
+});
+
+test('TASK-CAG-001: an unverifiable Pi transcript is refused without leaking its source', async () => {
+  const endpoint = await serverFor({ authorized: true, call: async () => {
+    const error = new Error('/home/x/.pi/agent/sessions/secret.jsonl'); error.code = 'pi_identity_unverified'; throw error; } });
+  const refused = await send({ ...endpoint, path: '/api/v1/chat/sf-lead-pi' });
+  assert.equal(refused.status, 503);
+  assert.equal(JSON.parse(refused.body).error.code, 'pi_identity_unverified');
+  assert.doesNotMatch(refused.body, /secret\.jsonl/);
+});

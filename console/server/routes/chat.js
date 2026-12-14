@@ -1,9 +1,11 @@
-// Authenticated, read-only transcript reads for one recorded orchestrator session. The versioned
+// Authenticated, read-only transcript reads for one recorded supervised session (Orchestrator,
+// Planning, Lead or specialist; Claude, Codex, or Pi with an exactly matched transcript). The versioned
 // nogg API owns session and file access; no request reaches an agent runtime or changes its record.
 
 const PATH = /^\/api\/v1\/chat\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(\/events)?$/;
 const ERROR_TEXT = Object.freeze({
-  unknown_session: 'no recorded Claude or Codex orchestrator session has that name',
+  unknown_session: 'no recorded supervised Claude, Codex or Pi session has that name',
+  pi_identity_unverified: 'the Pi conversation cannot be matched exactly to this session',
   transcript_missing: 'the recorded conversation is not available on this host',
   transcript_unavailable: 'the recorded conversation cannot be read safely',
   bad_cursor: 'the chat cursor must be a non-negative integer',
