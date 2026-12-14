@@ -211,3 +211,20 @@ test('the Inbox keeps one panel per blocked Lead and reads its question only whe
   for (let i = 0; i < 12; i += 1) slots.nodeFor({ kind: 'session-blocked', key: `session-blocked/sf-lead-${i}`, since: 'x' });
   assert.equal(slots.size(), PANEL_LIMIT);
 });
+
+test('A sent answer shows completion', async () => {
+  const panel = createAnswerPanel({ name: 'sf-lead-a', run: async () => ({ state: 'done', message: 'The worker received the answer.' }),
+    reload: () => {}, randomUUID: () => '00000000-0000-4000-8000-000000000009' });
+  panel.update(reading());
+  const area = find(panel.node, (n) => n.tag === 'textarea');
+  area.value = 'go ahead';
+  area.listeners.input[0]();
+  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
+  const done = () => find(panel.node, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
+  assert.ok(done(), 'a completion notice in the session\'s panel');
+  assert.equal(done().getAttribute('role'), 'status');
+  assert.match(textOf(done()), /Answer sent to sf-lead-a.*The worker received the answer\./);
+  // The reading after the answer shows the question resolved: the completion stays.
+  panel.update(reading({ question: null, answerable: false, reason: 'no_question' }));
+  assert.match(textOf(done()), /Answer sent to sf-lead-a/);
+});
