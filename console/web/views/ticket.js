@@ -33,6 +33,7 @@ import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
+import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
   sendBackOffer, sendBackProgress,
@@ -669,6 +670,14 @@ registerView('ticket', {
       if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
+    // The Work record (TASK-CDB-003) is read on its own after the fields are shown, so a slow
+    // token store never holds the ticket back. A newer read replaces an older one's answer.
+    let workReads = 0;
+    const loadWorkRecord = () => {
+      const mine = ++workReads;
+      attachWorkRecord(body, () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}/work-record`),
+        () => !closed && mine === workReads);
+    };
     const load = async () => {
       if (closed || reading) return;
       reading = true;
@@ -689,6 +698,7 @@ registerView('ticket', {
         body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onKeep: keep, onAccept: accept,
           onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask }));
         follow();
+        loadWorkRecord();
         status.textContent = `Read at ${new Date().toLocaleTimeString()}${result.body.stale ? '; the last refresh failed, so this is the last good read' : ''}. Press Refresh to read again.`;
       }
       reading = false;

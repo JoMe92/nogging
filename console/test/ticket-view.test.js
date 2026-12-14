@@ -18,6 +18,7 @@ class FakeNode {
   addEventListener(type, handler) { this.listeners.push(type); this.handlers[type] = handler; }
   appendChild(child) { this.children.push(child); return child; }
   append(...nodes) { this.children.push(...nodes); }
+  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); return child; }
   get firstChild() { return this.children[0] ?? null; }
 }
 globalThis.document = {
@@ -28,6 +29,8 @@ globalThis.document = {
 const { ticketNodes, stageSection } = await import('../web/views/ticket.js');
 const { card, columnsNodes } = await import('../web/views/board.js');
 const { roadmapNodes } = await import('../web/views/roadmap.js');
+const workRecord = await import('../web/ticket-work-record.js');
+const { default: workRecordRoute, MAX_IN_FLIGHT } = await import('../server/routes/work-record.js');
 
 const walk = (node, visit) => {
   visit(node);
@@ -265,4 +268,85 @@ test('the stage section is left out for an execution Bead and a closed ticket ha
   assert.match(closed, /Next step: none/);
   assert.match(closed, /the ticket is closed/);
   assert.match(closed, /Done: now/);
+});
+
+// TASK-CDB-003: the Work record section of the ticket page.
+const at = '2026-12-14T09:00:00Z';
+const record = {
+  bead_id: 'SPEC-ab12',
+  commits: { state: 'fresh', as_of: at, totals: { commits: 2, production_lines: 132, test_lines: 80 }, items: [
+    { sha: '1'.repeat(40), subject: `feat: ${HOSTILE} [SPEC-ab12]`, at, production_lines: 120, test_lines: 80 },
+    { sha: '2'.repeat(40), subject: 'docs: two [SPEC-ab12]', at, production_lines: 12, test_lines: 0 }] },
+  sessions: { state: 'fresh', as_of: at, host_local: true, items: [
+    { name: 'lead-1', agent: 'pi', requested_model: 'm', role: 'lead', state: 'running', started_at: at, ended_at: null, duration_seconds: 3700, duration_word: 'Running' }] },
+  tokens: { state: 'fresh', as_of: at, usage: 'no_usage_event', events: 0, tokens: null, unknown: null },
+  tests: { state: 'fresh', as_of: at, stages: [{ stage: 'changed', seconds: 42.5, runs: 3 }] },
+};
+const allText = (nodes) => texts(nodes).join(' | ');
+
+test('A slow token store does not hold the ticket back', async () => {
+  const body = new FakeNode('div');
+  body.append(...ticketNodes(ticket));
+  const before = body.children.length;
+  let answer;
+  const { section, done } = workRecord.attachWorkRecord(body, () => new Promise((resolve) => { answer = resolve; }));
+  // The fields are on the page and the Work record waits in its loading state.
+  assert.equal(body.children.length, before + 1);
+  assert.ok(allText(body.children.slice(0, before)).includes('Fields'));
+  assert.match(allText([section]), /Still loading\./);
+  await new Promise((resolve) => setImmediate(resolve));
+  answer({ body: { data: { ...record, tokens: { state: 'stale', as_of: at, reason: 'busy', usage: null, events: null, tokens: null, unknown: null } } } });
+  await done;
+  assert.match(allText([section]), /the data may be stale/);
+  assert.doesNotMatch(allText([section]), /Still loading/);
+});
+
+test('An execution Bead shows its commits, oldest first, with totals; markup in a subject stays text', () => {
+  const nodes = workRecord.workRecordNodes({ data: record });
+  const text = allText(nodes);
+  assert.ok(text.indexOf('feat:') < text.indexOf('docs: two'));
+  assert.match(text, /Total \(2\) \|  \| 132 \| 80/);
+  assert.ok(texts(nodes).includes(`feat: ${HOSTILE} [SPEC-ab12]`));
+  assert.ok(!tags(nodes).includes('img'));
+  assert.match(text, /Running \(1 h 01 min\)/);
+  assert.match(text, /No usage event/);
+  assert.doesNotMatch(text, /assignee/i);
+});
+
+test('each block says why it is empty and shows no list', () => {
+  const loading = allText(workRecord.workRecordNodes({ loading: true }));
+  assert.equal(loading.match(/Still loading\./g).length, 4);
+  const empty = workRecord.workRecordNodes({ data: {
+    commits: { state: 'unavailable', as_of: at, reason: 'git_unavailable', items: [], totals: null },
+    sessions: { state: 'absent', as_of: at, host_local: true, items: [] },
+    tokens: { state: 'absent', as_of: at, usage: null, events: null, tokens: null, unknown: null },
+    tests: { state: 'absent', as_of: at, stages: [] } } });
+  const text = allText(empty);
+  assert.match(text, /Could not be read\./);
+  assert.match(text, /Session records are local to the host/);
+  assert.match(text, /Not available here/);
+  assert.ok(!tags(empty).includes('table'), 'no list without data');
+  assert.doesNotMatch(text, /\b0\b/, 'empty never reads as zero');
+  assert.match(allText(workRecord.workRecordNodes({ failure: 'The Console did not answer.' })), /Press Refresh to try again/);
+});
+
+test('the fifth parallel work-record read is told to try again', async () => {
+  const pending = [];
+  const nogg = { call: (verb, args) => new Promise((resolve) => pending.push(() => resolve({ verb, args }))) };
+  const answers = [];
+  const ctx = (id) => ({ params: { id }, deps: { nogg }, req: { method: 'GET' },
+    sendJson: (status, body, headers) => answers.push({ status, body, headers }) });
+  const held = Array.from({ length: MAX_IN_FLIGHT }, () => workRecordRoute.handle(ctx('SPEC-ab12')));
+  await workRecordRoute.handle(ctx('SPEC-ab12'));
+  assert.equal(MAX_IN_FLIGHT, 4);
+  assert.deepEqual(answers.map((a) => a.status), [429]);
+  assert.equal(answers[0].headers['Retry-After'], '1');
+  assert.equal(pending.length, 4, 'the fifth read started no process');
+  pending.forEach((go) => go());
+  await Promise.all(held);
+  assert.deepEqual(answers.slice(1).map((a) => a.status), [200, 200, 200, 200]);
+  assert.equal(workRecordRoute.match('/api/v1/tickets/..%2Fx/work-record').id, null);
+  await workRecordRoute.handle(ctx(null));
+  assert.equal(answers.at(-1).status, 404);
+  assert.equal(pending.length, 4, 'a malformed id starts no process');
 });

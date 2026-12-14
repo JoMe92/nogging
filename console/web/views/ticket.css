@@ -67,3 +67,7 @@
 /* Touch targets (TASK-CUX-002): every Ticket link is at least --target (44 px) high;
    the actions are the shared 44 px buttons. */
 .detail-section a, .detail-back a { display: inline-flex; align-items: center; min-height: var(--target); }
+/* The Work record (TASK-CDB-003): one block per source, each with its source line. */
+.work-record-block { margin: 0 0 var(--space-4); }
+.work-record-block h3 { margin: 0 0 var(--space-2); font-size: var(--type-3); }
+.work-record-source { margin: 0 0 var(--space-2); color: var(--text-2); overflow-wrap: anywhere; }
