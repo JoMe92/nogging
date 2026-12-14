@@ -16,7 +16,7 @@ const ids = (column) => column.tickets.map((t) => t.id);
 
 test('the five status columns are in order and hold their Beads', () => {
   const columns = boardColumns(TICKETS, { ...DEFAULT_FILTERS, kind: 'all' });
-  assert.deepEqual(columns.map((c) => c.title), ['Open', 'In progress', 'Blocked', 'Deferred', 'Closed']);
+  assert.deepEqual(columns.map((c) => c.title), ['Offen', 'In Arbeit', 'Blockiert', 'Zurückgestellt', 'Geschlossen']);
   assert.deepEqual(columns.map((c) => c.status), COLUMNS.map((c) => c.status));
   assert.deepEqual(ids(columns[0]), ['SPEC-ab12', 'SPEC-ef56', 'SPEC-kl12']);
   assert.deepEqual(ids(columns[1]), ['SPEC-e002']);
@@ -79,7 +79,7 @@ test('a card shows priority, type, labels, counts, ready mark, change and stage'
   const facts = cardFacts({ ...TICKETS[0], priority: 1, ready: true, blocker_count: 1, dependent_count: 3 });
   assert.deepEqual(facts, {
     priority: 'P1', type: 'task', labels: ['nogg:change:board-filters'], counts: ['1 blocker', '3 dependents'],
-    ready: true, change: 'board-filters', stage: 'Plan review', execution: false, next: true,
+    ready: true, change: 'board-filters', stage: 'Planprüfung', execution: false, next: true,
   });
   const execution = cardFacts(TICKETS.find((t) => t.id === 'SPEC-e002'));
   assert.equal(execution.stage, '', 'an execution Bead has no ticket stage');
@@ -92,30 +92,30 @@ test('a card shows priority, type, labels, counts, ready mark, change and stage'
 
 test('stages and statuses read as words, and an unknown one shows its own name', () => {
   assert.deepEqual(['none', 'planning', 'planner-ended', 'plan-review', 'in-work', 'review', 'done'].map(stageLabel),
-    ['No plan yet', 'Planning', 'Planner ended', 'Plan review', 'In work', 'Review', 'Done']);
+    ['Noch kein Plan', 'Planung', 'Planung beendet', 'Planprüfung', 'In Arbeit', 'Prüfung', 'Erledigt']);
   assert.equal(stageLabel('shiny-new-stage'), 'shiny-new-stage');
   assert.equal(stageLabel(null), '');
-  assert.equal(statusLabel('in_progress'), 'In progress');
+  assert.equal(statusLabel('in_progress'), 'In Arbeit');
   assert.equal(statusLabel('hooked_up'), 'hooked up');
-  assert.equal(statusLabel(undefined), 'Unknown');
+  assert.equal(statusLabel(undefined), 'Unbekannt');
 });
 
 test('a ticket link and the detail fields', () => {
   assert.equal(ticketHref('SPEC-ab12'), '#/ticket/SPEC-ab12');
   assert.equal(ticketHref('a/b'), '#/ticket/a%2Fb');
   const fields = ticketFields(example('ticket'));
-  assert.deepEqual(fields.map((f) => f.label), ['Status', 'Priority', 'Type', 'Kind', 'Stage', 'Change', 'Ready', 'Created', 'Updated']);
-  assert.deepEqual(fields.find((f) => f.label === 'Stage'), { label: 'Stage', value: 'Plan review' });
-  assert.ok(!fields.some((f) => f.label === 'Closed'), 'an empty value is skipped');
+  assert.deepEqual(fields.map((f) => f.label), ['Status', 'Priorität', 'Typ', 'Art', 'Phase', 'Änderung', 'Bereit', 'Erstellt', 'Aktualisiert']);
+  assert.deepEqual(fields.find((f) => f.label === 'Phase'), { label: 'Phase', value: 'Planprüfung' });
+  assert.ok(!fields.some((f) => f.label === 'Geschlossen'), 'an empty value is skipped');
 });
 
 test('the roadmap counts tasks done of total', () => {
   const { changes } = example('roadmap');
   const head = ({ done, total, text, percent }) => ({ done, total, text, percent });
-  assert.deepEqual(head(progressOf(changes[0])), { done: 1, total: 3, text: '1 of 3', percent: 33 });
+  assert.deepEqual(head(progressOf(changes[0])), { done: 1, total: 3, text: '1 von 3', percent: 33 });
   assert.equal(progressOf(changes[0]).facts, '', 'an older answer carries no counters and no facts');
-  assert.deepEqual(progressOf({ tasks_done: 9, tasks_total: 5 }).text, '5 of 5', 'done never exceeds the total');
-  assert.deepEqual(head(progressOf({ tasks_done: 0, tasks_total: 0 })), { done: 0, total: 0, text: '0 of 0', percent: 0 });
+  assert.deepEqual(progressOf({ tasks_done: 9, tasks_total: 5 }).text, '5 von 5', 'done never exceeds the total');
+  assert.deepEqual(head(progressOf({ tasks_done: 0, tasks_total: 0 })), { done: 0, total: 0, text: '0 von 0', percent: 0 });
   const line = taskLine(changes[0].tasks[0]);
   assert.deepEqual(line, { id: 'TASK-BF-001', done: true, text: 'Filters narrow the board.', facts: 'standard · security · ~750 loc', beadId: 'SPEC-e001', beadStatus: 'closed',
     unresolved: '', candidates: [], mirror: '', note: '' });
@@ -148,5 +148,5 @@ test('direction overrides and zero-width characters never reach a title, id or l
   assert.equal(plainText('naïve — "ok" 日本語\ttab\nline'), 'naïve — "ok" 日本語\ttab\nline', 'ordinary text is untouched');
   const facts = cardFacts({ ...TICKETS[0], labels: ['a\u202Eb'], type: 'ta\u200bsk', change: 'c\u2067h' });
   assert.deepEqual([facts.labels, facts.type, facts.change], [['ab'], 'task', 'ch']);
-  assert.equal(ticketFields({ status: 'open', type: 'x\u202Ey' }).find((f) => f.label === 'Type').value, 'xy');
+  assert.equal(ticketFields({ status: 'open', type: 'x\u202Ey' }).find((f) => f.label === 'Typ').value, 'xy');
 });

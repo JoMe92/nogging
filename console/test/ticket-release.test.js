@@ -74,7 +74,7 @@ const SCOPE = { tasks: ['TASK-BF-001'], access: 'default', max_leads: 5 };
 test('The controls follow the stage and the remaining ready count', () => {
   const six = [1, 2, 3, 4, 5, 6].map((n) => bead(n));
   assert.equal(releaseOffer(ticket('plan-review', six)).label, 'Release plan');
-  assert.equal(buttons(releaseSection(ticket('plan-review', six)))[0].children[0].text, 'Release plan');
+  assert.equal(buttons(releaseSection(ticket('plan-review', six)))[0].children[0].text, 'Plan freigeben');
   const after = [bead(1, { status: 'in_progress', ready: false, sessions: [lead('lead-1', 'SPEC-e001')] }),
     bead(2, { sessions: [lead('lead-2', 'SPEC-e002')] }), bead(3), bead(4)];
   assert.equal(releaseOffer(ticket('in-work', after, RELEASED)).label, 'Start next ready tasks (2)');
@@ -103,7 +103,7 @@ test('The controls follow the stage and the remaining ready count', () => {
       dependency_wiring: { status: 'matches', expected: ['TASK-BF-002 → TASK-BF-001'],
         unexpected: ['TASK-BF-003 → TASK-BF-001'] } } } };
   assert.equal(releaseOffer(extraDependency).label, 'Release plan', 'extra edges do not hide release when required edges are present');
-  assert.match(texts(releaseSection({ ...ticket('none', []), plan: { change: null } })), /Nothing to release/);
+  assert.match(texts(releaseSection({ ...ticket('none', []), plan: { change: null } })), /Eine Freigabe ist erst möglich/);
   // An ended Lead does not hold its Bead.
   const ended = [bead(1, { sessions: [lead('lead-1', 'SPEC-e001', 'ended', 'stopped')] })];
   assert.equal(releaseOffer(ticket('in-work', ended, RELEASED)).label, 'Start next ready tasks (1)');
@@ -451,7 +451,7 @@ test('the release section offers the scope and a separate Keep in backlog choice
   const boxes = [];
   walk(section, (n) => { if (n.tag === 'input' && n.attrs['data-scope-task']) boxes.push(n); });
   assert.deepEqual(boxes.map((n) => n.attrs['data-scope-task']), ['TASK-BF-001', 'TASK-BF-002']);
-  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Release plan', 'Keep in backlog']);
+  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Plan freigeben', 'Im Rückstand behalten']);
   assert.match(BACKLOG_TEXT, /nothing was released and no Lead started/);
 });
 

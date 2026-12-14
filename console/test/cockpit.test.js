@@ -42,7 +42,7 @@ test('Both addresses open Agents', () => {
     assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['agents'], hash);
   }
   const agents = getView('agents');
-  assert.equal(agents.title, 'Agents');
+  assert.equal(agents.title, 'Agenten');
   assert.equal(typeof agents.render, 'function');
   assert.equal(getView('overview'), undefined, 'the old view name is gone; only the address stays');
 });
@@ -220,12 +220,12 @@ test('The Agents page shows each agent\'s line, and says when the answer is unav
   const sessions = { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] };
   const answer = { fetched_at: '2026-12-11T11:59:30Z', stale: false, live: false, data: sessions, error: null, loops: { loops: [] } };
   const text = textOf(agentsNodes({ ...answer, capabilities: capabilities() }, NOW));
-  assert.match(text, /What each agent may do/);
+  assert.match(text, /Was die einzelnen Agenten dürfen/);
   assert.match(text, /Pi runs without OS isolation; its limits come from the guard/);
   assert.match(text, /Push: no, enforced by the guard/);
-  assert.match(text, /never enforced/);
-  assert.doesNotMatch(textOf(agentsNodes(answer, NOW)), /What each agent may do/, 'nothing before the first read');
-  assert.match(textOf(capabilitiesSection(null)), /The agent capabilities are not available/);
+  assert.match(text, /nicht erzwungen/);
+  assert.doesNotMatch(textOf(agentsNodes(answer, NOW)), /Was die einzelnen Agenten dürfen/, 'nothing before the first read');
+  assert.match(textOf(capabilitiesSection(null)), /Die Agentenfunktionen sind nicht verfügbar/);
   const hostile = capabilities();
   hostile.agents[2].capabilities.push.reason = '<img src=x onerror=alert(1)>';
   hostile.agents[2].profile = '<img src=x>';

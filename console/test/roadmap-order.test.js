@@ -40,7 +40,7 @@ test('Parallel work is side by side', () => {
   assert.deepEqual(steps.map((s) => s.getAttribute('data-step')), ['1', '2']);
   assert.deepEqual(itemsOf(steps[0]), ['alpha', 'beta']);
   assert.deepEqual(itemsOf(steps[1]), ['gamma', 'delta']);
-  assert.deepEqual(steps.map((s) => textOf(find(s, (n) => hasClass(n, 'order-step-title')))), ['Step 1', 'Step 2']);
+  assert.deepEqual(steps.map((s) => textOf(find(s, (n) => hasClass(n, 'order-step-title')))), ['Schritt 1', 'Schritt 2']);
   assert.doesNotMatch(textOf(chart), /\d{4}-\d{2}-\d{2}|\b\d+ ?(days?|hours?|weeks?|h|d)\b/i, 'no date and no duration');
 });
 
@@ -60,15 +60,16 @@ test('A phone shows steps as a list above the list of changes', () => {
 test('The suggested, waiting, warning and conflict marks are text', () => {
   const chart = chartOf(data());
   const item = (n) => find(chart, (x) => hasClass(x, 'order-item') && x.getAttribute('data-change') === n);
-  assert.match(textOf(item('beta')), /Suggested/);
-  assert.doesNotMatch(textOf(item('alpha')), /Suggested/, 'a recorded placement carries no mark');
-  assert.match(textOf(item('gamma')), /Waits on alpha: SPEC-c1 \(TASK-C-001\) waits on SPEC-a1 \(TASK-A-001\)/);
-  assert.match(textOf(item('gamma')), /Conflicts with beta: both rewrite the router/);
-  assert.match(textOf(item('beta')), /Conflicts with gamma: both rewrite the router/);
-  assert.match(textOf(item('delta')), /Warning: now waits on alpha; move it/);
+  assert.match(textOf(item('beta')), /Vorgeschlagen/);
+  assert.doesNotMatch(textOf(item('alpha')), /Vorgeschlagen/, 'a recorded placement carries no mark');
+  assert.match(textOf(item('gamma')), /Wartet auf alpha: SPEC-c1 \(TASK-C-001\) waits on SPEC-a1 \(TASK-A-001\)/);
+  assert.match(textOf(item('gamma')), /Konflikte mit beta: both rewrite the router/);
+  assert.match(textOf(item('beta')), /Konflikte mit gamma: both rewrite the router/);
+  assert.match(textOf(item('delta')), /Warnung: now waits on alpha; move it/);
   assert.match(textOf(item('delta')), /through SPEC-b1/);
-  assert.equal(textOf(find(chart, (n) => hasClass(n, 'order-note'))), ORDER_NOTE);
-  assert.match(ORDER_NOTE, /does not yet steer which work starts/);
+  const note = textOf(find(chart, (n) => hasClass(n, 'order-note')));
+  assert.match(note, /Die Reihenfolge hält .* fest/);
+  assert.match(note, /Sie steuert noch nicht, welche Arbeit startet/);
 });
 
 test('Hostile text stays text and the chart has no control', () => {
@@ -87,7 +88,7 @@ test('The model reads a missing, empty or odd order without failing', () => {
   assert.equal(orderModel({}), null);
   assert.equal(orderSection(undefined), null, 'an older server has no chart');
   assert.equal(orderModel({ version: 0, steps: [] }).empty, true);
-  assert.match(textOf(orderSection({ version: 0, steps: [] })), /No change is open\./);
+  assert.match(textOf(orderSection({ version: 0, steps: [] })), /Keine Änderung ist offen\./);
   const odd = orderModel({ steps: [null, { step: 'x', changes: [null, { name: 'a' }] }], dependencies: [null], warnings: 'no', conflicts: [{ changes: ['a'] }] });
   assert.deepEqual(odd.steps.map((s) => [s.number, s.items.map((i) => i.name)]), [[1, ['a']]], 'a step with no valid number is numbered by its place');
   assert.equal(evidenceText(null), '');
@@ -151,15 +152,15 @@ test('The browser check follows the rules of nogg', () => {
 test('The refusal is shown as the reason, and every ended move reads the order again', () => {
   const reason = 'c must not run in parallel with a: c depends on a (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
   assert.deepEqual(moveOutcome({ state: 'refused', code: 'must_not_run_in_parallel', message: reason }),
-    { kind: 'warning', text: `Not moved: ${reason}`, reread: true });
+    { kind: 'warning', text: `Nicht verschoben: ${reason}`, reread: true });
   const stale = moveOutcome({ state: 'refused', code: 'plan_changed', message: 'the plan is at version 5, not 4; read the order again' });
   assert.equal(stale.reread, true);
-  assert.match(stale.text, /^The order changed since it was read \(the plan is at version 5, not 4; read the order again\)\. The newer order is shown/);
+  assert.match(stale.text, /^Die Reihenfolge hat sich seit dem Lesen geändert/);
   assert.equal(moveOutcome({ state: 'done', code: 'ok', message: 'moved d to a new step 1 (plan version 1)' }).text,
     'Moved d to a new step 1 (plan version 1).');
   assert.equal(moveOutcome({ state: 'refused', code: 'unchanged', message: 'x' }).kind, 'info');
   assert.deepEqual(moveOutcome({ state: 'failed', code: 'timeout', message: 'nogg ticket roadmap did not answer' }),
-    { kind: 'danger', text: 'The move did not finish: nogg ticket roadmap did not answer.', reread: true });
+    { kind: 'danger', text: 'Die Verschiebung wurde nicht abgeschlossen: nogg ticket roadmap did not answer.', reread: true });
   assert.equal(moveOutcome({ state: 'error', code: 'csrf_required', message: '' }).kind, 'danger');
   assert.equal(moveOutcome({ state: 'cancelled' }), null);
 });
@@ -175,7 +176,7 @@ test('The target is marked before the drop', () => {
   const verdict = drag.over(stepNode(chart, 1));
   assert.equal(verdict.code, 'must_not_run_in_parallel');
   assert.ok(hasClass(stepNode(chart, 1), 'order-target-forbidden'));
-  const reason = 'Not allowed: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
+  const reason = 'Nicht erlaubt: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
   assert.equal(reasonIn(stepNode(chart, 1)), reason);
   assert.equal(statusOf(chart), reason, 'the reason is announced too');
   // On to the gap after step 2: the step is cleared, the gap is marked as allowed.
@@ -183,12 +184,12 @@ test('The target is marked before the drop', () => {
   assert.ok(!hasClass(stepNode(chart, 1), 'order-target-forbidden'));
   assert.equal(reasonIn(stepNode(chart, 1)), '');
   assert.ok(hasClass(gapNode(chart, 'after', 2), 'order-target-ok'));
-  assert.equal(reasonIn(gapNode(chart, 'after', 2)), 'Drop to move gamma: New step after step 2');
+  assert.equal(reasonIn(gapNode(chart, 'after', 2)), 'Zum Verschieben ablegen: gamma, New step after step 2');
   // Dropping on the forbidden step moves nothing and says why.
   drag.over(stepNode(chart, 1));
   drag.drop();
   assert.deepEqual(controls.calls, [], 'a forbidden target is never sent');
-  assert.match(statusOf(chart), /^Not moved: gamma must not run in parallel with alpha/);
+  assert.match(statusOf(chart), /^Nicht verschoben: gamma must not run in parallel with alpha/);
   assert.ok(!hasClass(steps, 'order-dragging') && !hasClass(stepNode(chart, 1), 'order-target-forbidden'), 'the marks end with the drag');
   // A drop on an allowed gap moves.
   const again = beginDrag(chart, controls.context, 'gamma', controls.onMove);
@@ -198,7 +199,7 @@ test('The target is marked before the drop', () => {
   // Over nothing, or cancelled, nothing moves.
   const third = beginDrag(chart, controls.context, 'beta', controls.onMove);
   third.over(stepNode(chart, 2));
-  assert.equal(reasonIn(stepNode(chart, 2)), 'Not allowed: beta must not run in parallel with gamma: both rewrite the router');
+  assert.equal(reasonIn(stepNode(chart, 2)), 'Nicht erlaubt: beta must not run in parallel with gamma: both rewrite the router');
   third.cancel();
   assert.equal(reasonIn(stepNode(chart, 2)), '');
   assert.equal(beginDrag(chart, controls.context, 'beta', controls.onMove).drop(), null);
@@ -211,7 +212,7 @@ test('The menu moves without a drag', () => {
   const controls = controlsFor(four);
   const chart = orderSection(four, controls);
   const menu = find(itemNode(chart, 'd'), (n) => n.tag === 'details' && hasClass(n, 'order-move'));
-  assert.equal(textOf(find(menu, (n) => n.tag === 'summary')), 'Move', 'a disclosure the keyboard opens');
+  assert.equal(textOf(find(menu, (n) => n.tag === 'summary')), 'Verschieben', 'a disclosure the keyboard opens');
   assert.deepEqual(findAll(menu, (n) => n.tag === 'button').map(textOf),
     ['New step before step 1', 'Join step 1', 'New step before step 2', 'New step after step 2'], 'a choice that changes nothing is left out');
   buttonLabelled(menu, 'New step before step 1').listeners.click[0]();
@@ -232,7 +233,7 @@ test('A forbidden choice of the menu is disabled and says why', () => {
   assert.equal(join.getAttribute('aria-disabled'), 'true');
   assert.ok(!join.hasAttribute('disabled'), 'still focusable, so a keyboard user can try it and hear the reason');
   const reason = find(menu, (n) => n.getAttribute('id') === join.getAttribute('aria-describedby'));
-  assert.equal(textOf(reason), 'Not allowed: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
+  assert.equal(textOf(reason), 'Nicht erlaubt: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
   assert.ok(!buttonLabelled(menu, 'New step after step 2').hasAttribute('aria-disabled'));
   assert.deepEqual(moveChoices(controls.context, 'gamma').filter((c) => c.allowed).map((c) => c.label), ['New step before step 2', 'New step after step 2']);
 });
@@ -311,7 +312,7 @@ test('A newer, different order read during a drag is not moved on', async () => 
     assert.equal(await mover.move('gamma', 'after', 2), null);
     assert.deepEqual(calls.run, [], 'nothing is sent');
     assert.equal(mover.state.note.kind, 'warning');
-    assert.match(mover.state.note.text, /order changed while you were moving the change\. The newer order is shown/);
+    assert.match(mover.state.note.text, /Reihenfolge hat sich während des Verschiebens geändert/);
     assert.equal(calls.show, 1, 'the newer order is painted');
   }
   // The same order read again (an ordinary refresh) does not stop the move.
@@ -326,20 +327,20 @@ test('The busy state ends however the move ends, and one move runs at a time', a
   let release;
   const { mover, calls } = moverOf({ run: (fields) => { calls.run.push(fields); return new Promise((resolve) => { release = resolve; }); } });
   const first = mover.move('gamma', 'after', 2);
-  assert.deepEqual(mover.state.moving, { change: 'gamma', text: 'Moving…' });
+  assert.deepEqual(mover.state.moving, { change: 'gamma', text: 'Wird verschoben …' });
   assert.equal(await mover.move('delta', 'after', 2), null, 'a second move waits for nothing and sends nothing');
   release({ state: 'refused', code: 'plan_changed', message: 'the plan changed: version 3' });
   await first;
   assert.equal(calls.run.length, 1);
   assert.equal(mover.state.moving, null);
-  assert.match(mover.state.note.text, /^The order changed since it was read/);
+  assert.match(mover.state.note.text, /^Die Reihenfolge hat sich seit dem Lesen geändert/);
   assert.equal(calls.reread, 1, 'a refused move reads the order again');
 
   const lost = moverOf({ run: async () => { throw new TypeError('Failed to fetch'); } });
   await lost.mover.move('gamma', 'after', 2);
   assert.equal(lost.mover.state.moving, null, 'a failed request does not leave the page busy');
   assert.equal(lost.mover.state.note.kind, 'danger');
-  assert.equal(lost.mover.state.note.text, 'The move did not finish: the Console could not be reached.');
+  assert.equal(lost.mover.state.note.text, 'Die Verschiebung wurde nicht abgeschlossen: Die Console war nicht erreichbar.');
   assert.doesNotMatch(lost.mover.state.note.text, /Failed to fetch/);
   assert.equal(lost.calls.reread, 1);
 });
@@ -378,29 +379,30 @@ test('A keyboard move into a conflicting step names the conflicting change and s
   forbidden.listeners.click[0] = () => mover.move('beta', 'join', 2);
   await forbidden.listeners.click[0]();
   assert.deepEqual(calls, [], 'no move and no launch');
-  assert.match(mover.state.note.text, /^Not moved: beta must not run in parallel with gamma: both rewrite the router/);
+  assert.match(mover.state.note.text, /^Nicht verschoben: beta must not run in parallel with gamma: both rewrite the router/);
 });
 
 test('The chart says that its order authorises nothing and carries a legend and a text alternative', () => {
   const chart = chartOf(data());
-  assert.equal(textOf(find(chart, (n) => hasClass(n, 'order-authority'))), AUTHORITY_NOTE);
-  assert.match(AUTHORITY_NOTE, /does not approve, release or start/);
+  const authority = textOf(find(chart, (n) => hasClass(n, 'order-authority')));
+  assert.match(authority, /Eine Änderung hier zu sortieren, genehmigt, startet und gibt sie nicht frei/);
+  assert.match(authority, /Ein Start braucht eine eigene Freigabe und durchläuft die Warteschlangenprüfungen/);
   const legend = find(chart, (n) => hasClass(n, 'order-legend'));
-  assert.deepEqual(findAll(legend, (n) => n.tag === 'dt').map(textOf), ORDER_LEGEND.map((entry) => entry.term));
+  assert.deepEqual(findAll(legend, (n) => n.tag === 'dt').map(textOf), ['Schritt N', 'Vorgeschlagen', 'Wartet auf', 'Warnung', 'Konflikte mit']);
   const alternative = find(chart, (n) => hasClass(n, 'order-text'));
   assert.deepEqual(findAll(alternative, (n) => hasClass(n, 'order-text-steps')).flatMap((n) => findAll(n, (m) => m.tag === 'li')).map(textOf),
-    ['Step 1: alpha and beta, side by side.', 'Step 2: gamma and delta, side by side.']);
+    ['Schritt 1: alpha and beta, nebeneinander.', 'Schritt 2: gamma and delta, nebeneinander.']);
   const reasons = findAll(alternative, (n) => hasClass(n, 'order-text-reasons')).flatMap((n) => findAll(n, (m) => m.tag === 'li')).map(textOf);
   assert.equal(reasons.length, 3, 'beta, gamma and delta have reasons');
-  assert.match(reasons.join('\n'), /gamma \(step 2\): Waits on alpha[^\n]*Conflicts with beta: both rewrite the router/);
+  assert.match(reasons.join('\n'), /gamma \(Schritt 2\): Wartet auf alpha[^\n]*Konflikte mit beta: both rewrite the router/);
   assert.equal(orderText(null), null);
 });
 
 test('A change row is compact and carries its order facts as words', () => {
   const model = orderModel(order());
   assert.deepEqual(rowFacts(model, 'gamma'), { step: 2, suggested: true, waits: 1, conflicts: 1, warnings: 0 });
-  assert.equal(rowFactsText(rowFacts(model, 'gamma')), 'Step 2 · suggested · waits on 1 · conflicts with 1');
-  assert.equal(rowFactsText(rowFacts(model, 'delta')), 'Step 2 · waits on 1 · 1 warning');
+  assert.equal(rowFactsText(rowFacts(model, 'gamma')), 'Schritt 2 · Vorgeschlagen · wartet auf 1 · Konflikte mit 1');
+  assert.equal(rowFactsText(rowFacts(model, 'delta')), 'Schritt 2 · wartet auf 1 · 1 Warnung');
   assert.equal(rowFacts(model, 'nobody'), null);
   const change = example.data.changes[0];
   const row = changeSection(change, 0, { selected: null, onSelect: () => {}, facts: () => rowFacts(model, 'alpha') });
@@ -425,7 +427,7 @@ test('Selecting a change marks it in the row and in the chart, with words, and a
   assert.equal(selectedChange(), 'gamma');
   const after = roadmapNodes(data(), null, { ...selection, selected: selectedChange() });
   assert.equal(pick(after).getAttribute('aria-pressed'), 'true');
-  assert.equal(textOf(pick(after)), 'Selected');
+  assert.equal(textOf(pick(after)), 'Ausgewählt');
   const item = find(after, (n) => hasClass(n, 'order-item') && n.getAttribute('data-change') === 'gamma');
   assert.equal(item.getAttribute('aria-current'), 'true');
   assert.ok(hasClass(item, 'order-selected'));

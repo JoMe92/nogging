@@ -10,6 +10,7 @@
 // no control. On a phone one column shows at a time. Every string from the answer goes in as
 // text (dom.js).
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
   badge, button, card as cardBox, chip as chipNode, errorState, field, input, notice, pageHeading, select as selectNode,
@@ -18,7 +19,7 @@ import {
 import {
   DEFAULT_FILTERS, boardColumns, cardFacts, filterOptions, pruneFilters, ticketHref, plainText,
 } from '../ticket-format.js';
-import { BOARD_NOTES, TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
+import { TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { browserDeps, runAction } from '../actions.js';
 import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
@@ -67,7 +68,7 @@ export function cardControlsNode(ticket, column, onAct, running = busy.get(ticke
   }));
   if (offersPriority(ticket)) {
     const choice = selectNode({
-      class: 'card-priority', 'aria-label': `Priority of ${ticket.id}`, disabled: running !== undefined,
+      class: 'card-priority', 'aria-label': message('board.priorityOf', { id: ticket.id }), disabled: running !== undefined,
       options: [0, 1, 2, 3, 4].map((p) => ({ value: String(p), label: `P${p}` })), value: String(ticket.priority),
     });
     choice.addEventListener('change', () => {
@@ -76,7 +77,7 @@ export function cardControlsNode(ticket, column, onAct, running = busy.get(ticke
     });
     buttons.push(choice);
   }
-  return buttons.length ? el('p', { class: 'ticket-controls', role: 'group', 'aria-label': `Board controls of ${ticket.id}` }, buttons) : null;
+  return buttons.length ? el('p', { class: 'ticket-controls', role: 'group', 'aria-label': message('board.controls', { id: ticket.id }) }, buttons) : null;
 }
 
 /** One card: the id links to the detail view; everything else is text. With `onAct`, a human
@@ -88,13 +89,13 @@ export function card(ticket, { column = [], onAct = null } = {}) {
   return cardBox({ tag: 'article', nested: facts.execution, class: 'ticket-card' },
     el('p', { class: 'ticket-card-head' },
       el('a', { class: 'ticket-id', href: ticketHref(ticket.id) }, plainText(String(ticket.id), 80)),
-      facts.next ? chip('Next', 'next') : null,
+      facts.next ? chip(message('board.next'), 'next') : null,
       chip(facts.priority, 'priority'),
       chip(facts.type, 'type'),
-      facts.ready ? chip('Ready', 'ready') : null),
+      facts.ready ? chip(message('board.ready'), 'ready') : null),
     el('p', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)),
     stage.label || facts.change
-      ? el('p', { class: 'ticket-meta' }, chip(stage.label, 'stage'), isRoutine(ticket) ? chip('Routine', 'routine') : null,
+      ? el('p', { class: 'ticket-meta' }, chip(stage.label, 'stage'), isRoutine(ticket) ? chip(message('board.routine'), 'routine') : null,
         facts.change ? chip(`change ${facts.change}`, 'change') : null)
       : null,
     next ? el('p', { class: 'ticket-next' }, next) : null,
@@ -110,25 +111,25 @@ function select(name, label, options, value, onChange) {
 
 export function filterBar(tickets, onChange) {
   const options = filterOptions(tickets);
-  const any = { value: '', label: 'Any' };
+  const any = { value: '', label: message('board.any') };
   const set = (name) => (value) => {
     filters = { ...filters, [name]: value };
     onChange();
   };
-  const text = input({ name: 'text', type: 'search', value: filters.text, autocomplete: 'off', placeholder: 'Id, title, label' });
+  const text = input({ name: 'text', type: 'search', value: filters.text, autocomplete: 'off', placeholder: message('board.searchHint') });
   text.addEventListener('input', () => set('text')(text.value));
-  const reset = button({ label: 'Clear filters', class: 'filter-reset' });
+  const reset = button({ label: message('board.clear'), class: 'filter-reset' });
   reset.addEventListener('click', () => {
     filters = { ...DEFAULT_FILTERS };
     onChange(true);
   });
-  return cardBox({ tag: 'form', class: 'filters', 'aria-label': 'Board filters', on: { submit: (event) => event.preventDefault() } },
-    select('kind', 'Technical tasks', TECHNICAL_FILTER, filters.kind, set('kind')),
-    select('change', 'Change', [any, ...options.changes.map((v) => ({ value: v, label: v }))], filters.change, set('change')),
-    select('label', 'Label', [any, ...options.labels.map((v) => ({ value: v, label: v }))], filters.label, set('label')),
-    select('priority', 'Priority', [any, ...options.priorities.map((v) => ({ value: String(v), label: `P${v}` }))], filters.priority, set('priority')),
-    select('type', 'Type', [any, ...options.types.map((v) => ({ value: v, label: v }))], filters.type, set('type')),
-    field({ id: 'filter-text', label: 'Text', control: text, class: 'filter filter-text' }),
+  return cardBox({ tag: 'form', class: 'filters', 'aria-label': message('board.filters'), on: { submit: (event) => event.preventDefault() } },
+    select('kind', message('board.kind'), TECHNICAL_FILTER, filters.kind, set('kind')),
+    select('change', message('board.change'), [any, ...options.changes.map((v) => ({ value: v, label: v }))], filters.change, set('change')),
+    select('label', message('board.label'), [any, ...options.labels.map((v) => ({ value: v, label: v }))], filters.label, set('label')),
+    select('priority', message('board.priority'), [any, ...options.priorities.map((v) => ({ value: String(v), label: `P${v}` }))], filters.priority, set('priority')),
+    select('type', message('board.type'), [any, ...options.types.map((v) => ({ value: v, label: v }))], filters.type, set('type')),
+    field({ id: 'filter-text', label: message('board.text'), control: text, class: 'filter filter-text' }),
     reset);
 }
 
@@ -139,16 +140,16 @@ export function filterBar(tickets, onChange) {
 export function boardNotes() {
   const note = (text) => el('li', null, text);
   return el('details', { class: 'board-notes' },
-    el('summary', null, 'How the Board works'),
+    el('summary', null, message('board.notes')),
     el('ul', { class: 'board-notes-list' },
-      note(BOARD_NOTES.moving), note(BOARD_NOTES.rank), note(BOARD_NOTES.routine), note(BOARD_NOTES.technical)));
+      note(message('board.note.moving')), note(message('board.note.rank')), note(message('board.note.routine')), note(message('board.note.technical'))));
 }
 
 /** The columns and, on a phone, the strip that picks the one shown. */
 export function columnsNodes(tickets, onPick, onAct = null) {
   const columns = boardColumns(tickets, filters);
   if (!columns.some((column) => column.status === activeColumn)) activeColumn = 'open';
-  const strip = el('div', { class: 'board-tabs' }, tabs('Column', columns.map((column) => tab({
+  const strip = el('div', { class: 'board-tabs' }, tabs(message('board.column'), columns.map((column) => tab({
     label: `${column.title} ${column.tickets.length}`, href: '#/board', current: column.status === activeColumn,
     on: {
       click: (event) => {
@@ -166,9 +167,9 @@ export function columnsNodes(tickets, onPick, onAct = null) {
     el('h2', { id: `column-${column.status}`, class: 'group-title' }, column.title,
       badge(column.tickets.length)),
     column.tickets.length === 0
-      ? el('p', { class: 'group-empty' }, 'None.')
+      ? el('p', { class: 'group-empty' }, message('work.none'))
       : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct }))))));
-  const scrollHint = el('p', { class: 'board-scroll-hint' }, 'Scroll horizontally to see all columns.');
+  const scrollHint = el('p', { class: 'board-scroll-hint' }, message('board.scroll'));
   return [strip, scrollHint, grid];
 }
 
@@ -179,17 +180,17 @@ export function columnsNodes(tickets, onPick, onAct = null) {
  * @param {{isClosed: () => boolean, onCreated: (id: string) => void}} hooks
  */
 export function newTicketForm({ isClosed, onCreated }) {
-  const toggle = button({ label: 'New ticket', variant: 'primary', class: 'new-ticket-toggle', 'aria-expanded': 'false', 'aria-controls': 'new-ticket' });
+  const toggle = button({ label: message('board.new'), variant: 'primary', class: 'new-ticket-toggle', 'aria-expanded': 'false', 'aria-controls': 'new-ticket' });
   const title = input({ name: 'title', autocomplete: 'off', required: true, maxlength: '200' });
   const description = textarea({ name: 'description', rows: '6' });
   const type = selectNode({ name: 'type', value: DEFAULTS.type, options: TYPES.map((value) => ({ value, label: value })) });
   const priority = selectNode({ name: 'priority', value: String(DEFAULTS.priority),
     options: PRIORITIES.map((p) => ({ value: String(p.value), label: p.label })) });
-  const titleField = field({ id: 'new-ticket-title', label: 'Title', control: title, live: true });
-  const descriptionField = field({ id: 'new-ticket-description', label: 'Description', control: description, live: true });
+  const titleField = field({ id: 'new-ticket-title', label: message('board.title'), control: title, live: true });
+  const descriptionField = field({ id: 'new-ticket-description', label: message('board.description'), control: description, live: true });
   const status = notice({ kind: 'info', class: 'plan-progress', 'aria-live': 'polite' });
-  const create = button({ label: 'Create', type: 'submit', variant: 'primary', class: 'new-ticket-create' });
-  const cancel = button({ label: 'Cancel' });
+  const create = button({ label: message('board.create'), type: 'submit', variant: 'primary', class: 'new-ticket-create' });
+  const cancel = button({ label: message('board.cancel') });
   let running = false;
   const keys = createKeys(() => globalThis.crypto.randomUUID());
   const values = () => ({ title: title.value, description: description.value, type: type.value, priority: Number(priority.value) });
@@ -200,12 +201,12 @@ export function newTicketForm({ isClosed, onCreated }) {
     create.disabled = running || !facts.ready;
     return facts;
   };
-  const form = cardBox({ tag: 'form', id: 'new-ticket', class: 'new-ticket', hidden: true, 'aria-label': 'New ticket' },
+  const form = cardBox({ tag: 'form', id: 'new-ticket', class: 'new-ticket', hidden: true, 'aria-label': message('board.new') },
     titleField,
     descriptionField,
     el('div', { class: 'field-row' },
-      field({ id: 'new-ticket-type', label: 'Type', control: type }),
-      field({ id: 'new-ticket-priority', label: 'Priority', control: priority })),
+      field({ id: 'new-ticket-type', label: message('board.type'), control: type }),
+      field({ id: 'new-ticket-priority', label: message('board.priority'), control: priority })),
     el('p', { class: 'new-ticket-actions ds-actions' }, create, cancel),
     status);
   const show = (open) => {
@@ -223,7 +224,7 @@ export function newTicketForm({ isClosed, onCreated }) {
     event.preventDefault();
     if (running || !check().ready) return;
     running = true;
-    setBusy(create, true, 'Creating…');
+    setBusy(create, true, message('board.creatingState'));
     const fields = createFields(values());
     const ended = await runAction({ name: 'ticket.create', fields, key: keys.keyFor(fields), confirm: false },
       browserDeps((action) => {
@@ -247,13 +248,13 @@ export function newTicketForm({ isClosed, onCreated }) {
 let stopPolling = null;
 
 registerView('board', {
-  title: 'Board',
+  title: message('work.board'),
   render(container, params = {}) {
     if (['open', 'in_progress', 'blocked', 'deferred', 'closed'].includes(params.status)) {
       filters = { ...DEFAULT_FILTERS, kind: params.kind === 'all' ? 'all' : DEFAULT_FILTERS.kind, status: params.status };
       activeColumn = params.status;
     }
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const bar = el('div', { class: 'board-filters' });
     const body = el('div', { class: 'board' });
     let answer = null;
@@ -265,7 +266,7 @@ registerView('board', {
       },
     });
     const acted = notice({ kind: 'info', class: 'plan-progress board-acted', 'aria-live': 'polite' });
-    container.append(pageHeading('Board', { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
+    container.append(pageHeading(message('work.board'), { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
     let timer = null;
 
     // One act on a card: its ticket's controls are disabled until it ends; then the board is read
@@ -295,7 +296,7 @@ registerView('board', {
       if (answer?.failure && !answer.data) {
         clear(bar);
         clear(body);
-        body.appendChild(errorState({ title: 'The board is not available', text: `${answer.failure} The Console tries again shortly.`, hint: 'nogg api tickets' }));
+        body.appendChild(errorState({ title: message('work.unavailable', { what: message('work.board') }), text: `${answer.failure} ${message('work.retry')}`, hint: 'nogg api tickets' }));
         return;
       }
       if (!answer?.data) return;
@@ -318,9 +319,9 @@ registerView('board', {
       const reply = result.body;
       if (!reply.data) {
         // No data is "not available", never an empty board.
-        const message = reply.error?.message ?? 'The Console has no board to show yet';
-        answer = answer?.data ? { ...answer, stale: true } : { failure: `${message}.`, data: null };
-        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${message}` : '';
+        const errorMessage = reply.error?.message ?? message('board.unavailable');
+        answer = answer?.data ? { ...answer, stale: true } : { failure: `${errorMessage}.`, data: null };
+        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${errorMessage}` : '';
         paint(false);
         return;
       }

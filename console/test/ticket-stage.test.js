@@ -22,7 +22,7 @@ test('every stage the API derives has an owner word and a step', () => {
   assert.deepEqual(Object.keys(OWNER_STAGES).length, 8);
   assert.deepEqual(ownerStage(feature('shiny-new-stage')), { label: 'shiny-new-stage', step: null, known: false });
   assert.equal(ownerStage({ kind: 'execution', stage: 'none' }).label, '', 'a technical task has no owner stage');
-  assert.equal(ownerStage(feature('in-work', { status: 'closed' })).label, 'Done', 'a closed ticket is done');
+  assert.equal(ownerStage(feature('in-work', { status: 'closed' })).label, 'Erledigt', 'a closed ticket is done');
 });
 
 test('the timeline marks past, current and later steps of a planned feature', () => {
@@ -34,7 +34,7 @@ test('the timeline marks past, current and later steps of a planned feature', ()
   assert.equal(states('done'), 'past past past past past current');
   assert.equal(states('mystery'), 'later later later later later later', 'an unknown stage has no current step');
   assert.deepEqual(stageTimeline(feature('planning')).map((s) => s.text),
-    ['Request: done', 'Plan: now', 'Approve plan: to come', 'Development: to come', 'Accept result: to come', 'Done: to come']);
+    ['Anfrage: erledigt', 'Plan: aktuell', 'Plan freigeben: als Nächstes', 'Entwicklung: als Nächstes', 'Ergebnis annehmen: als Nächstes', 'Erledigt: als Nächstes']);
 });
 
 test('a routine ticket skips the plan, approval, development and review steps', () => {
@@ -43,8 +43,8 @@ test('a routine ticket skips the plan, approval, development and review steps', 
   for (const type of ['feature', 'epic', null]) assert.equal(isRoutine(feature('none', { type })), false, String(type));
   const line = stageTimeline(routine());
   assert.deepEqual(line.map((s) => s.state), ['current', 'skipped', 'skipped', 'skipped', 'skipped', 'later']);
-  assert.match(line[1].text, /not needed/);
-  assert.equal(ownerStage(routine()).label, 'Worked directly');
+  assert.match(line[1].text, /nicht nötig/);
+  assert.equal(ownerStage(routine()).label, 'Direkt erledigt');
 });
 
 test('the routine exceptions: a change, a planner or a later stage make it a planned ticket', () => {
@@ -54,19 +54,19 @@ test('the routine exceptions: a change, a planner or a later stage make it a pla
   assert.equal(isRoutine(routine('none', { plan: { change: null, planners: [{ name: 'p' }] } })), false);
   assert.equal(isRoutine(routine('none', { plan: { change: null, planners: [] } })), true);
   assert.equal(isRoutine({ kind: 'execution', type: 'task', stage: 'none' }), false);
-  assert.equal(ownerStage(routine('planner-ended')).label, 'Planner ended, no plan yet');
+  assert.equal(ownerStage(routine('planner-ended')).label, 'Planung beendet, noch kein Plan');
 });
 
 test('the stage matrix: one primary action per stage and a reason for every other transition', () => {
   const primary = (ticket) => nextStep(ticket).primary?.label ?? null;
-  assert.equal(primary(feature('none')), 'Hand to planner');
-  assert.equal(primary(feature('planner-ended')), 'Hand to planner');
+  assert.equal(primary(feature('none')), 'An die Planung übergeben');
+  assert.equal(primary(feature('planner-ended')), 'An die Planung übergeben');
   assert.equal(primary(feature('planning')), null);
-  assert.equal(primary(feature('plan-review')), 'Release plan');
+  assert.equal(primary(feature('plan-review')), 'Plan freigeben');
   assert.equal(primary(feature('in-work')), null);
-  assert.equal(primary(feature('in-work', ready)), 'Start next ready tasks (1)');
-  assert.equal(primary(feature('review')), 'Accept');
-  assert.equal(primary(feature('rejected')), 'Back to Leads');
+  assert.equal(primary(feature('in-work', ready)), 'Nächste bereite Aufgaben starten (1)');
+  assert.equal(primary(feature('review')), 'Annehmen');
+  assert.equal(primary(feature('rejected')), 'Zurück zu den Leads');
   assert.equal(primary(feature('done', { status: 'closed' })), null);
   for (const stage of ['none', 'planning', 'plan-review', 'in-work', 'review', 'rejected']) {
     const step = nextStep(feature(stage));
@@ -77,13 +77,13 @@ test('the stage matrix: one primary action per stage and a reason for every othe
 
 test('the reasons name what has to happen first', () => {
   const reasons = (ticket) => Object.fromEntries(transitions(ticket).filter((t) => !t.available).map((t) => [t.id, t.reason]));
-  assert.match(reasons(feature('none')).release, /hand the ticket to a planner first/i);
-  assert.match(reasons(feature('planning')).handoff, /already working/);
-  assert.match(reasons(feature('planning')).release, /still writing the plan/);
-  assert.match(reasons(feature('plan-review')).accept, /Nothing to accept until the work reaches review/);
-  assert.match(reasons(feature('review')).release, /work has finished/);
-  assert.match(reasons(feature('rejected')).reject, /already rejected/);
-  assert.match(reasons(feature('plan-review', { status: 'closed' })).handoff, /closed/);
+  assert.match(reasons(feature('none')).release, /Übergib das Ticket zuerst an die Planung/);
+  assert.match(reasons(feature('planning')).handoff, /arbeitet bereits/);
+  assert.match(reasons(feature('planning')).release, /Plan wird noch geschrieben/);
+  assert.match(reasons(feature('plan-review')).accept, /erst angenommen werden/);
+  assert.match(reasons(feature('review')).release, /Arbeit daran abgeschlossen/);
+  assert.match(reasons(feature('rejected')).reject, /bereits abgelehnt/);
+  assert.match(reasons(feature('plan-review', { status: 'closed' })).handoff, /geschlossen/);
   assert.equal(transitions({ kind: 'execution' }).length, 0);
 });
 
@@ -91,18 +91,18 @@ test('a routine ticket offers no primary action and says why nothing needs appro
   const step = nextStep(routine());
   assert.equal(step.primary, null);
   assert.equal(step.routine, true);
-  assert.match(step.summary, /Nothing to approve/);
-  assert.match(step.summary, /routine ticket is worked directly/);
-  assert.match(step.unavailable.find((t) => t.label === 'Release plan').reason, /no plan to release/);
-  assert.match(step.unavailable.find((t) => t.label === 'Accept').reason, /no result to review/);
+  assert.match(step.summary, /Nichts freizugeben/);
+  assert.match(step.summary, /einfache Aufgabe wird direkt bearbeitet/);
+  assert.match(step.unavailable.find((t) => t.label === 'Plan freigeben').reason, /keinen Plan freizugeben/);
+  assert.match(step.unavailable.find((t) => t.label === 'Annehmen').reason, /kein Ergebnis zu prüfen/);
   // "Hand to planner" is still possible, but it is not the primary action.
   assert.equal(transitions(routine()).find((t) => t.id === 'handoff').available, true);
 });
 
 test('the card says where the next step is, or what it waits for', () => {
-  assert.equal(cardNext(feature('none')), 'Next: Hand to planner (on the ticket)');
-  assert.equal(cardNext(feature('planning')), 'Waiting, nothing to do now');
-  assert.equal(cardNext(routine()), 'No plan needed');
+  assert.equal(cardNext(feature('none')), 'Als Nächstes: An die Planung übergeben (im Ticket)');
+  assert.equal(cardNext(feature('planning')), 'Wartet, keine Aktion nötig');
+  assert.equal(cardNext(routine()), 'Kein Plan nötig');
   assert.equal(cardNext(feature('review', { status: 'closed' })), '');
   assert.equal(cardNext({ kind: 'execution' }), '');
 });
