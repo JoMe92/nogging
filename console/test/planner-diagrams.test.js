@@ -88,7 +88,7 @@ test('the browser renderer uses fixed SVG primitives and offers the same labels 
   const nodes = diagramNodes(plan.value.alternatives[0]);
   const elements = findAll(nodes, () => true);
   assert.deepEqual(new Set(elements.filter((node) => node.namespaceURI).map((node) => node.tag)), new Set(['svg', 'title', 'g', 'line', 'text', 'rect']));
-  assert.ok(elements.some((node) => node.tag === 'summary' && textOf(node) === 'Text equivalent'));
+  assert.ok(elements.some((node) => node.tag === 'summary' && textOf(node) === 'Textfassung'));
   assert.match(textOf(nodes), /Chat: Conversation/);
   assert.match(textOf(nodes), /Chat → Plan \(switch tab\)/);
   assert.equal(elements.some((node) => ['script', 'img', 'image', 'foreignObject'].includes(node.tag)), false);
@@ -135,7 +135,7 @@ test('the Plan pane exposes a keyboard choice and stores the annotation in the r
   assert.ok(radio);
   assert.equal(radio.getAttribute('checked'), '');
   assert.ok(elements.some((node) => node.tag === 'label' && textOf(node).includes('Bottom tabs')));
-  assert.ok(elements.some((node) => node.tag === 'label' && textOf(node).includes('Selection rationale')));
+  assert.ok(elements.some((node) => node.tag === 'label' && textOf(node).includes('Begründung der Auswahl')));
   assert.ok(textOf(nodes).includes('Keeps the phone to one focused pane.'));
   assert.ok(elements.some((node) => node.tag === 'details'));
 });
@@ -165,7 +165,7 @@ test('a keyboard choice is saved into a revision and restored after reloading th
   let elements = findAll(container, () => true);
   const radios = elements.filter((node) => node.tag === 'input' && node.getAttribute('type') === 'radio');
   radios[1].listeners.change[0](); // Native radio controls are keyboard focusable in the browser.
-  const save = elements.find((node) => node.tag === 'button' && textOf(node) === 'Save alternatives and selection as a revision');
+  const save = elements.find((node) => node.tag === 'button' && textOf(node) === 'Alternativen und Auswahl als Version speichern');
   await save.listeners.click[0]();
   assert.equal(JSON.parse(saved.diagrams).selected, 'mobile-b');
   assert.equal(JSON.parse(saved.diagrams).rationale, 'Keeps focus.');

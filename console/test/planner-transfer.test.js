@@ -185,31 +185,31 @@ test('Hand over needs explicit consent and stays off for a blocked preview', () 
   const off = transferNodes(base, {});
   assert.ok(dom.textOf(off).includes('## goals\nFilter the board'));
   assert.ok(dom.textOf(off).includes(CONSENT_TEXT));
-  assert.equal(labelled(off, 'Hand over').attrs.disabled !== undefined, true);
-  assert.equal(labelled(transferNodes({ ...base, consent: true }, {}), 'Hand over').attrs.disabled, undefined);
+  assert.equal(labelled(off, 'An den Planer übergeben').attrs.disabled !== undefined, true);
+  assert.equal(labelled(transferNodes({ ...base, consent: true }, {}), 'An den Planer übergeben').attrs.disabled, undefined);
   const blocked = transferNodes({ ...base, consent: true, preview: { ...openPreview, blocked: true, unresolved_questions: ['Which users?'] } }, {});
-  assert.ok(dom.textOf(blocked).includes('Open question: Which users?'));
-  assert.notEqual(labelled(blocked, 'Hand over').attrs.disabled, undefined);
+  assert.ok(dom.textOf(blocked).includes('Offene Frage: Which users?'));
+  assert.notEqual(labelled(blocked, 'An den Planer übergeben').attrs.disabled, undefined);
 });
 
 test('a receipt shows its planner, the lock owner and a retry only where one is safe', () => {
   const lock = transferStatus({ state: 'waiting_for_lock', ticket: 'SPEC-t1', lock_owner: 'sf-planning-other-tmux' });
-  assert.match(lock.text, /Planner sf-planning-other-tmux holds the planning lock/);
+  assert.match(lock.text, /Planer sf-planning-other-tmux hält die Planungssperre/);
   assert.equal(lock.retry, true);
-  assert.match(transferStatus({ state: 'unknown' }).text, /never makes a second ticket/);
+  assert.match(transferStatus({ state: 'unknown' }).text, /kein zweites Ticket/);
   // Before any ticket exists (Beads did not answer), no ticket is claimed to be recorded.
   const early = transferStatus({ state: 'not_started', ticket: null, message: 'Beads did not answer' });
   assert.equal(early.retry, true);
   assert.doesNotMatch(early.text, /recorded/);
-  assert.match(transferStatus({ state: 'not_started', ticket: 'SPEC-t1' }).text, /Ticket SPEC-t1 is recorded/);
+  assert.match(transferStatus({ state: 'not_started', ticket: 'SPEC-t1' }).text, /Ticket SPEC-t1 ist erfasst/);
   assert.equal(transferStatus({ state: 'planning', ticket: 'SPEC-t1', session: 's1' }).retry, false);
   assert.equal(transferStatus({ state: 'refused', message: 'no' }).retry, false);
   const nodes = transferNodes({ preview: null, transfers: [{ receipt: 'r'.repeat(32), state: 'unknown' }, { receipt: 'q'.repeat(32), state: 'planning', session: 's' }], busy: false }, {});
-  assert.equal(buttonsOf(nodes).filter((b) => dom.textOf(b).includes('Retry')).length, 1);
+  assert.equal(buttonsOf(nodes).filter((b) => dom.textOf(b).includes('erneut versuchen')).length, 1);
   const followed = transferNodes({ preview: null, transfers: [{ receipt: 'z'.repeat(32), state: 'planning', ticket: 'SPEC-t1' }], busy: false }, {});
   const progressLink = dom.findAll(followed, (node) => node.tag === 'a')[0];
   assert.equal(progressLink.attrs.href, '#/ticket/SPEC-t1');
-  assert.match(dom.textOf([progressLink]), /Review task mapping and worker base/);
+  assert.match(dom.textOf([progressLink]), /Aufgaben-Zuordnung und Arbeitsbasis prüfen/);
 });
 
 test('the mounted panel confirms with the server digest and retries the receipt it shows', async () => {
@@ -228,11 +228,11 @@ test('the mounted panel confirms with the server digest and retries the receipt 
   const press = (label) => labelled(host, label).listeners.click[0]();
   const box = dom.find(host, (node) => node.tag === 'input' && node.attrs.type === 'checkbox');
   box.listeners.change[0]({ target: { checked: true } });
-  await press('Hand over');
+  await press('An den Planer übergeben');
   assert.deepEqual(sent[0], ['transfer', { request: '00000000-0000-4000-8000-000000000000', digest: openPreview.digest,
     project: 'p'.repeat(32), target: 'new', consent: true }]);
-  assert.ok(dom.textOf(host).includes('holds the planning lock'));
-  await press('Retry this hand-over');
+  assert.ok(dom.textOf(host).includes('hält die Planungssperre'));
+  await press('Übergabe erneut versuchen');
   assert.deepEqual(sent[1], ['retry', receipt.receipt]);
   panel.leave();
 });

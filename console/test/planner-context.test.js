@@ -758,7 +758,7 @@ test('the panel shows each attachment with its revision, preview and limits, and
 test('a deletion preview names the project records it keeps', async () => {
   const { previewLines } = await import('../web/views/planner-lifetime.js');
   const lines = previewLines({ turns: 2, attachments: 3, provider_session: 'pi', forks_kept: [], formal_records_kept: [{ kind: 'bead', id: 'SPEC-ab12', revision: 'open' }, { kind: 'source', id: 'a.md:1-2', revision: 'abc' }] });
-  assert.equal(lines.stays, 'Keeps the 2 project records it refers to (SPEC-ab12, a.md:1-2) and tickets, plans and audit records made from it.');
+  assert.equal(lines.stays, 'Bleibt erhalten: 2 Projektelemente (SPEC-ab12, a.md:1-2) und daraus erstellte Tickets, Pläne und Prüfprotokolle.');
 });
 
 test('a turn that never reached the model gives its attachments back; a crash leftover is cleaned', async () => {

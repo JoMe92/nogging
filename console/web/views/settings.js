@@ -8,12 +8,13 @@
 // browser causes no process. Every string from an answer goes in as text (dom.js); the pure model
 // is settings-model.js.
 import { registerView } from '../router.js';
+import { message, statusMessage } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
   button, card, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
   statusRow, submenu as submenuNav, tab, table as dsTable, toolbar,
 } from '../components.js';
-import { PROVIDER_NOTE, REFRESH_LABEL, REQUEST_NOTE, modelAvailability, refreshNote } from '../activity-model.js';
+import { modelAvailability, refreshNote } from '../activity-model.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { readJson } from '../ticket-read.js';
 import { ticketHref } from '../ticket-format.js';
@@ -55,7 +56,7 @@ function section(id, title, ...children) {
  * sideways when it is too wide), so each sub-page stays one tap away; the open page is current.
  */
 export function submenu(page) {
-  const nav = submenuNav('Settings', SETTINGS_PAGES.map((entry) => tab({ label: entry.label, href: entry.href, current: entry.page === page })));
+  const nav = submenuNav(message('nav.settings'), SETTINGS_PAGES.map((entry) => tab({ label: entry.label, href: entry.href, current: entry.page === page })));
   nav.setAttribute('class', `${nav.getAttribute('class')} settings-tabs`);
   return nav;
 }
@@ -65,17 +66,17 @@ export function pendingSection(pending) {
   const rows = pendingRows(pending);
   let body;
   if (rows === null) {
-    body = notice({ kind: 'warning' }, 'The pending settings requests could not be read: Beads did not answer. The Console tries again shortly.');
+    body = notice({ kind: 'warning' }, message('settings.pendingReadFailure'));
   } else if (rows.length === 0) {
-    body = emptyState({ title: 'No pending request',
-      text: 'No settings request is open. A request is listed here, and shown as a ticket on the Board, while its Bead is open; its Lead closes the Bead once the pull request is open, and the change applies when that pull request is merged.' });
+    body = emptyState({ title: message('settings.noPending'),
+      text: message('settings.pendingEmpty') });
   } else {
-    body = table('Pending settings requests', ['Bead', 'Harness', 'Tier', 'Requested', 'Status', 'Lead'],
+    body = table(message('settings.pending'), [message('settings.bead'), message('settings.harnessHeader'), message('settings.tierHeader'), message('settings.requested'), message('settings.status'), message('settings.leadHeader')],
       rows.map((row) => [el('a', { href: ticketHref(row.id) }, row.id), badge(row.harness), row.tier, row.requested,
-        chip({ kind: 'status', value: row.status, text: row.status }),
-        row.lead ? el('a', { href: sessionHref(row.lead) }, row.lead) : 'no Lead']), true);
+        chip({ kind: 'status', value: row.status, text: statusMessage(row.status) }),
+        row.lead ? el('a', { href: sessionHref(row.lead) }, row.lead) : message('settings.noLead')]), true);
   }
-  return section('settings-pending', 'Pending settings requests', body);
+  return section('settings-pending', message('settings.pending'), body);
 }
 
 const choice = (values) => values.map((value) => ({ value, label: value }));
@@ -103,15 +104,15 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
   const other = input({ name: 'model-other', autocomplete: 'off', spellcheck: 'false', maxlength: '120' });
   const effort = selectNode({ name: 'effort', value: KEEP, options: effortChoices('claude') });
   const startLead = el('input', { type: 'checkbox', name: 'start-lead' });
-  const modelField = field({ id: 'settings-model', label: 'Model', control: model, live: true,
-    hint: 'The models the table names for this harness, the table default, or another name.' });
-  const otherField = field({ id: 'settings-model-other', label: 'Other model name', control: other, live: true,
-    hint: 'As the harness names it: no spaces, at most 120 characters.' });
+  const modelField = field({ id: 'settings-model', label: message('settings.model'), control: model, live: true,
+    hint: message('settings.modelChoiceHint') });
+  const otherField = field({ id: 'settings-model-other', label: message('settings.otherModel'), control: other, live: true,
+    hint: message('settings.modelOtherHint') });
   otherField.hidden = true;
-  const effortField = field({ id: 'settings-effort', label: 'Effort', control: effort, live: true });
-  const status = notice({ kind: 'info', 'aria-live': 'polite' }, REQUEST_NOTE);
+  const effortField = field({ id: 'settings-effort', label: message('settings.effort'), control: effort, live: true });
+  const status = notice({ kind: 'info', 'aria-live': 'polite' }, message('settings.requestNote'));
   const preview = el('p', { class: 'ds-hint settings-preview', id: 'settings-preview', 'aria-live': 'polite' });
-  const submit = button({ label: 'Request change', type: 'submit', variant: 'primary' });
+  const submit = button({ label: message('settings.requestChange'), type: 'submit', variant: 'primary' });
   let running = false;
   const keys = createKeys(() => globalThis.crypto.randomUUID());
   const values = () => ({ harness: harness.value, tier: tier.value, model: model.value, other: other.value, effort: effort.value,
@@ -131,17 +132,17 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
   harness.addEventListener('change', refresh);
   model.addEventListener('change', () => { otherField.hidden = model.value !== OTHER; paintPreview(); });
   for (const node of [tier, effort, other, startLead]) node.addEventListener(node === other ? 'input' : 'change', paintPreview);
-  const form = card({ tag: 'form', class: 'settings-request', 'aria-label': 'Request a settings change' },
-    el('h3', { class: 'ds-panel-title' }, 'Request a change (tracked work)'),
-    el('p', { class: 'ds-hint' }, PROVIDER_NOTE),
-    field({ id: 'settings-harness', label: 'Harness', control: harness, hint: 'Antigravity and Pi are not overridden here.' }),
-    field({ id: 'settings-tier', label: 'Tier', control: tier }),
+  const form = card({ tag: 'form', class: 'settings-request', 'aria-label': message('settings.requestAria') },
+    el('h3', { class: 'ds-panel-title' }, message('settings.requestTracked')),
+    el('p', { class: 'ds-hint' }, message('settings.providerNote')),
+    field({ id: 'settings-harness', label: message('settings.harness'), control: harness, hint: message('settings.harnessHint') }),
+    field({ id: 'settings-tier', label: message('settings.tier'), control: tier }),
     modelField, otherField, effortField,
     el('fieldset', { class: 'ds-field ds-choices' },
-      el('legend', { class: 'ds-label' }, 'Lead'),
+      el('legend', { class: 'ds-label' }, message('settings.leadForm')),
       el('label', { class: 'ds-choice' }, startLead, ' Start a Lead now (within the Lead cap)')),
     preview,
-    toolbar('Request a settings change', submit),
+    toolbar(message('settings.requestAria'), submit),
     status);
   paintPreview();
   form.addEventListener('submit', async (event) => {
@@ -155,10 +156,10 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
     if (!request.ok) return;
     const confirmation = requestConfirmation(request.fields, models(), board());
     running = true;
-    setBusy(submit, true, 'Requesting…');
+    setBusy(submit, true, message('settings.requesting'));
     const ended = await runAction({ name: 'ticket.settings', fields: request.fields, key: keys.keyFor(request.fields),
       title: confirmation.title, lines: confirmation.lines }, deps((action) => {
-      if (!isClosed() && action.state === 'running') say('info', `Requesting a change of ${confirmation.key}…`);
+      if (!isClosed() && action.state === 'running') say('info', message('settings.requestingKey', { key: confirmation.key }));
     }));
     running = false;
     setBusy(submit, false);
@@ -173,16 +174,16 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
 
 function modelsPage(data) {
   const { tiers, rows } = modelTable(data.models);
-  return section('settings-models', 'Model and effort per tier',
+  return section('settings-models', message('settings.modelEffortTier'),
     el('p', { class: 'card-facts' }, overrideSummary(data.models)),
-    el('p', { class: 'card-facts' }, PROVIDER_NOTE),
+    el('p', { class: 'card-facts' }, message('settings.providerNote')),
     rows.length === 0
-      ? emptyState({ title: 'No model table', text: 'The model table is not available here. It is read from nogg models; the Console shows nothing it cannot read.' })
-      : table('Model and effort by harness and tier', ['Harness', ...tiers],
+      ? emptyState({ title: message('settings.modelsUnavailable'), text: message('settings.modelTableMissing') })
+      : table(message('settings.modelsEffort'), [message('settings.harnessHeader'), ...tiers],
         rows.map((row) => [
           badge(row.harness),
           ...row.cells.map((cell) => (cell === null
-            ? el('span', { class: 'cell-none', title: modelAvailability(null).text }, 'Not listed')
+            ? el('span', { class: 'cell-none', title: modelAvailability(null).text }, message('settings.noModel'))
             : [
               el('span', { class: 'cell-model' }, cell.model ?? '—'),
               cell.effort ? el('span', { class: 'cell-effort' }, ` · ${cell.effort}`) : null,
@@ -197,33 +198,33 @@ function routingPage(data) {
   const summary = fileSummary(data);
   const body = [];
   if (summary.kind === 'invalid') {
-    body.push(notice({ kind: 'warning', class: 'routing-error' }, summary.error || 'The file could not be read.'));
+    body.push(notice({ kind: 'warning', class: 'routing-error' }, summary.error || message('settings.fileUnreadable')));
   }
   if (roles.length === 0) {
     body.push(emptyState({
-      title: 'No routing order',
+      title: message('settings.noRouting'),
       text: summary.kind === 'absent'
-        ? `No role has a routing order, so every launch uses ${data.default_harness ?? 'claude'}. An order is set in the agent routing file (agent_routing_file).`
-        : 'No role is routed. The order is set in the routing file.',
+        ? message('settings.noRoleRouting', { harness: data.default_harness ?? 'claude' })
+        : message('settings.noRoleRouted'),
     }));
   }
   for (const { role, entries } of roles) {
-    body.push(table(`Role ${role}: tried in this order`, ['#', 'Agent', 'Backend', 'Tiers', 'Models', 'Allowed', 'On unknown', 'Note'],
+    body.push(table(message('settings.roleTriedOrder', { role }), [message('settings.position'), message('settings.agent'), message('settings.backend'), message('settings.tiers'), message('settings.models'), message('settings.allowed'), message('settings.onUnknown'), message('settings.note')],
       entries.map((e) => [
         String(e.position), badge(e.agent), e.backend, e.tiers, e.models || '—', e.allow || '—', e.onUnknown || '—', e.note || '—',
       ])));
   }
   return [
-    section('settings-routing', 'Routing order',
+    section('settings-routing', message('settings.routingOrder'),
       el('p', { class: summary.kind === 'invalid' ? 'freshness freshness-stale' : 'freshness' }, summary.text), body),
   ];
 }
 
 function defaultsPage(data, board) {
   const rows = defaultsRows(data, board);
-  return section('settings-defaults', 'Defaults',
-    el('p', { class: 'card-facts' }, 'Read-only: what is in force and where it is set. A launch that is not routed uses the default harness and backend.'),
-    table('Defaults and where each is set', ['Setting', 'In force', 'Set in'],
+  return section('settings-defaults', message('settings.defaults'),
+    el('p', { class: 'card-facts' }, message('settings.readOnlyDefaults')),
+    table(message('settings.defaultsWhere'), [message('settings.setting'), message('settings.inForce'), message('settings.setIn')],
       rows.map((row) => [row.label, row.value, row.where]), true));
 }
 
@@ -231,33 +232,33 @@ function defaultsPage(data, board) {
 export function settingsNodes(page, answer, nowMs, board = null) {
   if (answer.error && !answer.data) {
     return [errorState({
-      title: 'The settings are not available',
-      text: `${answer.error.message}. The Console tries again shortly.`,
+      title: message('settings.unavailable'),
+      text: `${answer.error.message}. ${message('settings.tryAgain')}`,
       hint: 'nogg api routing',
     })];
   }
   const age = formatAge(answer.fetched_at, nowMs);
   const body = page === 'routing' ? routingPage(answer.data) : page === 'defaults' ? defaultsPage(answer.data, board) : modelsPage(answer.data);
   return [statusRow([
-    age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet',
-    answer.stale ? 'the last refresh failed; showing the last good view' : null,
-    `Reads again every ${POLL_MS / 1000} s`,
+    age ? message('settings.updated', { age: age === 'now' ? message('common.now') : age }) : message('settings.notRead'),
+    answer.stale ? message('settings.stale') : null,
+    message('settings.readsEvery', { seconds: POLL_MS / 1000 }),
   ], { stale: Boolean(answer.stale) }), ...[body].flat()];
 }
 
 let stopPolling = null;
 
 registerView('settings', {
-  title: 'Settings',
+  title: message('nav.settings'),
   render(container, params) {
     const page = SETTINGS_PAGES.some((entry) => entry.page === params.page) ? params.page : 'models';
     const body = el('div', { class: 'settings' });
-    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'settings-refresh-note' });
+    const refresh = button({ label: message('settings.refresh'), variant: 'secondary', 'aria-describedby': 'settings-refresh-note' });
     // The diagnostics row has its own slot, repainted only when the verdict changes, so a refresh
     // never takes the focus from its button.
     const buildSlot = el('div', { class: 'settings-build-slot' });
-    container.append(pageHeading('Settings'), submenu(page), buildSlot, toolbar('Settings readings', refresh),
-      el('p', { id: 'settings-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} Changing a setting is a request, made on Models per tier.`), body);
+    container.append(pageHeading(message('nav.settings')), submenu(page), buildSlot, toolbar(message('settings.reading'), refresh),
+      el('p', { id: 'settings-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} ${message('settings.refreshNote')}`), body);
     const loadedBuild = pageBuildId(document);
     let buildRead = null;
     let buildKey = null;
@@ -281,7 +282,7 @@ registerView('settings', {
     const paint = () => {
       if (closed) return;
       clear(body);
-      if (answer === null) body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the settings.' }));
+      if (answer === null) body.appendChild(loadingState({ title: message('session.loading'), text: message('settings.loading') }));
       else body.append(...settingsNodes(page, answer, Date.now(), board));
       if (page === 'models' && answer?.data?.models && request === null) {
         request = requestForm({ models: () => answer?.data?.models ?? {}, board: () => board, isClosed: () => closed, onEnded: () => load() });
@@ -308,7 +309,7 @@ registerView('settings', {
       paint();
     };
     refresh.addEventListener('click', async () => {
-      setBusy(refresh, true, 'Refreshing…');
+      setBusy(refresh, true, message('settings.refreshing'));
       await load();
       setBusy(refresh, false);
     });

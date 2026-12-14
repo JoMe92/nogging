@@ -77,8 +77,8 @@ test('the byte budget and the Pi quota line', () => {
   assert.equal(messageBytes('ü'), 2);
   const usage = { quota: { harnesses: [{ harness: 'claude', windows: [] },
     { harness: 'pi', state: 'ok', windows: [{ label: '5 h', state: 'known', used_percent: 41.6 }, { label: 'week', state: 'unknown' }] }] } };
-  assert.equal(quotaText(usage), '5 h 42 % used');
-  assert.equal(quotaText({ quota: { harnesses: [{ harness: 'pi', state: 'not_sampled', windows: [] }] } }), 'not sampled yet');
+  assert.equal(quotaText(usage), '5 h 42 % genutzt');
+  assert.equal(quotaText({ quota: { harnesses: [{ harness: 'pi', state: 'not_sampled', windows: [] }] } }), 'noch nicht erfasst');
   assert.equal(quotaText(null), null);
 });
 
@@ -445,10 +445,10 @@ test('the panel: Enter sends, Shift+Enter and an IME do not, answers are text, S
   emit({ event: 'started', model: { provider: 'zai', id: 'glm-5.3', name: 'GLM' }, thinking: 'high' });
   emit({ event: 'tool', name: 'project_read', state: 'running' });
   emit({ event: 'delta', text: '<img src=x onerror=alert(1)>' });
-  assert.match(textOf(host), /Reading the project: project_read/);
+  assert.match(textOf(host), /Der Planer liest das Projekt \(project_read\)/);
   assert.equal(findAll(host, (n) => n.tag === 'img').length, 0, 'an answer is text, never markup');
   assert.match(textOf(host), /<img src=x/);
-  const stop = find(host, (n) => n.tag === 'button' && textOf(n) === 'Stop');
+  const stop = find(host, (n) => n.tag === 'button' && textOf(n) === 'Stopp');
   assert.equal(stop.disabled, false);
   stop.listeners.click.forEach((fn) => fn());
   await tick();
@@ -456,8 +456,8 @@ test('the panel: Enter sends, Shift+Enter and an IME do not, answers are text, S
   emit({ event: 'done', status: 'cancelled', text: 'partial' });
   release({ ok: true });
   await tick();
-  assert.match(find(host, (n) => n.attrs.role === 'status').textContent, /Stopped/);
-  const retry = find(host, (n) => n.tag === 'button' && textOf(n) === 'Retry');
+  assert.match(find(host, (n) => n.attrs.role === 'status').textContent, /Gestoppt/);
+  const retry = find(host, (n) => n.tag === 'button' && textOf(n) === 'Erneut versuchen');
   retry.listeners.click.forEach((fn) => fn());
   assert.equal(calls[2].message, 'Plan alerts');
   assert.notEqual(calls[2].request, calls[0].request, 'a retry is a new turn');

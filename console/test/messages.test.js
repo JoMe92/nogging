@@ -17,3 +17,10 @@ test('dynamic status codes resolve to plain localized words', () => {
   assert.equal(statusMessage('blocked', 'en'), 'Blocked');
   assert.equal(statusMessage('new_status'), 'new_status');
 });
+
+test('Planner, device, and Settings messages default to German and retain English fallback', () => {
+  assert.equal(message('planner.pairThis'), 'Dieses Gerät koppeln');
+  assert.equal(message('planner.pairThis', {}, 'en'), 'Pair this device');
+  assert.equal(message('settings.modelsTier'), 'Modelle pro Stufe');
+  assert.equal(message('settings.modelsTier', {}, 'en'), 'Models per tier');
+});

@@ -505,10 +505,10 @@ test('the Planner page: a device that is not enrolled sees how to enrol or pair,
   const seen = [];
   const page = { tag: 'div', children: enrolNodes({ onEnrol: () => seen.push('enrol'), onPair: (code) => seen.push(code) }).filter(Boolean) };
   const text = page.children.map(textOf).join(' ');
-  assert.match(text, /Logging in shows no chat of anyone/);
+  assert.match(text, /Eine Anmeldung zeigt keine fremden Gespräche/);
   const buttons = findAll(page, (n) => n.tag === 'button').map(textOf);
-  assert.deepEqual(buttons, ['Enrol this device', 'Pair this device']);
-  find(page, (n) => n.tag === 'button' && textOf(n) === 'Enrol this device').listeners.click[0]();
+  assert.deepEqual(buttons, ['Dieses Gerät anmelden', 'Dieses Gerät koppeln']);
+  find(page, (n) => n.tag === 'button' && textOf(n) === 'Dieses Gerät anmelden').listeners.click[0]();
   const form = find(page, (n) => n.tag === 'form');
   find(form, (n) => n.tag === 'input').value = 'abcde-fghjk';
   form.listeners.submit[0]({ preventDefault() {} });
@@ -526,21 +526,21 @@ test('the Planner page: a device that is not enrolled sees how to enrol or pair,
   const link = find(listPage, (n) => n.tag === 'a' && n.getAttribute('href') === `#/planner/${draft.id}`);
   assert.equal(textOf(link), 'Phone planning');
   const listText = listPage.children.map(textOf).join(' ');
-  assert.match(listText, /create no ticket and take no planning lock/);
+  assert.match(listText, /Sie erstellen kein Ticket und belegen keine Planungssperre/);
   assert.doesNotMatch(listText, /Laptop|Pair another device/, 'device management is not part of Planner');
-  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf), ['New chat', 'Search', 'Archive']);
+  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf), ['Neuer Chat', 'Suchen', 'Archivieren']);
   const devicePage = { tag: 'div', children: [devicesPanel({ devices,
     pairing: { code: 'ABCDE-FGHJK', expires_at: '2026-12-12T12:05:00Z' }, nowMs: NOW }, on)] };
   const deviceText = devicePage.children.map(textOf).join(' ');
   assert.match(deviceText, /ABCDE-FGHJK/);
-  assert.match(deviceText, /Laptop \(this device\)/);
+  assert.match(deviceText, /Laptop \(dieses Gerät\)/);
   assert.doesNotMatch(deviceText, /Old phone/, 'a revoked device is not offered again');
-  assert.deepEqual(findAll(devicePage, (n) => n.tag === 'button').map(textOf), ['Pair another device', 'Revoke this device']);
+  assert.deepEqual(findAll(devicePage, (n) => n.tag === 'button').map(textOf), ['Weiteres Gerät koppeln', 'Dieses Gerät widerrufen']);
   const empty = { tag: 'div', children: listNodes({ list: { drafts: [] }, archived: true, nowMs: NOW }, on).filter(Boolean) };
-  assert.match(empty.children.map(textOf).join(' '), /No archived drafts/);
+  assert.match(empty.children.map(textOf).join(' '), /Keine archivierten Entwürfe/);
 
   const detail = { tag: 'div', children: draftNodes({ draft: { ...draft, archived: true }, problem: 'changed elsewhere', nowMs: NOW }, on).filter(Boolean) };
-  assert.deepEqual(findAll(detail, (n) => n.tag === 'button').map(textOf), ['Rename', 'Restore']);
+  assert.deepEqual(findAll(detail, (n) => n.tag === 'button').map(textOf), ['Umbenennen', 'Wiederherstellen']);
   assert.match(detail.children.map(textOf).join(' '), /changed elsewhere/);
 });
 
@@ -566,13 +566,13 @@ test('Devices reads the enrolled owner device list and omits revoked devices', a
     getView('devices').render(container, {});
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(calls, ['/api/v1/planner/owner', '/api/v1/planner/owner/devices']);
-    assert.match(textOf(container), /This phone \(this device\)/);
+    assert.match(textOf(container), /This phone \(dieses Gerät\)/);
     assert.doesNotMatch(textOf(container), /Revoked tablet/);
-    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Pair another device', 'Revoke this device']);
+    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Weiteres Gerät koppeln', 'Dieses Gerät widerrufen']);
     await findAll(container, (node) => node.tag === 'button')[0].listeners.click[0]();
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(textOf(container), /ABCDE-FGHJK/);
-    const revoke = findAll(container, (node) => node.tag === 'button').find((node) => textOf(node) === 'Revoke this device');
+    const revoke = findAll(container, (node) => node.tag === 'button').find((node) => textOf(node) === 'Dieses Gerät widerrufen');
     await revoke.listeners.click[0]();
     assert.ok(calls.includes('/api/v1/planner/owner/pair-code'));
     assert.ok(calls.includes(`/api/v1/planner/owner/devices/${'a'.repeat(32)}/revoke`));
@@ -596,8 +596,8 @@ test('Devices checks enrollment before any device-list read', async () => {
     getView('devices').render(container, {});
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(calls, ['/api/v1/planner/owner'], 'unverified browsers never enumerate devices');
-    assert.match(textOf(container), /This device is not enrolled/);
-    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Enrol this device', 'Pair this device']);
+    assert.match(textOf(container), /Dieses Gerät ist nicht angemeldet/);
+    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Dieses Gerät anmelden', 'Dieses Gerät koppeln']);
   } finally {
     globalThis.window = oldWindow;
   }

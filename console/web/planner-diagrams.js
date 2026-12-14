@@ -1,6 +1,7 @@
 // Browser-side shape gate and fixed SVG renderer for validated local planner diagrams.
 // Every label becomes text; this module has no URL, HTML, style or dynamic tag path.
 import { el, svg } from './dom.js';
+import { message } from './messages.js';
 
 const MAX = Object.freeze({ alternatives: 6, nodes: 24, edges: 40, dimension: 1200, coordinate: 1200, label: 120, description: 600, rationale: 1000 });
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -24,14 +25,14 @@ function acyclic(nodes, edges) {
 /** Fail closed before any uncommitted input reaches an SVG node. */
 export function readDiagramPlan(raw) {
   let doc;
-  try { doc = JSON.parse(raw || '{}'); } catch { return { ok: false, error: 'Use valid JSON for the alternatives.' }; }
-  if (!doc || Array.isArray(doc) || typeof doc !== 'object' || !Array.isArray(doc.alternatives ?? [])) return { ok: false, error: 'The diagram plan needs an alternatives list.' };
+  try { doc = JSON.parse(raw || '{}'); } catch { return { ok: false, error: message('plannerDiagram.badJson') }; }
+  if (!doc || Array.isArray(doc) || typeof doc !== 'object' || !Array.isArray(doc.alternatives ?? [])) return { ok: false, error: message('plannerDiagram.needAlternatives') };
   const alternatives = doc.alternatives ?? [];
   if (alternatives.length > MAX.alternatives) return { ok: false, error: 'A plan supports at most six alternatives.' };
   const ids = new Set();
   for (const alt of alternatives) {
     if (!alt || !ID.test(alt.id ?? '') || ids.has(alt.id) || !safeText(alt.label, MAX.label, true)
-      || !safeText(alt.description ?? '', MAX.description)) return { ok: false, error: 'Each alternative needs a unique ID and a plain text label.' };
+      || !safeText(alt.description ?? '', MAX.description)) return { ok: false, error: message('plannerDiagram.validAlternative') };
     ids.add(alt.id);
     const layout = alt.layout;
     if (!layout || !['graph', 'screen'].includes(layout.type) || !Number.isInteger(layout.width) || layout.width < 1 || layout.width > MAX.dimension
@@ -50,8 +51,8 @@ export function readDiagramPlan(raw) {
     }
     if (!acyclic(layout.nodes, layout.edges)) return { ok: false, error: `“${alt.label}” contains a cycle.` };
   }
-  if ((doc.selected ?? null) !== null && !ids.has(doc.selected)) return { ok: false, error: 'Choose one of the listed alternatives.' };
-  if (!safeText(doc.rationale ?? '', MAX.rationale) || (doc.selected && !doc.rationale.trim())) return { ok: false, error: 'Explain why the selected alternative fits.' };
+  if ((doc.selected ?? null) !== null && !ids.has(doc.selected)) return { ok: false, error: message('plannerDiagram.chooseListed') };
+  if (!safeText(doc.rationale ?? '', MAX.rationale) || (doc.selected && !doc.rationale.trim())) return { ok: false, error: message('plannerDiagram.explainChoice') };
   return { ok: true, value: { alternatives, selected: doc.selected ?? null, rationale: doc.rationale ?? '' } };
 }
 
@@ -63,7 +64,7 @@ function nodePosition(node, layout) {
 
 /** A local, responsive SVG and the same graph as a readable node/connection list. */
 export function diagramNodes(alternative) {
-  if (!alternative) return [el('p', { class: 'planner-note' }, 'Add a valid alternative to see its preview and text equivalent.')];
+  if (!alternative) return [el('p', { class: 'planner-note' }, message('plannerDiagram.addAlternative'))];
   const { layout } = alternative;
   const positions = new Map(layout.nodes.map((node) => [node.id, nodePosition(node, layout)]));
   const canvas = svg('svg', { class: `planner-diagram planner-diagram-${layout.type}`, viewBox: `0 0 ${layout.width} ${layout.height}`,
@@ -79,8 +80,8 @@ export function diagramNodes(alternative) {
     return svg('g', { class: 'planner-diagram-node' }, svg('rect', { x: p.x, y: p.y, width: 92, height: 44, rx: layout.type === 'screen' ? 2 : 8 }),
       svg('text', { x: p.cx, y: p.cy, 'text-anchor': 'middle', 'dominant-baseline': 'middle' }, node.label));
   }));
-  const equivalent = el('details', { class: 'planner-diagram-equivalent' }, el('summary', null, 'Text equivalent'),
-    el('p', null, alternative.description || `${layout.type === 'screen' ? 'Screen' : 'Graph'} layout: ${layout.width} by ${layout.height}.`),
+  const equivalent = el('details', { class: 'planner-diagram-equivalent' }, el('summary', null, message('plannerDiagram.textEquivalent')),
+    el('p', null, alternative.description || message('plannerDiagram.layout', { width: layout.width, height: layout.height })),
     el('ul', null, layout.nodes.map((node) => el('li', null, `${node.label}${node.description ? `: ${node.description}` : ''}`))),
     layout.edges.length ? el('ul', null, layout.edges.map((edge) => el('li', null,
       `${layout.nodes.find((node) => node.id === edge.from).label} → ${layout.nodes.find((node) => node.id === edge.to).label}${edge.label ? ` (${edge.label})` : ''}`))) : null);
