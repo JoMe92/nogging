@@ -133,10 +133,10 @@ PY
   git -C "$work" init -q
   printf 'a\nb\n' >"$work/src/one.py"
   git -C "$work" add src/one.py
-  git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm "feat: one [SPEC-ab12]"
+  GIT_AUTHOR_DATE=2026-12-13T10:00:00Z GIT_COMMITTER_DATE=2026-12-13T10:00:00Z git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm "feat: one [SPEC-ab12]"
   printf 'c\n' >"$work/src/two.py"
   git -C "$work" add src/two.py
-  git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm "fix: two by test@example.org [SPEC-ab12]"
+  GIT_AUTHOR_DATE=2026-12-13T11:00:00Z GIT_COMMITTER_DATE=2026-12-13T11:00:00Z git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm "fix: two by test@example.org [SPEC-ab12]"
   export PATH="$work/bin:$PATH" NOGGING_ROOT="$work" XDG_CACHE_HOME="$work/.cache" BD_CALLS="$work/bd-calls.txt"
   out="$(cd "$work" && ./scripts/nogg api work-record SPEC-ab12 </dev/null)"
   code=0

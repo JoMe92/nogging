@@ -128,19 +128,42 @@ class WorkRecordTests(unittest.TestCase):
 
 
 class ReaderTests(unittest.TestCase):
-    def test_commits_reader_keeps_only_this_beads_commits(self):
-        class Report:
-            @staticmethod
-            def bead_commits(home, beads, timeout, run):
-                self.assertEqual(beads, {ID})
-                return {"commits": [commit("a", 1, "x"), {**commit("b", 2, "y"), "beads": ["SPEC-zz"]}], "tokenless": 0}
-        self.assertEqual([c["sha"][0] for c in wr.read_commits(Report, "/repo", ID)], ["a"])
+    class Cache:
+        class Absent(Exception):
+            pass
+
+        class SourceError(Exception):
+            pass
+
+    def test_commits_come_from_the_shared_cache_for_this_bead_only(self):
+        rows = [commit("a", "2026-12-13T10:00:00Z", "x"), {**commit("b", "2026-12-13T11:00:00Z", "y"), "beads": ["SPEC-zz"]}]
+        found = wr.commits_from_insights(lambda: {"rows": rows, "counted": 2, "total": 2}, self.Cache, ID)
+        self.assertEqual([c["sha"][0] for c in found["rows"]], ["a"])
+
+    def test_a_partial_count_says_how_far_it_got(self):
+        found = wr.commits_from_insights(lambda: {"rows": [commit("a", 1, "x")], "counted": 1200, "total": 3400}, self.Cache, ID)
+        block = wr.work_record_data(ID, sources(commits=found)[0])["commits"]
+        self.assertEqual((block["state"], block["counted"], block["total"]), ("partial", 1200, 3400))
 
     def test_git_that_cannot_answer_is_unavailable(self):
-        class Report:
-            bead_commits = staticmethod(lambda *a: None)
+        def broken():
+            raise self.Cache.SourceError()
         with self.assertRaises(wr.SourceError):
-            wr.read_commits(Report, "/repo", ID)
+            wr.commits_from_insights(broken, self.Cache, ID)
+
+    def test_tokens_from_the_cached_reduction(self):
+        snapshot = {"by_bead": {ID: {"tokens": {"total_tokens": 5}, "unknown_counters": {}}}}
+        self.assertEqual(wr.tokens_from_insights(lambda: (snapshot, None), ID)["tokens"], {"total_tokens": 5})
+        self.assertIsNone(wr.tokens_from_insights(lambda: (snapshot, None), "SPEC-none"))
+        with self.assertRaises(wr.Absent):
+            wr.tokens_from_insights(lambda: (None, "absent"), ID)
+
+    def test_a_busy_store_serves_cached_figures_as_stale(self):
+        snapshot = {"by_bead": {ID: {"tokens": {"total_tokens": 5}, "unknown_counters": {}}}}
+        src, _ = sources(tokens=None)
+        src.tokens = lambda: wr.tokens_from_insights(lambda: (snapshot, "busy"), ID)
+        block = wr.work_record_data(ID, src)["tokens"]
+        self.assertEqual((block["state"], block["reason"], block["tokens"]), ("stale", "busy", {"total_tokens": 5}))
 
 
 if __name__ == "__main__":

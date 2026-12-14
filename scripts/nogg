@@ -9546,14 +9546,18 @@ def console_work_record_command(api, signals, name, now_fn):
         print(json.dumps(api.envelope(error={"code": "unknown_ticket", "message": "no ticket has that id"},
                                       now=now_fn), ensure_ascii=False))
         return 1
+    import console_api_insights_sources as readers
+    import dashboard_cache
     home = ORCHESTRATOR_HOME
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "nogging"
+    clean = lambda text: api.clean(text, redact, signals.scrub_secrets)
     data = wr.work_record_data(bead_id, wr.WorkRecordSources(
-        commits=lambda: wr.read_commits(usage_report_module(), home, bead_id),
+        commits=lambda: wr.commits_from_insights(lambda: readers.read_git(home, cache_home, clean), dashboard_cache, bead_id),
         sessions=lambda: [rec for _, rec in session_records(orchestrator_sessions_dir())],
-        tokens=lambda: wr.read_tokens(collect_store(), usage_report_module(), bead_id),
+        tokens=lambda: wr.tokens_from_insights(
+            lambda: readers.read_tokens(collect_store, usage_report_module, cache_home, now=now_fn), bead_id),
         tests=lambda: testing_modules()[1].read_records(TEST_STATE),
-        clean=lambda text: api.clean(text, redact, signals.scrub_secrets),
-        now=now_fn))
+        clean=clean, now=now_fn))
     print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
     return 0
 

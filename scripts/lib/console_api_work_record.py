@@ -10,8 +10,6 @@ starts no ``bd``, ``git`` or Dolt process.
 from __future__ import annotations
 
 import re
-import subprocess
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -23,7 +21,7 @@ EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 STAGES = ("changed", "commit", "bead", "full")
 RAN = ("passed", "failed")
 OPEN_STATES = frozenset({"starting", "running", "idle"})
-REASONS = ("busy", "timeout", "git_unavailable", "store_unavailable", "error")
+REASONS = ("busy", "cache", "timeout", "git_unavailable", "store_unavailable", "error")
 GIT_TIMEOUT = 6
 TOKEN_BUDGET = 6.0
 SESSION_TEXT = {"name": 100, "agent": 64, "requested_model": 100, "reasoning_effort": 32,
@@ -39,8 +37,19 @@ class Absent(Exception):
     """The source does not exist here (no token store, no test records)."""
 
 
-class Busy(Exception):
+class Stale(Exception):
+    """The source could not be read now; `value` is the last cached answer, or None."""
+
+    def __init__(self, reason: str, value: Any = None):
+        super().__init__(reason)
+        self.reason, self.value = reason, value
+
+
+class Busy(Stale):
     """The source is held by its writer; the figures may be stale."""
+
+    def __init__(self, value: Any = None):
+        super().__init__("busy", value)
 
 
 class SourceError(Exception):
@@ -88,8 +97,8 @@ def _read(reader: Callable[[], Any], at: str) -> tuple[Any, dict[str, Any]]:
         return reader(), {"state": "fresh", "as_of": at}
     except Absent:
         return None, {"state": "absent", "as_of": at}
-    except Busy:
-        return None, {"state": "stale", "as_of": at, "reason": "busy"}
+    except Stale as exc:
+        return exc.value, {"state": "stale", "as_of": at, "reason": exc.reason}
     except SourceError as exc:
         return None, {"state": "unavailable", "as_of": at, "reason": exc.reason}
     except Exception:
@@ -107,7 +116,13 @@ def _count(value: Any) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def commits_block(found: list[dict[str, Any]] | None, state: dict[str, Any], clean) -> dict[str, Any]:
+def commits_block(found: Any, state: dict[str, Any], clean) -> dict[str, Any]:
+    progress = {}
+    if isinstance(found, dict):
+        if found.get("counted", 0) < found.get("total", 0) and state["state"] == "fresh":
+            state = {**state, "state": "partial"}
+            progress = {"counted": found["counted"], "total": found["total"]}
+        found = found.get("rows", [])
     items = []
     # Git lists newest first; reversed, a stable sort by time keeps commits of one second in order.
     for commit in reversed(found or []):
@@ -122,7 +137,7 @@ def commits_block(found: list[dict[str, Any]] | None, state: dict[str, Any], cle
     items.sort(key=lambda item: item["at"] or "")
     totals = {"commits": len(items), "production_lines": sum(i["production_lines"] for i in items),
               "test_lines": sum(i["test_lines"] for i in items)}
-    return {**state, "items": items if found is not None else [], "totals": totals if found is not None else None}
+    return {**state, **progress, "items": items if found is not None else [], "totals": totals if found is not None else None}
 
 
 def duration(session: dict[str, Any], now: datetime) -> tuple[int | None, str | None]:
@@ -154,13 +169,14 @@ def sessions_block(bead_id: str, records: list[dict[str, Any]] | None, state: di
 
 
 def tokens_block(found: dict[str, Any] | None, state: dict[str, Any]) -> dict[str, Any]:
-    if state["state"] != "fresh":
+    if state["state"] not in ("fresh", "stale") or (state["state"] == "stale" and found is None):
         return {**state, "usage": None, "events": None, "tokens": None, "unknown": None}
-    if not found or not _count(found.get("events")):
+    if not found or found.get("events") == 0:
         return {**state, "usage": "no_usage_event", "events": 0, "tokens": None, "unknown": None}
     tokens = {key: _count(value) for key, value in (found.get("tokens") or {}).items() if isinstance(key, str)}
     unknown = any(_count(value) for value in (found.get("unknown_counters") or {}).values())
-    return {**state, "usage": "known", "events": _count(found.get("events")), "tokens": tokens, "unknown": unknown}
+    events = found.get("events")
+    return {**state, "usage": "known", "events": events if type(events) is int else None, "tokens": tokens, "unknown": unknown}
 
 
 def tests_block(bead_id: str, records: list[dict[str, Any]] | None, state: dict[str, Any]) -> dict[str, Any]:
@@ -195,46 +211,31 @@ def work_record_data(bead_id: Any, source: WorkRecordSources) -> dict[str, Any]:
             "tests": tests_block(bead_id, tests, tests_state)}
 
 
-# --- readers -----------------------------------------------------------------------------
+# --- readers: the cached insights readers of TASK-CDB-002, narrowed to one Bead -------------
 
-def read_commits(report: Any, home: Any, bead_id: str, run: Callable[..., Any] = subprocess.run) -> list[dict[str, Any]]:
-    """The commits whose subject carries `[<id>]`, through the token report's git reader."""
-    found = report.bead_commits(home, {bead_id}, GIT_TIMEOUT, run)
-    if found is None:
-        raise SourceError("git_unavailable")
-    return [commit for commit in found["commits"] if bead_id in commit.get("beads", ())]
-
-
-def read_tokens(store: Any, report: Any, bead_id: str, clock: Callable[[], float] = time.monotonic) -> dict[str, Any] | None:
-    """The Bead's known work, or None without a usage event. The store is read under the shared
-    non-blocking lease; a collector inside makes it `Busy`, and the read stops after 6 seconds."""
-    if not (store.database / ".dolt").exists():
-        raise Absent()
-    end = clock() + TOKEN_BUDGET
-
-    def left():
-        rest = end - clock()
-        if rest <= 0:
-            raise report.StoreTimeout("the usage read passed its cap", TOKEN_BUDGET)
-        return rest
+def commits_from_insights(read_git: Callable[[], dict[str, Any]], cache: Any, bead_id: str) -> dict[str, Any]:
+    """The Bead's rows of the cached git line counts (console_api_insights_sources.read_git). A
+    read that ran out of its budget leaves the block `partial` with how far it counted."""
     try:
-        with store.read_lease():
-            meta, facts = report.load_facts(store, timeout=left)
-    except report.LeaseAbsent:
-        raise Absent() from None
-    except report.LeaseBusy:
-        raise Busy() from None
-    except report.StoreTimeout:
-        raise SourceError("timeout") from None
-    except report.StoreError:
-        raise SourceError("store_unavailable") from None
-    if meta is None:
+        snapshot = read_git()
+    except cache.Absent:
+        return {"rows": [], "counted": 0, "total": 0}
+    except cache.SourceError:
+        raise SourceError("git_unavailable") from None
+    rows = [row for row in snapshot.get("rows", []) if isinstance(row, dict) and bead_id in row.get("beads", ())]
+    return {"rows": rows, "counted": _count(snapshot.get("counted")), "total": _count(snapshot.get("total"))}
+
+
+def tokens_from_insights(read_tokens: Callable[[], tuple[Any, str | None]], bead_id: str) -> dict[str, Any] | None:
+    """The Bead's known work from the cached token reduction (console_api_insights_sources.read_tokens).
+    A busy or stale store serves the cached figures as `stale`; the store is not touched again."""
+    snapshot, flag = read_tokens()
+    if flag == "absent":
         raise Absent()
-    start, stop = report.WHOLE_HISTORY
-    rows = [row for row in report.report(facts, meta, start, stop, "bead", {}, datetime.now(timezone.utc))["beads"]
-            if row.get("bead") == bead_id]
-    if not rows:
-        return None
-    work = rows[0]["work"]
-    return {"events": sum(row["events"] for row in rows), "tokens": work["tokens"],
-            "unknown_counters": work["unknown_counters"]}
+    if flag == "unavailable" or (flag and snapshot is None and flag != "busy"):
+        raise SourceError("store_unavailable")
+    work = (snapshot or {}).get("by_bead", {}).get(bead_id) if snapshot else None
+    found = {"events": None, "tokens": work["tokens"], "unknown_counters": work.get("unknown_counters", {})} if work else None
+    if flag in ("busy", "stale"):
+        raise Stale("busy" if flag == "busy" else "cache", found if snapshot else None)
+    return found

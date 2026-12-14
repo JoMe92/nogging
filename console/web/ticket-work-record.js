@@ -32,7 +32,7 @@ export function durationText(seconds) {
 
 /** The source line of a block: its state and the time of its read. */
 function sourceLine(block, what) {
-  const state = ['fresh', 'stale', 'unavailable', 'absent'].includes(block?.state) ? block.state : 'unavailable';
+  const state = ['fresh', 'partial', 'stale', 'unavailable', 'absent'].includes(block?.state) ? block.state : 'unavailable';
   const at = typeof block?.as_of === 'string' ? ` at ${plainText(block.as_of, 40)}` : '';
   const stale = state === 'stale' ? '; the data may be stale' : '';
   return el('p', { class: 'work-record-source' }, chip({ text: state }), ` ${what}, read${at}${stale}.`);
@@ -54,8 +54,12 @@ export function commitsBlock(commits) {
   }
   const items = asArray(commits.items);
   const totals = commits.totals;
+  const partial = commits.state === 'partial'
+    ? el('p', { class: 'detail-none' }, `Counted ${number(commits.counted)} of ${number(commits.total)} commits so far; press Refresh to count on.`)
+    : null;
   return block(title, [
     sourceLine(commits, 'Git history'),
+    partial,
     items.length === 0
       ? el('p', { class: 'detail-none' }, 'No commit subject carries this ticket\'s id.')
       : table({

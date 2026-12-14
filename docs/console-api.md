@@ -524,7 +524,10 @@ lines, and `totals`), `sessions` (the allow-listed fields of its session records
 with `tokens: null`, which is not zero) and `tests` (seconds and run count per `nogg test` stage).
 Each block carries its own `state` (`fresh`, `stale`, `unavailable`, `absent`), `as_of` and, when
 not fresh, a fixed `reason`; a busy token store is `stale` with reason `busy` and the store is not
-touched. Git and the token store are each bounded to 6 seconds. An id that does not match the Bead
+touched. Commits and tokens come from the private caches of `nogg api insights` (Git line
+counts per commit, the reduced token figures), each read bounded to 6 seconds; a Git count that ran
+out of time leaves `commits` `partial` with `counted` and `total`, and a busy or stale token store
+serves the cached figures as `stale`. An id that does not match the Bead
 id pattern is the error `unknown_ticket` (exit 1) before any `bd`, `git` or Dolt process starts.
 No owner, author, assignee, command, working directory, host or process id is returned. Schema
 `schemas/console-api/v1/work-record.schema.json`, example

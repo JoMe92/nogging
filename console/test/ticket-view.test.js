@@ -327,6 +327,8 @@ test('each block says why it is empty and shows no list', () => {
   assert.match(text, /Not available here/);
   assert.ok(!tags(empty).includes('table'), 'no list without data');
   assert.doesNotMatch(text, /\b0\b/, 'empty never reads as zero');
+  const partial = workRecord.workRecordNodes({ data: { ...record, commits: { ...record.commits, state: 'partial', counted: 1200, total: 3400 } } });
+  assert.match(allText(partial), /Counted 1,200 of 3,400 commits so far/);
   assert.match(allText(workRecord.workRecordNodes({ failure: 'The Console did not answer.' })), /Press Refresh to try again/);
 });
 

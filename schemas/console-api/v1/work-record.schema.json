@@ -43,6 +43,7 @@
             "state": {
               "enum": [
                 "fresh",
+                "partial",
                 "stale",
                 "unavailable",
                 "absent"
@@ -58,6 +59,7 @@
             "reason": {
               "enum": [
                 "busy",
+                "cache",
                 "timeout",
                 "git_unavailable",
                 "store_unavailable",
@@ -122,6 +124,14 @@
                   "type": "integer"
                 }
               }
+            },
+            "counted": {
+              "type": "integer",
+              "description": "With state partial: commits counted so far."
+            },
+            "total": {
+              "type": "integer",
+              "description": "With state partial: commits to count."
             }
           }
         },
@@ -153,6 +163,7 @@
             "reason": {
               "enum": [
                 "busy",
+                "cache",
                 "timeout",
                 "git_unavailable",
                 "store_unavailable",
@@ -277,6 +288,7 @@
             "reason": {
               "enum": [
                 "busy",
+                "cache",
                 "timeout",
                 "git_unavailable",
                 "store_unavailable",
@@ -338,6 +350,7 @@
             "reason": {
               "enum": [
                 "busy",
+                "cache",
                 "timeout",
                 "git_unavailable",
                 "store_unavailable",
