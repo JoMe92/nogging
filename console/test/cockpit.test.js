@@ -348,3 +348,93 @@ test('Today reads each source once, keeps working when health fails and links a 
     globalThis.fetch = realFetch;
   }
 });
+
+// ---- Wartet auf dich (TASK-CMF-002): owner rows only, one per Bead, dismissed locally ----------
+
+const { waitingRows, visibleRows, waitingCount, shortLabel, roleLabel } = await import('../web/waiting-model.js');
+const { createDismissals, STORAGE_KEY } = await import('../web/waiting-dismiss.js');
+
+const owner = (fields) => ({
+  kind: 'session-blocked', level: 'act', group: 'decision', ref: 'sf-lead-spec-a-20261211t090000-aa11', since: '2026-12-11T09:00:00Z',
+  title: 'sf-lead-spec-a-20261211t090000-aa11 signalled blocked (SPEC-a)', detail: 'Needs a decision on the API shape',
+  target: { kind: 'console', href: '#/session/sf-lead-spec-a-20261211t090000-aa11' }, instance: '2026-12-11T09:00:00Z',
+  observation: '2026-12-11T09:00:00Z', affected: [{ label: 'SPEC-a', href: '#/ticket/SPEC-a' }], ...fields,
+});
+const memoryStorage = (initial = {}) => {
+  const data = new Map(Object.entries(initial));
+  return { data, getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, v) };
+};
+
+test('Only current owner decisions, reviews and failures are eligible', () => {
+  const items = [
+    owner({}),
+    owner({ kind: 'session-limit', group: 'problem', level: 'watch', ref: 'sf-lead-spec-b-1', affected: [{ label: 'SPEC-b' }] }),
+    owner({ kind: 'bead-blocked', group: 'watch', level: 'watch', ref: 'SPEC-c', affected: [{ label: 'SPEC-c' }] }),
+    owner({ ref: 'sf-lead-spec-d-1', detail: 'Allocation only: session signalled blocked so it can be restarted in the worktree',
+      affected: [{ label: 'SPEC-d' }] }),
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', title: 'SPEC-e: result awaits review', instance: null, affected: [{ label: 'SPEC-e' }] }),
+    owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-7', title: 'Pull request #7 has failing checks', instance: null, affected: [] }),
+    owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-8', title: 'Pull request #8 has failing checks', instance: null, affected: [] }),
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-f', title: 'SPEC-f: result awaits review', instance: null, affected: [{ label: 'SPEC-f' }] }),
+  ];
+  const delivery = { sections: { pulls: { state: 'ok', items: [{ number: 7 }] }, merged: { state: 'ok', items: [{ number: 3, bead: 'SPEC-f' }] } } };
+  const keys = waitingRows({ items }, delivery, NOW).map((row) => row.key);
+  assert.deepEqual(keys, ['bead:SPEC-a', 'bead:SPEC-e', 'ci-failing:pr-7'], 'limit, watch, restart step, closed PR and merged work are hidden');
+  assert.equal(waitingRows({ items }, null, NOW).length, 5, 'without a delivery read nothing is assumed resolved');
+});
+
+test('Repeated records of one Bead are one row that keeps each distinct owner action', () => {
+  const items = [
+    owner({}),
+    owner({}),
+    owner({ kind: 'discovery-blocking', ref: 'SPEC-a', title: 'SPEC-a: blocking discovery', instance: null }),
+    owner({ ref: 'sf-lead-spec-a-20261210t080000-bb22', instance: '2026-12-10T08:00:00Z', detail: 'old reason' }),
+  ];
+  const rows = waitingRows({ items }, null, NOW);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title, 'SPEC-a');
+  assert.equal(rows[0].href, '#/ticket/SPEC-a');
+  assert.deepEqual(rows[0].actions.map((action) => action.kind), ['session-blocked', 'discovery-blocking'],
+    'the duplicate and the superseded older session are gone');
+  assert.equal(rows[0].label, 'Lead · Discovery');
+  assert.ok(rows[0].actions.every((action) => !action.text.includes('sf-lead')), 'no session id in the words');
+});
+
+test('Row keys are stable across reads and orders, the revision follows the source', () => {
+  const one = waitingRows({ items: [owner({}), owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', affected: [{ label: 'SPEC-e' }] })] }, null, NOW);
+  const two = waitingRows({ items: [owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', affected: [{ label: 'SPEC-e' }] }), owner({})] }, null, NOW + 60_000);
+  assert.deepEqual(one.map((row) => row.key).sort(), two.map((row) => row.key).sort());
+  assert.deepEqual(one.map((row) => row.revision).sort(), two.map((row) => row.revision).sort());
+  const changed = waitingRows({ items: [owner({ observation: '2026-12-11T10:00:00Z' })] }, null, NOW);
+  assert.equal(changed[0].key, one.find((row) => row.key === 'bead:SPEC-a').key);
+  assert.notEqual(changed[0].revision, one.find((row) => row.key === 'bead:SPEC-a').revision);
+});
+
+test('Labels are short roles or purposes, never session ids', () => {
+  assert.equal(roleLabel('sf-lead-spec-a-20261211t090000-aa11'), 'Lead');
+  assert.equal(roleLabel('sf-planner-x'), 'Planner');
+  assert.equal(roleLabel('nogg-orchestrator-nogging'), 'Orchestrator');
+  assert.equal(roleLabel('my-own-name'), null);
+  assert.equal(shortLabel({ kind: 'session-needs-input', ref: 'odd-name' }), 'Agent');
+  assert.equal(shortLabel({ kind: 'ci-failing', ref: 'pr-1' }), 'Failing checks');
+  assert.equal(shortLabel({ kind: 'result-awaits-review', ref: 'SPEC-e' }), 'Review');
+});
+
+test('A dismissal hides a row until its revision changes, and the count follows the visible rows', () => {
+  const storage = memoryStorage();
+  const store = createDismissals({ storage });
+  const data = { items: [owner({}), owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', affected: [{ label: 'SPEC-e' }] })] };
+  const rows = waitingRows(data, null, NOW);
+  assert.equal(waitingCount(data, null, store.current(), NOW), 2);
+  store.dismiss(rows[0]);
+  assert.deepEqual(visibleRows(waitingRows(data, null, NOW), store.current()).map((row) => row.key), ['bead:SPEC-e']);
+  assert.equal(waitingCount(data, null, store.current(), NOW), 1);
+  assert.deepEqual(JSON.parse(storage.data.get(STORAGE_KEY)), { [rows[0].key]: rows[0].revision }, 'kept in this browser only');
+  const again = createDismissals({ storage });
+  assert.equal(waitingCount(data, null, again.current(), NOW), 1, 'a reload keeps the dismissal');
+  const newer = { items: [owner({ observation: '2026-12-11T11:00:00Z' }), data.items[1]] };
+  assert.equal(waitingCount(newer, null, again.current(), NOW), 2, 'a changed source shows the row again');
+  again.prune(waitingRows(newer, null, NOW));
+  assert.deepEqual(JSON.parse(storage.data.get(STORAGE_KEY)), {}, 'an outdated dismissal is forgotten');
+  assert.equal(createDismissals({ storage: memoryStorage({ [STORAGE_KEY]: 'not json' }) }).current().size, 0);
+});
