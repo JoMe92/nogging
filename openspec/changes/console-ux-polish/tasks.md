@@ -16,7 +16,7 @@
   Tests: small (Console, in-process): “The final Board column is visible or a scroll affordance is visible at desktop width”.
   Check: scripts/console.test.sh.
 
-- [ ] TASK-CUX-004 [standard] [~100 loc: focused Board error-state slice] P1: A failed first Board read presents one readable diagnostic with retry guidance and the diagnostic command. The same failure is not repeated as both a status line and an error panel.
+- [x] TASK-CUX-004 [standard] [~100 loc: focused Board error-state slice] P1: A failed first Board read presents one readable diagnostic with retry guidance and the diagnostic command. The same failure is not repeated as both a status line and an error panel.
   Tests: small (Console, in-process): “A failed Board read presents its diagnostic once with retry guidance”.
   Check: scripts/console.test.sh.
 
