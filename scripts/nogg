@@ -10639,7 +10639,7 @@ def console_ticket_link(ticket, change, via, session):
                          change_exists=exists)
     return ct.link_ticket(facts, ct.LinkEffects(labels=labels,
                                                 note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via)))
-def _console_api_command(verb, name=None, lines=None, extra=None):
+def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = console_api_modules()
@@ -10703,6 +10703,28 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_loops_data(api, signals)
     elif verb == "usage":
         data = console_usage_data(now_fn)
+    elif verb == "chat":
+        if not name:
+            raise ValueError("nogg api chat requires a recorded session name")
+        import console_api_chat as chat
+        try:
+            if cursor is not None:
+                if not isinstance(cursor, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", cursor):
+                    raise chat.ChatUnavailable("bad_cursor")
+                cursor = int(cursor)
+            data = chat.chat_data(records, name, cursor=cursor, home=Path.home(), codex_home=codex_home(),
+                                 redact=redact, scrub_secrets=signals.scrub_secrets)
+        except chat.ChatUnavailable as refused:
+            messages = {
+                "unknown_session": "no recorded Claude or Codex orchestrator session has that name",
+                "transcript_missing": "the recorded conversation is not available on this host",
+                "transcript_unavailable": "the recorded conversation cannot be read safely",
+                "bad_cursor": "the chat cursor must be a non-negative integer",
+            }
+            print(json.dumps(api.envelope(error={"code": refused.code,
+                                                 "message": messages.get(refused.code, "the conversation is unavailable")},
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb == "health":
         data = console_health_data(api, records, signals, now_fn)
     elif verb == "graph":
@@ -10767,10 +10789,10 @@ def console_loops_data(api, signals):
     config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
     entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
     return api.loops_data(entries, redact, signals.scrub_secrets)
-def console_api_command(verb, name=None, lines=None, extra=None):
+def console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
     """Convert source failures to the API's one-document error contract."""
     try:
-        return _console_api_command(verb, name, lines, extra)
+        return _console_api_command(verb, name, lines, extra, cursor)
     except Exception as exc:
         api = console_api_modules()
         import session_signals as signals
@@ -20631,6 +20653,7 @@ def main():
     api_parser.add_argument("verb")
     api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
+    api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
     bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
@@ -21169,11 +21192,13 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing", "capabilities",
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
                                                   "graph", "health", "question"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
+        sys.exit(2)
+    if args.command == "api" and args.cursor is not None and args.verb != "chat":
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
@@ -21208,7 +21233,7 @@ def main():
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
-        code = console_api_command(args.verb, args.name, args.lines, args.extra)
+        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor)
         if code:
             sys.exit(code)
     elif args.command == "ticket":
