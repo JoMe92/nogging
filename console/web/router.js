@@ -18,26 +18,23 @@
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
 
 /**
- * The parent sections of the shell, in the order of the rail and the drawer (design Decision 1).
- * `view` is the view the entry opens, `group` is where the phone's bottom bar files it: Home,
- * Planner and Work have an entry of their own there (Inbox is filed under Home), every other
- * section sits behind More. A section joins this list with the task that builds its page, so the
- * shell never links to a page that is not there.
+ * Desktop destinations retain their established order. The three phone-only destinations are
+ * appended for the More drawer, and each section's `group` determines the active phone entry.
  */
 export const SECTIONS = Object.freeze([
-  { id: 'chat', view: 'chat', label: 'Chat', href: '#/chat', group: 'chat' },
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },
-  { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'more' },
-  { id: 'design', view: 'design', label: 'Design', href: '#/design', group: 'more' },
-  { id: 'devices', view: 'devices', label: 'Devices', href: '#/devices', group: 'more' },
   { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'more' },
   { id: 'reviews', view: 'reviews', label: 'Reviews', href: '#/reviews', group: 'more' },
+  { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
   { id: 'delivery', view: 'cockpit', label: 'Delivery and usage', href: '#/cockpit/delivery', group: 'more' },
   { id: 'dashboard', view: 'dashboard', label: 'Dashboard', href: '#/dashboard', group: 'more' },
   { id: 'settings', view: 'settings', label: 'Settings', href: '#/settings', group: 'more' },
+  { id: 'chat', view: 'chat', label: 'Chat', href: '#/chat', group: 'chat' },
+  { id: 'design', view: 'design', label: 'Design', href: '#/design', group: 'more' },
+  { id: 'devices', view: 'devices', label: 'Devices', href: '#/devices', group: 'more' },
 ]);
 
 /**

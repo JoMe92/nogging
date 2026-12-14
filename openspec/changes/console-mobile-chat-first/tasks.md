@@ -1,6 +1,6 @@
 # Mobile Console around chat and owner decisions
 
-- [ ] TASK-CMF-001 [standard] [security] [~820 loc] Make Console conversations a focused, phone-first reading surface.
+- [x] TASK-CMF-001 [standard] [security] [~820 loc] Make Console conversations a focused, phone-first reading surface.
   Open the root route and #/chat on the existing read-only recorded orchestrator conversation, keeping named chat links and a safe empty state. Set the phone bar to Chat, Wartet auf dich, Arbeit, Mehr; keep route selection correct for session details and other deep links. Put Planner, Design, Settings, Devices and secondary views in Mehr, move the existing device panel out of Planner into Devices without changing its owner checks, and place the theme control in Mehr. Keep desktop navigation and existing server routes unchanged. Update docs/console.md with the route and navigation behavior.
   Tests: small (route selection, destination grouping, active parent for chat/session/Planner/device deep links, empty chat selection). Medium (phone navigation and device list on an authenticated fixture, existing pair/revoke refusals, preserved named-chat and Planner links).
   Check: console/test/routing.test.js; console/test/shell.test.js; console/test/chat.test.js; console/test/planner-owner.test.js; scripts/console-chat.test.sh; scripts/console-planner-owner.test.sh.

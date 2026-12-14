@@ -11,6 +11,7 @@ import { BOTTOM_BAR, SECTIONS, navCurrent, sectionById, sectionOf } from './rout
 
 /** The width from which the rail replaces the drawer (a media query in css/shell.css says the same). */
 export const DESKTOP_MIN_WIDTH = 1024;
+const PHONE_ONLY_SECTIONS = new Set(['chat', 'design', 'devices']);
 
 /**
  * The state of the navigation. On a desktop the header button collapses and restores the rail;
@@ -93,6 +94,8 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
   const badges = new Map();
   const moreButton = bottomItems.find((node) => node.getAttribute('data-bottom') === 'more');
   const linkOf = (id) => sectionLinks.find((node) => node.getAttribute('data-section') === id);
+  const visibleSectionLinks = () => sectionLinks.filter((node) =>
+    env.phone?.() || !PHONE_ONLY_SECTIONS.has(node.getAttribute('data-section')));
 
   /** Keep the buttons' `aria-expanded` in step with the state. */
   const sync = () => {
@@ -109,14 +112,17 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
   });
 
   /** The drawer's controls in order, for the focus trap. */
-  const trapped = () => [closeButton, ...sectionLinks, ...(env.phone?.() ? [moreThemeButton] : [])];
+  const trapped = () => [closeButton, ...visibleSectionLinks(), ...(env.phone?.() ? [moreThemeButton] : [])];
   let opener = toggle;
   const openFrom = (button) => {
     opener = button;
     if (nav.state.drawerOpen) nav.close();
     else if (button === moreButton) nav.openDrawer();
     else nav.toggle();
-    if (nav.state.drawerOpen) env.focus(sectionLinks.find((link) => link.getAttribute('aria-current')) ?? sectionLinks[0]);
+    if (nav.state.drawerOpen) {
+      const links = visibleSectionLinks();
+      env.focus(links.find((link) => link.getAttribute('aria-current')) ?? links[0]);
+    }
     else env.focus(button);
   };
   toggle.addEventListener('click', () => openFrom(toggle));

@@ -123,8 +123,8 @@ files, as for the dashboard; see Security.
 
 ## Navigation
 
-The shell keeps the existing desktop destinations and adds **Chat** (`#/`, `#/chat`,
-`#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
+The desktop rail keeps its existing destinations and order. The phone's More drawer adds **Chat**
+(`#/`, `#/chat`, `#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
 available recorded Orchestration Agent transcript through the authenticated read-only chat API; if
 none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
 that transcript. **Planner** (`#/planner`, `#/planner/<id>`; see Planner) contains private drafts;
@@ -174,6 +174,14 @@ opening the Chat landing itself sets it to `aria-current="page"`. A session deta
 Agents in the rail and Arbeit on a phone, while a device page belongs to Devices and More. This
 keeps browser Back and bookmarks on their existing URLs; navigation grouping does not rewrite a
 deep link except when opening the root Chat route selects the actual recorded transcript.
+At widths of 768 px and above the rail and drawer keep the original ten destinations in their
+original order; Chat, Design and Devices are hidden there. Below 768 px those destinations become
+available in More alongside the existing secondary pages. The tablet drawer keeps its existing
+focus order and does not send keyboard focus to a hidden phone-only link. The phone's More drawer
+does include the theme button, and its label stays synchronized with the desktop header control.
+These are visibility and grouping changes in the existing shell, not parallel pages: the same hash
+router, view registrations, browser history and server endpoints serve each destination at every
+screen size. A direct URL works even when its link is hidden at that width.
 
 Chat treats an explicit named route as authoritative: if that transcript is no longer available,
 the page reports the unavailable transcript instead of silently switching to another session. The

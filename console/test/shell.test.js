@@ -74,7 +74,7 @@ function shellOf(width = { value: false }) {
     themeButton: el('button', { type: 'button' }, 'Theme: system'),
     moreThemeButton: el('button', { type: 'button' }, 'Theme: system'),
     main: el('main', { id: 'view', tabindex: '-1' }),
-    env: { desktop: () => width.value, phone: () => !width.value, focus: (node) => focused.push(node) },
+    env: { desktop: () => width.value, phone: () => width.phone ?? !width.value, focus: (node) => focused.push(node) },
   });
   return { ...built, focused, width };
 }
@@ -85,6 +85,9 @@ test('the shell has one main navigation with every parent, a bottom bar and the 
   const { shell, rail, bottom, main } = shellOf();
   assert.equal(attr(rail, 'aria-label'), 'Main');
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 10).map(textOf),
+    ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings'],
+    'the existing desktop rail order stays first');
   assert.equal(attr(bottom, 'aria-label'), 'Quick links');
   assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
   assert.ok(hasClass(find(rail, (n) => hasClass(n, 'nav-theme')), 'nav-theme'), 'theme control belongs to the drawer used by More');
@@ -249,6 +252,8 @@ test('at 360 px the bottom bar and the drawer show, the rail and the Menu button
   assert.equal(at('.app-main', 'min-width'), '0', 'a wide table cannot widen the page');
   assert.equal(at('.nav-link', 'overflow-wrap'), 'anywhere', 'a long name wraps');
   assert.equal(at('.nav-link', 'min-height'), 'var(--target)');
+  assert.equal(at('.nav-theme', 'display'), 'flex', 'the drawer theme control is available in More');
+  assert.equal(at('.nav-link[data-section="chat"]', 'display'), undefined, 'phone-only links are visible by default on a phone');
 });
 
 test('at 768 px the bottom bar is gone and the Menu button opens the drawer', () => {
@@ -258,6 +263,10 @@ test('at 768 px the bottom bar is gone and the Menu button opens the drawer', ()
   assert.equal(at('.app-rail', 'position'), 'fixed');
   assert.equal(at('.app-rail', 'visibility'), 'hidden');
   assert.equal(at('.app-main', 'padding-bottom'), 'var(--gutter)');
+  assert.equal(at('.nav-link[data-section="chat"]', 'display'), 'none');
+  assert.equal(at('.nav-link[data-section="design"]', 'display'), 'none');
+  assert.equal(at('.nav-link[data-section="devices"]', 'display'), 'none');
+  assert.equal(at('.nav-theme', 'display'), 'none');
 });
 
 test('at 1024 px the rail is a column beside the page, 216 px wide, and it can collapse', () => {
@@ -265,11 +274,28 @@ test('at 1024 px the rail is a column beside the page, 216 px wide, and it can c
   assert.equal(at('.app-rail', 'position'), 'sticky');
   assert.equal(at('.app-rail', 'width'), 'var(--rail-width)');
   assert.equal(at('.app-rail', 'visibility'), undefined, 'the rail is always visible');
+  for (const section of ['chat', 'design', 'devices']) {
+    assert.equal(at(`.nav-link[data-section="${section}"]`, 'display'), 'none', `${section} does not change the desktop rail`);
+  }
   assert.equal(at('.app-shell[data-rail="collapsed"] .app-rail', 'display'), 'none');
   assert.equal(at('.app-bottom', 'display'), 'none');
   assert.equal(at('.nav-toggle', 'display'), 'inline-flex', 'the button collapses the rail');
   assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'tokens.css'), 'utf8'), /--rail-width:\s*216px;/);
   assert.equal(at('.app-scrim', 'display'), 'none', 'no scrim behind a rail');
+});
+
+test('phone More contains Chat, Design and Devices while a tablet drawer keeps desktop links', () => {
+  const phone = shellOf({ value: false, phone: true });
+  const labels = phone.sectionLinks.map(textOf);
+  for (const label of ['Chat', 'Planner', 'Design', 'Settings', 'Devices']) assert.ok(labels.includes(label), label);
+  assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
+  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
+
+  const tablet = shellOf({ value: false, phone: false });
+  tablet.setCurrent(parseRoute('#/'), '#/');
+  fire(tablet.toggle, 'click');
+  assert.equal(tablet.focused.at(-1), tablet.sectionLinks.find((node) => attr(node, 'data-section') === 'overview'),
+    'a hidden phone-only Chat link is never focused in the tablet drawer');
 });
 
 test('the shell asks for the whole screen and the keyboard resizes the page, not the layout viewport', () => {
