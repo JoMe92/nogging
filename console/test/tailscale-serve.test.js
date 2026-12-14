@@ -45,3 +45,16 @@ test('Serve checks the exact configured port and accepts an empty state before s
   assert.deepEqual(parseFunnelStatus(`https://${host}:9443 (Funnel on)`, host, 9443), { ok: true, public: true });
   assert.deepEqual(parseFunnelStatus(`https://${host}:443 (Funnel on)`, host, 9443), { ok: true, public: false });
 });
+
+test('Funnel parsing defaults to 443 but matches the supplied host and port exactly', () => {
+  const cases = [
+    [`https://${host}:9443 (Funnel on)`, 9443, true],
+    [`https://${host}:443 (Funnel on)`, 9443, false],
+    [`https://${host} (Funnel on)`, 9443, false],
+    [`https://${host} (Funnel on)`, 443, true],
+    [`https://other.tailnet.ts.net:9443 (Funnel on)`, 9443, false],
+  ];
+  for (const [status, port, expected] of cases) {
+    assert.deepEqual(parseFunnelStatus(status, host, port), { ok: true, public: expected });
+  }
+});

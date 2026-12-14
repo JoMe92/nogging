@@ -514,7 +514,8 @@ host-and-port mapping before it reports success. The default 8443 avoids taking 
 writing the Serve host when the requested Console root path belongs to another target, and
 rollback removes only a matching mapping created by that attempt.
 Funnel checks use the Console's exact host and port; a public mapping on another port does not
-change this Console's decision. Disable looks up the recorded endpoint and turns off only its
+change this Console's decision. Port 443 is refused as a Console setting so it cannot replace
+a foreign HTTPS endpoint. Disable looks up the recorded endpoint and turns off only its
 root path, leaving other ports and paths in place. If status cannot establish ownership, both
 setup and removal stop before they can alter an unrelated Serve target.
 Use the service commands to change the recorded port rather than editing `service.json`:

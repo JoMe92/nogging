@@ -114,6 +114,7 @@ export function parseServePort(text) {
   if (!/^[0-9]{1,5}$/.test(text) || Number(text) < 1 || Number(text) > 65535) {
     throw new UsageError(`--serve-port takes 1 to 65535, not ${text}`);
   }
+  if (Number(text) === 443) throw new UsageError('--serve-port 443 is reserved for other Tailscale Serve mappings');
   return Number(text);
 }
 

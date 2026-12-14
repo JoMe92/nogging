@@ -40,6 +40,7 @@ test('usage errors', () => {
     ['--bind'], ['--bind='], ['--port'], ['--port', 'x'], ['--port', '-1'], ['--port', '65536'], ['--port', '1e3'],
     ['--port', '1', '--port', '2'], ['--bind', 'a', '--bind', 'b'],
     ['service', 'enable', '--serve-port', '0'], ['service', 'enable', '--serve-port', '65536'],
+    ['service', 'enable', '--serve-port', '443'],
     ['service', 'status', '--serve-port', '8443'],
   ]) {
     assert.throws(() => parseArgs(argv), UsageError, argv.join(' '));

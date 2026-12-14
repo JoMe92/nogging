@@ -297,6 +297,7 @@ export async function enable({ bind, port, servePort = DEFAULT_SERVE_PORT }, ctx
   if (!Number.isInteger(servePort) || servePort < 1 || servePort > 65535) {
     throw new ServiceRefused(`refusing ${command} --serve-port: a Tailscale HTTPS port must be from 1 to 65535`);
   }
+  if (servePort === 443) throw new ServiceRefused(`refusing ${command} --serve-port 443: this port is reserved for other Tailscale Serve mappings`);
   const current = readRecord(ctx.stateDir);
   if (current?.serveHost && (allowed.address !== '127.0.0.1' || current.port !== port || (current.servePort ?? DEFAULT_SERVE_PORT) !== servePort)) {
     throw new ServiceRefused('Tailscale Serve is enabled; disable its Console mapping before changing the local listener or Serve port');

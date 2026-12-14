@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
 import { createLoginCode } from '../server/login-codes.js';
 import {
-  EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, unitValue,
+  enable as enableService, EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, unitValue,
   writableParentProblem, writeRecord,
 } from '../server/service.js';
 import { makeRoot, REPO_DIR, send } from './helpers/root.js';
@@ -184,6 +184,11 @@ fi
 if [ "$1" = funnel ] && [ "$2" = status ]; then
   port=8443
   [ ! -e "$dir/port" ] || port=$(cat "$dir/port")
+  if [ -e "$dir/funnel-port" ]; then
+    funnel_port=$(cat "$dir/funnel-port")
+    printf 'https://console.tailnet.ts.net:%s (Funnel on)\\n' "$funnel_port"
+    exit 0
+  fi
   if [ -e "$dir/invalid-funnel" ]; then printf '%s\\n' 'unrecognized status'; exit 0; fi
   if [ -e "$dir/public" ]; then printf 'https://console.tailnet.ts.net:%s (Funnel on)\\n' "$port"; exit 0; fi
   printf 'https://console.tailnet.ts.net:%s (tailnet only)\\n' "$port"
@@ -396,10 +401,88 @@ test('custom Serve port accepts empty configuration and is stored for phone acce
     const enabled = io(h);
     assert.equal(await main(['service', 'tailscale', 'enable'], enabled), 0, enabled.lines.err.join('\n'));
     assert.ok(h.tailscaleCalls().includes('serve --bg --https=9443 --set-path=/ http://127.0.0.1:7480'));
+    assert.ok(h.tailscaleCalls().indexOf('funnel status') < h.tailscaleCalls().indexOf('serve --bg --https=9443 --set-path=/ http://127.0.0.1:7480'));
     assert.match(enabled.lines.out.join('\n'), /https:\/\/console\.tailnet\.ts\.net:9443\//);
     const disabled = io(h);
     assert.equal(await main(['service', 'tailscale', 'disable'], disabled), 0, disabled.lines.err.join('\n'));
     assert.ok(h.tailscaleCalls().includes('serve --https=9443 --set-path=/ off'));
+  } finally {
+    h.remove();
+  }
+});
+
+test('custom-port Funnel exposure refuses before configuring Serve', async () => {
+  const h = host(OPERATOR);
+  try {
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'port'), '9443');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'public'), '');
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1', '--serve-port', '9443'], io(h)), 0);
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /console\.tailnet\.ts\.net:9443.*public Funnel exposure/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(h.tailscaleCalls().some((call) => call.startsWith('serve --bg')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Funnel on foreign port 443 does not block the Console on 9443', async () => {
+  const h = host(OPERATOR);
+  try {
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'port'), '9443');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'funnel-port'), '443');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'no-root'), '');
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1', '--serve-port', '9443'], io(h)), 0);
+    const enabled = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], enabled), 0, enabled.lines.err.join('\n'));
+    assert.ok(h.tailscaleCalls().includes('serve --bg --https=9443 --set-path=/ http://127.0.0.1:7480'));
+  } finally {
+    h.remove();
+  }
+});
+
+test('AllowFunnel on the configured custom port refuses before configuring Serve', async () => {
+  const h = host(OPERATOR);
+  try {
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'port'), '9443');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'allow-funnel'), '');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'no-root'), '');
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1', '--serve-port', '9443'], io(h)), 0);
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /public Funnel is enabled for console\.tailnet\.ts\.net:9443/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(h.tailscaleCalls().some((call) => call.startsWith('serve --bg')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('service enable rejects Serve port 443 before writing state or calling systemctl', async () => {
+  const h = host(OPERATOR);
+  try {
+    const refused = io(h);
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1', '--serve-port', '443'], refused), 2);
+    assert.match(refused.lines.err.join('\n'), /--serve-port 443 is reserved/);
+    h.nothingDone();
+  } finally {
+    h.remove();
+  }
+});
+
+test('service layer also refuses Serve port 443 before invoking systemctl', async () => {
+  const h = host(OPERATOR);
+  const calls = [];
+  try {
+    const ctx = {
+      root: h.root, stateDir: h.stateDir, env: h.env, isTTY: true, now: () => T0, out: () => {},
+      gate: async () => ({ ok: true, class: 'operator', name: 'operator' }),
+      systemctl: async (args) => { calls.push(args); return { status: 0, stdout: '', stderr: '' }; },
+    };
+    await assert.rejects(enableService({ bind: '127.0.0.1', port: 7480, servePort: 443 }, ctx), /--serve-port 443: this port is reserved/);
+    assert.deepEqual(calls, []);
+    h.nothingDone();
   } finally {
     h.remove();
   }

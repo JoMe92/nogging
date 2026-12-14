@@ -122,11 +122,11 @@ export async function tailscaleEnable(_options, ctx) {
   const state = await ctx.systemctl(['is-active', unit]);
   if (state.stdout.trim() !== 'active') throw new ServiceRefused('refusing Tailscale Serve: the loopback Console service is not active');
   const host = await expectedHost(ctx);
-  const before = await statusText(ctx);
-  const funnel = parseFunnelStatus(await funnelText(ctx), host);
-  if (!funnel.ok) throw new ServiceRefused('cannot verify Tailscale Funnel status; refusing to enable phone access');
-  if (funnel.public) throw new ServiceRefused(`refusing Tailscale Serve: ${host} is reported as public Funnel exposure; disable Funnel before enabling the Console`);
   const servePort = record.servePort ?? SERVE_PORT;
+  const before = await statusText(ctx);
+  const funnel = parseFunnelStatus(await funnelText(ctx), host, servePort);
+  if (!funnel.ok) throw new ServiceRefused('cannot verify Tailscale Funnel status; refusing to enable phone access');
+  if (funnel.public) throw new ServiceRefused(`refusing Tailscale Serve: ${host}:${servePort} is reported as public Funnel exposure; disable Funnel before enabling the Console`);
   const { target, existed: mappingExisted } = exactMapping(before, host, record.port, servePort);
   const previous = record;
   const updated = { ...record, serveHost: host, servePort };

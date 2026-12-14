@@ -1116,12 +1116,14 @@ For phone access, enable the Console service on `127.0.0.1` as shown above, then
 `nogg console service tailscale enable` at the operator terminal (or through the permitted
 Orchestration Agent). This is a separate, explicit operator action. The service defaults to
 HTTPS port `8443`; choose another port with `nogg console service enable --serve-port <port>`.
+Port `443` is reserved for other Tailscale Serve mappings and is rejected as a Console choice.
 It checks Tailscale's node DNS name and current Serve state, configures only the selected
 HTTPS root path to proxy to the loopback listener, then verifies that exact mapping and
 restarts the Console with the expected tailnet host and port. Tailscale must be connected and
 tailnet HTTPS certificates must be available. The default leaves any existing port 443 mapping
 alone. An occupied requested port, an unparseable status or Funnel exposure on the Console's
-own host and port makes setup refuse without changing another mapping. An empty `{}` Serve
+own host and selected port makes setup refuse before a Serve mapping is configured. Funnel on
+another port does not affect this decision. An empty `{}` Serve
 status is a valid starting state.
 If the CLI is unavailable, the node has no verified `*.ts.net` name, HTTPS is unavailable,
 the local service is not active on loopback, the selected root path belongs to another Serve
