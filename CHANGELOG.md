@@ -9,13 +9,20 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.19.0] - 2026-12-14
+
 ### Added
 
 - A trusted, writable Pi planning session with `web-fetch` enabled can use `web_search {query}` once the owner approves the exact, secret-scrubbed query in the Console Inbox; a Pi dialog cannot approve it. The host broker reads a per-launch copy of the Brave key file once and deletes it, never from argv or the environment; Pi's guard refuses the key file and the Console secret; Pi and the process left as its parent run with an explicit environment allowlist without `NOGG_ROOT`; broker reads are capped at 4 KiB and 5 s with two searches at a time. Up to five bounded, untrusted snippets return with citation URLs; restricted, read-only and loop sessions do not get the tool. Without OS isolation, another process of the same user can still bypass the approval. (SPEC-ayap, SPEC-0sgl)
+- Add German message coverage across the Console. (CMF-007, PR #768)
+- Let the Console read orchestrator chat and send messages after step-up confirmation. (CVS-002, PRs #769, #770)
+- Prefer Pi in agent routing. (RTG-007, PR #700)
+- Add acceptance drafts for the Console workflows. (PRs #620, #629, #717)
 
 ### Fixed
 
 - Include the Dashboard API verbs in packed installs, serve both Console Dashboard pages, and direct the retired `nogg dashboard` command to the Console. (CDB-007)
+- Fix reading Console chat history. (PR #769)
 
 ## [3.18.0] - 2026-12-14
 
