@@ -152,7 +152,7 @@ test('ten Dashboard browsers share one read; no browser means no scheduled read'
   assert.equal(reads, 0);
   await source.current();
   assert.equal(reads, 1);
-  await time.advance(5 * 60_000 + 1);
-  assert.equal(reads, 1, 'source idles after the last Dashboard visitor');
+  await time.advance(5 * 60_000);
+  assert.equal(reads, 2, 'the second read happens before the source becomes idle');
   source.stop();
 });

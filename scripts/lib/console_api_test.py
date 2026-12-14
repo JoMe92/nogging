@@ -68,6 +68,10 @@ class ConsoleApiTests(unittest.TestCase):
             lambda record: (signals or {}).get(record["name"]),
             lambda names: unmanaged or [], identity, identity, self.now)
 
+    def test_clean_removes_bidi_and_zero_width_controls(self):
+        controls = "\u061c\u200b\u200e\u200f\u202e\u2066\u2069"
+        self.assertEqual(api.clean("safe" + controls + "text", identity, identity), "safe text")
+
     def test_sessions_are_grouped_and_specialist_names_its_lead(self):
         data = self.result()
         self.assertEqual([x["name"] for x in data["groups"]["execution"]], ["lead-a", "specialist-a"])

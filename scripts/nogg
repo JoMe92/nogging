@@ -9520,7 +9520,7 @@ def console_insights_data(api, now_fn):
     dashboard_modules()
     import dashboard_model
     home = ORCHESTRATOR_HOME
-    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    cache_home = insights.cache_home(os.environ.get("XDG_CACHE_HOME"), Path.home())
     source = insights.InsightsSources(
         beads=lambda: insights.read_beads(CFG["beads_command"], home),
         root_commit_at=lambda: insights.root_commit_reader(home, cache_home / "nogging"),

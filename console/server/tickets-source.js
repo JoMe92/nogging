@@ -11,7 +11,7 @@ export const ROADMAP_MS = 60_000;
 export const ATTENTION_MS = 30_000;
 export const DELIVERY_MS = 60_000;
 export const INSIGHTS_MS = 5 * 60_000;
-export const INSIGHTS_IDLE_MS = 5 * 60_000;
+export const INSIGHTS_IDLE_MS = 8 * 60_000;
 export const DISCOVERIES_MS = 60_000;
 export const LOOPS_MS = 60_000;
 export const USAGE_MS = 60_000;
@@ -129,7 +129,7 @@ export const createAttentionSource = (options) => createRefresher({ ...options, 
 export const createDeliverySource = (options) => createRefresher({ ...options, verb: 'delivery', intervalMs: options.intervalMs ?? DELIVERY_MS });
 /** Work history is one read shared by every browser, and only while a Dashboard page is open. */
 export const createInsightsSource = (options) => createRefresher({ ...options, verb: 'insights', intervalMs: options.intervalMs ?? INSIGHTS_MS,
-  idleMs: options.idleMs ?? INSIGHTS_IDLE_MS - 1 });
+  idleMs: options.idleMs ?? INSIGHTS_IDLE_MS });
 /** The Usage page's quota and tokens (console-observability Decision 2): one read every 60 s. */
 export const createUsageSource = (options) => createRefresher({ ...options, verb: 'usage', intervalMs: options.intervalMs ?? USAGE_MS });
 /** The Graph page (console-flow-and-graph Decision 8): one read of the whole Beads graph every 60 s. */
