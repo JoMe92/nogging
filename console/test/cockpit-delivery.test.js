@@ -50,8 +50,8 @@ test('Open pull requests with their checks', () => {
     ['#124', 'passing', CI_TEXT.passing, 'SPEC-cd34', '#/ticket/SPEC-cd34'],
   ]);
   assert.equal(rows[0].url, 'https://github.com/example-org/example-repo/pull/123');
-  assert.match(pullSummary(example().data), /2 pull requests are open against develop; 1 has failing checks\./);
-  assert.equal(pullSummary(withSection('pulls', { state: 'ok', total: 0, items: [] })), 'No pull request is open against develop.');
+  assert.match(pullSummary(example().data), /2 Pull Requests sind gegen develop offen; bei 1 sind Prüfungen fehlgeschlagen\./);
+  assert.equal(pullSummary(withSection('pulls', { state: 'ok', total: 0, items: [] })), 'Kein Pull Request ist gegen develop offen.');
 });
 
 test('Merges, develop CI, the trend and the sync read from the example', () => {
@@ -59,12 +59,12 @@ test('Merges, develop CI, the trend and the sync read from the example', () => {
   assert.deepEqual(mergedRows(data, NOW).map((row) => [row.numberText, row.bead]), [['#120', 'SPEC-ef56']]);
   const develop = developCi(data, NOW);
   assert.equal(develop.ci, 'passing');
-  assert.match(develop.line, /commit 1a2b3c4/);
+  assert.match(develop.line, /Commit 1a2b3c4/);
   assert.deepEqual(testRows(data).map((row) => [row.stage, row.runs, row.failures]), [['changed', 30, 1], ['commit', 11, 2]]);
-  assert.match(testRows(data)[0].waitText, /4 runs waited, 96\.5 s in all, longest 41 s/);
-  assert.equal(testRows(data)[1].waitText, 'no waiting');
-  assert.equal(testSummary(data), '41 test runs in the last 7 days, 3 failed.');
-  assert.match(syncSentence(data), /0 commits ahead of and 2 commits behind origin\/develop/);
+  assert.match(testRows(data)[0].waitText, /4 Läufe warteten insgesamt 96\.5 s; längste Wartezeit 41 s/);
+  assert.equal(testRows(data)[1].waitText, 'keine Wartezeit');
+  assert.equal(testSummary(data), '41 Testläufe in den letzten 7 Tagen, 3 fehlgeschlagen.');
+  assert.match(syncSentence(data), /0 Commits voraus und 2 Commits zurück origin\/develop/);
 });
 
 test('A link is followed only when it is one pull request, and a Bead only when it is a Bead id', () => {
@@ -84,7 +84,7 @@ test('A failing pull request is an act item of Needs you, linked to the pull req
   const failing = rows.find((row) => row.key === 'ci-failing:pr-123');
   assert.equal(failing.level, 'act');
   assert.equal(failing.href, 'https://github.com/example-org/example-repo/pull/123');
-  assert.match(failing.title, /failing checks/);
+  assert.match(failing.title, /failing checks/); // the owner facing title is source evidence, kept verbatim.
   assert.match(unavailableText({ sections: { ci: { state: 'unavailable', error: 'not_read' } } }), /Pull-Request-Prüfungen konnten nicht gelesen werden/);
 });
 
@@ -96,14 +96,14 @@ test('The table: pull requests with check chips and ticket links', () => {
   const rows = findAll(pulls, (n) => n.tag === 'tr');
   assert.equal(rows.length, 1 + 2, 'the heading and two pull requests');
   assert.match(textOf(rows[1]), /#123 fix\(loop\): keep the slot \[SPEC-ab12\]/);
-  assert.match(textOf(rows[1]), /Checks failing/);
+  assert.match(textOf(rows[1]), /Prüfungen fehlgeschlagen/);
   const links = findAll(rows[1], (n) => n.tag === 'a').map((a) => a.getAttribute('href'));
   assert.deepEqual(links, ['https://github.com/example-org/example-repo/pull/123', '#/ticket/SPEC-ab12']);
   assert.ok(findAll(rows[1], (n) => hasClass(n, 'ds-chip-ci-failing')).length === 1);
   assert.ok(findAll(rows[2], (n) => hasClass(n, 'ds-chip-ci-passing')).length === 1);
   const text = textOf(nodes);
-  for (const heading of ['Open pull requests', 'Recently merged', 'CI on develop', 'Tests, last 7 days', 'Develop']) assert.ok(text.includes(heading), heading);
-  assert.match(text, /Test runs per stage over the last 7 days/);
+  for (const heading of ['Offene Pull Requests', 'Kürzlich integriert', 'CI auf develop', 'Tests, letzte 7 Tage', 'Develop']) assert.ok(text.includes(heading), heading);
+  assert.match(text, /Testläufe pro Stufe der letzten 7 Tage/);
   assert.ok(findAll(nodes, (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/dashboard/usage?range=30d&group=day'));
   for (const a of findAll(nodes, (n) => n.tag === 'a' && /^https:/.test(n.getAttribute('href') ?? ''))) assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
 });
@@ -124,7 +124,7 @@ test('One failing source does not fail the page', () => {
   for (const name of ['pulls', 'merged', 'develop_ci']) data.sections[name] = { state: 'unavailable', error: 'gh_unavailable' };
   const nodes = deliveryNodes(state(data), NOW);
   const text = textOf(nodes);
-  assert.equal((text.match(/`gh` is not installed or not signed in/g) ?? []).length, 3, 'each GitHub section says so');
+  assert.equal((text.match(/`gh` ist nicht installiert oder nicht angemeldet/g) ?? []).length, 3, 'each GitHub section says so');
   assert.ok(find(nodes, (n) => n.attrs?.['aria-labelledby'] === 'delivery-tests'), 'the test trend still shows');
   assert.ok(find(nodes, (n) => n.attrs?.['aria-labelledby'] === 'delivery-sync'), 'and so does develop');
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 1);
@@ -137,19 +137,19 @@ test('Nothing open and nothing merged are said in words', () => {
   data.sections.develop_ci = { state: 'ok', ci: 'none', at: null, commit: null, runs: 0 };
   data.sections.tests = { state: 'ok', days: 7, runs: 0, failures: 0, stages: [], daily: [] };
   const text = textOf(deliveryNodes(state(data), NOW));
-  assert.match(text, /No pull request is open against develop\./);
-  assert.match(text, /Nothing merged/);
-  assert.match(text, /No run on develop was found\./);
-  assert.match(text, /No test run was recorded in the last 7 days\./);
+  assert.match(text, /Kein Pull Request ist gegen develop offen\./);
+  assert.match(text, /Nichts integriert/);
+  assert.match(text, /Kein Lauf auf develop gefunden\./);
+  assert.match(text, /In den letzten 7 Tagen wurde kein Testlauf aufgezeichnet\./);
 });
 
 test('A stale answer says so, and no answer yet is said in words', () => {
   const stale = state(example().data);
   stale.reply.stale = true;
-  assert.match(textOf(deliveryNodes(stale, NOW)), /the last refresh failed; showing the last good answer/);
-  assert.match(textOf(deliveryNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading delivery/);
+  assert.match(textOf(deliveryNodes(stale, NOW)), /Letzte Aktualisierung fehlgeschlagen; letzter gültiger Stand wird angezeigt/);
+  assert.match(textOf(deliveryNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Auslieferung wird gelesen/);
   const failed = deliveryNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW);
-  assert.match(textOf(failed), /Delivery is not available/);
+  assert.match(textOf(failed), /Auslieferung ist nicht verfügbar/);
   assert.match(textOf(failed), /nogg api delivery/);
 });
 

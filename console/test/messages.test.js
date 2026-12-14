@@ -50,4 +50,15 @@ test('remaining Console sections share German messages and keep English fallback
   assert.equal(message('discoveries.group.blocked', {}, 'en'), 'Blocking');
   assert.equal(message('release.level.ok'), 'Bestanden');
   assert.equal(message('release.level.ok', {}, 'en'), 'Passes');
+  assert.equal(message('dashboard.byDay'), 'Nach Tag');
+  assert.equal(message('dashboard.byDay', {}, 'en'), 'By day');
+  assert.equal(message('delivery.openPulls'), 'Offene Pull Requests');
+  assert.equal(message('delivery.openPulls', {}, 'en'), 'Open pull requests');
+  assert.equal(message('usage.quota'), 'Kontingentfenster');
+  assert.equal(message('usage.quota', {}, 'en'), 'Quota windows');
+  assert.equal(message('health.level.watch'), 'Beobachten');
+  assert.equal(message('health.unavailable', {}, 'en'), 'Could not be read; the Console tries again shortly.');
+  assert.equal(message('design.title'), 'Designsystem');
+  assert.equal(message('design.title', {}, 'en'), 'Design system');
+  assert.equal(statusMessage('deferred'), 'Zurückgestellt');
 });
