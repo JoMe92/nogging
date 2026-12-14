@@ -17,6 +17,7 @@ import { loadStore, saveStore } from '../workspace-inbox-store.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createAnswerSlots, readQuestion } from '../worker-answer.js';
 import { createApprovalPanel } from '../pi-search-approvals.js';
+import { message } from '../messages.js';
 
 const URGENCY_STATUS = { high: 'blocked', medium: 'in_progress', low: 'idle' };
 
@@ -29,20 +30,20 @@ export function reportCard(row, { nowMs, onDefer, onRestore, answerFor, deferred
   const affected = row.affected.map((entry, index) => [index > 0 ? ', ' : null, link(entry.href, entry.label)]).flat();
   const next = [
     ...row.actions.map((action) => el('a', { class: 'ds-btn ds-btn-secondary', href: action.href }, action.label)),
-    row.instruction ? el('span', { class: 'inbox-note' }, 'On the host: ', el('code', { class: 'inbox-instruction' }, row.instruction)) : null,
+    row.instruction ? el('span', { class: 'inbox-note' }, message('inbox.onHost'), el('code', { class: 'inbox-instruction' }, row.instruction)) : null,
   ];
   const choices = el('span', { class: 'inbox-defer' });
   const picker = select({ options: DEFER_CHOICES.map((choice) => ({ value: choice.id, label: choice.label })), 'aria-label': `Defer ${row.title} for` });
   if (row.deferredUntil !== null) {
     // The completion of a deferral the owner just made (TASK-CUX-007), on the card it hid.
     if (deferredNow === row.key) {
-      choices.append(notice({ kind: 'success', title: 'Deferred' },
-        'This report is hidden until ', time(row.deferredUntil, { nowMs }), '. It returns to its group then, or when you restore it.'));
+      choices.append(notice({ kind: 'success', title: message('inbox.deferred') },
+        message('inbox.hiddenUntil'), time(row.deferredUntil, { nowMs }), message('inbox.returnsOrRestore')));
     }
-    choices.append(el('span', { class: 'inbox-note' }, 'Deferred until ', time(row.deferredUntil, { nowMs }), '. Deferring only hides it here.'),
-      button({ label: 'Restore', on: { click: () => onRestore(row.key) } }));
+    choices.append(el('span', { class: 'inbox-note' }, message('inbox.deferredUntil'), time(row.deferredUntil, { nowMs }), message('inbox.localOnly')),
+      button({ label: message('inbox.restore'), on: { click: () => onRestore(row.key) } }));
   } else {
-    choices.append(picker, button({ label: 'Defer', variant: 'quiet', on: { click: () => onDefer(row.key, picker.value) } }));
+    choices.append(picker, button({ label: message('inbox.defer'), variant: 'quiet', on: { click: () => onDefer(row.key, picker.value) } }));
   }
   return el('li', null, el('article', { class: 'ds-card inbox-report', 'aria-label': row.title, 'data-report': row.key },
     el('div', { class: 'inbox-report-head' },
@@ -54,8 +55,8 @@ export function reportCard(row, { nowMs, onDefer, onRestore, answerFor, deferred
     row.stale ? notice({ kind: 'warning' }, row.staleText) : null,
     row.reminder ? notice({ kind: 'info' }, row.reminderText) : null,
     el('dl', { class: 'inbox-facts' },
-      ...fact('Impact', row.impact), ...fact('Why', row.explanation), ...fact('Recommendation', row.recommendation),
-      ...fact('Affected work', affected.length ? affected : null)),
+      ...fact(message('inbox.impact'), row.impact), ...fact(message('inbox.why'), row.explanation), ...fact(message('inbox.recommendation'), row.recommendation),
+      ...fact(message('inbox.affectedWork'), affected.length ? affected : null)),
     el('div', { class: 'inbox-actions' }, ...next),
     answerFor?.(row) ?? null,
     choices));
@@ -65,7 +66,7 @@ function historyNode(entry, { onDismiss }) {
   return el('li', { class: 'inbox-history-item' },
     el('span', null, chip({ kind: 'neutral', text: entry.stateText }), ' ', el('a', { href: entry.href }, entry.title)),
     el('span', { class: 'inbox-note' }, `${entry.sourceText} · ${entry.ageText}. ${entry.note}`),
-    button({ label: 'Dismiss', variant: 'quiet', 'aria-label': `Dismiss ${entry.title}`, on: { click: () => onDismiss(entry.id) } }));
+    button({ label: message('inbox.dismiss'), variant: 'quiet', 'aria-label': message('inbox.dismissLabel', { title: entry.title }), on: { click: () => onDismiss(entry.id) } }));
 }
 
 const historyList = (entries, handlers) => el('ul', { class: 'inbox-history' }, ...entries.map((entry) => historyNode(entry, handlers)));
@@ -73,8 +74,8 @@ const historyList = (entries, handlers) => el('ul', { class: 'inbox-history' }, 
 /** The whole page for one reading and the owner's notes (or the state of having neither). */
 export function inboxNodes(state, model, nowMs, handlers) {
   if (!model.hasData && model.rows.length === 0 && model.history.length === 0) {
-    if (!state.loaded) return [loadingState({ title: 'Reading the Inbox…', hint: 'nogg api attention' })];
-    return [errorState({ title: 'The Inbox is not available', text: `${state.failure ?? 'The Console could not read it'}. The Console tries again shortly.`, hint: 'nogg api attention' })];
+    if (!state.loaded) return [loadingState({ title: message('inbox.loading'), hint: 'nogg api attention' })];
+    return [errorState({ title: message('inbox.unavailable'), text: `${state.failure ?? message('inbox.readFailure')}. ${message('inbox.retry')}`, hint: 'nogg api attention' })];
   }
   const sections = model.groups.map((group) => panel({ title: group.title, id: `inbox-${group.id}` },
     group.rows.length === 0
@@ -85,11 +86,11 @@ export function inboxNodes(state, model, nowMs, handlers) {
     model.unavailable ? notice({ kind: 'warning' }, model.unavailable) : null,
     el('p', { class: 'inbox-summary' }, model.summary),
     ...sections,
-    model.deferred.length === 0 ? null : panel({ title: 'Deferred', id: 'inbox-deferred' },
+    model.deferred.length === 0 ? null : panel({ title: message('inbox.deferred'), id: 'inbox-deferred' },
       el('ul', { class: 'inbox-list' }, ...model.deferred.map((row) => reportCard(row, { nowMs, ...handlers })))),
     panel({ title: 'History', id: 'inbox-history' },
       model.history.length === 0
-        ? el('p', { class: 'inbox-note' }, 'Nothing has left the list in this browser yet.')
+        ? el('p', { class: 'inbox-note' }, message('inbox.nothingLeft'))
         : historyList(model.history, handlers)),
   ].filter(Boolean);
 }
@@ -97,13 +98,13 @@ export function inboxNodes(state, model, nowMs, handlers) {
 /** One report for a deep link: where it is now, never an empty page. */
 export function reportNodes(model, route, nowMs, handlers) {
   const found = findReport(model, route.kind, route.ref);
-  const back = el('p', null, el('a', { href: '#/inbox' }, 'Back to the Inbox'));
+  const back = el('p', null, el('a', { href: '#/inbox' }, message('inbox.back')));
   if (found.where === 'open' || found.where === 'deferred') return [back, el('ul', { class: 'inbox-list' }, reportCard(found.row, { nowMs, ...handlers }))];
   if (found.where === 'history') {
-    return [back, notice({ kind: 'info', title: 'This report has left the list' }, 'It is kept here so it can still be read. Nothing below can be answered any more.'),
+    return [back, notice({ kind: 'info', title: message('inbox.leftTitle') }, message('inbox.leftText')),
       historyList(found.history, handlers)];
   }
-  return [back, emptyState({ title: 'This report is not known here', text: 'It is not in the list and this browser has not seen it. It may be resolved, or the link may belong to another device.' })];
+  return [back, emptyState({ title: message('inbox.unknownTitle'), text: message('inbox.unknownText') })];
 }
 
 let unsubscribe = null;
@@ -111,12 +112,12 @@ let onStorage = null;
 let approvals = null;
 
 registerView('inbox', {
-  title: 'Inbox',
+  title: message('nav.inbox'),
   render(container, params) {
     const body = el('div', { class: 'inbox' });
     // A Pi planner's public search waits here for the owner (pi-planner-research TASK-PLR-001).
     approvals = createApprovalPanel({ fetch: (url, init) => globalThis.fetch(url, init) });
-    container.append(pageHeading('Inbox'), approvals.node, body);
+    container.append(pageHeading(message('nav.inbox')), approvals.node, body);
     approvals.start();
     let notes = loadStore();
     let deferredNow = null;

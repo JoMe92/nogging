@@ -63,7 +63,7 @@ test('An item is checked field by field, and the check is idempotent', () => {
 test('A report listed twice is one report, and groups hold what the server grouped', () => {
   const model = buildInbox(reply([item(), item(), blocked(), item({ kind: 'bead-blocked', ref: 'SPEC-w', group: 'watch', risk: 'low', level: 'watch' })]), emptyStore(), NOW);
   assert.deepEqual(model.groups.map((group) => [group.id, group.rows.length]), [['decision', 1], ['review', 0], ['problem', 1], ['watch', 1]]);
-  assert.equal(model.groups[1].empty, 'Nothing waits for your review.');
+  assert.equal(model.groups[1].empty, 'Nichts wartet auf deine Prüfung.');
   assert.match(model.summary, /^Waiting for you: 1 decision, 1 problem, 1 to watch\.$/);
 });
 
@@ -83,8 +83,8 @@ test('An old report is one step more urgent, a high one and a watch item are not
   ]), emptyStore(), NOW);
   const decisions = model.groups[0].rows;
   assert.deepEqual(decisions.map((row) => [row.key.split('/')[1], row.urgency]), [['SPEC-old', 'high'], ['SPEC-mid', 'medium'], ['SPEC-new', 'medium'], ['SPEC-none', 'medium']]);
-  assert.equal(decisions[0].urgencyText, 'High risk');
-  assert.equal(decisions[0].riskText, 'Medium risk', 'its own risk is still told');
+  assert.equal(decisions[0].urgencyText, 'Hohes Risiko');
+  assert.equal(decisions[0].riskText, 'Mittleres Risiko', 'its own risk is still told');
   assert.equal(model.groups[3].rows[0].urgency, 'low');
 });
 
@@ -151,9 +151,9 @@ test('A fact its source stops reporting is resolved, a worker that moved on is l
   assert.equal(again.history[0].replacedBy, ago(1));
   assert.equal(again.seen['ci-failing/pr-12'].firstSeen, new Date(NOW - HOUR).toISOString(), 'the new observation is a new report');
   const entries = buildInbox(reply([]), store, NOW).history;
-  assert.deepEqual(entries.map((entry) => entry.stateText).sort(), ['Later activity', 'Resolved']);
+  assert.deepEqual(entries.map((entry) => entry.stateText).sort(), ['Erledigt', 'Spätere Aktivität']);
   assert.match(entries.find((entry) => entry.state === 'activity').note, /not marked resolved/);
-  assert.match(entries.find((entry) => entry.state === 'resolved').note, /Nothing was answered here/);
+  assert.match(entries.find((entry) => entry.state === 'resolved').note, /nichts beantwortet/);
 });
 
 test('Reading the same list again changes nothing and the history is bounded', () => {
@@ -253,7 +253,7 @@ test('A resolved fact is reconciled: a stale read first resolves nothing, the ne
   store = read(store, good, NOW);
   const model = buildInbox(good, store, NOW);
   assert.equal(rowsOf(model).length, 0);
-  assert.deepEqual(model.history.map((entry) => entry.stateText), ['Resolved']);
+  assert.deepEqual(model.history.map((entry) => entry.stateText), ['Erledigt']);
 });
 
 test('A session that becomes active after a blocker keeps its report inspectable; the CI read is stale; deferring changes no worker state', () => {
@@ -262,7 +262,7 @@ test('A session that becomes active after a blocker keeps its report inspectable
   const body = reply([], {}, { sections: { ...SECTIONS_OK, ci: { state: 'unavailable', error: 'not_read' } } });
   store = read(store, body, NOW);
   const model = buildInbox(body, store, NOW);
-  assert.deepEqual(model.history.map((entry) => [entry.key, entry.stateText]), [['session-blocked/sf-lead-a', 'Later activity']]);
+  assert.deepEqual(model.history.map((entry) => [entry.key, entry.stateText]), [['session-blocked/sf-lead-a', 'Spätere Aktivität']]);
   const stale = rowsOf(model).find((row) => row.kind === 'ci-failing');
   assert.equal(stale.stale, true);
   assert.match(stale.staleText, /Pull request checks could not be read/);
@@ -319,7 +319,7 @@ test('a blocked Lead\'s report carries the answer panel beside its defer control
   assert.deepEqual(reads, ['sf-lead-a'], 'the panel reads the reported session only');
   assert.ok(find(cards[lead], (n) => n.attrs.class === 'inbox-answer'));
   assert.equal(findAll(cards[lead], (n) => n.tag === 'input' && n.attrs.type === 'radio').length, 2);
-  assert.ok(find(cards[lead], (n) => n.tag === 'button' && textOf(n) === 'Defer'), 'defer stays the report\'s own control');
+  assert.ok(find(cards[lead], (n) => n.tag === 'button' && textOf(n) === 'Zurückstellen'), 'defer stays the report\'s own control');
   assert.equal(find(cards[ci], (n) => n.attrs.class === 'inbox-answer'), null);
   assert.equal(find(reportCard(rows[ci], { nowMs: NOW, onDefer: noop, onRestore: noop }), (n) => n.attrs.class === 'inbox-answer'), null,
     'a card without the hook stays as it was');
