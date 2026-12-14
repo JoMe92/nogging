@@ -13,6 +13,7 @@ and GitHub Releases for that history.
 
 - Add the Console Dashboard Work page with read-only Bead status, project age and delivery history, shared five-minute insights reads, and accessible charts with table views. (SPEC-2i44)
 - Add Dashboard Usage history with agent sessions, requested and observed models, known tokens, commits, test time and Work activity; budget and cache the slow Git and token sources. (SPEC-bqb8)
+- Show a Work record on every Console ticket page: the Bead's commits with lines and totals, its sessions on this host, its known tokens or "No usage event", and its test time per stage, read from the new `nogg api work-record <id>` after the ticket's fields so it never delays them. (SPEC-ioo1)
 
 ## [3.16.0] - 2026-12-14
 

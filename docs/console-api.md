@@ -514,6 +514,25 @@ included) each have `from`, `to`, a `total`, and `runtimes`, each with its `mode
 ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
 token in the answer.
 
+## work-record
+
+`nogg api work-record <id>` returns one Bead's Work record for its ticket page: `commits` (the
+commits whose subject carries `[<id>]`, oldest first, with SHA, cleaned subject, production and test
+lines, and `totals`), `sessions` (the allow-listed fields of its session records on this host, with
+`duration_seconds` and `duration_word` "Running" or "Not recorded"; `host_local` is always true),
+`tokens` (`usage` `known` with the known counters and `unknown` for a floor, or `no_usage_event`
+with `tokens: null`, which is not zero) and `tests` (seconds and run count per `nogg test` stage).
+Each block carries its own `state` (`fresh`, `stale`, `unavailable`, `absent`), `as_of` and, when
+not fresh, a fixed `reason`; a busy token store is `stale` with reason `busy` and the store is not
+touched. Commits and tokens come from the private caches of `nogg api insights` (Git line
+counts per commit, the reduced token figures), each read bounded to 6 seconds; a Git count that ran
+out of time leaves `commits` `partial` with `counted` and `total`, and a busy or stale token store
+serves the cached figures as `stale`. An id that does not match the Bead
+id pattern is the error `unknown_ticket` (exit 1) before any `bd`, `git` or Dolt process starts.
+No owner, author, assignee, command, working directory, host or process id is returned. Schema
+`schemas/console-api/v1/work-record.schema.json`, example
+`schemas/console-api/v1/examples/work-record.json`.
+
 ## insights
 
 `nogg api insights` returns one stage-one document for the Dashboard. It reads Beads once with

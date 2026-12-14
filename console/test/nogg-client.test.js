@@ -19,6 +19,14 @@ test('a call runs `scripts/nogg api <verb> <args>` and returns the data', async 
   assert.deepEqual(calls(), ['api session x']);
 });
 
+test('a ticket page reads `nogg api work-record <id>`, a read verb of the api word only', async () => {
+  const { nogg, calls } = client({ 'work-record': { stdout: doc({ data: { bead_id: 'SPEC-ab12' } }) } });
+  assert.deepEqual(await nogg.call('work-record', ['SPEC-ab12']), { bead_id: 'SPEC-ab12' });
+  assert.deepEqual(calls(), ['api work-record SPEC-ab12']);
+  await assert.rejects(nogg.ticket('work-record'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api work-record SPEC-ab12'], 'the write call refuses it before any process');
+});
+
 test('the Cockpit reads `nogg api attention`, a read verb of the api word only', async () => {
   const { nogg, calls } = client({ attention: { stdout: doc({ data: { items: [], total: 0, act: 0, watch: 0 } }) } });
   assert.deepEqual(await nogg.call('attention'), { items: [], total: 0, act: 0, watch: 0 });
