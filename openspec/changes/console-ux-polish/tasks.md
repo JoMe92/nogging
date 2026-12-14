@@ -40,7 +40,7 @@
 
 ## 4. P2: Long page navigation
 
-- [ ] TASK-CUX-009 [standard] [~250 loc: focused Ticket navigation slice] P2: A long Ticket page provides navigation to its sections and lets each section be collapsed and reopened without losing its contents or accessible expanded state.
+- [x] TASK-CUX-009 [standard] [~250 loc: focused Ticket navigation slice] P2: A long Ticket page provides navigation to its sections and lets each section be collapsed and reopened without losing its contents or accessible expanded state.
   Tests: small (Console, in-process): “Ticket section navigation reaches its section”; “A Ticket section collapses and restores its content and expanded state”.
   Check: scripts/console.test.sh.
 
