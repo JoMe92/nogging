@@ -1,5 +1,5 @@
-// Replying to the recorded orchestrator from the chat view (console-chat-send-and-voice Decision 2,
-// TASK-CVS-002). The transcript stays read-only; this flow sits below it and has four steps:
+// Replying to the recorded orchestrator, Planner or Lead from the chat view (console-chat-send-and-voice Decision 2,
+// TASK-CVS-002; console-agent-chat Decision 2, TASK-CAG-002). The transcript stays read-only; this flow sits below it and has four steps:
 //
 //   idle     a Reply button only
 //   step-up  the owner pastes a fresh code (or link) from `nogg console login`; the Console answers
@@ -125,7 +125,8 @@ export function createReplyFlow({ target, identity, deps }) {
       count();
       if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
-      const who = identity.agent === 'codex' ? 'Codex' : 'Claude';
+      if (/^\s*[!/]/.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
+      const who = identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude';
       if (!deps.confirm(msg('reply.confirm', { agent: who, target, bytes: byteLength(draft) }) + '\n\n' + draft)) return;
       dictate?.capture.cancel();
       sendButton.setAttribute('disabled', '');

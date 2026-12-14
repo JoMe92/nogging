@@ -30,10 +30,15 @@ export function chatHref(name) {
   return '#/chat/' + encodeURIComponent(String(name));
 }
 
-/** The existing confirmed reply flow is scoped to an Orchestrator; reading adds no sending. */
+/** The confirmed reply flow reaches a Claude or Codex Orchestrator and (TASK-CAG-002) a recorded Claude,
+ * Codex or Pi Planner or Lead. Specialists, Researcher and any other role only read. The server and
+ * `nogg ticket chat-send` check the recorded role and readiness again before delivery. */
 export function replyAllowed(identity) {
-  return (identity?.role ?? 'orchestrator') === 'orchestrator' && (identity?.agent === 'claude' || identity?.agent === 'codex')
-    && typeof identity?.conversation === 'string' && identity.conversation !== '';
+  const role = identity?.role ?? 'orchestrator';
+  const agent = identity?.agent;
+  const runtime = role === 'orchestrator' ? agent === 'claude' || agent === 'codex'
+    : (role === 'planning' || role === 'lead') && (agent === 'claude' || agent === 'codex' || agent === 'pi');
+  return runtime && typeof identity?.conversation === 'string' && identity.conversation !== '';
 }
 
 export function chatCursorKey(identity) {
