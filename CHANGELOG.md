@@ -9,6 +9,13 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.20.0] - 2026-12-14
+
+### Added
+
+- Dictate German messages in the Console chat composer with an operator-installed local recognizer that passes the documented accuracy and latency gate. Cloud recognition stays off unless the Product Owner enables it; there is no speech output. (CVS-003, PRs #772, #774)
+- Read the bounded conversation for any supervised agent session in the Console, including Lead, Planning and specialist sessions. (CAG-001, PR #776)
+
 ## [3.19.0] - 2026-12-14
 
 ### Added
