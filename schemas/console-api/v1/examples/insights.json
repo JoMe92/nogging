@@ -1,0 +1,17 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-14T12:00:00Z",
+  "data": {
+    "work": {
+      "status": {"state": "fresh", "counts": {"open": 18, "in_progress": 4, "blocked": 2, "deferred": 1, "closed": 75}, "other": 0, "total": 100},
+      "project": {"state": "fresh", "root_commit_at": "2025-01-03T10:00:00Z", "first_bead_at": "2025-02-01T10:00:00Z", "age_days": 345, "basis": "root_commit"},
+      "ranges": {
+        "30d": {"since": "2026-11-15T00:00:00Z", "until": "2026-12-14T12:00:00Z", "closed": {"state": "fresh", "events": [{"closed_at": "2026-12-14T11:00:00Z", "change": "console-dashboard"}], "without_time": 0, "floor": "2025-02-01T10:00:00Z", "since": "2026-11-15T00:00:00Z", "until": "2026-12-14T12:00:00Z", "days": [{"day": "2026-11-15", "value": 0}, {"day": "2026-12-14", "value": 1}]}, "by_change": {"state": "fresh", "rows": [{"change": "console-dashboard", "closed": 1}], "other": null}, "cycle": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 3600, "p90_seconds": 3600, "bins": [{"label": "1-4 h", "upper_seconds": 14400, "count": 1}]}, "lead": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 86400, "p90_seconds": 86400, "bins": [{"label": "12-24 h", "upper_seconds": 86400, "count": 1}]}},
+        "90d": {"since": "2026-09-16T00:00:00Z", "until": "2026-12-14T12:00:00Z", "closed": {"state": "absent", "events": [], "without_time": 0, "floor": "2025-02-01T10:00:00Z", "since": "2026-09-16T00:00:00Z", "until": "2026-12-14T12:00:00Z", "days": []}, "by_change": {"state": "absent", "rows": [], "other": null}, "cycle": {"state": "absent", "count": 0, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": null, "p90_seconds": null, "bins": []}, "lead": {"state": "absent", "count": 0, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": null, "p90_seconds": null, "bins": []}},
+        "all": {"since": null, "until": "2026-12-14T12:00:00Z", "closed": {"state": "fresh", "events": [{"closed_at": "2026-12-14T11:00:00Z", "change": "console-dashboard"}], "without_time": 0, "floor": "2025-02-01T10:00:00Z", "since": null, "until": "2026-12-14T12:00:00Z", "days": []}, "by_change": {"state": "fresh", "rows": [{"change": "console-dashboard", "closed": 1}], "other": null}, "cycle": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 3600, "p90_seconds": 3600, "bins": [{"label": "1-4 h", "upper_seconds": 14400, "count": 1}]}, "lead": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 86400, "p90_seconds": 86400, "bins": [{"label": "12-24 h", "upper_seconds": 86400, "count": 1}]}}
+      },
+      "sources": {"beads": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}, "git": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}}
+    },
+    "usage_history": {"state": "absent", "sources": {}}
+  }
+}

@@ -5,7 +5,8 @@ document. Successful documents contain `api_version`, UTC `generated_at` and
 `data`; failures contain the same envelope and an `error` with a stable `code`
 and one-line `message`. Exit codes are 0 for data, 1 for an error document and
 2 for invalid usage. Fields may be added within v1; clients ignore unknown
-fields. A field removal or changed meaning requires a new API version.
+fields. A new read verb is additive within v1. A field removal or changed meaning
+requires a new API version; release version bumps follow the repository's release procedure.
 
 ## version
 
@@ -512,6 +513,24 @@ included) each have `from`, `to`, a `total`, and `runtimes`, each with its `mode
 `partial: true` when a counter was not reported, which makes the total a floor. `top_beads` lists up to
 ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
 token in the answer.
+
+## insights
+
+`nogg api insights` returns one stage-one document for the Dashboard. It reads Beads once with
+`bd --readonly --sandbox` and Dolt auto-start disabled, plus the Git root commit time. A private,
+0600 cache stores only the Git root timestamp; it is the only write. Beads and Git report their own
+state, `as_of` time and failure reason, so one unavailable source does not hide the other figures.
+The answer carries no owner, author, assignee or person fields, and free text is cleaned with the
+same rules as ticket text. Schema `schemas/console-api/v1/insights.schema.json`, example
+`schemas/console-api/v1/examples/insights.json`.
+
+`data.work` contains status counts, project age and the `30d`, `90d` and `all` ranges. Ranges use UTC
+days. Closed counts include a gap before the first recorded close; gaps are `null`, while known days
+with no closes are zero. `group=week` is a presentation choice in the Console. The by-change table
+keeps unlabelled closes under “No change” and groups overflow into “Other”. Cycle time runs from
+`started_at` to close; lead time runs from creation to close. Both report median, nearest-rank p90,
+histogram bins and excluded records. `data.usage_history` is `absent` until a later task adds usage
+history.
 
 ## graph
 

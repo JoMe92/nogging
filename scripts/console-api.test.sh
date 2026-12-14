@@ -17,6 +17,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_health_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_graph_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_release_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_insights_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -29,6 +30,66 @@ set -e
 claimed="$(NOGG_SESSION_NAME=nogg-orchestrator-claimed ./scripts/nogg api caller </dev/null)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1])["data"]; assert d["class"] == "unknown", d; assert d["supervised"] is False, d' "$claimed"
 echo "ok   - console API CLI contract"
+
+# `nogg api insights` reads Beads read-only and writes only the private root-date cache.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT|XDG_CACHE_HOME) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cinsights.XXXXXX)"
+  cache="$(mktemp -d /tmp/cinsights-cache.XXXXXX)"
+  trap 'rm -r -- "$work" "$cache"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin"
+  cp "$here/nogg" "$work/scripts/nogg"
+  cp "$here/../package.json" "$work/package.json"
+  ln -s "$here/lib" "$work/scripts/lib"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  cat >"$work/bin/bd" <<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >>"$BD_CALLS"
+case "$*" in
+  *--readonly*--sandbox*list*) cat "$BEADS_FIXTURE" ;;
+  *) exit 2 ;;
+esac
+SH
+  chmod +x "$work/bin/bd"
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+work = Path(sys.argv[1])
+config = json.loads((work / ".nogging/config.json").read_text())
+config["beads_command"] = str(work / "bin/bd")
+(work / ".nogging/config.json").write_text(json.dumps(config))
+(work / "beads.json").write_text(json.dumps([{
+    "id": "SPEC-ab12", "status": "closed", "labels": ["openspec:change:sample"],
+    "created_at": "2026-12-10T09:00:00Z", "started_at": "2026-12-11T09:00:00Z",
+    "closed_at": "2026-12-12T09:00:00Z", "owner": "Must not escape"}]))
+PY
+  git -C "$work" init -q
+  git -C "$work" -c user.name=Tester -c user.email=test@example.org commit --allow-empty -qm seed
+  export PATH="$work/bin:$PATH" NOGGING_ROOT="$work" XDG_CACHE_HOME="$cache"
+  export BEADS_FIXTURE="$work/beads.json" BD_CALLS="$cache/bd-calls.txt"
+  before="$(git -C "$work" status --porcelain --untracked-files=all)"
+  out="$(cd "$work" && ./scripts/nogg api insights </dev/null)"
+  after="$(git -C "$work" status --porcelain --untracked-files=all)"
+  [[ "$before" == "$after" ]]
+  python3 - "$out" "$BD_CALLS" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1]); data = doc["data"]
+assert doc["api_version"] == 1
+assert set(data["work"]["ranges"]) == {"30d", "90d", "all"}
+assert data["work"]["ranges"]["all"]["by_change"]["rows"] == [{"change": "sample", "closed": 1}]
+assert "Must not escape" not in json.dumps(data)
+calls = open(sys.argv[2]).read().splitlines()
+assert len(calls) == 1 and "--readonly" in calls[0] and "--sandbox" in calls[0], calls
+PY
+  cache_file="$(find "$cache/nogging/console-insights" -type f -name root.json -print -quit)"
+  [[ -n "$cache_file" ]]
+  [[ "$(stat -c '%a' "$cache_file")" == 600 ]]
+)
+echo "ok   - nogg api insights: one allow-listed read, valid ranges and private-only cache write"
 
 # `nogg api watch` end to end in a temporary repository: with no herdr server it
 # prints a herdr-down snapshot, starts no server, and exits 0 when stdin closes.

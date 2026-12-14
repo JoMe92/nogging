@@ -133,12 +133,12 @@ test('Markup in a description stays text', () => {
 
 test('a filter pick that left the menu is cleared, the operator\'s own kind and text stay', () => {
   const picked = { kind: 'execution', change: 'board-filters', label: 'nogg:change:board-filters', priority: '2', type: 'task', text: 'abc' };
-  assert.deepEqual(pruneFilters(picked, TICKETS), picked, 'picks still on offer stay');
+  assert.deepEqual(pruneFilters(picked, TICKETS), { ...picked, status: '' }, 'picks still on offer stay');
   const after = TICKETS.filter((t) => t.change !== 'board-filters').map((t) => ({ ...t, priority: 1, type: 'bug' }));
   const gone = pruneFilters({ ...picked, kind: 'all', text: '' }, after);
-  assert.deepEqual(gone, { kind: 'all', change: '', label: '', priority: '', type: '', text: '' });
+  assert.deepEqual(gone, { kind: 'all', change: '', label: '', priority: '', type: '', text: '', status: '' });
   assert.equal(boardColumns(after, gone).flatMap(ids).length, after.length, 'cards are no longer hidden by a filter nobody can see');
-  assert.deepEqual(pruneFilters(picked, after), { kind: 'execution', change: '', label: '', priority: '', type: '', text: 'abc' });
+  assert.deepEqual(pruneFilters(picked, after), { kind: 'execution', change: '', label: '', priority: '', type: '', text: 'abc', status: '' });
   assert.deepEqual(pruneFilters(DEFAULT_FILTERS, []), DEFAULT_FILTERS);
 });
 

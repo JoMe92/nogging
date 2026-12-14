@@ -86,7 +86,7 @@ empty search, followed from request to reviewed result in
 | [Configuration](https://jome92.github.io/nogging/configuration/) | Configuration keys and defaults |
 | [Glossary](https://jome92.github.io/nogging/glossary/) | Terms used in Nogging documentation |
 | [Architecture](architecture.md) | Detailed contracts, boundaries, and safety gates |
-| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap`, `graph`, `evidence`, [`routing`](console-api.md#routing), [`session`](console-api.md#session) and the Cockpit's `attention`, `health`, `usage`, `delivery`, `discoveries` and `release` |
+| [Console API](console-api.md) | `nogg api`: the versioned, read-only JSON interface the Console reads, including `tickets`, `ticket`, `roadmap`, `graph`, `evidence`, [`insights`](console-api.md#insights), [`routing`](console-api.md#routing), [`session`](console-api.md#session) and the Cockpit's `attention`, `health`, `usage`, `delivery`, `discoveries` and `release` |
 | [Console design system](console-design-system.md) | The Console's tokens, shared components and states, and the `#/design` reference page |
 
 ## Project & maintainers

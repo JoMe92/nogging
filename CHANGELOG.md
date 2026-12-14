@@ -9,6 +9,22 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- Add the Console Dashboard Work page with read-only Bead status, project age and delivery history, shared five-minute insights reads, and accessible charts with table views. (SPEC-2i44)
+
+## [3.16.0] - 2026-12-14
+
+### Added
+
+- Improve Console phone navigation with shared bar and drawer destinations, reachable Settings tabs, and touch targets at least 44 px high across Cockpit, Inbox, Ticket, Roadmap and Graph, including compact lists. (CUX-002, CUX-006, CUX-008; PRs #722, #727, #725)
+- Make Console Board workflows clearer with release progress and results, a desktop horizontal-scroll cue, one diagnostic for an initial Board read failure, and visibly grouped card actions with actionable ticket form validation. (CUX-001, CUX-003, CUX-004, CUX-005; PRs #724, #723, #726, #731)
+- Show completion results for Inbox deferrals and session answers, add section navigation and collapsible sections to long Tickets, and offer a filtered text-list view of the Graph on phones while preserving the selected node. (CUX-007, CUX-009, CUX-010; PRs #728, #730, #732)
+
+### Fixed
+
+- Make the service-confinement test probe whether a read-only bind remount is available before running, so restricted hosts report the missing capability accurately. (SPEC-yfwe, PR #734)
+
 ## [3.15.0] - 2026-12-13
 
 ### Added
