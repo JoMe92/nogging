@@ -22,7 +22,7 @@
 
 ## 5. Dedicated Console phone port
 
-- [ ] TASK-CVS-005 [complex] [security] [~450 loc] Serve Console phone access on dedicated Tailscale HTTPS (default 8443; configurable via `nogg console service enable --serve-port <port>`). Keep loopback/tailnet-only, never Funnel, and leave foreign 443 mappings untouched. Treat `{}` as empty; check `AllowFunnel` at the Console host:port; retain Secure cookies and exact Host/Origin checks with port. Refuse conflicts or unparseable status without changing foreign mappings.
+- [x] TASK-CVS-005 [complex] [security] [~450 loc] Serve Console phone access on dedicated Tailscale HTTPS (default 8443; configurable via `nogg console service enable --serve-port <port>`). Keep loopback/tailnet-only, never Funnel, and leave foreign 443 mappings untouched. Treat `{}` as empty; check `AllowFunnel` at the Console host:port; retain Secure cookies and exact Host/Origin checks with port. Refuse conflicts or unparseable status without changing foreign mappings.
   Update `docs/console.md` and `docs/security-model.md`.
   Tests: small (port default and override, empty Serve state, exact host/port and own-port Funnel decisions); medium (stub Tailscale CLI: enable with a foreign mapping on 443, use a custom port, accept `{}`, refuse a requested port owned by another app without fallback or mutation, refuse own-port Funnel and unparseable output, disable removes only the Console mapping).
   Check: console/test/tailscale-serve.test.js; console/test/service.test.js; console/test/login.test.js; scripts/console.test.sh. Branch: feat/task-cvs-005.
