@@ -6,7 +6,7 @@
   Tests: small (Console, in-process): “Release plan shows busy then success”; “Release plan shows failure without showing the plan as released”.
   Check: scripts/console.test.sh.
 
-- [ ] TASK-CUX-002 [standard] [~300 loc: cross-page touch target slice] P1: Interactive links and controls reach at least 44 px high in the Cockpit, Inbox, Ticket, Roadmap and Graph on a phone, including when their surrounding list uses compact density.
+- [x] TASK-CUX-002 [standard] [~300 loc: cross-page touch target slice] P1: Interactive links and controls reach at least 44 px high in the Cockpit, Inbox, Ticket, Roadmap and Graph on a phone, including when their surrounding list uses compact density.
   Tests: small (Console, in-process): “Cockpit row target is 44 px”; “Inbox row and action targets are 44 px”; “Ticket link and action targets are 44 px”; “Roadmap row targets are 44 px”; “Graph controls are 44 px”.
   Check: scripts/console.test.sh.
 

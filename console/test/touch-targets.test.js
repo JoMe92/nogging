@@ -1,0 +1,94 @@
+// Touch targets on a phone (TASK-CUX-002): every link and control in the Cockpit, Inbox, Ticket,
+// Roadmap and Graph is at least --target (44 px) high, also in compact density. Small, in-process:
+// reads the stylesheets as a 360 px phone applies them (base rules plus max-width blocks).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const css = (name) => readFileSync(join(WEB, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+
+/** The declarations that apply at `width` CSS px in `files`, by `selector|property`, last wins. */
+function rulesAt(width, ...files) {
+  const applied = new Map();
+  const apply = (body) => {
+    for (const rule of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      for (const selector of rule[1].split(',').map((x) => x.trim())) {
+        for (const [, property, value] of rule[2].matchAll(/([a-z-]+)\s*:\s*([^;]+);?/g)) applied.set(`${selector}|${property}`, value.trim());
+      }
+    }
+  };
+  for (const file of files) {
+    let rest = css(file);
+    while (rest.trim()) {
+      const media = /^\s*@media\s*\(([^)]*)\)\s*\{/.exec(rest);
+      if (media) {
+        let depth = 1;
+        let i = media[0].length;
+        while (depth > 0) depth += rest[i] === '{' ? 1 : rest[i] === '}' ? -1 : 0, i += 1;
+        const query = /^(min|max)-width:\s*(\d+)px$/.exec(media[1].trim());
+        const applies = query && (query[1] === 'min' ? width >= Number(query[2]) : width <= Number(query[2]));
+        if (applies) apply(rest.slice(media[0].length, i - 1));
+        rest = rest.slice(i);
+      } else {
+        const end = rest.indexOf('}') + 1;
+        if (end === 0) break;
+        apply(rest.slice(0, end));
+        rest = rest.slice(end);
+      }
+    }
+  }
+  return (selector, property) => applied.get(`${selector}|${property}`);
+}
+
+const PHONE = 360;
+const SHARED = ['css/tokens.css', 'css/components.css'];
+
+/** A link selector is a 44 px block-level target: min-height --target and a non-inline display. */
+function assertTarget(at, selector) {
+  assert.equal(at(selector, 'min-height'), 'var(--target)', `${selector} is 44 px high`);
+  assert.match(at(selector, 'display') ?? '', /^(inline-)?(flex|block)$/, `${selector} is a box, so its height applies`);
+}
+
+test('the target token is 44 px and compact density never changes it', () => {
+  const tokens = css('css/tokens.css');
+  assert.match(tokens, /--target:\s*44px;/);
+  const compact = /\[data-density="compact"\]\s*\{([^}]*)\}/.exec(tokens);
+  assert.ok(compact, 'a compact density block exists');
+  assert.doesNotMatch(compact[1], /--target/, 'compact trims padding only');
+  const at = rulesAt(PHONE, ...SHARED);
+  assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'a shared button is 44 px');
+  assert.equal(at('.ds-control', 'min-height'), 'var(--target)', 'a shared control is 44 px');
+});
+
+test('Cockpit row target is 44 px', () => {
+  assertTarget(rulesAt(PHONE, ...SHARED, 'views/cockpit.css'), '.cockpit a');
+});
+
+test('Inbox row and action targets are 44 px', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/inbox.css');
+  assertTarget(at, '.inbox a');
+  assert.equal(at('.inbox-answer-option', 'min-height'), 'var(--target)');
+});
+
+test('Ticket link and action targets are 44 px', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/session.css', 'views/ticket.css');
+  assertTarget(at, '.detail-section a');
+  assertTarget(at, '.detail-back a');
+  assert.equal(at('.related a', 'min-height'), 'var(--target)');
+});
+test('Roadmap row targets are 44 px', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/roadmap.css');
+  assertTarget(at, '.roadmap a');
+  assert.equal(at('.roadmap-tasks summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.order-handle', 'min-height'), 'var(--target)');
+});
+
+test('Graph controls are 44 px', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/graph.css');
+  assertTarget(at, '.graph a');
+  assert.equal(at('.graph-text > summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.graph-roadmap-link[hidden]', 'display'), 'none', 'a hidden link stays hidden');
+});
