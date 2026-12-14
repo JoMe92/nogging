@@ -1,0 +1,271 @@
+// TASK-CVS-002: one confirmed message to the recorded orchestrator after an enrolled-device step-up.
+// Small: the step-up grant (expiry, one use, session/device/origin binding), the body bounds, the
+// audit's allow-list. Medium: the routes on a real server on 127.0.0.1 port 0 with a fake nogg; the
+// sentinel text never reaches a stored record. Nothing sleeps: the clock is injected.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  STEP_UP_TTL_MS, TEXT_MAX_BYTES, appendChatAudit, createChatSender, createStepUps, parseSendBody, textDigest,
+} from '../server/chat-send.js';
+import { createLoginCode } from '../server/login-codes.js';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import plannerRoute from '../server/routes/planner.js';
+import chatSendRoute from '../server/routes/chat-send.js';
+import { AUDIT_FILE } from '../server/audit.js';
+import { GRANTS_DIR } from '../server/grants.js';
+import { ROUTES } from '../server/routes/index.js';
+
+const NOW = Date.parse('2026-12-14T12:00:00Z');
+const SENTINEL = 'SENTINEL-9b2e-never-stored';
+const TARGET = 'nogg-orchestrator-demo';
+const KEY = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+const KEY2 = '1b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+const SECRET = Buffer.alloc(32, 7);
+const cleanups = [];
+after(() => { for (const fn of cleanups.splice(0)) fn(); });
+
+function project() {
+  const root = mkdtempSync(join(tmpdir(), 'nogg-chat-send-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  return { root, stateDir };
+}
+
+// --- small -------------------------------------------------------------------------------------
+
+test('a step-up grant expires, works once and is bound to its session, device and origin', () => {
+  let now = NOW;
+  const ups = createStepUps({ now: () => now });
+  const who = { sessionId: 's1', device: 'd1', origin: 'https://host:8443' };
+  const one = ups.issue(who);
+  assert.deepEqual(ups.consume(one.id, who), { ok: true });
+  assert.equal(ups.consume(one.id, who).reason, 'unknown', 'a replayed grant is refused');
+  for (const [other, reason] of [[{ ...who, sessionId: 's2' }, 'wrong_session'], [{ ...who, device: 'd2' }, 'wrong_device'],
+    [{ ...who, origin: 'https://evil:8443' }, 'wrong_origin']]) {
+    const grant = ups.issue(who);
+    assert.equal(ups.consume(grant.id, other).reason, reason);
+    assert.equal(ups.consume(grant.id, who).reason, 'unknown', 'a refused grant is gone too');
+  }
+  const late = ups.issue(who);
+  now += STEP_UP_TTL_MS;
+  assert.equal(ups.consume(late.id, who).reason, 'expired');
+  assert.equal(ups.consume('', who).reason, 'missing');
+  const first = ups.issue(who);
+  const second = ups.issue(who);
+  assert.equal(ups.consume(first.id, who).reason, 'unknown', 'a new step-up replaces the older one');
+  assert.deepEqual(ups.consume(second.id, who), { ok: true });
+});
+
+test('a message body is confirmed, bounded and free of hidden characters', () => {
+  const body = (over) => Buffer.from(JSON.stringify({ step_up: 'x', idempotency_key: KEY, text: 'Hallo', confirmed: true,
+    agent: 'claude', conversation: 'conv-1', ...over }));
+  assert.equal(parseSendBody(body({})).ok, true);
+  assert.equal(parseSendBody(body({ confirmed: false })).code, 'confirmation_required');
+  assert.equal(parseSendBody(body({ text: 'x'.repeat(TEXT_MAX_BYTES + 1) })).code, 'too_long');
+  assert.equal(parseSendBody(body({ text: 'x'.repeat(TEXT_MAX_BYTES) })).ok, true);
+  assert.equal(parseSendBody(body({ text: '  ' })).code, 'bad_request');
+  assert.equal(parseSendBody(body({ text: 'a\u202eb' })).code, 'bad_request');
+  assert.equal(parseSendBody(body({ agent: 'pi' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ idempotency_key: 'nope' })).code, 'bad_request');
+  assert.equal(parseSendBody(body({ extra: 1 })).code, 'bad_request');
+});
+
+test('a chat audit line holds target, outcome, length and digest, never text', () => {
+  const { stateDir } = project();
+  const line = appendChatAudit(stateDir, { act: 'chat-send', sessionHash: 'a'.repeat(16), device: 'b'.repeat(16), target: TARGET,
+    agent: 'codex', outcome: 'started', length: 12, digest: textDigest(SENTINEL), text: SENTINEL }, { now: () => NOW });
+  assert.deepEqual(Object.keys(line).sort(), ['act', 'agent', 'at', 'class', 'device', 'digest', 'length', 'outcome', 'session_hash', 'target']);
+  assert.ok(!readFileSync(join(stateDir, AUDIT_FILE), 'utf8').includes(SENTINEL));
+  assert.throws(() => appendChatAudit(stateDir, { act: 'other' }));
+});
+
+test('the sender reports unverified when the transport cannot acknowledge, and a refusal as a refusal', async () => {
+  const { stateDir } = project();
+  const lines = [];
+  for (const [error, status, result] of [[{ code: 'timeout' }, 200, 'unverified'], [{ code: 'not_ready', message: 'not running' }, 409, null]]) {
+    let calls = 0;
+    const sender = createChatSender({ stateDir, now: () => NOW, audit: (l) => lines.push(l),
+      nogg: { ticket: async () => { calls += 1; throw Object.assign(new Error(error.message ?? ''), error); } } });
+    const sent = await sender.send({ sessionId: 's', device: 'd', key: KEY, target: TARGET, agent: 'claude', conversation: 'c', text: 'Hallo' });
+    assert.equal(sent.status, status);
+    if (result) assert.equal(sent.body.result, result);
+    else assert.equal(sent.body.error.code, 'not_ready');
+    assert.equal(calls, 1, 'one attempt, never retried');
+  }
+  assert.deepEqual(lines.map((l) => l.outcome), ['attempt', 'unverified', 'attempt', 'not_ready']);
+  const refused = createChatSender({ stateDir, nogg: { ticket: async () => assert.fail('no send without an audit line') },
+    audit: () => { throw new Error('read-only'); } });
+  const sent = await refused.send({ sessionId: 's', device: 'd', key: KEY, target: TARGET, agent: 'claude', conversation: 'c', text: 'x' });
+  assert.equal(sent.body.error.code, 'audit_unavailable');
+});
+
+test('the send route sits before the planner route and only matches its own paths', () => {
+  assert.ok(ROUTES.indexOf(chatSendRoute) >= 0 && ROUTES.indexOf(chatSendRoute) < ROUTES.indexOf(plannerRoute));
+  assert.deepEqual(chatSendRoute.match('/api/v1/planner/chat-send/step-up'), { kind: 'step-up' });
+  assert.deepEqual(chatSendRoute.match(`/api/v1/planner/chat-send/${TARGET}`), { kind: 'send', target: TARGET });
+  assert.equal(chatSendRoute.match('/api/v1/planner/chat-send/../x'), null);
+  assert.equal(chatSendRoute.match('/api/v1/chat/x/send'), null);
+});
+
+// --- medium: a real server ---------------------------------------------------------------------
+
+async function startConsole({ result = 'started', fail = null } = {}) {
+  const where = project();
+  const sends = [];
+  const nogg = {
+    ticket: async (verb, args) => {
+      const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[1]}.json`), 'utf8'));
+      sends.push({ verb, params: grant.params });
+      if (fail) throw Object.assign(new Error(fail.message ?? 'refused'), fail);
+      return { result, session: grant.params.session };
+    },
+  };
+  const sessionCheck = {
+    check: (req) => (req.headers['x-test-session']
+      ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+      : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
+  };
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [chatSendRoute, plannerRoute],
+    deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now: () => NOW },
+  });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  return { ...where, port, sends };
+}
+
+function browser(port, session = 'sess-1') {
+  let cookie = null;
+  const origin = `http://127.0.0.1:${port}`;
+  const post = async (path, body, extra = {}) => {
+    const headers = { 'x-test-session': session, origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session),
+      ...(cookie ? { cookie } : {}), ...extra };
+    for (const [k, v] of Object.entries(headers)) if (v === null) delete headers[k];
+    const answer = await fetch(`${origin}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+    const set = answer.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return { status: answer.status, body: await answer.json() };
+  };
+  return { post, get cookie() { return cookie; }, set cookie(v) { cookie = v; } };
+}
+
+const message = (stepUp, over = {}) => ({ step_up: stepUp, idempotency_key: KEY, text: `Bitte prüfe ${SENTINEL}`, confirmed: true,
+  agent: 'claude', conversation: 'conv-1', ...over });
+
+async function enrolledWithStepUp(where, b) {
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { code } = createLoginCode(where.stateDir, { now: () => NOW });
+  const up = await b.post('/api/v1/planner/chat-send/step-up', { code });
+  assert.equal(up.status, 200);
+  assert.match(up.body.step_up, /^[0-9a-f]{64}$/);
+  return up.body.step_up;
+}
+
+test('a typed, confirmed message is sent once after step-up; a duplicate request returns the same result', async () => {
+  const where = await startConsole({ result: 'queued' });
+  const b = browser(where.port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.result, 'queued');
+  assert.equal(sent.body.repeat, false);
+  const again = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  assert.equal(again.status, 200);
+  assert.equal(again.body.result, 'queued');
+  assert.equal(again.body.repeat, true);
+  assert.equal(where.sends.length, 1, 'the duplicate sends nothing');
+  assert.equal(where.sends[0].verb, 'chat-send');
+  assert.equal(where.sends[0].params.digest, textDigest(`Bitte prüfe ${SENTINEL}`));
+  const conflict = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { text: 'other' }));
+  assert.equal(conflict.body.error.code, 'idempotency_conflict');
+  const replay = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { idempotency_key: KEY2 }));
+  assert.equal(replay.status, 401);
+  assert.equal(replay.body.error.code, 'step_up_required', 'a used grant does not send a second message');
+  assert.equal(where.sends.length, 1);
+  // The sentinel is in no stored record: audit, grants, any file of the state directory.
+  const stored = [];
+  const walk = (dir) => { for (const name of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, name.name);
+    if (name.isDirectory()) walk(path); else stored.push(readFileSync(path, 'utf8'));
+  } };
+  walk(where.stateDir);
+  assert.ok(stored.length > 0);
+  for (const text of stored) assert.ok(!text.includes(SENTINEL));
+  assert.equal(readdirSync(join(where.stateDir, GRANTS_DIR)).length, 0, 'the grant is removed after the call');
+  const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const queued = audit.find((l) => l.act === 'chat-send' && l.outcome === 'queued');
+  assert.equal(queued.target, TARGET);
+  assert.equal(queued.length, Buffer.byteLength(`Bitte prüfe ${SENTINEL}`));
+});
+
+test('expired, replayed, foreign-device and invalid-origin sends are refused before nogg is called', async () => {
+  const where = await startConsole();
+  const b = browser(where.port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  const noCsrf = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp), { 'x-nogg-csrf': null });
+  assert.equal(noCsrf.body.error.code, 'csrf_required');
+  const foreign = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp), { origin: 'http://evil.example' });
+  assert.equal(foreign.status, 403);
+  const unconfirmed = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { confirmed: false }));
+  assert.equal(unconfirmed.body.error.code, 'confirmation_required');
+  const noGrant = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message('0'.repeat(64)));
+  assert.equal(noGrant.body.error.code, 'step_up_required');
+  // Another login session with the same device cookie cannot use this session's grant.
+  const other = browser(where.port, 'sess-2');
+  other.cookie = b.cookie;
+  const wrongSession = await other.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { idempotency_key: KEY2 }));
+  assert.equal(wrongSession.body.error.code, 'step_up_required');
+  // An unenrolled browser gets nothing.
+  const stranger = browser(where.port, 'sess-3');
+  assert.equal((await stranger.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp))).body.error.code, 'owner_required');
+  assert.equal((await stranger.post('/api/v1/planner/chat-send/step-up', { code: 'x' })).body.error.code, 'owner_required');
+  const badCode = await b.post('/api/v1/planner/chat-send/step-up', { code: 'A'.repeat(43) });
+  assert.equal(badCode.body.error.code, 'bad_code');
+  assert.equal(where.sends.length, 0);
+});
+
+test('a stale grant past its lifetime is refused', async () => {
+  let now = NOW;
+  const where = project();
+  const ups = createStepUps({ now: () => now });
+  const sends = [];
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), routes: [chatSendRoute, plannerRoute],
+    sessionCheck: { check: () => ({ ok: true, session: { id: 'sess-1' } }) },
+    deps: { ...where, secrets: { current: () => SECRET }, stepUps: ups, now: () => now,
+      nogg: { ticket: async () => { sends.push(1); return { result: 'started' }; } } },
+  });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  const b = browser(port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  now += STEP_UP_TTL_MS + 1;
+  assert.equal((await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp))).body.error.code, 'step_up_required');
+  assert.equal(sends.length, 0);
+  assert.ok(!existsSync(join(where.stateDir, GRANTS_DIR)) || readdirSync(join(where.stateDir, GRANTS_DIR)).length === 0);
+});
+
+test('an unverified delivery is reported as such and never retried', async () => {
+  const where = await startConsole({ fail: { code: 'timeout' } });
+  const b = browser(where.port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  assert.equal(sent.body.result, 'unverified');
+  const again = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  assert.equal(again.body.result, 'unverified');
+  assert.equal(where.sends.length, 1);
+});
+
+test('a target that is not a ready orchestrator is refused by nogg and reported', async () => {
+  const where = await startConsole({ fail: { code: 'not_orchestrator', message: 'only the selected orchestrator session takes a Console message' } });
+  const b = browser(where.port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  const sent = await b.post('/api/v1/planner/chat-send/nogg-lead-x', message(stepUp));
+  assert.equal(sent.status, 409);
+  assert.equal(sent.body.error.code, 'not_orchestrator');
+});
