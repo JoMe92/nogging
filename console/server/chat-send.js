@@ -8,8 +8,10 @@
 // the browser session (by hash), the enrolled device and the request Origin, authorizes one send and
 // nothing else, and is consumed by the first send that presents it, whatever that send's outcome.
 //
-// Sending. The text travels to nogg only inside the single-use file grant of grants.js (0600, removed
-// after the call); `nogg ticket chat-send` checks the recorded target and its readiness last and
+// Sending. The single-use file grant of grants.js (0600, removed after the call) holds the target,
+// the length and SHA-256 of the text and the idempotency key, never the text. The text travels to nogg
+// only on the child's standard input (console-chat-ux TASK-CCU-001): no file, argument, environment
+// variable, receipt, audit line or log holds it. `nogg ticket chat-send` checks the recorded target and its readiness last and
 // attempts delivery once. A repeated idempotency key of the same session returns the first result and
 // never sends again. A transport that cannot acknowledge the message is `unverified`, never retried.
 //
@@ -231,7 +233,7 @@ export function createChatSender({ nogg, stateDir, now = Date.now, audit = (entr
         let grant;
         try {
           grant = writeGrant(stateDir, {
-            action: 'chat.send', ticket: null, params: { session: target, agent, conversation, text, length, digest, key },
+            action: 'chat.send', ticket: null, params: { session: target, agent, conversation, length, digest, key },
             actionId: randomBytes(16).toString('hex'), sessionHash: hash,
           }, { now });
         } catch {
@@ -239,7 +241,7 @@ export function createChatSender({ nogg, stateDir, now = Date.now, audit = (entr
           return { status: 503, body: { error: { code: 'grant_unavailable', message: 'the Console could not prepare the send; nothing was sent' } } };
         }
         try {
-          const data = await nogg.ticket('chat-send', ['--grant', grant]);
+          const data = await nogg.ticket('chat-send', ['--grant', grant], { stdinText: text });
           const result = OUTCOMES.includes(data?.result) ? data.result : 'unverified';
           record(result);
           return { status: 200, body: { result, target, agent, length, digest, repeat: false } };

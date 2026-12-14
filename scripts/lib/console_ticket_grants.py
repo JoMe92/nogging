@@ -86,8 +86,9 @@ GRANT_PARAMS = {
     # A query-only grant lets the owner preview one public query without granting general network access.
     "planner.research": ("chat", "query_sha256"),
     # One confirmed message to the recorded orchestrator (console-chat-send-and-voice Decision 2): the
-    # target, the text with its length and SHA-256, and the Console's idempotency key.
-    "chat.send": ("session", "agent", "conversation", "text", "length", "digest", "key"),
+    # target, the length and SHA-256 of the text, and the Console's idempotency key. The text itself
+    # arrives only on standard input (console-chat-ux TASK-CCU-001); a grant that holds it is refused.
+    "chat.send": ("session", "agent", "conversation", "length", "digest", "key"),
 }
 # Fields an action may hold beside the ones GRANT_PARAMS_REQUIRED demands.
 GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}

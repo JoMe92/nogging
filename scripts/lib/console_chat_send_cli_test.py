@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import io
 import json
 import sys
 import tempfile
@@ -80,11 +81,16 @@ class ChatSendCliTests(unittest.TestCase):
         (self.sessions / f"{name}.json").write_text(json.dumps(record))
 
     def grant(self, name, agent, conversation, text=f"Bitte prüfe {SENTINEL}", key=KEY):
-        return {"params": {"session": name, "agent": agent, "conversation": conversation, "text": text,
-                           "length": len(text.encode("utf-8")), "digest": cs.text_digest(text), "key": key}}
+        """The grant holds no text (TASK-CCU-001); the text rides beside it, on standard input."""
+        return {"params": {"session": name, "agent": agent, "conversation": conversation,
+                           "length": len(text.encode("utf-8")), "digest": cs.text_digest(text), "key": key},
+                "stdin": text.encode("utf-8")}
 
-    def send(self, doc):
-        return NOGG.console_ticket_chat_send(None, doc, lambda: datetime(2026, 12, 14, tzinfo=timezone.utc))
+    def send(self, doc, stdin=None):
+        doc = dict(doc)
+        raw = doc.pop("stdin", b"") if stdin is None else stdin
+        return NOGG.console_ticket_chat_send(None, doc, lambda: datetime(2026, 12, 14, tzinfo=timezone.utc),
+                                             stdin=io.BytesIO(raw))
 
     def stored_text(self):
         return "".join(path.read_text(errors="replace") for path in self.home.rglob("*") if path.is_file())
@@ -134,6 +140,30 @@ class ChatSendCliTests(unittest.TestCase):
         again = self.send(self.grant("sf-lead-1", "claude", "conv-l"))
         self.assertEqual((again["result"], again["repeat"]), ("unverified", True))
         self.assertEqual(len(self.delivered), 1)
+        self.assertNotIn(SENTINEL, self.stored_text())
+
+    def test_missing_oversized_mismatched_or_granted_text_is_refused_before_delivery(self):
+        self.add("sf-lead-1", "lead", "claude", "conv-l")
+        doc = self.grant("sf-lead-1", "claude", "conv-l")
+        cases = ((b"", "text_required"), (b"x" * (cs.TEXT_MAX_BYTES + 1), "too_long"), (b"\xff\xfe", "bad_field"),
+                 (f"Andere Nachricht {SENTINEL}".encode(), "bad_grant"))
+        for raw, code in cases:
+            with self.subTest(code=code), self.assertRaises(grants.GateRefused) as caught:
+                self.send(doc, stdin=raw)
+            self.assertEqual(caught.exception.code, code)
+            self.assertNotIn(SENTINEL, str(caught.exception))
+        holding = {"params": {**doc["params"], "text": f"Bitte prüfe {SENTINEL}"}, "stdin": doc["stdin"]}
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.send(holding)
+        self.assertEqual(caught.exception.code, "bad_grant")
+        self.assertEqual(self.delivered, [], "nothing reached the session-send path")
+        self.assertNotIn(SENTINEL, self.stored_text())
+
+    def test_the_delivered_text_is_the_exact_standard_input(self):
+        self.add("sf-planning-1", "planning", "pi", "pi-p")
+        text = f"Zeile 1 {SENTINEL}\n\n  Zeile 2 mit $HOME\tEnde"
+        self.assertEqual(self.send(self.grant("sf-planning-1", "pi", "pi-p", text=text))["result"], "started")
+        self.assertEqual(self.delivered, [("sf-planning-1", text)])
         self.assertNotIn(SENTINEL, self.stored_text())
 
     def test_the_orchestrator_path_is_unchanged(self):

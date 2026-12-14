@@ -160,14 +160,30 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(json.loads(raw)["digest"], checked["digest"])
 
 
+class ReadTextTests(unittest.TestCase):
+    def test_standard_input_is_bounded_utf8_and_required(self):
+        import io
+        self.assertEqual(cs.read_text(io.BytesIO("Grüße\n".encode())), "Grüße\n")
+        self.assertEqual(len(cs.read_text(io.BytesIO(b"x" * cs.TEXT_MAX_BYTES))), cs.TEXT_MAX_BYTES)
+        for raw, code in ((None, "text_required"), (b"", "text_required"),
+                          (b"x" * (cs.TEXT_MAX_BYTES + 1), "too_long"), (b"\xc3", "bad_field")):
+            with self.subTest(code=code), self.assertRaises(cs.Refused) as caught:
+                cs.read_text(None if raw is None else io.BytesIO(raw))
+            self.assertEqual(caught.exception.code, code)
+
+
 class GrantTests(unittest.TestCase):
     def test_chat_send_grant_needs_every_field(self):
         from datetime import datetime, timedelta, timezone
         now = datetime.now(timezone.utc)
-        doc = {"action": "chat.send", "ticket": None, "params": fields(),
+        granted = {k: v for k, v in fields().items() if k != "text"}
+        doc = {"action": "chat.send", "ticket": None, "params": granted,
                "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=60)).isoformat()}
         grants.check_grant(doc, action="chat.send", ticket=None, plan_commit=None, now=now)
-        partial = {**doc, "params": {k: v for k, v in fields().items() if k != "digest"}}
+        # TASK-CCU-001: the text travels on standard input; a grant that holds it is refused.
+        with self.assertRaises(grants.GateRefused):
+            grants.check_grant({**doc, "params": fields()}, action="chat.send", ticket=None, plan_commit=None, now=now)
+        partial = {**doc, "params": {k: v for k, v in granted.items() if k != "digest"}}
         with self.assertRaises(grants.GateRefused):
             grants.check_grant(partial, action="chat.send", ticket=None, plan_commit=None, now=now)
         with self.assertRaises(grants.GateRefused):
