@@ -8,8 +8,8 @@ implementation worktree), N2 (hardening step 43, plus steps 9, 12 and 15 as regr
 `docs/acceptance/2026-10-16-herdr-hardening.md`, stay unchanged.
 
 **Overall: partial.** The fenced refusal, N4, N2 on both backends and N3 pass live. The host-side
-tmux birth checks were not run, because this run had no unsandboxed shell. The live run found
-one defect: the namespace probe reports a false `sandboxed` class (*Findings*). This report does
+tmux birth checks were not run, because this run had no unsandboxed shell. The `task-done` tick (D10)
+passes too. The live run found one defect: the namespace probe reports a false `sandboxed` class (*Findings*). This report does
 not establish Product Owner acceptance.
 
 ## Run metadata
@@ -36,14 +36,14 @@ live, whatever the tests say.
 | # | Check | Result | Evidence |
 | --- | --- | --- | --- |
 | 1 | tmux birth: a sandboxed launch with the throwaway server down is refused, state unchanged | pass | Below, *tmux birth* |
-| 2 | tmux birth: an unsandboxed launch starts the server, probe says `host` | skipped | Operator action; no unsandboxed shell in this run. The probe defect (*Findings*) also has to be fixed before this row can pass |
-| 3 | tmux birth: the sandboxed Lead's own launch then works | partial | Shown on the shared host server `nogging` (step 43 on tmux), not on the throwaway one |
-| 4 | tmux birth: stopping that Lead leaves the server and its other sessions running | partial | Shown on the shared server: after the stop, both orchestrator sessions were still listed. Not shown on the throwaway server |
+| 2 | tmux birth: an unsandboxed launch starts the server, probe says `host` | unavailable | Operator action; no unsandboxed shell in this run. The probe defect (*Findings*) also has to be fixed before this row can pass |
+| 3 | tmux birth: the sandboxed Lead's own launch then works | unavailable | Needs the throwaway server started from a host shell first (row 2). A launch did succeed on the shared server `nogging` during step 43, but the throwaway-socket rule for this run does not count that |
+| 4 | tmux birth: stopping that Lead leaves the server and its other sessions running | unavailable | Not shown on the throwaway server. Stopping the step 43 session on the shared server did leave both orchestrator sessions listed, but this is not counted |
 | 5 | N4: `recover`, `orchestrator status`, `doctor` from a worktree | pass | Below, *N4* |
 | 6 | N4: `orchestrator run` from a worktree is refused | pass | Below, *N4* |
-| 7 | N1/D10: `task-done` from the implementation worktree ticks that worktree | pending | Runs when this Bead closes; the result goes into the Bead's evidence note. The old-broker path is covered by `scripts/task-done-mixed-broker.test.sh` |
+| 7 | N1/D10: `task-done` from the implementation worktree ticks that worktree | pass | At close, the fenced Lead's `task-done SPEC-iohv` (through the sandbox broker) printed `ticked TASK-HSS-008 in openspec/changes/harden-session-supervision/tasks.md; the tick is staged and verified`, exit 0, and the tick was staged in this worktree, not in the main checkout. It is committed with this row. The old-broker path is covered by `scripts/task-done-mixed-broker.test.sh` |
 | 8 | N2: step 43 on herdr with Claude | pass | Below, *N2* |
-| 9 | N2: step 43 on tmux with Claude | pass | Below, *N2* |
+| 9 | N2: step 43 on tmux with Claude | pass | Below, *N2*. Run on the shared socket `nogging` (one session added and stopped, no other session touched), not on a throwaway socket |
 | 10 | Step 9: Claude `nudge --message` on a clean prompt | pass | herdr: `nudged`, answer `HSS-ACC-NUDGE-CLEAN` |
 | 11 | Step 12: Codex `nudge --message` | skipped | The launch was refused by routing: `the allow list of specialist entry #2 (codex) refuses this launch: model is the runtime default`. The suites cover it |
 | 12 | Step 15: Antigravity `nudge --message` | skipped | Not run, for lack of time; the suites cover it |
