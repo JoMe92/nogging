@@ -152,6 +152,8 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
   const required = [];
   const optional = [];
   const trackerGap = gaps.some((g) => g.gap === TRACKER_GAP);
+  const dashboard = `nogg-dashboard-${ctx.slug}.service`;
+  const dashboardEnabled = () => Boolean(ctx.slug) && unitState(dashboard, env) === 'enabled';
   const resolve = () => {
     if (gaps.length === 0) return;
     required.push(`Resolve each gap above, following its fix line${trackerGap ? ' (`bd init` for the tracker)' : ''}.`);
@@ -167,6 +169,9 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
     );
     for (const unit of ctx.units) optional.push(enableHint(unit, 'disabled'));
   } else if (command === 'update') {
+    if (dashboardEnabled()) {
+      required.push(`Run \`./scripts/nogg dashboard service disable\` first to end the old dashboard exposure (${dashboard}).`);
+    }
     const preserved = new Set((ctx.review || []).filter((r) => r.kind === 'preserve').map((r) => r.path));
     if (preserved.size > 0) {
       required.push(`Review each .nogging-new file (${preserved.size}), merge what you want, then delete it.`);
@@ -180,12 +185,8 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
   } else {
     // `service enable` writes this unit outside the manifest; only its own command
     // removes it together with the consent, so `remove` names that command.
-    const dashboard = `nogg-dashboard-${ctx.slug}.service`;
-    if (ctx.slug && unitState(dashboard, env) === 'enabled') {
-      required.push(`Run \`./scripts/nogg dashboard service disable\` before removing: ${dashboard} is enabled ` +
-        'and serves this checkout. Once `scripts/nogg` is gone, end it with ' +
-        `\`systemctl --user disable --now ${dashboard}\`, then delete ~/.config/systemd/user/${dashboard} and ` +
-        '.nogging/state/dashboard/consent.json.');
+    if (dashboardEnabled()) {
+      required.push(`Run \`./scripts/nogg dashboard service disable\` first before removing: ${dashboard} is enabled.`);
     }
     for (const unit of ctx.units) {
       const linked = pairedLabel(unit) ? ` ${path.basename(pairedService(unit))}` : '';

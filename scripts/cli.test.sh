@@ -464,8 +464,8 @@ if command -v npm >/dev/null 2>&1; then
     pkg="$pack/package"
     check "npm pack ships the operator-terminal security module" \
       test -f "$pkg/scripts/lib/operator_terminal.py"
-    check "packed dashboard security imports the operator-terminal module" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_security"
+    check "packed dashboard retirement module imports" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_retired"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
