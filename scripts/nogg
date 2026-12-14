@@ -10772,7 +10772,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
                                  redact=redact, scrub_secrets=signals.scrub_secrets)
         except chat.ChatUnavailable as refused:
             messages = {
-                "unknown_session": "no recorded Claude or Codex orchestrator session has that name",
+                "unknown_session": "no recorded supervised Claude, Codex or Pi session has that name",
+                "pi_identity_unverified": "the Pi conversation cannot be matched exactly to this session",
                 "transcript_missing": "the recorded conversation is not available on this host",
                 "transcript_unavailable": "the recorded conversation cannot be read safely",
                 "bad_cursor": "the chat cursor must be a non-negative integer",

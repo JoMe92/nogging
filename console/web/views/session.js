@@ -11,6 +11,7 @@ import { el, clear } from '../dom.js';
 import { browserDeps, runAction } from '../actions.js';
 import { plannerClient } from '../planner-client.js';
 import { createInterventionPanel } from '../session-intervention.js';
+import { chatEligible, chatHref } from '../chat.js';
 import {
   button, card, chip, errorState, freshness as freshnessNode, notice, pageHeading, setBusy, statusRow, time, toolbar,
 } from '../components.js';
@@ -194,8 +195,8 @@ registerView('session', {
       clear(signalBody);
       signalBody.append(signalBlock(summary, nowMs), el('p', { class: 'ds-hint' }, signal.note));
       clear(detailBox);
-      const conversation = session.role === 'orchestrator' && ['claude', 'codex'].includes(session.harness)
-        ? el('p', { class: 'detail-chat-link' }, el('a', { href: '#/chat/' + encodeURIComponent(name) }, message('session.readConversation')))
+      const conversation = chatEligible({ ...session, name })
+        ? el('p', { class: 'detail-chat-link' }, el('a', { href: chatHref(name) }, message('session.readConversation')))
         : null;
       if (conversation) detailBox.appendChild(conversation);
       detailBox.append(

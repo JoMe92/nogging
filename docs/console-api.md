@@ -146,8 +146,9 @@ logged-in operator.
 
 ## chat
 
-The read-only nogg api chat <name> verb returns one recorded Claude or
-Codex orchestrator transcript as a common data.identity, data.first,
+The read-only nogg api chat <name> verb returns the transcript of one recorded
+supervised Orchestrator, Planning, Lead or specialist session running Claude,
+Codex or Pi as a common data.identity, data.first,
 data.messages, data.latest, data.cursor, data.floor and data.truncated shape.
 nogg api chat <name> --cursor N returns the bounded messages after that cursor,
 or data.reset: true with a fresh snapshot when the cursor is outside the
@@ -160,6 +161,15 @@ transcript or the Codex rollout header. The API does not infer a Codex id,
 change a session record or read a terminal pane. A missing or unsupported
 conversation fails closed as transcript_missing, transcript_unavailable or
 unknown_session.
+
+Pi limitation: a Pi session is read only from the record's own
+pi_session_file, whose name ends in _<pi_session_id>.jsonl and whose session
+header names that id and the recorded working directory and is no fork. The
+API never searches Pi's session directories by time or working directory;
+a Pi record without a recorded file (a cold session before it reported one),
+or with any mismatch, fails closed as pi_identity_unverified. Reading a
+Planning, Lead or specialist conversation adds no sending: the Reply flow
+stays scoped to the Orchestrator.
 
 The Console routes /api/v1/chat/<name> and
 /api/v1/chat/<name>/events?cursor=N require login and accept GET only. They

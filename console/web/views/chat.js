@@ -1,12 +1,14 @@
-// A read-only view over the selected recorded Claude or Codex orchestrator transcript. Below it, the
+// A read-only view over the selected recorded Claude, Codex or exactly matched Pi session transcript
+// (Orchestrator, Planning, Lead or specialist). Below it, the
 // separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
 // session page has a composer.
 import { registerView } from '../router.js';
 import { el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { createChatPanel, readChatCursor, writeChatCursor } from '../chat.js';
+import { createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { createReplyFlow } from '../chat-reply.js';
+import { browserMedia } from '../chat-voice.js';
 
 const POLL_MS = 3000;
 let leaveChat = null;
@@ -108,10 +110,12 @@ registerView('chat', {
           onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
         body.appendChild(panel.node);
         panel.apply(result.data);
-        if ((identity.agent === 'claude' || identity.agent === 'codex') && typeof identity.conversation === 'string' && identity.conversation) {
+        if (replyAllowed(identity)) {
           body.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(),
+            media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
+              AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
           } }).node);
         }
         say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'));

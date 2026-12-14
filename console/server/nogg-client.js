@@ -541,3 +541,39 @@ export function unwrap(verb, status, text, anyVersion = false, word = 'api') {
   }
   throw new NoggError(status === 2 ? 'usage' : 'bad_output', `${label} exited ${status}`);
 }
+
+/**
+ * Run the operator's configured local speech recognizer once (server/chat-voice.js, TASK-CVS-003):
+ * an absolute command and an argument vector, never a shell; no network-relevant environment, a
+ * timeout that kills the whole process group, and an output cap. Resolves the recognizer's stdout; rejects on any non-zero end.
+ * @returns {(command: string, args: string[], options: {timeoutMs: number}) => Promise<string>}
+ */
+export function createRecognizerRunner({ maxBytes = 64 * 1024 } = {}) {
+  return (command, args, { timeoutMs }) => new Promise((resolve, reject) => {
+    const out = [];
+    let size = 0;
+    let child;
+    try {
+      // its own process group, so a timeout ends the recognizer and every helper it started
+      child = spawn(command, args, { env: { PATH: process.env.PATH ?? '', LANG: 'C.UTF-8' }, shell: false, windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'], detached: true });
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const killGroup = () => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
+    };
+    const timer = setTimeout(killGroup, timeoutMs);
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length;
+      if (size <= maxBytes) out.push(chunk);
+    });
+    child.on('error', (error) => { clearTimeout(timer); reject(error); });
+    child.on('close', (status) => {
+      clearTimeout(timer);
+      if (status === 0 && size <= maxBytes) resolve(Buffer.concat(out).toString('utf8'));
+      else reject(new Error('recognizer failed'));
+    });
+  });
+}

@@ -341,3 +341,61 @@ test('Reads at once are bounded', async () => {
   assert.equal(answers, null, 'the hanging reads are still waiting');
   assert.ok(calls().length <= 4, `${calls().length} processes for 8 requests`);
 });
+
+test('TASK-CAG-001: the rendered session list links each supported conversation and the link opens a GET-only read', async () => {
+  const { agentsNodes } = await import('../web/views/agents.js');
+  await import('../web/views/chat.js');
+  const now = Date.parse('2026-12-14T20:10:00Z');
+  const at = '2026-12-14T20:00:00Z';
+  const data = { groups: {
+    orchestrator: [{ name: 'nogg-orchestrator-a', role: 'orchestrator', harness: 'codex', state: 'running', started_at: at }],
+    planning: [{ name: 'sf-plan-b', role: 'planning', harness: 'claude', state: 'running', started_at: at }],
+    execution: [{ name: 'sf-lead-pi', role: 'lead', harness: 'pi', state: 'running', started_at: at },
+      { name: 'sf-spec-c', role: 'specialist:code-reviewer', harness: 'claude', state: 'running', started_at: at, parent: 'sf-lead-pi' },
+      { name: 'sf-agy-d', role: 'lead', harness: 'agy', state: 'running', started_at: at }],
+    loop: [{ name: 'sf-loop-e', role: 'loop', harness: 'claude', state: 'running', started_at: at }],
+  } };
+  const root = new FakeNode('div');
+  root.append(...agentsNodes({ data }, now));
+  const links = [];
+  const walk = (node) => {
+    if (node?.tag === 'p' && hasClass(node, 'card-chat')) links.push(find(node, (child) => child.tag === 'a'));
+    for (const child of node?.children ?? []) walk(child);
+  };
+  walk(root);
+  const hrefs = links.map((link) => link.getAttribute('href')).sort();
+  assert.deepEqual(hrefs, ['#/chat/nogg-orchestrator-a', '#/chat/sf-lead-pi', '#/chat/sf-plan-b', '#/chat/sf-spec-c']);
+
+  // Follow the Pi Lead link: the chat view reads only that session and offers no Reply.
+  const route = parseRoute('#/chat/sf-lead-pi');
+  assert.deepEqual(route, { view: 'chat', params: { name: 'sf-lead-pi' } });
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval, add: document.addEventListener, remove: document.removeEventListener };
+  const calls = [];
+  const identity = { session: 'sf-lead-pi', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.fetch = async (path, init) => {
+    calls.push([String(path), init?.method ?? 'GET']);
+    return { ok: true, json: async () => ({ data: { identity, first: null, latest: null,
+      messages: [{ cursor: 5, sender: 'agent', text: 'lead says hi' }], cursor: 5, floor: 5, truncated: false } }) };
+  };
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.clearInterval = () => {};
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  const view = getView(route.view);
+  const container = new FakeNode('div');
+  try {
+    view.render(container, route.params);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, [['/api/v1/chat/sf-lead-pi', 'GET']]);
+    assert.match(textOf(container), /lead says hi/);
+    assert.equal(find(container, (node) => node.tag === 'form' || node.tag === 'textarea'), null, 'no composer for a Lead read');
+  } finally {
+    view.leave();
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
+  }
+});

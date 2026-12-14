@@ -279,6 +279,56 @@ hash, a short device hash, the target, the agent, the outcome, the byte length a
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
+### Dictating a message
+
+Inside the composer, and only there (after **Reply** and the step-up), **Dictate** records one
+German utterance. Nothing listens before you press it: the browser asks for microphone permission,
+**Stop and recognize** ends the utterance and **Cancel dictation** discards it. The recognized
+text is appended to the draft; edit it, then send it with **Send…** and its ordinary
+confirmation. Dictation never sends. A refused permission, an unsupported browser, a cancel or a
+failed recognition leaves the draft exactly as it was and tells you to dictate again or type.
+
+The audio is captured as 16 kHz mono 16-bit PCM, kept only in page memory (at most 30 s) and
+posted once to `POST /api/v1/planner/chat-voice/dictate` with the CSRF token, the same-origin
+request, the enrolled device's cookie and the live step-up grant, which the dictation checks but
+does not spend. The Console writes it to a private temporary directory, runs the local recognizer
+on it once (20 s limit, argument vector only, no shell), and removes the directory in every
+outcome. Neither audio nor recognized text is logged, audited or stored; the browser zeroes its
+copy afterwards.
+
+**Choosing the recognizer.** The Console ships no model and downloads none, ever, on microphone
+use. The operator installs a German-capable local recognizer (for example the Moonshine
+German runtime or Parakeet TDT through sherpa-onnx, which the
+Pi 5 speech benchmark (`docs/research/console-chat-hub-speech-benchmark.md` in the Nogging repository) timed) and records it in
+`voice.json` in the Console state directory:
+
+```json
+{ "local": { "name": "Moonshine de small", "language": "de",
+    "command": "/opt/stt/bin/recognize", "args": ["--model", "{model}", "{audio}"],
+    "model": "/opt/stt/models/moonshine-de-small",
+    "gate": { "wer": 0.09, "rtf": 0.42, "phrases": 40, "report": "/opt/stt/gate-2026-12.md" } } }
+```
+
+The command reads the WAV named by `{audio}` (appended when no argument names it) and prints the
+text on stdout. Voice is offered only when the model path exists and the recorded **gate** passes:
+on at least 20 representative German phrases (owner-style instructions with names, numbers and
+technical words), measured on the delivery host, a word error rate of at most 15 % and a
+real-time factor of at most 0.75. The benchmark is timing evidence only; it scored no accuracy,
+so its numbers do not pass the gate. The gate figures are **operator-attested**: the Console does
+not measure them, it only checks that the recorded figures meet the gate and that `report` names
+an existing file (an absolute path) on this host. Recognition is utterance-at-a-time, not
+streaming: the recorded utterance is recognized once after Stop. Whisper small int8 (RTF 1.27–3.06 on the Pi 5) fails the
+latency criterion and is not shipped for live dictation. Without an accepted recognizer the
+composer reads "Dictation is unavailable" and typing works as before;
+`GET /api/v1/planner/chat-voice/status` reports the reason (`not_configured`, `not_german`,
+`gate_not_passed`, `model_missing`, `runtime_missing`, `bad_config`).
+
+**Cloud recognition** is unavailable. Only a recorded Product Owner decision may add a `cloud`
+entry (`"enabled_by_product_owner": true`, a `provider` name and an HTTPS `endpoint`). Even then
+it is a fallback when local recognition is unavailable or fails: the browser names the provider
+and asks for consent for this one utterance; declining sends no audio and keeps the draft, and a
+consent covers only the current utterance, never a stored or earlier one.
+
 ## Devices
 
 `#/devices` is the device-management destination under More. Planner now contains private drafts
@@ -681,7 +731,11 @@ only when the reader is already at the bottom; while reviewing older messages,
 the view preserves the scroll position and shows the unread count. Desktop
 updates preserve the reading position. The view has no composer or session
 control, and its GET-only routes never send, steer, wake, stop or launch a
-session. The server reads Claude JSONL or Codex rollout records only through
+session. A "Read conversation" link on the session list and session page opens
+the same view for any recorded Orchestrator, Planning, Lead or specialist
+session; each has its own unread cursor, and a Pi conversation opens only when
+its transcript matches the recorded session exactly (console-api.md#chat).
+The server reads Claude JSONL, Codex rollout or Pi session records only through
 the read-only nogg api chat boundary; it never scrapes a terminal pane or
 reads another session's transcript. See the Console API, console-api.md#chat.
 

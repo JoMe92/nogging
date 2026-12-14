@@ -30,3 +30,5 @@
 .chat-reply-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chat-reply-text { width: 100%; min-height: 6rem; }
 .chat-reply .ds-problem:empty { display: none; }
+.chat-voice { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: center; }
+.chat-voice-status { flex-basis: 100%; margin: 0; }
