@@ -1,7 +1,7 @@
 // A read-only view over the selected recorded Claude or Codex orchestrator transcript.
 import { registerView } from '../router.js';
 import { el } from '../dom.js';
-import { emptyState, errorState, pageHeading } from '../components.js';
+import { errorState, pageHeading } from '../components.js';
 import { createChatPanel, readChatCursor, writeChatCursor } from '../chat.js';
 
 const POLL_MS = 3000;
@@ -35,10 +35,10 @@ registerView('chat', {
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
-            status.replaceWith(emptyState({ title: 'No recorded conversation is available', text: 'The Console can show a recorded Orchestration Agent transcript when one exists. It will not start a session.' }));
+            status.textContent = 'No recorded conversation is available. The Console will not start a session.';
           }
         }).catch(() => {
-          if (!closed) status.replaceWith(emptyState({ title: 'No recorded conversation is available', text: 'The session list could not be read. The Console will not start a session.' }));
+          if (!closed) status.textContent = 'No recorded conversation is available. The session list could not be read; the Console will not start a session.';
         });
       leaveChat?.();
       leaveChat = () => { closed = true; };

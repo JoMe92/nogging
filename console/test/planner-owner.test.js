@@ -20,6 +20,9 @@ import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import { checkMethod } from '../server/policy.js';
 import plannerRoute, { ownerCookieHeader, plannerRoute as routeOf } from '../server/routes/planner.js';
+import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
+import { getView } from '../web/router.js';
+import '../web/views/planner.js';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const OWNER = 'a'.repeat(32);
@@ -539,6 +542,65 @@ test('the Planner page: a device that is not enrolled sees how to enrol or pair,
   const detail = { tag: 'div', children: draftNodes({ draft: { ...draft, archived: true }, problem: 'changed elsewhere', nowMs: NOW }, on).filter(Boolean) };
   assert.deepEqual(findAll(detail, (n) => n.tag === 'button').map(textOf), ['Rename', 'Restore']);
   assert.match(detail.children.map(textOf).join(' '), /changed elsewhere/);
+});
+
+test('Devices reads the enrolled owner device list and omits revoked devices', async () => {
+  const oldWindow = globalThis.window;
+  const calls = [];
+  const requests = [];
+  globalThis.window = { confirm: () => true, fetch: async (path, init = {}) => {
+    calls.push(path);
+    requests.push({ path, init });
+    const body = path === '/api/v1/csrf' ? { token: 'fixture-csrf' }
+      : path === '/api/v1/planner/owner' ? { enrolled: true }
+        : path.endsWith('/pair-code') ? { code: 'ABCDE-FGHJK', expires_at: '2026-12-12T12:05:00Z' }
+          : path.includes('/revoke') ? {}
+            : { devices: [
+        { id: 'a'.repeat(32), label: 'This phone', current: true, created_at: '2026-12-12T10:00:00Z' },
+        { id: 'b'.repeat(32), label: 'Revoked tablet', current: false, created_at: '2026-12-12T10:00:00Z', revoked_at: '2026-12-12T11:00:00Z' },
+      ] };
+    return { status: 200, json: async () => body };
+  } };
+  const container = new FakeNode('main');
+  try {
+    getView('devices').render(container, {});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, ['/api/v1/planner/owner', '/api/v1/planner/owner/devices']);
+    assert.match(textOf(container), /This phone \(this device\)/);
+    assert.doesNotMatch(textOf(container), /Revoked tablet/);
+    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Pair another device', 'Revoke this device']);
+    await findAll(container, (node) => node.tag === 'button')[0].listeners.click[0]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /ABCDE-FGHJK/);
+    const revoke = findAll(container, (node) => node.tag === 'button').find((node) => textOf(node) === 'Revoke this device');
+    await revoke.listeners.click[0]();
+    assert.ok(calls.includes('/api/v1/planner/owner/pair-code'));
+    assert.ok(calls.includes(`/api/v1/planner/owner/devices/${'a'.repeat(32)}/revoke`));
+    for (const request of requests.filter((item) => item.init.method === 'POST')) {
+      assert.equal(request.init.headers['X-Nogg-Csrf'], 'fixture-csrf');
+    }
+  } finally {
+    globalThis.window = oldWindow;
+  }
+});
+
+test('Devices checks enrollment before any device-list read', async () => {
+  const oldWindow = globalThis.window;
+  const calls = [];
+  globalThis.window = { fetch: async (path) => {
+    calls.push(path);
+    return { status: 200, json: async () => ({ enrolled: false }) };
+  } };
+  const container = new FakeNode('main');
+  try {
+    getView('devices').render(container, {});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(calls, ['/api/v1/planner/owner'], 'unverified browsers never enumerate devices');
+    assert.match(textOf(container), /This device is not enrolled/);
+    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Enrol this device', 'Pair this device']);
+  } finally {
+    globalThis.window = oldWindow;
+  }
 });
 
 test('the router knows the Planner, its archived filter and a draft, and nothing malformed', async () => {

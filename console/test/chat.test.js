@@ -31,6 +31,45 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   assert.equal(safeChatText('\u061c\u200b\u200c\u200d\u2028\u2029\ufeff<b>literal</b>\u0000\u202e'), '<b>literal</b>');
 });
 
+test('root Chat shows a safe empty selection when no recorded orchestrator conversation exists', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => {
+    calls.push(path);
+    return { ok: true, json: async () => ({ data: { groups: { orchestrator: [] } } }) };
+  };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /No recorded conversation is available/);
+    assert.match(textOf(container), /will not start a session/);
+    assert.deepEqual(calls, ['/api/v1/sessions'], 'empty selection does not call chat or start an agent');
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('root Chat reports a session-list failure without probing guessed conversation names', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => { calls.push(path); throw new Error('offline'); };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /session list could not be read/);
+    assert.match(textOf(container), /will not start a session/);
+    assert.deepEqual(calls, ['/api/v1/sessions']);
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
+});
+
 test('stored cursors outside the transcript window preserve unread state but poll from the server cursor', () => {
   const identity = { session: 's', agent: 'claude', conversation: 'c' };
   const belowFloor = createChatPanel({ identity, readCursor: 10 });
