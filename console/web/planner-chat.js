@@ -77,11 +77,11 @@ export function canRetry(turn) {
 
 /** What the polite live region says: the state, never token by token. */
 export function announce(turn) {
-  if (turn.status === 'sending') return 'Sending to the planner…';
-  if (turn.status === 'streaming') return turn.tool ? `The planner reads the project (${turn.tool})…` : 'The planner is answering…';
-  if (turn.status === 'completed') return 'The planner answered.';
-  if (turn.status === 'cancelled') return 'Stopped. The partial answer is kept.';
-  return `The turn did not finish: ${turn.error ?? 'unknown reason'}`;
+  if (turn.status === 'sending') return message('plannerChat.sending');
+  if (turn.status === 'streaming') return turn.tool ? message('plannerChat.readingProject', { tool: turn.tool }) : message('plannerChat.answering');
+  if (turn.status === 'completed') return message('plannerChat.answered');
+  if (turn.status === 'cancelled') return message('plannerChat.cancelled');
+  return message('plannerChat.failed', { reason: turn.error ?? message('common.unknown') });
 }
 
 /** A request id for a new turn. */
@@ -105,3 +105,4 @@ export function quotaText(usage) {
   if (!windows.length) return pi.state === 'not_sampled' ? 'not sampled yet' : 'unknown';
   return windows.map((w) => `${w.label ?? w.bucket ?? 'window'} ${Math.round(w.used_percent)} % used`).join(', ');
 }
+import { message } from './messages.js';

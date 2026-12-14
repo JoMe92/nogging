@@ -137,6 +137,16 @@ const EN = Object.freeze({
   'settings.overrideNone': 'No project override is in force: every model and effort comes from the model table (nogg models). A project sets one in the tier_overrides key of the Nogging config file.',
   'settings.overrideOne': '1 cell is set by a project override (marked “project”, with the table value). The others come from the model table.',
   'settings.overrideMany': '{count} cells are set by a project override (marked “project”, with the table value). The others come from the model table.',
+  'plannerChat.authority': 'The planner reads the project at its current commit and can change nothing: no command, file, ticket, Bead, planning lock or agent message.',
+  'plannerChat.reading': 'Reading what the planner offers…', 'plannerChat.unavailable': 'The planning chat is not available here',
+  'plannerChat.offHost': 'It is off on this host.', 'plannerChat.client': 'Client', 'plannerChat.unavailableHere': '{client} is not available here',
+  'plannerChat.noModel': 'It offers no model on this host.', 'plannerChat.model': 'Model', 'plannerChat.effort': 'Effort',
+  'plannerChat.you': 'You', 'plannerChat.propose': 'Propose reply in Plan', 'plannerChat.retry': 'Retry', 'plannerChat.resolve': 'Resolve',
+  'plannerChat.forkHere': 'Fork from here', 'plannerChat.idea': 'Your idea or question…', 'plannerChat.send': 'Send', 'plannerChat.stop': 'Stop',
+  'plannerChat.message': 'Message', 'plannerChat.enterHint': 'Enter sends, Shift+Enter adds a line.', 'plannerChat.tooLong': 'A message is at most {bytes} bytes; shorten it to send it.',
+  'plannerChat.panel': 'Planning chat', 'plannerChat.sending': 'Sending to the planner…', 'plannerChat.readingProject': 'The planner reads the project ({tool})…',
+  'plannerChat.answering': 'The planner is answering…', 'plannerChat.answered': 'The planner answered.', 'plannerChat.cancelled': 'Stopped. The partial answer is kept.',
+  'plannerChat.failed': 'The turn did not finish: {reason}',
 });
 
 const DE = Object.freeze({
@@ -274,6 +284,16 @@ const DE = Object.freeze({
   'settings.overrideNone': 'Keine Projektvorgabe aktiv: Modell und Aufwand kommen aus der Modelltabelle (nogg models). Eine Projektvorgabe steht unter tier_overrides in der Nogging-Konfigurationsdatei.',
   'settings.overrideOne': '1 Zelle wird durch eine Projektvorgabe festgelegt (mit „Projekt“ markiert; der Tabellenwert wird angezeigt). Die übrigen kommen aus der Modelltabelle.',
   'settings.overrideMany': '{count} Zellen werden durch eine Projektvorgabe festgelegt (mit „Projekt“ markiert; der Tabellenwert wird angezeigt). Die übrigen kommen aus der Modelltabelle.',
+  'plannerChat.authority': 'Der Planer liest das Projekt beim aktuellen Commit und kann nichts ändern: keine Befehle, Dateien, Tickets, Beads, Planungssperren oder Agentennachrichten.',
+  'plannerChat.reading': 'Prüfe, was der Planer anbietet …', 'plannerChat.unavailable': 'Der Planungschat ist hier nicht verfügbar',
+  'plannerChat.offHost': 'Er ist auf diesem Host deaktiviert.', 'plannerChat.client': 'Client', 'plannerChat.unavailableHere': '{client} ist hier nicht verfügbar',
+  'plannerChat.noModel': 'Auf diesem Host wird kein Modell angeboten.', 'plannerChat.model': 'Modell', 'plannerChat.effort': 'Aufwand',
+  'plannerChat.you': 'Du', 'plannerChat.propose': 'Antwort im Plan vorschlagen', 'plannerChat.retry': 'Erneut versuchen', 'plannerChat.resolve': 'Auflösen',
+  'plannerChat.forkHere': 'Von hier abzweigen', 'plannerChat.idea': 'Deine Idee oder Frage …', 'plannerChat.send': 'Senden', 'plannerChat.stop': 'Stopp',
+  'plannerChat.message': 'Nachricht', 'plannerChat.enterHint': 'Enter sendet, Umschalt+Enter fügt eine Zeile ein.', 'plannerChat.tooLong': 'Eine Nachricht darf höchstens {bytes} Byte lang sein. Kürze sie zum Senden.',
+  'plannerChat.panel': 'Planungschat', 'plannerChat.sending': 'Sende an den Planer …', 'plannerChat.readingProject': 'Der Planer liest das Projekt ({tool}) …',
+  'plannerChat.answering': 'Der Planer antwortet …', 'plannerChat.answered': 'Der Planer hat geantwortet.', 'plannerChat.cancelled': 'Gestoppt. Die bisherige Antwort bleibt erhalten.',
+  'plannerChat.failed': 'Der Vorgang wurde nicht abgeschlossen: {reason}',
 });
 
 export const CATALOGS = Object.freeze({ en: EN, de: DE });

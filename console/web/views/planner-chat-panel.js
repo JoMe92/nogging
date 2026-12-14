@@ -19,6 +19,7 @@
 // started with: choosing another one offers a fork, which first shows the model, the transcript it
 // carries and the possible charges, and forks only when the owner confirms that preview.
 import { el, clear } from '../dom.js';
+import { message } from '../messages.js';
 import { button, field, notice, panel, select, setField, textarea } from '../components.js';
 import { MESSAGE_MAX_BYTES, announce, canRetry, interrupted, messageBytes, newTurn, quotaText, reduceTurn } from '../planner-chat.js';
 import { applyConversation, canFork, composerKeeper, fromRecorded, newUuid, requestFor, seenTurns } from '../planner-resume.js';
@@ -26,7 +27,7 @@ import { applyConversation, canFork, composerKeeper, fromRecorded, newUuid, requ
 /** How often the panel rereads a chat whose answer runs in another tab. */
 export const FOLLOW_MS = 2000;
 
-export const AUTHORITY_NOTE = 'The planner reads the project at its current commit and can change nothing: no command, file, ticket, Bead, planning lock or agent message.';
+export const AUTHORITY_NOTE = message('plannerChat.authority');
 
 export const CLIENT_LABELS = Object.freeze({ pi: 'Pi', claude: 'Claude Code', codex: 'Codex' });
 const clientLabel = (runtime) => CLIENT_LABELS[runtime] ?? runtime ?? 'Pi';
@@ -64,16 +65,16 @@ export function consentNodes(preview, on) {
 
 /** The client, model and effort choices, or the reason the chat or the chosen client cannot run here. */
 export function controlsNodes({ caps, choice, quota, pinned = null, consent = null }, on) {
-  if (!caps) return [el('p', { class: 'planner-chat-meta' }, 'Reading what the planner offers…')];
+  if (!caps) return [el('p', { class: 'planner-chat-meta' }, message('plannerChat.reading'))];
   const clients = clientsOf(caps);
   // The top-level fields are Pi's: the chat is unavailable only when no client is.
   if (!clients.some((c) => c.available)) {
-    return [notice({ kind: 'info', title: 'The planning chat is not available here' }, el('p', null, caps.reason ?? 'It is off on this host.'))];
+    return [notice({ kind: 'info', title: message('plannerChat.unavailable') }, el('p', null, caps.reason ?? message('plannerChat.offHost')))];
   }
   const client = clients.find((c) => c.runtime === (choice?.runtime ?? 'pi')) ?? clients[0];
   const row = [];
   if (clients.length > 1) {
-    row.push(field({ id: 'planner-chat-client', label: 'Client', control: select({
+    row.push(field({ id: 'planner-chat-client', label: message('plannerChat.client'), control: select({
       name: 'client', value: client.runtime,
       options: clients.map((c) => ({ value: c.runtime, label: `${clientLabel(c.runtime)}${c.available ? '' : ' (unavailable)'}` })),
       on: { change: (event) => on.client?.(event.target.value) },
@@ -81,14 +82,14 @@ export function controlsNodes({ caps, choice, quota, pinned = null, consent = nu
   }
   if (!client.available || !choice) {
     return [el('div', { class: 'planner-chat-controls' }, ...row),
-      notice({ kind: 'info', title: `${clientLabel(client.runtime)} is not available here` }, el('p', null, client.reason ?? 'It offers no model on this host.'))];
+      notice({ kind: 'info', title: message('plannerChat.unavailableHere', { client: clientLabel(client.runtime) }) }, el('p', null, client.reason ?? message('plannerChat.noModel')))];
   }
-  row.push(field({ id: 'planner-chat-model', label: 'Model', control: select({
+  row.push(field({ id: 'planner-chat-model', label: message('plannerChat.model'), control: select({
     name: 'model', value: `${choice.provider}/${choice.model}`,
     options: client.models.map((m) => ({ value: `${m.provider}/${m.model}`, label: `${m.model} (${m.provider}${m.state === 'ready' ? '' : `, ${m.state.replace('_', ' ')}`})` })),
     on: { change: (event) => on.model(event.target.value) },
   }) }));
-  row.push(field({ id: 'planner-chat-effort', label: 'Effort', control: select({
+  row.push(field({ id: 'planner-chat-effort', label: message('plannerChat.effort'), control: select({
     name: 'effort', value: choice.thinking,
     options: client.efforts.map((level) => ({ value: level, label: level })),
     on: { change: (event) => on.effort(event.target.value) },
@@ -110,7 +111,7 @@ export function controlsNodes({ caps, choice, quota, pinned = null, consent = nu
 export function turnNodes(turn, on) {
   const model = turn.model ? ` · ${turn.model.name ?? turn.model.id}${turn.thinking ? `, ${turn.thinking}` : ''}` : '';
   return el('li', { class: 'planner-turn', 'data-status': turn.status },
-    el('p', { class: 'planner-turn-owner' }, el('span', { class: 'planner-turn-who' }, 'You'), el('span', { class: 'planner-text' }, turn.message)),
+    el('p', { class: 'planner-turn-owner' }, el('span', { class: 'planner-turn-who' }, message('plannerChat.you')), el('span', { class: 'planner-text' }, turn.message)),
     el('div', { class: 'planner-turn-answer' },
       el('span', { class: 'planner-turn-who' }, `Planner${model}`),
       el('p', { class: 'planner-text' }, turn.text || (turn.status === 'sending' || turn.status === 'streaming' ? '…' : '')),
@@ -123,40 +124,40 @@ export function turnNodes(turn, on) {
 
 function actionsOf(turn, on) {
   const actions = [
-    turn.status === 'completed' && turn.text && on?.suggest ? button({ label: 'Propose reply in Plan', variant: 'quiet', on: { click: () => on.suggest(turn.text) } }) : null,
-    (canRetry(turn) || turn.status === 'abandoned') && on?.retry ? button({ label: 'Retry', variant: 'quiet', on: { click: () => on.retry(turn) } }) : null,
-    turn.status === 'unknown' && on?.resolve ? button({ label: 'Resolve', variant: 'secondary', on: { click: () => on.resolve(turn) } }) : null,
-    canFork(turn) && on?.fork ? button({ label: 'Fork from here', variant: 'quiet', on: { click: () => on.fork(turn) } }) : null,
+    turn.status === 'completed' && turn.text && on?.suggest ? button({ label: message('plannerChat.propose'), variant: 'quiet', on: { click: () => on.suggest(turn.text) } }) : null,
+    (canRetry(turn) || turn.status === 'abandoned') && on?.retry ? button({ label: message('plannerChat.retry'), variant: 'quiet', on: { click: () => on.retry(turn) } }) : null,
+    turn.status === 'unknown' && on?.resolve ? button({ label: message('plannerChat.resolve'), variant: 'secondary', on: { click: () => on.resolve(turn) } }) : null,
+    canFork(turn) && on?.fork ? button({ label: message('plannerChat.forkHere'), variant: 'quiet', on: { click: () => on.fork(turn) } }) : null,
   ].filter(Boolean);
   return actions.length ? el('div', { class: 'ds-actions' }, ...actions) : null;
 }
 
 /** The panel's fixed parts; the controller fills `transcript`, `status` and `controls`. */
 export function chatPanel(on) {
-  const message = textarea({ name: 'message', rows: 3, placeholder: 'Your idea or question…' });
-  const send = button({ label: 'Send', variant: 'primary', type: 'submit' });
-  const stop = button({ label: 'Stop', variant: 'danger', disabled: true, on: { click: () => on.stop() } });
-  message.addEventListener('keydown', (event) => {
+  const messageBox = textarea({ name: 'message', rows: 3, placeholder: message('plannerChat.idea') });
+  const send = button({ label: message('plannerChat.send'), variant: 'primary', type: 'submit' });
+  const stop = button({ label: message('plannerChat.stop'), variant: 'danger', disabled: true, on: { click: () => on.stop() } });
+  messageBox.addEventListener('keydown', (event) => {
     // Enter sends; Shift+Enter is a new line; never while an input method composes.
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      on.send(message.value);
+      on.send(messageBox.value);
     }
   });
-  const messageField = field({ id: 'planner-message', label: 'Message', hint: 'Enter sends, Shift+Enter adds a line.', control: message,
+  const messageField = field({ id: 'planner-message', label: message('plannerChat.message'), hint: message('plannerChat.enterHint'), control: messageBox,
     live: true, counter: `0 / ${MESSAGE_MAX_BYTES} bytes` });
-  message.addEventListener('input', () => {
-    const used = messageBytes(message.value);
+  messageBox.addEventListener('input', () => {
+    const used = messageBytes(messageBox.value);
     setField(messageField, { counter: `${used} / ${MESSAGE_MAX_BYTES} bytes`,
-      problem: used > MESSAGE_MAX_BYTES ? `A message is at most ${MESSAGE_MAX_BYTES} bytes; shorten it to send it.` : '' });
+      problem: used > MESSAGE_MAX_BYTES ? message('plannerChat.tooLong', { bytes: MESSAGE_MAX_BYTES }) : '' });
   });
-  const form = el('form', { class: 'planner-composer', on: { submit: (event) => { event.preventDefault(); on.send(message.value); } } },
+  const form = el('form', { class: 'planner-composer', on: { submit: (event) => { event.preventDefault(); on.send(messageBox.value); } } },
     messageField, el('div', { class: 'ds-actions' }, send, stop));
   const controls = el('div', { class: 'planner-chat-head' });
   const transcript = el('ol', { class: 'planner-transcript' });
   const status = el('p', { class: 'planner-chat-status', role: 'status', 'aria-live': 'polite' });
-  const node = panel({ title: 'Planning chat' }, el('p', { class: 'planner-note' }, AUTHORITY_NOTE), controls, transcript, status, form);
-  return { node, controls, transcript, status, message, send, stop };
+  const node = panel({ title: message('plannerChat.panel') }, el('p', { class: 'planner-note' }, AUTHORITY_NOTE), controls, transcript, status, form);
+  return { node, controls, transcript, status, message: messageBox, send, stop };
 }
 
 /**

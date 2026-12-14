@@ -189,7 +189,7 @@ test('a completed planner reply is offered as a proposal without accepting it', 
   const { turnNodes } = await import('../web/views/planner-chat-panel.js');
   let proposed = null;
   const turn = turnNodes({ status: 'completed', message: 'Plan this', text: 'Start with the user goal.' }, { suggest: (text) => { proposed = text; } });
-  const action = find(turn, (node) => node.tag === 'button' && textOf(node) === 'Propose reply in Plan');
+  const action = find(turn, (node) => node.tag === 'button' && textOf(node) === 'Antwort im Plan vorschlagen');
   action.listeners.click[0]();
   assert.equal(proposed, 'Start with the user goal.');
 });

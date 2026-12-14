@@ -242,11 +242,11 @@ test('a host without Pi still runs Claude Code when it is selected, and refuses 
   const { controlsNodes } = await import('../web/views/planner-chat-panel.js');
   const node = document.createElement('div');
   node.append(...controlsNodes({ caps: caps(), choice: { ...CLAUDE } }, {}));
-  assert.doesNotMatch(textOf(node), /The planning chat is not available here/);
+  assert.doesNotMatch(textOf(node), /Der Planungschat ist hier nicht verfügbar/);
   assert.ok(find(node, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'model'), 'Claude Code offers its models');
   const none = document.createElement('div');
   none.append(...controlsNodes({ caps: { ...piOff, clients: [piOff, claudeClient(false)] }, choice: null }, {}));
-  assert.match(textOf(none), /The planning chat is not available here/, 'only when no client is available');
+  assert.match(textOf(none), /Der Planungschat ist hier nicht verfügbar/, 'only when no client is available');
 });
 
 test('a Claude turn names its client, streams, is cancelled by its owner and resumes after a restart', async () => {
@@ -399,7 +399,7 @@ test('the panel offers both clients, explains an unavailable one and forks into 
   // Claude signed out: its reason is shown and Pi stays the chosen, usable client.
   const off = document.createElement('div');
   off.append(...controlsNodes({ caps: capsWith(claudeClient(false)), choice: { runtime: 'claude' } }, {}));
-  assert.match(textOf(off), /Claude Code is not available here/);
+  assert.match(textOf(off), /Claude Code ist hier nicht verfügbar/);
   assert.match(textOf(off), /not signed in/);
   assert.equal(find(off, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'model'), null);
 

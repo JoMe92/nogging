@@ -890,12 +890,12 @@ test('the chat panel opens with the record, resolves an unknown answer, forks a 
   const chosen = findAll(model, (n) => n.tag === 'option' && 'selected' in n.attrs);
   assert.deepEqual(chosen.map((n) => n.attrs.value), ['zai/glm-5.3'], 'the chat\'s pinned model is chosen');
   const click = (label) => find(host, (n) => n.tag === 'button' && textOf(n) === label).listeners.click.forEach((fn) => fn());
-  assert.equal(findAll(host, (n) => n.tag === 'button' && textOf(n) === 'Retry').length, 0, 'an unknown answer is resolved first');
-  click('Resolve');
+  assert.equal(findAll(host, (n) => n.tag === 'button' && textOf(n) === 'Erneut versuchen').length, 0, 'an unknown answer is resolved first');
+  click('Auflösen');
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(calls.find((c) => c[0] === 'resolve'), ['resolve', 'req-00000002', 2]);
   assert.match(textOf(host), /partial text is kept/);
-  click('Fork from here');
+  click('Von hier abzweigen');
   await new Promise((r) => setTimeout(r, 5));
   const asked = calls.find((c) => c[0] === 'fork');
   assert.deepEqual(asked.slice(1, 3), [2, 3]);
