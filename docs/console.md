@@ -234,11 +234,12 @@ authenticated and read-only; the page renders transcript content as text, retain
 message window, and pauses polling when the page is hidden. The named chat route remains available
 for links from sessions and external bookmarks.
 
-### Replying to the orchestrator
+### Replying to the orchestrator, a Planner or a Lead
 
-Below a recorded **Claude or Codex** orchestrator transcript the Chat view offers one action:
-**Reply**. The landing itself stays transcript-only; no other page (a session detail, a Lead, a
-planner chat, Pi) has a composer, and Pi sending is not part of this flow.
+Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex
+or Pi** Planning or Lead session's transcript, the Chat view offers one action: **Reply**. The
+landing itself stays transcript-only. A specialist, a Researcher or any other session has no
+composer, and no other page (a session detail, the planner chat) has one.
 
 1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
    terminal and paste the fresh code or the whole link. The Console redeems it through
@@ -268,10 +269,11 @@ the agent and sends nothing; a refused attempt is not kept, and the browser mint
 every confirmed attempt; the same key with another text is refused), the confirmation and bounds of the body, then the step-up grant (an
 expired, replayed, foreign-session, foreign-device or foreign-origin grant is refused with
 `step_up_required`). `nogg ticket chat-send` then checks, last, that the target is still the
-selected canonical Claude or Codex orchestrator, that its agent and conversation are those you
+selected canonical Claude or Codex orchestrator or a recorded Claude, Codex or Pi Planning or
+Lead session, that its agent and conversation are those you
 read, and that it is running, and delivers once through the serialized `session send` path. It
-refuses `unknown_session`, `not_orchestrator`, `unsupported_agent`, `stale_target` or `not_ready`
-without sending.
+refuses `unknown_session`, `not_orchestrator`, `unsupported_role`, `unsupported_agent`,
+`stale_target` or `not_ready` without sending.
 
 The text reaches `nogg` only inside the Console's single-use grant file (mode 0600, removed after
 the call). The audit (`audit.jsonl`) records each step-up and each send with the time, a session
