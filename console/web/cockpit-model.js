@@ -123,14 +123,14 @@ export const DELIVERY_POLL_MS = 60_000;
 
 /** The words of a check state; a chip carries them, never colour alone. */
 export const CI_TEXT = Object.freeze({
-  passing: 'Checks passing', failing: 'Checks failing', pending: 'Checks running', none: 'No checks', unknown: 'Checks unknown',
+  passing: message('delivery.ci.passing'), failing: message('delivery.ci.failing'), pending: message('delivery.ci.pending'), none: message('delivery.ci.none'), unknown: message('delivery.ci.unknown'),
 });
 
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const ciOf = (value) => (typeof value === 'string' && Object.hasOwn(CI_TEXT, value) ? value : 'unknown');
 const ago = (iso, nowMs) => {
   const age = formatAge(iso, nowMs);
-  return age ? (age === 'now' ? 'just now' : `${age} ago`) : 'unknown';
+  return age ? relativeAgeText(age) : message('delivery.unknown');
 };
 
 /** The ticket page of a Bead token, or null when the token is not a Bead id. */
@@ -139,8 +139,8 @@ export const ticketHref = (bead) => (typeof bead === 'string' && BEAD_ID.test(be
 /** What a section that could not be read says, in words. */
 export function unavailableWords(section) {
   const code = section?.error;
-  if (code === 'gh_unavailable') return 'GitHub did not answer: `gh` is not installed or not signed in.';
-  return 'The source could not be read.';
+  if (code === 'gh_unavailable') return message('delivery.githubUnavailable');
+  return message('delivery.sourceUnavailable');
 }
 
 const okSection = (data, name) => {
@@ -190,9 +190,9 @@ export function pullSummary(data) {
   if (!section) return '';
   const items = asArray(section.items);
   const total = Number.isInteger(section.total) ? section.total : items.length;
-  if (total === 0) return 'No pull request is open against develop.';
+  if (total === 0) return message('delivery.noOpen');
   const failing = items.filter((item) => item?.ci === 'failing').length;
-  return `${total} ${total === 1 ? 'pull request is' : 'pull requests are'} open against develop; ${failing} ${failing === 1 ? 'has' : 'have'} failing checks.`;
+  return message(total === 1 ? 'delivery.openOne' : 'delivery.openMany', { total, failing });
 }
 
 /** The check state of the latest run on `develop`, as a chip and a sentence. */
@@ -202,8 +202,8 @@ export function developCi(data, nowMs) {
   const ci = ciOf(section.ci);
   const commit = typeof section.commit === 'string' ? section.commit : null;
   const line = commit
-    ? `The latest run on develop is for commit ${commit}, ${ago(section.at, nowMs)}: ${CI_TEXT[ci].toLowerCase()}.`
-    : 'No run on develop was found.';
+    ? message('delivery.latestRun', { commit, age: ago(section.at, nowMs), status: ci === 'failing' ? message('delivery.failingLower') : CI_TEXT[ci] })
+    : message('delivery.noRun');
   return { ci, ciText: CI_TEXT[ci], line };
 }
 
@@ -221,8 +221,8 @@ export function testRows(data) {
     runs: Number.isInteger(row.runs) ? row.runs : 0,
     failures: Number.isInteger(row.failures) ? row.failures : 0,
     waitText: Number(row.waited_runs) > 0
-      ? `${row.waited_runs} ${row.waited_runs === 1 ? 'run' : 'runs'} waited, ${seconds(row.wait_seconds_total)} in all, longest ${seconds(row.wait_seconds_max)}`
-      : 'no waiting',
+      ? message(Number(row.waited_runs) === 1 ? 'delivery.waitOne' : 'delivery.waitMany', { runs: row.waited_runs, total: seconds(row.wait_seconds_total), longest: seconds(row.wait_seconds_max) })
+      : message('delivery.noWaiting'),
   }));
 }
 
@@ -232,16 +232,16 @@ export function testSummary(data) {
   if (!section) return '';
   const days = Number.isInteger(section.days) ? section.days : 7;
   const runs = Number.isInteger(section.runs) ? section.runs : 0;
-  if (runs === 0) return `No test run was recorded in the last ${days} days.`;
+  if (runs === 0) return message('delivery.noTestRuns', { days });
   const failures = Number.isInteger(section.failures) ? section.failures : 0;
-  return `${runs} ${runs === 1 ? 'test run' : 'test runs'} in the last ${days} days, ${failures} failed.`;
+  return message(runs === 1 ? 'delivery.testSummaryOne' : 'delivery.testSummaryMany', { runs, days, failures });
 }
 
 /** The sentence about local develop against origin/develop, or "" when it could not be read. */
 export function syncSentence(data) {
   const section = okSection(data, 'sync');
   if (!section || !Number.isInteger(section.ahead) || !Number.isInteger(section.behind)) return '';
-  if (section.ahead === 0 && section.behind === 0) return 'Local develop is level with origin/develop.';
-  const part = (n, word) => `${n} ${n === 1 ? 'commit' : 'commits'} ${word}`;
-  return `Local develop is ${part(section.ahead, 'ahead of')} and ${part(section.behind, 'behind')} origin/develop (as of the last fetch).`;
+  if (section.ahead === 0 && section.behind === 0) return message('delivery.syncEqual');
+  const part = (n, direction) => message('delivery.syncPart', { count: n, plural: n === 1 ? '' : 's', direction: message(`delivery.${direction}`) });
+  return message('delivery.syncLine', { ahead: part(section.ahead, 'ahead'), behind: part(section.behind, 'behind') });
 }

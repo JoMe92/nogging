@@ -37,10 +37,10 @@ test('The Loops group lists loop definitions, not sessions, and says when it can
   assert.match(text, /console-progress/);
   assert.match(text, /orchestrator-issues/);
   assert.match(text, /paused/);
-  assert.doesNotMatch(text, /Ended in the last 24 hours/);
+  assert.doesNotMatch(text, /in den letzten 24 Stunden/);
   const withSession = { ...sessions, groups: { ...sessions.groups, execution: [{ name: 'lead-a', role: 'lead', state: 'idle', status: 'idle', harness: 'claude', started_at: '2026-12-11T19:00:00Z' }] } };
-  assert.match(textOf(agentsNodes({ ...answer({ loops: [] }), data: withSession }, NOW)), /No loop is defined/);
-  assert.match(textOf(agentsNodes({ ...answer(null), data: withSession }, NOW)), /loop definitions are not available/);
+  assert.match(textOf(agentsNodes({ ...answer({ loops: [] }), data: withSession }, NOW)), /Kein Zeitplan definiert/);
+  assert.match(textOf(agentsNodes({ ...answer(null), data: withSession }, NOW)), /Zeitplandefinitionen sind nicht verfügbar/);
   const markup = agentsNodes(answer({ loops: [{ ...example().data.loops[0], name: '<img src=x onerror=alert(1)>' }] }), NOW);
   assert.equal(findAll(markup, (n) => n.tag === 'img').length, 0, 'a loop name stays text');
   assert.ok(findAll(markup, (n) => hasClass(n, 'ds-table')).length >= 1, 'the definitions are the shared table');

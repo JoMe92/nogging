@@ -21,8 +21,8 @@ export const API_VERSION = 1;
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
 /** Read-only API calls the Console may start; every verb has a matching `scripts/nogg` allow-list. */
-export const API_VERBS = Object.freeze(['version', 'caller', 'sessions', 'watch', 'session', 'output', 'routing', 'capabilities', 'tickets', 'ticket', 'roadmap', 'evidence', 'attention', 'delivery', 'discoveries', 'usage', 'insights', 'work-record', 'intervention', 'loops', 'release', 'graph', 'health', 'question']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation']);
+export const API_VERBS = Object.freeze(['version', 'caller', 'sessions', 'watch', 'session', 'output', 'routing', 'capabilities', 'tickets', 'ticket', 'roadmap', 'evidence', 'attention', 'delivery', 'discoveries', 'usage', 'insights', 'work-record', 'intervention', 'loops', 'release', 'graph', 'health', 'question', 'chat']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation', 'chat-send']);
 export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
 /**
@@ -471,6 +471,41 @@ export function createSystemctl({ env = process.env, timeoutMs = 30_000, maxByte
       });
     }
     child.on('error', (error) => done(null, `cannot run systemctl: ${error.message}`));
+    child.on('close', (status) => done(status));
+  });
+}
+
+/** Run an argument-vector-only Tailscale CLI call for the explicit Serve operator flow. */
+export function createTailscale({ env = process.env, timeoutMs = 15_000, maxBytes = 256 * 1024 } = {}) {
+  return (args) => new Promise((resolve) => {
+    const out = { stdout: [], stderr: [] };
+    let size = 0;
+    let settled = false;
+    const done = (status, extra = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const text = (name) => Buffer.concat(out[name]).toString('utf8');
+      resolve({ status, stdout: text('stdout'), stderr: `${text('stderr')}${extra}` });
+    };
+    let child;
+    try {
+      child = spawn('tailscale', args, { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolve({ status: null, stdout: '', stderr: `cannot run tailscale: ${error.message}` });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done(null, `tailscale ${args.join(' ')} gave no answer within ${timeoutMs} ms`);
+    }, timeoutMs);
+    for (const name of ['stdout', 'stderr']) {
+      child[name].on('data', (chunk) => {
+        size += chunk.length;
+        if (size <= maxBytes) out[name].push(chunk);
+      });
+    }
+    child.on('error', (error) => done(null, `cannot run tailscale: ${error.message}`));
     child.on('close', (status) => done(status));
   });
 }

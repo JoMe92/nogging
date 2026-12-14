@@ -41,6 +41,15 @@ test('Origin rules: absent or this Console only', () => {
   }
 });
 
+test('a configured Serve host accepts only its HTTPS origin', () => {
+  const host = 'console.tailnet.ts.net:8443';
+  assert.deepEqual(checkHostAndOrigin({ host, origin: `https://${host}` }, host, 'https:'), { ok: true });
+  assert.equal(checkHostAndOrigin({ host: 'console.tailnet.ts.net', origin: `https://${host}` }, host, 'https:').status, 421);
+  assert.equal(checkHostAndOrigin({ host: 'console.tailnet.ts.net:443', origin: `https://${host}` }, host, 'https:').status, 421);
+  assert.equal(checkHostAndOrigin({ host, origin: `http://${host}` }, host, 'https:').status, 403);
+  assert.equal(checkHostAndOrigin({ host: `evil.${host}`, origin: `https://${host}` }, host, 'https:').status, 421);
+});
+
 test('method rules: GET and HEAD everywhere, POST on login only', () => {
   assert.equal(checkMethod('GET', '/api/v1/sessions', {}).ok, true);
   assert.equal(checkMethod('HEAD', '/', {}).ok, true);

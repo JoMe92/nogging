@@ -177,7 +177,7 @@ test('Chat, Plan and Sources tabs switch panes without unmounting the chat', asy
   assert.equal(workspace.panes.chat.hasAttribute('hidden'), true);
   assert.equal(workspace.panes.plan.hasAttribute('hidden'), false);
   assert.equal(tab('Plan').getAttribute('aria-selected'), 'true');
-  tab('Sources').listeners.click[0]();
+  tab('Quellen').listeners.click[0]();
   assert.equal(workspace.panes.sources.hasAttribute('hidden'), false);
   tab('Chat').listeners.click[0]();
   assert.equal(workspace.panes.chat.children[0], transcript);
@@ -189,7 +189,7 @@ test('a completed planner reply is offered as a proposal without accepting it', 
   const { turnNodes } = await import('../web/views/planner-chat-panel.js');
   let proposed = null;
   const turn = turnNodes({ status: 'completed', message: 'Plan this', text: 'Start with the user goal.' }, { suggest: (text) => { proposed = text; } });
-  const action = find(turn, (node) => node.tag === 'button' && textOf(node) === 'Propose reply in Plan');
+  const action = find(turn, (node) => node.tag === 'button' && textOf(node) === 'Antwort im Plan vorschlagen');
   action.listeners.click[0]();
   assert.equal(proposed, 'Start with the user goal.');
 });

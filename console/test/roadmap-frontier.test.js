@@ -30,31 +30,31 @@ test('The flow line shows the closed Beads, the tickets in work and the oldest w
   const [flow] = roadmapNodes(frontierData());
   assert.ok(hasClass(flow, 'roadmap-flow'), 'the flow is on top');
   const text = textOf(flow);
-  assert.match(text, /5 closed in 7 days/);
-  assert.match(text, /2 tickets in work/);
-  assert.match(text, /Oldest in progress: SPEC-f9 \(30 h\)/);
+  assert.match(text, /5 in den letzten 7 Tagen geschlossen/);
+  assert.match(text, /2 Tickets in Arbeit/);
+  assert.match(text, /Am längsten in Arbeit: SPEC-f9 \(30 Std\.\)/);
   assert.deepEqual(links(flow), [['SPEC-f9', '#/ticket/SPEC-f9']]);
-  assert.match(textOf(flowSection({ stages: {}, closed_7d: 0, oldest_in_progress: null })), /0 closed in 7 days.*Nothing is in progress/);
+  assert.match(textOf(flowSection({ stages: {}, closed_7d: 0, oldest_in_progress: null })), /0 in den letzten 7 Tagen geschlossen.*Nichts ist in Arbeit/);
   assert.equal(flowSection(undefined), null, 'an answer without a flow has no line');
   assert.deepEqual(flowParts({ stages: { review: 1, odd: 3 }, closed_7d: 1, oldest_in_progress: { id: 'SPEC-a', age_hours: 100 } }),
-    { closed: '1 closed in 7 days', stages: ['1 ticket in review', '3 tickets at odd'], oldest: { id: 'SPEC-a', text: '4 d' } });
+    { closed: '1 in den letzten 7 Tagen geschlossen', stages: ['1 Ticket in Prüfung', '3 Tickets at odd'], oldest: { id: 'SPEC-a', text: '4 T' } });
 });
 
 test('The "Ready now" line lists the ready Beads and a waiting Bead says what it waits for', () => {
   const section = find(roadmapNodes(frontierData()), (n) => n.tag === 'section' && n.getAttribute('data-change') === 'frontier');
   const ready = find(section, (n) => hasClass(n, 'roadmap-ready'));
-  assert.equal(textOf(ready), 'Ready now: SPEC-f1, SPEC-f2');
+  assert.equal(textOf(ready), 'Jetzt bereit: SPEC-f1, SPEC-f2');
   assert.deepEqual(links(ready), [['SPEC-f1', '#/ticket/SPEC-f1'], ['SPEC-f2', '#/ticket/SPEC-f2']]);
   const waiting = find(section, (n) => hasClass(n, 'roadmap-waiting'));
-  assert.equal(textOf(waiting), 'SPEC-f3 waits for SPEC-f1, SPEC-f2');
+  assert.equal(textOf(waiting), 'SPEC-f3 wartet auf SPEC-f1, SPEC-f2');
   assert.deepEqual(links(waiting).map(([, href]) => href), ['#/ticket/SPEC-f3', '#/ticket/SPEC-f1', '#/ticket/SPEC-f2']);
-  assert.match(textOf(find(section, (n) => hasClass(n, 'ticket-counts'))), /2 ready · 0 in work · 0 blocked · 1 waiting · 0 closed/);
+  assert.match(textOf(find(section, (n) => hasClass(n, 'ticket-counts'))), /2 bereit · 0 in Arbeit · 0 blockiert · 1 wartend · 0 geschlossen/);
 });
 
 test('A change with nothing ready says so, a done change has no frontier and the page has no control', () => {
   const data = frontierData();
   data.changes[0].tasks.forEach((t) => { t.ready = false; });
-  assert.match(textOf(find(roadmapNodes(data), (n) => hasClass(n, 'roadmap-ready'))), /Ready now: nothing/);
+  assert.match(textOf(find(roadmapNodes(data), (n) => hasClass(n, 'roadmap-ready'))), /Jetzt bereit: nichts/);
   data.changes[0].state = 'done';
   assert.equal(find(roadmapNodes(data), (n) => hasClass(n, 'roadmap-frontier')), null);
   for (const tag of ['button', 'input', 'select', 'textarea', 'form']) assert.equal(find(roadmapNodes(frontierData()), (n) => n.tag === tag), null, tag);
@@ -76,8 +76,8 @@ test('An older answer without the new fields still renders as before', () => {
 
 test('The shipped example shows its flow and the Bead that waits', () => {
   const nodes = roadmapNodes(example.data);
-  assert.match(textOf(nodes[0]), /5 closed in 7 days/);
-  assert.match(textOf(find(nodes, (n) => hasClass(n, 'roadmap-waiting'))), /SPEC-e003 waits for SPEC-e002/);
+  assert.match(textOf(nodes[0]), /5 in den letzten 7 Tagen geschlossen/);
+  assert.match(textOf(find(nodes, (n) => hasClass(n, 'roadmap-waiting'))), /SPEC-e003 wartet auf SPEC-e002/);
 });
 
 test('Hostile ids and stage names stay text', () => {
@@ -108,17 +108,17 @@ function partialData() {
 test('The partial fixture shows one of three closed and two unresolved tasks, without a completion claim', () => {
   const section = find(roadmapNodes(partialData()), (n) => n.tag === 'section' && n.getAttribute('data-change') === 'partial');
   const progress = find(section, (n) => hasClass(n, 'roadmap-progress'));
-  assert.match(textOf(progress), /1 of 3 tasks closed.*2 unresolved/);
-  assert.equal(find(section, (n) => n.tag === 'progress').getAttribute('aria-label'), '1 of 3 tasks closed');
-  assert.doesNotMatch(textOf(section), /\bDone\b|All tasks closed/);
-  assert.match(textOf(find(section, (n) => hasClass(n, 'progress-scope'))), /Pull request, CI, owner acceptance and archive are separate facts/);
+  assert.match(textOf(progress), /1 von 3 Aufgaben geschlossen.*2 ungeklärt/);
+  assert.equal(find(section, (n) => n.tag === 'progress').getAttribute('aria-label'), '1 von 3 Aufgaben geschlossen');
+  assert.doesNotMatch(textOf(section), /\bErledigt\b|Alle Aufgaben geschlossen/);
+  assert.match(textOf(find(section, (n) => hasClass(n, 'progress-scope'))), /Pull Request, CI, Abnahme und Archivierung sind getrennte Angaben/);
 });
 
 test('An unresolved task says why and links its candidates; a picked Bead is never named', () => {
   const rows = findAll(roadmapNodes(partialData()), (n) => hasClass(n, 'task-unresolved'));
   assert.deepEqual(rows.map(textOf), [
-    'Only a Bead of another change carries this task id. Inspect: SPEC-x9',
-    'More than one Bead carries this exact pair; none is picked. Inspect: SPEC-p3, SPEC-p4',
+    'Only a Bead of another change carries this task id. Prüfen: SPEC-x9',
+    'More than one Bead carries this exact pair; none is picked. Prüfen: SPEC-p3, SPEC-p4',
   ]);
   assert.deepEqual(findAll(rows[1], (n) => n.tag === 'a').map((n) => n.getAttribute('href')), ['#/ticket/SPEC-p3', '#/ticket/SPEC-p4']);
 });
@@ -130,21 +130,21 @@ test('A reopened checked task and a pending tick are told apart and counted', ()
   Object.assign(foreign, { unresolved: null, unresolved_text: null, candidates: [], done: true, bead_id: 'SPEC-p2', bead_status: 'closed', ticked: false, mirror: 'pending' });
   Object.assign(data.changes[0], { tasks_done: 1, tasks_unresolved: 1, tasks_reopened: 1, tasks_mirror_pending: 1 });
   const section = find(roadmapNodes(data), (n) => n.tag === 'section' && n.getAttribute('data-change') === 'partial');
-  assert.match(textOf(find(section, (n) => hasClass(n, 'roadmap-progress'))), /1 of 3 tasks closed.*1 unresolved · 1 reopened · 1 tick pending/);
+  assert.match(textOf(find(section, (n) => hasClass(n, 'roadmap-progress'))), /1 von 3 Aufgaben geschlossen.*1 ungeklärt · 1 wieder geöffnet · 1 Haken ausstehend/);
   const notes = findAll(section, (n) => hasClass(n, 'task-note')).map(textOf);
-  assert.ok(notes.some((t) => /^Reopened: .*counts as open/.test(t)));
-  assert.ok(notes.some((t) => /^Closed; the tick in tasks.md is still pending/.test(t)));
+  assert.ok(notes.some((t) => /^Wieder geöffnet: .*zählt deshalb als offen/.test(t)));
+  assert.ok(notes.some((t) => /^Geschlossen; der Haken in tasks.md steht noch aus/.test(t)));
 });
 
 test('A complete change is labelled by its tasks, not as delivered; an older answer has no notes', () => {
   const data = partialData();
   data.changes[0].state = 'done';
-  assert.match(textOf(find(roadmapNodes(data), (n) => n.tag === 'h2' && /partial/.test(textOf(n)))), /All tasks closed/);
+  assert.match(textOf(find(roadmapNodes(data), (n) => n.tag === 'h2' && /partial/.test(textOf(n)))), /Alle Aufgaben geschlossen/);
   const older = clone(example.data);
   const nodes = roadmapNodes(older);
   assert.equal(find(nodes, (n) => hasClass(n, 'task-note')), null);
   assert.equal(find(nodes, (n) => hasClass(n, 'progress-facts')), null);
-  assert.match(textOf(find(nodes, (n) => hasClass(n, 'roadmap-progress'))), /1 of 3 tasks closed/);
+  assert.match(textOf(find(nodes, (n) => hasClass(n, 'roadmap-progress'))), /1 von 3 Aufgaben geschlossen/);
 });
 
 test('Hostile reasons and candidate ids in a task stay text', () => {

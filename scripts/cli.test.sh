@@ -932,6 +932,10 @@ for (const [hash, page] of Object.entries(pages)) {
 if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
 const cockpitRoute = parseRoute('#/cockpit');
 if (sectionOf(cockpitRoute) !== 'overview' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
+for (const [hash, page] of [['#/dashboard', 'work'], ['#/dashboard/usage', 'usage']]) {
+  const route = parseRoute(hash);
+  if (route.view !== 'dashboard' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
+}
 const sourceRoot = process.argv[4];
 const packedWeb = process.argv[5];
 const require = createRequire(join(sourceRoot, 'package.json'));
@@ -1047,6 +1051,30 @@ schema = json.loads((pkg / f"schemas/console-api/v1/{verb}.schema.json").read_te
 assert helpers.validate_subset(doc, schema, schema), raw
 PY
       done
+      for verb in insights work-record; do
+        verb_args=()
+        [ "$verb" = work-record ] && verb_args=(SPEC-pk01)
+        verb_doc=$(cd "$packrepo" && "${con_env[@]}" PATH="$ck/bin:$PATH" CK_LOG="$ck/log" XDG_CACHE_HOME="$ck/cache" \
+          CODEX_HOME="$ck/codex" ./scripts/nogg api "$verb" "${verb_args[@]}" 2>&1 </dev/null) || true
+        check "the installed nogg api $verb answers within its packed schema" \
+          python3 - "$root" "$pkg" "$verb" "$verb_doc" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+root, pkg, verb, raw = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4]
+doc = json.loads(raw)
+assert "error" not in doc, raw
+spec = importlib.util.spec_from_file_location("console_api_test", root / "scripts/lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((pkg / f"schemas/console-api/v1/{verb}.schema.json").read_text())
+assert helpers.validate_subset(doc, schema, schema), raw
+for private in ("owner", "assignee", "author", "someone@example.org"):
+    assert private not in raw, (private, raw)
+PY
+      done
+      dashboard_out=$(cd "$packrepo" && "${con_env[@]}" ./scripts/nogg dashboard 2>&1) && dashboard_rc=0 || dashboard_rc=$?
+      check "the installed nogg dashboard refuses with exit 2 and points to the Console" \
+        bash -c '[ "$1" -eq 2 ] && grep -q "#/dashboard" <<<"$2"' _ "$dashboard_rc" "$dashboard_out"
       check "the Cockpit reads call bd read-only with Dolt auto-start off" \
         bash -c '[ -s "$1" ] && ! grep -v "^0|--readonly --sandbox " "$1"' _ "$ck/log.bd"
       check "the Cockpit reads probe no provider and fetch nothing" \

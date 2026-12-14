@@ -3,11 +3,12 @@
 // nodes from what this returns, and every string from an answer stays text there. Nothing in
 // this file acknowledges, closes or edits a discovery; that stays with the planning session.
 import { formatAge } from './format.js';
+import { message, relativeAgeText } from './messages.js';
 
 export const GROUP_WORDS = Object.freeze({
-  blocked: { text: 'Blocking', status: 'blocked' },
-  open: { text: 'Open', status: 'in_progress' },
-  closed: { text: 'Closed, awaiting review', status: 'closed' },
+  blocked: { text: message('discoveries.group.blocked'), status: 'blocked' },
+  open: { text: message('discoveries.group.open'), status: 'in_progress' },
+  closed: { text: message('discoveries.group.closed'), status: 'closed' },
 });
 
 export const GROUP_ORDER = Object.freeze(['blocked', 'open', 'closed']);
@@ -59,7 +60,7 @@ export function discoveryRows(data, nowMs, filters = DEFAULT_FILTERS) {
       groupStatus: GROUP_WORDS[group].status,
       change: typeof item.change === 'string' && item.change ? item.change : null,
       since: typeof item.since === 'string' ? item.since : null,
-      ageText: age ? (age === 'now' ? 'just now' : `${age} ago`) : 'unknown',
+      ageText: age ? (age === 'now' ? message('discoveries.ageNow') : relativeAgeText(age)) : message('discoveries.ageUnknown'),
       note: typeof item.note === 'string' && item.note ? item.note : null,
       noteCut: item.note_cut === true,
       href: ticketHref(item.id),
@@ -91,21 +92,20 @@ export function pruneFilters(filters, data) {
 export function summaryText(data) {
   const counts = groupCounts(data);
   const total = Number.isInteger(data?.total) ? data.total : counts.blocked + counts.open + counts.closed;
-  if (total === 0) return 'No discovery waits for the next planning session.';
+  if (total === 0) return message('discoveries.none');
   const shown = asArray(data?.items).length;
-  const cut = shown < total ? ` Showing the first ${shown}.` : '';
-  return `${total} ${total === 1 ? 'discovery waits' : 'discoveries wait'} for the next planning session: `
-    + `${counts.blocked} blocking, ${counts.open} open, ${counts.closed} closed and awaiting review.${cut}`;
+  const cut = shown < total ? ` ${message('discoveries.showing', { count: shown })}` : '';
+  return message(total === 1 ? 'discoveries.one' : 'discoveries.many', { total, blocked: counts.blocked, open: counts.open, closed: counts.closed, cut });
 }
 
 /** The sentence when the Beads could not be read, or "" when they could. */
 export function unavailableText(data) {
   return data?.sections?.discoveries?.state === 'unavailable'
-    ? 'Could not read the discoveries; the list and the counts are not known.' : '';
+    ? message('discoveries.couldNotRead') : '';
 }
 
 /** What the page says when the filters hide every listed discovery. */
-export const NOTHING_MATCHES = 'No listed discovery matches these filters.';
+export const NOTHING_MATCHES = message('discoveries.noMatch');
 
 /** Where triage happens: the page never does it. */
-export const TRIAGE_TEXT = 'The Console only lists discoveries. To triage them, run /discovery-review in a planning session; nothing is acknowledged here.';
+export const TRIAGE_TEXT = message('discoveries.triage');

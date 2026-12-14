@@ -242,11 +242,11 @@ test('a host without Pi still runs Claude Code when it is selected, and refuses 
   const { controlsNodes } = await import('../web/views/planner-chat-panel.js');
   const node = document.createElement('div');
   node.append(...controlsNodes({ caps: caps(), choice: { ...CLAUDE } }, {}));
-  assert.doesNotMatch(textOf(node), /The planning chat is not available here/);
+  assert.doesNotMatch(textOf(node), /Der Planungschat ist hier nicht verfügbar/);
   assert.ok(find(node, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'model'), 'Claude Code offers its models');
   const none = document.createElement('div');
   none.append(...controlsNodes({ caps: { ...piOff, clients: [piOff, claudeClient(false)] }, choice: null }, {}));
-  assert.match(textOf(none), /The planning chat is not available here/, 'only when no client is available');
+  assert.match(textOf(none), /Der Planungschat ist hier nicht verfügbar/, 'only when no client is available');
 });
 
 test('a Claude turn names its client, streams, is cancelled by its owner and resumes after a restart', async () => {
@@ -399,7 +399,7 @@ test('the panel offers both clients, explains an unavailable one and forks into 
   // Claude signed out: its reason is shown and Pi stays the chosen, usable client.
   const off = document.createElement('div');
   off.append(...controlsNodes({ caps: capsWith(claudeClient(false)), choice: { runtime: 'claude' } }, {}));
-  assert.match(textOf(off), /Claude Code is not available here/);
+  assert.match(textOf(off), /Claude Code ist hier nicht verfügbar/);
   assert.match(textOf(off), /not signed in/);
   assert.equal(find(off, (n) => n.tag === 'select' && (n.name ?? n.attrs.name) === 'model'), null);
 
@@ -434,9 +434,9 @@ test('the panel offers both clients, explains an unavailable one and forks into 
 
   client.value = 'claude';
   fire(client, 'change');
-  assert.match(textOf(host), /Charges: Counts toward the usage limits/);
-  assert.match(textOf(host), /Not offered: never/);
-  assert.match(textOf(host), /This chat continues with Pi glm-5\.3/);
+  assert.match(textOf(host), /Kosten: Counts toward the usage limits/);
+  assert.match(textOf(host), /Nicht verfügbar: never/);
+  assert.match(textOf(host), /wird mit dem ursprünglichen Client und Modell fortgesetzt/);
   // Sending would switch clients silently: it is refused in the panel and nothing is sent.
   const textarea = find(host, (n) => n.tag === 'textarea');
   textarea.value = 'Go on';
@@ -444,15 +444,15 @@ test('the panel offers both clients, explains an unavailable one and forks into 
   await tick();
   assert.deepEqual(sent, []);
 
-  fire(button(host, 'Fork into Claude Code'), 'click');
+  fire(button(host, 'Zu Claude Code claude-opus-5-5 abzweigen'), 'click');
   await tick();
   assert.deepEqual(forks[0].client, { runtime: 'claude', provider: CLAUDE.provider, model: CLAUDE.model });
   assert.equal(forks[0].consent, undefined);
-  assert.match(textOf(host), /Fork this chat into Claude Code claude-opus-5-5\?/);
-  assert.match(textOf(host), /2 earlier turns \(40 bytes\)/);
+  assert.match(textOf(host), /Diesen Chat zu Claude Code claude-opus-5-5 abzweigen\?/);
+  assert.match(textOf(host), /2 frühere Nachrichten \(40 Byte\)/);
   assert.deepEqual(opened, [], 'nothing is forked before the owner confirms');
 
-  fire(button(host, 'Fork and continue there'), 'click');
+  fire(button(host, 'Abzweigen und dort fortfahren'), 'click');
   await tick();
   assert.equal(forks[1].consent, preview.consent);
   assert.equal(forks[1].requestId, forks[0].requestId, 'the confirmation is the same fork request');

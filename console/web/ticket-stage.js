@@ -7,6 +7,7 @@
 // enforces (the same stage lists the controls use): this file explains them and never widens
 // what a control may do.
 import { plainText, stageLabel } from './ticket-format.js';
+import { message } from './messages.js';
 import { canHandToPlanner, needsNoChange, ROUTINE_TYPES } from './ticket-plan.js';
 import { releaseOffer } from './ticket-release.js';
 import { reviewPanel } from './ticket-review.js';
@@ -14,12 +15,12 @@ import { sendBackOffer } from './ticket-sendback.js';
 
 /** The steps of a planned feature, in order; a step is what the owner decides or waits for. */
 export const STEPS = Object.freeze([
-  Object.freeze({ id: 'request', label: 'Request' }),
-  Object.freeze({ id: 'plan', label: 'Plan' }),
-  Object.freeze({ id: 'approve', label: 'Approve plan' }),
-  Object.freeze({ id: 'build', label: 'Development' }),
-  Object.freeze({ id: 'accept', label: 'Accept result' }),
-  Object.freeze({ id: 'done', label: 'Done' }),
+  Object.freeze({ id: 'request', label: message('ticket.step.request') }),
+  Object.freeze({ id: 'plan', label: message('ticket.step.plan') }),
+  Object.freeze({ id: 'approve', label: message('ticket.step.approve') }),
+  Object.freeze({ id: 'build', label: message('ticket.step.development') }),
+  Object.freeze({ id: 'accept', label: message('ticket.step.accept') }),
+  Object.freeze({ id: 'done', label: message('ticket.step.done') }),
 ]);
 
 /** The steps a routine ticket goes through; the others are not needed. */
@@ -27,14 +28,14 @@ export const ROUTINE_STEPS = Object.freeze(['request', 'done']);
 
 /** The owner's words per stage `nogg api tickets` derives, and the step each belongs to. */
 export const OWNER_STAGES = Object.freeze({
-  none: Object.freeze({ step: 'request', label: 'Waiting for a plan' }),
-  planning: Object.freeze({ step: 'plan', label: 'Being planned' }),
-  'planner-ended': Object.freeze({ step: 'plan', label: 'Planner ended, no plan yet' }),
-  'plan-review': Object.freeze({ step: 'approve', label: 'Plan ready for approval' }),
-  'in-work': Object.freeze({ step: 'build', label: 'In development' }),
-  review: Object.freeze({ step: 'accept', label: 'Result ready to review' }),
-  rejected: Object.freeze({ step: 'accept', label: 'Result sent back' }),
-  done: Object.freeze({ step: 'done', label: 'Done' }),
+  none: Object.freeze({ step: 'request', label: message('ticket.owner.waitingPlan') }),
+  planning: Object.freeze({ step: 'plan', label: message('ticket.owner.planning') }),
+  'planner-ended': Object.freeze({ step: 'plan', label: message('ticket.owner.plannerEnded') }),
+  'plan-review': Object.freeze({ step: 'approve', label: message('ticket.owner.planReady') }),
+  'in-work': Object.freeze({ step: 'build', label: message('ticket.owner.development') }),
+  review: Object.freeze({ step: 'accept', label: message('ticket.owner.resultReady') }),
+  rejected: Object.freeze({ step: 'accept', label: message('ticket.owner.resultBack') }),
+  done: Object.freeze({ step: 'done', label: message('ticket.owner.done') }),
 });
 
 /** What the Board's kind filter calls the two kinds of work: requests of people and technical tasks. */
@@ -66,9 +67,9 @@ const isClosed = (ticket) => ticket?.status === 'closed';
 /** The owner's stage of a human ticket: its words, its step and whether the ticket is closed. */
 export function ownerStage(ticket) {
   if (ticket?.kind !== 'ticket') return { label: '', step: null, known: false };
-  if (isClosed(ticket)) return { label: 'Done', step: 'done', known: true };
+  if (isClosed(ticket)) return { label: message('ticket.owner.done'), step: 'done', known: true };
   const own = OWNER_STAGES[ticket.stage];
-  if (own) return { label: isRoutine(ticket) && ticket.stage === 'none' ? 'Worked directly' : own.label, step: own.step, known: true };
+  if (own) return { label: isRoutine(ticket) && ticket.stage === 'none' ? message('ticket.owner.direct') : own.label, step: own.step, known: true };
   return { label: stageLabel(ticket.stage), step: null, known: false };
 }
 
@@ -83,9 +84,9 @@ export function stageTimeline(ticket) {
   const here = ownerStage(ticket).step;
   const at = STEPS.findIndex((step) => step.id === here);
   return STEPS.map((step, index) => {
-    if (routine && !ROUTINE_STEPS.includes(step.id)) return { ...step, state: 'skipped', text: `${step.label}: not needed` };
+    if (routine && !ROUTINE_STEPS.includes(step.id)) return { ...step, state: 'skipped', text: `${step.label}${message('ticket.reason.notNeeded')}` };
     const state = at < 0 ? 'later' : index < at ? 'past' : index === at ? 'current' : 'later';
-    const word = { past: 'done', current: 'now', later: 'to come' }[state];
+    const word = { past: message('ticket.state.done'), current: message('ticket.state.now'), later: message('ticket.state.toCome') }[state];
     return { ...step, state, text: `${step.label}: ${word}` };
   });
 }
@@ -93,38 +94,38 @@ export function stageTimeline(ticket) {
 // What each transition is and the reason it is not offered at a stage. The reason names what
 // has to happen first, never only "not allowed".
 const WAIT = Object.freeze({
-  none: 'There is no plan yet. Hand the ticket to a planner first.',
-  'planner-ended': 'The planner ended without a plan. Hand the ticket to a planner again first.',
-  planning: 'The planner is still writing the plan.',
-  'plan-review': 'The plan is written but not released yet.',
-  'in-work': 'The plan is released and the Leads are working.',
-  review: 'The result is waiting for your verdict.',
-  rejected: 'The result was rejected and waits to go back.',
+  none: message('ticket.reason.noPlan'),
+  'planner-ended': message('ticket.reason.plannerEnded'),
+  planning: message('ticket.reason.planning'),
+  'plan-review': message('ticket.reason.planReview'),
+  'in-work': message('ticket.reason.inWork'),
+  review: message('ticket.reason.review'),
+  rejected: message('ticket.reason.rejected'),
 });
 
 function unavailableReason(id, ticket) {
-  if (isClosed(ticket)) return 'The ticket is closed.';
+  if (isClosed(ticket)) return message('ticket.reason.closed');
   const stage = ticket?.stage;
-  const known = WAIT[stage] ?? `The ticket is at stage ${plainText(String(stage ?? 'unknown'), 24)}.`;
+  const known = WAIT[stage] ?? message('ticket.reason.stage', { stage: plainText(String(stage ?? 'unknown'), 24) });
   const routine = isRoutine(ticket);
   if (id === 'handoff') {
-    if (stage === 'planning') return 'A planner is already working on it.';
-    if (stage === 'plan-review') return 'A plan exists. Release it to start development.';
-    if (stage === 'in-work') return 'The plan is released and the Leads are working.';
-    if (stage === 'review' || stage === 'rejected') return 'Development has finished. Review the result instead.';
+    if (stage === 'planning') return message('ticket.reason.plannerWorking');
+    if (stage === 'plan-review') return message('ticket.reason.releaseDevelopment');
+    if (stage === 'in-work') return message('ticket.reason.inWork');
+    if (stage === 'review' || stage === 'rejected') return message('ticket.reason.reviewInstead');
     return known;
   }
   if (id === 'release') {
-    if (routine) return 'A routine ticket has no plan to release.';
-    if (stage === 'in-work') return 'Every ready task already has a Lead, or none is ready yet.';
-    if (stage === 'review' || stage === 'rejected') return 'The plan is released and its work has finished.';
+    if (routine) return message('ticket.reason.routineNoPlan');
+    if (stage === 'in-work') return message('ticket.reason.everyReadyHeld');
+    if (stage === 'review' || stage === 'rejected') return message('ticket.reason.workFinished');
     return known;
   }
   if (id === 'accept') {
-    return routine ? 'A routine ticket has no result to review here.' : 'Nothing to accept until the work reaches review.';
+    return routine ? message('ticket.reason.routineNoResult') : message('ticket.reason.waitReview');
   }
-  if (stage === 'rejected') return 'The result is already rejected. Send it back or accept it.';
-  return routine ? 'A routine ticket has no result to review here.' : 'Only a result in review can be rejected.';
+  if (stage === 'rejected') return message('ticket.reason.alreadyRejected');
+  return routine ? message('ticket.reason.routineNoResult') : message('ticket.reason.onlyReviewReject');
 }
 
 /**
@@ -137,10 +138,10 @@ export function transitions(ticket, liveState = null) {
   const review = reviewPanel(ticket);
   const offer = releaseOffer(ticket, liveState);
   const rows = [
-    { id: 'handoff', label: 'Hand to planner', available: canHandToPlanner(ticket) },
-    { id: 'release', label: offer ? offer.label : 'Release plan', available: offer !== null },
-    { id: 'accept', label: 'Accept', available: review.accept },
-    { id: 'reject', label: 'Reject', available: review.reject },
+    { id: 'handoff', label: message('ticket.handToPlanner'), available: canHandToPlanner(ticket) },
+    { id: 'release', label: offer ? message(offer.first ? 'ticket.releasePlan' : 'ticket.startReady', { count: offer.ready }) : message('ticket.releasePlan'), available: offer !== null },
+    { id: 'accept', label: message('ticket.accept'), available: review.accept },
+    { id: 'reject', label: message('ticket.reject'), available: review.reject },
   ];
   return rows.map((row) => ({ ...row, reason: row.available ? '' : unavailableReason(row.id, ticket) }));
 }
@@ -160,28 +161,28 @@ export function nextStep(ticket, liveState = null) {
   let primary = null;
   let summary;
   if (ticket?.kind !== 'ticket') {
-    return { stage, routine: false, primary: null, summary: 'A technical task is worked by a Lead; nothing here starts it.', unavailable: [] };
+    return { stage, routine: false, primary: null, summary: message('ticket.summary.technical'), unavailable: [] };
   }
   if (isClosed(ticket)) {
-    summary = 'Nothing to do: the ticket is closed.';
+    summary = message('ticket.summary.closed');
   } else if (ticket.stage === 'rejected' && sendBackOffer(ticket, liveState).leads) {
-    primary = { id: 'sendback-leads', label: 'Back to Leads' };
-    summary = 'Send the rejected result back to the Leads, or back to the planner if the plan itself is wrong. Accept stays possible.';
+    primary = { id: 'sendback-leads', label: message('ticket.backLeads') };
+    summary = message('ticket.summary.rejected');
   } else if (offered('accept')) {
-    primary = { id: 'accept', label: 'Accept' };
-    summary = 'Read the result, then accept it or reject it with a note. Accepting closes the ticket and signs nothing.';
+    primary = { id: 'accept', label: message('ticket.accept') };
+    summary = message('ticket.summary.accept');
   } else if (offered('release')) {
     primary = { id: 'release', label: offered('release').label };
     summary = ticket.stage === 'plan-review'
-      ? 'Read the plan, then release it. Only a release starts the Leads.'
-      : 'Start the Leads for the tasks that are ready now.';
+      ? message('ticket.summary.releasePlan')
+      : message('ticket.summary.release');
   } else if (offered('handoff') && !routine) {
-    primary = { id: 'handoff', label: 'Hand to planner' };
-    summary = 'Hand the ticket to a planner to turn it into a plan. Nothing is built before you approve the plan.';
+    primary = { id: 'handoff', label: message('ticket.handToPlanner') };
+    summary = message('ticket.summary.handoff');
   } else if (routine) {
-    summary = 'Nothing to approve: this routine ticket is worked directly. Hand it to a planner only if it turns out to need a plan.';
+    summary = message('ticket.summary.routine');
   } else {
-    summary = `Nothing for you to do now. ${WAIT[ticket.stage] ?? 'Wait for the next stage.'}`;
+    summary = message('ticket.summary.wait', { reason: WAIT[ticket.stage] ?? message('ticket.reason.nextStage') });
   }
   const unavailable = all.filter((row) => !row.available && (!primary || row.id !== primary.id))
     .map(({ label, reason }) => ({ label, reason }));
@@ -195,6 +196,6 @@ export function nextStep(ticket, liveState = null) {
 export function cardNext(ticket) {
   if (ticket?.kind !== 'ticket' || isClosed(ticket)) return '';
   const { primary, routine } = nextStep(ticket);
-  if (primary) return `Next: ${primary.label} (on the ticket)`;
-  return routine ? 'No plan needed' : 'Waiting, nothing to do now';
+  if (primary) return message('ticket.cardNext', { action: primary.label });
+  return routine ? message('ticket.noPlanNeeded') : message('ticket.waitingNoAction');
 }

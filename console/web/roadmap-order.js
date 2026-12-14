@@ -5,6 +5,7 @@
 // (`nogg ticket roadmap`, against the Beads of that moment) stays the authority. No dates, no durations,
 // no DOM: views/roadmap.js draws it. Every string is plain text; nothing here builds markup.
 import { plainText } from './ticket-format.js';
+import { message as uiMessage } from './messages.js';
 
 export const ORDER_NOTE = "The order is the Product Owner's recorded intent. It does not yet steer which work starts.";
 /** What a chart edit never does: the roadmap and the graph show work, they do not authorise it. */
@@ -221,14 +222,14 @@ export function moveChoices(context, change) {
  */
 export function moveOutcome(action) {
   if (!action || action.state === 'cancelled') return null;
-  const message = plainText(String(action.message ?? ''), 500);
-  if (action.state === 'done') return { kind: 'success', text: message ? `${message[0].toUpperCase()}${message.slice(1)}.` : 'Moved.', reread: true };
+  const reason = plainText(String(action.message ?? ''), 500);
+  if (action.state === 'done') return { kind: 'success', text: reason ? `${reason[0].toUpperCase()}${reason.slice(1)}.` : uiMessage('roadmap.moved'), reread: true };
   if (action.code === 'plan_changed') {
-    return { kind: 'warning', text: `The order changed since it was read${message ? ` (${message})` : ''}. The newer order is shown; move again if you still want to.`, reread: true };
+    return { kind: 'warning', text: uiMessage('roadmap.orderChanged', { detail: reason ? ` (${reason})` : '' }), reread: true };
   }
-  if (action.code === 'unchanged') return { kind: 'info', text: 'Nothing to change: the change already is there.', reread: true };
-  if (action.state === 'refused') return { kind: 'warning', text: message ? `Not moved: ${message}` : 'Not moved.', reread: true };
-  return { kind: 'danger', text: `The move did not finish${message ? `: ${message}` : ''}.`, reread: true };
+  if (action.code === 'unchanged') return { kind: 'info', text: uiMessage('roadmap.unchanged'), reread: true };
+  if (action.state === 'refused') return { kind: 'warning', text: reason ? uiMessage('roadmap.notMoved', { reason }) : uiMessage('roadmap.notMoved', { reason: '' }).replace(/: $/, '.') , reread: true };
+  return { kind: 'danger', text: uiMessage('roadmap.moveDidNotFinish', { detail: reason ? `: ${reason}` : '' }), reread: true };
 }
 
 /** Whether two move contexts show the same order: the same plan version and every change at the same step. */
@@ -236,7 +237,7 @@ export function sameShownOrder(a, b) {
   return Boolean(a && b) && a.version === b.version && sameOrder(a.steps, b.steps);
 }
 
-const CHANGED_WHILE_DRAGGING = 'The order changed while you were moving the change. The newer order is shown; move again if you still want to.';
+const CHANGED_WHILE_DRAGGING = uiMessage('roadmap.changedDragging');
 
 /**
  * One move at a time, kept apart from the page so it can be tested. `shown()` is the order on the
@@ -260,19 +261,19 @@ export function createMover({ shown, latest = shown, run, show, reread, active =
     }
     const verdict = targetCheck(context, change, placement, step);
     if (!verdict.allowed) {
-      state.note = verdict.code === 'unchanged' ? null : { kind: 'warning', text: `Not moved: ${verdict.reason}` };
+      state.note = verdict.code === 'unchanged' ? null : { kind: 'warning', text: uiMessage('roadmap.notMoved', { reason: verdict.reason }) };
       show();
       return null;
     }
     const fields = { change, placement, step, version: context.version };
-    state.moving = { change, text: 'Moving…' };
+    state.moving = { change, text: uiMessage('roadmap.moving') };
     state.note = null;
     show();
     let ended;
     try {
       ended = await run(fields);
     } catch {
-      ended = { state: 'error', code: 'unreachable', message: 'the Console could not be reached' };
+      ended = { state: 'error', code: 'unreachable', message: uiMessage('roadmap.couldNotReach') };
     } finally {
       state.moving = null;
     }

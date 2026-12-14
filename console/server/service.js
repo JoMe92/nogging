@@ -25,6 +25,7 @@ import { ensurePrivateDir } from './secret.js';
 
 export const RECORD_FILE = 'service.json';
 export const RECORD_SCHEMA = 1;
+export const DEFAULT_SERVE_PORT = 8443;
 /** `service run`'s exit status for a refusal: the unit does not restart on it. */
 export const EX_CONFIG = 78;
 
@@ -198,7 +199,10 @@ export function readRecord(stateDir) {
   }
   const bind = checkBind(record?.bind);
   if (record?.schema !== RECORD_SCHEMA || !bind.ok || bind.address !== record.bind
-    || !Number.isInteger(record.port) || record.port < 1 || record.port > 65535) {
+    || !Number.isInteger(record.port) || record.port < 1 || record.port > 65535
+    || (record.servePort !== undefined && (!Number.isInteger(record.servePort) || record.servePort < 1 || record.servePort > 65535))
+    || (record.serveHost !== undefined && (typeof record.serveHost !== 'string'
+      || !/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/.test(record.serveHost)))) {
     throw new ServiceRefused(`${path} does not hold a private address and a port`);
   }
   return record;
@@ -281,7 +285,7 @@ async function admit(ctx, command) {
  * Then record the act in the audit file, record the address, write the unit and enable it now.
  * @param {{bind: string, port: number}} options @param {ServiceContext} ctx
  */
-export async function enable({ bind, port }, ctx) {
+export async function enable({ bind, port, servePort = DEFAULT_SERVE_PORT }, ctx) {
   const command = '`nogg console service enable`';
   const gate = await admit(ctx, command);
   if (gate.class === 'operator' && !ctx.isTTY) {
@@ -290,11 +294,20 @@ export async function enable({ bind, port }, ctx) {
   const allowed = checkBind(bind);
   if (!allowed.ok) throw new ServiceRefused(allowed.message);
   if (port === 0) throw new ServiceRefused(`refusing ${command} --port 0: a service needs a fixed port`);
+  if (!Number.isInteger(servePort) || servePort < 1 || servePort > 65535) {
+    throw new ServiceRefused(`refusing ${command} --serve-port: a Tailscale HTTPS port must be from 1 to 65535`);
+  }
+  if (servePort === 443) throw new ServiceRefused(`refusing ${command} --serve-port 443: this port is reserved for other Tailscale Serve mappings`);
+  const current = readRecord(ctx.stateDir);
+  if (current?.serveHost && (allowed.address !== '127.0.0.1' || current.port !== port || (current.servePort ?? DEFAULT_SERVE_PORT) !== servePort)) {
+    throw new ServiceRefused('Tailscale Serve is enabled; disable its Console mapping before changing the local listener or Serve port');
+  }
   const unit = unitName(ctx.root);
   const text = renderUnit({ name: basename(ctx.root), workdir: ctx.root, env: ctx.env });
   const dir = unitDir(ctx.env);
   const before = await unitState(ctx, unit);
-  const record = { schema: RECORD_SCHEMA, bind: allowed.address, port, unit, at: new Date(ctx.now()).toISOString() };
+  const record = { schema: RECORD_SCHEMA, bind: allowed.address, port, servePort, unit, at: new Date(ctx.now()).toISOString(),
+    ...(current?.serveHost ? { serveHost: current.serveHost } : {}) };
   // Recorded before any effect: an act that cannot be recorded does not happen.
   appendAudit(ctx.stateDir, { act: 'service-enable', class: gate.class, session: gate.name, address: allowed.address, port }, { now: ctx.now });
   writeRecord(ctx.stateDir, record);
@@ -394,5 +407,7 @@ export async function run(_options, ctx) {
   }
   const record = readRecord(ctx.stateDir);
   if (!record) throw new ServiceRefused('refusing `nogg console service run`: no address is recorded; run `nogg console service enable`');
-  return { bind: record.bind, port: record.port };
+  return { bind: record.bind, port: record.port,
+    expectedHost: record.serveHost ? `${record.serveHost}:${record.servePort ?? DEFAULT_SERVE_PORT}` : null,
+    secureCookie: Boolean(record.serveHost) };
 }

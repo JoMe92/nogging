@@ -118,9 +118,9 @@ test('the plan panel shows the linked change and its tasks', () => {
   assert.deepEqual(panel.tasks.map((t) => t.id), ['TASK-BF-001']);
   const shown = texts(planSection(linked));
   for (const part of ['board-filters', 'on develop', 'TASK-BF-001', 'Filter by priority', 'stopped',
-    'origin/develop does not contain plan commit', 'Validation: not recorded.', 'No durable validation receipt.',
-    'Task materialisation: 1 of 1', 'Continue the formal planner fast-forward integration', 'Additional edges: TASK-BF-001 → TASK-BF-004',
-    'Approved brief comparison', 'e'.repeat(64), 'Missing from plan: TASK-BF-002', 'Approved board scope.', 'Formal board scope.']) {
+    'origin/develop does not contain plan commit', 'Prüfung: not recorded.', 'No durable validation receipt.',
+    'Materialisierung der Aufgaben: 1 von 1', 'Continue the formal planner fast-forward integration', 'Additional edges: TASK-BF-001 → TASK-BF-004',
+    'Vergleich mit freigegebenem Briefing', 'e'.repeat(64), 'Missing from plan: TASK-BF-002', 'Approved board scope.', 'Formal board scope.']) {
     assert.ok(shown.includes(part), part);
   }
   assert.equal(buttons(planSection(linked)).length, 0);

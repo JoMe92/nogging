@@ -41,7 +41,7 @@ test('A failed first Board read presents its diagnostic once with retry guidance
     assert.ok(state, 'the first failed read uses the shared error state');
     assert.equal(state.getAttribute('role'), 'alert');
     assert.match(textOf(state), /The ticket source failed\./);
-    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /versucht es gleich erneut/);
     assert.match(textOf(state), /nogg api tickets/);
   } finally {
     getView('board').leave();
@@ -67,7 +67,7 @@ test('A successful response without Board data also presents one diagnostic', as
     assert.equal(textOf(find(container, (node) => hasClass(node, 'freshness'))), '');
     const state = find(container, (node) => hasClass(node, 'ds-state-error'));
     assert.equal(state.getAttribute('role'), 'alert');
-    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /versucht es gleich erneut/);
     assert.match(textOf(state), /nogg api tickets/);
   } finally {
     getView('board').leave();
@@ -80,7 +80,7 @@ test('A busy control says so on a running ticket action', () => {
   const idleButtons = findAll(idle, (n) => n.tag === 'button');
   assert.ok(idleButtons.length > 0);
   assert.equal(idle.getAttribute('role'), 'group');
-  assert.equal(idle.getAttribute('aria-label'), 'Board controls of SPEC-b1');
+  assert.equal(idle.getAttribute('aria-label'), 'Board-Steuerung für SPEC-b1');
   assert.ok(idleButtons.every((node) => hasClass(node, 'ds-btn')), 'card actions are shared buttons');
   assert.ok(idleButtons.some((node) => hasClass(node, 'ds-btn-secondary')), 'ordinary actions have a visible button surface');
   assert.ok(idleButtons.every((node) => hasClass(node, 'ds-btn-secondary') || hasClass(node, 'ds-btn-danger')),
@@ -89,13 +89,13 @@ test('A busy control says so on a running ticket action', () => {
     assert.equal(node.getAttribute('type'), 'button', 'a card action cannot accidentally submit a surrounding form');
     assert.ok(node.getAttribute('aria-label')?.endsWith(': SPEC-b1'), 'each control has an accessible ticket-specific name');
   }
-  assert.ok(find(idle, (n) => n.tag === 'select').getAttribute('aria-label') === 'Priority of SPEC-b1');
+  assert.ok(find(idle, (n) => n.tag === 'select').getAttribute('aria-label') === 'Priorität von SPEC-b1');
   for (const node of idleButtons) assert.ok(!node.hasAttribute('disabled') && !node.hasAttribute('aria-busy'));
   const running = cardControlsNode(ticket, [ticket], () => {}, 'next');
   const buttons = findAll(running, (n) => n.tag === 'button');
-  const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Move to top'));
+  const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Nach oben'));
   assert.equal(next.getAttribute('aria-busy'), 'true');
-  assert.equal(textOf(next), 'Move to top…', 'the label says what runs');
+  assert.equal(textOf(next), 'Nach oben…', 'the label says what runs');
   for (const node of buttons) assert.ok(node.hasAttribute('disabled'), 'every control of the ticket waits');
   assert.ok(find(running, (n) => n.tag === 'select').hasAttribute('disabled'));
 });
@@ -106,7 +106,7 @@ test('The Board tabs are the shared tabs and a card is a shared card', () => {
   assert.ok(hasClass(nav, 'ds-tabs'));
   const current = findAll(nav, (n) => n.getAttribute('aria-current') === 'page');
   assert.equal(current.length, 1);
-  assert.match(textOf(current[0]), /^Open 1/);
+  assert.match(textOf(current[0]), /^Offen 1/);
   const article = card(ticket);
   assert.equal(article.tag, 'article');
   assert.ok(hasClass(article, 'ds-card') && hasClass(article, 'ticket-card'));
@@ -133,9 +133,9 @@ test('A busy control says so on the "New ticket" submit', async () => {
     globalThis.fetch = real;
   }
   assert.ok(seen.length >= 2);
-  for (const entry of seen) assert.deepEqual(entry, ['true', 'Creating…'], 'busy and labelled while the action runs');
+  for (const entry of seen) assert.deepEqual(entry, ['true', 'Wird erstellt …'], 'busy and labelled while the action runs');
   assert.equal(create.getAttribute('aria-busy'), null, 'and ready again once it ended');
-  assert.equal(textOf(create), 'Create');
+  assert.equal(textOf(create), 'Erstellen');
 });
 
 test('A field explains its problem on a refused new ticket', async () => {
@@ -208,20 +208,20 @@ test('A card shows the owner stage, the routine mark and its next step', () => {
   const done = { ...ticket, id: 'SPEC-d1', type: 'feature', status: 'closed', stage: 'done' };
   const chips = (node) => findAll(node, (n) => hasClass(n, 'ds-chip')).map(textOf);
   const next = (node) => textOf(find(node, (n) => hasClass(n, 'ticket-next')) ?? { children: [], tag: '#text', textContent: '' });
-  assert.ok(chips(card(planned)).includes('Plan ready for approval'));
-  assert.equal(next(card(planned)), 'Next: Release plan (on the ticket)');
+  assert.ok(chips(card(planned)).includes('Plan zur Freigabe bereit'));
+  assert.equal(next(card(planned)), 'Als Nächstes: Plan freigeben (im Ticket)');
   assert.ok(!chips(card(planned)).includes('Routine'));
-  assert.ok(chips(card(routine)).includes('Worked directly') && chips(card(routine)).includes('Routine'));
-  assert.equal(next(card(routine)), 'No plan needed');
+  assert.ok(chips(card(routine)).includes('Direkt erledigt') && chips(card(routine)).includes('Einfache Aufgabe'));
+  assert.equal(next(card(routine)), 'Kein Plan nötig');
   assert.equal(find(card(done), (n) => hasClass(n, 'ticket-next')), null, 'a closed ticket has no next step');
 });
 
 test('The notes say that moving starts nothing and that rank is not priority', () => {
   const text = textOf(boardNotes());
-  assert.match(text, /never starts a planner or a Lead/);
-  assert.match(text, /Order in a column is your rank/);
-  assert.match(text, /Priority \(P0 to P4\) is the execution priority/);
-  assert.match(text, /routine ticket .* no plan, release or review step/);
+  assert.match(text, /Es startet weder eine Planung noch einen Lead/);
+  assert.match(text, /Die Reihenfolge in einer Spalte ist deine Sortierung/);
+  assert.match(text, /Die Priorität \(P0 bis P4\) ist die Ausführungspriorität/);
+  assert.match(text, /einfache Aufgabe .* ohne Plan, Freigabe oder Prüfung/);
 });
 
 test('Technical tasks are a separate filter, hidden until the owner asks for them', () => {
@@ -233,7 +233,7 @@ test('Technical tasks are a separate filter, hidden until the owner asks for the
   const kind = find(bar, (n) => n.tag === 'select' && n.getAttribute('name') === 'kind');
   assert.deepEqual(findAll(kind, (n) => n.tag === 'option').map(textOf),
     ['Hide technical tasks', 'Show with requests', 'Only technical tasks']);
-  assert.ok(textOf(bar).includes('Technical tasks'), 'the filter is named for what it hides');
+  assert.ok(textOf(bar).includes('Technische Aufgaben'), 'the filter is named for what it hides');
   try {
     kind.value = 'all';
     fire(kind, 'change');
@@ -255,21 +255,21 @@ test('The picked column survives a repaint and Reopen stays on the Closed card',
   const tickets = [ticket, closed];
   const current = (strip) => textOf(find(strip, (n) => n.getAttribute('aria-current') === 'page'));
   const [first] = columnsNodes(tickets, () => {});
-  assert.match(current(first), /^Open 1/);
-  const closedTab = findAll(first, (n) => n.tag === 'a').find((n) => /^Closed/.test(textOf(n)));
+  assert.match(current(first), /^Offen 1/);
+  const closedTab = findAll(first, (n) => n.tag === 'a').find((n) => /^Geschlossen/.test(textOf(n)));
   let repainted = 0;
   const [again] = columnsNodes(tickets, () => { repainted += 1; });
-  const tab = findAll(again, (n) => n.tag === 'a').find((n) => /^Closed/.test(textOf(n)));
+  const tab = findAll(again, (n) => n.tag === 'a').find((n) => /^Geschlossen/.test(textOf(n)));
   fire(tab, 'click');
   assert.equal(repainted, 1);
   assert.ok(closedTab);
   const [after, , grid] = columnsNodes(tickets, () => {});
-  assert.match(current(after), /^Closed 1/, 'the picked column is shown again');
+  assert.match(current(after), /^Geschlossen 1/, 'the picked column is shown again');
   const reopen = findAll(grid, (n) => n.tag === 'button').map(textOf);
   assert.deepEqual(reopen, [], 'a card without an act handler carries no control');
   const [, , withActs] = columnsNodes(tickets, () => {}, () => {});
-  assert.ok(findAll(withActs, (n) => n.tag === 'button').some((n) => textOf(n) === 'Reopen'), 'Reopen is a button, so the keyboard reaches it');
+  assert.ok(findAll(withActs, (n) => n.tag === 'button').some((n) => textOf(n) === 'Wieder öffnen'), 'Reopen is a button, so the keyboard reaches it');
   const [reset] = columnsNodes([ticket], () => {});
-  const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Open/.test(textOf(n)));
+  const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Offen/.test(textOf(n)));
   fire(open, 'click');
 });

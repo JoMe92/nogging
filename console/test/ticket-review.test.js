@@ -249,8 +249,8 @@ test('Reviews displays criterion proof and keeps the manual verdict independent'
   const content = nodes.map(textOf).join(' ');
   assert.ok(content.includes('Typed query'));
   assert.ok(content.includes('No evidence explicitly references this criterion.'));
-  assert.ok(content.includes('tested aaaaaaaaaaaa'));
-  assert.ok(content.includes('1 h ago'));
+  assert.ok(content.includes('getestet aaaaaaaaaaaa'));
+  assert.ok(content.includes('vor 1 h'));
   assert.ok(content.includes('accepted'), 'the independent owner verdict stays visible even with an absent criterion');
 });
 

@@ -12,7 +12,7 @@
 import { realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createNoggClient, createSystemctl, NoggError } from '../server/nogg-client.js';
+import { createNoggClient, createSystemctl, createTailscale, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import { createBuildDiagnosis, stampBuild } from '../server/build-info.js';
@@ -24,6 +24,7 @@ import { authorizeBind, checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/
 import { createSessionsSource } from '../server/sessions-source.js';
 import { createLive } from '../server/live.js';
 import * as service from '../server/service.js';
+import { tailscaleDisable, tailscaleEnable, tailscaleStatus } from '../server/tailscale-serve.js';
 import { NotBuilt } from '../server/not-built.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,14 +32,15 @@ export const WEB_DIR = join(HERE, '..', 'web');
 
 export const USAGE = `usage: nogg console [serve] [--bind <address>] [--port <n>]
        nogg console login [--rotate] [--bind <address>] [--port <n>]
-       nogg console service enable [--bind <address>] [--port <n>]
+       nogg console service enable [--bind <address>] [--port <n>] [--serve-port <n>]
        nogg console service disable
        nogg console service status
+       nogg console service tailscale enable|status|disable
        nogg console service run   (what the enabled unit starts)`;
 
 export class UsageError extends Error {}
 
-const SERVICE_ACTIONS = ['enable', 'disable', 'status', 'run'];
+const SERVICE_ACTIONS = ['enable', 'disable', 'status', 'run', 'tailscale'];
 
 /**
  * The command line, parsed without side effects.
@@ -56,12 +58,18 @@ export function parseArgs(argv) {
     if (!['serve', 'login', 'service'].includes(verb)) throw new UsageError(`unknown verb: ${verb}`);
     if (verb === 'service') {
       action = words.shift();
-      if (!SERVICE_ACTIONS.includes(action)) {
+      if (action === 'tailscale') {
+        const subaction = words.shift();
+        if (!['enable', 'status', 'disable'].includes(subaction)) {
+          throw new UsageError('nogg console service tailscale needs one of enable, status, disable');
+        }
+        action = `tailscale-${subaction}`;
+      } else if (!SERVICE_ACTIONS.includes(action)) {
         throw new UsageError(`nogg console service needs one of ${SERVICE_ACTIONS.join(', ')}`);
       }
     }
   }
-  const flags = { bind: null, port: null, rotate: false };
+  const flags = { bind: null, port: null, servePort: null, rotate: false };
   while (words.length) {
     const word = words.shift();
     if (word === '-h' || word === '--help') return { verb: 'help' };
@@ -77,24 +85,36 @@ export function parseArgs(argv) {
     } else if (name === '--port') {
       if (flags.port !== null) throw new UsageError('--port is given twice');
       flags.port = parsePort(value());
+    } else if (name === '--serve-port') {
+      if (flags.servePort !== null) throw new UsageError('--serve-port is given twice');
+      flags.servePort = parseServePort(value());
     } else if (name === '--rotate' && inline === undefined && verb === 'login') {
       flags.rotate = true;
     } else {
       throw new UsageError(`unknown argument: ${word}`);
     }
   }
-  if (verb === 'service' && action !== 'enable' && (flags.bind !== null || flags.port !== null)) {
-    throw new UsageError(`nogg console service ${action} takes no --bind or --port`);
+  if (verb === 'service' && action !== 'enable' && (flags.bind !== null || flags.port !== null || flags.servePort !== null)) {
+    throw new UsageError(`nogg console service ${action} takes no --bind, --port or --serve-port`);
   }
   const bind = flags.bind ?? DEFAULT_BIND;
   const port = flags.port ?? DEFAULT_PORT;
-  if (verb === 'service') return { verb, action, bind, port };
+  if (verb === 'service') return { verb, action, bind, port, ...(action === 'enable' ? { servePort: flags.servePort ?? 8443 } : {}) };
   return { verb, bind, port, rotate: flags.rotate };
 }
 
 /** A TCP port: a decimal integer from 0 (any free port) to 65535. */
 export function parsePort(text) {
   if (!/^[0-9]{1,5}$/.test(text) || Number(text) > 65535) throw new UsageError(`--port takes 0 to 65535, not ${text}`);
+  return Number(text);
+}
+
+/** A public Tailscale HTTPS port: a decimal integer from 1 to 65535. */
+export function parseServePort(text) {
+  if (!/^[0-9]{1,5}$/.test(text) || Number(text) < 1 || Number(text) > 65535) {
+    throw new UsageError(`--serve-port takes 1 to 65535, not ${text}`);
+  }
+  if (Number(text) === 443) throw new UsageError('--serve-port 443 is reserved for other Tailscale Serve mappings');
   return Number(text);
 }
 
@@ -154,7 +174,7 @@ export async function main(argv, io = {}) {
  * (no supervised caller, the unit's own cgroup, a valid record); a refusal exits 78, on which
  * the unit does not restart.
  */
-async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, now, env, readCgroup, signals }) {
+async function serviceCommand({ action, bind, port, servePort }, { root, out, err, isTTY, now, env, readCgroup, signals }) {
   const nogg = createNoggClient({ root, env });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const ctx = {
@@ -162,9 +182,18 @@ async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, n
     gate: () => callerGate(nogg),
     caller: () => nogg.call('caller'),
     systemctl: createSystemctl({ env }),
+    tailscale: createTailscale({ env }),
   };
   if (action !== 'run') {
-    await service[action]({ bind, port }, ctx);
+    if (action === 'disable' && service.readRecord(ctx.stateDir)?.serveHost) {
+      await tailscaleDisable({}, ctx);
+    }
+    const operation = {
+      'tailscale-enable': tailscaleEnable,
+      'tailscale-status': tailscaleStatus,
+      'tailscale-disable': tailscaleDisable,
+    }[action] ?? service[action];
+    await operation({ bind, port, servePort }, ctx);
     return 0;
   }
   let target;
@@ -178,7 +207,8 @@ async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, n
   return await serve({ ...target, fromService: true }, { root, out, err, isTTY: false, now, env, signals });
 }
 
-async function serve({ bind, port, fromService = false }, { root, out, err, isTTY, now, env, signals }) {
+async function serve({ bind, port, fromService = false, expectedHost = null, secureCookie = false },
+  { root, out, err, isTTY, now, env, signals }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
@@ -203,7 +233,7 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   }
   let auth;
   try {
-    auth = createAuth({ stateDir, now, logError: err });
+    auth = createAuth({ stateDir, now, logError: err, secureCookie });
   } catch (error) {
     err(`nogg console: cannot prepare the login secret in ${stateDir}: ${error.message}`);
     return 1;
@@ -219,6 +249,8 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
+    expectedHost,
+    secureCookie,
     assets,
     sessionCheck: auth,
     // The planner binds its private state to the canonical root `nogg api version` names.
@@ -277,6 +309,11 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
   }
   const nogg = createNoggClient({ root, env });
   const stateDir = stateDirOf(await nogg.checkVersion());
+  const recordedService = service.readRecord(stateDir);
+  const throughServe = Boolean(recordedService?.serveHost && recordedService.bind === allowed.address && recordedService.port === port);
+  const linkPort = throughServe ? (recordedService.servePort ?? 8443) : port;
+  const linkAddress = throughServe ? recordedService.serveHost : allowed.address;
+  const scheme = throughServe ? 'https:' : 'http:';
   const what = rotate ? 'to rotate the secret' : 'a login link';
   const gate = await callerGate(nogg);
   if (!gate.ok) {
@@ -287,7 +324,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
     err('nogg console: a login link is printed only to a terminal; run this at your own terminal');
     return 1;
   }
-  const actor = { class: gate.class, session: gate.name, address: allowed.address, port };
+  const actor = { class: gate.class, session: gate.name, address: linkAddress, port: linkPort };
   try {
     if (rotate) {
       // A rotation closes access, so it happens before it is recorded: a broken audit file
@@ -304,7 +341,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
     }
     appendAudit(stateDir, { act: 'login-code', ...actor }, { now });
     const { code, ttlMs } = createLoginCode(stateDir, { now, creator: gate.class });
-    out(linkLine(allowed.address, port, code, ttlMs));
+    out(linkLine(linkAddress, linkPort, code, ttlMs, scheme));
   } catch (error) {
     err(`nogg console: cannot write to ${stateDir}: ${error.message}`);
     return 1;
@@ -388,8 +425,9 @@ function stateDirOf(version) {
   return dir;
 }
 
-function linkLine(address, port, code, ttlMs) {
-  return `Log in once, within ${Math.round(ttlMs / 60000)} minutes: http://${hostPart(address)}:${port}/#login=${code}`;
+function linkLine(address, port, code, ttlMs, scheme = 'http:') {
+  const authority = port === 443 && scheme === 'https:' ? address : `${hostPart(address)}:${port}`;
+  return `Log in once, within ${Math.round(ttlMs / 60000)} minutes: ${scheme}//${authority}/#login=${code}`;
 }
 
 function hostPart(address) {

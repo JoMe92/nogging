@@ -43,6 +43,7 @@ empty search, followed from request to reviewed result in
 
 | Guide | Covers |
 | --- | --- |
+| [Product tour](product-tour.md) | One sample change from request to review decision on a tagged release, as plain text, with its image evidence gaps and a recapture recipe |
 | [Using Nogging with Claude Code](https://jome92.github.io/nogging/using-with-claude-code/) | Run Nogging workflows from Claude Code |
 | [Using Nogging with Codex](using-with-codex.md) | Run Nogging workflows from OpenAI Codex |
 | [Using Nogging with Pi](using-with-pi.md) | Run Nogging workflows from Pi |
@@ -58,7 +59,7 @@ empty search, followed from request to reviewed result in
 | [Scheduled loops](scheduled-loops.md) | Recurring work as approved loop definitions |
 | [Test control](test-control.md) | One command per testing moment, with budgets, a full-suite lock and heavy slots |
 | [Work context](work-context.md) | `nogg bead context`: one sourced, read-only task brief of a Bead for every runtime |
-| [Dashboard](dashboard.md) | An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests |
+| [Dashboard](dashboard.md) | The retired `nogg dashboard`: what moved to the Console's Dashboard page and how to end an old exposure |
 | [Console](console.md) | A browser view of every agent in this repository, behind a login, reading Nogging only through `nogg api` |
 | [Console Cockpit](console.md#cockpit) | The Console's read-only start page: what needs you, the system's health, delivery, discoveries, [usage](console.md#usage) and release readiness |
 | [Console tickets](console.md#board) | The Board, Roadmap and ticket view: hand a ticket to a planner, release its plan to Leads and see their results |

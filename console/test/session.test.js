@@ -179,15 +179,15 @@ test('current activity is told from a historical signal', () => {
 
 test('pausing is named as display-only and resuming sends nothing to the worker', () => {
   const live = displayControl({ paused: false, active: true });
-  assert.equal(live.label, 'Pause live updates');
+  assert.equal(live.label, 'Live-Aktualisierung pausieren');
   assert.match(live.note, /does not stop or message the worker/);
   const paused = displayControl({ paused: true, active: true });
-  assert.equal(paused.label, 'Resume live updates');
+  assert.equal(paused.label, 'Live-Aktualisierung fortsetzen');
   assert.match(paused.note, /worker continues/);
   assert.match(paused.note, /sends nothing to the worker/);
   const ended = displayControl({ paused: false, active: false });
   assert.equal(ended.disabled, true, 'an ended session has nothing to pause');
-  assert.match(refreshNote, /never changes a worker/);
+  assert.match(refreshNote, /Der Agent wird dadurch nicht verändert/);
 });
 
 // ---- medium ----

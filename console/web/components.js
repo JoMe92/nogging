@@ -4,8 +4,8 @@
 // stylesheet keeps layout only. docs/console-design-system.md lists each component and its states.
 // Classes carry the `ds-` prefix so a page that has not moved yet keeps its own look.
 import { el } from './dom.js';
-import { describeTime } from './format.js';
-import { message, relativeAgeText } from './messages.js';
+import { describeTime, formatAge } from './format.js';
+import { DEFAULT_LOCALE, message, relativeAgeText } from './messages.js';
 
 const WORD = /^[a-z][a-z0-9_]*$/;
 const join = (...names) => names.filter(Boolean).join(' ');
@@ -201,8 +201,10 @@ export function pageHeading(text, { level = 1, actions } = {}) {
 export function time(iso, { nowMs = Date.now(), timeZone, text } = {}) {
   const described = describeTime(iso, nowMs, timeZone);
   if (!described) return el('span', { class: 'ds-time' }, text ?? String(iso ?? ''));
+  const age = formatAge(iso, nowMs);
+  const ageText = age ? relativeAgeText(age) : '';
   return el('time', { class: 'ds-time', datetime: described.full, title: described.full },
-    text ?? (described.age ? `${described.text} (${described.age})` : described.text));
+    text ?? (ageText ? `${described.text} (${ageText})` : described.text));
 }
 
 function stateBlock(kind, { title, text, hint }, attrs) {
@@ -215,7 +217,7 @@ function stateBlock(kind, { title, text, hint }, attrs) {
 /** Nothing to show: a heading, a line of text and an optional command as a hint. */
 export const emptyState = (state) => stateBlock('empty', state, {});
 /** Waiting for the first answer. */
-export const loadingState = ({ title = 'Loading…', text = 'Waiting for the first answer.', hint } = {}) =>
+export const loadingState = ({ title = message('common.loading'), text = message('common.waiting'), hint } = {}) =>
   stateBlock('loading', { title, text, hint }, { role: 'status', 'aria-busy': 'true' });
 /** A read that failed; announced at once. */
 export const errorState = (state) => stateBlock('error', state, { role: 'alert' });
@@ -237,7 +239,7 @@ export function freshnessState(iso, nowMs, { staleMs = 5 * 60 * 1000, oldMs = 60
  * @param {string | null | undefined} iso when the facts were read
  * @param {{nowMs?: number, staleMs?: number, oldMs?: number}} [options]
  */
-export function freshness(iso, { nowMs = Date.now(), locale = 'en', ...limits } = {}) {
+export function freshness(iso, { nowMs = Date.now(), locale = DEFAULT_LOCALE, ...limits } = {}) {
   const state = freshnessState(iso, nowMs, limits);
   const described = describeTime(iso, nowMs);
   const rawAge = described?.age || 'now';
@@ -251,11 +253,11 @@ export function freshness(iso, { nowMs = Date.now(), locale = 'en', ...limits } 
 }
 
 /** A priority marker: a shape and the word, `high`, `medium` or `low`. */
-export function priority(level) {
+export function priority(level, locale = DEFAULT_LOCALE) {
   const known = PRIORITIES.includes(level) ? level : 'low';
   const mark = { high: '▲', medium: '■', low: '▼' }[known];
   return el('span', { class: join('ds-priority', `ds-priority-${known}`) },
-    el('span', { class: 'ds-priority-mark', 'aria-hidden': 'true' }, mark), `${known[0].toUpperCase()}${known.slice(1)} priority`);
+    el('span', { class: 'ds-priority-mark', 'aria-hidden': 'true' }, mark), message(`priority.${known}`, {}, locale));
 }
 
 /**

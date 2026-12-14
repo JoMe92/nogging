@@ -20,17 +20,17 @@
   Tests: small (German lookup, English fallback, interpolation and dynamic status wording). Medium (render the primary routes with German UI text, retain source-provided text, and show no raw message keys in empty, error or loaded states).
   Check: console/test/messages.test.js; console/test/chat.test.js; console/test/cockpit.test.js; console/test/session.test.js; console/test/shell.test.js.
 
-- [ ] TASK-CMF-005 [standard] [security] [~760 loc] Use the shared German message table on Planner, Devices and Settings.
+- [x] TASK-CMF-005 [standard] [security] [~760 loc] Use the shared German message table on Planner, Devices and Settings.
   Translate all Console-owned text on private draft, pairing, revocation, device-management, and settings views through the same message table, retaining English fallback and leaving user-authored draft titles unchanged. Keep device placement under Mehr and preserve the existing owner authentication, pairing, revocation, API and audit behavior. Do not add a new server route or auth rule.
   Tests: small (screen labels and device status translation, source titles unchanged). Medium (render enrolled and unenrolled device states, pairing/revocation refusal and Planner draft states in German with existing authorization behavior).
   Check: console/test/messages.test.js; console/test/planner-owner.test.js; console/test/planner-chat.test.js; console/test/settings-request.test.js; scripts/console-planner-owner.test.sh.
 
-- [ ] TASK-CMF-006 [standard] [~920 loc] Use the shared German message table on Features, Tickets, Queue, Roadmap, Agents and Graph.
+- [x] TASK-CMF-006 [standard] [~920 loc] Use the shared German message table on Features, Tickets, Queue, Roadmap, Agents and Graph.
   Translate every Console-owned label, status, helper, error and empty state on the Work pages through the one shared table. Keep Bead content, task titles, agent names and command output as data. Use short plain status words without changing the existing action or security behavior. Keep phone targets, active route selection and existing deep links intact.
   Tests: small (shared status and action labels, route labels, source data unchanged). Medium (render representative ready, blocked, failed, empty and selected states across Work routes in German and confirm all existing actions retain their current outcomes).
   Check: console/test/messages.test.js; console/test/ds-board-ticket.test.js; console/test/ticket-view.test.js; console/test/workspace-queue.test.js; console/test/roadmap-order.test.js; console/test/session.test.js; console/test/graph.test.js; scripts/console-queue.test.sh; scripts/console-roadmap.test.sh; scripts/console-tickets.test.sh.
 
-- [ ] TASK-CMF-007 [standard] [~900 loc] Use the shared German message table across the remaining Console sections.
+- [x] TASK-CMF-007 [standard] [~900 loc] Use the shared German message table across the remaining Console sections.
   Translate Console-owned text in Inbox, Reviews, Dashboard, Delivery, Usage, Discoveries, Release and Design through the same message table. Preserve user and repository content, English fallback and every existing read or write boundary. Complete docs/console.md with the mobile navigation, waiting-list rules, local dismissal, German-first interface and unchanged security limits.
   Tests: small (message fallback and status wording for each section). Medium (render loaded, empty, stale and unavailable fixtures across the remaining routes; confirm source text and existing actions are unchanged).
   Check: console/test/messages.test.js; console/test/workspace-inbox-view.test.js; console/test/workspace-review.test.js; console/test/dashboard.test.js; console/test/cockpit-delivery.test.js; console/test/cockpit-health.test.js; console/test/cockpit-usage.test.js; console/test/cockpit-discoveries.test.js; console/test/cockpit-release.test.js; console/test/design.test.js.

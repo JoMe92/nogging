@@ -243,7 +243,7 @@ defaults:
     values:
       parent: Guides
       nav_order: 12
-      description: An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests, on a private address, with a token for every network bind.
+      description: The retired nogg dashboard - what moved to the Console's Dashboard page, what did not, and how to end an old exposure.
   - scope:
       path: "work-context.md"
     values:
@@ -256,6 +256,12 @@ defaults:
       parent: Guides
       nav_order: 14
       description: The Nogging Console - a read-only Cockpit of what needs you and how the system is doing, every agent in this repository live, and every Bead as a ticket on a Board and Roadmap that hands work to planners and Leads, behind a login, reading Nogging only through nogg api.
+  - scope:
+      path: "product-tour.md"
+    values:
+      parent: Guides
+      nav_order: 18
+      description: A short tour of one sample change from request to review decision on release v3.10.1, with a complete text path, the evidence gaps stated, and a recipe to recapture it.
   - scope:
       path: "agent-capabilities.md"
     values:

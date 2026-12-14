@@ -19,9 +19,9 @@ fresh install to a phone:
    (Cockpit, Usage).
 3. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
-4. To reach it from a phone, enable it once on a private address, such as the host's
-   Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
-   run `./scripts/nogg console login --bind <address>` and open that link on the phone
+4. To reach it from a phone, enable the service on `127.0.0.1`, configure
+   `./scripts/nogg console service tailscale enable`, then run
+   `./scripts/nogg console login` and open its HTTPS link on an enrolled phone
    (Network, Service).
 5. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
    them and replays their history, a ticket's
@@ -103,11 +103,11 @@ clients share the same limit, so any local process can temporarily lock out othe
 The overall limit also applies across addresses. Wait for the window to expire before
 trying again.
 
-The Console serves HTTP, not HTTPS, and its cookie does not have the `Secure` flag. On a
-network bind, login links and session cookies travel without transport encryption provided
-by the Console itself. Use a trusted encrypted network or tunnel; do not expose the Console
-to an untrusted network. A `Secure` cookie requires HTTPS and cannot protect an HTTP-only
-listener by itself.
+The application listener serves HTTP on its configured address. For phone access, keep that
+listener on `127.0.0.1` and use the explicit Tailscale Serve setup below: Tailscale terminates
+HTTPS on the tailnet, while the Console accepts only its verified tailnet DNS host and sets
+the login cookie with `Secure`. Local loopback use remains HTTP with a cookie that is not
+`Secure`. Do not bind the application to a public interface or use Funnel.
 
 Files, all in the Console state directory (`.nogging/state/console/`, mode `0700`):
 
@@ -154,6 +154,14 @@ The phone entries map to these destinations:
 | Wartet auf dich | `#/cockpit` | The current Cockpit waiting view |
 | Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
 | More | Opens the navigation drawer | Planner, Design, Devices, Settings and other secondary pages |
+
+Console-owned labels and messages use the shared German catalog by default. A missing German
+message falls back to English; user and repository content such as task titles, Bead names, pull
+request titles, transcript text and command output stays unchanged. The phone's waiting-list count
+matches its visible rows. Dismissing a row is local to this browser and lasts until the source record
+changes; it does not acknowledge the item or write to the server or a Bead. The Console's existing
+authentication, owner checks, confirmation, audit and read/write boundaries continue to govern every
+action. The mobile layout does not grant access or add an action.
 
 Direct links retain their parent destinations as follows:
 
@@ -212,7 +220,7 @@ The root address (`#/`) and `#/chat` open Chat. The Console reads the current se
 checks the recorded Orchestration Agent sessions newest first through the authenticated
 `GET /api/v1/chat/<name>` read. It selects the first transcript that is available. This is the same
 bounded, read-only transcript used by a named chat link; opening Chat never launches or resumes an
-agent, sends a message, or writes to a session.
+agent, sends a message, or writes to a session. Sending is the separate Reply flow below.
 
 A link such as `#/chat/nogg-orchestrator-codex` continues to select that recorded conversation. It
 keeps Chat current in the navigation. If no recorded Orchestration Agent transcript is available,
@@ -225,6 +233,51 @@ The Chat view uses the existing transcript cursor in this browser's local storag
 authenticated and read-only; the page renders transcript content as text, retains its bounded
 message window, and pauses polling when the page is hidden. The named chat route remains available
 for links from sessions and external bookmarks.
+
+### Replying to the orchestrator
+
+Below a recorded **Claude or Codex** orchestrator transcript the Chat view offers one action:
+**Reply**. The landing itself stays transcript-only; no other page (a session detail, a Lead, a
+planner chat, Pi) has a composer, and Pi sending is not part of this flow.
+
+1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
+   terminal and paste the fresh code or the whole link. The Console redeems it through
+   `POST /api/v1/planner/chat-send/step-up` and answers with a step-up grant. The grant is not a
+   new login: it lives three minutes in the Console's memory, is bound to this browser session,
+   this enrolled device and this origin, and authorizes **one** message and nothing else (no
+   device administration, no other action). Only an enrolled or paired device (see Devices) can
+   step up.
+2. The separate **message composer** appears: plain text, at most 4096 bytes, with a byte counter.
+   A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
+   slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
+   message, however many lines it has.
+   The draft lives only in the page's memory; it is never written to browser storage.
+3. **Send…** shows the target and the whole message and asks once more. Only after that
+   confirmation does the browser post `POST /api/v1/planner/chat-send/<session>` with the step-up
+   grant, a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
+   conversation.
+4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
+   (`queued`: Codex took it into its queue) or **Unverified** (`unverified`: the transport could
+   not confirm it). An unverified message is **never retried**; read the transcript before you
+   write again. Any answer spends the grant, so the next message needs a new step-up.
+
+The server checks, in this order and before anything reaches the agent: the login session, the
+exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
+repeated key of the same session returns the first result of an attempt that may have reached
+the agent and sends nothing; a refused attempt is not kept, and the browser mints a new key for
+every confirmed attempt; the same key with another text is refused), the confirmation and bounds of the body, then the step-up grant (an
+expired, replayed, foreign-session, foreign-device or foreign-origin grant is refused with
+`step_up_required`). `nogg ticket chat-send` then checks, last, that the target is still the
+selected canonical Claude or Codex orchestrator, that its agent and conversation are those you
+read, and that it is running, and delivers once through the serialized `session send` path. It
+refuses `unknown_session`, `not_orchestrator`, `unsupported_agent`, `stale_target` or `not_ready`
+without sending.
+
+The text reaches `nogg` only inside the Console's single-use grant file (mode 0600, removed after
+the call). The audit (`audit.jsonl`) records each step-up and each send with the time, a session
+hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
+the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
+Wake, dispatch, loops and the Inbox are unchanged.
 
 ## Devices
 
@@ -277,11 +330,12 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
 | `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
-The list is computed on every read and stores nothing: an item disappears when its fact changes,
-and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
-in words. A source that cannot be read is named above the list ("Could not read ...") and only its
-own items are missing. The Overview entry of the navigation (and Home on a phone) carries the number of act-now items, and
-no number at zero.
+The list is computed from current reads. Dismiss hides one row in this browser until its source
+record changes; the dismissal is stored locally and writes nothing to the server or a Bead. It does
+not acknowledge or resolve the underlying fact. When nothing waits, the page says so in words. A
+source that cannot be read is named above the list ("Could not read ...") and only its own items are
+missing. The phone navigation count follows the visible, non-dismissed rows and has no number at
+zero.
 
 The Cockpit only reads. The page asks the Console every 30 seconds while it is open (the navigation
 count uses the same read), and the Console reads `nogg api attention` at most once every 30 seconds
@@ -407,7 +461,10 @@ in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens ar
 
 ## Dashboard
 
-Dashboard (`#/dashboard`) is the read-only Work history. The range and grouping live in the address:
+The standalone dashboard server is retired. `nogg dashboard` refuses with exit 2 and points here;
+`nogg dashboard status` and `nogg dashboard service disable` remain available to inspect and end an
+older exposure. Start the Console with `nogg console`, then open Dashboard (`#/dashboard`) for the
+read-only Work history. Its range and grouping live in the address:
 `?range=30d|90d|all&group=day|week`. Changing a selector updates the address, so it can be bookmarked
 or shared. **Work** shows Beads by status (each status opens the Board filtered to that status and all
 kinds), project age, closed Beads over time and by change, and cycle and lead time. Cycle and lead
@@ -416,7 +473,8 @@ days before its first recorded close are gaps, not zeroes. A source line reports
 source state. Failed reads keep the last answer visibly stale, and unavailable, absent and loading
 states are labelled. Each chart has a Table view, which also works on a phone.
 
-The page reads `nogg api insights` from a shared Console refresher. Every browser sees the same read;
+The page reads `nogg api insights` from a shared Console refresher. The API also serves the ticket's
+Work record through `nogg api work-record <id>`; see [Console API](console-api.md#insights). Every browser sees the same read;
 the refresher polls every five minutes only while a Dashboard browser is open. It does not create or
 change Beads. The Work page also shows activity per UTC day or week: Beads created and closed,
 commits, sessions started and test runs. Each series starts at its own first record; earlier dates are
@@ -452,7 +510,8 @@ observation appear once; the same object with new evidence is a new report.
 **Defer** hides a report for 1 hour, 4 hours or 1 day and **Restore** brings it back. A deferral is a
 note in this browser (`nogging-console-inbox` in local storage): it writes nothing to the Console,
 cannot reach a worker and ends by itself when new evidence arrives. When its time is up the report
-returns with a reminder. A report that leaves the list is never silently dropped: it moves to
+returns with a reminder. This is separate from the Cockpit waiting list's local dismissal, which
+lasts until its source record changes. A report that leaves the Inbox is never silently dropped: it moves to
 **History** for 14 days (50 entries) as **Resolved** (its source can still be read and no longer
 reports the fact), **Later activity** (a session's question or blocker followed by a new turn: it was
 not answered here and is not called resolved) or **Superseded** (newer evidence replaced it). A source
@@ -1077,16 +1136,17 @@ server outside the orchestrator). The address rules are the same for both classe
 network bind from your own login shell or an `ssh -t` session, or ask the Orchestration
 Agent. A bind that opens is recorded in `audit.jsonl`.
 
-The traffic is plain HTTP. On a Tailscale address (`100.64.0.0/10`) Tailscale encrypts it;
-on any other network address anyone who can read that network can read the pages. Get a
-login link for the address the Console serves with
-`nogg console login --bind <address> --port <port>`.
+An explicitly started direct bind still serves plain HTTP. Do not use it for phone access:
+use the loopback service with Tailscale Serve, which provides tailnet HTTPS and Secure
+cookies. A login link for local HTTP remains available with
+`nogg console login --bind 127.0.0.1 --port <port>`.
 
 ## Service
 
 ```bash
-./scripts/nogg console service enable --bind 100.101.102.103   # port 7480
-./scripts/nogg console service enable --bind 192.168.1.10 --port 7500
+./scripts/nogg console service enable --bind 127.0.0.1
+./scripts/nogg console service tailscale enable
+./scripts/nogg console service tailscale status
 ./scripts/nogg console service status
 ./scripts/nogg console service disable
 ```
@@ -1097,7 +1157,7 @@ It is an act of the operator or the Orchestration Agent, once: it refuses unless
 the class `orchestrator`; then it checks the address as `--bind` does (loopback is allowed
 too, for a Console reached through a tunnel). Only then does it:
 
-1. record the address and port in `.nogging/state/console/service.json` (mode `0600`);
+1. record the local address and port, plus the Tailscale HTTPS port (default `8443`), in `.nogging/state/console/service.json` (mode `0600`);
 2. write `nogg-console-<slug>.service` into `~/.config/systemd/user/` (or
    `$XDG_CONFIG_HOME/systemd/user/`), with the canonical checkout as working directory;
 3. run `systemctl --user daemon-reload` and `systemctl --user enable --now` on it, and
@@ -1107,8 +1167,74 @@ A refusal writes nothing and calls no `systemctl`. The unit has `Restart=always`
 Console process ends or is killed, systemd starts it again on the recorded address. Without
 user lingering (`loginctl enable-linger`) the service stops when you log out.
 
+For phone access, enable the Console service on `127.0.0.1` as shown above, then run
+`nogg console service tailscale enable` at the operator terminal (or through the permitted
+Orchestration Agent). This is a separate, explicit operator action. The service defaults to
+HTTPS port `8443`; choose another port with `nogg console service enable --serve-port <port>`.
+Port `443` is reserved for other Tailscale Serve mappings and is rejected as a Console choice.
+It checks Tailscale's node DNS name and current Serve state, configures only the selected
+HTTPS root path to proxy to the loopback listener, then verifies that exact mapping and
+restarts the Console with the expected tailnet host and port. Tailscale must be connected and
+tailnet HTTPS certificates must be available. The default leaves any existing port 443 mapping
+alone. An occupied requested port, an unparseable status or Funnel exposure on the Console's
+own host and selected port makes setup refuse before a Serve mapping is configured. Funnel on
+another port does not affect this decision. An empty `{}` Serve
+status is a valid starting state.
+If the CLI is unavailable, the node has no verified `*.ts.net` name, HTTPS is unavailable,
+the local service is not active on loopback, the selected root path belongs to another Serve
+target, status cannot be parsed, or Funnel is enabled on the Console's own host and port,
+setup refuses. It does not fall back to HTTP or call the Funnel command.
+
+After setup, `nogg console login` prints an `https://<node>.<tailnet>.ts.net:<port>/` link when
+the recorded loopback service has a verified Serve host and port. Open it on the phone and
+complete the ordinary one-time login. Tailscale Serve limits network reachability to tailnet policy; the
+Console login remains required. Check `nogg console service tailscale status` after a node or
+tailnet DNS change, then run `tailscale serve status` at the host to inspect all Serve paths.
+The Console checks the exact configured Host and HTTPS Origin itself; it does not infer a
+trusted host from forwarded headers.
+
+`nogg console service tailscale status` reports whether the recorded HTTPS mapping still
+matches Tailscale's Serve status and flags a public Funnel endpoint for this host.
+`nogg console service tailscale disable` removes only the
+Console's `/` mapping on its recorded HTTPS port. `nogg console service disable` does this cleanup before
+stopping the local service. Other HTTPS paths and unrelated Serve configuration stay in
+place. If the Console mapping was changed after setup, disable refuses to remove the changed
+target; restore the recorded mapping or remove it in Tailscale first.
+Do not use `tailscale serve reset` to remove the Console: it clears every Serve mapping on
+the node. The Console disable path is scoped to its own root path.
+If Tailscale is offline, phone access is unavailable until it reconnects; the Console never
+opens an HTTP fallback.
+
+### Choosing or changing the Serve port
+
+The service's `--port` is the Console's loopback listener; `--serve-port` is the HTTPS port
+Tailscale presents to tailnet devices. They are stored separately. For example, the default
+keeps the local listener at `7480` and serves the phone URL at `8443`:
+
+```bash
+./scripts/nogg console service enable --bind 127.0.0.1 --port 7480 --serve-port 8443
+./scripts/nogg console service tailscale enable
+./scripts/nogg console service tailscale status
+```
+
+To move an existing Console mapping, first remove that mapping, then update the service
+record through the command and enable Serve again:
+
+```bash
+./scripts/nogg console service tailscale disable
+./scripts/nogg console service enable --bind 127.0.0.1 --port 7480 --serve-port 9443
+./scripts/nogg console service tailscale enable
+```
+
+The login link, expected Host, HTTPS Origin and Secure cookies use the selected external
+port. Include it exactly when making requests; another port is refused even when it reaches
+the same loopback listener. A requested port already in use is refused without falling back
+to 443 or altering the existing mapping.
+
 The unit starts `nogg console service run`, which serves exactly the recorded address and
-port. It refuses, with exit status 78 on which systemd does not restart it, when it runs
+port. With Tailscale Serve enabled it also checks the configured tailnet Host and Origin,
+and sets `Secure` on login cookies; otherwise it accepts only the local address and uses
+ordinary HTTP cookies. It refuses, with exit status 78 on which systemd does not restart it, when it runs
 inside a supervised session, outside the unit's own cgroup, or without a valid record (a
 `0600` file of yours holding a private address). The service prints no login link: get one
 with `nogg console login --bind <address> --port <port>` at your terminal on the host.
@@ -1135,7 +1261,7 @@ non-interactive `ssh` or a script is refused.
 
 Every gated act appends one line to `.nogging/state/console/audit.jsonl` (mode `0600`,
 created exclusively, append-only): a non-loopback bind, `service enable`, `service disable`,
-a created login code and a secret rotation. A line names the time, the act, the caller
+Tailscale Serve enable or disable, a created login code and a secret rotation. A line names the time, the act, the caller
 class, the session name when there is one, and the address and port. No line holds a login
 code, a link or the secret. An act that opens access (`service enable`, a login code) is
 recorded first and does not happen when it cannot be recorded; a bind is recorded once its
@@ -1700,7 +1826,8 @@ never removed this way; old drafts go only by the draft retention rules.
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
 `SameSite=Strict`, `Path=/api/v1/planner`, 400 days. The key is never shown or logged. It has no
-`Secure` attribute because the Console serves plain HTTP, where a browser would drop such a cookie.
+`Secure` attribute on local HTTP. The Console adds `Secure` when running behind its configured
+Tailscale Serve HTTPS host.
 The key is bound to the project, not to the port: after the Console moves to another port, the
 cookie of the old port still works and is handed back under the new name. A browser that sends the
 keys of two different owners (another page on the same host can set a cookie for this one) is

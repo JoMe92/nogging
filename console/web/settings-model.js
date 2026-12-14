@@ -2,6 +2,8 @@
 // the answers of /api/v1/routing and /api/v1/tickets. No DOM and no fetch, so the node tests read
 // them directly. Every value is plain data; the views put it into the page as text.
 
+import { message } from './messages.js';
+
 export const TIERS = Object.freeze(['routine', 'standard', 'complex']);
 const ROLE_ORDER = Object.freeze(['lead', 'specialist', 'planning']);
 const HARNESS_ORDER = Object.freeze(['claude', 'codex', 'antigravity', 'pi']);
@@ -9,9 +11,9 @@ const DEFAULT_MAX_LEADS = 5;
 
 /** The sub-pages in order: the key is the address part, the label the submenu text. */
 export const SETTINGS_PAGES = Object.freeze([
-  { page: 'models', label: 'Models per tier', href: '#/settings/models' },
-  { page: 'routing', label: 'Routing', href: '#/settings/routing' },
-  { page: 'defaults', label: 'Defaults', href: '#/settings/defaults' },
+  { page: 'models', get label() { return message('settings.modelsTier'); }, href: '#/settings/models' },
+  { page: 'routing', get label() { return message('settings.routing'); }, href: '#/settings/routing' },
+  { page: 'defaults', get label() { return message('settings.defaults'); }, href: '#/settings/defaults' },
 ]);
 
 const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
@@ -21,11 +23,11 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 export function fileSummary(data) {
   const file = asObject(data?.routing_file);
   const fallback = data?.default_harness ?? 'claude';
-  if (file.status === 'present') return { kind: 'present', text: `Routing file ${file.path ?? ''}`.trim() };
+  if (file.status === 'present') return { kind: 'present', text: message('settings.routingFile', { path: file.path ?? '' }).trim() };
   if (file.status === 'invalid') {
-    return { kind: 'invalid', text: `The routing file ${file.path ?? '(unknown)'} is invalid and is not used`, error: file.error ?? '' };
+    return { kind: 'invalid', text: message('settings.routingFileInvalid', { path: file.path ?? '(unknown)' }), error: file.error ?? '' };
   }
-  return { kind: 'absent', text: `No routing file: every launch uses ${fallback}.` };
+  return { kind: 'absent', text: message('settings.noRoutingFile', { harness: fallback }) };
 }
 
 /** One routing entry as display text, never markup. */
@@ -75,7 +77,7 @@ export function cellModel(raw) {
     model: cell.model && cell.provider ? `${cell.provider}/${cell.model}` : cell.model ?? null,
     effort: cell.effort ?? null,
     source: project ? 'project' : 'table',
-    sourceText: project ? `project, table: ${overridden.join(' · ')}` : 'table',
+    sourceText: project ? message('settings.sourceBoth', { values: overridden.join(' · ') }) : message('settings.sourceTable'),
   };
 }
 
@@ -93,9 +95,9 @@ export function modelTable(models) {
 export function overrideSummary(models) {
   const count = modelTable(models).rows.flatMap((row) => row.cells).filter((cell) => cell?.source === 'project').length;
   if (count === 0) {
-    return 'No project override is in force: every model and effort comes from the model table (nogg models). A project sets one in the tier_overrides key of the Nogging config file.';
+    return message('settings.overrideNone');
   }
-  return `${count === 1 ? '1 cell is' : `${count} cells are`} set by a project override (marked "project", with the table's value). The others come from the model table.`;
+  return message(count === 1 ? 'settings.overrideOne' : 'settings.overrideMany', { count });
 }
 
 /**
@@ -110,17 +112,17 @@ export function defaultsRows(routing, board) {
   const access = settings.lead_access === 'full-access' ? 'full-access' : 'default';
   const known = (value) => (value === undefined || value === null ? null : String(value));
   return [
-    { label: 'Default harness', value: known(r.default_harness) ?? 'not read', where: 'session_agent in the Nogging config file, or --agent on a launch; a routing file is tried first' },
-    { label: 'Default backend', value: known(r.default_backend) ?? 'not read', where: 'session_backend in the Nogging config file, or --backend on a launch' },
+    { label: message('settings.defaultHarness'), value: known(r.default_harness) ?? message('settings.notReadValue'), where: message('settings.defaultHarnessWhere') },
+    { label: message('settings.defaultBackend'), value: known(r.default_backend) ?? message('settings.notReadValue'), where: message('settings.defaultBackendWhere') },
     {
-      label: 'Lead cap',
-      value: capKnown ? String(cap) : `${cap} (the default; the Console did not read the setting)`,
-      where: 'console.max_leads in the Nogging config file, from 1 to 5: the most live Leads of this checkout',
+      label: message('settings.leadCap'),
+      value: capKnown ? String(cap) : message('settings.capUnknown', { cap }),
+      where: message('settings.leadCapWhere'),
     },
     {
-      label: 'Lead access',
-      value: access === 'full-access' ? 'full-access: a Lead may commit, push and open a pull request' : 'default: the restricted profile, which cannot push',
-      where: 'console.lead_access in the Nogging config file: default or full-access',
+      label: message('settings.leadAccess'),
+      value: access === 'full-access' ? message('settings.fullLeadAccess') : message('settings.defaultLeadAccess'),
+      where: message('settings.leadAccessWhere'),
     },
   ];
 }

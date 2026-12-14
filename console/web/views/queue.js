@@ -7,6 +7,7 @@
 // again when it ends. The selection preview only reads. It polls /api/v1/roadmap, which the server
 // answers from one refresher, every 60 seconds while the page is open. Every string goes in as text.
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import { button, card, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
@@ -22,35 +23,35 @@ export const POLL_MS = 60_000;
 function revisionPanel(model, { onAdopt, busy }) {
   const { revision } = model;
   if (revision.current) {
-    return card({ tag: 'section', class: 'queue-revision', 'aria-label': 'Roadmap revision' },
-      el('p', null, `The queue follows roadmap version ${revision.adopted.roadmapVersion}, the latest.`));
+    return card({ tag: 'section', class: 'queue-revision', 'aria-label': message('queue.revision') },
+      el('p', null, message('queue.latestVersion', { version: revision.adopted.roadmapVersion })));
   }
   const lines = revisionLines(model);
-  return card({ tag: 'section', class: 'queue-revision queue-revision-pending', 'aria-label': 'Roadmap revision' },
+  return card({ tag: 'section', class: 'queue-revision queue-revision-pending', 'aria-label': message('queue.revision') },
     el('p', null, revision.adopted
-      ? `The queue follows roadmap version ${revision.adopted.roadmapVersion}; version ${revision.roadmapVersion} differs.`
-      : `No roadmap revision is adopted yet; until one is, the roadmap stays intent and nothing starts from the queue.`),
+      ? message('queue.diffVersion', { adopted: revision.adopted.roadmapVersion, latest: revision.roadmapVersion })
+      : message('queue.noAdoptedVersion')),
     lines.length ? el('ul', { class: 'queue-diff' }, lines.map((text) => el('li', null, text))) : null,
-    onAdopt ? button({ label: `Adopt roadmap version ${revision.roadmapVersion}`, variant: 'primary', class: 'queue-adopt',
+    onAdopt ? button({ label: message('queue.adopt', { version: revision.roadmapVersion }), variant: 'primary', class: 'queue-adopt',
       disabled: busy, on: { click: () => onAdopt(lines) } }) : null);
 }
 
 /** One item: its change, step and priority, and for waiting work the reason and the next action. */
 function itemNode(item, group, { onMove, busy, model }) {
   const movable = group === 'eligible' && onMove;
-  const facts = [item.step !== null ? `step ${item.step}` : null, item.priority !== null ? `P${item.priority}` : null,
-    group === 'eligible' ? `${item.ready} ready` : null].filter(Boolean).join(' · ');
+  const facts = [item.step !== null ? message('queue.step', { step: item.step }) : null, item.priority !== null ? `P${item.priority}` : null,
+    group === 'eligible' ? message('queue.ready', { count: item.ready }) : null].filter(Boolean).join(' · ');
   const menu = movable ? moveMenu(model, item.change, onMove, busy) : null;
   return el('li', {
     class: `queue-item queue-${group}`, 'data-change': item.change, 'data-step': item.step === null ? '' : String(item.step),
     ...(movable ? { tabindex: '0', 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown Alt+Home',
-      'aria-description': 'Alt and the arrow keys move it among the eligible work of its step' } : {}),
+      'aria-description': message('queue.keyboardMove') } : {}),
   },
-  movable ? el('span', { class: 'queue-handle', 'data-change': item.change, 'aria-hidden': 'true', title: 'Drag to reorder' }, '⠿') : null,
+  movable ? el('span', { class: 'queue-handle', 'data-change': item.change, 'aria-hidden': 'true', title: message('queue.drag') }, '⠿') : null,
   el('span', { class: 'queue-name' }, item.ticket ? el('a', { href: ticketHref(item.ticket) }, item.change) : item.change),
   facts ? el('span', { class: 'queue-facts' }, ` (${facts})`) : null,
-  item.reason ? el('p', { class: 'queue-reason' }, `${group === 'running' ? '' : 'Why: '}${item.reason}.`,
-    item.action ? ` Next: ${item.action}.` : '') : null,
+  item.reason ? el('p', { class: 'queue-reason' }, `${group === 'running' ? '' : message('queue.reason')}${item.reason}.`,
+    item.action ? `${message('queue.next')}${item.action}.` : '') : null,
   menu);
 }
 
@@ -58,8 +59,8 @@ function itemNode(item, group, { onMove, busy, model }) {
 export function moveMenu(model, change, onMove, busy) {
   const choices = moveChoices(model, change);
   if (!choices.length) return null;
-  const select = el('select', { class: 'queue-move', 'aria-label': `Move ${change}`, disabled: busy },
-    el('option', { value: '' }, 'Move…'),
+  const select = el('select', { class: 'queue-move', 'aria-label': message('queue.moveLabel', { change }), disabled: busy },
+    el('option', { value: '' }, message('queue.moveOption')),
     choices.map((choice, index) => el('option', { value: String(index), disabled: !choice.allowed },
       choice.allowed ? choice.label : `${choice.label} (blocked: ${choice.reason})`)));
   select.addEventListener('change', () => {
@@ -76,23 +77,23 @@ export function moveMenu(model, change, onMove, busy) {
  */
 export function queueNodes(model, ctx = {}) {
   if (!model) {
-    return [emptyState({ title: 'The queue is not available', text: 'This Console has no queue to show yet.', hint: 'nogg api roadmap' })];
+    return [emptyState({ title: message('work.unavailable', { what: message('work.queue') }), text: message('work.noQueue'), hint: 'nogg api roadmap' })];
   }
   const full = { ...ctx, model };
   return [
-    notice({ kind: 'info', class: 'queue-explanation', title: 'Next step' }, el('p', null, model.explanation)),
+    notice({ kind: 'info', class: 'queue-explanation', title: message('queue.nextStep') }, el('p', null, model.explanation)),
     ctx.note ? notice({ kind: ctx.note.kind, class: 'queue-note' }, el('p', null, ctx.note.text)) : null,
     revisionPanel(model, full),
-    card({ tag: 'section', class: 'queue-preview', 'aria-label': 'Selection preview' },
-      el('h2', null, 'What nogg would select now'),
-      el('p', { class: 'queue-hint' }, 'A preview only: nothing starts from here.'),
+    card({ tag: 'section', class: 'queue-preview', 'aria-label': message('queue.selection') },
+      el('h2', null, message('queue.previewTitle')),
+      el('p', { class: 'queue-hint' }, message('queue.previewOnly')),
       el('ul', null, selectionPreview(model).map((text) => el('li', null, text)))),
     el('p', { class: 'queue-hint' }, ORDER_NOTE),
     ...model.groups.map((group) => el('section', { class: `queue-group queue-group-${group.group}`, 'aria-label': group.label },
       el('h2', null, `${group.label} (${group.items.length})`),
       group.items.length
         ? el('ol', { class: 'queue-list' }, group.items.map((item) => itemNode(item, group.group, full)))
-        : el('p', { class: 'queue-hint' }, 'Nothing here.'))),
+        : el('p', { class: 'queue-hint' }, message('queue.nothing')))),
   ].filter(Boolean);
 }
 
@@ -113,10 +114,10 @@ let stopPolling = null;
 registerView('queue', {
   render(container) {
     stopPolling?.();
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const body = el('div', { class: 'queue' });
-    container.append(pageHeading('Queue', { actions: [el('a', { href: '#/roadmap', class: 'ds-btn ds-btn-quiet' }, 'Open the roadmap'),
-      el('a', { href: '#/automation', class: 'ds-btn ds-btn-quiet' }, 'Automation')] }),
+    container.append(pageHeading(message('work.queue'), { actions: [el('a', { href: '#/roadmap', class: 'ds-btn ds-btn-quiet' }, message('queue.openRoadmap')),
+      el('a', { href: '#/automation', class: 'ds-btn ds-btn-quiet' }, message('queue.automation'))] }),
       status, body);
     let closed = false;
     let good = null;
@@ -138,12 +139,12 @@ registerView('queue', {
       const result = await readJson('/api/v1/roadmap');
       if (closed) return;
       if (result.failure || !result.body.data) {
-        const message = result.failure ?? `${result.body.error?.message ?? 'The Console has no queue to show yet'}.`;
+        const errorMessage = result.failure ?? `${result.body.error?.message ?? message('work.noQueue')}`;
         status.className = 'freshness freshness-stale';
-        status.textContent = good ? `${freshnessText(good, Date.now(), 'queue')} · ${message}` : message;
+        status.textContent = good ? `${freshnessText(good, Date.now(), 'queue')} · ${errorMessage}` : errorMessage;
         if (!good) {
           clear(body);
-          body.appendChild(emptyState({ title: 'The queue is not available', text: `${message} The Console tries again shortly.`, hint: 'nogg api roadmap' }));
+          body.appendChild(emptyState({ title: message('queue.unavailable'), text: `${errorMessage} ${message('work.retry')}`, hint: 'nogg api roadmap' }));
         }
         return;
       }
@@ -161,7 +162,7 @@ registerView('queue', {
     });
     // Adopting changes what may start, so it asks first, with the preview's lines.
     const adopt = (lines) => {
-      if (!globalThis.confirm(['Adopt this roadmap revision for the queue?', '', ...lines].join('\n'))) return;
+      if (!globalThis.confirm([message('queue.adoptConfirm'), '', ...lines].join('\n'))) return;
       writer.adopt();
     };
     const listeners = {

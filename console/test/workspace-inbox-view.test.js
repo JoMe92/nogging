@@ -51,7 +51,7 @@ test('A phone deep link shows one report with its facts and a way back', () => {
   const nodes = reportNodes(model, { kind: 'ci-failing', ref: 'pr-12' }, NOW, {});
   assert.equal(findAll(nodes, (n) => n.tag === 'article').length, 1);
   assert.ok(find(nodes, (n) => n.tag === 'a' && n.getAttribute('href') === '#/inbox'), 'a way back to the list');
-  assert.match(textOf(nodes), /Impact.*Why.*Recommendation.*Affected work/);
+  assert.match(textOf(nodes), /Auswirkung.*Warum.*Empfehlung.*Betroffene Arbeit/);
 });
 
 test('A deep link to a report that left the list still shows it, in words, and one never seen says so', () => {
@@ -60,12 +60,12 @@ test('A deep link to a report that left the list still shows it, in words, and o
   const model = buildInbox(reply([]), store, NOW);
   assert.equal(findReport(model, 'session-blocked', 'sf-lead-a').where, 'history');
   const nodes = reportNodes(model, { kind: 'session-blocked', ref: 'sf-lead-a' }, NOW, { onDismiss: () => {} });
-  assert.match(textOf(nodes), /This report has left the list/);
-  assert.match(textOf(nodes), /Later activity/);
+  assert.match(textOf(nodes), /Dieser Bericht ist nicht mehr in der Liste/);
+  assert.match(textOf(nodes), /Spätere Aktivität/);
   assert.match(textOf(nodes), /not marked resolved/);
   assert.equal(findAll(nodes, (n) => n.tag === 'article').length, 0, 'nothing can be answered on a report that left the list');
   assert.equal(findReport(model, 'ci-failing', 'pr-99').where, 'unknown');
-  assert.match(textOf(reportNodes(model, { kind: 'ci-failing', ref: 'pr-99' }, NOW, {})), /not known here/);
+  assert.match(textOf(reportNodes(model, { kind: 'ci-failing', ref: 'pr-99' }, NOW, {})), /hier unbekannt/);
 });
 
 test('Defer and restore on the page change only the notes: no read, no write, no worker', () => {
@@ -80,14 +80,14 @@ test('Defer and restore on the page change only the notes: no read, no write, no
   const card = find(nodes, (n) => n.tag === 'article');
   const picker = find(card, (n) => n.tag === 'select');
   picker.value = '1h';
-  const deferButton = findAll(card, (n) => n.tag === 'button').find((n) => textOf(n) === 'Defer');
+  const deferButton = findAll(card, (n) => n.tag === 'button').find((n) => textOf(n) === 'Zurückstellen');
   for (const listener of deferButton.listeners.click) listener({});
   assert.deepEqual(Object.keys(store.deferred), ['session-blocked/sf-lead-a']);
   assert.equal(store.deferred['session-blocked/sf-lead-a'].until, new Date(NOW + HOUR).toISOString());
 
   nodes = inboxNodes(state, buildInbox(state.reply, store, NOW), NOW, handlers);
-  assert.match(textOf(find(nodes, (n) => n.getAttribute?.('aria-labelledby') === 'inbox-deferred')), /Deferred until.*Deferring only hides it here\./);
-  const restoreButton = findAll(nodes, (n) => n.tag === 'button').find((n) => textOf(n) === 'Restore');
+  assert.match(textOf(find(nodes, (n) => n.getAttribute?.('aria-labelledby') === 'inbox-deferred')), /Zurückgestellt bis.*Zurückstellen blendet ihn nur hier aus\./);
+  const restoreButton = findAll(nodes, (n) => n.tag === 'button').find((n) => textOf(n) === 'Wiederherstellen');
   for (const listener of restoreButton.listeners.click) listener({});
   assert.deepEqual(store.deferred, {});
   assert.equal(fetched, 0, 'nothing was read or written');
@@ -99,9 +99,9 @@ test('A history entry can be read and dismissed from the page', () => {
   const handlers = { onDismiss: (id) => { store = dismissHistory(store, id); } };
   const state = { reply: reply([]), failure: null, loggedOut: false, loaded: true };
   const nodes = inboxNodes(state, buildInbox(state.reply, store, NOW), NOW, handlers);
-  assert.match(textOf(nodes), /Resolved/);
+  assert.match(textOf(nodes), /Erledigt/);
   assert.match(textOf(nodes), /Pull request #12 has failing checks/);
-  for (const listener of findAll(nodes, (n) => n.tag === 'button').find((n) => textOf(n) === 'Dismiss').listeners.click) listener({});
+  for (const listener of findAll(nodes, (n) => n.tag === 'button').find((n) => textOf(n) === 'Ausblenden').listeners.click) listener({});
   assert.deepEqual(store.history, []);
 });
 
@@ -110,7 +110,7 @@ test('A report card shows text, never markup, and its controls are named', () =>
   const card = reportCard(row, { nowMs: NOW, onDefer: () => {}, onRestore: () => {} });
   assert.equal(findAll(card, (n) => n.tag === 'img' || n.tag === 'b').length, 0);
   assert.match(textOf(card), /<img src=x onerror=alert\(1\)>/);
-  assert.ok(findAll(card, (n) => hasClass(n, 'ds-chip')).some((n) => textOf(n) === 'High risk'));
+  assert.ok(findAll(card, (n) => hasClass(n, 'ds-chip')).some((n) => textOf(n) === 'Hohes Risiko'));
   assert.match(find(card, (n) => n.tag === 'select').getAttribute('aria-label'), /^Defer .* for$/);
 });
 
@@ -126,15 +126,15 @@ test('A stale report and a reminder say so on the card, and an operator instruct
 test('The page has the four groups, a history and the words for a missing or failed read', () => {
   const state = { reply: reply([item()]), failure: null, loggedOut: false, loaded: true };
   const nodes = inboxNodes(state, buildInbox(state.reply, emptyStore(), NOW), NOW, {});
-  assert.deepEqual(findAll(nodes, (n) => n.tag === 'h2').map(textOf), ['Owner decisions', 'Reviews', 'Operational problems', 'Watch', 'History']);
-  assert.match(textOf(nodes), /Nothing has left the list in this browser yet\./);
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'h2').map(textOf), ['Entscheidungen', 'Prüfungen', 'Betriebliche Probleme', 'Im Blick', 'History']);
+  assert.match(textOf(nodes), /In diesem Browser ist bisher nichts aus der Liste verschwunden\./);
   const none = { reply: null, failure: null, loggedOut: false, loaded: false };
-  assert.match(textOf(inboxNodes(none, buildInbox(null, emptyStore(), NOW, { loaded: false }), NOW, {})), /Reading the Inbox/);
+  assert.match(textOf(inboxNodes(none, buildInbox(null, emptyStore(), NOW, { loaded: false }), NOW, {})), /Posteingang wird gelesen/);
   const failed = { reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true };
   const text = textOf(inboxNodes(failed, buildInbox(null, emptyStore(), NOW, { failure: failed.failure }), NOW, {}));
-  assert.match(text, /The Inbox is not available/);
+  assert.match(text, /Posteingang ist nicht verfügbar/);
   assert.match(text, /nogg api attention/);
-  assert.match(textOf(inboxNodes(state, buildInbox(reply([]), emptyStore(), NOW), NOW, {})), /Nothing waits for you\./);
+  assert.match(textOf(inboxNodes(state, buildInbox(reply([]), emptyStore(), NOW), NOW, {})), /Nichts wartet auf dich\./);
 });
 
 test('A successful defer shows completion', () => {
@@ -149,12 +149,12 @@ test('A successful defer shows completion', () => {
   assert.equal(find(nodes, (n) => n.getAttribute?.('class')?.includes('ds-notice-success')), null, 'no completion before a deferral');
   const card = find(nodes, (n) => n.tag === 'article');
   find(card, (n) => n.tag === 'select').value = '1h';
-  for (const listener of findAll(card, (n) => n.tag === 'button').find((n) => textOf(n) === 'Defer').listeners.click) listener({});
+  for (const listener of findAll(card, (n) => n.tag === 'button').find((n) => textOf(n) === 'Zurückstellen').listeners.click) listener({});
   nodes = inboxNodes(state, buildInbox(state.reply, store, NOW), NOW, handlers());
   const deferredCard = find(find(nodes, (n) => n.getAttribute?.('aria-labelledby') === 'inbox-deferred'), (n) => n.tag === 'article');
   assert.equal(deferredCard.getAttribute('data-report'), 'session-blocked/sf-lead-a', 'the completion sits on the deferred item');
   const done = find(deferredCard, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
   assert.ok(done, 'a completion notice on the card');
   assert.equal(done.getAttribute('role'), 'status');
-  assert.match(textOf(done), /Deferred.*hidden until.*returns to its group/);
+  assert.match(textOf(done), /Zurückgestellt.*ausgeblendet bis.*erscheint er wieder in seiner Gruppe/);
 });

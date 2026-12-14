@@ -114,10 +114,10 @@ test('An empty system says so', () => {
 test('A live answer says when the data was last confirmed', async () => {
   const { freshness } = await import('../web/views/agents.js');
   const live = { live: true, fetched_at: '2026-12-08T11:59:30Z', stale: false, error: null, data: {} };
-  assert.equal(freshness(live, NOW), 'Live · last confirmed 30 s ago');
-  assert.equal(freshness({ ...live, fetched_at: '2026-12-08T11:59:58Z' }, NOW), 'Live · last confirmed just now');
-  assert.equal(freshness({ ...live, fetched_at: null }, NOW), 'Live · last confirmed just now');
-  assert.equal(freshness({ fetched_at: '2026-12-08T11:59:30Z', stale: false }, NOW), 'Updated 30 s ago');
+  assert.equal(freshness(live, NOW), 'Live · zuletzt bestätigt: vor 30 s');
+  assert.equal(freshness({ ...live, fetched_at: '2026-12-08T11:59:58Z' }, NOW), 'Live · zuletzt bestätigt: gerade eben');
+  assert.equal(freshness({ ...live, fetched_at: null }, NOW), 'Live · zuletzt bestätigt: gerade eben');
+  assert.equal(freshness({ fetched_at: '2026-12-08T11:59:30Z', stale: false }, NOW), 'Aktualisiert: vor 30 s');
 });
 
 // ---- TASK-CFG-001: one state, one note, the same words on every page ----
@@ -190,13 +190,13 @@ test('The Agents page says what is active now and what is history', async () => 
   const live = agentsNodes({ live: true, fetched_at: '2026-12-08T11:59:30Z', stale: false, error: null, data }, NOW);
   const row = find(live, (node) => node.getAttribute('role') === 'status');
   assert.match(row.className, /ds-status-row/);
-  assert.equal(find(row, (node) => node.getAttribute('data-freshness') !== null).textContent, 'Live · last confirmed 30 s ago');
-  assert.match(textOf(row), /Following the live stream/);
-  assert.match(textOf(row), /ended ones are history/);
+  assert.equal(find(row, (node) => node.getAttribute('data-freshness') !== null).textContent, 'Live · zuletzt bestätigt: vor 30 s');
+  assert.match(textOf(row), /Folgt dem Livestream/);
+  assert.match(textOf(row), /beendete sind Verlauf/);
   const polled = agentsNodes({ fetched_at: '2026-12-08T11:59:30Z', stale: true, error: null, data }, NOW);
   const polledRow = find(polled, (node) => node.getAttribute('role') === 'status');
-  assert.match(textOf(polledRow), /Reading the list every 15 s/);
+  assert.match(textOf(polledRow), /Liest die Liste alle 15 s/);
   assert.match(polledRow.className, /ds-status-row-stale/);
   const summaries = findAll(live, (node) => node.tag === 'summary').map(textOf);
-  assert.ok(summaries.length > 0 && summaries.every((text) => /^History: ended in the last 24 hours \(\d+\), not current activity$/.test(text)), summaries.join('|'));
+  assert.ok(summaries.length > 0 && summaries.every((text) => /^Verlauf: in den letzten 24 Stunden beendet \(\d+\), derzeit nicht aktiv$/.test(text)), summaries.join('|'));
 });

@@ -10,16 +10,17 @@
 import { formatAge } from './format.js';
 import { safeHref } from './cockpit-model.js';
 import { freshnessLine } from './overview-model.js';
+import { message } from './messages.js';
 
 export const INBOX_GROUPS = Object.freeze([
-  { id: 'decision', title: 'Owner decisions', empty: 'No decision waits for you.' },
-  { id: 'review', title: 'Reviews', empty: 'Nothing waits for your review.' },
-  { id: 'problem', title: 'Operational problems', empty: 'No operational problem is open.' },
-  { id: 'watch', title: 'Watch', empty: 'Nothing to watch.' },
+  { id: 'decision', title: message('inbox.group.decision'), empty: message('inbox.group.decisionEmpty') },
+  { id: 'review', title: message('inbox.group.review'), empty: message('inbox.group.reviewEmpty') },
+  { id: 'problem', title: message('inbox.group.problem'), empty: message('inbox.group.problemEmpty') },
+  { id: 'watch', title: message('inbox.group.watch'), empty: message('inbox.group.watchEmpty') },
 ]);
 const GROUP_IDS = INBOX_GROUPS.map((group) => group.id);
 const RISKS = Object.freeze(['high', 'medium', 'low']);
-const RISK_TEXT = Object.freeze({ high: 'High risk', medium: 'Medium risk', low: 'Low risk' });
+const RISK_TEXT = Object.freeze({ high: message('inbox.risk.high'), medium: message('inbox.risk.medium'), low: message('inbox.risk.low') });
 export const SOURCE_WORDS = Object.freeze({
   sessions: 'Sessions', tickets: 'Tickets', beads: 'Beads', acceptance: 'Acceptance reports', sync: 'develop', ci: 'Pull request checks',
 });
@@ -39,9 +40,9 @@ export const SEEN_LIMIT = 200;
 export const ANSWERABLE = Object.freeze(new Set(['session-needs-input', 'session-blocked']));
 
 export const HISTORY_WORDS = Object.freeze({
-  resolved: { text: 'Resolved', note: 'Its source no longer reports the fact. Nothing was answered here.' },
+  resolved: { text: message('inbox.resolved'), note: message('inbox.resolvedNote') },
   superseded: { text: 'Superseded', note: 'A newer observation of the same object replaced this report. Resolving it needs the new evidence.' },
-  activity: { text: 'Later activity', note: 'The session moved on after this report. The question was not answered in the Console and is not marked resolved.' },
+  activity: { text: message('inbox.activity'), note: 'The session moved on after this report. The question was not answered in the Console and is not marked resolved.' },
 });
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -247,7 +248,7 @@ export function inboxSummary(counts, stale) {
   ].filter(Boolean);
   const later = counts.deferred ? ` ${plural(counts.deferred, 'report is', 'reports are')} deferred.` : '';
   return parts.length === 0
-    ? `${stale ? 'The last reading listed nothing.' : 'Nothing waits for you.'}${later}`
+    ? `${stale ? message('inbox.status.stale') : message('inbox.summary.none')}${later}`
     : `Waiting for you: ${parts.join(', ')}.${later}`;
 }
 

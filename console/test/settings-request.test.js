@@ -113,15 +113,15 @@ test('the form makes one request, or says what is missing', () => {
 test('the confirmation names the exact key and value and the Lead cap', () => {
   const fields = { tier: 'standard', agent: 'codex', effort: 'high', start_lead: true };
   const shown = requestConfirmation(fields, EXAMPLE.data.models, { settings: { max_leads: 2 }, live_leads: 1 });
-  assert.equal(shown.title, 'Request a change of tier_overrides.standard.codex?');
-  assert.deepEqual(shown.lines.slice(0, 2), ['Key: tier_overrides.standard.codex', 'Value: {"model": "gpt-6-luna-pro", "effort": "high"}'],
+  assert.equal(shown.title, 'Änderung an tier_overrides.standard.codex anfragen?');
+  assert.deepEqual(shown.lines.slice(0, 2), ['Schlüssel: tier_overrides.standard.codex', 'Wert: {"model": "gpt-6-luna-pro", "effort": "high"}'],
     'the project override in force is kept beside the new effort');
-  assert.match(shown.lines[2], /lands only through a Lead's pull request/);
-  assert.equal(shown.lines[3], 'A Lead starts now. Lead cap: 2, running now: 1, room: 1.');
+  assert.match(shown.lines[2], /Die Änderung erfolgt erst durch den Pull Request eines Leads/);
+  assert.equal(shown.lines[3], 'Ein Lead startet jetzt. Lead-Grenze: 2, derzeit aktiv: 1, freie Plätze: 1.');
   const full = requestConfirmation({ ...fields, model: 'table', effort: 'table' }, EXAMPLE.data.models, { settings: { max_leads: 1 }, live_leads: 1 });
-  assert.equal(full.lines[1], "Value: (remove the key: the table's values apply again)");
-  assert.match(full.lines[3], /no room: the settings Bead is made, but no Lead starts/);
-  assert.match(requestConfirmation({ ...fields, start_lead: false }, {}, null).lines[3], /^No Lead starts now/);
+  assert.equal(full.lines[1], 'Wert: (Schlüssel entfernen: danach gelten wieder die Tabellenwerte)');
+  assert.match(full.lines[3], /kein freier Platz\. Der Einstellungs-Bead wird erstellt, aber kein Lead startet/);
+  assert.match(requestConfirmation({ ...fields, start_lead: false }, {}, null).lines[3], /^Jetzt startet kein Lead/);
   assert.equal(valueText({ model: 'a"b' }), '{"model": "a\\"b"}');
 });
 
@@ -163,8 +163,8 @@ test('A request is confirmed first', async () => {
   const { asked, fetched, submit, form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
   await submit();
   assert.equal(asked.length, 1);
-  assert.match(asked[0], /^Request a change of tier_overrides\.complex\.codex\?/);
-  assert.match(asked[0], /Key: tier_overrides\.complex\.codex\nValue: \{"model": "gpt-6-nova"\}/);
+  assert.match(asked[0], /^Änderung an tier_overrides\.complex\.codex anfragen\?/);
+  assert.match(asked[0], /Schlüssel: tier_overrides\.complex\.codex\nWert: \{"model": "gpt-6-nova"\}/);
   assert.deepEqual(fetched, [], 'nothing is sent until it is confirmed');
   assert.equal(form.submit.getAttribute('aria-busy'), null);
 });
@@ -181,11 +181,11 @@ test('A busy control says so: "Request change" while the request runs', async ()
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
   assert.equal(form.submit.getAttribute('aria-busy'), 'true');
   assert.ok(form.submit.hasAttribute('disabled'));
-  assert.equal(textOf(form.submit), 'Requesting…');
+  assert.equal(textOf(form.submit), 'Anfrage läuft…');
   release();
   await running;
   assert.equal(form.submit.getAttribute('aria-busy'), null);
-  assert.equal(textOf(form.submit), 'Request change');
+  assert.equal(textOf(form.submit), 'Änderung anfragen');
   assert.deepEqual(fetched, ['/api/v1/csrf', '/api/v1/actions/ticket.settings']);
   assert.ok(hasClass(form.status, 'ds-notice-warning'));
   assert.equal(textOf(form.status), 'settings Bead SPEC-st01 already requests another value');
@@ -194,7 +194,7 @@ test('A busy control says so: "Request change" while the request runs', async ()
 test('A pending request is listed', () => {
   const section = pendingSection(EXAMPLE.data.pending_settings);
   const text = textOf(section);
-  for (const part of ['SPEC-0002', 'effort low', 'lead-spec-0002', 'in_progress']) assert.ok(text.includes(part), part);
+  for (const part of ['SPEC-0002', 'Aufwand low', 'lead-spec-0002', 'In Arbeit']) assert.ok(text.includes(part), part);
   assert.equal(find(section, (n) => n.tag === 'a' && textOf(n) === 'SPEC-0002').getAttribute('href'), '#/ticket/SPEC-0002');
   assert.equal(find(section, (n) => n.tag === 'a' && textOf(n) === 'lead-spec-0002').getAttribute('href'), '#/session/lead-spec-0002');
   assert.ok(find(pendingSection([]), (n) => hasClass(n, 'ds-state-empty')), 'none is said in the shared empty state');
@@ -317,30 +317,30 @@ test('an unlisted model says so, a project override says it is this project\'s o
   const { rows } = modelTable(EXAMPLE.data.models);
   const cells = rows.flatMap((row) => row.cells);
   assert.ok(cells.some((cell) => cell === null), 'the example has a harness and tier without a model');
-  assert.match(modelAvailability(null).text, /lists no model here/);
-  assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'project')).text, 'Set by this project only; the table value is shown beside it.');
-  assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'table')).text, 'From the model table.');
+  assert.match(modelAvailability(null).text, /Die Modelltabelle führt hier kein Modell auf/);
+  assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'project')).text, 'Nur durch dieses Projekt festgelegt; daneben steht der Tabellenwert.');
+  assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'table')).text, 'Aus der Modelltabelle.');
   const page = settingsNodes('models', { fetched_at: '2026-12-11T09:30:00Z', stale: false, data: EXAMPLE.data, error: null }, NOW).flat(Infinity);
-  assert.ok(findAll(page, (n) => hasClass(n, 'cell-none')).every((n) => textOf(n) === 'Not listed'));
-  assert.match(textOf(page), /not a check that the provider offers it or has quota left/);
+  assert.ok(findAll(page, (n) => hasClass(n, 'cell-none')).every((n) => textOf(n) === 'Nicht aufgeführt'));
+  assert.match(textOf(page), /Ein Modellname in der Tabelle bedeutet nicht, dass der Anbieter es bereitstellt/);
 });
 
 test('the preview shows the exact key and value before anything is asked, and the confirmation limits it to this project', () => {
   const models = EXAMPLE.data.models;
   const none = requestPreview({ harness: 'codex', tier: 'complex', model: '', effort: '' }, models);
-  assert.deepEqual([none.ready, /^Nothing to preview yet: /.test(none.text)], [false, true]);
+  assert.deepEqual([none.ready, /^Noch keine Vorschau: /.test(none.text)], [false, true]);
   const ready = requestPreview({ harness: 'codex', tier: 'complex', model: 'other', other: 'gpt-6-nova', effort: '' }, models);
   assert.equal(ready.ready, true);
-  assert.equal(ready.text, 'Preview: tier_overrides.complex.codex = {"model": "gpt-6-nova"}. Nothing is sent until you confirm.');
+  assert.equal(ready.text, 'Vorschau: tier_overrides.complex.codex = {"model": "gpt-6-nova"}. Vor deiner Bestätigung wird nichts gesendet.');
   const lines = requestConfirmation({ tier: 'complex', agent: 'codex', model: 'gpt-6-nova' }, models, null).lines;
-  assert.match(lines.at(-1), /only this project\. The provider's own quota is not checked here; Usage shows it\./);
+  assert.match(lines.at(-1), /Das gilt nur für dieses Projekt\. Das Kontingent des Anbieters wird hier nicht geprüft/);
 });
 
 test('the form is a tracked request: a keyboard path through labelled controls to one submit, previewed as it changes', () => {
   const { form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
   const text = textOf(form.form);
-  assert.match(text, /Request a change \(tracked work\)/);
-  assert.match(text, /creates a tracked settings Bead and does nothing else now/);
+  assert.match(text, /Änderung anfragen \(verfolgte Aufgabe\)/);
+  assert.match(text, /Sie erstellt einen Einstellungs-Bead und ändert jetzt nichts/);
   // Every control is a native one in reading order, each with a label, and the only button submits.
   const controls = findAll(form.form, (n) => ['select', 'input', 'button'].includes(n.tag));
   assert.deepEqual(controls.map((n) => n.tag), ['select', 'select', 'select', 'input', 'select', 'input', 'button']);
@@ -352,10 +352,10 @@ test('the form is a tracked request: a keyboard path through labelled controls t
   const toolbarNode = find(form.form, (n) => n.getAttribute('role') === 'toolbar');
   assert.ok(find(toolbarNode, (n) => n === form.submit), 'the submit sits in the toolbar');
   const preview = find(form.form, (n) => n.getAttribute('id') === 'settings-preview');
-  assert.match(textOf(preview), /^Nothing to preview yet/);
+  assert.match(textOf(preview), /^Noch keine Vorschau/);
   assert.equal(form.controls.model.value, 'other', 'formWith chose another model name: codex, complex, no name yet');
   Object.assign(form.controls.other, { value: '' });
   Object.assign(form.controls.other, { value: 'gpt-6-nova' });
   form.controls.other.listeners.input[0]();
-  assert.match(textOf(preview), /^Preview: tier_overrides\.complex\.codex = \{"model": "gpt-6-nova"\}/);
+  assert.match(textOf(preview), /^Vorschau: tier_overrides\.complex\.codex = \{"model": "gpt-6-nova"\}/);
 });

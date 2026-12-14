@@ -348,13 +348,13 @@ test('the panel: nothing is preselected, Decide later keeps the question open an
   await settle();
   assert.equal(calls.length, 1, 'picking a prompt asks a question and answers nothing');
   assert.deepEqual(mounted.state.interview.decisions, []);
-  click('Decide later');
+  click('Später entscheiden');
   await settle();
   assert.deepEqual(mounted.state.interview.open_questions.map((o) => o.status), ['deferred']);
-  assert.match(textOf(host), /Open questions/);
+  assert.match(textOf(host), /Offene Fragen/);
   // The chat goes on: the panel never touches a turn, and the next prompt is offered again.
   assert.ok(findAll(host, (n) => n.tag === 'button' && textOf(n) === 'What outcome should this feature achieve, and for whom?').length);
-  click('Design');
+  click('Entwerfen');
   await settle();
   assert.equal(mounted.state.interview.mode, 'design');
   assert.equal(mounted.state.interview.open_questions.length, 1, 'switching the view keeps the open question');

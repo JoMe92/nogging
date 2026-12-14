@@ -124,7 +124,7 @@
 
 ## 7. This repository's routing (chore/)
 
-- [ ] TASK-RTG-007 [routine] Set this repository's own host-local agent routing preference.
+- [x] TASK-RTG-007 [routine] Set this repository's own host-local agent routing preference.
   Per design Decision 10 and the Product Owner decisions in design.md: in this
   repository's tracked .nogging/config.json set `agent_routing_file` to
   `.nogging/state/agent-routing.json` (host-local, gitignored) and commit only

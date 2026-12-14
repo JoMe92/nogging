@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { ensurePrivateDir } from './secret.js';
 
 export const AUDIT_FILE = 'audit.jsonl';
-export const AUDIT_ACTS = Object.freeze(['bind', 'service-enable', 'service-disable', 'login-code', 'rotate']);
+export const AUDIT_ACTS = Object.freeze(['bind', 'service-enable', 'service-disable', 'tailscale-serve-enable',
+  'tailscale-serve-disable', 'login-code', 'rotate']);
 const CLASSES = ['operator', 'orchestrator'];
 /** The last lines read back are taken from at most this many trailing bytes. */
 const TAIL_BYTES = 64 * 1024;
@@ -38,6 +39,17 @@ export function appendAudit(stateDir, entry, { now = Date.now } = {}) {
     address: text(entry.address, 64),
     port: Number.isInteger(entry.port) && entry.port >= 0 && entry.port <= 65535 ? entry.port : null,
   };
+  return appendAuditLine(stateDir, line);
+}
+
+/**
+ * Append one already allow-listed line to the audit file with the care described above. Throws
+ * AuditRefused when it cannot be written safely. Shared by the other Console audit writers.
+ * @param {string} stateDir
+ * @param {object} line
+ * @returns {object} the line as written
+ */
+export function appendAuditLine(stateDir, line) {
   ensurePrivateDir(stateDir);
   const path = join(stateDir, AUDIT_FILE);
   // eslint-disable-next-line no-bitwise

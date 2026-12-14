@@ -48,6 +48,7 @@ import json, sys
 cfg = json.load(open(sys.argv[1]))
 for key in ("session_launch_profile", "session_launch_prompt", "tier_overrides"):
     cfg.pop(key, None)
+cfg["agent_routing_file"] = ".nogging/agent-routing.json"
 cfg["usage_gate"] = {"on_unknown": "warn"}
 json.dump(cfg, open(sys.argv[1], "w"), indent=2)
 PY

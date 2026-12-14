@@ -17,3 +17,48 @@ test('dynamic status codes resolve to plain localized words', () => {
   assert.equal(statusMessage('blocked', 'en'), 'Blocked');
   assert.equal(statusMessage('new_status'), 'new_status');
 });
+
+test('Planner, device, and Settings messages default to German and retain English fallback', () => {
+  assert.equal(message('planner.pairThis'), 'Dieses Gerät koppeln');
+  assert.equal(message('planner.pairThis', {}, 'en'), 'Pair this device');
+  assert.equal(message('settings.modelsTier'), 'Modelle pro Stufe');
+  assert.equal(message('settings.modelsTier', {}, 'en'), 'Models per tier');
+});
+
+test('Work routes share German status, route, freshness, and empty-state messages', () => {
+  assert.equal(message('work.board'), 'Funktionen');
+  assert.equal(message('work.roadmap'), 'Roadmap');
+  assert.equal(message('work.deferred'), 'Zurückgestellt');
+  assert.equal(message('work.loading'), 'Wird geladen …');
+  assert.equal(message('work.updated', { age: 'vor 2 min' }), 'Aktualisiert: vor 2 min');
+  assert.equal(message('work.unavailable', { what: 'Graph' }), 'Graph ist nicht verfügbar');
+  assert.equal(message('work.loading', {}, 'en'), 'Loading…');
+  assert.equal(message('board.action.top'), 'Nach oben');
+  assert.equal(message('ticket.noSummary'), 'Noch keine Zusammenfassung.');
+  assert.equal(message('queue.groupEligible'), 'Startbereit');
+  assert.equal(message('roadmap.order'), 'Arbeitsreihenfolge');
+  assert.equal(message('work.openOnly'), 'Nur offene');
+  assert.equal(message('agents.planning'), 'Planung');
+});
+
+test('remaining Console sections share German messages and keep English fallback', () => {
+  assert.equal(message('inbox.group.decision'), 'Entscheidungen');
+  assert.equal(message('inbox.group.decision', {}, 'en'), 'Owner decisions');
+  assert.equal(message('inbox.risk.high'), 'Hohes Risiko');
+  assert.equal(message('inbox.defer'), 'Zurückstellen');
+  assert.equal(message('discoveries.group.blocked'), 'Blockierend');
+  assert.equal(message('discoveries.group.blocked', {}, 'en'), 'Blocking');
+  assert.equal(message('release.level.ok'), 'Bestanden');
+  assert.equal(message('release.level.ok', {}, 'en'), 'Passes');
+  assert.equal(message('dashboard.byDay'), 'Nach Tag');
+  assert.equal(message('dashboard.byDay', {}, 'en'), 'By day');
+  assert.equal(message('delivery.openPulls'), 'Offene Pull Requests');
+  assert.equal(message('delivery.openPulls', {}, 'en'), 'Open pull requests');
+  assert.equal(message('usage.quota'), 'Kontingentfenster');
+  assert.equal(message('usage.quota', {}, 'en'), 'Quota windows');
+  assert.equal(message('health.level.watch'), 'Beobachten');
+  assert.equal(message('health.unavailable', {}, 'en'), 'Could not be read; the Console tries again shortly.');
+  assert.equal(message('design.title'), 'Designsystem');
+  assert.equal(message('design.title', {}, 'en'), 'Design system');
+  assert.equal(statusMessage('deferred'), 'Zurückgestellt');
+});

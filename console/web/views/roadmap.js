@@ -9,13 +9,14 @@
 // from one refresher, every 60 seconds while the page is open; a browser causes no process. Every string
 // from the answer, repository text included, goes in as text (dom.js).
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import { badge, button, card, chip, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
 import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import {
-  AUTHORITY_NOTE, ORDER_LEGEND, ORDER_NOTE, createMover, moveChoices, moveContext, orderModel, orderText, rowFacts, targetCheck, targetLabel,
+  createMover, moveChoices, moveContext, orderModel, orderText, rowFacts, targetCheck, targetLabel,
 } from '../roadmap-order.js';
 import { onSelectionChange, selectChange, selectedChange } from '../workspace-selection.js';
 
@@ -30,13 +31,13 @@ const linkList = (ids) => ids.flatMap((id, i) => [i ? ', ' : null, beadLink(id)]
 export function flowSection(flow) {
   const parts = flowParts(flow);
   if (!parts) return null;
-  return card({ tag: 'section', class: 'roadmap-flow', 'aria-label': 'Flow' },
+  return card({ tag: 'section', class: 'roadmap-flow', 'aria-label': message('roadmap.flow') },
     el('p', { class: 'flow-line' },
       el('span', { class: 'flow-item' }, parts.closed),
       parts.stages.map((text) => el('span', { class: 'flow-item' }, text)),
       parts.oldest
-        ? el('span', { class: 'flow-item' }, 'Oldest in progress: ', beadLink(parts.oldest.id), ` (${parts.oldest.text})`)
-        : el('span', { class: 'flow-item' }, 'Nothing is in progress')));
+        ? el('span', { class: 'flow-item' }, message('roadmap.oldest'), beadLink(parts.oldest.id), ` (${parts.oldest.text})`)
+        : el('span', { class: 'flow-item' }, message('roadmap.noneInProgress'))));
 }
 
 /** One change's frontier: the counts, the "Ready now" line and each waiting Bead with what it waits for. */
@@ -45,11 +46,11 @@ function frontierBlock(change) {
   if (!frontier) return null;
   return el('div', { class: 'roadmap-frontier' },
     el('p', { class: 'ticket-counts' }, frontier.counts.join(' · ')),
-    el('p', { class: 'roadmap-ready' }, 'Ready now: ',
-      frontier.ready.length ? linkList(frontier.ready) : 'nothing'),
+    el('p', { class: 'roadmap-ready' }, message('roadmap.readyNow'),
+      frontier.ready.length ? linkList(frontier.ready) : message('roadmap.noReady')),
     frontier.waiting.length
       ? el('ul', { class: 'roadmap-waiting' }, frontier.waiting.map((entry) =>
-        el('li', null, beadLink(entry.id), ' waits for ', linkList(entry.blockers))))
+        el('li', null, beadLink(entry.id), message('roadmap.waitsFor'), linkList(entry.blockers))))
       : null);
 }
 
@@ -58,7 +59,7 @@ export function taskNote(line) {
   if (!line.note) return null;
   return el('p', { class: line.unresolved ? 'task-note task-unresolved' : 'task-note' }, line.note,
     line.candidates.length
-      ? [' Inspect: ', ...line.candidates.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(id, 80))])]
+      ? [message('roadmap.inspect'), ...line.candidates.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(id, 80))])]
       : null);
 }
 
@@ -73,15 +74,16 @@ function taskRow(task) {
     el('p', { class: 'task-text' }, line.text),
     line.facts ? el('p', { class: 'ticket-counts' }, line.facts) : null,
     taskNote(line),
-    !line.done && blockersOf(task).length ? el('p', { class: 'ticket-counts' }, 'Waits for ', linkList(blockersOf(task))) : null);
+    !line.done && blockersOf(task).length ? el('p', { class: 'ticket-counts' }, message('work.waitsFor'), linkList(blockersOf(task))) : null);
 }
 
 /** The words of a row's order facts: "Step 2 · waits on 1 · conflicts with 1". */
 export function rowFactsText(facts) {
   if (!facts) return '';
-  return [`Step ${facts.step}`, facts.suggested ? 'suggested' : null,
-    facts.waits ? `waits on ${facts.waits}` : null, facts.conflicts ? `conflicts with ${facts.conflicts}` : null,
-    facts.warnings ? `${facts.warnings} warning${facts.warnings === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
+  return [message('work.step', { number: facts.step }), facts.suggested ? message('roadmap.suggested') : null,
+    facts.waits ? message('roadmap.waitsOn', { count: facts.waits }) : null,
+    facts.conflicts ? message('roadmap.conflicts', { count: facts.conflicts }) : null,
+    facts.warnings ? message(facts.warnings === 1 ? 'roadmap.warningOne' : 'roadmap.warnings', { count: facts.warnings }) : null].filter(Boolean).join(' · ');
 }
 
 /**
@@ -91,8 +93,8 @@ export function rowFactsText(facts) {
 function selectButton(name, selection) {
   if (!selection) return null;
   const on = selection.selected === name;
-  return button({ label: on ? 'Selected' : 'Select', variant: 'quiet', class: 'select-change', 'aria-pressed': on ? 'true' : 'false',
-    'aria-label': `${on ? 'Deselect' : 'Select'} ${name}`, 'data-change': name, on: { click: () => selection.onSelect(on ? null : name) } });
+  return button({ label: message(on ? 'roadmap.selected' : 'roadmap.select'), variant: 'quiet', class: 'select-change', 'aria-pressed': on ? 'true' : 'false',
+    'aria-label': `${message(on ? 'roadmap.deselect' : 'roadmap.select')} ${name}`, 'data-change': name, on: { click: () => selection.onSelect(on ? null : name) } });
 }
 
 /**
@@ -112,37 +114,37 @@ export function changeSection(change, index, selection = null) {
   const more = [
     change.summary ? el('p', { class: 'roadmap-summary' }, plainText(change.summary, 400)) : null,
     linked.length
-      ? el('p', { class: 'ticket-counts' }, 'Tickets: ', linked.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(String(id), 80))]))
+      ? el('p', { class: 'ticket-counts' }, message('roadmap.tickets'), linked.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(String(id), 80))]))
       : null,
     tasks.length
       ? el('details', { class: 'roadmap-tasks' },
-        el('summary', null, `Tasks (${progress.text} closed)`),
+        el('summary', null, message('roadmap.tasksClosed', { count: progress.text })),
         el('ul', { class: 'task-list' }, tasks.map(taskRow)))
-      : el('p', { class: 'group-empty' }, 'No task is listed.'),
+      : el('p', { class: 'group-empty' }, message('roadmap.noTask')),
   ];
   return card({ tag: 'section', class: picked ? 'roadmap-change roadmap-selected' : 'roadmap-change', 'aria-labelledby': heading,
     'aria-current': picked ? 'true' : null, 'data-change': name },
     el('h2', { id: heading, class: 'group-title' }, name,
       chip({ kind: 'status', value: change.state === 'done' ? 'closed' : 'open', text: changeState(change) }),
-      picked ? chip({ kind: 'neutral', text: 'Selected' }) : null),
+      picked ? chip({ kind: 'neutral', text: message('roadmap.selected') }) : null),
     facts || selection ? el('p', { class: 'roadmap-row-facts' }, facts ? el('span', { class: 'roadmap-row-order' }, facts) : null,
       selectButton(name, selection),
-      selection ? el('a', { class: 'roadmap-graph-link', href: '#/graph', 'data-change': name, 'aria-label': `Show ${name} in the graph`,
-        on: { click: () => selection.onSelect(name) } }, 'Show in graph') : null) : null,
+      selection ? el('a', { class: 'roadmap-graph-link', href: '#/graph', 'data-change': name, 'aria-label': message('roadmap.showGraph'),
+        on: { click: () => selection.onSelect(name) } }, message('roadmap.showGraph')) : null) : null,
     el('p', { class: 'roadmap-progress' },
-      el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': `${progress.text} tasks closed` }),
-      el('span', { class: 'progress-text' }, progress.text, ' tasks closed'),
+      el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': message('roadmap.tasksClosed', { count: progress.text }) }),
+      el('span', { class: 'progress-text' }, message('roadmap.tasksClosed', { count: progress.text })),
       progress.facts ? el('span', { class: 'progress-facts' }, progress.facts) : null),
     el('p', { class: 'progress-scope' }, PROGRESS_SCOPE),
     frontierBlock(change),
-    el('details', { class: 'roadmap-more', open: picked }, el('summary', null, 'Details'), more));
+    el('details', { class: 'roadmap-more', open: picked }, el('summary', null, message('roadmap.details')), more));
 }
 
 function archivedSection(archived) {
   const list = asArray(archived);
   if (list.length === 0) return null;
   return card({ tag: 'section', class: 'roadmap-archived', 'aria-labelledby': 'roadmap-archived' },
-    el('h2', { id: 'roadmap-archived', class: 'group-title' }, 'Recently archived', badge(list.length)),
+    el('h2', { id: 'roadmap-archived', class: 'group-title' }, message('roadmap.archived'), badge(list.length)),
     el('ul', { class: 'archived-list' }, list.map((entry) =>
       el('li', null, el('span', { class: 'archived-name' }, plainText(String(entry.name ?? ''), 120)), ' ',
         el('time', { datetime: plainText(String(entry.date ?? ''), 20) }, plainText(String(entry.date ?? ''), 20))))));
@@ -159,14 +161,14 @@ export function moveMenu(item, controls) {
   if (!controls.context?.steps?.has(item.name)) return null;
   if (controls.busy) {
     const mine = controls.busy.change === item.name;
-    return button({ label: 'Move', variant: 'quiet', class: 'order-move-busy', disabled: true, busy: mine,
-      busyLabel: controls.busy.text, 'aria-label': mine ? `${controls.busy.text} ${item.name}` : `Move ${item.name}: wait for the running move` });
+    return button({ label: message('roadmap.move'), variant: 'quiet', class: 'order-move-busy', disabled: true, busy: mine,
+      busyLabel: controls.busy.text, 'aria-label': mine ? `${controls.busy.text} ${item.name}` : message('roadmap.waitRunning', { name: item.name }) });
   }
   const choices = moveChoices(controls.context, item.name);
   if (choices.length === 0) return null;
   return el('details', { class: 'order-move' },
-    el('summary', { class: 'order-move-summary', 'aria-label': `Move ${item.name}` }, 'Move'),
-    el('ul', { class: 'order-move-list', 'aria-label': `Move ${item.name} to` }, choices.map((choice) => {
+    el('summary', { class: 'order-move-summary', 'aria-label': message('roadmap.moveTo', { name: item.name }) }, message('roadmap.move')),
+    el('ul', { class: 'order-move-list', 'aria-label': message('roadmap.moveTo', { name: item.name }) }, choices.map((choice) => {
       const reasonId = `order-reason-${item.name}-${choice.placement}-${choice.step}`;
       return el('li', { class: 'order-move-choice' },
         // A forbidden choice stays focusable (aria-disabled, not disabled) so a keyboard user can try it and
@@ -175,7 +177,7 @@ export function moveMenu(item, controls) {
           'aria-disabled': choice.allowed ? null : 'true',
           'data-placement': choice.placement, 'data-step': choice.step, 'aria-describedby': choice.allowed ? null : reasonId,
           on: { click: () => controls.onMove(item.name, choice.placement, choice.step) } }),
-        choice.allowed ? null : el('p', { class: 'order-move-reason', id: reasonId }, `Not allowed: ${choice.reason}`));
+        choice.allowed ? null : el('p', { class: 'order-move-reason', id: reasonId }, message('roadmap.notAllowed', { reason: choice.reason })));
     })));
 }
 
@@ -187,12 +189,18 @@ function orderItem(item, controls, selection) {
     'data-change': item.name },
     el('p', { class: 'order-name' },
       controls && !controls.busy && controls.context?.steps?.has(item.name)
-        ? el('span', { class: 'order-handle', 'data-change': item.name, 'aria-hidden': 'true', title: `Drag ${item.name} onto a step or between two steps` }, '⠿')
+        ? el('span', { class: 'order-handle', 'data-change': item.name, 'aria-hidden': 'true', title: message('roadmap.drag', { name: item.name }) }, '⠿')
         : null,
       item.name,
-      item.suggested ? chip({ kind: 'neutral', text: 'Suggested' }) : null),
+      item.suggested ? chip({ kind: 'neutral', text: message('roadmap.suggested') }) : null),
     marks.length
-      ? el('ul', { class: 'order-marks' }, marks.map((mark) => el('li', { class: `order-mark order-mark-${mark.kind}` }, mark.text)))
+      ? el('ul', { class: 'order-marks' }, marks.map((mark) => {
+        const text = mark.kind === 'suggested' ? message('roadmap.legend.suggested')
+          : mark.kind === 'waits' ? `${message('roadmap.legend.waits')} ${mark.text.replace(/^Waits on\s*/, '')}`
+            : mark.kind === 'warning' ? `${message('roadmap.legend.warning')}: ${mark.text.replace(/^Warning:\s*/, '')}`
+              : mark.kind === 'conflict' ? `${message('roadmap.legend.conflicts')} ${mark.text.replace(/^Conflicts with\s*/, '')}` : mark.text;
+        return el('li', { class: `order-mark order-mark-${mark.kind}` }, text);
+      }))
       : null,
     selection ? el('p', { class: 'order-select' }, selectButton(item.name, selection)) : null,
     controls ? moveMenu(item, controls) : null);
@@ -200,19 +208,27 @@ function orderItem(item, controls, selection) {
 
 /** The legend of the chart: each term of the marks in words. */
 function legendNode() {
+  const entries = ['step', 'suggested', 'waits', 'warning', 'conflicts'];
   return el('details', { class: 'order-legend' },
-    el('summary', null, 'Legend'),
-    el('dl', { class: 'order-legend-list' }, ORDER_LEGEND.flatMap((entry) => [el('dt', null, entry.term), el('dd', null, entry.text)])));
+    el('summary', null, message('work.legend')),
+    el('dl', { class: 'order-legend-list' }, entries.flatMap((entry) => [el('dt', null, message(`roadmap.legend.${entry}`)), el('dd', null, message(`roadmap.legend.${entry}Text`))])));
 }
 
 /** The chart in sentences, for a reader who cannot see or point at it. */
 function textAlternative(model) {
   const text = orderText(model);
   if (!text || text.steps.length === 0) return null;
+  const localize = (line) => line
+    .replace(/^Step (\d+):/, (_, number) => message('work.step', { number }) + ':')
+    .replace(/, side by side\./, `, ${message('roadmap.sideBySide')}.`)
+    .replace(/\(step (\d+)\):/, (_, number) => `(${message('work.step', { number })}):`)
+    .replace(/Waits on /g, `${message('roadmap.waitingOnName')} `)
+    .replace(/Conflicts with /g, `${message('roadmap.conflictsWithName')} `)
+    .replace(/Warning: /g, `${message('roadmap.warningLabel')}: `);
   return el('details', { class: 'order-text' },
-    el('summary', null, 'Text alternative of the chart'),
-    el('ol', { class: 'order-text-steps' }, text.steps.map((line) => el('li', null, line))),
-    text.reasons.length ? el('ul', { class: 'order-text-reasons' }, text.reasons.map((line) => el('li', null, line))) : null);
+    el('summary', null, message('roadmap.textAlternative')),
+    el('ol', { class: 'order-text-steps' }, text.steps.map((line) => el('li', null, localize(line)))),
+    text.reasons.length ? el('ul', { class: 'order-text-reasons' }, text.reasons.map((line) => el('li', null, localize(line)))) : null);
 }
 
 /** A drop target's place for its reason, shown only while it is marked. */
@@ -243,20 +259,20 @@ export function orderSection(order, controls = null, selection = null) {
   for (const step of steps) {
     if (controls) rows.push(gapTarget('before', step.number));
     rows.push(el('li', { class: 'order-step', 'data-step': step.number, 'data-drop': controls ? 'join' : null },
-      el('h3', { class: 'order-step-title' }, `Step ${step.number}`),
+      el('h3', { class: 'order-step-title' }, message('roadmap.step', { number: step.number })),
       el('ul', { class: 'order-items' }, step.items.map((item) => orderItem(item, controls, selection))),
       controls ? targetReason() : null));
   }
   if (controls && steps.length) rows.push(gapTarget('after', steps[steps.length - 1].number));
   return card({ tag: 'section', class: 'roadmap-order', 'aria-labelledby': 'roadmap-order' },
-    el('h2', { id: 'roadmap-order', class: 'group-title' }, 'Order of work'),
-    el('p', { class: 'order-note' }, ORDER_NOTE),
-    el('p', { class: 'order-authority' }, AUTHORITY_NOTE),
+    el('h2', { id: 'roadmap-order', class: 'group-title' }, message('roadmap.ordering')),
+    el('p', { class: 'order-note' }, message('roadmap.orderNote')),
+    el('p', { class: 'order-authority' }, message('roadmap.authority')),
     legendNode(),
     controls?.note ? notice({ kind: controls.note.kind, class: 'order-outcome' }, el('p', null, controls.note.text)) : null,
     controls ? el('p', { class: 'order-drag-status', role: 'status', 'aria-live': 'polite' }) : null,
     model.empty
-      ? el('p', { class: 'group-empty' }, 'No change is open.')
+      ? el('p', { class: 'group-empty' }, message('roadmap.emptyOrder'))
       : el('ol', { class: 'order-steps' }, rows),
     model.empty ? null : textAlternative(model));
 }
@@ -329,8 +345,8 @@ export function beginDrag(chart, context, change, onMove) {
       const placement = node.getAttribute('data-drop');
       const step = Number(node.getAttribute('data-step'));
       const verdict = targetCheck(context, change, placement, step);
-      const text = verdict.allowed ? `Drop to move ${change}: ${targetLabel(placement, step)}`
-        : verdict.code === 'unchanged' ? `${change} already is there` : `Not allowed: ${verdict.reason}`;
+      const text = verdict.allowed ? message('roadmap.dropMove', { change, target: targetLabel(placement, step) })
+        : verdict.code === 'unchanged' ? message('roadmap.alreadyThere', { change }) : message('roadmap.notAllowed', { reason: verdict.reason });
       setClass(node, verdict.allowed ? 'order-target-ok' : 'order-target-forbidden', true);
       const reason = reasonOf(node);
       if (reason) reason.textContent = text;
@@ -345,7 +361,7 @@ export function beginDrag(chart, context, change, onMove) {
         say('');
         return null;
       }
-      say(target.verdict.allowed || target.verdict.code === 'unchanged' ? '' : `Not moved: ${target.verdict.reason}`);
+      say(target.verdict.allowed || target.verdict.code === 'unchanged' ? '' : message('roadmap.notMoved', { reason: target.verdict.reason }));
       if (target.verdict.allowed) onMove(change, target.placement, target.step);
       return target.verdict;
     },
@@ -360,7 +376,7 @@ export function beginDrag(chart, context, change, onMove) {
 export function roadmapNodes(data, controls = null, selection = null) {
   const changes = asArray(data?.changes);
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
-    return [emptyState({ title: 'The roadmap is empty', text: 'No change is planned yet.', hint: 'nogg api roadmap' })];
+    return [emptyState({ title: message('work.roadmapEmpty'), text: message('work.emptyRoadmap'), hint: 'nogg api roadmap' })];
   }
   const model = orderModel(data?.order);
   const picker = selection ? { ...selection, facts: (name) => rowFacts(model, name) } : null;
@@ -375,11 +391,11 @@ export function roadmapNodes(data, controls = null, selection = null) {
 let stopPolling = null;
 
 registerView('roadmap', {
-  title: 'Roadmap',
+  title: message('work.roadmap'),
   render(container) {
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const body = el('div', { class: 'roadmap' });
-    container.append(pageHeading('Roadmap'), status, body);
+    container.append(pageHeading(message('work.roadmap')), status, body);
     let closed = false;
     let good = null;
     let context = null;  // the order on the screen
@@ -416,12 +432,12 @@ registerView('roadmap', {
       const reply = result.body;
       if (result.failure || !reply.data) {
         // No data is "not available", never an empty roadmap.
-        const message = result.failure ?? `${reply.error?.message ?? 'The Console has no roadmap to show yet'}.`;
+        const errorMessage = result.failure ?? `${reply.error?.message ?? message('work.unavailable', { what: message('work.roadmap') })}.`;
         status.className = 'freshness freshness-stale';
-        status.textContent = good ? `${freshnessText(good, Date.now(), 'roadmap')} · ${message}` : message;
+        status.textContent = good ? `${freshnessText(good, Date.now(), 'roadmap')} · ${errorMessage}` : errorMessage;
         if (!good) {
           clear(body);
-          body.appendChild(emptyState({ title: 'The roadmap is not available', text: `${message} The Console tries again shortly.`, hint: 'nogg api roadmap' }));
+          body.appendChild(emptyState({ title: message('work.unavailable', { what: message('work.roadmap') }), text: `${message} ${message('work.retry')}`, hint: 'nogg api roadmap' }));
         }
         return;
       }

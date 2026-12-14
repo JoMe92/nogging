@@ -60,10 +60,10 @@ export function ownerCookieName(port) {
 }
 
 /** The Set-Cookie value that hands a device its key, or (key null) forgets it. */
-export function ownerCookieHeader(port, key) {
+export function ownerCookieHeader(port, key, secure = false) {
   const value = key ?? '';
   const age = key ? OWNER_COOKIE_TTL_S : 0;
-  return `${ownerCookieName(port)}=${value}; Max-Age=${age}; Path=${OWNER_COOKIE_PATH}; HttpOnly; SameSite=Strict`;
+  return `${ownerCookieName(port)}=${value}; Max-Age=${age}; Path=${OWNER_COOKIE_PATH}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
 }
 
 /** The request's route inside the planner: `{kind, id?}`, or null. */
@@ -168,7 +168,7 @@ export default {
         return refuse(409, 'owner_ambiguous', 'this browser sends the keys of two different owners; clear its cookies for this Console and pair it again');
       }
       const { identity } = found;
-      const setKey = (made) => ({ 'Set-Cookie': ownerCookieHeader(port, made.key) });
+      const setKey = (made) => ({ 'Set-Cookie': ownerCookieHeader(port, made.key, ctx.secureCookie) });
       const session = ctx.session?.id ?? 'none';
       const limited = (name, key, what) => {
         const wait = limiterFor(ctx.deps, name, now).retryAfter(key);
@@ -178,7 +178,7 @@ export default {
       };
       // A key that came under another port's cookie name is handed back under this one.
       if (identity && port && found.name !== ownerCookieName(port) && found.key) {
-        const headers = { 'Set-Cookie': [ownerCookieHeader(port, found.key), forgetCookie(found.name)] };
+        const headers = { 'Set-Cookie': [ownerCookieHeader(port, found.key, ctx.secureCookie), forgetCookie(found.name, ctx.secureCookie)] };
         const send = ctx.sendJson;
         ctx.sendJson = (status, value, extra = {}) => send(status, value, extra['Set-Cookie'] ? extra : { ...headers, ...extra });
       }
@@ -239,7 +239,7 @@ export default {
           return ctx.sendJson(200, { devices: owners.devices(identity) });
         case 'revoke': {
           const revoked = await owners.revoke(identity, id);
-          const headers = revoked.id === identity.device ? { 'Set-Cookie': ownerCookieHeader(port, null) } : {};
+          const headers = revoked.id === identity.device ? { 'Set-Cookie': ownerCookieHeader(port, null, ctx.secureCookie) } : {};
           return ctx.sendJson(200, { device: revoked }, headers);
         }
         case 'drafts': {
@@ -316,8 +316,8 @@ export function identityOf(owners, header) {
 }
 
 /** The Set-Cookie value that removes a cookie of another port's name. */
-function forgetCookie(name) {
-  return `${name}=; Max-Age=0; Path=${OWNER_COOKIE_PATH}; HttpOnly; SameSite=Strict`;
+function forgetCookie(name, secure = false) {
+  return `${name}=; Max-Age=0; Path=${OWNER_COOKIE_PATH}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
 }
 
 function limiterFor(deps, name, now) {

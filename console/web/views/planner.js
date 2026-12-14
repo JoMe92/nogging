@@ -4,6 +4,7 @@
 // shows no chat. Drafts make no ticket and take no planning lock; the page says so. The builders
 // are pure (they take a state and callbacks), so the tests render them on the fake document.
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
   button, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel, row, time,
@@ -18,22 +19,22 @@ import { mountTransfer } from './planner-transfer-panel.js';
 import { plannerPanes } from './planner-panes.js';
 import { lifetimeNodes, retentionNodes } from './planner-lifetime.js';
 
-const PRIVATE_NOTE = 'Drafts are private to you and your paired devices. They create no ticket and take no planning lock.';
+const PRIVATE_NOTE = message('planner.privateNote');
 
 /** The page of a device that is not enrolled: what a login does not show, and the two ways in. */
 export function enrolNodes({ problem = null, onEnrol, onPair }) {
   const code = input({ name: 'code', autocomplete: 'one-time-code', inputmode: 'text', spellcheck: 'false', maxlength: '16' });
   const form = el('form', { class: 'planner-pair', on: { submit: (event) => { event.preventDefault(); onPair(code.value); } } },
-    field({ id: 'planner-pair-code', label: 'Pairing code', hint: 'Make one on a device that is enrolled: Planner, then Pair another device.', control: code }),
-    button({ label: 'Pair this device', type: 'submit' }));
+    field({ id: 'planner-pair-code', label: message('planner.pairCode'), hint: message('planner.pairHint'), control: code }),
+    button({ label: message('planner.pairThis'), type: 'submit' }));
   return [
-    pageHeading('Planner'),
+    pageHeading(message('nav.planner')),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
-    panel({ title: 'This device is not enrolled' },
-      el('p', null, 'Planning chats belong to an owner, not to a login. Logging in shows no chat of anyone.'),
-      el('p', null, 'Enrol this device to start a new private history of your own, or pair it with a code to resume the history of a device you have enrolled.'),
-      el('div', { class: 'ds-actions' }, button({ label: 'Enrol this device', variant: 'primary', on: { click: () => onEnrol() } }))),
-    panel({ title: 'Pair with an enrolled device' }, form),
+    panel({ title: message('planner.notEnrolled') },
+      el('p', null, message('planner.ownerNotLogin')),
+      el('p', null, message('planner.enrolExplain')),
+      el('div', { class: 'ds-actions' }, button({ label: message('planner.enrol'), variant: 'primary', on: { click: () => onEnrol() } }))),
+    panel({ title: message('planner.pairWithEnrolled') }, form),
   ];
 }
 
@@ -41,43 +42,43 @@ export function enrolNodes({ problem = null, onEnrol, onPair }) {
 function draftRow(draft, nowMs, onArchive) {
   return row({ class: 'planner-draft' },
     el('a', { href: `#/planner/${encodeURIComponent(draft.id)}`, class: 'planner-draft-title' }, draft.title),
-    el('span', { class: 'planner-draft-age' }, 'changed ', time(draft.updated_at, { nowMs })),
-    button({ label: draft.archived ? 'Restore' : 'Archive', variant: 'quiet', on: { click: () => onArchive(draft) } }));
+    el('span', { class: 'planner-draft-age' }, message('planner.changed'), time(draft.updated_at, { nowMs })),
+    button({ label: draft.archived ? message('planner.restore') : message('planner.archive'), variant: 'quiet', on: { click: () => onArchive(draft) } }));
 }
 
 /** The draft list: New chat, search, the archived switch, the rows, and the devices panel. */
 export function listNodes({ list, query = '', archived = false, problem = null, nowMs = Date.now() }, on) {
   const search = input({ type: 'search', name: 'q', value: query, maxlength: '120' });
   const form = el('form', { class: 'planner-search', role: 'search', on: { submit: (event) => { event.preventDefault(); on.search(search.value); } } },
-    field({ id: 'planner-search', label: 'Search drafts by title', control: search }),
-    button({ label: 'Search', type: 'submit' }));
+    field({ id: 'planner-search', label: message('planner.searchTitle'), control: search }),
+    button({ label: message('planner.search'), type: 'submit' }));
   const drafts = list?.drafts ?? [];
   const body = drafts.length
     ? el('ul', { class: 'planner-drafts' }, drafts.map((draft) => draftRow(draft, nowMs, on.archive)))
-    : emptyState({ title: archived ? 'No archived drafts' : 'No drafts yet', text: query ? 'Nothing matches that search.' : 'Start one with New chat.' });
+    : emptyState({ title: archived ? message('planner.noArchived') : message('planner.noDrafts'), text: query ? message('planner.noMatch') : message('planner.startNew') });
   return [
-    pageHeading('Planner', { actions: [button({ label: 'New chat', variant: 'primary', on: { click: () => on.create() } })] }),
+    pageHeading(message('nav.planner'), { actions: [button({ label: message('planner.newChat'), variant: 'primary', on: { click: () => on.create() } })] }),
     el('p', { class: 'planner-note' }, PRIVATE_NOTE),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
     form,
-    el('p', null, el('a', { href: archived ? '#/planner' : '#/planner?archived=1' }, archived ? 'Show active drafts' : 'Show archived drafts')),
+    el('p', null, el('a', { href: archived ? '#/planner' : '#/planner?archived=1' }, archived ? message('planner.activeDrafts') : message('planner.archivedDrafts'))),
     body,
-    list?.truncated ? el('p', null, `Showing the newest ${drafts.length} of ${list.total}. Search to find the others.`) : null,
+    list?.truncated ? el('p', null, message('planner.showingNewest', { shown: drafts.length, total: list.total })) : null,
   ];
 }
 
 /** The owner's devices: pair another one, revoke any of them. */
 export function devicesPanel({ devices, pairing, nowMs }, on) {
   const rows = (devices ?? []).filter((d) => !d.revoked_at).map((d) => row({ class: 'planner-device' },
-    el('span', null, d.label, d.current ? ' (this device)' : ''),
-    el('span', null, 'paired ', time(d.created_at, { nowMs })),
-    button({ label: d.current ? 'Revoke this device' : 'Revoke', variant: 'danger', on: { click: () => on.revoke(d) } })));
-  return panel({ title: 'Your devices' },
-    el('p', null, 'A pairing code works once, for five minutes. Revoking a device ends its access to these drafts at once; its login stays.'),
-    pairing ? notice({ kind: 'info', title: 'Pairing code' },
+    el('span', null, d.label, d.current ? message('planner.currentDevice') : ''),
+    el('span', null, message('planner.paired'), time(d.created_at, { nowMs })),
+    button({ label: d.current ? message('planner.revokeCurrent') : message('planner.revoke'), variant: 'danger', on: { click: () => on.revoke(d) } })));
+  return panel({ title: message('planner.yourDevices') },
+    el('p', null, message('planner.deviceNote')),
+    pairing ? notice({ kind: 'info', title: message('planner.pairingCode') },
       el('p', null, el('code', { class: 'planner-code' }, pairing.code)),
-      el('p', null, 'Type it on the other device under Planner, Pair with an enrolled device. It expires ', time(pairing.expires_at, { nowMs }), '.')) : null,
-    el('div', { class: 'ds-actions' }, button({ label: 'Pair another device', on: { click: () => on.pairCode() } })),
+      el('p', null, message('planner.pairInstructions'), time(pairing.expires_at, { nowMs }), '.')) : null,
+    el('div', { class: 'ds-actions' }, button({ label: message('planner.pairAnother'), on: { click: () => on.pairCode() } })),
     rows.length ? el('ul', { class: 'planner-devices' }, rows) : null);
 }
 
@@ -85,24 +86,24 @@ export function devicesPanel({ devices, pairing, nowMs }, on) {
 export function draftNodes({ draft, problem = null, nowMs = Date.now() }, on) {
   const title = input({ name: 'title', value: draft.title, maxlength: '120', required: true });
   return [
-    el('p', null, el('a', { href: '#/planner' }, 'All drafts')),
+    el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))),
     pageHeading(draft.title),
     el('p', { class: 'planner-note' }, PRIVATE_NOTE),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
-    el('p', null, 'Started ', time(draft.created_at, { nowMs }), ', changed ', time(draft.updated_at, { nowMs }),
-      draft.archived ? '. Archived.' : '.'),
+    el('p', null, message('planner.started'), time(draft.created_at, { nowMs }), message('planner.changedAt'), time(draft.updated_at, { nowMs }),
+      draft.archived ? message('planner.archivedSuffix') : '.'),
     el('form', { class: 'planner-rename', on: { submit: (event) => { event.preventDefault(); on.rename(title.value); } } },
-      field({ id: 'planner-title', label: 'Title', control: title }),
-      button({ label: 'Rename', type: 'submit' })),
+      field({ id: 'planner-title', label: message('planner.title'), control: title }),
+      button({ label: message('planner.rename'), type: 'submit' })),
     el('div', { class: 'ds-actions' },
-      button({ label: draft.archived ? 'Restore' : 'Archive', variant: 'quiet', on: { click: () => on.archive(draft) } })),
+      button({ label: draft.archived ? message('planner.restore') : message('planner.archive'), variant: 'quiet', on: { click: () => on.archive(draft) } })),
   ];
 }
 
 let leaveCurrent = () => {};
 
 registerView('planner', {
-  title: 'Planner',
+  title: message('nav.planner'),
   render(container, params) {
     const api = plannerClient((url, init) => window.fetch(url, init));
     const state = { query: '', archived: params.archived === '1', problem: null, pairing: null, preview: null, pane: 'chat' };
@@ -112,7 +113,7 @@ registerView('planner', {
       clear(container);
       container.append(...nodes.filter(Boolean));
     };
-    const fail = (result) => show([pageHeading('Planner'), errorState({ title: 'The planner cannot answer', text: result.text })]);
+    const fail = (result) => show([pageHeading(message('nav.planner')), errorState({ title: message('planner.cannotAnswer'), text: result.text })]);
     const note = (result) => { state.problem = result.ok ? null : result.text; };
 
     const draftOn = {
@@ -186,11 +187,11 @@ registerView('planner', {
       if (!owner.body.enrolled) return show(enrolNodes({ problem: state.problem, ...enrolOn }));
       if (!params.id) return paintList();
       const one = await api.get(params.id);
-      if (!one.ok) return show([el('p', null, el('a', { href: '#/planner' }, 'All drafts')), errorState({ title: 'This draft is not available', text: one.text })]);
+      if (!one.ok) return show([el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))), errorState({ title: message('planner.draftUnavailable'), text: one.text })]);
       return paintDraft(one.body.draft);
     };
 
-    container.append(pageHeading('Planner'), loadingState());
+    container.append(pageHeading(message('nav.planner')), loadingState());
     start();
     leaveCurrent = () => { closed = true; chat?.mounted.leave(); };
   },
@@ -200,7 +201,7 @@ registerView('planner', {
 });
 
 registerView('devices', {
-  title: 'Devices',
+  title: message('nav.devices'),
   render(container) {
     const api = plannerClient((url, init) => window.fetch(url, init));
     const state = { problem: null, pairing: null };
@@ -209,25 +210,25 @@ registerView('devices', {
     const on = {
       pairCode: async () => { const result = await api.pairCode(); note(result); state.pairing = result.ok ? result.body : null; start(); },
       revoke: async (device) => {
-        const what = device.current ? 'this device' : `“${device.label}”`;
-        if (!window.confirm(`Revoke ${what}? It loses access to these drafts at once and needs a new pairing code to return. Its Console login stays.`)) return;
+        const what = device.current ? message('planner.thisDevice') : `“${device.label}”`;
+        if (!window.confirm(message('planner.revokeConfirm', { what }))) return;
         note(await api.revoke(device.id));
         start();
       },
     };
     const start = async () => {
       const owner = await api.owner();
-      if (!owner.ok) return show([pageHeading('Devices'), errorState({ title: 'Device access is not available', text: owner.text })]);
+      if (!owner.ok) return show([pageHeading(message('nav.devices')), errorState({ title: message('planner.deviceAccessUnavailable'), text: owner.text })]);
       if (!owner.body.enrolled) return show([...enrolNodes({ problem: state.problem,
         onEnrol: async () => { note(await api.enrol(deviceLabel())); start(); },
         onPair: async (code) => { note(await api.pair(code, deviceLabel())); start(); },
-      }), el('p', null, el('a', { href: '#/planner' }, 'Open Planner'))]);
+      }), el('p', null, el('a', { href: '#/planner' }, message('planner.openPlanner')))]);
       const result = await api.devices();
-      if (!result.ok) return show([pageHeading('Devices'), errorState({ title: 'Devices are not available', text: result.text })]);
-      show([pageHeading('Devices'), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
+      if (!result.ok) return show([pageHeading(message('nav.devices')), errorState({ title: message('planner.devicesUnavailable'), text: result.text })]);
+      show([pageHeading(message('nav.devices')), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
         devicesPanel({ devices: result.body.devices, pairing: state.pairing }, on)]);
     };
-    show([pageHeading('Devices'), loadingState()]);
+    show([pageHeading(message('nav.devices')), loadingState()]);
     start();
   },
 });
