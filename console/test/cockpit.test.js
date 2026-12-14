@@ -332,7 +332,7 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.render(container, { page: 'today' });
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
-    for (const heading of ['Needs you', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
+    for (const heading of ['Wartet auf dich', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
     assert.match(text, /The health is not available/, 'the failing source is said in words');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');
@@ -437,4 +437,56 @@ test('A dismissal hides a row until its revision changes, and the count follows 
   again.prune(waitingRows(newer, null, NOW));
   assert.deepEqual(JSON.parse(storage.data.get(STORAGE_KEY)), {}, 'an outdated dismissal is forgotten');
   assert.equal(createDismissals({ storage: memoryStorage({ [STORAGE_KEY]: 'not json' }) }).current().size, 0);
+});
+
+test('A refresh with active and stopped sessions keeps one row per Bead, the count equal to the rows, and a dismissal across reloads', async () => {
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  const { bindWaitingCount } = await import('../web/waiting-dismiss.js');
+  const stopped = owner({ ref: 'sf-lead-spec-a-20261210t080000-bb22', instance: '2026-12-10T08:00:00Z',
+    detail: 'Allocation only: claimed, session signalled blocked so it can be restarted in the worktree' });
+  const stoppedOld = owner({ ref: 'sf-lead-spec-a-20261209t080000-cc33', instance: '2026-12-09T08:00:00Z', detail: 'An older question' });
+  const active = owner({ kind: 'session-needs-input', title: 'x waits for input (SPEC-a)', detail: null });
+  const pull = owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-9', title: 'Pull request #9 has failing checks — fix [SPEC-a]', instance: null,
+    target: { kind: 'pull_request', href: 'https://github.com/o/r/pull/9' } });
+  const review = owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', title: 'SPEC-e: result awaits review', instance: null, affected: [{ label: 'SPEC-e' }] });
+  const reads = [];
+  const replies = [
+    { items: [stopped, stoppedOld], sections: {} },
+    { items: [stopped, stoppedOld, active, pull, review], sections: {} },
+    { items: [stopped, stoppedOld, active, pull, review], sections: {} },
+  ];
+  let n = 0;
+  const time = manualClock(NOW);
+  const attention = createAttentionFeed({ read: async () => { reads.push('GET /api/v1/attention'); return { body: { data: replies[Math.min(n++, 2)], fetched_at: '2026-12-11T11:59:30Z' } }; }, timers: time.timers, isVisible: () => true });
+  const delivery = createAttentionFeed({ read: async () => { reads.push('GET /api/v1/delivery'); return { body: { data: { sections: { pulls: { state: 'ok', items: [{ number: 9 }] }, merged: { state: 'ok', items: [] } } } } }; }, timers: time.timers, isVisible: () => true });
+  const storage = memoryStorage();
+  const store = createDismissals({ storage });
+  const counts = [];
+  const stop = bindWaitingCount({ attention, delivery, store, setCount: (count) => counts.push(count), now: () => NOW });
+  await attention.refresh();
+  assert.equal(counts.at(-1), 0, 'a stopped session that only reported a restart step is not shown');
+  await delivery.refresh();
+  await attention.refresh();
+  let nodes = waitingNodes(attention.state(), delivery.state(), store, NOW);
+  let rows = findAll(nodes, (node) => hasClass(node, 'waiting-row'));
+  assert.deepEqual(rows.map((row) => row.getAttribute('data-key')), ['bead:SPEC-a', 'bead:SPEC-e']);
+  assert.equal(counts.at(-1), rows.length, 'the phone count matches the visible rows');
+  const beadA = textOf(rows[0]);
+  assert.match(beadA, /Lead waits for your answer/);
+  assert.match(beadA, /Pull request #9 has failing checks/);
+  assert.doesNotMatch(beadA, /older question|restarted in the worktree|sf-lead-/, 'superseded and internal records and session ids stay out');
+  const dismiss = find(rows[1], (node) => node.tag === 'button');
+  dismiss.listeners.click[0]();
+  assert.equal(counts.at(-1), 1, 'dismissing recounts at once');
+  const reloaded = createDismissals({ storage });
+  await attention.refresh();
+  nodes = waitingNodes(attention.state(), delivery.state(), reloaded, NOW);
+  rows = findAll(nodes, (node) => hasClass(node, 'waiting-row'));
+  assert.deepEqual(rows.map((row) => row.getAttribute('data-key')), ['bead:SPEC-a'], 'the dismissal survives a refresh and a reload');
+  assert.match(textOf(nodes), /1 dismissed in this browser/);
+  assert.ok(reads.every((read) => read.startsWith('GET ')), 'only reads of the existing sources');
+  assert.deepEqual([...new Set(reads)].sort(), ['GET /api/v1/attention', 'GET /api/v1/delivery']);
+  stop();
+  attention.stop();
+  delivery.stop();
 });

@@ -2,6 +2,9 @@
 // sent to the Console or a Bead. A dismissal names a row key and the revision it was made at; the
 // row comes back as soon as its source revision changes. Listeners hear every change, so the
 // phone count and the list stay equal.
+import { unavailableText } from './cockpit-model.js';
+import { visibleRows, waitingRows } from './waiting-model.js';
+
 export const STORAGE_KEY = 'nogg.console.waiting.dismissed';
 export const MAX_ENTRIES = 200;
 
@@ -61,3 +64,21 @@ export function createDismissals({ storage = defaultStorage() } = {}) {
 
 /** The page's one set of dismissals. */
 export const dismissals = createDismissals();
+
+/**
+ * Keep the phone count equal to the visible rows: recount on every attention read, delivery read
+ * and dismissal, and forget dismissals of rows that are gone once a complete read shows it.
+ * @param {{attention: object, delivery: object, store: ReturnType<typeof createDismissals>, setCount: (n: number) => void, now?: () => number}} parts
+ * @returns {() => void} stop listening
+ */
+export function bindWaitingCount({ attention, delivery, store, setCount, now = Date.now }) {
+  const recount = () => {
+    const reply = attention.state().reply;
+    const rows = waitingRows(reply?.data, delivery.state().reply?.data ?? null, now());
+    const complete = reply?.data && !reply.stale && unavailableText(reply.data) === '';
+    if (complete) store.prune(rows);
+    setCount(visibleRows(rows, store.current()).length);
+  };
+  const stops = [attention.subscribe(recount), delivery.subscribe(recount), store.subscribe(recount)];
+  return () => stops.forEach((stop) => stop());
+}
