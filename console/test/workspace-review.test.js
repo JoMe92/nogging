@@ -28,7 +28,7 @@ test('review candidates include only open human tickets at review and stay bound
 test('deferring a review uses the existing confirmed ticket.move path and refuses stale tickets', () => {
   const request = deferReviewRequest({ id: 'SPEC-a1', kind: 'ticket', status: 'open', stage: 'review', plan: { change: 'example' } });
   assert.deepEqual(request, { name: 'ticket.move', ticket: 'SPEC-a1', fields: { to: 'deferred' }, confirm: true,
-    title: 'Defer review of SPEC-a1?', lines: ['Change: example.', 'The ticket moves to Deferred. No verdict is recorded and no work or report is changed.'] });
+    title: 'Prüfung für SPEC-a1 zurückstellen?', lines: ['Änderung: example.', 'Das Ticket wird zurückgestellt. Es wird kein Urteil festgehalten und Arbeit oder Bericht bleiben unverändert.'] });
   assert.equal(deferReviewRequest({ id: 'SPEC-a1', kind: 'ticket', status: 'closed', stage: 'review' }), null);
   assert.equal(deferReviewRequest({ id: 'SPEC-a1', kind: 'task', status: 'open', stage: 'review' }), null);
 });
@@ -39,8 +39,8 @@ test('review evidence keeps CI, test proof, gaps, original revision and rejectio
   assert.equal(model.originalRevision, 'c'.repeat(40));
   assert.equal(model.releasedRevision, 'a'.repeat(40));
   assert.equal(model.beads[0].pr.ci, 'passing');
-  assert.deepEqual(model.beads[0].stages[0], { stage: 'commit', status: 'stale', reason: 'changed file', changedFiles: ['src/a.js'] });
-  assert.deepEqual(model.gaps, ['1 required test stage is not currently proven.', 'The plan changed or its comparison is unavailable; inspect the current requirements before judging.']);
+  assert.deepEqual(model.beads[0].stages[0], { stage: 'commit', status: 'veraltet', reason: 'changed file', changedFiles: ['src/a.js'] });
+  assert.deepEqual(model.gaps, ['1 erforderliche Teststufe ist derzeit nicht belegt.', 'Der Plan hat sich geändert oder der Vergleich ist nicht verfügbar; prüfe vor dem Urteil die aktuellen Anforderungen.']);
   assert.equal(model.rounds[0].verdict, 'rejected');
   assert.equal(model.rounds[0].rework[0], 'SPEC-r1');
   assert.equal(model.rounds[0].returnPath, 'leads');
@@ -53,9 +53,9 @@ test('partial and hostile review evidence remains explicit and cannot supply an 
   assert.deepEqual(model.beads[0].screenshots, []);
   assert.equal(model.beads[0].summary, '<img onerror=x>');
   assert.deepEqual(model.beads[0].stages[0], { stage: 'commit', status: 'unknown', reason: '<b>unknown</b>', changedFiles: [] });
-  assert.ok(model.gaps.includes('1 required test stage is not currently proven.'));
-  assert.ok(model.gaps.includes('No screenshot evidence for SPEC-x.'));
-  assert.equal(reviewEvidence({}).gaps[0], 'No scoped implementation evidence is available.');
+  assert.ok(model.gaps.includes('1 erforderliche Teststufe ist derzeit nicht belegt.'));
+  assert.ok(model.gaps.includes('Keine Screenshot-Nachweise für SPEC-x.'));
+  assert.equal(reviewEvidence({}).gaps[0], 'Keine Nachweise zur konkreten Umsetzung verfügbar.');
 });
 
 test('criterion references stay revision-specific, bounded, and separate from the owner verdict', () => {
@@ -73,7 +73,7 @@ test('criterion references stay revision-specific, bounded, and separate from th
   assert.deepEqual(model.criteria.map((item) => item.status), ['current', 'absent']);
   assert.equal(model.criteria[0].evidence[0].source, 'summary');
   assert.equal(model.criteria[0].evidence[0].ageSeconds, 3600);
-  assert.ok(model.gaps.some((gap) => gap.includes('1 approved criterion')));
+  assert.ok(model.gaps.some((gap) => gap.includes('1 freigegebene Kriterien')));
   assert.equal(model.rounds[0].verdict, 'accepted', 'the verdict remains its own fact with one criterion still absent');
   assert.equal(reviewEvidence({ results: { beads: [] } }).criteriaAvailable, false);
 });
