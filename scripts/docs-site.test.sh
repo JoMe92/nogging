@@ -143,6 +143,18 @@ for name in ("communication-model", "daily-workflow"):
     require(found is not None and (int(found.group(1)), int(found.group(2))) == diagram_size.get(f"guide-{name}.png"),
             f"home.html shows guide-{name}.png without matching size and alt text")
 
+# The retired dashboard (console-dashboard TASK-CDB-006): no link points at a heading the short
+# dashboard page or the security model no longer has.
+def slug(heading):
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+anchors = {name: {slug(h) for h in re.findall(r"^#+ (.+)$", (docs / name).read_text(), re.M)}
+           for name in ("dashboard.md", "security-model.md")}
+for page in sorted(docs.rglob("*.md")) + [docs.parent / "README.md"]:
+    for target, anchor in re.findall(r"\]\((?:[\w./-]*/)?(dashboard\.md|security-model\.md)#([\w-]+)\)", page.read_text()):
+        if page.name == target or target != "dashboard.md" and "dashboard" not in anchor:
+            continue
+        require(anchor in anchors[target], f"{page.name} links to removed heading {target}#{anchor}")
+
 if errors:
     for error in errors:
         print(f"FAIL: {error}", file=sys.stderr)

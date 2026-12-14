@@ -442,110 +442,16 @@ session can also change other worktrees' refs, hooks and config. The roots
 above narrow the working files, not the repository metadata; the mount fence
 for `openspec/` and the commit hooks remain the boundaries for that metadata.
 
-## The dashboard
+## The retired dashboard
 
-`nogg dashboard` is optional and read-only. It binds to a literal private address,
-and a network bind needs a 256-bit token that the browser trades for a signed
-cookie. It answers GET and HEAD only, checks `Host`, `Origin` and the peer address
-before serving, and sends a strict content security policy. See
-[Dashboard](dashboard.md).
-
-Who can expose it on the network:
-
-| Who | Network bind |
-|---|---|
-| The operator at a login terminal (console or SSH, also inside their own tmux) | Allowed, sees the token link, and the run is recorded. May also enable the service once, by typing the address |
-| A proven supervised session (Lead, planner, specialist, loop, orchestrator) | Refused, with the unchanged message, with or without a recorded consent or an open pairing link. Cannot enable the service. Only the Orchestration Agent may disable it or mint a pairing link (`nogg dashboard pair`) |
-| A process that breaks its ancestry: `systemd-run`, `systemd-run --pty`, `nohup`, `setsid`, `tmux new-session -d` on the shared server, a dropped session variable after a failed proof | Refused by the operator-terminal test, before a socket or a secret exists, so no token is printed |
-| A process running as the operator's user that opens a new login session (`ssh -t localhost`), writes the state files directly, or reads the secret file | Can do anything the operator can. Nogging cannot stop this |
-
-The last row is the honest limit. Every agent runs as the operator's own user, and a
-login session looks the same to the kernel whoever opened it. The operator-terminal
-test closes every path a Nogging command offers; it does not stop a same-user process
-that logs in to its own host.
-
-A `restricted` Claude or Codex session cannot write the main checkout's
-`.nogging/state/`, because its sandbox does not reach that path, so it cannot forge a
-consent either. A `restricted` Pi session has no sandbox, by decision, and relies on
-the guard extension and the rules above.
-
-The consented service (`nogg dashboard service enable`, see
-[Dashboard](dashboard.md#service)) serves only what the operator typed at a login
-terminal. Its unit refuses to run outside its own cgroup or on a consent that is not
-a `0600` file of the operator's with a private address. A same-user process can still
-write that file, start the unit, or build a cgroup with the unit's name inside its
-own delegated user-manager subtree, as in the last row. What it cannot do is hide it:
-every consent, revocation, start, stop and rotation is appended to
-`.nogging/state/dashboard/audit.jsonl`, and the service and the CLI copy each line to
-the journal (`journalctl --user -t nogg-dashboard`). The operator's user can read the
-journal but not rewrite it. Whether it survives a reboot depends on the host's
-journald storage, which `nogg dashboard status` reports.
-
-### Pairing links in a chat
-
-`nogg dashboard pair` prints a one-time link for the Orchestration Agent to send to the
-Product Owner's chat, so the link is meant to be read by whatever reads that
-transcript. What protects it is that a copy is nearly worthless: the code is good for
-one sign-in within five minutes, on the running service, under the current secret.
-The service keeps only its SHA-256 hash, and the audit trail names only the first 8
-hex digits. A used code never yields a cookie, even to two requests at the same
-moment; a HEAD or a preview never uses it up; a restart or a rotation ends it.
-
-Someone who reads the chat before the Product Owner taps needs the link *and* a route
-to the private address within those five minutes:
-
-- A same-user agent on the host already has the secret, so the link gives it nothing
-  new.
-- A reader of the Remote Control transcript elsewhere is not on the tailnet or the LAN.
-- A device on a shared LAN that also sees the chat can race the Product Owner. This is
-  the remaining case. The Product Owner's tap then shows *"already used from another
-  address"*, even on a phone that was signed in before. The audit trail shows both peer
-  addresses (`link_redeemed`, `link_replayed`), and `nogg dashboard --rotate-token`
-  ends the intruder's cookie. A device-code step would close this race, and it was left
-  out on purpose: such an intruder already sits on the private network and reads the
-  chat, and for them the plain HTTP traffic is the larger exposure.
-
-A same-user process can also talk to the control socket directly and mint links, or
-end the Product Owner's open link by minting three more. It cannot hide that: each
-mint is recorded with the caller's pid read by the kernel (`SO_PEERCRED`). The socket
-answers no other user.
-
-The cgroup condition carries most of the weight. A process that detaches from its
-parents and brings its own pseudo-terminal, such as `setsid -f script -qc '…'
-/dev/null` with the session variable removed, passes the session, stdin and
-session-server conditions; only its cgroup, which is not a login session scope, then
-refuses it. On a host without cgroups or systemd that condition is skipped, and such
-a process passes, as in the last row.
-
-The residual risks are these:
-
-- **Plain HTTP.** There is no TLS. On a shared LAN or Wi-Fi anyone who can read the
-  traffic sees the page, the cookie and, on first use, the token in the
-  `Authorization` header. With that they can read the dashboard until the token is
-  rotated. `Secure` cannot be set on a cookie over plain HTTP. Prefer a Tailscale
-  address, whose traffic is encrypted, and treat a LAN bind on a network you do not
-  control as a disclosure of everything the dashboard shows.
-- **The token link is reusable.** A browser's global history may keep the visited
-  address with its fragment, and a synced history carries it further. The token works
-  until it is rotated, and it can mint new 30-day cookies, so rotate it if such a
-  history leaves your hands. A pairing link in that history is already dead.
-- **Other services on the host address.** Cookies ignore ports, so any other HTTP
-  service on the same address receives the dashboard cookie and can replay it for
-  up to 30 days. `HttpOnly` and `SameSite` do not stop this.
-- **Loopback has no token.** Another user account on the same host can read a
-  loopback dashboard. Nogging's supported hosts are single-operator.
-- **Forwarding.** The peer check catches a forward that keeps a public source
-  address, and a loopback bind also refuses a forwarded private one. It cannot see
-  SNAT, `ssh -R` or a reverse proxy, where the peer looks local. A forward to a
-  network bind leaves the `Host` check and the token as the remaining defences. Do
-  not forward a loopback bind: it has no token, and `Host` stops only browsers.
-- **Exhausting the server.** A device on the private network can hold all 16 request
-  slots without a token, for up to about 16 seconds at a time per slot, and others
-  get 503 meanwhile. It sees no data and the server recovers by itself.
-- **What is on the page.** Bead text is scrubbed best effort, not guaranteed. Treat
-  an open dashboard like the Beads data behind it.
-- **The secret file.** Any process running as the operator can read it, including
-  an agent session with host access. Rotate it after any doubt.
+The separate `nogg dashboard` web view is retired; its views are the Console's Dashboard page,
+behind the Console's one login and one bind (see [The Console](#the-console)). It no longer adds
+a port, token, pairing link, control socket or user unit. The `nogg dashboard` shim refuses
+every command that would expose anything, and `service run` refuses so that an old unit ends
+at its next restart. `nogg doctor` and `nogg dashboard status` report what an old exposure left
+behind, and `nogg dashboard service disable` removes the unit, consent, secret and control
+socket; the Orchestration Agent reports such an exposure and disables it only when the Product
+Owner asks. The audit trail is kept and may be deleted by hand. See [Dashboard](dashboard.md).
 
 ## The Console
 
@@ -580,7 +486,7 @@ Who can do what:
 The service's unit starts `nogg console service run`, which serves only the address that
 `service enable` recorded in `.nogging/state/console/service.json`, a `0600` file in a
 `0700` directory, and refuses inside a supervised session or outside the unit's own
-cgroup. As for the dashboard, a same-user process can still write that file or start the
+cgroup. A same-user process can still write that file or start the
 unit. The operator-only gate is a policy governing Nogging's own command path, not
 an enforcement boundary against agents sharing the operator's user account. File modes,
 record checks and the service cgroup check do not prevent that user from changing the
@@ -668,7 +574,7 @@ Console counts requests. What is technical is that a link lives 5 minutes, dies 
 and replaces the previous orchestrator link. The link also passes through places Nogging
 cannot clear: the orchestrator's tool output and transcript, the Remote Control relay and
 the session's pane log, which `nogg session log` and the Console's session view can show
-while it is still valid. That is the dashboard's accepted trade-off for its pairing link.
+while it is still valid. That is an accepted trade-off.
 After a doubt, `nogg console login --rotate` ends every browser session. Before the first
 state-changing Console action, its planning decides again whether an orchestrator-opened
 Console may serve actions.

@@ -65,25 +65,25 @@ orchestrate-only and confirm that you have.
 
 With no takeover instruction you make no commit that touches `openspec/` and claim no Bead.
 
-## The dashboard link: only when the Product Owner asks (the bind ban is about the dashboard)
+## The retired dashboard and its Console replacement
 
-- Run `./scripts/nogg dashboard pair` **only when the Product Owner asks** in this conversation for
-  the dashboard link. With no such request, mint none. Send the printed link to the Product Owner
-  **once**, and to nobody else; never put it into a Bead, a commit, a file or another session. A
-  copy dies after one use or five minutes.
-- When `pair` says no dashboard service runs, give the Product Owner the one terminal command and
-  stop: `./scripts/nogg dashboard service enable --bind <tailscale address>`, typed by them.
-- Run `./scripts/nogg dashboard service disable` when asked to switch it off, and
-  `./scripts/nogg dashboard --rotate-token` when a link was already used from another address (it
-  signs every browser out, so say so).
+- When the Product Owner asks for the dashboard, create one Console login link and send it only
+  in your reply. Do not send a link without a request. Send exactly the link `console login`
+  printed, unmodified, then tell the Product Owner to open Dashboard (`#/dashboard`) after signing
+  in. Never append to the link or rebuild it.
+- The link goes only into your reply: never into a Bead, a commit, a file, a notification, a
+  session send or another session.
+- If `nogg doctor` or `nogg dashboard status` shows a retired dashboard exposure, tell the Product
+  Owner. Run `nogg dashboard service disable` only when they ask.
 
-You **never**:
+You never:
 
-- read the dashboard secret file (`<state>/dashboard/secret`), or build or send a `#token=` link;
-- run `./scripts/nogg dashboard service enable` or `service run`;
-- run `systemctl` on the dashboard unit (`start`, `enable`, `restart`, `edit` or any other verb);
+- run `nogg dashboard pair`, `nogg dashboard service enable` or `nogg dashboard service run`;
+- read the dashboard secret;
+- run `systemctl` on a dashboard or Console unit, with any verb;
 - write the dashboard consent file or its unit file;
-- start a network bind, with `--bind` or any other way.
+- start a network bind, with `--bind` or any other way, for the dashboard;
+- use a wildcard (`0.0.0.0`, `::`) or a public address for any bind.
 
 ## The Console: you may start and configure it for the Product Owner
 

@@ -42,6 +42,26 @@ dashboard and Console) are in `.nogging/launch-prompts/orchestrator.md`, the sam
 orchestrator reads; the Claude entry point `.claude/commands/orchestrate.md` carries the matching
 operator-facing detail.
 
+## The retired dashboard and its Console replacement
+
+- When the Product Owner asks for the dashboard, create one Console login link and send it only
+  in your reply. Do not send a link without a request. Send exactly the link `console login`
+  printed, unmodified, then tell the Product Owner to open Dashboard (`#/dashboard`) after signing
+  in. Never append to the link or rebuild it.
+- The link goes only into your reply: never into a Bead, a commit, a file, a notification, a
+  session send or another session.
+- If `nogg doctor` or `nogg dashboard status` shows a retired dashboard exposure, tell the Product
+  Owner. Run `nogg dashboard service disable` only when they ask.
+
+You never:
+
+- run `nogg dashboard pair`, `nogg dashboard service enable` or `nogg dashboard service run`;
+- read the dashboard secret;
+- run `systemctl` on a dashboard or Console unit, with any verb;
+- write the dashboard consent file or its unit file;
+- start a network bind, with `--bind` or any other way, for the dashboard;
+- use a wildcard (`0.0.0.0`, `::`) or a public address for any bind.
+
 ## Giving the orchestrator a takeover task
 
 To have it do one task directly, type — in the orchestrator session — exactly one of:

@@ -11,8 +11,8 @@ specialist work, see [Pi as the primary runtime](pi-primary.md); to compare what
 enforces, and with which mechanism, and where OS isolation exists, see
 [agent capabilities by runtime](agent-capabilities.md).
 
-To follow the work in a browser or on a phone, see the [dashboard](dashboard.md), an
-optional read-only web view of Beads, their graph, sessions, tokens, commits and tests.
+The former `nogg dashboard` is retired; its history views are the Console's Dashboard page
+([what moved where](dashboard.md)).
 To watch every agent in the repository live, open a session's output and see how launches
 are routed, behind a login, see the [Console](console.md). It opens on the read-only
 [Cockpit](console.md#cockpit), which lists what needs you and shows the system's health, delivery,
