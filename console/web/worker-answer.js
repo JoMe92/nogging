@@ -111,6 +111,14 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
   const textField = field({ id: `${id}-text`, label: 'Or answer in your own words', control: text, live: true, counter: `0 / ${ANSWER_BYTES} bytes` });
   const send = button({ label: 'Review and send answer', variant: 'primary' });
   const result = el('p', { class: 'inbox-note', role: 'status' });
+  // The completion of a sent answer (TASK-CUX-007): it names this session and stays when the reading
+  // that follows shows the question resolved, until the owner starts another answer here.
+  const completion = el('div', { class: 'inbox-answer-done' });
+  let completed = null;
+  const showCompletion = () => {
+    clear(completion);
+    if (completed) completion.append(notice({ kind: 'success', title: `Answer sent to ${name}` }, completed));
+  };
   let model = answerModel(null);
   let observation = null;
   let draft = { kind: 'free', option: null, text: '' };
@@ -123,6 +131,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
   };
   text.addEventListener('input', () => {
     if (text.value) draft.kind = 'free';
+    if (completed) { completed = null; showCompletion(); }
     sync();
   });
   send.addEventListener('click', async () => {
@@ -142,7 +151,12 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
       // A failed call may have reached nogg: its retry is the same action, which nogg reconciles.
       // Anything else sent nothing, so the next click is a new action.
       if (ended?.state !== 'failed') keys.delete(keyOf);
-      if (ended?.state === 'done') reload();
+      if (ended?.state === 'done') {
+        completed = outcomeText(ended);
+        result.textContent = '';
+        showCompletion();
+        reload();
+      }
     } finally {
       setBusy(send, false);
     }
@@ -156,6 +170,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
       radio.addEventListener('change', () => {
         draft = { ...draft, kind: 'option', option: index + 1 };
         result.textContent = '';
+        if (completed) { completed = null; showCompletion(); }
       });
       return el('div', { class: 'inbox-answer-option' }, radio, ' ', el('label', { for: `${id}-o${index + 1}` }, option));
     }));
@@ -182,7 +197,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
     } else if (model.reason && !(model.receipt && model.reason === REASON_TEXT.no_question)) {
       node.append(el('p', { class: 'inbox-note' }, model.reason));
     }
-    node.append(result);
+    node.append(completion, result);
     if (model.discussion) {
       node.append(el('p', { class: 'inbox-note' }, el('a', { href: model.discussion }, 'Discuss this in a new private draft'),
         ' — a new Planner chat. Nothing from this question is copied into it.'));
