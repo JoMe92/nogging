@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# The dashboard's Python tests: every scripts/lib/dashboard_*_test.py, by glob, so a
-# later change adds a test file with no wiring. Offline: no Dolt, no real `bd`, no
-# sleeps. An installed copy ships no test file and skips them.
+# Console-shared dashboard data helpers and retirement tests. The glob keeps new
+# focused Python coverage wired in without shipping tests to consumer installs.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
