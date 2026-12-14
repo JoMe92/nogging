@@ -109,7 +109,7 @@ test('A change opens into its Beads', () => {
   assert.equal(blocks.length, 1);
   const back = find(made.root, (n) => hasClass(n, 'graph-back'));
   assert.ok(!back.hasAttribute('hidden'));
-  assert.match(textOf(back), /Back to all changes/);
+  assert.match(textOf(back), /Zurück zu allen Änderungen/);
   back.listeners.click[0]();
   assert.equal(made.state().open, null);
   assert.equal(groups(made).length, data.clusters.length);
@@ -126,7 +126,7 @@ test('A node is reached by keyboard', () => {
   const panel = panelOfPage(made);
   assert.ok(panel, 'Enter opens the panel');
   const text = textOf(panel);
-  for (const part of ['SPEC-b', 'A saved filter survives a reload', 'In progress', 'Depends on', 'SPEC-a', '(blocks)', 'TASK-BRF-002']) {
+  for (const part of ['SPEC-b', 'A saved filter survives a reload', 'In Arbeit', 'Depends on', 'SPEC-a', '(blocks)', 'TASK-BRF-002']) {
     assert.ok(text.includes(part), `the panel shows ${part}`);
   }
   const edge = find(panel, (n) => n.tag === 'a' && textOf(n) === 'SPEC-a');
@@ -353,7 +353,7 @@ test('A drag moves the map with the pointer and a pinch zooms about its middle',
 test('The buttons zoom and fit the drawn map', () => {
   const made = page(example().data);
   const fitted = made.state().box;
-  const [plus, minus, fit] = findAll(made.root, (n) => n.tag === 'button' && ['Zoom in', 'Zoom out', 'Fit the map'].includes(n.getAttribute('aria-label')));
+  const [plus, minus, fit] = findAll(made.root, (n) => n.tag === 'button' && ['Vergrößern', 'Verkleinern', 'Karte einpassen'].includes(n.getAttribute('aria-label')));
   plus.listeners.click[0]();
   assert.ok(made.state().box.width < fitted.width);
   minus.listeners.click[0]();
@@ -458,18 +458,18 @@ test('Phone Graph switches to the filtered text list', () => {
   const button = (label) => find(made.root, (n) => n.tag === 'button' && textOf(n) === label);
   const switcher = find(made.root, (n) => hasClass(n, 'graph-phone-view'));
   assert.equal(switcher.getAttribute('role'), 'group');
-  assert.equal(switcher.getAttribute('aria-label'), 'Graph view');
-  assert.equal(button('Map view').getAttribute('aria-pressed'), 'true');
-  assert.equal(button('List view').getAttribute('aria-pressed'), 'false');
+  assert.equal(switcher.getAttribute('aria-label'), 'Graphansicht');
+  assert.equal(button('Kartenansicht').getAttribute('aria-pressed'), 'true');
+  assert.equal(button('Listenansicht').getAttribute('aria-pressed'), 'false');
   const listIds = () => findAll(find(made.root, (n) => hasClass(n, 'graph-list')),
     (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').map((n) => textOf(find(n, (child) => child.tag === 'a')));
   made.setFilter('change:board-filters');
   const beadIds = beads(made).map((node) => node.getAttribute('data-id'));
   assert.deepEqual(beadIds, ['SPEC-a', 'SPEC-b']);
-  button('List view').listeners.click[0]();
+  button('Listenansicht').listeners.click[0]();
   assert.equal(made.root.getAttribute('data-phone-view'), 'list');
-  assert.equal(button('List view').getAttribute('aria-pressed'), 'true');
-  assert.equal(button('Map view').getAttribute('aria-pressed'), 'false');
+  assert.equal(button('Listenansicht').getAttribute('aria-pressed'), 'true');
+  assert.equal(button('Kartenansicht').getAttribute('aria-pressed'), 'false');
   assert.deepEqual(listIds(), beadIds, 'the list follows the same filtered nodes as the map');
   made.setFilter('open');
   assert.deepEqual(listIds(), ['SPEC-b', 'SPEC-c'], 'changing the filter refreshes the phone list');
@@ -482,15 +482,15 @@ test('Switching views preserves the selected node', () => {
   const box = made.state().box;
   const listIds = () => findAll(find(made.root, (n) => hasClass(n, 'graph-list')),
     (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').map((n) => textOf(find(n, (child) => child.tag === 'a')));
-  button('List view').listeners.click[0]();
+  button('Listenansicht').listeners.click[0]();
   assert.equal(made.state().selected, 'SPEC-b');
   assert.ok(panelOfPage(made), 'the selected Bead panel remains available beside the list');
-  assert.equal(button('List view').getAttribute('aria-pressed'), 'true');
+  assert.equal(button('Listenansicht').getAttribute('aria-pressed'), 'true');
   assert.ok(listIds().includes('SPEC-b'), 'the selected Bead remains in the list');
   assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Selected on map');
-  button('Map view').listeners.click[0]();
+  button('Kartenansicht').listeners.click[0]();
   assert.equal(made.state().selected, 'SPEC-b');
-  assert.equal(button('Map view').getAttribute('aria-pressed'), 'true');
+  assert.equal(button('Kartenansicht').getAttribute('aria-pressed'), 'true');
   assert.ok(hasClass(made.element('SPEC-b'), 'graph-selected'), 'the selected Bead remains marked on the map');
   assert.deepEqual(made.state().box, box, 'switching views keeps the map framing');
   made.setPhoneView('list');
@@ -502,7 +502,7 @@ test('Switching views preserves the selected node', () => {
 
 test('A phone Graph keeps its list choice and selected Bead on refresh', () => {
   const made = page(example().data, { width: 360, selected: 'SPEC-b' });
-  const listButton = find(made.root, (n) => n.tag === 'button' && textOf(n) === 'List view');
+  const listButton = find(made.root, (n) => n.tag === 'button' && textOf(n) === 'Listenansicht');
   listButton.listeners.click[0]();
   const next = example().data;
   next.nodes.find((node) => node.id === 'SPEC-b').title = 'A refreshed selected Bead';
@@ -516,7 +516,7 @@ test('A phone Graph keeps its list choice and selected Bead on refresh', () => {
 
 test('A selected closed Bead stays available in the phone list', () => {
   const made = page(example().data, { width: 360, selected: 'SPEC-a' });
-  const listButton = find(made.root, (n) => n.tag === 'button' && textOf(n) === 'List view');
+  const listButton = find(made.root, (n) => n.tag === 'button' && textOf(n) === 'Listenansicht');
   assert.equal(made.state().filter, 'all', 'the selected closed Bead is not lost to the phone Open only filter');
   listButton.listeners.click[0]();
   const selected = find(made.root, (n) => hasClass(n, 'graph-list-selected'));

@@ -6,6 +6,7 @@
 // Below the groups, "What each agent may do" shows /api/v1/capabilities (TASK-PPR-001): per agent
 // the isolation answer in words and the answers that are not `yes` with their enforcing control.
 import { registerView } from '../router.js';
+import { DEFAULT_LOCALE, message, statusMessage } from '../messages.js';
 import { createLiveClient } from '../live.js';
 import { el, clear } from '../dom.js';
 import {
@@ -24,9 +25,10 @@ export const CAPABILITIES_POLL_MS = 60_000;
 
 /** The state of a card: a chip with the state word, then the note ("idle · needs input"). */
 function statusLine(session, nowMs) {
-  const word = sessionState(session);
+  const word = statusMessage(sessionState(session));
+  const tail = stateText(session, { nowMs, locale: DEFAULT_LOCALE }).split(' · ').slice(1).join(' · ');
   return el('p', { class: 'card-status' },
-    chip({ kind: 'status', value: stateColour(session), text: word }), stateText(session, { nowMs }).slice(word.length));
+    chip({ kind: 'status', value: stateColour(session), text: word }), tail ? ` · ${tail}` : '');
 }
 
 function card(session, nowMs, { nested = false } = {}) {
@@ -149,7 +151,7 @@ export function freshness(answer, nowMs) {
 export function agentsNodes(answer, nowMs) {
   if (answer.error && !answer.data) {
     return [errorState({
-      title: 'The session list is not available',
+      title: message('work.sessionListError'),
       text: `${answer.error.message}. The Console tries again every 15 seconds.`,
       hint: 'nogg api sessions',
     }), capabilitiesSection(answer.capabilities)].filter(Boolean);
@@ -161,8 +163,8 @@ export function agentsNodes(answer, nowMs) {
   ], { stale: Boolean(answer.stale) })];
   if (isEmpty(answer.data) && !(answer.loops?.loops?.length > 0)) {
     nodes.push(emptyState({
-      title: 'No agent is running',
-      text: 'Nothing is listed yet. Start an agent with',
+      title: message('work.noAgent'),
+      text: message('work.noAgentsText'),
       hint: 'nogg session launch',
     }));
     return [...nodes, capabilitiesSection(answer.capabilities)].filter(Boolean);
@@ -175,7 +177,7 @@ export function agentsNodes(answer, nowMs) {
 let stopPolling = null;
 
 registerView('agents', {
-  title: 'Agents',
+  title: message('work.agents'),
   render(container) {
     const body = el('div', { class: 'agents' });
     const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
@@ -196,7 +198,7 @@ registerView('agents', {
       if (closed) return;
       clear(body);
       if (answer === null) {
-        body.appendChild(loadingState({ title: 'Loading…', text: 'Reading the session list.' }));
+        body.appendChild(loadingState({ title: message('work.loading'), text: message('work.loadingSessions') }));
         return;
       }
       body.append(...agentsNodes({ ...answer, loops, capabilities }, Date.now()));

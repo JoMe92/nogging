@@ -41,7 +41,7 @@ test('A failed first Board read presents its diagnostic once with retry guidance
     assert.ok(state, 'the first failed read uses the shared error state');
     assert.equal(state.getAttribute('role'), 'alert');
     assert.match(textOf(state), /The ticket source failed\./);
-    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /versucht es gleich erneut/);
     assert.match(textOf(state), /nogg api tickets/);
   } finally {
     getView('board').leave();
@@ -67,7 +67,7 @@ test('A successful response without Board data also presents one diagnostic', as
     assert.equal(textOf(find(container, (node) => hasClass(node, 'freshness'))), '');
     const state = find(container, (node) => hasClass(node, 'ds-state-error'));
     assert.equal(state.getAttribute('role'), 'alert');
-    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /versucht es gleich erneut/);
     assert.match(textOf(state), /nogg api tickets/);
   } finally {
     getView('board').leave();
@@ -106,7 +106,7 @@ test('The Board tabs are the shared tabs and a card is a shared card', () => {
   assert.ok(hasClass(nav, 'ds-tabs'));
   const current = findAll(nav, (n) => n.getAttribute('aria-current') === 'page');
   assert.equal(current.length, 1);
-  assert.match(textOf(current[0]), /^Open 1/);
+  assert.match(textOf(current[0]), /^Offen 1/);
   const article = card(ticket);
   assert.equal(article.tag, 'article');
   assert.ok(hasClass(article, 'ds-card') && hasClass(article, 'ticket-card'));
@@ -255,21 +255,21 @@ test('The picked column survives a repaint and Reopen stays on the Closed card',
   const tickets = [ticket, closed];
   const current = (strip) => textOf(find(strip, (n) => n.getAttribute('aria-current') === 'page'));
   const [first] = columnsNodes(tickets, () => {});
-  assert.match(current(first), /^Open 1/);
-  const closedTab = findAll(first, (n) => n.tag === 'a').find((n) => /^Closed/.test(textOf(n)));
+  assert.match(current(first), /^Offen 1/);
+  const closedTab = findAll(first, (n) => n.tag === 'a').find((n) => /^Geschlossen/.test(textOf(n)));
   let repainted = 0;
   const [again] = columnsNodes(tickets, () => { repainted += 1; });
-  const tab = findAll(again, (n) => n.tag === 'a').find((n) => /^Closed/.test(textOf(n)));
+  const tab = findAll(again, (n) => n.tag === 'a').find((n) => /^Geschlossen/.test(textOf(n)));
   fire(tab, 'click');
   assert.equal(repainted, 1);
   assert.ok(closedTab);
   const [after, , grid] = columnsNodes(tickets, () => {});
-  assert.match(current(after), /^Closed 1/, 'the picked column is shown again');
+  assert.match(current(after), /^Geschlossen 1/, 'the picked column is shown again');
   const reopen = findAll(grid, (n) => n.tag === 'button').map(textOf);
   assert.deepEqual(reopen, [], 'a card without an act handler carries no control');
   const [, , withActs] = columnsNodes(tickets, () => {}, () => {});
   assert.ok(findAll(withActs, (n) => n.tag === 'button').some((n) => textOf(n) === 'Reopen'), 'Reopen is a button, so the keyboard reaches it');
   const [reset] = columnsNodes([ticket], () => {});
-  const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Open/.test(textOf(n)));
+  const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Offen/.test(textOf(n)));
   fire(open, 'click');
 });

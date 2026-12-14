@@ -9,6 +9,7 @@
 // lists the same Beads as text. The page reads /api/v1/graph, which the server answers from one
 // refresher, every 60 seconds while it is open, and changes nothing.
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, svg, clear } from '../dom.js';
 import { button, card, chip, emptyState, field, input, notice, pageHeading, select as selectNode, table, time } from '../components.js';
 import { readJson, freshnessText } from '../ticket-read.js';
@@ -80,14 +81,14 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   let panelHeading = null;
 
   const where = el('p', { class: 'graph-where', 'aria-live': 'polite' });
-  const back = button({ label: 'Back to all changes', class: 'graph-back', hidden: true, on: { click: () => api.back() } });
-  const controls = el('div', { class: 'graph-controls', role: 'group', 'aria-label': 'Zoom' },
-    button({ label: '+', 'aria-label': 'Zoom in', on: { click: () => api.zoom(ZOOM_STEP) } }),
-    button({ label: '−', 'aria-label': 'Zoom out', on: { click: () => api.zoom(1 / ZOOM_STEP) } }),
-    button({ label: 'Fit', 'aria-label': 'Fit the map', on: { click: () => api.fit() } }));
-  const viewSwitch = el('div', { class: 'graph-phone-view', role: 'group', 'aria-label': 'Graph view' },
-    button({ label: 'Map view', 'aria-pressed': 'true', on: { click: () => api.setPhoneView('map') } }),
-    button({ label: 'List view', 'aria-pressed': 'false', on: { click: () => api.setPhoneView('list') } }));
+  const back = button({ label: message('work.backChanges'), class: 'graph-back', hidden: true, on: { click: () => api.back() } });
+  const controls = el('div', { class: 'graph-controls', role: 'group', 'aria-label': message('work.zoom') },
+    button({ label: '+', 'aria-label': message('work.zoomIn'), on: { click: () => api.zoom(ZOOM_STEP) } }),
+    button({ label: '−', 'aria-label': message('work.zoomOut'), on: { click: () => api.zoom(1 / ZOOM_STEP) } }),
+    button({ label: message('work.fit'), 'aria-label': message('work.fit'), on: { click: () => api.fit() } }));
+  const viewSwitch = el('div', { class: 'graph-phone-view', role: 'group', 'aria-label': message('work.graphView') },
+    button({ label: message('work.mapView'), 'aria-pressed': 'true', on: { click: () => api.setPhoneView('map') } }),
+    button({ label: message('work.listView'), 'aria-pressed': 'false', on: { click: () => api.setPhoneView('list') } }));
   const edgeLayer = svg('g', { class: 'graph-edges', 'aria-hidden': 'true' });
   const itemLayer = svg('g', { class: 'graph-items' });
   const map = svg('svg', {
@@ -104,7 +105,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   const textSummary = el('p', { class: 'graph-text-summary' });
   const textList = el('ul', { class: 'graph-text-list' });
   const textAlternative = el('details', { class: 'graph-text' },
-    el('summary', null, 'Text alternative of the map'), textSummary, textList);
+    el('summary', null, message('work.textAlternative')), textSummary, textList);
 
   const slider = input({
     type: 'range', class: 'graph-timeline', min: '0', max: '0', step: '1', value: '0',
@@ -124,7 +125,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   const listCount = el('p', { class: 'graph-list-count' });
   const listSlot = el('div', { class: 'graph-list-slot' });
   const list = el('section', { class: 'graph-list', 'aria-labelledby': 'graph-list-title' },
-    el('h2', { id: 'graph-list-title', class: 'graph-list-title' }, 'List view'), listCount, listSlot);
+    el('h2', { id: 'graph-list-title', class: 'graph-list-title' }, message('work.listView')), listCount, listSlot);
   const root = el('div', { class: 'graph' },
     historyBar, el('div', { class: 'graph-toolbar' }, back, where, roadmapLink, viewSwitch, controls), empty, textAlternative, body, list);
   root.setAttribute('data-phone-view', phoneView);
@@ -580,9 +581,9 @@ export function graphNotes(data) {
 let stopPolling = null;
 
 registerView('graph', {
-  title: 'Graph',
+  title: message('work.graph'),
   render(container, params) {
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const notes = el('div', { class: 'graph-notes' });
     const page = createGraphPage({ selected: params?.node ?? null, width: globalThis.innerWidth, change: selectedChange(), onChange: selectChange });
     page.root.setAttribute('hidden', '');

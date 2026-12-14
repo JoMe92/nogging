@@ -42,7 +42,7 @@ test('Both addresses open Agents', () => {
     assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['agents'], hash);
   }
   const agents = getView('agents');
-  assert.equal(agents.title, 'Agents');
+  assert.equal(agents.title, 'Agenten');
   assert.equal(typeof agents.render, 'function');
   assert.equal(getView('overview'), undefined, 'the old view name is gone; only the address stays');
 });

@@ -211,7 +211,7 @@ test('after a cold restart the same answer gives the same queue and the writer h
   const writer = createQueueWriter({ shown: () => again, run: async () => ({}), show: () => {}, reread: async () => {} });
   assert.deepEqual(writer.state, { busy: false, pending: null, note: null });
   const unavailable = queueNodes(null);
-  assert.match(textOf(unavailable[0]), /The queue is not available/);
+  assert.match(textOf(unavailable[0]), /Warteschlange ist nicht verfügbar/);
 });
 
 test('ticket.queue takes only its fields, runs nogg ticket queue with them in the grant and reads the roadmap once', async () => {

@@ -1,14 +1,15 @@
 // The board, roadmap and ticket views' pure model: columns, filters, card and stage text,
 // progress and text cleaning. No DOM here, so the node tests run it on the shared examples.
 // Every string is shown by a view with a text node; nothing in this file builds markup.
+import { DEFAULT_LOCALE, message, statusMessage } from './messages.js';
 
 /** The status columns of design Decision 1, in display order. */
 export const COLUMNS = Object.freeze([
-  { status: 'open', title: 'Open' },
-  { status: 'in_progress', title: 'In progress' },
-  { status: 'blocked', title: 'Blocked' },
-  { status: 'deferred', title: 'Deferred' },
-  { status: 'closed', title: 'Closed' },
+  { status: 'open', get title() { return statusMessage('open'); } },
+  { status: 'in_progress', get title() { return statusMessage('in_progress'); } },
+  { status: 'blocked', get title() { return statusMessage('blocked'); } },
+  { status: 'deferred', get title() { return message('work.deferred'); } },
+  { status: 'closed', get title() { return statusMessage('closed'); } },
 ]);
 
 /** The kind filter: the value is what `nogg api tickets` calls the kind (`all` shows both). */
@@ -43,7 +44,7 @@ export function stageLabel(stage) {
 export function statusLabel(status) {
   const known = COLUMNS.find((column) => column.status === status);
   if (known) return known.title;
-  return typeof status === 'string' && status ? status.replace(/_/g, ' ').slice(0, 24) : 'Unknown';
+  return typeof status === 'string' && status ? statusMessage(status, DEFAULT_LOCALE).replace(/_/g, ' ').slice(0, 24) : message('work.unknown');
 }
 
 /** "P2", or "" when the priority is missing. */

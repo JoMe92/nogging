@@ -24,3 +24,13 @@ test('Planner, device, and Settings messages default to German and retain Englis
   assert.equal(message('settings.modelsTier'), 'Modelle pro Stufe');
   assert.equal(message('settings.modelsTier', {}, 'en'), 'Models per tier');
 });
+
+test('Work routes share German status, route, freshness, and empty-state messages', () => {
+  assert.equal(message('work.board'), 'Funktionen');
+  assert.equal(message('work.roadmap'), 'Roadmap');
+  assert.equal(message('work.deferred'), 'Zurückgestellt');
+  assert.equal(message('work.loading'), 'Wird geladen …');
+  assert.equal(message('work.updated', { age: 'vor 2 min' }), 'Aktualisiert: vor 2 min');
+  assert.equal(message('work.unavailable', { what: 'Graph' }), 'Graph ist nicht verfügbar');
+  assert.equal(message('work.loading', {}, 'en'), 'Loading…');
+});

@@ -16,7 +16,7 @@ const ids = (column) => column.tickets.map((t) => t.id);
 
 test('the five status columns are in order and hold their Beads', () => {
   const columns = boardColumns(TICKETS, { ...DEFAULT_FILTERS, kind: 'all' });
-  assert.deepEqual(columns.map((c) => c.title), ['Open', 'In progress', 'Blocked', 'Deferred', 'Closed']);
+  assert.deepEqual(columns.map((c) => c.title), ['Offen', 'In Arbeit', 'Blockiert', 'Zurückgestellt', 'Geschlossen']);
   assert.deepEqual(columns.map((c) => c.status), COLUMNS.map((c) => c.status));
   assert.deepEqual(ids(columns[0]), ['SPEC-ab12', 'SPEC-ef56', 'SPEC-kl12']);
   assert.deepEqual(ids(columns[1]), ['SPEC-e002']);
@@ -95,9 +95,9 @@ test('stages and statuses read as words, and an unknown one shows its own name',
     ['No plan yet', 'Planning', 'Planner ended', 'Plan review', 'In work', 'Review', 'Done']);
   assert.equal(stageLabel('shiny-new-stage'), 'shiny-new-stage');
   assert.equal(stageLabel(null), '');
-  assert.equal(statusLabel('in_progress'), 'In progress');
+  assert.equal(statusLabel('in_progress'), 'In Arbeit');
   assert.equal(statusLabel('hooked_up'), 'hooked up');
-  assert.equal(statusLabel(undefined), 'Unknown');
+  assert.equal(statusLabel(undefined), 'Unbekannt');
 });
 
 test('a ticket link and the detail fields', () => {

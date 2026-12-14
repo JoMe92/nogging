@@ -4,6 +4,7 @@
 // rows of the list view, and the viewBox arithmetic of fit, zoom, pan and pinch. The positions come
 // from `nogg api graph`; nothing here lays anything out or changes any state.
 import { plainText, statusLabel, ticketHref } from './ticket-format.js';
+import { message } from './messages.js';
 
 export const POLL_MS = 60_000;
 /** One press of "+" or "−", or one notch of the wheel. */
@@ -86,7 +87,7 @@ export function filterChoices(data) {
     .filter((cluster) => cluster?.kind === 'change' && typeof cluster.id === 'string')
     .map((cluster) => ({ value: cluster.id, label: `Change ${text(cluster.label, 120)}` }))
     .sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
-  return [{ value: FILTER_OPEN, label: 'Open only' }, { value: FILTER_ALL, label: 'All' }, ...changes];
+  return [{ value: FILTER_OPEN, label: message('work.openOnly') }, { value: FILTER_ALL, label: message('work.all') }, ...changes];
 }
 
 /** A filter the answer knows, else "All". */

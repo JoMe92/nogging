@@ -10,6 +10,7 @@
 // no control. On a phone one column shows at a time. Every string from the answer goes in as
 // text (dom.js).
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
   badge, button, card as cardBox, chip as chipNode, errorState, field, input, notice, pageHeading, select as selectNode,
@@ -166,7 +167,7 @@ export function columnsNodes(tickets, onPick, onAct = null) {
     el('h2', { id: `column-${column.status}`, class: 'group-title' }, column.title,
       badge(column.tickets.length)),
     column.tickets.length === 0
-      ? el('p', { class: 'group-empty' }, 'None.')
+      ? el('p', { class: 'group-empty' }, message('work.none'))
       : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct }))))));
   const scrollHint = el('p', { class: 'board-scroll-hint' }, 'Scroll horizontally to see all columns.');
   return [strip, scrollHint, grid];
@@ -247,13 +248,13 @@ export function newTicketForm({ isClosed, onCreated }) {
 let stopPolling = null;
 
 registerView('board', {
-  title: 'Board',
+  title: message('work.board'),
   render(container, params = {}) {
     if (['open', 'in_progress', 'blocked', 'deferred', 'closed'].includes(params.status)) {
       filters = { ...DEFAULT_FILTERS, kind: params.kind === 'all' ? 'all' : DEFAULT_FILTERS.kind, status: params.status };
       activeColumn = params.status;
     }
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const bar = el('div', { class: 'board-filters' });
     const body = el('div', { class: 'board' });
     let answer = null;
@@ -265,7 +266,7 @@ registerView('board', {
       },
     });
     const acted = notice({ kind: 'info', class: 'plan-progress board-acted', 'aria-live': 'polite' });
-    container.append(pageHeading('Board', { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
+    container.append(pageHeading(message('work.board'), { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
     let timer = null;
 
     // One act on a card: its ticket's controls are disabled until it ends; then the board is read
@@ -295,7 +296,7 @@ registerView('board', {
       if (answer?.failure && !answer.data) {
         clear(bar);
         clear(body);
-        body.appendChild(errorState({ title: 'The board is not available', text: `${answer.failure} The Console tries again shortly.`, hint: 'nogg api tickets' }));
+        body.appendChild(errorState({ title: message('work.unavailable', { what: message('work.board') }), text: `${answer.failure} ${message('work.retry')}`, hint: 'nogg api tickets' }));
         return;
       }
       if (!answer?.data) return;

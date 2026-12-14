@@ -2,6 +2,7 @@
 // the freshness line. The routes answer from the server's single refreshers, so a browser
 // causes no process; this file only fetches.
 import { formatAge } from './format.js';
+import { message, relativeAgeText } from './messages.js';
 
 /**
  * One GET of a Console route. Resolves with the route's body, or `{failure, status}` with a
@@ -29,7 +30,7 @@ export async function readJson(path) {
 /** "Updated 40 s ago", with the stale note when the last refresh failed. */
 export function freshnessText(body, nowMs, what) {
   const age = formatAge(body?.fetched_at, nowMs);
-  const parts = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
-  if (body?.stale) parts.push(`the last refresh failed; showing the last good ${what}`);
+  const parts = [age ? message('work.updated', { age: relativeAgeText(age) }) : message('work.notRead')];
+  if (body?.stale) parts.push(message('work.stale', { what }));
   return parts.join(' · ');
 }

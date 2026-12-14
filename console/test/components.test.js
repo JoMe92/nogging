@@ -180,7 +180,7 @@ test('The Agents page is built from the shared components', () => {
   for (const name of ['ds-card', 'ds-chip-agent-claude', 'ds-chip-agent-codex', 'ds-chip-status-limit', 'ds-chip-status-idle', 'ds-badge']) assert.ok(classes.has(name), name);
   for (const legacy of ['badge', 'card', 'group-count']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
   const status = find(nodes, (n) => hasClass(n, 'card-status'));
-  assert.equal(textOf(status), 'idle · usage limit', 'the state word first, then its note');
+  assert.equal(textOf(status), 'Bereit · Nutzungslimit', 'the state word first, then its note');
   assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0, 'a terminal title stays text');
 });
 

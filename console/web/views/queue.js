@@ -7,6 +7,7 @@
 // again when it ends. The selection preview only reads. It polls /api/v1/roadmap, which the server
 // answers from one refresher, every 60 seconds while the page is open. Every string goes in as text.
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import { button, card, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
@@ -76,7 +77,7 @@ export function moveMenu(model, change, onMove, busy) {
  */
 export function queueNodes(model, ctx = {}) {
   if (!model) {
-    return [emptyState({ title: 'The queue is not available', text: 'This Console has no queue to show yet.', hint: 'nogg api roadmap' })];
+    return [emptyState({ title: message('work.unavailable', { what: message('work.queue') }), text: message('work.noQueue'), hint: 'nogg api roadmap' })];
   }
   const full = { ...ctx, model };
   return [
@@ -113,7 +114,7 @@ let stopPolling = null;
 registerView('queue', {
   render(container) {
     stopPolling?.();
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const body = el('div', { class: 'queue' });
     container.append(pageHeading('Queue', { actions: [el('a', { href: '#/roadmap', class: 'ds-btn ds-btn-quiet' }, 'Open the roadmap'),
       el('a', { href: '#/automation', class: 'ds-btn ds-btn-quiet' }, 'Automation')] }),

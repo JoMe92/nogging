@@ -85,7 +85,7 @@ test('The panel shows a Bead as it was on the day', () => {
   const data = historyGraph();
   const past = historyOf(data, { day: dayNumber('2026-10-01') });
   const panel = panelOf(data, 'SPEC-h2', past);
-  assert.deepEqual([panel.status, panel.statusText, panel.closed], ['open', 'Open', null], 'not closed yet that day');
+  assert.deepEqual([panel.status, panel.statusText, panel.closed], ['open', 'Offen', null], 'not closed yet that day');
   assert.deepEqual(panel.neededBy.map((entry) => entry.id), ['SPEC-h3']);
   assert.equal(panelOf(data, 'SPEC-h4', past), null, 'a Bead not created yet has no panel');
   assert.equal(panelOf(data, 'SPEC-h2').closed, '2026-10-05T17:00:00Z');
@@ -141,10 +141,10 @@ test('A phone opens on open work', () => {
   assert.equal(defaultFilter(undefined), FILTER_ALL, 'an unknown width is not a phone');
 });
 
-test('The filters are "Open only", "All" and each change', () => {
+test('The filters are "Nur offene", "Alle" and each change', () => {
   const data = historyGraph();
   assert.deepEqual(filterChoices(data), [
-    { value: 'open', label: 'Open only' }, { value: 'all', label: 'All' },
+    { value: 'open', label: 'Nur offene' }, { value: 'all', label: 'Alle' },
     { value: 'change:alpha', label: 'Change alpha' }, { value: 'change:beta', label: 'Change beta' },
   ]);
   assert.equal(knownFilter(data, 'change:beta'), 'change:beta');
@@ -180,7 +180,7 @@ test('The list matches the map', () => {
   }
   const past = listRows(data, historyOf(data, { day: dayNumber('2026-10-01') }), 'change:alpha');
   assert.deepEqual(past.map((row) => [row.id, row.statusText, row.closed]),
-    [['SPEC-h1', 'Closed', '2026-09-28T17:00:00Z'], ['SPEC-h2', 'Open', null], ['SPEC-h3', 'Open', null]], 'a closing time only once closed');
+    [['SPEC-h1', 'Geschlossen', '2026-09-28T17:00:00Z'], ['SPEC-h2', 'Offen', null], ['SPEC-h3', 'Offen', null]], 'a closing time only once closed');
   assert.deepEqual([past[0].change, past[0].href, past[0].created], ['alpha', '#/ticket/SPEC-h1', '2026-09-20T09:00:00Z']);
 });
 
@@ -272,7 +272,7 @@ test('A phone opens on open work', () => {
   assert.equal(phone.state().filter, 'open');
   assert.equal(filterSelect(phone).value, 'open');
   assert.deepEqual(findAll(filterSelect(phone), (n) => n.tag === 'option').map((n) => [n.getAttribute('value'), textOf(n)]),
-    [['open', 'Open only'], ['all', 'All'], ['change:alpha', 'Change alpha'], ['change:beta', 'Change beta']]);
+    [['open', 'Nur offene'], ['all', 'Alle'], ['change:alpha', 'Change alpha'], ['change:beta', 'Change beta']]);
   assert.deepEqual(findAll(phone.root, (n) => hasClass(n, 'graph-group')).map((n) => n.getAttribute('data-id')), ['change:alpha', 'change:beta'],
     'the tickets, all closed, are not shown');
   assert.deepEqual(listIds(phone), ['SPEC-h3', 'SPEC-h4', 'SPEC-b1']);
@@ -293,7 +293,7 @@ test('The list matches the map', () => {
   moveTo(made, '2026-10-01');
   assert.deepEqual(listIds(made), drawnIds(made), 'and on a past day');
   assert.match(textOf(listTable(made)), /3 Beads on 2026-10-01, as on the map/);
-  click(byLabel(made, 'Back to all changes'));
+  click(byLabel(made, 'Zurück zu allen Änderungen'));
   assert.deepEqual([made.state().open, made.state().filter], [null, 'all'], 'back from one change is back to the broad filter');
   assert.deepEqual(listIds(made), ['SPEC-h1', 'SPEC-h2', 'SPEC-h3', 'SPEC-t1']);
   choose(made, 'open');

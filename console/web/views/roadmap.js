@@ -9,6 +9,7 @@
 // from one refresher, every 60 seconds while the page is open; a browser causes no process. Every string
 // from the answer, repository text included, goes in as text (dom.js).
 import { registerView } from '../router.js';
+import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import { badge, button, card, chip, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
@@ -360,7 +361,7 @@ export function beginDrag(chart, context, change, onMove) {
 export function roadmapNodes(data, controls = null, selection = null) {
   const changes = asArray(data?.changes);
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
-    return [emptyState({ title: 'The roadmap is empty', text: 'No change is planned yet.', hint: 'nogg api roadmap' })];
+    return [emptyState({ title: message('work.roadmapEmpty'), text: message('work.emptyRoadmap'), hint: 'nogg api roadmap' })];
   }
   const model = orderModel(data?.order);
   const picker = selection ? { ...selection, facts: (name) => rowFacts(model, name) } : null;
@@ -375,11 +376,11 @@ export function roadmapNodes(data, controls = null, selection = null) {
 let stopPolling = null;
 
 registerView('roadmap', {
-  title: 'Roadmap',
+  title: message('work.roadmap'),
   render(container) {
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const body = el('div', { class: 'roadmap' });
-    container.append(pageHeading('Roadmap'), status, body);
+    container.append(pageHeading(message('work.roadmap')), status, body);
     let closed = false;
     let good = null;
     let context = null;  // the order on the screen
@@ -421,7 +422,7 @@ registerView('roadmap', {
         status.textContent = good ? `${freshnessText(good, Date.now(), 'roadmap')} · ${message}` : message;
         if (!good) {
           clear(body);
-          body.appendChild(emptyState({ title: 'The roadmap is not available', text: `${message} The Console tries again shortly.`, hint: 'nogg api roadmap' }));
+          body.appendChild(emptyState({ title: message('work.unavailable', { what: message('work.roadmap') }), text: `${message} ${message('work.retry')}`, hint: 'nogg api roadmap' }));
         }
         return;
       }
