@@ -12,6 +12,27 @@
       },
       "sources": {"beads": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}, "git": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}}
     },
-    "usage_history": {"state": "absent", "sources": {}}
+    "usage_history": {
+      "state": "fresh",
+      "sources": {
+        "sessions": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
+        "tests": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
+        "git": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
+        "tokens": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}
+      },
+      "activity": {"floor": "2026-12-01", "days": [{"day": "2026-12-14", "created": 1, "closed": 1, "commits": 1, "sessions": 1, "tests": 1}]},
+      "sessions": {"floor": "2026-12-01", "running": 1, "hours": 2.5, "orchestrator_hours": 300,
+        "days": [{"day": "2026-12-14", "hours": 2.5}],
+        "agents": [{"agent": "codex", "sessions": 2, "running": 1, "hours": 2.5,
+          "requested_models": [{"model": "gpt-5", "sessions": 2}], "tiers": [{"tier": "complex", "sessions": 1}, {"tier": "Not recorded", "sessions": 1}]}]},
+      "tokens": {"floors": {"codex": "2026-12-01T10:00:00Z"},
+        "days": [{"day": "2026-12-14", "runtimes": [{"runtime": "codex", "known": 12000, "unknown": true, "partial": false}]}],
+        "partial_runtimes": ["codex"], "pending_batches": 1,
+        "models": {"gpt-5": {"tokens": {"input_tokens": 8000, "output_tokens": 4000}, "unknown_counters": {"input_tokens": 0, "output_tokens": 1}}}},
+      "commits": {"state": "partial", "counted": 1200, "total": 3400, "tokenless": 8,
+        "rows": [{"sha": "abc123", "at": "2026-12-14T11:00:00Z", "subject": "feat(console): add report", "beads": ["SPEC-ab12"], "production_lines": 12, "test_lines": 8}]},
+      "tests": {"floor": "2026-12-01", "stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}],
+        "days": [{"day": "2026-12-14", "seconds": 10.5, "runs": 1, "failures": 0}]}
+    }
   }
 }

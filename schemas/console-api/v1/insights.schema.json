@@ -31,10 +31,25 @@
         },
         "usage_history": {
           "type": "object",
-          "required": ["state", "sources"],
+          "required": ["state", "sources", "activity", "sessions", "tokens", "commits", "tests"],
           "properties": {
             "state": {"enum": ["fresh", "stale", "unavailable", "absent", "partial"]},
-            "sources": {"type": "object", "additionalProperties": {"$ref": "#/$defs/source"}}
+            "sources": {"type": "object", "additionalProperties": {"$ref": "#/$defs/source"}},
+            "activity": {"type": "object", "required": ["floor", "days"], "properties": {
+              "floor": {"type": ["string", "null"]}, "days": {"type": "array", "items": {"$ref": "#/$defs/activityDay"}}}, "additionalProperties": false},
+            "sessions": {"type": "object", "required": ["floor", "running", "hours", "orchestrator_hours", "days", "agents"], "properties": {
+              "floor": {"type": ["string", "null"]}, "running": {"type": "integer"}, "hours": {"type": "number"},
+              "orchestrator_hours": {"type": "number"}, "days": {"type": "array", "items": {"type": "object", "required": ["day", "hours"], "properties": {"day": {"type": "string"}, "hours": {"type": "number"}}, "additionalProperties": false}},
+              "agents": {"type": "array", "items": {"type": "object", "required": ["agent", "sessions", "running", "hours", "requested_models", "tiers"]}}}, "additionalProperties": false},
+            "tokens": {"type": "object", "required": ["floors", "days", "partial_runtimes", "pending_batches", "models"], "properties": {
+              "floors": {"type": "object", "additionalProperties": {"type": "string"}}, "days": {"type": "array", "items": {"$ref": "#/$defs/tokenDay"}},
+              "partial_runtimes": {"type": "array", "items": {"type": "string"}}, "pending_batches": {"type": "integer"}, "models": {"type": "object"}}, "additionalProperties": false},
+            "commits": {"type": "object", "required": ["state", "counted", "total", "tokenless", "rows"], "properties": {
+              "state": {"enum": ["fresh", "partial", "unavailable", "absent"]}, "counted": {"type": "integer"}, "total": {"type": "integer"},
+              "tokenless": {"type": "integer"}, "rows": {"type": "array", "items": {"$ref": "#/$defs/commit"}}}, "additionalProperties": false},
+            "tests": {"type": "object", "required": ["floor", "stages", "days"], "properties": {
+              "floor": {"type": ["string", "null"]}, "stages": {"type": "array", "items": {"type": "object", "required": ["stage", "runs", "failures", "total_seconds", "median_seconds"]}},
+              "days": {"type": "array", "items": {"type": "object", "required": ["day", "seconds", "runs", "failures"], "properties": {"day": {"type": "string"}, "seconds": {"type": "number"}, "runs": {"type": "integer"}, "failures": {"type": "integer"}}, "additionalProperties": false}}}, "additionalProperties": false}
           },
           "additionalProperties": false
         }
@@ -54,11 +69,19 @@
       },
       "additionalProperties": false
     },
+    "activityDay": {"type": "object", "required": ["day", "created", "closed", "commits", "sessions", "tests"], "properties": {
+      "day": {"type": "string"}, "created": {"type": "integer"}, "closed": {"type": "integer"}, "commits": {"type": "integer"},
+      "sessions": {"type": "integer"}, "tests": {"type": "integer"}}, "additionalProperties": false},
+    "tokenDay": {"type": "object", "required": ["day", "runtimes"], "properties": {"day": {"type": "string"}, "runtimes": {"type": "array", "items": {"type": "object", "required": ["runtime", "known", "unknown", "partial"], "properties": {
+      "runtime": {"type": "string"}, "known": {"type": "integer"}, "unknown": {"type": "boolean"}, "partial": {"type": "boolean"}}, "additionalProperties": false}}}, "additionalProperties": false},
+    "commit": {"type": "object", "required": ["sha", "at", "subject", "beads", "production_lines", "test_lines"], "properties": {
+      "sha": {"type": "string"}, "at": {"type": "string", "format": "date-time"}, "subject": {"type": "string"},
+      "beads": {"type": "array", "items": {"type": "string"}}, "production_lines": {"type": "integer"}, "test_lines": {"type": "integer"}}, "additionalProperties": false},
     "sources": {
       "type": "object",
       "required": ["beads", "git"],
       "properties": {"beads": {"$ref": "#/$defs/source"}, "git": {"$ref": "#/$defs/source"}},
-      "additionalProperties": false
+      "additionalProperties": {"$ref": "#/$defs/source"}
     },
     "status": {
       "type": "object",
