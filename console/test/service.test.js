@@ -173,6 +173,34 @@ esac
 exit 0
 `;
 
+const STUB_TAILSCALE = `#!/bin/sh
+dir="$STUB_TAILSCALE_DIR"
+printf '%s\\n' "$*" >> "$dir/calls.log"
+if [ "$1" = status ] && [ "$2" = --json ]; then
+  printf '%s\\n' '{"Self":{"DNSName":"console.tailnet.ts.net."}}'
+  exit 0
+fi
+if [ "$1" = funnel ] && [ "$2" = status ]; then
+  if [ -e "$dir/public" ]; then printf '%s\\n' 'https://console.tailnet.ts.net (public)'; exit 0; fi
+  printf '%s\\n' 'https://console.tailnet.ts.net (tailnet only)'
+  exit 0
+fi
+if [ "$1" = serve ] && [ "$2" = status ] && [ "$3" = --json ]; then
+  if [ -e "$dir/no-https" ]; then printf '%s\\n' '{"TCP":{},"Web":{}}'; exit 0; fi
+  if [ -e "$dir/console" ]; then
+    printf '%s\\n' '{"TCP":{"443":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7480"},"/other":{"Proxy":"http://127.0.0.1:3005"}}}}}'
+  else
+    printf '%s\\n' '{"TCP":{"443":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:443":{"Handlers":{"/other":{"Proxy":"http://127.0.0.1:3005"}}}}}'
+  fi
+  exit 0
+fi
+if [ "$1" = serve ] && [ -e "$dir/no-https" ]; then echo 'HTTPS is not enabled for this tailnet' >&2; exit 1; fi
+case "$*" in *" off") rm -f "$dir/console"; exit 0 ;; esac
+if [ "$1" = serve ] && [ "$2" = --bg ]; then touch "$dir/console"; exit 0; fi
+echo "stub tailscale: unsupported command $*" >&2
+exit 2
+`;
+
 /** A temporary checkout with stub nogg and stub systemctl, and the environment that finds them. */
 function host(caller) {
   const made = makeRoot({}, { nested: true });
@@ -182,6 +210,7 @@ function host(caller) {
   mkdirSync(bin);
   mkdirSync(systemd);
   writeFileSync(join(bin, 'systemctl'), STUB_SYSTEMCTL, { mode: 0o755 });
+  writeFileSync(join(bin, 'tailscale'), STUB_TAILSCALE, { mode: 0o755 });
   const envelope = (data) => ({ stdout: JSON.stringify({ api_version: 1, generated_at: '2026-12-10T12:00:00Z', data }) });
   const script = (who) => writeFileSync(join(made.root, 'stub.json'), JSON.stringify({
     version: envelope({ supported: [1], console_state_dir: stateDir }),
@@ -192,8 +221,10 @@ function host(caller) {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     STUB_SYSTEMCTL_DIR: systemd,
+    STUB_TAILSCALE_DIR: join(made.base, 'tailscale'),
     XDG_CONFIG_HOME: join(made.base, 'config'),
   };
+  mkdirSync(env.STUB_TAILSCALE_DIR);
   const unit = unitName(made.root);
   const unitPath = join(made.base, 'config', 'systemd', 'user', unit);
   const systemctlCalls = () => (existsSync(join(systemd, 'calls.log'))
@@ -203,7 +234,9 @@ function host(caller) {
     assert.equal(existsSync(join(stateDir, 'service.json')), false, 'no address is recorded');
     assert.deepEqual(systemctlCalls(), [], 'systemctl is never called');
   };
-  return { ...made, stateDir, env, unit, unitPath, systemd, script, systemctlCalls, nothingDone };
+  const tailscaleCalls = () => (existsSync(join(env.STUB_TAILSCALE_DIR, 'calls.log'))
+    ? readFileSync(join(env.STUB_TAILSCALE_DIR, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
+  return { ...made, stateDir, env, unit, unitPath, systemd, script, systemctlCalls, tailscaleCalls, nothingDone };
 }
 
 function io(h, { isTTY = true, readCgroup } = {}) {
@@ -267,6 +300,66 @@ test('disable reverses it', async () => {
     const twice = io(h);
     assert.equal(await main(['service', 'disable'], twice), 0);
     assert.match(twice.lines.out.join('\n'), /not enabled; nothing to disable/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve enables verified HTTPS on the loopback service and disable removes only its path', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    const enabled = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], enabled), 0, enabled.lines.err.join('\n'));
+    assert.match(enabled.lines.out.join('\n'), /https:\/\/console\.tailnet\.ts\.net\//);
+    assert.deepEqual(readRecord(h.stateDir).serveHost, 'console.tailnet.ts.net');
+    assert.ok(h.tailscaleCalls().includes('serve --bg --https=443 --set-path=/ http://127.0.0.1:7480'));
+    assert.ok(h.systemctlCalls().includes(`--user restart ${h.unit}`));
+
+    const status = io(h);
+    assert.equal(await main(['service', 'tailscale', 'status'], status), 0);
+    assert.match(status.lines.out.join('\n'), /enabled, verified HTTPS.*tailnet only/);
+
+    const disabled = io(h);
+    assert.equal(await main(['service', 'disable'], disabled), 0, disabled.lines.err.join('\n'));
+    assert.equal(existsSync(join(h.stateDir, 'service.json')), false);
+    assert.ok(h.tailscaleCalls().includes('serve --https=443 --set-path=/ off'));
+    const after = io(h);
+    assert.equal(await main(['service', 'tailscale', 'status'], after), 0);
+    assert.match(after.lines.out.join('\n'), /not enabled/);
+    assert.ok(h.tailscaleCalls().includes('funnel status'));
+    assert.doesNotMatch(h.tailscaleCalls().join('\n'), /funnel --|serve reset/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve refuses unavailable HTTPS without recording or exposing the Console', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'no-https'), '');
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /HTTPS is not enabled for this tailnet/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(existsSync(join(h.env.STUB_TAILSCALE_DIR, 'console')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve refuses a public Funnel endpoint for the Console host', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'public'), '');
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /public Funnel exposure/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(existsSync(join(h.env.STUB_TAILSCALE_DIR, 'console')), false);
+    assert.doesNotMatch(h.tailscaleCalls().join('\n'), /serve --bg/);
   } finally {
     h.remove();
   }

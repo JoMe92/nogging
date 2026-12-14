@@ -34,8 +34,9 @@ import { createSessionCheck } from './auth.js';
  * @param {ReadonlyArray<object>} [options.routes]
  * @param {object} [options.deps]
  */
-export function createConsoleServer({ address, port, assets, sessionCheck = createSessionCheck(), routes = ROUTES, deps = {} }) {
-  let host = expectedHost(address, port);
+export function createConsoleServer({ address, port, assets, sessionCheck = createSessionCheck(), routes = ROUTES, deps = {},
+  expectedHost: configuredHost = null, secureCookie = false }) {
+  let host = configuredHost ?? expectedHost(address, port);
   /** What a route's start(deps) hook returned, called when the server closes. */
   const stoppers = [];
   const server = createServer({
@@ -84,7 +85,7 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
     const pathname = requestPath(req.url);
     if (pathname === null) return refuse(400, '/api/', 'bad_path', 'the request path is not allowed');
 
-    const where = checkHostAndOrigin(req.headers, host);
+    const where = checkHostAndOrigin(req.headers, host, secureCookie ? 'https:' : 'http:');
     if (!where.ok) return refuse(where.status, pathname, where.code, where.message);
 
     const how = checkMethod(method, pathname, req.headers);
@@ -124,7 +125,7 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
 
     /** @type {RouteContext} */
     const ctx = {
-      req, res, pathname, params, session, body, assets, deps,
+      req, res, pathname, params, session, body, assets, deps, secureCookie,
       checkSession: () => sessionCheck.check(req),
       send: (status, payload, headers = {}) => reply(status, pathname, payload, headers),
       sendJson: (status, value, headers = {}) =>
@@ -142,7 +143,7 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
         server.listen({ host: address, port, exclusive: true }, () => {
           server.off('error', reject);
           const bound = server.address();
-          host = expectedHost(address, bound.port);
+          host = configuredHost ?? expectedHost(address, bound.port);
           // A route may keep housekeeping of its own while the server listens (the action
           // route sweeps expired grants); it starts here and stops on close().
           for (const route of routes) {

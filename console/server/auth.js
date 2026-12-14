@@ -79,8 +79,8 @@ export function verifyCookie(value, { secret, name, nowMs }) {
 }
 
 /** The `Set-Cookie` value that starts a session. */
-export function sessionCookieHeader(name, value) {
-  return `${name}=${value}; Max-Age=${SESSION_TTL_S}; Path=/; HttpOnly; SameSite=Strict`;
+export function sessionCookieHeader(name, value, secure = false) {
+  return `${name}=${value}; Max-Age=${SESSION_TTL_S}; Path=/; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`;
 }
 
 /**
@@ -112,7 +112,8 @@ function portOf(req) {
  * @param {ReturnType<typeof createFailureLimiter>} [options.limiter]
  * @param {(message: string) => void} [options.logError] operator diagnostic sink
  */
-export function createAuth({ stateDir, now = Date.now, limiter = createFailureLimiter({ now }), logError = console.error }) {
+export function createAuth({ stateDir, now = Date.now, limiter = createFailureLimiter({ now }), logError = console.error,
+  secureCookie = false }) {
   readOrCreateSecret(stateDir);
   const secrets = createSecretSource(stateDir);
 
@@ -160,7 +161,7 @@ export function createAuth({ stateDir, now = Date.now, limiter = createFailureLi
       };
     }
     const name = cookieName(port);
-    return { ok: true, setCookie: sessionCookieHeader(name, signCookie({ secret, name, nowMs: now() })) };
+    return { ok: true, setCookie: sessionCookieHeader(name, signCookie({ secret, name, nowMs: now() }), secureCookie) };
   }
 
   return { check, login };

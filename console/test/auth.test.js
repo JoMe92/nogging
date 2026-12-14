@@ -1,10 +1,13 @@
 // Small tests of the session cookie and the login failure limiter: pure, clock injected.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
-  SESSION_TTL_S, cookieName, cookieValues, createSessionCheck, sessionCookieHeader, signCookie, verifyCookie,
+  SESSION_TTL_S, cookieName, cookieValues, createAuth, createSessionCheck, sessionCookieHeader, signCookie, verifyCookie,
 } from '../server/auth.js';
-import { createFailureLimiter } from '../server/login-codes.js';
+import { createFailureLimiter, createLoginCode } from '../server/login-codes.js';
 
 const secret = Buffer.alloc(32, 7);
 const other = Buffer.alloc(32, 8);
@@ -61,6 +64,21 @@ test('a cookie claiming more than 30 days is refused even when signed', () => {
 test('Set-Cookie is HttpOnly, SameSite=Strict, Path=/ and 30 days', () => {
   const header = sessionCookieHeader(name, 'v');
   assert.equal(header, `nogg-console-7480=v; Max-Age=${30 * 24 * 3600}; Path=/; HttpOnly; SameSite=Strict`);
+  assert.equal(sessionCookieHeader(name, 'v', true), `${header}; Secure`);
+});
+
+test('login cookies are Secure only when HTTPS Serve is configured', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'nogg-auth-secure-'));
+  try {
+    const { code } = createLoginCode(stateDir, { now: () => T0 });
+    const auth = createAuth({ stateDir, now: () => T0, secureCookie: true });
+    const result = auth.login(code, { socket: { remoteAddress: '127.0.0.1', localPort: 7480 }, headers: {} });
+    assert.equal(result.ok, true);
+    assert.match(result.setCookie, /; Secure$/);
+    assert.doesNotMatch(sessionCookieHeader(name, 'local'), /; Secure/);
+  } finally {
+    rmSync(stateDir, { recursive: true, force: true });
+  }
 });
 
 test('cookie values are read by exact name', () => {

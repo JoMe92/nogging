@@ -475,6 +475,41 @@ export function createSystemctl({ env = process.env, timeoutMs = 30_000, maxByte
   });
 }
 
+/** Run an argument-vector-only Tailscale CLI call for the explicit Serve operator flow. */
+export function createTailscale({ env = process.env, timeoutMs = 15_000, maxBytes = 256 * 1024 } = {}) {
+  return (args) => new Promise((resolve) => {
+    const out = { stdout: [], stderr: [] };
+    let size = 0;
+    let settled = false;
+    const done = (status, extra = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const text = (name) => Buffer.concat(out[name]).toString('utf8');
+      resolve({ status, stdout: text('stdout'), stderr: `${text('stderr')}${extra}` });
+    };
+    let child;
+    try {
+      child = spawn('tailscale', args, { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (error) {
+      resolve({ status: null, stdout: '', stderr: `cannot run tailscale: ${error.message}` });
+      return;
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done(null, `tailscale ${args.join(' ')} gave no answer within ${timeoutMs} ms`);
+    }, timeoutMs);
+    for (const name of ['stdout', 'stderr']) {
+      child[name].on('data', (chunk) => {
+        size += chunk.length;
+        if (size <= maxBytes) out[name].push(chunk);
+      });
+    }
+    child.on('error', (error) => done(null, `cannot run tailscale: ${error.message}`));
+    child.on('close', (status) => done(status));
+  });
+}
+
 /** The refusal line of a version mismatch, naming both sides. */
 export function versionMismatch(supported) {
   const theirs = supported.length ? supported.join(', ') : 'none';

@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { ensurePrivateDir } from './secret.js';
 
 export const AUDIT_FILE = 'audit.jsonl';
-export const AUDIT_ACTS = Object.freeze(['bind', 'service-enable', 'service-disable', 'login-code', 'rotate']);
+export const AUDIT_ACTS = Object.freeze(['bind', 'service-enable', 'service-disable', 'tailscale-serve-enable',
+  'tailscale-serve-disable', 'login-code', 'rotate']);
 const CLASSES = ['operator', 'orchestrator'];
 /** The last lines read back are taken from at most this many trailing bytes. */
 const TAIL_BYTES = 64 * 1024;

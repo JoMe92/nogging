@@ -237,6 +237,7 @@ test('policy: planner POSTs need an Origin and JSON; the cookie is HttpOnly, Str
   assert.equal(routeOf('/api/v1/planner/owner/devices/x/revoke'), null);
   assert.deepEqual(routeOf(`/api/v1/planner/drafts/${'a'.repeat(32)}/rename`), { kind: 'rename', id: 'a'.repeat(32) });
   const header = ownerCookieHeader(7480, 'k'.repeat(43));
+  assert.match(ownerCookieHeader(7480, 'k'.repeat(43), true), /; Secure$/);
   assert.match(header, /^nogg-owner-7480=k{43}; Max-Age=\d+; Path=\/api\/v1\/planner; HttpOnly; SameSite=Strict$/);
   assert.match(ownerCookieHeader(7480, null), /^nogg-owner-7480=; Max-Age=0;/);
 });
