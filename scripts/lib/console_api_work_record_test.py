@@ -10,6 +10,7 @@ LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
 import console_api_work_record as wr  # noqa: E402
+from console_api_test import validate_subset  # noqa: E402
 
 NOW = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
 ID = "SPEC-ab12"
@@ -114,6 +115,16 @@ class WorkRecordTests(unittest.TestCase):
             with self.assertRaises(wr.UnknownTicket):
                 wr.work_record_data(bad, src)
             self.assertEqual(calls, [], bad)
+
+    def test_the_answer_satisfies_its_schema(self):
+        root = LIB.parents[1] / "schemas/console-api/v1"
+        schema = json.loads((root / "work-record.schema.json").read_text())
+        src, _ = sources(commits=[commit("a", 1765500000, "x [SPEC-ab12]")], tokens=wr.Busy(),
+                         sessions=[{"name": "s", "bead_id": ID, "state": "running", "started_at": "2026-12-14T11:00:00Z"}])
+        document = {"api_version": 1, "generated_at": "2026-12-14T12:00:00Z", "data": wr.work_record_data(ID, src)}
+        self.assertTrue(validate_subset(document, schema, schema))
+        example = json.loads((root / "examples/work-record.json").read_text())
+        self.assertTrue(validate_subset(example, schema, schema))
 
 
 class ReaderTests(unittest.TestCase):
