@@ -70,7 +70,8 @@ test('a message body is confirmed, bounded and free of hidden characters', () =>
   assert.equal(parseSendBody(body({ text: 'x'.repeat(TEXT_MAX_BYTES) })).ok, true);
   assert.equal(parseSendBody(body({ text: '  ' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ text: 'a\u202eb' })).code, 'bad_request');
-  assert.equal(parseSendBody(body({ agent: 'pi' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ agent: 'agy' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ agent: 'pi' })).ok, true, 'a Pi Planner or Lead may be named; nogg checks the role');
   assert.equal(parseSendBody(body({ idempotency_key: 'nope' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ extra: 1 })).code, 'bad_request');
   for (const text of ['!ls -la', '/clear', '  \n /compact', '\t!ls']) {
