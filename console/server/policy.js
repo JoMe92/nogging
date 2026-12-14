@@ -64,7 +64,7 @@ export function expectedHost(address, port) {
  * @param {string} host the expectedHost() value
  * @returns {{ok: true} | {ok: false, status: number, code: string, message: string}}
  */
-export function checkHostAndOrigin(headers, host) {
+export function checkHostAndOrigin(headers, host, scheme = 'http:') {
   const given = headers.host;
   if (typeof given !== 'string' || given === '') {
     return refuse(400, 'bad_host', 'the request names no Host');
@@ -74,7 +74,7 @@ export function checkHostAndOrigin(headers, host) {
     return refuse(421, 'wrong_host', 'this Console answers only its own address');
   }
   const origin = headers.origin;
-  if (origin !== undefined && origin !== `http://${host}`) {
+  if (origin !== undefined && origin !== `${scheme}//${host}`) {
     return refuse(403, 'wrong_origin', 'a request from another origin is refused');
   }
   return { ok: true };

@@ -12,7 +12,7 @@
 import { realpathSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createNoggClient, createSystemctl, NoggError } from '../server/nogg-client.js';
+import { createNoggClient, createSystemctl, createTailscale, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import { createBuildDiagnosis, stampBuild } from '../server/build-info.js';
@@ -24,6 +24,7 @@ import { authorizeBind, checkBind, DEFAULT_BIND, DEFAULT_PORT } from '../server/
 import { createSessionsSource } from '../server/sessions-source.js';
 import { createLive } from '../server/live.js';
 import * as service from '../server/service.js';
+import { tailscaleDisable, tailscaleEnable, tailscaleStatus } from '../server/tailscale-serve.js';
 import { NotBuilt } from '../server/not-built.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,11 +35,12 @@ export const USAGE = `usage: nogg console [serve] [--bind <address>] [--port <n>
        nogg console service enable [--bind <address>] [--port <n>]
        nogg console service disable
        nogg console service status
+       nogg console service tailscale enable|status|disable
        nogg console service run   (what the enabled unit starts)`;
 
 export class UsageError extends Error {}
 
-const SERVICE_ACTIONS = ['enable', 'disable', 'status', 'run'];
+const SERVICE_ACTIONS = ['enable', 'disable', 'status', 'run', 'tailscale'];
 
 /**
  * The command line, parsed without side effects.
@@ -56,7 +58,13 @@ export function parseArgs(argv) {
     if (!['serve', 'login', 'service'].includes(verb)) throw new UsageError(`unknown verb: ${verb}`);
     if (verb === 'service') {
       action = words.shift();
-      if (!SERVICE_ACTIONS.includes(action)) {
+      if (action === 'tailscale') {
+        const subaction = words.shift();
+        if (!['enable', 'status', 'disable'].includes(subaction)) {
+          throw new UsageError('nogg console service tailscale needs one of enable, status, disable');
+        }
+        action = `tailscale-${subaction}`;
+      } else if (!SERVICE_ACTIONS.includes(action)) {
         throw new UsageError(`nogg console service needs one of ${SERVICE_ACTIONS.join(', ')}`);
       }
     }
@@ -162,9 +170,18 @@ async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, n
     gate: () => callerGate(nogg),
     caller: () => nogg.call('caller'),
     systemctl: createSystemctl({ env }),
+    tailscale: createTailscale({ env }),
   };
   if (action !== 'run') {
-    await service[action]({ bind, port }, ctx);
+    if (action === 'disable' && service.readRecord(ctx.stateDir)?.serveHost) {
+      await tailscaleDisable({}, ctx);
+    }
+    const operation = {
+      'tailscale-enable': tailscaleEnable,
+      'tailscale-status': tailscaleStatus,
+      'tailscale-disable': tailscaleDisable,
+    }[action] ?? service[action];
+    await operation({ bind, port }, ctx);
     return 0;
   }
   let target;
@@ -178,7 +195,8 @@ async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, n
   return await serve({ ...target, fromService: true }, { root, out, err, isTTY: false, now, env, signals });
 }
 
-async function serve({ bind, port, fromService = false }, { root, out, err, isTTY, now, env, signals }) {
+async function serve({ bind, port, fromService = false, expectedHost = null, secureCookie = false },
+  { root, out, err, isTTY, now, env, signals }) {
   const allowed = checkBind(bind);
   if (!allowed.ok) {
     err(`nogg console: ${allowed.message}`);
@@ -203,7 +221,7 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   }
   let auth;
   try {
-    auth = createAuth({ stateDir, now, logError: err });
+    auth = createAuth({ stateDir, now, logError: err, secureCookie });
   } catch (error) {
     err(`nogg console: cannot prepare the login secret in ${stateDir}: ${error.message}`);
     return 1;
@@ -219,6 +237,8 @@ async function serve({ bind, port, fromService = false }, { root, out, err, isTT
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
+    expectedHost,
+    secureCookie,
     assets,
     sessionCheck: auth,
     // The planner binds its private state to the canonical root `nogg api version` names.
@@ -277,6 +297,11 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
   }
   const nogg = createNoggClient({ root, env });
   const stateDir = stateDirOf(await nogg.checkVersion());
+  const recordedService = service.readRecord(stateDir);
+  const throughServe = Boolean(recordedService?.serveHost && recordedService.bind === allowed.address && recordedService.port === port);
+  const linkAddress = throughServe ? recordedService.serveHost : allowed.address;
+  const linkPort = throughServe ? 443 : port;
+  const scheme = throughServe ? 'https:' : 'http:';
   const what = rotate ? 'to rotate the secret' : 'a login link';
   const gate = await callerGate(nogg);
   if (!gate.ok) {
@@ -287,7 +312,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
     err('nogg console: a login link is printed only to a terminal; run this at your own terminal');
     return 1;
   }
-  const actor = { class: gate.class, session: gate.name, address: allowed.address, port };
+  const actor = { class: gate.class, session: gate.name, address: linkAddress, port: linkPort };
   try {
     if (rotate) {
       // A rotation closes access, so it happens before it is recorded: a broken audit file
@@ -304,7 +329,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
     }
     appendAudit(stateDir, { act: 'login-code', ...actor }, { now });
     const { code, ttlMs } = createLoginCode(stateDir, { now, creator: gate.class });
-    out(linkLine(allowed.address, port, code, ttlMs));
+    out(linkLine(linkAddress, linkPort, code, ttlMs, scheme));
   } catch (error) {
     err(`nogg console: cannot write to ${stateDir}: ${error.message}`);
     return 1;
@@ -388,8 +413,9 @@ function stateDirOf(version) {
   return dir;
 }
 
-function linkLine(address, port, code, ttlMs) {
-  return `Log in once, within ${Math.round(ttlMs / 60000)} minutes: http://${hostPart(address)}:${port}/#login=${code}`;
+function linkLine(address, port, code, ttlMs, scheme = 'http:') {
+  const authority = port === 443 && scheme === 'https:' ? address : `${hostPart(address)}:${port}`;
+  return `Log in once, within ${Math.round(ttlMs / 60000)} minutes: ${scheme}//${authority}/#login=${code}`;
 }
 
 function hostPart(address) {

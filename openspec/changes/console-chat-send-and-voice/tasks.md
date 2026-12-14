@@ -1,6 +1,6 @@
 # Console chat sending and voice input
 
-- [ ] TASK-CVS-001 [complex] [security] [~520 loc] Reach the Console from a phone over tailnet-only HTTPS.
+- [x] TASK-CVS-001 [complex] [security] [~520 loc] Reach the Console from a phone over tailnet-only HTTPS.
   Keep the application listener on loopback and add an explicit operator-managed Tailscale Serve path with verified tailnet HTTPS, Secure cookies and expected-host checks. Refuse Funnel and public exposure; remove only the Console mapping on disable. Preserve local loopback use. Update `docs/console.md` and `docs/security-model.md` with setup, status, refusal and removal behavior.
   Tests: small (pure address and Serve-state decisions, expected-host and Secure-cookie behavior, refusal of Funnel/public exposure); medium (temporary Console state with stub Tailscale CLI: enable, status, unavailable HTTPS refusal, disable removes only the Console mapping and preserves unrelated Serve state).
   Check: console/test/network.test.js; console/test/service.test.js; scripts/console-service.test.sh.

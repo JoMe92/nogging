@@ -19,9 +19,9 @@ fresh install to a phone:
    (Cockpit, Usage).
 3. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
-4. To reach it from a phone, enable it once on a private address, such as the host's
-   Tailscale address, with `./scripts/nogg console service enable --bind <address>`, then
-   run `./scripts/nogg console login --bind <address>` and open that link on the phone
+4. To reach it from a phone, enable the service on `127.0.0.1`, configure
+   `./scripts/nogg console service tailscale enable`, then run
+   `./scripts/nogg console login` and open its HTTPS link on an enrolled phone
    (Network, Service).
 5. Follow the work as tickets: the Board and Roadmap list every Bead and change, the Graph maps
    them and replays their history, a ticket's
@@ -103,11 +103,11 @@ clients share the same limit, so any local process can temporarily lock out othe
 The overall limit also applies across addresses. Wait for the window to expire before
 trying again.
 
-The Console serves HTTP, not HTTPS, and its cookie does not have the `Secure` flag. On a
-network bind, login links and session cookies travel without transport encryption provided
-by the Console itself. Use a trusted encrypted network or tunnel; do not expose the Console
-to an untrusted network. A `Secure` cookie requires HTTPS and cannot protect an HTTP-only
-listener by itself.
+The application listener serves HTTP on its configured address. For phone access, keep that
+listener on `127.0.0.1` and use the explicit Tailscale Serve setup below: Tailscale terminates
+HTTPS on the tailnet, while the Console accepts only its verified tailnet DNS host and sets
+the login cookie with `Secure`. Local loopback use remains HTTP with a cookie that is not
+`Secure`. Do not bind the application to a public interface or use Funnel.
 
 Files, all in the Console state directory (`.nogging/state/console/`, mode `0700`):
 
@@ -1081,16 +1081,17 @@ server outside the orchestrator). The address rules are the same for both classe
 network bind from your own login shell or an `ssh -t` session, or ask the Orchestration
 Agent. A bind that opens is recorded in `audit.jsonl`.
 
-The traffic is plain HTTP. On a Tailscale address (`100.64.0.0/10`) Tailscale encrypts it;
-on any other network address anyone who can read that network can read the pages. Get a
-login link for the address the Console serves with
-`nogg console login --bind <address> --port <port>`.
+An explicitly started direct bind still serves plain HTTP. Do not use it for phone access:
+use the loopback service with Tailscale Serve, which provides tailnet HTTPS and Secure
+cookies. A login link for local HTTP remains available with
+`nogg console login --bind 127.0.0.1 --port <port>`.
 
 ## Service
 
 ```bash
-./scripts/nogg console service enable --bind 100.101.102.103   # port 7480
-./scripts/nogg console service enable --bind 192.168.1.10 --port 7500
+./scripts/nogg console service enable --bind 127.0.0.1
+./scripts/nogg console service tailscale enable
+./scripts/nogg console service tailscale status
 ./scripts/nogg console service status
 ./scripts/nogg console service disable
 ```
@@ -1111,8 +1112,41 @@ A refusal writes nothing and calls no `systemctl`. The unit has `Restart=always`
 Console process ends or is killed, systemd starts it again on the recorded address. Without
 user lingering (`loginctl enable-linger`) the service stops when you log out.
 
+For phone access, enable the Console service on `127.0.0.1` as shown above, then run
+`nogg console service tailscale enable` at the operator terminal (or through the permitted
+Orchestration Agent). This is a separate, explicit operator action. It checks Tailscale's node
+DNS name and current Serve state, configures the HTTPS root path on port 443 to proxy to the
+loopback listener, then verifies that exact mapping and restarts the Console with the expected
+tailnet host. Tailscale must be connected and tailnet HTTPS certificates must be available.
+If the CLI is unavailable, the node has no verified `*.ts.net` name, HTTPS is unavailable,
+the local service is not active on loopback, the root path belongs to another Serve target,
+or public Funnel state is reported, setup refuses. It does not fall back to HTTP or call the
+Funnel command.
+
+After setup, `nogg console login` prints an `https://<node>.<tailnet>.ts.net/` link when the
+recorded loopback service has a verified Serve host. Open it on the phone and complete the
+ordinary one-time login. Tailscale Serve limits network reachability to tailnet policy; the
+Console login remains required. Check `nogg console service tailscale status` after a node or
+tailnet DNS change, then run `tailscale serve status` at the host to inspect all Serve paths.
+The Console checks the exact configured Host and HTTPS Origin itself; it does not infer a
+trusted host from forwarded headers.
+
+`nogg console service tailscale status` reports whether the recorded HTTPS mapping still
+matches Tailscale's Serve status and flags a public Funnel endpoint for this host.
+`nogg console service tailscale disable` removes only the
+Console's `/` mapping on port 443. `nogg console service disable` does this cleanup before
+stopping the local service. Other HTTPS paths and unrelated Serve configuration stay in
+place. If the Console mapping was changed after setup, disable refuses to remove the changed
+target; restore the recorded mapping or remove it in Tailscale first.
+Do not use `tailscale serve reset` to remove the Console: it clears every Serve mapping on
+the node. The Console disable path is scoped to its own root path.
+If Tailscale is offline, phone access is unavailable until it reconnects; the Console never
+opens an HTTP fallback.
+
 The unit starts `nogg console service run`, which serves exactly the recorded address and
-port. It refuses, with exit status 78 on which systemd does not restart it, when it runs
+port. With Tailscale Serve enabled it also checks the configured tailnet Host and Origin,
+and sets `Secure` on login cookies; otherwise it accepts only the local address and uses
+ordinary HTTP cookies. It refuses, with exit status 78 on which systemd does not restart it, when it runs
 inside a supervised session, outside the unit's own cgroup, or without a valid record (a
 `0600` file of yours holding a private address). The service prints no login link: get one
 with `nogg console login --bind <address> --port <port>` at your terminal on the host.
@@ -1139,7 +1173,7 @@ non-interactive `ssh` or a script is refused.
 
 Every gated act appends one line to `.nogging/state/console/audit.jsonl` (mode `0600`,
 created exclusively, append-only): a non-loopback bind, `service enable`, `service disable`,
-a created login code and a secret rotation. A line names the time, the act, the caller
+Tailscale Serve enable or disable, a created login code and a secret rotation. A line names the time, the act, the caller
 class, the session name when there is one, and the address and port. No line holds a login
 code, a link or the secret. An act that opens access (`service enable`, a login code) is
 recorded first and does not happen when it cannot be recorded; a bind is recorded once its
@@ -1704,7 +1738,8 @@ never removed this way; old drafts go only by the draft retention rules.
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
 `SameSite=Strict`, `Path=/api/v1/planner`, 400 days. The key is never shown or logged. It has no
-`Secure` attribute because the Console serves plain HTTP, where a browser would drop such a cookie.
+`Secure` attribute on local HTTP. The Console adds `Secure` when running behind its configured
+Tailscale Serve HTTPS host.
 The key is bound to the project, not to the port: after the Console moves to another port, the
 cookie of the old port still works and is handed back under the new name. A browser that sends the
 keys of two different owners (another page on the same host can set a cookie for this one) is

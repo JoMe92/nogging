@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
+import { createLoginCode } from '../server/login-codes.js';
 import {
   EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, unitValue,
   writableParentProblem, writeRecord,
@@ -173,6 +174,45 @@ esac
 exit 0
 `;
 
+const STUB_TAILSCALE = `#!/bin/sh
+dir="$STUB_TAILSCALE_DIR"
+printf '%s\\n' "$*" >> "$dir/calls.log"
+if [ "$1" = status ] && [ "$2" = --json ]; then
+  printf '%s\\n' '{"Self":{"DNSName":"console.tailnet.ts.net."}}'
+  exit 0
+fi
+if [ "$1" = funnel ] && [ "$2" = status ]; then
+  if [ -e "$dir/invalid-funnel" ]; then printf '%s\\n' 'unrecognized status'; exit 0; fi
+  if [ -e "$dir/public" ]; then printf '%s\\n' 'https://console.tailnet.ts.net (Funnel on)'; exit 0; fi
+  printf '%s\\n' 'https://console.tailnet.ts.net (tailnet only)'
+  exit 0
+fi
+if [ "$1" = serve ] && [ "$2" = status ] && [ "$3" = --json ]; then
+  if [ -e "$dir/no-https" ]; then printf '%s\\n' '{"TCP":{},"Web":{}}'; exit 0; fi
+  funnel=''
+  if [ -e "$dir/allow-funnel" ] || [ -e "$dir/public" ]; then funnel=',"AllowFunnel":{"console.tailnet.ts.net:443":true}'; fi
+  if [ -e "$dir/fail-verification" ] && [ -e "$dir/attempted" ]; then
+    printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3005"}}}}%s}\\n' "$funnel"
+  elif [ -e "$dir/console" ]; then
+    printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:7480"},"/other":{"Proxy":"http://127.0.0.1:3005"}}}}%s}\\n' "$funnel"
+  elif [ -e "$dir/no-root" ]; then
+    printf '{"TCP":{"443":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:443":{"Handlers":{"/other":{"Proxy":"http://127.0.0.1:3005"}}}}%s}\\n' "$funnel"
+  else
+    printf '%s\\n' '{"TCP":{"443":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3005"}}}}}'
+  fi
+  exit 0
+fi
+if [ "$1" = serve ] && [ -e "$dir/no-https" ]; then echo 'HTTPS setup failed; authenticate at https://login.tailscale.com/auth/secret-example' >&2; exit 1; fi
+case "$*" in *" off") rm -f "$dir/console"; exit 0 ;; esac
+if [ "$1" = serve ] && [ "$2" = --bg ]; then
+  if [ -e "$dir/fail-verification" ]; then touch "$dir/attempted"; fi
+  if [ -e "$dir/no-root" ]; then touch "$dir/console"; fi
+  exit 0
+fi
+echo "stub tailscale: unsupported command $*" >&2
+exit 2
+`;
+
 /** A temporary checkout with stub nogg and stub systemctl, and the environment that finds them. */
 function host(caller) {
   const made = makeRoot({}, { nested: true });
@@ -182,6 +222,7 @@ function host(caller) {
   mkdirSync(bin);
   mkdirSync(systemd);
   writeFileSync(join(bin, 'systemctl'), STUB_SYSTEMCTL, { mode: 0o755 });
+  writeFileSync(join(bin, 'tailscale'), STUB_TAILSCALE, { mode: 0o755 });
   const envelope = (data) => ({ stdout: JSON.stringify({ api_version: 1, generated_at: '2026-12-10T12:00:00Z', data }) });
   const script = (who) => writeFileSync(join(made.root, 'stub.json'), JSON.stringify({
     version: envelope({ supported: [1], console_state_dir: stateDir }),
@@ -192,8 +233,10 @@ function host(caller) {
     ...process.env,
     PATH: `${bin}:${process.env.PATH}`,
     STUB_SYSTEMCTL_DIR: systemd,
+    STUB_TAILSCALE_DIR: join(made.base, 'tailscale'),
     XDG_CONFIG_HOME: join(made.base, 'config'),
   };
+  mkdirSync(env.STUB_TAILSCALE_DIR);
   const unit = unitName(made.root);
   const unitPath = join(made.base, 'config', 'systemd', 'user', unit);
   const systemctlCalls = () => (existsSync(join(systemd, 'calls.log'))
@@ -203,7 +246,9 @@ function host(caller) {
     assert.equal(existsSync(join(stateDir, 'service.json')), false, 'no address is recorded');
     assert.deepEqual(systemctlCalls(), [], 'systemctl is never called');
   };
-  return { ...made, stateDir, env, unit, unitPath, systemd, script, systemctlCalls, nothingDone };
+  const tailscaleCalls = () => (existsSync(join(env.STUB_TAILSCALE_DIR, 'calls.log'))
+    ? readFileSync(join(env.STUB_TAILSCALE_DIR, 'calls.log'), 'utf8').split('\n').filter(Boolean) : []);
+  return { ...made, stateDir, env, unit, unitPath, systemd, script, systemctlCalls, tailscaleCalls, nothingDone };
 }
 
 function io(h, { isTTY = true, readCgroup } = {}) {
@@ -267,6 +312,124 @@ test('disable reverses it', async () => {
     const twice = io(h);
     assert.equal(await main(['service', 'disable'], twice), 0);
     assert.match(twice.lines.out.join('\n'), /not enabled; nothing to disable/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve enables verified HTTPS on the loopback service and disable removes only its path', async () => {
+  const h = host(OPERATOR);
+  try {
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'no-root'), '');
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    const enabled = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], enabled), 0, enabled.lines.err.join('\n'));
+    assert.match(enabled.lines.out.join('\n'), /https:\/\/console\.tailnet\.ts\.net\//);
+    assert.deepEqual(readRecord(h.stateDir).serveHost, 'console.tailnet.ts.net');
+    assert.ok(h.tailscaleCalls().includes('serve --bg --https=443 --set-path=/ http://127.0.0.1:7480'));
+    assert.ok(h.systemctlCalls().includes(`--user restart ${h.unit}`));
+
+    const status = io(h);
+    assert.equal(await main(['service', 'tailscale', 'status'], status), 0);
+    assert.match(status.lines.out.join('\n'), /enabled, verified HTTPS.*tailnet only/);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'public'), '');
+    const publicStatus = io(h);
+    assert.equal(await main(['service', 'tailscale', 'status'], publicStatus), 0);
+    assert.match(publicStatus.lines.out.join('\n'), /public Funnel exposure.*disable Funnel/);
+    rmSync(join(h.env.STUB_TAILSCALE_DIR, 'public'));
+
+    const disabled = io(h);
+    assert.equal(await main(['service', 'disable'], disabled), 0, disabled.lines.err.join('\n'));
+    assert.equal(existsSync(join(h.stateDir, 'service.json')), false);
+    assert.ok(h.tailscaleCalls().includes('serve --https=443 --set-path=/ off'));
+    const after = io(h);
+    assert.equal(await main(['service', 'tailscale', 'status'], after), 0);
+    assert.match(after.lines.out.join('\n'), /not enabled/);
+    assert.ok(h.tailscaleCalls().includes('funnel status'));
+    assert.doesNotMatch(h.tailscaleCalls().join('\n'), /funnel --|serve reset/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve refuses unavailable HTTPS without recording or exposing the Console', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'no-https'), '');
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /tailnet HTTPS is unavailable/);
+    assert.doesNotMatch(refused.lines.err.join('\n'), /login\.tailscale\.com|secret-example/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(existsSync(join(h.env.STUB_TAILSCALE_DIR, 'console')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve refuses a public Funnel endpoint for the Console host', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'public'), '');
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /public Funnel exposure/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(existsSync(join(h.env.STUB_TAILSCALE_DIR, 'console')), false);
+    assert.doesNotMatch(h.tailscaleCalls().join('\n'), /serve --bg/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve refuses the real pre-existing foreign root mapping without changing it', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /refusing to replace console\.tailnet\.ts\.net:443\/; it already maps to http:\/\/127\.0\.0\.1:3005/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(h.tailscaleCalls().some((call) => call.startsWith('serve --bg')), false);
+    assert.equal(h.tailscaleCalls().some((call) => call.endsWith(' off')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve rollback preserves a matching mapping that existed before enable', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'console'), '');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'fail-verification'), '');
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /did not report the expected HTTPS Console mapping/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(h.tailscaleCalls().some((call) => call.endsWith(' off')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve fails closed on unknown Funnel status and AllowFunnel true', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'no-root'), '');
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'invalid-funnel'), '');
+    const unknown = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], unknown), 1);
+    assert.match(unknown.lines.err.join('\n'), /cannot verify Tailscale Funnel status/);
+    rmSync(join(h.env.STUB_TAILSCALE_DIR, 'invalid-funnel'));
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'allow-funnel'), '');
+    const publicState = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], publicState), 1);
+    assert.match(publicState.lines.err.join('\n'), /public Funnel is enabled for console\.tailnet\.ts\.net:443/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
   } finally {
     h.remove();
   }
@@ -383,6 +546,43 @@ test('service run serves exactly the recorded address, prints no link, and stops
     run.signals.emit('SIGTERM');
     assert.equal(await serving, 0);
     assert.doesNotMatch(run.lines.out.join('\n'), /#login=/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('service run behind Tailscale Serve checks the HTTPS host and sets Secure login cookies', async () => {
+  const h = host(OPERATOR);
+  try {
+    const probe = io(h, { isTTY: false });
+    const probing = main(['serve', '--port', '0'], probe);
+    const port = Number((await probe.firstLine).match(/:(\d+)\/$/)[1]);
+    probe.signals.emit('SIGTERM');
+    assert.equal(await probing, 0);
+    writeRecord(h.stateDir, {
+      schema: 1, bind: '127.0.0.1', port, unit: h.unit, at: 'x', serveHost: 'console.tailnet.ts.net',
+    });
+    const { code } = createLoginCode(h.stateDir, { now: () => T0 });
+    const run = io(h, { readCgroup: () => `0::/user.slice/user@1000.service/app.slice/${h.unit}\n` });
+    const serving = main(['service', 'run'], run);
+    assert.equal(await run.firstLine, `Nogging Console listening on http://127.0.0.1:${port}/`);
+
+    const accepted = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net' } });
+    assert.equal(accepted.status, 200);
+    const wrongHost = await send({ port, path: '/', headers: { host: 'attacker.example' } });
+    assert.equal(wrongHost.status, 421);
+    const wrongOrigin = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net', origin: `http://console.tailnet.ts.net` } });
+    assert.equal(wrongOrigin.status, 403);
+
+    const body = JSON.stringify({ code });
+    const login = await send({ port, method: 'POST', path: '/api/v1/login', body, headers: {
+      host: 'console.tailnet.ts.net', origin: 'https://console.tailnet.ts.net', 'content-type': 'application/json',
+      'content-length': Buffer.byteLength(body),
+    } });
+    assert.equal(login.status, 200);
+    assert.match(login.headers['set-cookie'][0], /; Secure/);
+    run.signals.emit('SIGTERM');
+    assert.equal(await serving, 0);
   } finally {
     h.remove();
   }
