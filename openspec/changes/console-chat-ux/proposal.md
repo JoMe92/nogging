@@ -15,6 +15,7 @@ No transcript message text or login credentials were used in the live check. The
 
 ## What Changes
 
+- Keep the existing confirmed-message privacy fix and enrolled-phone acceptance tasks, including transient standard-input delivery and no plaintext in persisted records.
 - Make Chat visible in desktop navigation and keep it as the home view on desktop and phone.
 - Explain login, phone HTTPS, empty transcript, missing device and transcript-read errors as distinct states with a useful next action.
 - Let the owner switch among existing recorded Orchestrator, Planner and Lead chats.
@@ -27,7 +28,7 @@ No transcript message text or login credentials were used in the live check. The
 
 ### Modified Capabilities
 
-- console-chat — desktop visibility, session selection, complete navigable history, timestamped message presentation and a reachable but still protected composer.
+- console-chat — ephemeral confirmed-message delivery plus desktop visibility, session selection, complete navigable history, timestamped message presentation and a reachable but still protected composer.
 
 ## Impact
 

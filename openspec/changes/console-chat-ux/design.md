@@ -73,13 +73,15 @@ The unsigned acceptance captures desktop and phone layouts with synthetic or red
 
 ## Task sequence and ownership
 
-- TASK-CCU-001 makes Chat discoverable on desktop.
-- TASK-CCU-002 makes access and transcript states understandable; no external setup is performed.
+- TASK-CCU-001 keeps confirmed message text out of persisted send inputs.
+- TASK-CCU-002 records the existing enrolled-phone send acceptance and remains unsigned.
+- TASK-CCU-008 makes Chat discoverable on desktop and verifies the home route.
+- TASK-CCU-009 explains login, phone transport, enrollment, empty and stale/error states; no external setup is performed.
 - TASK-CCU-003 adds selection among existing recorded conversations.
 - TASK-CCU-004 adds bounded history paging and cursor recovery.
 - TASK-CCU-005 adds timestamped bubbles, boundaries, unread and jump navigation.
 - TASK-CCU-006 keeps the protected composer reachable.
-- TASK-CCU-007 records screenshot-based acceptance.
+- TASK-CCU-007 records screenshot-based acceptance and remains unsigned.
 
 The task dependencies serialize edits to the Chat shell and view. They are explicit Beads edges and do not arise from task-list order alone.
 
