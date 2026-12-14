@@ -33,4 +33,10 @@ test('Work routes share German status, route, freshness, and empty-state message
   assert.equal(message('work.updated', { age: 'vor 2 min' }), 'Aktualisiert: vor 2 min');
   assert.equal(message('work.unavailable', { what: 'Graph' }), 'Graph ist nicht verfügbar');
   assert.equal(message('work.loading', {}, 'en'), 'Loading…');
+  assert.equal(message('board.action.top'), 'Nach oben');
+  assert.equal(message('ticket.noSummary'), 'Noch keine Zusammenfassung.');
+  assert.equal(message('queue.groupEligible'), 'Startbereit');
+  assert.equal(message('roadmap.order'), 'Arbeitsreihenfolge');
+  assert.equal(message('work.openOnly'), 'Nur offene');
+  assert.equal(message('agents.planning'), 'Planung');
 });
