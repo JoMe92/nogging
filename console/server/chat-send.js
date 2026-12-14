@@ -30,6 +30,8 @@ export const OUTCOMES = Object.freeze(['started', 'queued', 'unverified']);
 const STEP_UP_ID = /^[0-9a-f]{64}$/;
 const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const INVISIBLE = /\p{Cf}/u;
+/** The first non-blank character switches Claude Code into shell (`!`) or slash-command (`/`) mode. */
+export const COMMAND_PREFIX = /^\s*[!/]/;
 // eslint-disable-next-line no-control-regex
 const TEXT_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
 /** nogg client codes after which the message may have arrived: reported as `unverified`. */
@@ -121,6 +123,10 @@ export function parseSendBody(body) {
     return { ok: false, status: 413, code: 'too_long', message: `a message holds at most ${TEXT_MAX_BYTES} bytes` };
   }
   if (INVISIBLE.test(text) || TEXT_CONTROL.test(text)) return bad('the message holds hidden or control characters');
+  // Claude Code reads a leading `!` as a shell command and a leading `/` as a slash command.
+  if (COMMAND_PREFIX.test(text)) {
+    return { ok: false, status: 400, code: 'command_prefix', message: 'a message may not start with ! or /: the agent would run it as a command, not read it' };
+  }
   return { ok: true, stepUp: typeof doc.step_up === 'string' ? doc.step_up : '', key: doc.idempotency_key, text,
     agent: doc.agent, conversation: doc.conversation };
 }
@@ -228,7 +234,12 @@ export function createChatSender({ nogg, stateDir, now = Date.now, audit = (entr
         }
       })();
       prune(now());
-      sends.set(`${hash}\0${key}`, { at: now(), target, digest, done });
+      const slot = `${hash}\0${key}`;
+      const entry = { at: now(), target, digest, done };
+      sends.set(slot, entry);
+      // Only an attempt that may have reached the agent (started, queued, unverified) answers a repeat;
+      // a refusal sent nothing, so the key is free again for a retry.
+      done.then((sent) => { if (sent.status !== 200 && sends.get(slot) === entry) sends.delete(slot); });
       return done;
     },
   };

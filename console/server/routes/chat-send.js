@@ -63,7 +63,8 @@ export default {
       return refuse(403, 'csrf_required', 'a message needs this session\'s X-Nogg-Csrf token');
     }
     const origin = ctx.req.headers.origin;
-    if (typeof origin !== 'string' || !origin) return refuse(403, 'origin_required', 'a message needs a same-origin request');
+    const own = `${ctx.secureCookie ? 'https:' : 'http:'}//${ctx.req.headers.host}`;
+    if (typeof origin !== 'string' || origin !== own) return refuse(403, 'wrong_origin', 'a message needs a request from this Console\'s own origin');
     let identity;
     try {
       const owners = createOwners(openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root }), { now: ctx.deps.now ?? Date.now });

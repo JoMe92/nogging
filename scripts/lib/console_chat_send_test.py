@@ -43,8 +43,32 @@ class FieldTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, code)
             self.assertNotIn(SENTINEL, caught.exception.message)
 
+    def test_refuses_shell_and_slash_prefixes(self):
+        for text in ("!ls -la", "/clear", "  \n /compact", "\t!ls"):
+            with self.assertRaises(cs.Refused) as caught:
+                cs.check_fields(fields(text))
+            self.assertEqual(caught.exception.code, "command_prefix")
+        self.assertEqual(cs.check_fields(fields("Pfad a/b und !wichtig"))["text"], "Pfad a/b und !wichtig")
+
+    def test_multi_line_text_stays_literal(self):
+        text = "Zeile 1\n\nZeile 2 mit $HOME und `x`\n\tEnde"
+        self.assertEqual(cs.check_fields(fields(text))["text"], text)
+
     def test_exactly_the_limit_passes(self):
         cs.check_fields(fields("ä" * (cs.TEXT_MAX_BYTES // 2)))
+
+    def test_checked_text_reaches_the_pane_literally_as_one_bracketed_paste(self):
+        from session_backend_tmux import TmuxBackend
+        text = "Zeile 1\n\n  Zeile 2 mit $HOME, `x` und \\n\n\tEnde"
+        calls = []
+        backend = TmuxBackend({}, run=None, invoke=lambda *args, **kw: calls.append((args, kw.get("stdin"))))
+        backend.send_text({"name": "nogg-orchestrator-demo"}, cs.check_fields(fields(text))["text"])
+        loads = [stdin for args, stdin in calls if args[0] == "load-buffer"]
+        pastes = [args for args, _ in calls if args[0] == "paste-buffer"]
+        self.assertEqual(loads, [text], "the text travels on stdin, unchanged")
+        self.assertEqual(len(pastes), 1, "a multi-line message is one paste")
+        self.assertIn("-p", pastes[0], "bracketed paste: the agent reads it as pasted text")
+        self.assertFalse(any(args[0] == "send-keys" for args, _ in calls), "pasting never submits")
 
 
 class TargetTests(unittest.TestCase):

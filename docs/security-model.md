@@ -709,7 +709,10 @@ flow is in [Console › Replying to the orchestrator](console.md#replying-to-the
   limiter (five per ten minutes).
 - **What.** Each message is confirmed in the browser and sent with `confirmed: true`, a CSRF
   token, a same-origin JSON request and a fresh idempotency key. Text is at most 4096 bytes,
-  non-empty, without control or invisible format characters.
+  non-empty, without control or invisible format characters, and may not begin (after blanks)
+  with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
+  the Console's own origin. Only an attempt that may have reached the agent is kept under its
+  idempotency key; a refusal frees the key. No refusal echoes the message text.
 - **Where.** Only the selected canonical Claude or Codex orchestrator. `nogg ticket chat-send`
   accepts its fields only from a single-use Console grant (an operator uses `nogg session send`),
   checks the recorded target, agent, conversation and running state immediately before delivery,

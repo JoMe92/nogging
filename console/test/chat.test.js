@@ -274,9 +274,10 @@ test('the reply flow shows the composer only after Reply and a step-up, and conf
   assert.equal(stepUpCodeFrom('nope'), null);
   const posts = [];
   const confirms = [];
+  let minted = 0;
   const deps = {
     confirm: (text) => { confirms.push(text); return confirms.length > 1; },
-    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D',
+    randomUUID: () => { minted += 1; return '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D'; },
     fetch: async (path, init) => {
       if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
       posts.push({ path, body: JSON.parse(init.body), csrf: init.headers['X-Nogg-Csrf'] });
@@ -297,6 +298,7 @@ test('the reply flow shows the composer only after Reply and a step-up, and conf
   const send = findAll(flow.node, hasCls('chat-reply-send'))[0];
   await click(send);
   assert.equal(posts.length, 1, 'a declined confirmation sends nothing');
+  assert.equal(minted, 0, 'no key is minted before the confirmation');
   assert.match(confirms[0], /Codex/);
   assert.match(confirms[0], /Bitte stoppe die Schleife\./);
   await click(send);
@@ -304,6 +306,7 @@ test('the reply flow shows the composer only after Reply and a step-up, and conf
   assert.deepEqual(posts[1].body, { step_up: 'f'.repeat(64), idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
     text: 'Bitte stoppe die Schleife.', confirmed: true, agent: 'codex', conversation: 'thread-1' });
   assert.equal(posts[1].path, '/api/v1/planner/chat-send/nogg-orchestrator-x');
+  assert.equal(minted, 1, 'each confirmed attempt mints its own idempotency key');
   assert.equal(flow.draft, '', 'the sent draft is cleared');
   assert.equal(flow.stepUp, null, 'the grant is spent; a new message needs a new step-up');
   assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /nicht erneut gesendet/);

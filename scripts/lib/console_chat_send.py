@@ -59,6 +59,8 @@ def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
         raise Refused("too_long", f"a message holds at most {TEXT_MAX_BYTES} bytes")
     if any(unicodedata.category(char) == "Cf" for char in text) or CONTROL.search(text):
         raise Refused("bad_field", "the message holds hidden or control characters")
+    if text.lstrip()[:1] in ("!", "/"):
+        raise Refused("command_prefix", "a message may not start with ! or /: the agent would run it as a command, not read it")
     if isinstance(length, bool) or length != size or not isinstance(digest, str) or not DIGEST.fullmatch(digest) \
             or text_digest(text) != digest:
         raise Refused("bad_grant", "the message does not match its confirmed length and digest")

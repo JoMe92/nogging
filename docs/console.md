@@ -248,6 +248,9 @@ planner chat, Pi) has a composer, and Pi sending is not part of this flow.
    device administration, no other action). Only an enrolled or paired device (see Devices) can
    step up.
 2. The separate **message composer** appears: plain text, at most 4096 bytes, with a byte counter.
+   A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
+   slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
+   message, however many lines it has.
    The draft lives only in the page's memory; it is never written to browser storage.
 3. **Send…** shows the target and the whole message and asks once more. Only after that
    confirmation does the browser post `POST /api/v1/planner/chat-send/<session>` with the step-up
@@ -259,9 +262,10 @@ planner chat, Pi) has a composer, and Pi sending is not part of this flow.
    write again. Any answer spends the grant, so the next message needs a new step-up.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
-same-origin request and JSON body, the CSRF token, the enrolled device, the idempotency key (a
-repeated key of the same session returns the first result and sends nothing; the same key with
-another text is refused), the confirmation and bounds of the body, then the step-up grant (an
+exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
+repeated key of the same session returns the first result of an attempt that may have reached
+the agent and sends nothing; a refused attempt is not kept, and the browser mints a new key for
+every confirmed attempt; the same key with another text is refused), the confirmation and bounds of the body, then the step-up grant (an
 expired, replayed, foreign-session, foreign-device or foreign-origin grant is refused with
 `step_up_required`). `nogg ticket chat-send` then checks, last, that the target is still the
 selected canonical Claude or Codex orchestrator, that its agent and conversation are those you

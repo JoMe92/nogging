@@ -114,6 +114,7 @@ export function createReplyFlow({ target, identity, deps }) {
       const who = identity.agent === 'codex' ? 'Codex' : 'Claude';
       if (!deps.confirm(msg('reply.confirm', { agent: who, target, bytes: byteLength(draft) }) + '\n\n' + draft)) return;
       sendButton.setAttribute('disabled', '');
+      // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
       const key = deps.randomUUID().toLowerCase();
       let answer;
       try {
