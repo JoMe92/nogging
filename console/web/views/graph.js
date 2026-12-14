@@ -64,6 +64,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   let day = null;       // the day shown, a UTC day number; null is today
   let filter = defaultFilter(width);
   let broad = filter;   // the last "Open only" or "All", where "Back to all changes" returns from a change
+  let phoneView = 'map';
   let history = null;
   let choicesKey = null;
   let listKey = null;
@@ -84,6 +85,9 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     button({ label: '+', 'aria-label': 'Zoom in', on: { click: () => api.zoom(ZOOM_STEP) } }),
     button({ label: '−', 'aria-label': 'Zoom out', on: { click: () => api.zoom(1 / ZOOM_STEP) } }),
     button({ label: 'Fit', 'aria-label': 'Fit the map', on: { click: () => api.fit() } }));
+  const viewSwitch = el('div', { class: 'graph-phone-view', role: 'group', 'aria-label': 'Graph view' },
+    button({ label: 'Map view', 'aria-pressed': 'true', on: { click: () => api.setPhoneView('map') } }),
+    button({ label: 'List view', 'aria-pressed': 'false', on: { click: () => api.setPhoneView('list') } }));
   const edgeLayer = svg('g', { class: 'graph-edges', 'aria-hidden': 'true' });
   const itemLayer = svg('g', { class: 'graph-items' });
   const map = svg('svg', {
@@ -122,7 +126,16 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
   const list = el('section', { class: 'graph-list', 'aria-labelledby': 'graph-list-title' },
     el('h2', { id: 'graph-list-title', class: 'graph-list-title' }, 'List view'), listCount, listSlot);
   const root = el('div', { class: 'graph' },
-    historyBar, el('div', { class: 'graph-toolbar' }, back, where, roadmapLink, controls), empty, textAlternative, body, list);
+    historyBar, el('div', { class: 'graph-toolbar' }, back, where, roadmapLink, viewSwitch, controls), empty, textAlternative, body, list);
+  root.setAttribute('data-phone-view', phoneView);
+
+  function setPhoneView(next) {
+    if (next !== 'map' && next !== 'list') return;
+    phoneView = next;
+    root.setAttribute('data-phone-view', phoneView);
+    viewSwitch.children[0].setAttribute('aria-pressed', String(phoneView === 'map'));
+    viewSwitch.children[1].setAttribute('aria-pressed', String(phoneView === 'list'));
+  }
 
   const size = () => {
     const measured = viewport?.() ?? map.getBoundingClientRect?.();
@@ -228,7 +241,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
 
   function drawList() {
     const rows = listRows(data, history, openId);
-    const key = JSON.stringify([rows, day, filter, openId]);
+    const key = JSON.stringify([rows, day, filter, openId, selectedId]);
     if (key === listKey) return;
     listKey = key;
     clear(listSlot);
@@ -244,7 +257,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
       head: ['Id', 'Title', 'Change', 'Status', 'Created', 'Closed'],
       rowHeader: true,
       rows: rows.map((row) => [
-        el('a', { href: row.href }, row.id),
+        [el('a', { href: row.href }, row.id), row.id === selectedId ? el('span', { class: 'graph-list-selected' }, 'Selected on map') : null],
         row.title,
         row.change,
         chip({ kind: 'status', value: row.status, text: row.statusText }),
@@ -543,9 +556,11 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
         setBox(fitBox(view.frame, size()));
       }
     },
+    /** Switch the phone presentation without changing the map, filter, history or selected Bead. */
+    setPhoneView,
     zoom(factor) { if (box) setBox(zoomBox(box, factor)); },
     fit() { if (view) setBox(fitBox(view.frame, size())); },
-    state: () => ({ open: openId, selected: selectedId, box, view, day, filter, history }),
+    state: () => ({ open: openId, selected: selectedId, box, view, day, filter, history, phoneView }),
     element: (id) => elements.get(id) ?? null,
   };
   return api;
