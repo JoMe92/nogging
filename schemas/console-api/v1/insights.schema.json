@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["api_version", "generated_at", "data"],
+  "properties": {
+    "api_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "data": {
+      "type": "object",
+      "required": ["work", "usage_history"],
+      "properties": {
+        "work": {
+          "type": "object",
+          "required": ["status", "project", "ranges", "sources"],
+          "properties": {
+            "status": {"$ref": "#/$defs/status"},
+            "project": {"$ref": "#/$defs/project"},
+            "ranges": {
+              "type": "object",
+              "required": ["30d", "90d", "all"],
+              "properties": {
+                "30d": {"$ref": "#/$defs/range"},
+                "90d": {"$ref": "#/$defs/range"},
+                "all": {"$ref": "#/$defs/range"}
+              },
+              "additionalProperties": false
+            },
+            "sources": {"$ref": "#/$defs/sources"}
+          },
+          "additionalProperties": false
+        },
+        "usage_history": {
+          "type": "object",
+          "required": ["state", "sources"],
+          "properties": {
+            "state": {"enum": ["fresh", "stale", "unavailable", "absent", "partial"]},
+            "sources": {"type": "object", "additionalProperties": {"$ref": "#/$defs/source"}}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "error": {"type": "object"}
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "required": ["state", "as_of"],
+      "properties": {
+        "state": {"enum": ["fresh", "stale", "unavailable", "absent", "partial"]},
+        "as_of": {"type": ["string", "null"]},
+        "reason": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "sources": {
+      "type": "object",
+      "required": ["beads", "git"],
+      "properties": {"beads": {"$ref": "#/$defs/source"}, "git": {"$ref": "#/$defs/source"}},
+      "additionalProperties": false
+    },
+    "status": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state": {"enum": ["fresh", "unavailable"]},
+        "counts": {"type": "object", "required": ["open", "in_progress", "blocked", "deferred", "closed"],
+          "properties": {"open": {"type": "integer"}, "in_progress": {"type": "integer"}, "blocked": {"type": "integer"}, "deferred": {"type": "integer"}, "closed": {"type": "integer"}}, "additionalProperties": false},
+        "other": {"type": "integer"},
+        "total": {"type": "integer"}
+      },
+      "additionalProperties": false
+    },
+    "project": {
+      "type": "object",
+      "required": ["state", "root_commit_at", "first_bead_at", "age_days", "basis"],
+      "properties": {
+        "state": {"enum": ["fresh", "absent"]},
+        "root_commit_at": {"type": ["string", "null"]},
+        "first_bead_at": {"type": ["string", "null"]},
+        "age_days": {"type": ["integer", "null"]},
+        "basis": {"enum": ["root_commit", "first_bead", null]}
+      },
+      "additionalProperties": false
+    },
+    "range": {
+      "type": "object",
+      "required": ["since", "until", "closed", "by_change", "cycle", "lead"],
+      "properties": {
+        "since": {"type": ["string", "null"]}, "until": {"type": "string"},
+        "closed": {"$ref": "#/$defs/closed"}, "by_change": {"$ref": "#/$defs/by_change"},
+        "cycle": {"$ref": "#/$defs/duration"}, "lead": {"$ref": "#/$defs/duration"}
+      },
+      "additionalProperties": false
+    },
+    "duration": {
+      "type": "object",
+      "required": ["state", "count", "excluded", "median_seconds", "p90_seconds", "bins"],
+      "properties": {
+        "state": {"enum": ["fresh", "absent", "unavailable"]},
+        "count": {"type": "integer"},
+        "excluded": {"type": "object", "required": ["no_start", "backwards"], "properties": {"no_start": {"type": "integer"}, "backwards": {"type": "integer"}}, "additionalProperties": false},
+        "median_seconds": {"type": ["number", "null"]}, "p90_seconds": {"type": ["number", "null"]},
+        "bins": {"type": "array", "items": {"type": "object"}}
+      },
+      "additionalProperties": false
+    },
+    "closed": {
+      "type": "object",
+      "required": ["state", "events", "without_time", "floor", "since", "until", "days"],
+      "properties": {
+        "state": {"enum": ["fresh", "absent", "unavailable"]},
+        "events": {"type": "array", "items": {"type": "object", "required": ["closed_at", "change"], "properties": {"closed_at": {"type": "string", "format": "date-time"}, "change": {"type": ["string", "null"]}}, "additionalProperties": false}},
+        "without_time": {"type": "integer", "minimum": 0},
+        "floor": {"type": ["string", "null"], "format": "date-time"},
+        "since": {"type": ["string", "null"], "format": "date-time"},
+        "until": {"type": "string", "format": "date-time"},
+        "days": {"type": "array", "items": {"type": "object", "required": ["day", "value"], "properties": {"day": {"type": "string", "format": "date"}, "value": {"type": ["integer", "null"], "minimum": 0}}, "additionalProperties": false}}
+      },
+      "additionalProperties": false
+    },
+    "by_change": {
+      "type": "object", "required": ["state", "rows", "other"],
+      "properties": {
+        "state": {"enum": ["fresh", "absent", "unavailable"]},
+        "rows": {"type": "array", "items": {"type": "object", "required": ["change", "closed"], "properties": {"change": {"type": ["string", "null"]}, "closed": {"type": "integer", "minimum": 0}}, "additionalProperties": false}},
+        "other": {"type": ["object", "null"], "required": ["changes", "closed"], "properties": {"changes": {"type": "integer", "minimum": 0}, "closed": {"type": "integer", "minimum": 0}}, "additionalProperties": false}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

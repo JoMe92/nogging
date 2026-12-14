@@ -14,6 +14,7 @@ LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
 import console_api_insights as insights  # noqa: E402
+import console_api_test as api_helpers  # noqa: E402
 
 NOW = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
 
@@ -71,6 +72,13 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(rows[19]["value"], 1)
         self.assertEqual(rows[20]["value"], 0)
 
+    def test_closed_series_floor_is_its_first_close(self):
+        beads = [{"status": "closed", "closed_at": at(10)},
+                 {"status": "closed", "closed_at": at(2)}]
+        closed, _ = insights._closed(beads, insights.range_start("30d", NOW), at(20) and insights.parse(at(20)), NOW, lambda text: text)
+        self.assertEqual(closed["floor"], "2026-12-04T00:00:00Z")
+        self.assertIsNone(closed["days"][0]["value"])
+
     def test_dolt_down_does_not_hide_the_git_source(self):
         def run(argv, **kwargs):
             self.assertEqual(argv[1:3], ["--readonly", "--sandbox"])
@@ -99,6 +107,12 @@ class MetricTests(unittest.TestCase):
 
 
 class ReaderTests(unittest.TestCase):
+    def test_example_matches_the_api_schema(self):
+        root = LIB.parents[1] / "schemas/console-api/v1"
+        schema = json.loads((root / "insights.schema.json").read_text())
+        example = json.loads((root / "examples/insights.json").read_text())
+        self.assertTrue(api_helpers.validate_subset(example, schema, schema))
+
     def test_a_tampered_cache_file_is_rebuilt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
@@ -114,7 +128,7 @@ class ReaderTests(unittest.TestCase):
                 calls.append(argv)
                 return SimpleNamespace(returncode=0, stdout="2026-01-02T03:04:05+00:00\n", stderr="")
             value = insights.root_commit_reader(root, Path(tmp) / "cache", run)
-            self.assertEqual(value, "2026-01-02T03:04:05+00:00")
+            self.assertEqual(value, "2026-01-02T03:04:05Z")
             self.assertEqual(len(calls), 1)
             self.assertEqual(set(json.loads(cache_file.read_text())), {"root_commit_at", "at"})
             self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)

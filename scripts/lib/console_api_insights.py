@@ -166,12 +166,15 @@ def _closed(beads: list[dict[str, Any]] | None, since: datetime | None,
             key = day_of(closed).isoformat()
             counts[key] = counts.get(key, 0) + 1
     last = day_of(now)
-    floor = day_of(first_bead) if first_bead else None
+    all_closes = [parse(bead.get("closed_at")) for bead in beads if bead.get("status") == "closed"]
+    known_closes = [moment for moment in all_closes if moment]
+    floor = day_of(min(known_closes)) if known_closes else None
     first = day_of(since) if since else floor or last
     first = min(first, last)
     rows = _days(counts, floor, first, last)
     return {"state": "fresh" if events else "absent", "events": events, "without_time": untimed,
-            "floor": stamp(first_bead), "since": stamp(since), "until": stamp(now),
+            "floor": datetime.combine(floor, time.min, timezone.utc).isoformat().replace("+00:00", "Z") if floor else None,
+            "since": stamp(since), "until": stamp(now),
             "days": rows}, events
 
 
@@ -294,7 +297,7 @@ def root_commit_reader(root: str | Path, cache_dir: str | Path, run: Callable[..
         raise SourceError("git_unavailable") from None
     if done.returncode:
         raise SourceError("git_unavailable")
-    dates = [line for line in done.stdout.splitlines() if parse(line)]
-    value = min(dates) if dates else None
+    dates = [parse(line) for line in done.stdout.splitlines() if parse(line)]
+    value = stamp(min(dates)) if dates else None
     cache.write_document("root.json", {"root_commit_at": value})
     return value

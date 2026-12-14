@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Added
+
+- Add the Console Dashboard Work page with read-only Bead status, project age and delivery history, shared five-minute insights reads, and accessible charts with table views. (SPEC-2i44)
+
 ## [3.15.0] - 2026-12-13
 
 ### Added
