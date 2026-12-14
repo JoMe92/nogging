@@ -40,3 +40,10 @@ test('Work routes share German status, route, freshness, and empty-state message
   assert.equal(message('work.openOnly'), 'Nur offene');
   assert.equal(message('agents.planning'), 'Planung');
 });
+
+test('remaining Console sections share German messages and keep English fallback', () => {
+  assert.equal(message('inbox.group.decision'), 'Entscheidungen');
+  assert.equal(message('inbox.group.decision', {}, 'en'), 'Owner decisions');
+  assert.equal(message('inbox.risk.high'), 'Hohes Risiko');
+  assert.equal(message('inbox.defer'), 'Zurückstellen');
+});
