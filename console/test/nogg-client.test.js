@@ -19,6 +19,12 @@ test('a call runs `scripts/nogg api <verb> <args>` and returns the data', async 
   assert.deepEqual(calls(), ['api session x']);
 });
 
+test('the real Console client allow-list permits the chat read verb', async () => {
+  const { nogg, calls } = client({ chat: { stdout: doc({ data: { messages: [], cursor: 0 } }) } });
+  assert.deepEqual(await nogg.call('chat', ['nogg-orchestrator-nogging']), { messages: [], cursor: 0 });
+  assert.deepEqual(calls(), ['api chat nogg-orchestrator-nogging']);
+});
+
 test('a ticket page reads `nogg api work-record <id>`, a read verb of the api word only', async () => {
   const { nogg, calls } = client({ 'work-record': { stdout: doc({ data: { bead_id: 'SPEC-ab12' } }) } });
   assert.deepEqual(await nogg.call('work-record', ['SPEC-ab12']), { bead_id: 'SPEC-ab12' });
