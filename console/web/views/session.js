@@ -188,6 +188,10 @@ registerView('session', {
       clear(signalBody);
       signalBody.append(signalBlock(summary, nowMs), el('p', { class: 'ds-hint' }, heading.note));
       clear(detailBox);
+      const conversation = session.role === 'orchestrator' && ['claude', 'codex'].includes(session.harness)
+        ? el('p', { class: 'detail-chat-link' }, el('a', { href: '#/chat/' + encodeURIComponent(name) }, 'Read conversation'))
+        : null;
+      if (conversation) detailBox.appendChild(conversation);
       detailBox.append(
         el('section', { class: 'detail-section', 'aria-labelledby': 'detail-history-title' },
           el('h2', { id: 'detail-history-title' }, 'Lifecycle'),

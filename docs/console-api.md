@@ -143,6 +143,29 @@ text is another agent's and can still contain absolute paths and other
 host-specific text** that no pattern recognises; the Console shows it only to a
 logged-in operator.
 
+## chat
+
+The read-only nogg api chat <name> verb returns one recorded Claude or
+Codex orchestrator transcript as a common data.identity, data.first,
+data.messages, data.latest, data.cursor, data.floor and data.truncated shape.
+nogg api chat <name> --cursor N returns the bounded messages after that cursor,
+or data.reset: true with a fresh snapshot when the cursor is outside the
+retained window. Cursors are byte offsets within that exact transcript; the
+Console uses them only for this recorded session identity. Snapshots read at
+most 2 MiB of transcript history and return at most 100 messages. Each message
+is at most 12 KiB, has only sender, text and cursor, and excludes tool records.
+The record's runtime id and working directory must match the Claude project
+transcript or the Codex rollout header. The API does not infer a Codex id,
+change a session record or read a terminal pane. A missing or unsupported
+conversation fails closed as transcript_missing, transcript_unavailable or
+unknown_session.
+
+The Console routes /api/v1/chat/<name> and
+/api/v1/chat/<name>/events?cursor=N require login and accept GET only. They
+call this API and return no raw runtime records. Unread cursors live in the
+browser's Console-scoped local storage; advancing one does not change runtime
+or Beads state.
+
 ## question
 
 `nogg api question <name>` returns one session's current

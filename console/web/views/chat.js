@@ -1,0 +1,102 @@
+// A read-only view over the selected recorded Claude or Codex orchestrator transcript.
+import { registerView } from '../router.js';
+import { el } from '../dom.js';
+import { errorState, pageHeading } from '../components.js';
+import { createChatPanel, readChatCursor, writeChatCursor } from '../chat.js';
+
+const POLL_MS = 3000;
+let leaveChat = null;
+
+async function getJson(path) {
+  const response = await fetch(path, { headers: { Accept: 'application/json' } });
+  let body = null;
+  try { body = await response.json(); } catch { /* a bad source answer becomes a readable error */ }
+  if (!response.ok || !body?.data) return { error: body?.error?.message ?? 'the Console answered ' + response.status };
+  return { data: body.data };
+}
+
+registerView('chat', {
+  title: 'Conversation',
+  render(container, params) {
+    const name = params.name;
+    const status = el('p', { class: 'chat-status', role: 'status' }, 'Loading the recorded conversation…');
+    const body = el('div', { class: 'chat-body' });
+    container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, '← Session details')),
+      pageHeading('Conversation'), el('p', { class: 'chat-read-only-note' }, 'Read-only transcript. Messages are shown as plain text; nothing here reaches the session.'),
+      status, body);
+    let closed = false;
+    let timer = null;
+    let active = false;
+    let panel = null;
+    let identity = null;
+    let reading = false;
+    const say = (text) => { status.textContent = text; };
+    const persist = (cursor) => {
+      if (!identity) return;
+      try { writeChatCursor(window.localStorage, identity, cursor); } catch { /* unread state is optional */ }
+    };
+
+    const poll = async () => {
+      if (closed || reading || !identity || !panel) return;
+      reading = true;
+      try {
+        const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.cursor ?? 0));
+        const result = await getJson(path);
+        if (closed) return;
+        if (result.error) { say('The conversation could not refresh: ' + result.error); return; }
+        if (result.data.reset) {
+          const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+          if (closed) return;
+          if (snapshot.error) { say('The conversation could not refresh: ' + snapshot.error); return; }
+          panel.apply(snapshot.data);
+          say('Connected. The transcript was refreshed.');
+        } else {
+          panel.apply(result.data);
+          say('Connected. Checking for new messages every three seconds.');
+        }
+      } catch {
+        if (!closed) say('The conversation could not refresh. The messages already loaded remain available.');
+      } finally { reading = false; }
+    };
+
+    const load = async () => {
+      try {
+        const result = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+        if (closed) return;
+        if (result.error) {
+          say('');
+          body.appendChild(errorState({ title: 'The conversation is not available', text: result.error,
+            hint: 'Only recorded Claude or Codex orchestrator sessions are supported.' }));
+          return;
+        }
+        identity = result.data.identity;
+        let storage = null;
+        try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
+        const stored = readChatCursor(storage, identity);
+        panel = createChatPanel({ identity, readCursor: stored,
+          isPhone: () => window.matchMedia('(max-width: 767px)').matches,
+          onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
+        body.appendChild(panel.node);
+        panel.apply(result.data);
+        active = true;
+        say(result.data.truncated ? 'Showing a bounded transcript window.' : 'Transcript loaded.');
+        timer = setInterval(poll, POLL_MS);
+        timer.unref?.();
+      } catch {
+        if (!closed) {
+          say('');
+          body.appendChild(errorState({ title: 'The conversation is not available', text: 'The Console could not read the recorded transcript.' }));
+        }
+      }
+    };
+    leaveChat?.();
+    leaveChat = () => { closed = true; active = false; if (timer !== null) clearInterval(timer); };
+    void load();
+  },
+  leave() {
+    leaveChat?.();
+    leaveChat = null;
+  },
+});
+
+export { POLL_MS };

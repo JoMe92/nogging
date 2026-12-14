@@ -3,7 +3,8 @@
 //   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page} (today, delivery)
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
-//   #/session/<n>   session {name}  #/login, #login=<code>   login
+//   #/session/<n>   session {name}  #/chat/<n>      chat {name}
+//   #/login, #login=<code>   login
 //   #/inbox         inbox           #/inbox/<kind>/<ref>  inbox {kind, ref} (one report, a phone deep link)
 //   #/board         board           #/roadmap       roadmap
 //   #/queue         queue (the landing page of Queue and Roadmap)
@@ -55,7 +56,7 @@ export const BOTTOM_BAR = Object.freeze([
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
   inbox: 'inbox', reviews: 'reviews', board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
-  agents: 'agents', session: 'agents', settings: 'settings', planner: 'planner',
+  agents: 'agents', session: 'agents', chat: 'agents', settings: 'settings', planner: 'planner',
 });
 
 /** The Cockpit pages that are Delivery and usage rather than the Overview. */
@@ -169,6 +170,11 @@ export function parseRoute(hash) {
       name = '';
     }
     if (SESSION_NAME.test(name)) return { view: 'session', params: { name } };
+  }
+  const chat = /^\/chat\/(.+)$/.exec(path);
+  if (chat) {
+    const name = decoded(chat[1]);
+    if (SESSION_NAME.test(name)) return { view: 'chat', params: { name } };
   }
   return { view: 'not-found', params: { path } };
 }

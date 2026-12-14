@@ -1,0 +1,133 @@
+// Reusable, text-only transcript component. Runtime adapters use the same sender/text/cursor shape;
+// the reader owns its unread cursor in this Console's local storage and never writes to the agent.
+import { el, clear } from './dom.js';
+import { button, panel } from './components.js';
+
+export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** Display text gets one more bounded pass before it becomes a text node. */
+export function safeChatText(value) {
+  const text = String(value ?? '').replace(CONTROL, '').replace(/\r\n?/g, '\n');
+  const bytes = new TextEncoder().encode(text).subarray(0, MAX_CHAT_TEXT_BYTES);
+  return new TextDecoder().decode(bytes).replace(/\uFFFD$/u, '');
+}
+
+export function chatCursorKey(identity) {
+  return 'nogging-console-chat:v1:' + encodeURIComponent(identity.session) + ':' + identity.agent + ':' + encodeURIComponent(identity.conversation);
+}
+
+export function readChatCursor(storage, identity) {
+  try {
+    const raw = storage?.getItem(chatCursorKey(identity));
+    if (raw === null || raw === undefined || !/^(0|[1-9][0-9]{0,15})$/.test(raw)) return null;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) ? value : null;
+  } catch { return null; }
+}
+
+export function writeChatCursor(storage, identity, cursor) {
+  if (!Number.isSafeInteger(cursor) || cursor < 0) return false;
+  try { storage?.setItem(chatCursorKey(identity), String(cursor)); return true; }
+  catch { return false; }
+}
+
+export function chatAtBottom(node, slack = 3) {
+  return node.scrollTop + node.clientHeight >= node.scrollHeight - slack;
+}
+
+function senderName(sender, agent) {
+  return sender === 'owner' ? 'You' : agent === 'codex' ? 'Codex' : 'Claude';
+}
+
+function messageNode(message, agent, unread) {
+  return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : ''),
+    'data-message-cursor': message.cursor },
+  el('p', { class: 'chat-message-sender' }, senderName(message.sender, agent)),
+  el('p', { class: 'chat-message-text' }, safeChatText(message.text)));
+}
+
+function summary(label, message, agent, className) {
+  return el('section', { class: 'chat-boundary ' + className },
+    el('h3', null, label),
+    message ? el('div', null,
+      el('p', { class: 'chat-message-sender' }, senderName(message.sender, agent)),
+      el('p', { class: 'chat-boundary-text' }, safeChatText(message.text)))
+      : el('p', { class: 'chat-boundary-text' }, 'No messages recorded.'));
+}
+
+export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {} }) {
+  let cursor = readCursor;
+  let messages = [];
+  let first = null;
+  let latest = null;
+  let loaded = false;
+  const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
+  const markRead = button({ label: 'Mark latest as read', variant: 'quiet', on: { click: () => advanceRead() } });
+  const boundaries = el('div', { class: 'chat-boundaries' });
+  const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': 'Conversation messages' });
+  const list = el('ol', { class: 'chat-messages' });
+  pane.appendChild(list);
+  const node = el('div', { class: 'chat-panel' },
+    panel({ title: 'Conversation', level: 2, class: 'chat-summary' }, boundaries, unread, markRead), pane);
+
+  function advanceRead(value = latest?.cursor ?? 0) {
+    if (!Number.isSafeInteger(value) || value < (cursor ?? 0)) return;
+    cursor = value;
+    onRead(cursor);
+    paint();
+  }
+
+  function paint() {
+    const pending = messages.filter((message) => message.cursor > (cursor ?? 0));
+    unread.textContent = pending.length ? pending.length + ' unread ' + (pending.length === 1 ? 'message' : 'messages') : 'No unread messages';
+    markRead.hidden = pending.length === 0;
+    clear(boundaries);
+    boundaries.append(summary('First message', first, identity.agent, 'chat-first'), summary('Latest message', latest, identity.agent, 'chat-latest'));
+    clear(list);
+    let marked = false;
+    for (const message of messages) {
+      const isUnread = message.cursor > (cursor ?? 0);
+      if (isUnread && !marked) {
+        list.appendChild(el('li', { class: 'chat-unread-marker', 'aria-label': 'Unread messages begin here' }, 'Unread messages'));
+        marked = true;
+      }
+      list.appendChild(messageNode(message, identity.agent, isUnread));
+    }
+  }
+
+  function apply(data) {
+    if (!data || !Array.isArray(data.messages)) return;
+    const before = pane.scrollTop ?? 0;
+    const wasAtBottom = loaded && chatAtBottom(pane);
+    if (data.first) first = data.first;
+    if (data.latest) latest = data.latest;
+    if (data.reset) messages = [];
+    const byCursor = new Map(messages.map((message) => [message.cursor, message]));
+    for (const item of data.messages) {
+      if (Number.isSafeInteger(item.cursor) && (item.sender === 'owner' || item.sender === 'agent')) {
+        byCursor.set(item.cursor, { cursor: item.cursor, sender: item.sender, text: safeChatText(item.text) });
+      }
+    }
+    messages = [...byCursor.values()].sort((a, b) => a.cursor - b.cursor).slice(-100);
+    if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
+    if (cursor === null) cursor = data.cursor ?? latest?.cursor ?? 0;
+    paint();
+    if (!loaded) {
+      pane.scrollTop = pane.scrollHeight;
+      loaded = true;
+      onRead(cursor);
+    } else if (data.messages.length && wasAtBottom && isPhone()) {
+      pane.scrollTo?.({ top: pane.scrollHeight, behavior: 'smooth' });
+      pane.scrollTop = pane.scrollHeight;
+      advanceRead(latest?.cursor ?? cursor);
+    } else {
+      pane.scrollTop = before;
+    }
+  }
+
+  pane.addEventListener('scroll', () => {
+    if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
+  });
+  return { node, pane, apply, markRead: advanceRead, get cursor() { return cursor; }, get messages() { return [...messages]; } };
+}

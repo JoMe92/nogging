@@ -5,7 +5,7 @@
   Tests: large (real German clips on Pi 5; verify each candidate completes or has a recorded failure, and report latency, real-time factor, CPU and peak memory/load with conditions).
   Check: scripts/docs-site.test.sh.
 
-- [ ] TASK-CCH-002 [complex] [security] [~930 loc] Read orchestrator conversations in a generic, mobile-friendly Console chat view.
+- [x] TASK-CCH-002 [complex] [security] [~930 loc] Read orchestrator conversations in a generic, mobile-friendly Console chat view.
   Follow design Decisions 2 and 3 and the `console-chat` requirement. Add bounded read-only transcript adapters for Claude JSONL and Codex rollout records scoped to the recorded orchestrator session, a common per-agent message shape, authenticated snapshot and resumable event reads, and Console-side unread cursors. Render sender, first and latest message, unread markers, and text-only content in a reusable chat component. Preserve scroll position when the reader is reviewing history and smoothly follow the latest message on phone only when already at the bottom. Document the view and its read-only boundaries in `docs/console.md`. Do not add any send, steering, wake, stop or launch control, microphone capture, cloud speech, device enrolment, or Researcher role. Do not change dispatch, loops, session wake or inbox behavior.
   Tests: small (transcript parsing, session scoping, cursor bounds, message sanitization and safe text rendering); medium (authenticated Console reads for both transcript fixtures, reconnect gap recovery, unread cursor persistence, first/latest message display, phone viewport scrolling and preserved reading position).
   Check: console/test/chat.test.js; scripts/console-chat.test.sh.
