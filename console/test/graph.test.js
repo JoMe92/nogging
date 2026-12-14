@@ -81,14 +81,14 @@ test('The map opens on the changes', () => {
   const view = mapView(data);
   assert.equal(view.mode, 'clusters');
   assert.equal(view.items.length, 30);
-  assert.equal(view.items[0].counts, '18 open · 9 closed');
+  assert.equal(view.items[0].counts, '18 offen · 9 geschlossen');
   assert.deepEqual(clusterEdges(data).slice(0, 2), [{ from: 'change:change-0', to: 'change:change-1', count: 1 }, { from: 'change:change-1', to: 'change:change-2', count: 1 }]);
   assert.equal(view.edges.length, 29, 'the edges between the changes, not between their Beads');
   const made = page(data);
   assert.equal(groups(made).length, 30);
   assert.equal(beads(made).length, 0, 'no Bead is drawn until a change opens');
-  assert.equal(groups(made)[0].getAttribute('aria-label'), 'change-0: 18 open, 9 closed');
-  assert.match(textOf(groups(made)[0]), /18 open · 9 closed/);
+  assert.equal(groups(made)[0].getAttribute('aria-label'), 'change-0: 18 offen, 9 geschlossen');
+  assert.match(textOf(groups(made)[0]), /18 offen · 9 geschlossen/);
   assert.equal(findAll(made.root, (n) => n.tag === 'path' && hasClass(n, 'graph-edge-between')).length, 29);
   assert.equal(made.state().open, null);
   assert.ok(find(made.root, (n) => hasClass(n, 'graph-back')).hasAttribute('hidden'), 'no way back from the start');
@@ -126,7 +126,7 @@ test('A node is reached by keyboard', () => {
   const panel = panelOfPage(made);
   assert.ok(panel, 'Enter opens the panel');
   const text = textOf(panel);
-  for (const part of ['SPEC-b', 'A saved filter survives a reload', 'In Arbeit', 'Depends on', 'SPEC-a', '(blocks)', 'TASK-BRF-002']) {
+  for (const part of ['SPEC-b', 'A saved filter survives a reload', 'In Arbeit', 'Abhängig von', 'SPEC-a', '(blocks)', 'TASK-BRF-002']) {
     assert.ok(text.includes(part), `the panel shows ${part}`);
   }
   const edge = find(panel, (n) => n.tag === 'a' && textOf(n) === 'SPEC-a');
@@ -148,7 +148,7 @@ test('A node leads to its ticket', () => {
 test('An address of one Bead opens on its cluster and panel', () => {
   const made = page(example().data, { selected: 'SPEC-a' });
   assert.deepEqual([made.state().open, made.state().selected], ['change:board-filters', 'SPEC-a']);
-  assert.match(textOf(panelOfPage(made)), /Needed by/);
+  assert.match(textOf(panelOfPage(made)), /Benötigt von/);
   const gone = page(example().data, { selected: 'SPEC-gone' });
   assert.deepEqual([gone.state().open, gone.state().selected], [null, null], 'an unknown Bead opens on the changes');
 });
@@ -185,9 +185,9 @@ test('Markup stays text', () => {
 
 test('A cut or empty graph says so in words', () => {
   const cut = { ...example().data, truncated: true, total: 6000 };
-  assert.match(textOf(graphNotes(cut)), /Showing 3 of 6000 Beads: the open ones first, then the newest/);
+  assert.match(textOf(graphNotes(cut)), /3 von 6000 Beads: zuerst offene, dann die neuesten/);
   assert.deepEqual(graphNotes(example().data), []);
-  assert.match(textOf(graphNotes({ ...example().data, nodes: [] })), /The graph is empty/);
+  assert.match(textOf(graphNotes({ ...example().data, nodes: [] })), /Der Graph ist leer/);
 });
 
 // ---- pointer, wheel, address and focus ------------------------------------------------------
@@ -282,7 +282,7 @@ test('A refresh that leaves the panel as it was does not rebuild it', () => {
   changed.nodes.find((node) => node.id === 'SPEC-b').status = 'closed';
   made.show(JSON.parse(JSON.stringify(changed)));
   assert.notEqual(panelOfPage(made), panel);
-  assert.match(textOf(panelOfPage(made)), /Closed/);
+  assert.match(textOf(panelOfPage(made)), /Geschlossen/);
 });
 
 test('A node the keyboard reaches outside the view is brought into it', () => {
@@ -302,7 +302,7 @@ test('The model shows the clusters, or the Beads of one cluster with their edges
   const data = example().data;
   const all = mapView(data);
   assert.deepEqual([all.mode, all.items.map((item) => item.id)], ['clusters', ['change:board-filters', 'tickets']]);
-  assert.deepEqual(all.items.map((item) => item.counts), ['1 open · 1 closed', '1 open · 0 closed']);
+  assert.deepEqual(all.items.map((item) => item.counts), ['1 offen · 1 geschlossen', '1 offen · 0 geschlossen']);
   assert.deepEqual(all.frame, { width: data.layout.width, height: data.layout.height });
   const opened = mapView(data, 'change:board-filters');
   assert.deepEqual([opened.mode, opened.items.map((item) => [item.id, item.x, item.y])], ['beads', [['SPEC-a', 112, 52], ['SPEC-b', 328, 52]]]);
@@ -432,14 +432,14 @@ test('The map in sentences names each group, its counts and what it waits on', (
   const data = example().data;
   const view = mapView(data);
   const text = graphText(view);
-  assert.equal(text.summary, '2 changes on the map.');
+  assert.equal(text.summary, '2 Änderungen auf der Karte.');
   assert.equal(text.lines.length, view.items.length);
   assert.match(text.lines[0], /^change:board-filters|board-filters/);
   const beadsText = graphText(mapView(data, 'change:board-filters'));
-  assert.match(beadsText.summary, /^2 Beads of /);
-  assert.ok(beadsText.lines.some((line) => /^SPEC-b: .*; waits on SPEC-a\.$/.test(line)), beadsText.lines.join('|'));
-  assert.ok(beadsText.lines.some((line) => /^SPEC-a: .*; waits on nothing shown\.$/.test(line)));
-  assert.deepEqual(graphText(null), { summary: '0 changes on the map.', lines: [] });
+  assert.match(beadsText.summary, /^2 Beads von /);
+  assert.ok(beadsText.lines.some((line) => /^SPEC-b: .*; wartet auf SPEC-a\.$/.test(line)), beadsText.lines.join('|'));
+  assert.ok(beadsText.lines.some((line) => /^SPEC-a: .*; wartet auf nichts Angezeigtes\.$/.test(line)));
+  assert.deepEqual(graphText(null), { summary: '0 Änderungen auf der Karte.', lines: [] });
 });
 
 test('The page carries the text alternative and keeps it current', () => {
@@ -450,7 +450,7 @@ test('The page carries the text alternative and keeps it current', () => {
   assert.equal(items().length, groups(made).length);
   press(groups(made)[0], 'Enter');
   assert.equal(items().length, beads(made).length, 'the text follows what the map shows');
-  assert.match(textOf(find(details, (n) => hasClass(n, 'graph-text-summary'))), /Beads of/);
+  assert.match(textOf(find(details, (n) => hasClass(n, 'graph-text-summary'))), /Beads von/);
 });
 
 test('Phone Graph switches to the filtered text list', () => {
@@ -487,7 +487,7 @@ test('Switching views preserves the selected node', () => {
   assert.ok(panelOfPage(made), 'the selected Bead panel remains available beside the list');
   assert.equal(button('Listenansicht').getAttribute('aria-pressed'), 'true');
   assert.ok(listIds().includes('SPEC-b'), 'the selected Bead remains in the list');
-  assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Selected on map');
+  assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Auf der Karte ausgewählt');
   button('Kartenansicht').listeners.click[0]();
   assert.equal(made.state().selected, 'SPEC-b');
   assert.equal(button('Kartenansicht').getAttribute('aria-pressed'), 'true');
@@ -496,7 +496,7 @@ test('Switching views preserves the selected node', () => {
   made.setPhoneView('list');
   made.select('SPEC-c');
   assert.equal(made.state().selected, 'SPEC-c');
-  assert.deepEqual(findAll(made.root, (n) => hasClass(n, 'graph-list-selected')).map(textOf), ['Selected on map'],
+  assert.deepEqual(findAll(made.root, (n) => hasClass(n, 'graph-list-selected')).map(textOf), ['Auf der Karte ausgewählt'],
     'the list marker follows a new selection');
 });
 
@@ -511,7 +511,7 @@ test('A phone Graph keeps its list choice and selected Bead on refresh', () => {
   assert.equal(made.state().selected, 'SPEC-b');
   assert.equal(made.state().filter, 'open');
   assert.match(textOf(find(made.root, (n) => hasClass(n, 'graph-list'))), /A refreshed selected Bead/);
-  assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Selected on map');
+  assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Auf der Karte ausgewählt');
 });
 
 test('A selected closed Bead stays available in the phone list', () => {
@@ -520,7 +520,7 @@ test('A selected closed Bead stays available in the phone list', () => {
   assert.equal(made.state().filter, 'all', 'the selected closed Bead is not lost to the phone Open only filter');
   listButton.listeners.click[0]();
   const selected = find(made.root, (n) => hasClass(n, 'graph-list-selected'));
-  assert.equal(textOf(selected), 'Selected on map');
+  assert.equal(textOf(selected), 'Auf der Karte ausgewählt');
   const row = find(made.root, (n) => n.tag === 'th' && n.getAttribute('scope') === 'row'
     && find(n, (child) => hasClass(child, 'graph-list-selected')));
   const link = find(row, (n) => n.tag === 'a');
@@ -533,7 +533,7 @@ test('A change chosen on the roadmap opens its cluster and is marked in words', 
   assert.equal(made.state().open, 'change:board-filters');
   const link = find(made.root, (n) => hasClass(n, 'graph-roadmap-link'));
   assert.ok(!link.hasAttribute('hidden'));
-  assert.equal(textOf(link), 'Show board-filters on the roadmap');
+  assert.equal(textOf(link), 'board-filters in der Roadmap anzeigen');
   assert.equal(link.getAttribute('href'), '#/roadmap');
   const closed = page(example().data, { change: 'unknown-change' });
   assert.equal(closed.state().open, null, 'an unknown change opens nothing');

@@ -64,7 +64,7 @@ test('The past is shown', () => {
   assert.deepEqual(alpha.items.map((item) => [item.id, item.status]), [['SPEC-h1', 'closed'], ['SPEC-h2', 'open'], ['SPEC-h3', 'open']]);
   assert.deepEqual(alpha.edges.map((edge) => [edge.from, edge.to]), [['SPEC-h1', 'SPEC-h2'], ['SPEC-h2', 'SPEC-h3']], 'an edge needs both ends shown');
   const all = mapView(data, null, past);
-  assert.deepEqual(all.items.map((item) => [item.id, item.counts]), [['change:alpha', '2 open · 1 closed'], ['tickets', '0 open · 1 closed']],
+  assert.deepEqual(all.items.map((item) => [item.id, item.counts]), [['change:alpha', '2 offen · 1 geschlossen'], ['tickets', '0 offen · 1 geschlossen']],
     'a change with no Bead yet is not on the map, and the counts are those of the day');
   assert.deepEqual(all.edges.map((edge) => [edge.from, edge.to]), [['tickets', 'change:alpha']]);
   const today = historyOf(data);
@@ -145,7 +145,7 @@ test('The filters are "Nur offene", "Alle" and each change', () => {
   const data = historyGraph();
   assert.deepEqual(filterChoices(data), [
     { value: 'open', label: 'Nur offene' }, { value: 'all', label: 'Alle' },
-    { value: 'change:alpha', label: 'Change alpha' }, { value: 'change:beta', label: 'Change beta' },
+    { value: 'change:alpha', label: 'Änderung alpha' }, { value: 'change:beta', label: 'Änderung beta' },
   ]);
   assert.equal(knownFilter(data, 'change:beta'), 'change:beta');
   assert.equal(knownFilter(data, 'tickets'), FILTER_ALL, 'only a change is a filter');
@@ -153,7 +153,7 @@ test('The filters are "Nur offene", "Alle" and each change', () => {
   const open = historyOf(data, { filter: FILTER_OPEN });
   assert.deepEqual([...open.shown], ['SPEC-h3', 'SPEC-h4', 'SPEC-b1']);
   assert.deepEqual(ids(mapView(data, null, open).items), ['change:alpha', 'change:beta'], 'a group with nothing open is not shown');
-  assert.equal(mapView(data, null, open).items[0].counts, '2 open · 2 closed', 'its counts still say what is closed');
+  assert.equal(mapView(data, null, open).items[0].counts, '2 offen · 2 geschlossen', 'its counts still say what is closed');
   assert.deepEqual([...historyOf(data, { filter: 'change:beta' }).shown], ['SPEC-b1']);
 });
 
@@ -185,10 +185,10 @@ test('The list matches the map', () => {
 });
 
 test('An empty filter result is said in words', () => {
-  assert.equal(emptyText({ filter: FILTER_OPEN, day: dayNumber('2026-09-29') }), 'Nothing to show: no Bead was open on 2026-09-29.');
-  assert.equal(emptyText({ filter: FILTER_OPEN, day: null, cluster: 'alpha' }), 'Nothing to show: no Bead in alpha was open now.');
-  assert.equal(emptyText({ filter: 'change:beta', day: dayNumber('2026-10-01'), cluster: 'beta' }), 'Nothing to show: no Bead in beta had been created by 2026-10-01.');
-  assert.equal(emptyText({ filter: FILTER_ALL, day: null }), 'Nothing to show: no Bead.');
+  assert.equal(emptyText({ filter: FILTER_OPEN, day: dayNumber('2026-09-29') }), 'Nichts anzuzeigen: Kein Bead war am 2026-09-29 offen.');
+  assert.equal(emptyText({ filter: FILTER_OPEN, day: null, cluster: 'alpha' }), 'Nichts anzuzeigen: Kein Bead in alpha war jetzt offen.');
+  assert.equal(emptyText({ filter: 'change:beta', day: dayNumber('2026-10-01'), cluster: 'beta' }), 'Nichts anzuzeigen: Bis zum 2026-10-01 wurde kein Bead in beta erstellt.');
+  assert.equal(emptyText({ filter: FILTER_ALL, day: null }), 'Nichts anzuzeigen: Kein Bead.');
   const data = historyGraph();
   const history = historyOf(data, { day: dayNumber('2026-10-01'), filter: 'change:beta' });
   assert.deepEqual([mapView(data, null, history).items, mapView(data, 'change:beta', history).items, listRows(data, history, 'change:beta')], [[], [], []],
@@ -226,9 +226,9 @@ test('The page replays the past on its timeline and says what a past day shows',
   const made = page(historyGraph());
   const range = slider(made);
   assert.deepEqual([range.getAttribute('min'), range.getAttribute('max'), range.value], ['0', String(dayNumber('2026-12-11') - dayNumber('2026-09-20')), String(dayNumber('2026-12-11') - dayNumber('2026-09-20'))]);
-  assert.equal(range.getAttribute('aria-valuetext'), 'Today, 2026-12-11');
+  assert.equal(range.getAttribute('aria-valuetext'), 'Heute, 2026-12-11');
   assert.ok(textOf(made.root).includes(HISTORY_NOTE), 'the page says a Bead shows as open between creation and closing');
-  assert.match(HISTORY_NOTE, /open from its creation until it is closed/);
+  assert.match(HISTORY_NOTE, /gilt ab seiner Erstellung bis zum Schließen als offen/);
   const hint = find(made.root, (n) => n.getAttribute('id') === range.getAttribute('aria-describedby'));
   assert.equal(textOf(hint), HISTORY_NOTE, 'the sentence describes the timeline');
   made.open('change:alpha');
@@ -239,8 +239,8 @@ test('The page replays the past on its timeline and says what a past day shows',
   assert.equal(range.getAttribute('aria-valuetext'), '2026-10-01');
   assert.deepEqual(drawnIds(made), ['SPEC-h1', 'SPEC-h2', 'SPEC-h3'], 'Beads created later are hidden');
   assert.deepEqual(drawnBeads(made).map((n) => hasClass(n, 'graph-status-closed')), [true, false, false], 'Beads closed by then are marked closed');
-  assert.match(textOf(find(made.root, (n) => hasClass(n, 'graph-where'))), /alpha · 2 open · 1 closed/);
-  click(byLabel(made, 'Today'));
+  assert.match(textOf(find(made.root, (n) => hasClass(n, 'graph-where'))), /alpha · 2 offen · 1 geschlossen/);
+  click(byLabel(made, 'Heute'));
   assert.equal(made.state().day, null);
   assert.ok(hasClass(made.element('SPEC-h3'), 'graph-status-in_progress'), 'today shows the present status');
 });
@@ -252,7 +252,7 @@ test('The map does not jump while the timeline moves', () => {
   const places = () => new Map(drawnBeads(made).map((n) => [n.getAttribute('data-id'), n.getAttribute('transform')]));
   let before = places();
   for (let step = 0; step < 14; step += 1) {
-    click(byLabel(made, 'A week back'));
+    click(byLabel(made, 'Eine Woche zurück'));
     const now = places();
     for (const [id, place] of now) assert.equal(place, before.get(id) ?? place, `${id} keeps its place`);
     assert.deepEqual(made.state().box, box, 'the view stays where it is');
@@ -260,9 +260,9 @@ test('The map does not jump while the timeline moves', () => {
   }
   assert.equal(made.state().day, dayNumber('2026-09-20'), 'the steps stop at the first day');
   assert.equal(slider(made).value, '0');
-  click(byLabel(made, 'A week forward'));
+  click(byLabel(made, 'Eine Woche vor'));
   assert.equal(made.state().day, dayNumber('2026-09-27'));
-  for (let step = 0; step < 20; step += 1) click(byLabel(made, 'A week forward'));
+  for (let step = 0; step < 20; step += 1) click(byLabel(made, 'Eine Woche vor'));
   assert.equal(made.state().day, null, 'and at today');
   assert.deepEqual(made.state().box, box);
 });
@@ -272,7 +272,7 @@ test('A phone opens on open work', () => {
   assert.equal(phone.state().filter, 'open');
   assert.equal(filterSelect(phone).value, 'open');
   assert.deepEqual(findAll(filterSelect(phone), (n) => n.tag === 'option').map((n) => [n.getAttribute('value'), textOf(n)]),
-    [['open', 'Nur offene'], ['all', 'Alle'], ['change:alpha', 'Change alpha'], ['change:beta', 'Change beta']]);
+    [['open', 'Nur offene'], ['all', 'Alle'], ['change:alpha', 'Änderung alpha'], ['change:beta', 'Änderung beta']]);
   assert.deepEqual(findAll(phone.root, (n) => hasClass(n, 'graph-group')).map((n) => n.getAttribute('data-id')), ['change:alpha', 'change:beta'],
     'the tickets, all closed, are not shown');
   assert.deepEqual(listIds(phone), ['SPEC-h3', 'SPEC-h4', 'SPEC-b1']);
@@ -289,10 +289,10 @@ test('The list matches the map', () => {
   const link = find(row, (n) => n.tag === 'a');
   assert.equal(link.getAttribute('href'), '#/ticket/SPEC-h1', 'each Bead is linked');
   assert.deepEqual(findAll(listTable(made), (n) => n.tag === 'th' && n.getAttribute('scope') === 'col').map(textOf),
-    ['Id', 'Title', 'Change', 'Status', 'Created', 'Closed']);
+    ['ID', 'Titel', 'Änderung', 'Status', 'Erstellt', 'Geschlossen']);
   moveTo(made, '2026-10-01');
   assert.deepEqual(listIds(made), drawnIds(made), 'and on a past day');
-  assert.match(textOf(listTable(made)), /3 Beads on 2026-10-01, as on the map/);
+  assert.match(textOf(listTable(made)), /3 Beads am 2026-10-01, wie auf der Karte/);
   click(byLabel(made, 'Zurück zu allen Änderungen'));
   assert.deepEqual([made.state().open, made.state().filter], [null, 'all'], 'back from one change is back to the broad filter');
   assert.deepEqual(listIds(made), ['SPEC-h1', 'SPEC-h2', 'SPEC-h3', 'SPEC-t1']);
@@ -307,14 +307,14 @@ test('An empty filter result is said in words on the map and in the list', () =>
   const made = page(historyGraph());
   choose(made, 'change:beta');
   moveTo(made, '2026-10-01');
-  const words = 'Nothing to show: no Bead in beta had been created by 2026-10-01.';
+  const words = 'Nichts anzuzeigen: Bis zum 2026-10-01 wurde kein Bead in beta erstellt.';
   const empty = find(made.root, (n) => hasClass(n, 'graph-empty'));
   assert.equal(textOf(empty), words);
   assert.ok(!empty.hasAttribute('hidden'));
   assert.equal(drawnBeads(made).length, 0);
   assert.ok(textOf(listTable(made)).includes(words));
   assert.equal(findAll(listTable(made), (n) => n.tag === 'table').length, 0, 'no empty table');
-  click(byLabel(made, 'Today'));
+  click(byLabel(made, 'Heute'));
   assert.ok(find(made.root, (n) => hasClass(n, 'graph-empty')).hasAttribute('hidden'));
 });
 

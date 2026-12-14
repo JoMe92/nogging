@@ -210,17 +210,18 @@ function isSpecialist(session) {
 }
 
 /** The count of a group as its badge says it: "3 running · 4 idle", "none running"; ended sessions are counted apart. */
-export function countText({ running, idle }) {
-  if (running === 0 && idle === 0) return 'none running';
-  return [running > 0 ? `${running} running` : null, idle > 0 ? `${idle} idle` : null].filter(Boolean).join(' · ');
+export function countText({ running, idle }, locale = 'en') {
+  if (running === 0 && idle === 0) return locale === 'en' ? 'none running' : message('agents.noneRunning', {}, locale);
+  return [running > 0 ? locale === 'en' ? `${running} running` : message('agents.runningCount', { count: running }, locale) : null,
+    idle > 0 ? locale === 'en' ? `${idle} idle` : message('agents.idleCount', { count: idle }, locale) : null].filter(Boolean).join(' · ');
 }
 
 /** "in 12 min", "in 3 h": the time until `iso`; "now" when it is due or past, "" when unreadable. */
-function formatUntil(iso, nowMs) {
+function formatUntil(iso, nowMs, locale = 'en') {
   const at = Date.parse(iso ?? '');
   if (Number.isNaN(at)) return '';
   const age = formatAge(new Date(nowMs - Math.max(0, at - nowMs)).toISOString(), nowMs);
-  return at <= nowMs ? 'now' : `in ${age}`;
+  return at <= nowMs ? message('common.now', {}, locale) : locale === 'en' ? `in ${age}` : message('agents.in', { age }, locale);
 }
 
 /**
@@ -229,14 +230,14 @@ function formatUntil(iso, nowMs) {
  * @param {{loops?: Array<Record<string, string | null>>} | null | undefined} data
  * @param {number} nowMs
  */
-export function loopRows(data, nowMs) {
+export function loopRows(data, nowMs, locale = 'en') {
   return (Array.isArray(data?.loops) ? data.loops : []).filter((loop) => loop && typeof loop.name === 'string').map((loop) => {
     const ago = loop.last_run_at ? formatAge(loop.last_run_at, nowMs) : '';
     const outcome = loop.last_outcome && loop.last_outcome !== '-' ? loop.last_outcome : '';
     return {
-      name: loop.name, state: loop.state ?? 'unknown', schedule: loop.schedule ?? '',
-      last: ago ? `${outcome || 'ran'} ${ago === 'now' ? 'just now' : `${ago} ago`}` : 'never run',
-      next: loop.next_at ? formatUntil(loop.next_at, nowMs) || 'not scheduled' : 'not scheduled',
+      name: loop.name, state: statusMessage(loop.state ?? 'unknown', locale), schedule: loop.schedule ?? '',
+      last: ago ? `${outcome || (locale === 'en' ? 'ran' : message('agents.ran', {}, locale))} ${ago === 'now' ? message('common.now', {}, locale) : relativeAgeText(ago, locale)}` : locale === 'en' ? 'never run' : message('agents.neverRun', {}, locale),
+      next: loop.next_at ? formatUntil(loop.next_at, nowMs, locale) || (locale === 'en' ? 'not scheduled' : message('agents.notScheduled', {}, locale)) : locale === 'en' ? 'not scheduled' : message('agents.notScheduled', {}, locale),
     };
   });
 }

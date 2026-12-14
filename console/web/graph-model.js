@@ -85,7 +85,7 @@ export const defaultFilter = (width) => (Number.isFinite(width) && width > 0 && 
 export function filterChoices(data) {
   const changes = asArray(data?.clusters)
     .filter((cluster) => cluster?.kind === 'change' && typeof cluster.id === 'string')
-    .map((cluster) => ({ value: cluster.id, label: `Change ${text(cluster.label, 120)}` }))
+    .map((cluster) => ({ value: cluster.id, label: message('graph.changeFilter', { change: text(cluster.label, 120) }) }))
     .sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
   return [{ value: FILTER_OPEN, label: message('work.openOnly') }, { value: FILTER_ALL, label: message('work.all') }, ...changes];
 }
@@ -127,9 +127,9 @@ export function historyOf(data, { day = null, filter = FILTER_ALL } = {}) {
 /** What the map or the list says when the filter and the day leave nothing to show. */
 export function emptyText({ filter, day, cluster = null }) {
   const where = cluster ? ` in ${text(cluster, 120)}` : '';
-  const when = day === null ? '' : ` on ${dayText(day)}`;
-  if (filter === FILTER_OPEN) return `Nothing to show: no Bead${where} was open${when || ' now'}.`;
-  return day === null ? `Nothing to show: no Bead${where}.` : `Nothing to show: no Bead${where} had been created by ${dayText(day)}.`;
+  const when = day === null ? '' : ` am ${dayText(day)}`;
+  if (filter === FILTER_OPEN) return message('graph.emptyOpen', { where, when: when || ' jetzt' });
+  return day === null ? message('graph.emptyCluster', { where }) : message('graph.emptyCreated', { where, date: dayText(day) });
 }
 
 /** Open (any status but closed) and closed counts of a cluster. */
@@ -143,13 +143,13 @@ export function clusterCounts(cluster) {
 /** "3 open · 5 closed". */
 export const countsText = (cluster) => {
   const { open, closed } = clusterCounts(cluster);
-  return `${open} open · ${closed} closed`;
+  return message('graph.clusterCounts', { open, closed });
 };
 
 /** The name a screen reader hears for a cluster: its label and counts. */
 export function clusterName(cluster) {
   const { open, closed } = clusterCounts(cluster);
-  return `${text(cluster?.label, 120)}: ${open} open, ${closed} closed`;
+  return message('graph.clusterName', { name: text(cluster?.label, 120), open, closed });
 }
 
 /** The name a screen reader hears for a Bead: its id and title. */
@@ -294,11 +294,11 @@ export function panelOf(data, id, history = historyOf(data)) {
     status,
     statusText: statusLabel(status),
     fields: [
-      ['Kind', text(node.kind, 20)],
-      ['Change', node.change ? text(node.change, 120) : '—'],
-      ['Task', node.task_id ? text(node.task_id, 80) : '—'],
-      ['Type', text(node.type, 40)],
-      ['Priority', Number.isInteger(node.priority) ? `P${node.priority}` : '—'],
+      [message('field.kind'), text(node.kind === 'execution' ? message('work.executionBead') : node.kind === 'ticket' ? message('work.humanTicket') : node.kind, 30)],
+      [message('field.change'), node.change ? text(node.change, 120) : '—'],
+      [message('field.task'), node.task_id ? text(node.task_id, 80) : '—'],
+      [message('field.type'), text(node.type, 40)],
+      [message('field.priority'), Number.isInteger(node.priority) ? `P${node.priority}` : '—'],
     ],
     created: typeof node.created_at === 'string' ? node.created_at : null,
     closed: status === 'closed' && typeof node.closed_at === 'string' ? node.closed_at : null,
@@ -346,17 +346,18 @@ export function graphText(view) {
   for (const edge of asArray(view?.edges)) {
     if (!labels.has(edge.from) || !labels.has(edge.to)) continue;
     const list = waits.get(edge.to) ?? [];
-    list.push(edge.count > 1 ? `${labels.get(edge.from)} (${edge.count} links)` : labels.get(edge.from));
+    list.push(edge.count > 1 ? `${labels.get(edge.from)} (${message('graph.linksCount', { count: edge.count })})` : labels.get(edge.from));
     waits.set(edge.to, list);
   }
   const group = view?.mode !== 'beads';
   const lines = items.map((item) => {
     const needs = waits.get(item.id);
-    const own = group ? `${item.label}: ${item.counts}` : `${item.label}: ${item.title}, ${statusLabel(item.status).toLowerCase()}`;
-    return `${own}${needs ? `; waits on ${needs.join(', ')}` : '; waits on nothing shown'}.`;
+    const own = group ? message('graph.groupLine', { name: item.label, counts: item.counts })
+      : message('graph.beadLine', { name: item.label, title: item.title, status: statusLabel(item.status).toLowerCase() });
+    return `${own}${needs ? message('graph.waitsOn', { items: needs.join(', ') }) : message('graph.waitsNone')}.`;
   });
-  const summary = group ? `${items.length} ${items.length === 1 ? 'change' : 'changes'} on the map.`
-    : `${items.length} ${items.length === 1 ? 'Bead' : 'Beads'} of ${text(view?.cluster?.label, 120)}.`;
+  const summary = group ? message('graph.changeSummary', { count: items.length })
+    : message('graph.beadSummary', { count: items.length, change: text(view?.cluster?.label, 120) });
   return { summary, lines };
 }
 
