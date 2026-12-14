@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Small tests of the Console message checks (TASK-CVS-002)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import console_chat_send as cs  # noqa: E402
+import console_receipts as store  # noqa: E402
+import console_ticket_grants as grants  # noqa: E402
+
+SENTINEL = "SENTINEL-7f3c-do-not-store"
+KEY = "0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+def fields(text=f"Bitte prüfe {SENTINEL}", **over):
+    doc = {"session": "nogg-orchestrator-demo", "agent": "claude", "conversation": "conv-1", "text": text,
+           "length": len(text.encode("utf-8")), "digest": cs.text_digest(text), "key": KEY}
+    doc.update(over)
+    return doc
+
+
+RECORD = {"name": "nogg-orchestrator-demo", "role": "orchestrator", "agent": "claude", "claude_session_id": "conv-1"}
+
+
+class FieldTests(unittest.TestCase):
+    def test_accepts_a_bounded_matching_message(self):
+        checked = cs.check_fields(fields())
+        self.assertEqual(checked["length"], len(fields()["text"].encode("utf-8")))
+
+    def test_refuses_too_long_empty_hidden_and_mismatched(self):
+        long = "x" * (cs.TEXT_MAX_BYTES + 1)
+        for doc, code in ((fields(long), "too_long"), (fields("   "), "bad_field"),
+                          (fields("a\u202eb"), "bad_field"), (fields("a\x1bb"), "bad_field"),
+                          ({**fields(), "digest": "0" * 64}, "bad_grant"), ({**fields(), "length": 3}, "bad_grant"),
+                          ({**fields(), "agent": "pi"}, "unsupported_agent"), ({**fields(), "key": "nope"}, "bad_field")):
+            with self.assertRaises(cs.Refused) as caught:
+                cs.check_fields(doc)
+            self.assertEqual(caught.exception.code, code)
+            self.assertNotIn(SENTINEL, caught.exception.message)
+
+    def test_exactly_the_limit_passes(self):
+        cs.check_fields(fields("ä" * (cs.TEXT_MAX_BYTES // 2)))
+
+
+class TargetTests(unittest.TestCase):
+    def check(self, record, state="running", name="nogg-orchestrator-demo"):
+        cs.check_target(record, cs.check_fields(fields()), orchestrator_name=name, state=state)
+
+    def test_ready_recorded_orchestrator_passes(self):
+        self.check(RECORD)
+
+    def test_refusals(self):
+        cases = ((None, "running", "unknown_session"), ({**RECORD, "role": "lead"}, "running", "not_orchestrator"),
+                 ({**RECORD, "agent": "pi"}, "running", "unsupported_agent"),
+                 ({**RECORD, "claude_session_id": "conv-2"}, "running", "stale_target"),
+                 (RECORD, "stopped", "not_ready"), (RECORD, None, "not_ready"))
+        for record, state, code in cases:
+            with self.assertRaises(cs.Refused) as caught:
+                self.check(record, state)
+            self.assertEqual(caught.exception.code, code)
+        with self.assertRaises(cs.Refused) as caught:
+            self.check(RECORD, name="nogg-orchestrator-other")
+        self.assertEqual(caught.exception.code, "not_orchestrator")
+
+
+class ReceiptTests(unittest.TestCase):
+    def test_outcomes(self):
+        self.assertEqual(cs.outcome_of("submitted"), "started")
+        self.assertEqual(cs.outcome_of("codex queue"), "queued")
+        self.assertEqual(cs.outcome_of("pane unverified"), "unverified")
+        self.assertEqual(cs.outcome_of(None), "unverified")
+
+    def test_repeat_reports_the_first_outcome_and_pending_is_unverified(self):
+        checked = cs.check_fields(fields())
+        self.assertIsNone(cs.prior_outcome(None, checked))
+        self.assertEqual(cs.prior_outcome(cs.receipt(checked, "queued", "t"), checked), "queued")
+        self.assertEqual(cs.prior_outcome(cs.receipt(checked, "pending", "t"), checked), "unverified")
+        with self.assertRaises(cs.Refused):
+            cs.prior_outcome({**cs.receipt(checked, "started", "t"), "digest": "1" * 64}, checked)
+
+    def test_receipt_and_result_hold_no_text(self):
+        checked = cs.check_fields(fields())
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = store.private_dir(Path(tmp) / "chat-sends")
+            issue = cs.receipt_issue(KEY)
+            store.write(directory, issue, cs.receipt(checked, "started", "t"))
+            raw = (directory / f"{issue}.json").read_text()
+        self.assertNotIn(SENTINEL, raw)
+        self.assertNotIn(SENTINEL, json.dumps(cs.result(checked, "started", repeat=False)))
+        self.assertEqual(json.loads(raw)["digest"], checked["digest"])
+
+
+class GrantTests(unittest.TestCase):
+    def test_chat_send_grant_needs_every_field(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        doc = {"action": "chat.send", "ticket": None, "params": fields(),
+               "created_at": now.isoformat(), "expires_at": (now + timedelta(seconds=60)).isoformat()}
+        grants.check_grant(doc, action="chat.send", ticket=None, plan_commit=None, now=now)
+        partial = {**doc, "params": {k: v for k, v in fields().items() if k != "digest"}}
+        with self.assertRaises(grants.GateRefused):
+            grants.check_grant(partial, action="chat.send", ticket=None, plan_commit=None, now=now)
+        with self.assertRaises(grants.GateRefused):
+            grants.check_grant(doc, action="chat.send", ticket=None, plan_commit=None, now=now + timedelta(seconds=200))
+
+    def test_gate_needs_a_grant_for_the_console(self):
+        with self.assertRaises(grants.GateRefused):
+            grants.check_gate("chat-send", "unknown", ticket=None)
+        with self.assertRaises(grants.GateRefused):
+            grants.check_gate("chat-send", "session", ticket=None)
+
+
+if __name__ == "__main__":
+    unittest.main()

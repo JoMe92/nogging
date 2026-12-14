@@ -34,16 +34,17 @@ CLOCK_SKEW_SECONDS = 5
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
-               "answer", "intervene", "transfer", "automation")
+               "answer", "intervene", "transfer", "automation", "chat-send")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
            "queue": "ticket.queue", "answer": "ticket.answer", "intervene": "ticket.intervene",
-           "transfer": "ticket.transfer", "automation": "ticket.automation"}
+           "transfer": "ticket.transfer", "automation": "ticket.automation", "chat-send": "chat.send"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue", "answer", "intervene", "transfer", "automation")
+                "queue", "answer", "intervene", "transfer", "automation", "chat-send")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
-NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "intervene", "transfer", "automation")
+NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "intervene", "transfer", "automation",
+                    "chat-send")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -84,11 +85,14 @@ GRANT_PARAMS = {
     "planner.turn": ("chat", "request", "provider", "model", "thinking", "message_sha256", "runtime"),
     # A query-only grant lets the owner preview one public query without granting general network access.
     "planner.research": ("chat", "query_sha256"),
+    # One confirmed message to the recorded orchestrator (console-chat-send-and-voice Decision 2): the
+    # target, the text with its length and SHA-256, and the Console's idempotency key.
+    "chat.send": ("session", "agent", "conversation", "text", "length", "digest", "key"),
 }
 # Fields an action may hold beside the ones GRANT_PARAMS_REQUIRED demands.
 GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
-GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research")
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research", "chat.send")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
 GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind"),
                        "ticket.automation": ("op", "version"),

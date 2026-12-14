@@ -3,3 +3,4 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 node --test "$root/console/test/chat.test.js"
 python3 "$root/scripts/lib/console_api_chat_test.py"
+python3 "$root/scripts/lib/console_chat_send_test.py"
