@@ -9420,8 +9420,9 @@ def console_ticket_chat_send(args, grant, now_fn):
                 rec = next((item for item in records_now if isinstance(item, dict) and item.get("name") == name), None)
                 state = reconciled_state(rec, tmux_sessions()) if isinstance(rec, dict) else None
                 cs.check_target(rec, fields, orchestrator_name=orchestrator_session_name(), state=state)
+                return rec
 
-            recheck()
+            target_record = recheck()
             stamp = lambda: now_fn().isoformat()
 
             class Attempt:
@@ -9438,6 +9439,9 @@ def console_ticket_chat_send(args, grant, now_fn):
                     pass
 
             attempt = Attempt()
+            if target_record.get("control") == "happier":
+                # The Happier route takes no attempt hook: mark the attempt before it can send.
+                attempt.begin()
             try:
                 with redirect_stdout(io.StringIO()):
                     route = _send_serialized(name, fields["text"], verify=True, attempt=attempt)

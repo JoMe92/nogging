@@ -35,7 +35,7 @@ class FieldTests(unittest.TestCase):
     def test_refuses_too_long_empty_hidden_and_mismatched(self):
         long = "x" * (cs.TEXT_MAX_BYTES + 1)
         for doc, code in ((fields(long), "too_long"), (fields("   "), "bad_field"),
-                          (fields("a\u202eb"), "bad_field"), (fields("a\x1bb"), "bad_field"),
+                          (fields("a\u202eb"), "bad_field"), (fields("a\u00adb"), "bad_field"), (fields("a\U000e0001b"), "bad_field"), (fields("a\x1bb"), "bad_field"),
                           ({**fields(), "digest": "0" * 64}, "bad_grant"), ({**fields(), "length": 3}, "bad_grant"),
                           ({**fields(), "agent": "pi"}, "unsupported_agent"), ({**fields(), "key": "nope"}, "bad_field")):
             with self.assertRaises(cs.Refused) as caught:
@@ -80,8 +80,9 @@ class ReceiptTests(unittest.TestCase):
         self.assertIsNone(cs.prior_outcome(None, checked))
         self.assertEqual(cs.prior_outcome(cs.receipt(checked, "queued", "t"), checked), "queued")
         self.assertEqual(cs.prior_outcome(cs.receipt(checked, "pending", "t"), checked), "unverified")
-        with self.assertRaises(cs.Refused):
-            cs.prior_outcome({**cs.receipt(checked, "started", "t"), "digest": "1" * 64}, checked)
+        for field, value in (("digest", "1" * 64), ("conversation", "conv-2"), ("agent", "codex")):
+            with self.assertRaises(cs.Refused):
+                cs.prior_outcome({**cs.receipt(checked, "started", "t"), field: value}, checked)
 
     def test_receipt_and_result_hold_no_text(self):
         checked = cs.check_fields(fields())

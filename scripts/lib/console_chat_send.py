@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from typing import Any
 
 AGENTS = ("claude", "codex")
@@ -20,8 +21,8 @@ SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CONVERSATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-# Format characters hide or reorder text; other controls but line feed and tab are refused.
-INVISIBLE = re.compile(r"[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]")
+# Format characters (Unicode category Cf, as the Console's \p{Cf}) hide or reorder text; other
+# controls but line feed and tab are refused.
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 OUTCOMES = ("started", "queued", "unverified")
 
@@ -56,7 +57,7 @@ def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
     size = len(text.encode("utf-8"))
     if size > TEXT_MAX_BYTES:
         raise Refused("too_long", f"a message holds at most {TEXT_MAX_BYTES} bytes")
-    if INVISIBLE.search(text) or CONTROL.search(text):
+    if any(unicodedata.category(char) == "Cf" for char in text) or CONTROL.search(text):
         raise Refused("bad_field", "the message holds hidden or control characters")
     if isinstance(length, bool) or length != size or not isinstance(digest, str) or not DIGEST.fullmatch(digest) \
             or text_digest(text) != digest:
@@ -96,7 +97,7 @@ def prior_outcome(prior: dict[str, Any] | None, fields: dict[str, Any]) -> str |
     interrupted attempt) is `unverified`: it is never sent again."""
     if prior is None:
         return None
-    if prior.get("session") != fields["session"] or prior.get("digest") != fields["digest"]:
+    if any(prior.get(name) != fields[name] for name in ("session", "agent", "conversation", "digest")):
         raise Refused("idempotency_conflict", "this idempotency key was used for another message")
     state = prior.get("state")
     return state if state in OUTCOMES else "unverified"
