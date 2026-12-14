@@ -498,14 +498,34 @@ For phone access, `nogg console service tailscale enable` configures only the Ta
 HTTPS root path and proxies it to the loopback listener. It verifies Tailscale's reported
 HTTPS mapping before success. Neither the Console nor its service invokes Funnel or opens a
 public bind. `service tailscale disable` turns off only that path; `service disable` removes
-the mapping first, then stops the local service. Other Serve paths remain untouched. If HTTPS
-is unavailable, Tailscale is not connected, the expected tailnet DNS name cannot be verified,
-or the root path is already owned by another mapping, enable refuses and does not fall back to
-HTTP.
+the mapping first, then stops the local service. Other Serve paths remain untouched. The
+mapping uses port `8443` by default, configurable with
+`nogg console service enable --serve-port <port>`; port 443 and other mappings remain
+untouched. If HTTPS is unavailable, Tailscale is not connected, the expected tailnet DNS name
+cannot be verified, the requested port belongs to another mapping, status cannot be parsed, or
+Funnel is enabled for the Console's own host and port, enable refuses without changing foreign
+mappings or falling back to HTTP. An exact empty `{}` Serve status is accepted as no existing
+configuration.
 
-The HTTPS host comes from the connected node's Tailscale DNS identity and is stored in the
-private Console service record. Requests with another Host or an HTTP Origin are refused before
-login or route handling. Session and enrolled-device cookies both receive `Secure` on this
+The Serve port is an explicit part of the Console's network identity. Nogging records it with
+the local listener, asks Tailscale to configure that exact HTTPS port, and verifies the returned
+host-and-port mapping before it reports success. The default 8443 avoids taking over a foreign
+443 endpoint. A caller cannot turn a conflict into an implicit port change: setup refuses before
+writing the Serve host when the requested Console root path belongs to another target, and
+rollback removes only a matching mapping created by that attempt.
+Funnel checks use the Console's exact host and port; a public mapping on another port does not
+change this Console's decision. Port 443 is refused as a Console setting so it cannot replace
+a foreign HTTPS endpoint. Disable looks up the recorded endpoint and turns off only its
+root path, leaving other ports and paths in place. If status cannot establish ownership, both
+setup and removal stop before they can alter an unrelated Serve target.
+Use the service commands to change the recorded port rather than editing `service.json`:
+that record also controls the Console's expected Host, HTTPS Origin and login URL. A changed
+mapping that no longer matches the record is reported and left for the operator to resolve.
+
+The HTTPS host comes from the connected node's Tailscale DNS identity and the port comes from
+the service configuration; both are stored in the private Console service record. Requests
+with another Host or an HTTP Origin are refused before login or route handling. Session and
+enrolled-device cookies both receive `Secure` on this
 path; local loopback continues to work over HTTP without that attribute.
 
 **The service's file system is confined, which narrows mistakes but stops no attacker.** The

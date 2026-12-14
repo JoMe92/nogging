@@ -22,7 +22,9 @@ test('login and login --rotate', () => {
 
 test('service enable, disable and status', () => {
   assert.deepEqual(parseArgs(['service', 'enable', '--bind', '100.64.0.7']),
-    { verb: 'service', action: 'enable', bind: '100.64.0.7', port: 7480 });
+    { verb: 'service', action: 'enable', bind: '100.64.0.7', port: 7480, servePort: 8443 });
+  assert.deepEqual(parseArgs(['service', 'enable', '--serve-port', '9443']),
+    { verb: 'service', action: 'enable', bind: '127.0.0.1', port: 7480, servePort: 9443 });
   assert.deepEqual(parseArgs(['service', 'disable']), { verb: 'service', action: 'disable', bind: '127.0.0.1', port: 7480 });
   assert.deepEqual(parseArgs(['service', 'status']), { verb: 'service', action: 'status', bind: '127.0.0.1', port: 7480 });
 });
@@ -37,6 +39,9 @@ test('usage errors', () => {
     ['service'], ['service', 'restart'], ['service', 'disable', '--bind', '127.0.0.1'], ['service', 'status', '--port', '1'],
     ['--bind'], ['--bind='], ['--port'], ['--port', 'x'], ['--port', '-1'], ['--port', '65536'], ['--port', '1e3'],
     ['--port', '1', '--port', '2'], ['--bind', 'a', '--bind', 'b'],
+    ['service', 'enable', '--serve-port', '0'], ['service', 'enable', '--serve-port', '65536'],
+    ['service', 'enable', '--serve-port', '443'],
+    ['service', 'status', '--serve-port', '8443'],
   ]) {
     assert.throws(() => parseArgs(argv), UsageError, argv.join(' '));
   }

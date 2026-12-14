@@ -32,7 +32,7 @@ export const WEB_DIR = join(HERE, '..', 'web');
 
 export const USAGE = `usage: nogg console [serve] [--bind <address>] [--port <n>]
        nogg console login [--rotate] [--bind <address>] [--port <n>]
-       nogg console service enable [--bind <address>] [--port <n>]
+       nogg console service enable [--bind <address>] [--port <n>] [--serve-port <n>]
        nogg console service disable
        nogg console service status
        nogg console service tailscale enable|status|disable
@@ -69,7 +69,7 @@ export function parseArgs(argv) {
       }
     }
   }
-  const flags = { bind: null, port: null, rotate: false };
+  const flags = { bind: null, port: null, servePort: null, rotate: false };
   while (words.length) {
     const word = words.shift();
     if (word === '-h' || word === '--help') return { verb: 'help' };
@@ -85,24 +85,36 @@ export function parseArgs(argv) {
     } else if (name === '--port') {
       if (flags.port !== null) throw new UsageError('--port is given twice');
       flags.port = parsePort(value());
+    } else if (name === '--serve-port') {
+      if (flags.servePort !== null) throw new UsageError('--serve-port is given twice');
+      flags.servePort = parseServePort(value());
     } else if (name === '--rotate' && inline === undefined && verb === 'login') {
       flags.rotate = true;
     } else {
       throw new UsageError(`unknown argument: ${word}`);
     }
   }
-  if (verb === 'service' && action !== 'enable' && (flags.bind !== null || flags.port !== null)) {
-    throw new UsageError(`nogg console service ${action} takes no --bind or --port`);
+  if (verb === 'service' && action !== 'enable' && (flags.bind !== null || flags.port !== null || flags.servePort !== null)) {
+    throw new UsageError(`nogg console service ${action} takes no --bind, --port or --serve-port`);
   }
   const bind = flags.bind ?? DEFAULT_BIND;
   const port = flags.port ?? DEFAULT_PORT;
-  if (verb === 'service') return { verb, action, bind, port };
+  if (verb === 'service') return { verb, action, bind, port, ...(action === 'enable' ? { servePort: flags.servePort ?? 8443 } : {}) };
   return { verb, bind, port, rotate: flags.rotate };
 }
 
 /** A TCP port: a decimal integer from 0 (any free port) to 65535. */
 export function parsePort(text) {
   if (!/^[0-9]{1,5}$/.test(text) || Number(text) > 65535) throw new UsageError(`--port takes 0 to 65535, not ${text}`);
+  return Number(text);
+}
+
+/** A public Tailscale HTTPS port: a decimal integer from 1 to 65535. */
+export function parseServePort(text) {
+  if (!/^[0-9]{1,5}$/.test(text) || Number(text) < 1 || Number(text) > 65535) {
+    throw new UsageError(`--serve-port takes 1 to 65535, not ${text}`);
+  }
+  if (Number(text) === 443) throw new UsageError('--serve-port 443 is reserved for other Tailscale Serve mappings');
   return Number(text);
 }
 
@@ -162,7 +174,7 @@ export async function main(argv, io = {}) {
  * (no supervised caller, the unit's own cgroup, a valid record); a refusal exits 78, on which
  * the unit does not restart.
  */
-async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, now, env, readCgroup, signals }) {
+async function serviceCommand({ action, bind, port, servePort }, { root, out, err, isTTY, now, env, readCgroup, signals }) {
   const nogg = createNoggClient({ root, env });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const ctx = {
@@ -181,7 +193,7 @@ async function serviceCommand({ action, bind, port }, { root, out, err, isTTY, n
       'tailscale-status': tailscaleStatus,
       'tailscale-disable': tailscaleDisable,
     }[action] ?? service[action];
-    await operation({ bind, port }, ctx);
+    await operation({ bind, port, servePort }, ctx);
     return 0;
   }
   let target;
@@ -299,8 +311,8 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
   const stateDir = stateDirOf(await nogg.checkVersion());
   const recordedService = service.readRecord(stateDir);
   const throughServe = Boolean(recordedService?.serveHost && recordedService.bind === allowed.address && recordedService.port === port);
+  const linkPort = throughServe ? (recordedService.servePort ?? 8443) : port;
   const linkAddress = throughServe ? recordedService.serveHost : allowed.address;
-  const linkPort = throughServe ? 443 : port;
   const scheme = throughServe ? 'https:' : 'http:';
   const what = rotate ? 'to rotate the secret' : 'a login link';
   const gate = await callerGate(nogg);
