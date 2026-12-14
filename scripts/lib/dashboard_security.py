@@ -11,6 +11,7 @@ import hashlib, hmac, ipaddress, os, re, secrets, stat, threading, time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
+from operator_terminal import login_scope, mode_problem, systemd_cgroup, terminal_refusal, terminal_refusal_message
 
 # The explicit bind allow-list of the spec. `is_private` and `is_global` are never
 # used: their meaning changed across patch releases, and CGNAT is not `is_private`.
@@ -128,73 +129,6 @@ def eligible_binds(ip_addr_json):
                 warning = f"on {name}, not a tailscale interface: this may be carrier NAT"
             rows.append((scoped, warning))
     return rows
-
-
-# --- the operator-terminal test ---------------------------------------------------
-
-_SESSION_SCOPE = re.compile(r"^session-[A-Za-z0-9_.-]+\.scope$")
-
-
-def systemd_cgroup(text):
-    """The systemd cgroup path in `/proc/<pid>/cgroup` text: the `name=systemd` line of a
-    v1 or hybrid host, else the unified `0::` line; None when neither is there."""
-    unified = None
-    for line in (text or "").splitlines():
-        parts = line.split(":", 2)
-        if len(parts) != 3:
-            continue
-        if parts[1] == "name=systemd":
-            return parts[2]
-        if parts[0] == "0" and parts[1] == "":
-            unified = parts[2]
-    return unified
-
-
-def login_scope(path):
-    """Whether a cgroup path ends in a logind session scope (`session-<id>.scope`)."""
-    return bool(path) and _SESSION_SCOPE.match(path.rstrip("/").rsplit("/", 1)[-1]) is not None
-
-
-def terminal_refusal(*, session_problem, stdin_tty, servers, ancestry, cgroup):
-    """Which condition of the operator-terminal test fails, as a sentence, or None when
-    the caller is a person at a login terminal. The facts are passed in:
-
-    - `session_problem`: why the caller counts as a session (a proven one, or a session
-      name that ancestry does not prove), or None;
-    - `stdin_tty`: whether stdin is a terminal; stdout is never tested;
-    - `servers`: a call giving `(label, pid, start)` for each shared session server that
-      runs, or a str saying why one cannot be identified (which fails closed);
-    - `ancestry`: a call giving the `(pid, start)` pairs of the caller's ancestors;
-    - `cgroup`: a call giving the caller's cgroup text, or None where the host has no
-      cgroups or no systemd, which skips that condition.
-
-    The calls run only once the cheaper conditions hold, in this order."""
-    if session_problem:
-        return session_problem
-    if not stdin_tty:
-        return "stdin is not a terminal, as under nohup, systemd-run, setsid or an agent's tool call"
-    running = servers()
-    if isinstance(running, str):
-        return f"it cannot tell whether it runs under the shared Nogging session server: {running}"
-    parents = set(ancestry())
-    for label, pid, start in running:
-        if any(seen == pid and (start is None or born == start) for seen, born in parents):
-            return f"it runs under the shared Nogging session server ({label}, pid {pid})"
-    text = cgroup()
-    if text is not None:
-        path = systemd_cgroup(text)
-        if not login_scope(path):
-            return (f"its cgroup {path or '(none)'} is not a logind session scope (session-<id>.scope), "
-                    "as under `systemd-run --user --pty`, a service, or a tmux built with systemd support, "
-                    "which moves each pane into its own scope")
-    return None
-
-
-def terminal_refusal_message(address, reason):
-    """The refusal of a non-loopback `--bind` that fails the operator-terminal test."""
-    return (f"refusing --bind {address} outside an operator terminal: a network bind runs in the "
-            "foreground on a login terminal, or as the consented service (`nogg dashboard service "
-            f"enable` on a terminal); here {reason}. From another host, run it with `ssh -t`")
 
 
 # --- token and cookie -------------------------------------------------------------
@@ -555,23 +489,11 @@ def security_headers(api):
     return headers
 
 
-# --- the secret file ---------------------------------------------------------------
+# The dashboard's remaining secret helpers stay here; the shared mode check is
+# re-exported above until TASK-CDB-005 retires this module.
 
 class SecretRefused(RuntimeError):
     """A secret file or directory that must not be used; the message names the fix."""
-
-
-def mode_problem(path):
-    """Why the secret at `path` is too open, or None. `doctor` shares this check."""
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        return None
-    if not stat.S_ISREG(info.st_mode):
-        return f"{path} is not a regular file"
-    if stat.S_IMODE(info.st_mode) & 0o077:
-        return f"{path} has mode {stat.S_IMODE(info.st_mode):04o}, wider than the required 0600"
-    return None
 
 
 def _check_directory(directory):

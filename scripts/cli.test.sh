@@ -462,6 +462,10 @@ if command -v npm >/dev/null 2>&1; then
     tgz=$(find "$pack" -name '*.tgz' | head -1)
     tar -xzf "$tgz" -C "$pack"
     pkg="$pack/package"
+    check "npm pack ships the operator-terminal security module" \
+      test -f "$pkg/scripts/lib/operator_terminal.py"
+    check "packed dashboard security imports the operator-terminal module" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_security"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
@@ -680,7 +684,7 @@ case "$cmd" in
 esac
 exit 0
 STUB
-      chmod +x "$orc/bin/"*
+      find "$orc/bin" -type f -exec chmod +x {} +
       orc_path="$orc/bin:$(dirname "$(command -v python3)"):/usr/bin:/bin"
       check "packed orchestrator flow runs on a PATH without happier" env PATH="$orc_path" bash -c '! command -v happier >/dev/null'
       rc=0; ( cd "$orc/repo" && HOME="$orc/home" PATH="$orc_path" node "$pkg/bin/cli.js" init --no-beads --no-systemd >"$orc/init.out" 2>&1 ) || rc=$?
