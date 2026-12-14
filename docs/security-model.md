@@ -722,6 +722,16 @@ flow is in [Console › Replying to the orchestrator](console.md#replying-to-the
   there is no field for the text. The text exists on the host only in the 0600 grant file for
   the duration of the call and in the agent's own conversation, which is its purpose. The
   browser keeps the draft only in page memory.
+- **Dictation.** The microphone opens only on an explicit Dictate inside the composer, which
+  exists only after Reply and a step-up; a dictation request needs the same CSRF token, Origin,
+  enrolled device and live step-up grant (checked, not spent) as a send. The utterance goes to a
+  local recognizer the operator configured, only when its model is already on the host (never
+  downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
+  private temporary directory removed in every outcome, and no audio or recognized text is logged,
+  audited or stored. Recognition produces draft text only; the send keeps its own confirmation.
+  A cloud provider exists only with a recorded Product Owner enablement and then needs the
+  owner's consent naming that provider, per utterance; without both no audio leaves the host. See
+  [Console › Dictating a message](console.md#dictating-a-message).
 
 Residual risk: the step-up code comes from the same login-code source as a login link. Create it
 at your own terminal; a code the Orchestration Agent prints passes through its transcript (see

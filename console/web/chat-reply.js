@@ -13,6 +13,7 @@
 import { el, clear } from './dom.js';
 import { button, field, notice, textarea, input } from './components.js';
 import { message as msg } from './messages.js';
+import { createDictateControl } from './chat-voice.js';
 
 export const REPLY_MAX_BYTES = 4096;
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -83,7 +84,7 @@ export function createReplyFlow({ target, identity, deps }) {
           return;
         }
         stepUp = answer.body.step_up;
-        showComposer();
+        showComposer(await voiceStatus());
       } catch {
         problem.textContent = msg('reply.stepUpFailed');
       } finally {
@@ -95,7 +96,18 @@ export function createReplyFlow({ target, identity, deps }) {
       el('div', { class: 'chat-reply-actions' }, confirmButton, button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => idle() } })));
   }
 
-  function showComposer() {
+  /** What dictation offers, or null: then the composer is typed-only. */
+  async function voiceStatus() {
+    if (!deps.media) return null;
+    try {
+      const answer = await deps.fetch('/api/v1/planner/chat-voice/status', { credentials: 'same-origin', cache: 'no-store' });
+      return answer.status === 200 ? await answer.json() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function showComposer(voice = null) {
     clear(node);
     const text = textarea({ rows: 5, value: draft, class: 'chat-reply-text', maxlength: String(REPLY_MAX_BYTES) });
     const counter = el('p', { class: 'ds-counter' });
@@ -107,12 +119,15 @@ export function createReplyFlow({ target, identity, deps }) {
     };
     text.addEventListener('input', count);
     count();
+    const dictate = voice ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status: voice,
+      setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } }) : null;
     sendButton.addEventListener('click', async () => {
       count();
       if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
       const who = identity.agent === 'codex' ? 'Codex' : 'Claude';
       if (!deps.confirm(msg('reply.confirm', { agent: who, target, bytes: byteLength(draft) }) + '\n\n' + draft)) return;
+      dictate?.capture.cancel();
       sendButton.setAttribute('disabled', '');
       // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
       const key = deps.randomUUID().toLowerCase();
@@ -130,9 +145,10 @@ export function createReplyFlow({ target, identity, deps }) {
       idle(notice({ kind: shown.kind, class: 'chat-reply-result' }, el('p', null, shown.text)));
     });
     node.append(el('h2', null, msg('reply.composeTitle', { target })),
-      field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter, problem,
+      field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
+      ...(dictate ? [dictate.node] : []), problem,
       el('div', { class: 'chat-reply-actions' }, sendButton,
-        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => { draft = ''; idle(); } } })));
+        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(); } } })));
   }
 
   idle();

@@ -114,9 +114,10 @@ export function createConsoleServer({ address, port, assets, sessionCheck = crea
 
     let body = null;
     if (method === 'POST') {
-      body = await readBody(req);
+      const limit = route.maxBodyBytes ?? LIMITS.maxBodyBytes;
+      body = await readBody(req, limit);
       if (body === null) {
-        return refuse(413, pathname, 'too_large', `a request body holds at most ${LIMITS.maxBodyBytes} bytes`,
+        return refuse(413, pathname, 'too_large', `a request body holds at most ${limit} bytes`,
           { Connection: 'close' });
       }
     } else if (hasBody(req)) {
@@ -174,10 +175,10 @@ function hasBody(req) {
 }
 
 /** The body, or null once it passes the size limit (the rest is not read). */
-function readBody(req) {
+function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length']);
-    if (Number.isFinite(declared) && declared > LIMITS.maxBodyBytes) {
+    if (Number.isFinite(declared) && declared > limit) {
       resolve(null);
       return;
     }
@@ -185,7 +186,7 @@ function readBody(req) {
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > LIMITS.maxBodyBytes) {
+      if (size > limit) {
         req.pause();
         resolve(null);
         return;

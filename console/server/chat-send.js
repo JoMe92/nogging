@@ -87,6 +87,20 @@ export function createStepUps({ now = Date.now, ttlMs = STEP_UP_TTL_MS } = {}) {
       if (!same(grant.origin, String(origin ?? ''))) return { ok: false, reason: 'wrong_origin' };
       return { ok: true };
     },
+    /**
+     * Check a grant without consuming it: dictation into the composer (TASK-CVS-003) needs the
+     * live step-up of this session, device and origin, and leaves it for the one send.
+     * @returns {{ok: true} | {ok: false, reason: string}}
+     */
+    check(id, { sessionId, device, origin }) {
+      if (typeof id !== 'string' || !STEP_UP_ID.test(id)) return { ok: false, reason: 'missing' };
+      const grant = grants.get(id);
+      if (!grant) return { ok: false, reason: 'unknown' };
+      if (grant.expiresAt <= now()) return { ok: false, reason: 'expired' };
+      if (!same(grant.session, sessionHash(sessionId)) || !same(grant.device, String(device ?? ''))
+        || !same(grant.origin, String(origin ?? ''))) return { ok: false, reason: 'wrong_binding' };
+      return { ok: true };
+    },
     get size() { return grants.size; },
   };
 }
