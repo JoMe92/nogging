@@ -16,7 +16,7 @@
 
 ## 3. Make Chat visible on desktop
 
-- [ ] TASK-CCU-008 [standard] [~90 loc: isolated navigation bug fix] Chat is visible as a desktop destination and the home address opens the Orchestrator chat on desktop and phone.
+- [x] TASK-CCU-008 [standard] [~90 loc: isolated navigation bug fix] Chat is visible as a desktop destination and the home address opens the Orchestrator chat on desktop and phone.
   Show Chat in the desktop rail without changing the existing phone bar. Keep the current home route and default Orchestrator selection. If no recorded Orchestrator transcript exists, show the existing safe empty state and start no session.
   Tests: small (rendered desktop rail shows Chat and marks it current on the Chat route; the phone bar still opens that same route; the home address selects Chat).
   Check: console/test/shell.test.js; console/test/chat.test.js; scripts/console-chat.test.sh.
