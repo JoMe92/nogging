@@ -6,12 +6,12 @@
 // runs, and nogg's own check under the roadmap lock (`nogg ticket queue`) stays the authority. No DOM:
 // views/queue.js draws it. Every string is plain text.
 import { plainText } from './ticket-format.js';
+import { message } from './messages.js';
 
 export const GROUP_LABELS = Object.freeze({
-  running: 'Running', eligible: 'Eligible to start', waiting: 'Waiting', unreleased: 'Not released',
+  running: message('queue.groupRunning'), eligible: message('queue.groupEligible'), waiting: message('queue.groupWaiting'), unreleased: message('queue.groupUnreleased'),
 });
-export const ORDER_NOTE = 'Ordering here sets the queue priority among work that may already start. It never skips a '
-  + 'dependency, a conflict or a release, and the Board order stays cosmetic.';
+export const ORDER_NOTE = message('queue.orderNote');
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const name = (value) => plainText(String(value ?? ''), 120);
@@ -89,9 +89,9 @@ export function selectionPreview(model) {
   if (!model) return [];
   const eligible = model.groups.find((group) => group.group === 'eligible')?.items ?? [];
   const free = Math.max(0, model.capacity.max - model.capacity.live);
-  const lines = eligible.slice(0, 5).map((item, index) => `${index + 1}. ${item.change} (step ${item.step}`
-    + `${item.priority !== null ? `, P${item.priority}` : ''}${index < free ? ', would start in a free slot' : ', waits for a slot'})`);
-  lines.push(free ? `${free} of ${model.capacity.max} Lead slots are free.` : `All ${model.capacity.max} Lead slots are in use.`);
+  const lines = eligible.slice(0, 5).map((item, index) => `${index + 1}. ${item.change} (${message('queue.step', { step: item.step })}`
+    + `${item.priority !== null ? `, P${item.priority}` : ''}${index < free ? message('queue.wouldStart') : message('queue.waitSlot')})`);
+  lines.push(free ? message('queue.slotsFree', { free, max: model.capacity.max }) : message('queue.slotsUsed', { max: model.capacity.max }));
   return lines;
 }
 
@@ -125,10 +125,10 @@ export function moveCheck(model, change, position, other = null) {
 /** The Move menu of one change: every place among its peers, each with its check; a place that changes nothing is left out. */
 export function moveChoices(model, change) {
   const peers = peersOf(model, change);
-  const choices = [{ position: 'top', other: null, label: 'Move to the top of its step' },
+  const choices = [{ position: 'top', other: null, label: message('queue.moveTop') },
     ...peers.filter((peer) => peer !== change).flatMap((peer) => [
-      { position: 'before', other: peer, label: `Move before ${peer}` },
-      { position: 'after', other: peer, label: `Move after ${peer}` }])];
+      { position: 'before', other: peer, label: message('queue.moveBefore', { change: peer }) },
+      { position: 'after', other: peer, label: message('queue.moveAfter', { change: peer }) }])];
   return choices.map((choice) => ({ ...choice, ...moveCheck(model, change, choice.position, choice.other) }))
     .filter((choice) => !choice.unchanged);
 }
@@ -164,15 +164,13 @@ export function optimistic(model, verdict) {
  */
 export function queueOutcome(action) {
   if (!action || action.state === 'cancelled') return null;
-  const message = plainText(String(action.message ?? ''), 500);
-  if (action.state === 'done') return { kind: 'success', text: message ? `${message[0].toUpperCase()}${message.slice(1)}.` : 'Saved.' };
-  if (action.code === 'queue_changed') {
-    return { kind: 'warning', text: 'The queue changed since it was read. The newer queue is shown; order it again if you still want to.' };
-  }
-  if (action.code === 'plan_changed') return { kind: 'warning', text: 'The roadmap changed since the preview. Review the new revision before adopting it.' };
-  if (action.code === 'unchanged') return { kind: 'info', text: 'Nothing to change.' };
-  if (action.state === 'refused') return { kind: 'warning', text: message ? `Not saved: ${message}` : 'Not saved.' };
-  return { kind: 'danger', text: `The queue write did not finish${message ? `: ${message}` : ''}.` };
+  const sourceMessage = plainText(String(action.message ?? ''), 500);
+  if (action.state === 'done') return { kind: 'success', text: sourceMessage ? `${sourceMessage[0].toUpperCase()}${sourceMessage.slice(1)}.` : message('queue.saved') };
+  if (action.code === 'queue_changed') return { kind: 'warning', text: message('queue.changed') };
+  if (action.code === 'plan_changed') return { kind: 'warning', text: message('queue.planChanged') };
+  if (action.code === 'unchanged') return { kind: 'info', text: message('queue.nothingChange') };
+  if (action.state === 'refused') return { kind: 'warning', text: sourceMessage ? `${message('queue.notSaved')} ${sourceMessage}` : message('queue.notSaved') };
+  return { kind: 'danger', text: `${message('queue.writeFailed')}${sourceMessage ? `: ${sourceMessage}` : ''}.` };
 }
 
 /**
@@ -209,7 +207,7 @@ export function createQueueWriter({ shown, run, show, reread, active = () => tru
     move(change, position, other = null) {
       const verdict = moveCheck(shown(), change, position, other);
       if (!verdict.allowed) {
-        state.note = verdict.unchanged ? null : { kind: 'warning', text: `Not moved: ${verdict.reason}` };
+        state.note = verdict.unchanged ? null : { kind: 'warning', text: message('queue.notMoved', { reason: verdict.reason }) };
         show();
         return Promise.resolve(null);
       }
