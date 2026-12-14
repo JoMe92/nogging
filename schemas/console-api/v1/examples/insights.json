@@ -20,7 +20,8 @@
         "git": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
         "tokens": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}
       },
-      "activity": {"floor": "2026-12-01", "days": [{"day": "2026-12-14", "created": 1, "closed": 1, "commits": 1, "sessions": 1, "tests": 1}]},
+      "activity": {"floor": "2026-12-01", "floors": {"created": "2026-12-01", "closed": "2026-12-02", "commits": "2026-12-03", "sessions": "2026-12-04", "tests": "2026-12-05"},
+        "days": [{"day": "2026-12-14", "created": 1, "closed": 1, "commits": 1, "sessions": 1, "tests": 1}]},
       "sessions": {"floor": "2026-12-01", "running": 1, "hours": 2.5, "orchestrator_hours": 300,
         "days": [{"day": "2026-12-14", "hours": 2.5}],
         "agents": [{"agent": "codex", "sessions": 2, "running": 1, "hours": 2.5,
@@ -32,6 +33,9 @@
       "commits": {"state": "partial", "counted": 1200, "total": 3400, "tokenless": 8,
         "rows": [{"sha": "abc123", "at": "2026-12-14T11:00:00Z", "subject": "feat(console): add report", "beads": ["SPEC-ab12"], "production_lines": 12, "test_lines": 8}]},
       "tests": {"floor": "2026-12-01", "stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}],
+        "periods": {"30d": {"stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}]},
+          "90d": {"stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}]},
+          "all": {"stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}]}},
         "days": [{"day": "2026-12-14", "seconds": 10.5, "runs": 1, "failures": 0}]}
     }
   }

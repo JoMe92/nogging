@@ -264,15 +264,17 @@ def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict
     history_states["tokens"] = {"state": token_state, "as_of": stamp(now) if token_snapshot or token_state == "fresh" else None,
                               **({"reason": "busy" if token_reason == "busy" else "error"} if token_reason in ("busy", "unavailable", "stale") else {})}
 
-    bead_floor, session_floor, test_floor, git_floor, token_floors = [], [], [], [], {}
+    bead_floor, created_floor, closed_floor, session_floor, test_floor, git_floor, token_floors = [], [], [], [], [], [], {}
     sessions = results["sessions"] or []
     tests = results["tests"] or []
     git = results["git"] or {"rows": [], "state": "unavailable", "counted": 0, "total": 0, "tokenless": 0}
     # Work facts are computed from the same Beads read used by the Work page.
     for bead in beads or []:
-        for field_name in ("created_at", "closed_at"):
+        for field_name, floor in (("created_at", created_floor), ("closed_at", closed_floor)):
             moment = parse(bead.get(field_name))
-            if moment: bead_floor.append(day_of(moment))
+            if moment:
+                floor.append(day_of(moment))
+                bead_floor.append(day_of(moment))
     for session in sessions:
         if session.get("started_at"):
             when = parse(session["started_at"])
@@ -294,7 +296,12 @@ def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict
     all_floors = bead_floor + session_floor + test_floor + git_floor + list(token_floors.values())
     first_day = min(min(all_floors), now.date()) if all_floors else now.date()
     days = [(first_day + timedelta(days=index)).isoformat() for index in range((now.date() - first_day).days + 1)]
-    activity = {name: {day: 0 for day in days} for name in ("created", "closed", "commits", "sessions", "tests")}
+    floors = {"created": min(created_floor) if created_floor else None,
+              "closed": min(closed_floor) if closed_floor else None,
+              "commits": min(git_floor) if git_floor else None,
+              "sessions": min(session_floor) if session_floor else None,
+              "tests": min(test_floor) if test_floor else None}
+    activity = {name: {day: 0 for day in days} for name in floors}
     for bead in beads or []:
         for field_name, bucket_name in (("created_at", "created"), ("closed_at", "closed")):
             moment = parse(bead.get(field_name))
@@ -321,13 +328,19 @@ def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict
             runtimes.append({"runtime": runtime, "known": (counts.get("input_tokens") or 0) + (counts.get("output_tokens") or 0),
                              "unknown": unknown, "partial": runtime in (token.get("partial") or [])})
         token_days.append({"day": key, "runtimes": runtimes})
-    recent_tests = [r for r in tests if parse(r.get("at")) and day_of(parse(r.get("at"))) >= now.date() - timedelta(days=89)]
-    stages = []
-    for stage in ("changed", "commit", "bead", "full"):
-        values = [r["seconds"] for r in recent_tests if r.get("stage") == stage and r.get("seconds") is not None and r.get("status") in ("passed", "failed")]
-        stages.append({"stage": stage, "runs": sum(r.get("stage") == stage for r in recent_tests),
-                       "failures": sum(r.get("stage") == stage and r.get("status") == "failed" for r in recent_tests),
-                       "total_seconds": round(sum(values), 3) if values else None, "median_seconds": median(values)})
+    periods = {}
+    for period, span in (("30d", 30), ("90d", 90), ("all", None)):
+        scoped = [r for r in tests if parse(r.get("at")) and
+                  (span is None or day_of(parse(r.get("at"))) >= now.date() - timedelta(days=span - 1))]
+        stages = []
+        for stage in ("changed", "commit", "bead", "full"):
+            found = [r for r in scoped if r.get("stage") == stage]
+            values = [r["seconds"] for r in found if r.get("seconds") is not None and r.get("status") in ("passed", "failed")]
+            stages.append({"stage": stage, "runs": len(found),
+                           "failures": sum(r.get("status") == "failed" for r in found),
+                           "total_seconds": round(sum(values), 3) if values else None, "median_seconds": median(values)})
+        periods[period] = {"stages": stages}
+    stages = periods["90d"]["stages"]
     day_tests = {day: {"seconds": 0.0, "runs": 0, "failures": 0} for day in days}
     for record in tests:
         moment = parse(record.get("at"))
@@ -339,6 +352,8 @@ def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict
             if record.get("seconds") is not None and record.get("status") in ("passed", "failed"):
                 item["seconds"] += record["seconds"]
     day_rows = [{"day": day, **day_tests[day]} for day in days]
+    activity_rows = [{"day": day, **{key: None if floors[key] is None or day < floors[key].isoformat() else values[day]
+                                      for key, values in activity.items()}} for day in days]
     # Session duration: ended sessions only; orchestrator is reported separately.
     agents: dict[str, dict[str, Any]] = {}
     daily_hours = {day: 0.0 for day in days}
@@ -371,8 +386,9 @@ def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict
     all_absent = all(history_states.get(name, {}).get("state") == "absent" for name in ("sessions", "tests", "git", "tokens"))
     usage_state = "partial" if git.get("state") == "partial" else "absent" if all_absent else "fresh"
     return {"state": usage_state, "sources": history_states,
-            "activity": {"floor": min(session_floor + test_floor + git_floor).isoformat() if session_floor + test_floor + git_floor else None,
-                         "days": [{"day": day, **{key: values[day] for key, values in activity.items()}} for day in days]},
+            "activity": {"floor": min(all_floors).isoformat() if all_floors else None,
+                         "floors": {key: value.isoformat() if value else None for key, value in floors.items()},
+                         "days": activity_rows},
             "sessions": {"floor": min(session_floor).isoformat() if session_floor else None, "running": running,
                          "hours": round(sum(daily_hours.values()), 3), "orchestrator_hours": round(orchestrator_hours, 3),
                          "days": [{"day": day, "hours": round(value, 3)} for day, value in daily_hours.items()],
@@ -382,7 +398,7 @@ def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict
                        "models": token.get("by_model", {})},
             "commits": {"state": git.get("state", "unavailable"), "counted": git.get("counted", len(commits)),
                         "total": git.get("total", len(commits)), "tokenless": git.get("tokenless", 0), "rows": commits},
-            "tests": {"floor": min(test_floor).isoformat() if test_floor else None, "stages": stages, "days": day_rows}}
+            "tests": {"floor": min(test_floor).isoformat() if test_floor else None, "stages": stages, "periods": periods, "days": day_rows}}
 
 
 def insights_data(source: InsightsSources) -> dict[str, Any]:

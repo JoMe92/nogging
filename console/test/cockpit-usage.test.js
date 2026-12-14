@@ -114,7 +114,8 @@ test('Tokens are tables per runtime and model, and the top Beads link to their t
     ['SPEC-ab12', '#/ticket/SPEC-ab12', '6,400', 'claude'], ['SPEC-cd34', '#/ticket/SPEC-cd34', '1,100+', 'claude, codex']]);
   const nodes = usageNodes(state(data), NOW);
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 3, 'today, 7 days, top Beads');
-  assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')), ['#/ticket/SPEC-ab12', '#/ticket/SPEC-cd34']);
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')),
+    ['#/ticket/SPEC-ab12', '#/ticket/SPEC-cd34', '#/dashboard/usage?range=30d&group=day']);
   assert.match(textOf(nodes), /a plus marks a total that is at least that/);
   assert.match(textOf(nodes), /docs\/usage-limits\.md and docs\/token-usage\.md/);
 });
@@ -149,7 +150,8 @@ test('Markup stays text and a hostile Bead id leaves no link', () => {
   const nodes = usageNodes(state(data), NOW);
   assert.equal(findAll(nodes, (n) => ['img', 'script', 'b'].includes(n.tag)).length, 0);
   assert.match(textOf(nodes), /<img src=x onerror=alert\(1\)>/);
-  assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')), ['#/ticket/SPEC-cd34']);
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')),
+    ['#/ticket/SPEC-cd34', '#/dashboard/usage?range=30d&group=day']);
   assert.equal(topBeadRows(data)[0].href, null);
 });
 
