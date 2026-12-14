@@ -30,6 +30,8 @@ import {
 import { USAGE_POLL_MS, harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
 import { formatAge } from '../format.js';
 import { healthLines, healthSummary } from '../health-model.js';
+import { visibleRows, waitingRows } from '../waiting-model.js';
+import { dismissals } from '../waiting-dismiss.js';
 
 /** The submenu: one entry per landed sub-page, the open one current. */
 export function cockpitMenu(page) {
@@ -71,6 +73,57 @@ export function needsYouNodes(state, nowMs) {
       rows.length === 0
         ? emptyState({ title: 'Nothing waits', text: 'No session, ticket, Bead, report or branch needs the Product Owner right now.' })
         : table({ caption: 'What waits for the Product Owner', head: ['Level', 'What', 'Waiting'], rows: rows.map((row) => rowCells(row, nowMs)) })),
+  ].filter(Boolean);
+}
+
+/**
+ * "Wartet auf dich" (TASK-CMF-002): the owner's current decisions, reviews and failures, one row
+ * per Bead, each with its distinct actions, a short role or purpose label and a Dismiss button that
+ * hides the row in this browser until its source changes. `delivery` is the delivery feed's state,
+ * used only to leave out work that is resolved there.
+ * @param {{current: () => Map<string, string>, dismiss: (row: object) => void}} store
+ */
+export function waitingNodes(state, delivery, store, nowMs) {
+  const reply = state.reply;
+  if (!reply?.data) {
+    if (!state.loaded) return [loadingState({ title: 'Reading what needs you…', hint: 'nogg api attention' })];
+    return [errorState({
+      title: 'The list is not available',
+      text: `${state.failure ?? 'The Console could not read it'}. The Console tries again shortly.`,
+      hint: 'nogg api attention',
+    })];
+  }
+  const age = formatAge(reply.fetched_at, nowMs);
+  const freshness = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
+  if (reply.stale || state.failure) freshness.push('the last refresh failed; showing the last good list');
+  const all = waitingRows(reply.data, delivery?.reply?.data ?? null, nowMs);
+  const rows = visibleRows(all, store.current());
+  const hidden = all.length - rows.length;
+  const missing = unavailableText(reply.data);
+  const summary = rows.length === 0
+    ? 'Nothing waits for the Product Owner right now.'
+    : `${rows.length} ${rows.length === 1 ? 'item waits' : 'items wait'} for you.`;
+  const rowNode = (row) => {
+    const dismiss = button({ label: 'Dismiss', variant: 'secondary', 'aria-label': `Dismiss ${row.title}` });
+    dismiss.addEventListener('click', () => store.dismiss(row));
+    return el('li', { class: 'waiting-row', 'data-key': row.key },
+      el('div', { class: 'waiting-head' },
+        chip({ kind: 'status', value: row.level === 'act' ? 'blocked' : 'in_progress', text: row.label }),
+        row.href ? el('a', { href: row.href }, row.title) : el('strong', null, row.title)),
+      el('ul', { class: 'waiting-actions' }, ...row.actions.map((action) => el('li', null,
+        action.href ? el('a', { href: action.href }, action.text) : action.text,
+        action.detail ? el('span', { class: 'cockpit-detail' }, ` ${action.detail}`) : null,
+        ' · ', action.since ? time(action.since, { nowMs, text: action.ageText }) : action.ageText))),
+      dismiss);
+  };
+  return [
+    el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
+    missing ? notice({ kind: 'warning' }, missing) : null,
+    panel({ title: 'Wartet auf dich', id: 'cockpit-needs-you' },
+      el('p', { class: 'cockpit-summary' }, summary, hidden > 0 ? ` ${hidden} dismissed in this browser.` : ''),
+      rows.length === 0
+        ? emptyState({ title: 'Nothing waits', text: 'No decision, review or failure needs the Product Owner right now.' })
+        : el('ul', { class: 'waiting-list', 'aria-label': 'What waits for the Product Owner' }, ...rows.map(rowNode))),
   ].filter(Boolean);
 }
 
@@ -326,14 +379,19 @@ registerView('cockpit', {
       box.append(...build());
     };
     const paintResults = () => paint(results, () => resultNodes(deliveryFeed.state(), roadmapFeed.state(), Date.now()));
+    const paintNeeds = () => paint(needs, () => waitingNodes(attentionFeed.state(), deliveryFeed.state(), dismissals, Date.now()));
     const stops = [
-      attentionFeed.subscribe((state) => paint(needs, () => needsYouNodes(state, Date.now()))),
+      attentionFeed.subscribe(paintNeeds),
+      dismissals.subscribe(paintNeeds),
       roadmapFeed.subscribe((state) => {
         paint(development, () => developmentNodes(state, Date.now()));
         paint(next, () => eligibleNodes(state, Date.now()));
         paintResults();
       }),
-      deliveryFeed.subscribe(paintResults),
+      deliveryFeed.subscribe(() => {
+        paintResults();
+        paintNeeds();
+      }),
       healthFeed.subscribe((state) => paint(health, () => healthNodes(state, Date.now()))),
     ];
     unsubscribe = () => stops.forEach((stop) => stop());

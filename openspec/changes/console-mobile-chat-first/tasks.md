@@ -5,7 +5,7 @@
   Tests: small (route selection, destination grouping, active parent for chat/session/Planner/device deep links, empty chat selection). Medium (phone navigation and device list on an authenticated fixture, existing pair/revoke refusals, preserved named-chat and Planner links).
   Check: console/test/routing.test.js; console/test/shell.test.js; console/test/chat.test.js; console/test/planner-owner.test.js; scripts/console-chat.test.sh; scripts/console-planner-owner.test.sh.
 
-- [ ] TASK-CMF-002 [standard] [~700 loc] Show only current Product Owner decisions, reviews and failures in Wartet auf dich.
+- [x] TASK-CMF-002 [standard] [~700 loc] Show only current Product Owner decisions, reviews and failures in Wartet auf dich.
   Use the existing read-only attention and delivery data. Hide internal restart steps, resolved work and superseded or stale signals from stopped sessions; group repeated records to one row per Bead, keep distinct current owner actions together, use role or purpose labels instead of session IDs, and let the owner dismiss a row in this browser until its source revision changes. Make the phone count match visible rows. Do not change any attention, signal, wake, dispatch, loop, or session-wake producer or API.
   Tests: small (eligibility, duplicate grouping, stable row keys, short labels, dismissal revision and visible count). Medium (refresh with active and stopped-session fixtures, one Bead represented by several sources, dismissal persistence and proof that source reads remain unchanged).
   Check: console/test/cockpit.test.js; console/test/overview.test.js; console/test/cockpit-server.test.js.

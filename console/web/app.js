@@ -7,8 +7,9 @@ import { button, emptyState } from './components.js';
 import { startRouter, registerView } from './router.js';
 import { DESKTOP_MIN_WIDTH, buildShell } from './shell.js';
 import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
-import { attentionFeed } from './attention-feed.js';
-import { actCount, countLabel, countText } from './cockpit-model.js';
+import { attentionFeed, deliveryFeed } from './attention-feed.js';
+import { countLabel, countText } from './cockpit-model.js';
+import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
 
 const THEME_LABELS = { system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' };
@@ -51,9 +52,10 @@ function boot() {
   const root = document.getElementById('app');
   clear(root);
   root.append(shell.shell);
-  attentionFeed.subscribe((state) => {
-    const count = actCount(state.reply);
-    shell.setCount(count, { text: countText(count), label: countLabel(count) });
+  // The phone count is the visible, non-dismissed rows of "Wartet auf dich" (TASK-CMF-002).
+  bindWaitingCount({
+    attention: attentionFeed, delivery: deliveryFeed, store: dismissals,
+    setCount: (count) => shell.setCount(count, { text: countText(count), label: countLabel(count) }),
   });
   startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
