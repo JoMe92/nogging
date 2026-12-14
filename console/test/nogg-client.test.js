@@ -1,7 +1,7 @@
 // Medium tests of the only process module, against the stub `scripts/nogg` in a temporary root.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { API_VERSION, NoggError, READ_LIMITS, createNoggClient, unwrap } from '../server/nogg-client.js';
+import { API_VERSION, API_VERBS, NoggError, READ_LIMITS, createNoggClient, unwrap } from '../server/nogg-client.js';
 import { makeRoot, stubEnv } from './helpers/root.js';
 
 const roots = [];
@@ -35,6 +35,14 @@ test('the Cockpit reads `nogg api discoveries`, a read verb of the api word only
   assert.deepEqual(calls(), ['api discoveries'], 'the write call refuses it before any process');
 });
 
+test('the Dashboard reads `nogg api insights` as one shared read verb', async () => {
+  const { nogg, calls } = client({ insights: { stdout: doc({ data: { work: {}, usage_history: {} } }) } });
+  assert.deepEqual(await nogg.call('insights'), { work: {}, usage_history: {} });
+  assert.deepEqual(calls(), ['api insights']);
+  await assert.rejects(nogg.ticket('insights'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api insights']);
+});
+
 test('the write call runs `scripts/nogg ticket roadmap --grant <id>` and nothing else', async () => {
   const { nogg, calls } = client({ 'ticket roadmap': { stdout: doc({ data: { result: 'moved', change: 'a', step: 1, version: 2 } }) } });
   assert.deepEqual(await nogg.ticket('roadmap', ['--grant', 'f'.repeat(32)]), { result: 'moved', change: 'a', step: 1, version: 2 });
@@ -59,12 +67,14 @@ test('an error document becomes a NoggError with its code', async () => {
 test('a usage error, garbage and another version are refused', async () => {
   const { nogg } = client({
     usage: { status: 2, stdout: '' },
-    garbage: { status: 0, stdout: 'not json' },
-    other: { status: 0, stdout: JSON.stringify({ api_version: 2, data: {} }) },
+    sessions: { status: 0, stdout: 'not json' },
+    caller: { status: 0, stdout: JSON.stringify({ api_version: 2, data: {} }) },
   });
   await assert.rejects(nogg.call('usage'), { code: 'bad_output' });
-  await assert.rejects(nogg.call('garbage'), { code: 'bad_output' });
-  await assert.rejects(nogg.call('other'), { code: 'api_version_mismatch' });
+  await assert.rejects(nogg.call('sessions'), { code: 'bad_output' });
+  await assert.rejects(nogg.call('caller'), { code: 'api_version_mismatch' });
+  await assert.rejects(nogg.call('create'), { code: 'not_allowed' });
+  assert.ok(API_VERBS.includes('insights'));
 });
 
 test('a silent nogg is stopped at the timeout', async () => {

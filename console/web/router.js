@@ -32,6 +32,7 @@ export const SECTIONS = Object.freeze([
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
   { id: 'delivery', view: 'cockpit', label: 'Delivery and usage', href: '#/cockpit/delivery', group: 'more' },
+  { id: 'dashboard', view: 'dashboard', label: 'Dashboard', href: '#/dashboard', group: 'more' },
   { id: 'settings', view: 'settings', label: 'Settings', href: '#/settings', group: 'more' },
 ]);
 
@@ -55,7 +56,7 @@ export const BOTTOM_BAR = Object.freeze([
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
   inbox: 'inbox', reviews: 'reviews', board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
-  agents: 'agents', session: 'agents', settings: 'settings', planner: 'planner',
+  agents: 'agents', session: 'agents', settings: 'settings', planner: 'planner', dashboard: 'dashboard',
 });
 
 /** The Cockpit pages that are Delivery and usage rather than the Overview. */
@@ -127,6 +128,12 @@ export function parseRoute(hash) {
   const path = fragment.split('?', 1)[0];
   if (path === '' || path === '/' || path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
   if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
+  if (path === '/dashboard' || path === '/dashboard/usage') {
+    const query = new URLSearchParams(fragment.slice(path.length));
+    const range = ['30d', '90d', 'all'].includes(query.get('range')) ? query.get('range') : '30d';
+    const group = ['day', 'week'].includes(query.get('group')) ? query.get('group') : 'day';
+    return { view: 'dashboard', params: { page: path.endsWith('/usage') ? 'usage' : 'work', range, group } };
+  }
   if (/^\/cockpit\/[^/]+$/.test(path)) {
     const known = COCKPIT_PAGES.find((entry) => entry.href === `#${path}`);
     return known ? { view: 'cockpit', params: { page: known.page } } : { view: 'not-found', params: { path } };
@@ -141,7 +148,13 @@ export function parseRoute(hash) {
     const ref = decoded(report[2]);
     if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ref)) return { view: 'inbox', params: { kind: report[1], ref } };
   }
-  if (path === '/board') return { view: 'board', params: {} };
+  if (path === '/board') {
+    const query = new URLSearchParams(fragment.slice(path.length));
+    const status = ['open', 'in_progress', 'blocked', 'deferred', 'closed'].includes(query.get('status')) ? query.get('status') : undefined;
+    const kind = ['all', 'ticket', 'execution'].includes(query.get('kind')) ? query.get('kind') : undefined;
+    return { view: 'board', params: { ...(status ? { status } : {}), ...(kind ? { kind } : {}) } };
+  }
+  if (path.startsWith('/dashboard/')) return { view: 'not-found', params: { path } };
   if (path === '/planner') return { view: 'planner', params: { archived: /(?:^|[?&])archived=1(?:&|$)/.test(fragment.slice(path.length)) ? '1' : '0' } };
   const draft = /^\/planner\/([0-9a-f]{32})$/.exec(path);
   if (draft) return { view: 'planner', params: { id: draft[1], archived: '0' } };

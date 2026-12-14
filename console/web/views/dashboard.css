@@ -1,0 +1,13 @@
+/* Work page layout only; the chart marks and controls use the shared design system. */
+.dashboard-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin: var(--space-4) 0; }
+.dashboard-freshness { color: var(--text-2); overflow-wrap: anywhere; }
+.dashboard-freshness.is-stale { color: var(--warning-text); }
+.dashboard-statuses { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: var(--space-2); }
+.dashboard-status { display: grid; gap: var(--space-1); min-height: var(--target); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); text-decoration: none; }
+.dashboard-status:hover { background: var(--hover); }
+.dashboard-status strong { font-size: var(--type-5); }
+.dashboard-status-link { display: inline-flex; min-height: var(--target); align-items: center; }
+.dashboard-summary { margin: 0; color: var(--text-2); }
+.dashboard-panel { min-width: 0; }
+.dashboard-table-visual[hidden] { display: none; }
+@media (max-width: 420px) { .dashboard-controls { grid-template-columns: 1fr; } }

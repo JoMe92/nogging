@@ -5,7 +5,8 @@ document. Successful documents contain `api_version`, UTC `generated_at` and
 `data`; failures contain the same envelope and an `error` with a stable `code`
 and one-line `message`. Exit codes are 0 for data, 1 for an error document and
 2 for invalid usage. Fields may be added within v1; clients ignore unknown
-fields. A field removal or changed meaning requires a new API version.
+fields. A new read verb is additive within v1. A field removal or changed meaning
+requires a new API version; release version bumps follow the repository's release procedure.
 
 ## version
 

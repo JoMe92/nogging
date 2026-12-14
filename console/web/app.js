@@ -9,6 +9,7 @@ import { DESKTOP_MIN_WIDTH, buildShell } from './shell.js';
 import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
 import { attentionFeed } from './attention-feed.js';
 import { actCount, countLabel, countText } from './cockpit-model.js';
+import { dashboardFeed } from './dashboard-feed.js';
 
 const THEME_LABELS = { system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' };
 
@@ -49,6 +50,8 @@ function boot() {
   startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
     if (route.view !== 'login') attentionFeed.start();
+    if (route.view === 'dashboard') dashboardFeed.start();
+    else dashboardFeed.stop();
     shell.setCurrent(route, window.location.hash);
   });
 }

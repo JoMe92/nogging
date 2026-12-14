@@ -123,11 +123,12 @@ files, as for the dashboard; see Security.
 
 ## Navigation
 
-The shell has eight parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
+The shell has nine parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
 (`#/planner`, `#/planner/<id>`; see Planner), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
-`#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
+`#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
+**Settings** (`#/settings/…`). Every
 address that worked before still works. A detail page keeps its parent selected: a ticket keeps
 Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
 landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
@@ -307,6 +308,22 @@ again and never asks a provider) and a status row shows the age of the reading. 
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
 in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
 
+## Dashboard
+
+Dashboard (`#/dashboard`) is the read-only Work history. The range and grouping live in the address:
+`?range=30d|90d|all&group=day|week`. Changing a selector updates the address, so it can be bookmarked
+or shared. **Work** shows Beads by status (each status opens the Board filtered to that status and all
+kinds), project age, closed Beads over time and by change, and cycle and lead time. Cycle and lead
+time include median, nearest-rank p90 and a histogram. The closed series groups UTC days or weeks;
+days before its first recorded close are gaps, not zeroes. A source line reports freshness, age and
+source state. Failed reads keep the last answer visibly stale, and unavailable, absent and loading
+states are labelled. Each chart has a Table view, which also works on a phone.
+
+The page reads `nogg api insights` from a shared Console refresher. Every browser sees the same read;
+the refresher polls every five minutes only while a Dashboard browser is open. It does not create or
+change Beads. **Usage history** is reserved for a later task and currently explains that no history is
+available. See [`console-api.md`](console-api.md#insights) for the read contract.
+
 ## Inbox
 
 The Inbox (`#/inbox`) is where the owner triages what waits for them. It reads the same
@@ -363,13 +380,14 @@ Each page has one job, and no list or count is shown on two pages:
 | Page | Address | Its one job | It does not show |
 | --- | --- | --- | --- |
 | Cockpit | `#/`, `#/cockpit/…` | What needs you now, and the system's health | single sessions, configuration |
+| Dashboard | `#/dashboard` | Work history by status, age, closed count, cycle and lead time | live activity |
 | Agents | `#/agents` (`#/overview` too) | Every session, live, grouped by role, with the session counts | configuration |
 | Board | `#/board` | Human tickets and their stages | execution Beads |
 | Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
 | Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
 
-The navigation is the six sections of [Navigation](#navigation).
+The navigation is the seven sections described in [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents

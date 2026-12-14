@@ -20,6 +20,8 @@ export const API_VERSION = 1;
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
+/** Read-only API calls the Console may start; every verb has a matching `scripts/nogg` allow-list. */
+export const API_VERBS = Object.freeze(['version', 'caller', 'sessions', 'watch', 'session', 'output', 'routing', 'capabilities', 'tickets', 'ticket', 'roadmap', 'evidence', 'attention', 'delivery', 'discoveries', 'usage', 'insights', 'intervention', 'loops', 'release', 'graph', 'health', 'question']);
 export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation']);
 export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
@@ -73,7 +75,8 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   const settings = { ...DEFAULTS, ...limits };
 
   function start(verb, args, stdin, word = 'api') {
-    if (!COMMAND_WORDS.includes(word) || (word === 'ticket' && !TICKET_VERBS.includes(verb))
+    if (!COMMAND_WORDS.includes(word) || (word === 'api' && !API_VERBS.includes(verb))
+        || (word === 'ticket' && !TICKET_VERBS.includes(verb))
         || (word === 'planner' && !PLANNER_VERBS.includes(verb))) {
       throw new NoggError('not_allowed', `the Console does not run nogg ${word} ${verb}`);
     }
