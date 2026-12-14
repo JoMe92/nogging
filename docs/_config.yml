@@ -243,7 +243,7 @@ defaults:
     values:
       parent: Guides
       nav_order: 12
-      description: An optional read-only web view of Beads, their graph, sessions, tokens, commits and tests, on a private address, with a token for every network bind.
+      description: The retired nogg dashboard - what moved to the Console's Dashboard page, what did not, and how to end an old exposure.
   - scope:
       path: "work-context.md"
     values:

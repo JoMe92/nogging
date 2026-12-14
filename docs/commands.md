@@ -85,32 +85,21 @@ that they are not built yet.
 
 ## dashboard
 
-**Purpose.** Serve the optional read-only web dashboard in the foreground, on
-`127.0.0.1` by default. It adds no Beads, facts, commits or configuration.
+**Purpose.** A retirement shim for the former web dashboard, now the Console's Dashboard page
+(`#/dashboard`). The server, `--bind`, `--list-binds`, `--rotate-token`, `pair` and
+`service enable` refuse with exit 2; `service run` refuses with exit 78.
 
 **Common forms.**
 
 ```bash
-./scripts/nogg dashboard
-./scripts/nogg dashboard --port 9000
-./scripts/nogg dashboard --list-binds
-./scripts/nogg dashboard --bind <private-address> [--allow-host <host[:port]>]
-./scripts/nogg dashboard --rotate-token
 ./scripts/nogg dashboard status
-./scripts/nogg dashboard pair
-./scripts/nogg dashboard service enable --bind <private-address> [--port <n>] [--allow-host <host[:port]>]
 ./scripts/nogg dashboard service disable
 ```
 
-`service enable` records the operator's consent at a login terminal and enables the
-user unit `nogg-dashboard-<slug>.service`, which runs `nogg dashboard service run`.
-`status` prints the consent, the unit's state, what the running service reports and
-the last audit events. `pair` prints a one-time pairing link from the running service.
+`status` reports, read-only, what an old exposure left behind. `service disable` ends it: it
+removes the unit, the consent, the secret and a stale control socket, and keeps the audit trail.
 
-**Used by.** The operator. A supervised session may use loopback only: a network
-bind is refused there. `status` and `--rotate-token` work from anywhere, and
-`pair` and `service disable` also from the Orchestration Agent; `service enable` is
-the operator's alone.
+**Used by.** The operator, and the Orchestration Agent when the Product Owner asks.
 
 **Read more.** [Dashboard](dashboard.md).
 
