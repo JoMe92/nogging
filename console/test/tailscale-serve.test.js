@@ -1,7 +1,7 @@
 // Pure Tailscale Serve state decisions: DNS identity, HTTPS availability, and exact path ownership.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { funnelIsPublic, SERVE_PATH, SERVE_PORT, serveMapping, tailnetHost } from '../server/tailscale-serve.js';
+import { parseFunnelStatus, SERVE_PATH, SERVE_PORT, serveMapping, tailnetHost } from '../server/tailscale-serve.js';
 
 const host = 'console.tailnet.ts.net';
 const state = (mapping = null, https = true) => JSON.stringify({
@@ -20,14 +20,16 @@ test('only a verified Tailscale DNS name is accepted', () => {
 });
 
 test('Serve state verifies HTTPS and observes only the Console root path', () => {
-  assert.deepEqual(serveMapping(state(), host), { ok: true, handler: null });
+  assert.deepEqual(serveMapping(state(), host), { ok: true, handler: null, existed: false, funnelEnabled: false });
   assert.deepEqual(serveMapping(state('http://127.0.0.1:7480'), host), {
-    ok: true, handler: { Proxy: 'http://127.0.0.1:7480' },
+    ok: true, handler: { Proxy: 'http://127.0.0.1:7480' }, existed: true, funnelEnabled: false,
   });
   assert.equal(serveMapping(state(null, false), host).ok, false);
-  assert.equal(serveMapping(JSON.stringify({ Public: true, TCP: { '443': { HTTPS: true } } }), host).ok, false);
+  assert.equal(serveMapping(JSON.stringify({ ...JSON.parse(state()), AllowFunnel: { [`${host}:443`]: true } }), host).ok, false);
   assert.equal(SERVE_PATH, '/');
   assert.equal(SERVE_PORT, 443);
-  assert.equal(funnelIsPublic(`https://${host} (public)\n|-- / proxy http://127.0.0.1:7480`, host), true);
-  assert.equal(funnelIsPublic('https://other.tailnet.ts.net (public)', host), false);
+  assert.deepEqual(parseFunnelStatus(`https://${host} (Funnel on)\n|-- / proxy http://127.0.0.1:7480`, host), { ok: true, public: true });
+  assert.deepEqual(parseFunnelStatus(`https://${host} (tailnet only)\n|-- / proxy http://127.0.0.1:7480`, host), { ok: true, public: false });
+  assert.deepEqual(parseFunnelStatus('https://other.tailnet.ts.net (Funnel on)', host), { ok: true, public: false });
+  assert.deepEqual(parseFunnelStatus('not a Tailscale status document', host), { ok: false, public: true });
 });

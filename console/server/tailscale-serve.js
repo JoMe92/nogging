@@ -15,29 +15,60 @@ export function tailnetHost(statusText) {
   return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net$/.test(host) ? host : null;
 }
 
-export function serveMapping(statusText, host, { requireHttps = true } = {}) {
+export function serveMapping(statusText, host, { requireHttps = true, allowPublic = false } = {}) {
   let doc;
   try { doc = JSON.parse(statusText); } catch { return { ok: false, reason: 'Tailscale Serve status is not valid JSON' }; }
-  if (doc?.Funnel || doc?.Public) return { ok: false, reason: 'public Funnel exposure is reported; disable it in Tailscale before enabling the Console' };
+  if (!isObject(doc) || !isObject(doc.TCP) || !isObject(doc.Web)
+    || (doc.AllowFunnel !== undefined && !isObject(doc.AllowFunnel))) {
+    return { ok: false, reason: 'Tailscale Serve status has an unrecognized format' };
+  }
+  const hostPort = `${host}:${SERVE_PORT}`;
+  if (doc.AllowFunnel?.[hostPort] === true && !allowPublic) {
+    return { ok: false, reason: `public Funnel is enabled for ${hostPort}; disable Funnel before enabling the Console` };
+  }
+  if (doc.AllowFunnel && Object.values(doc.AllowFunnel).some((value) => typeof value !== 'boolean')) {
+    return { ok: false, reason: 'Tailscale Serve AllowFunnel status has an unrecognized format' };
+  }
   if (requireHttps && doc?.TCP?.[String(SERVE_PORT)]?.HTTPS !== true) {
     return { ok: false, reason: 'Tailscale HTTPS on port 443 is unavailable; enable tailnet HTTPS in Tailscale and try again' };
   }
-  const entry = doc?.Web?.[`${host}:${SERVE_PORT}`];
-  return { ok: true, handler: entry?.Handlers?.[SERVE_PATH] ?? null };
+  const entry = doc.Web[hostPort];
+  if (entry !== undefined && (!isObject(entry) || !isObject(entry.Handlers))) {
+    return { ok: false, reason: 'Tailscale Serve status has an unrecognized handler format' };
+  }
+  const handler = entry?.Handlers?.[SERVE_PATH] ?? null;
+  if (handler !== null && (!isObject(handler) || typeof handler.Proxy !== 'string')) {
+    return { ok: false, reason: 'Tailscale Serve root mapping has an unrecognized format' };
+  }
+  return { ok: true, handler, existed: handler !== null, funnelEnabled: doc.AllowFunnel?.[hostPort] === true };
 }
 
-export function funnelIsPublic(statusText, host) {
-  return String(statusText).split('\n').some((line) => line.includes(host) && /\bpublic\b/i.test(line));
+export function parseFunnelStatus(statusText, host) {
+  const text = String(statusText).trim();
+  if (/^no serve config(?:uration)?\.?$/i.test(text)) return { ok: true, public: false };
+  const entries = [];
+  for (const line of text.split('\n')) {
+    const match = line.trim().match(/^https:\/\/([^\s/]+)\s+\((Funnel on|tailnet only)\)$/i);
+    if (match) entries.push({ host: match[1].replace(/:443$/, '').toLowerCase(), public: /^funnel on$/i.test(match[2]) });
+  }
+  if (entries.length === 0) return { ok: false, public: true };
+  return { ok: true, public: entries.some((entry) => entry.host === host.toLowerCase() && entry.public) };
 }
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 async function call(ctx, args) {
   let result;
-  try { result = await ctx.tailscale(args); } catch (error) {
-    throw new ServiceRefused(`cannot run tailscale ${args.join(' ')}: ${error.message}`);
+  try { result = await ctx.tailscale(args); } catch {
+    throw new ServiceRefused(`cannot run tailscale ${args[0]}: the CLI is unavailable or did not respond`);
   }
   if (result.status !== 0) {
-    const why = (result.stderr || result.stdout).trim() || `status ${result.status}`;
-    throw new ServiceRefused(`tailscale ${args.join(' ')} failed: ${why}`);
+    const detail = `${result.stderr ?? ''} ${result.stdout ?? ''}`.toLowerCase();
+    const summary = /https|certificate|\bcert\b/.test(detail) ? 'tailnet HTTPS is unavailable'
+      : /permission|access denied/.test(detail) ? 'permission was denied'
+        : /not logged in|not connected|stopped|authentication/.test(detail) ? 'Tailscale is not connected or authenticated'
+          : result.status === null ? 'the CLI is unavailable or timed out' : `the command exited with status ${result.status}`;
+    throw new ServiceRefused(`tailscale ${args[0]} ${args[1]} failed: ${summary}`);
   }
   return result.stdout;
 }
@@ -65,9 +96,9 @@ function exactMapping(status, host, port) {
   if (!inspected.ok) throw new ServiceRefused(inspected.reason);
   const target = `http://127.0.0.1:${port}`;
   if (inspected.handler && inspected.handler.Proxy !== target) {
-    throw new ServiceRefused(`refusing to replace ${host}:443${SERVE_PATH}; it already maps to another Serve target`);
+    throw new ServiceRefused(`refusing to replace ${host}:${SERVE_PORT}${SERVE_PATH}; it already maps to ${inspected.handler.Proxy}`);
   }
-  return target;
+  return { target, existed: inspected.existed };
 }
 
 export async function tailscaleEnable(_options, ctx) {
@@ -82,10 +113,10 @@ export async function tailscaleEnable(_options, ctx) {
   if (state.stdout.trim() !== 'active') throw new ServiceRefused('refusing Tailscale Serve: the loopback Console service is not active');
   const host = await expectedHost(ctx);
   const before = await statusText(ctx);
-  if (funnelIsPublic(await funnelText(ctx), host)) {
-    throw new ServiceRefused(`refusing Tailscale Serve: ${host} is reported as public Funnel exposure; disable Funnel before enabling the Console`);
-  }
-  const target = exactMapping(before, host, record.port);
+  const funnel = parseFunnelStatus(await funnelText(ctx), host);
+  if (!funnel.ok) throw new ServiceRefused('cannot verify Tailscale Funnel status; refusing to enable phone access');
+  if (funnel.public) throw new ServiceRefused(`refusing Tailscale Serve: ${host} is reported as public Funnel exposure; disable Funnel before enabling the Console`);
+  const { target, existed: mappingExisted } = exactMapping(before, host, record.port);
   const previous = record;
   const updated = { ...record, serveHost: host };
   writeRecord(ctx.stateDir, updated);
@@ -97,17 +128,20 @@ export async function tailscaleEnable(_options, ctx) {
     if (!checked.ok || checked.handler?.Proxy !== target) {
       throw new ServiceRefused('Tailscale Serve did not report the expected HTTPS Console mapping; phone access was not enabled');
     }
-    if (funnelIsPublic(await funnelText(ctx), host)) {
+    const afterFunnel = parseFunnelStatus(await funnelText(ctx), host);
+    if (!afterFunnel.ok || afterFunnel.public) {
       throw new ServiceRefused(`refusing Tailscale Serve: ${host} is reported as public Funnel exposure`);
     }
     appendAudit(ctx.stateDir, { act: 'tailscale-serve-enable', class: gate.class, session: gate.name, address: host, port: SERVE_PORT }, { now: ctx.now });
   } catch (error) {
-    try {
-      const current = serveMapping(await statusText(ctx), host, { requireHttps: false });
-      if (current.ok && current.handler?.Proxy === target) {
-        await call(ctx, ['serve', `--https=${SERVE_PORT}`, `--set-path=${SERVE_PATH}`, 'off']);
-      }
-    } catch { /* keep the original refusal; never guess at a different Serve path */ }
+    if (!mappingExisted) {
+      try {
+        const current = serveMapping(await statusText(ctx), host, { requireHttps: false, allowPublic: true });
+        if (current.ok && current.handler?.Proxy === target) {
+          await call(ctx, ['serve', `--https=${SERVE_PORT}`, `--set-path=${SERVE_PATH}`, 'off']);
+        }
+      } catch { /* keep the original refusal; never guess at a different or pre-existing Serve path */ }
+    }
     writeRecord(ctx.stateDir, previous);
     await ctx.systemctl(['restart', unit]);
     throw error;
@@ -122,8 +156,13 @@ export async function tailscaleStatus(_options, ctx) {
     ctx.out('Tailscale Serve for the Console is not enabled.');
     return { enabled: false };
   }
-  const inspected = serveMapping(await statusText(ctx), record.serveHost);
-  const publicFunnel = funnelIsPublic(await funnelText(ctx), record.serveHost);
+  const inspected = serveMapping(await statusText(ctx), record.serveHost, { allowPublic: true });
+  const funnel = parseFunnelStatus(await funnelText(ctx), record.serveHost);
+  if (!funnel.ok) {
+    ctx.out(`Console Tailscale Serve: cannot parse Funnel status for ${record.serveHost}; exposure state is unknown.`);
+    return { enabled: false, publicFunnel: true, host: record.serveHost };
+  }
+  const publicFunnel = funnel.public || inspected.funnelEnabled;
   const target = `http://127.0.0.1:${record.port}`;
   const active = inspected.ok && inspected.handler?.Proxy === target && !publicFunnel;
   ctx.out(active
