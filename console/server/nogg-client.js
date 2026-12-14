@@ -545,7 +545,7 @@ export function unwrap(verb, status, text, anyVersion = false, word = 'api') {
 /**
  * Run the operator's configured local speech recognizer once (server/chat-voice.js, TASK-CVS-003):
  * an absolute command and an argument vector, never a shell; no network-relevant environment, a
- * timeout and an output cap. Resolves the recognizer's stdout; rejects on any non-zero end.
+ * timeout that kills the whole process group, and an output cap. Resolves the recognizer's stdout; rejects on any non-zero end.
  * @returns {(command: string, args: string[], options: {timeoutMs: number}) => Promise<string>}
  */
 export function createRecognizerRunner({ maxBytes = 64 * 1024 } = {}) {
@@ -554,13 +554,17 @@ export function createRecognizerRunner({ maxBytes = 64 * 1024 } = {}) {
     let size = 0;
     let child;
     try {
+      // its own process group, so a timeout ends the recognizer and every helper it started
       child = spawn(command, args, { env: { PATH: process.env.PATH ?? '', LANG: 'C.UTF-8' }, shell: false, windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore'] });
+        stdio: ['ignore', 'pipe', 'ignore'], detached: true });
     } catch (error) {
       reject(error);
       return;
     }
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    const killGroup = () => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* already gone */ } }
+    };
+    const timer = setTimeout(killGroup, timeoutMs);
     child.stdout.on('data', (chunk) => {
       size += chunk.length;
       if (size <= maxBytes) out.push(chunk);

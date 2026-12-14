@@ -20,6 +20,8 @@ import { MAX_AUDIO_BYTES, createConsents, parseConsentBody, parseVoiceBody, read
 
 const PATH = /^\/api\/v1\/planner\/chat-voice\/(status|consent|dictate)$/;
 const consentsByDeps = new WeakMap();
+/** Single flight: one dictation at a time per Console, so recognizers cannot pile up. */
+const busyDeps = new WeakSet();
 function consentsFor(deps) {
   if (!consentsByDeps.has(deps)) consentsByDeps.set(deps, deps.voiceConsents ?? createConsents({ now: deps.now ?? Date.now }));
   return consentsByDeps.get(deps);
@@ -77,22 +79,36 @@ export default {
     const live = chatSendFor(ctx.deps).stepUps.check(request.stepUp, { sessionId: ctx.session.id, device: identity.device, origin });
     if (!live.ok) return refuse(401, 'step_up_required', 'dictation works only in the composer after a fresh step-up');
 
-    let result;
-    if (request.via === 'local') {
-      if (!config.local) return refuse(503, 'local_unavailable', `no accepted local German recognizer is configured (${config.localReason})`);
-      result = await (ctx.deps.recognizeLocally ?? recognizeLocally)(config.local, request.audio);
-    } else {
-      if (!config.cloud) return refuse(403, 'cloud_disabled', 'cloud speech recognition is not enabled; no audio was sent');
-      if (!consentsFor(ctx.deps).consume(request.consent, { ...who, provider: config.cloud.provider })) {
-        return refuse(403, 'consent_required', `consent to send this utterance to ${config.cloud.provider} first; no audio was sent`);
-      }
-      result = await (ctx.deps.recognizeInCloud ?? recognizeInCloud)(config.cloud, request.audio);
+    if (busyDeps.has(ctx.deps)) {
+      request.audio.fill(0);
+      return refuse(429, 'voice_busy', 'another dictation is being recognized; try again in a moment');
     }
-    request.audio.fill(0);
-    if (!result.ok) {
-      return refuse(result.code === 'nothing_recognized' ? 422 : 502, result.code,
-        result.code === 'nothing_recognized' ? 'no words were recognized; try again or type' : 'recognition failed; try again or type');
+    busyDeps.add(ctx.deps);
+    try {
+      return await dictate(ctx, config, request, who, refuse);
+    } finally {
+      busyDeps.delete(ctx.deps);
+      request.audio.fill(0);
     }
-    return ctx.sendJson(200, { text: result.text }, { 'Cache-Control': 'no-store' });
   },
 };
+
+async function dictate(ctx, config, request, who, refuse) {
+  let result;
+  if (request.via === 'local') {
+    if (!config.local) return refuse(503, 'local_unavailable', `no accepted local German recognizer is configured (${config.localReason})`);
+    result = await (ctx.deps.recognizeLocally ?? recognizeLocally)(config.local, request.audio);
+  } else {
+    if (!config.cloud) return refuse(403, 'cloud_disabled', 'cloud speech recognition is not enabled; no audio was sent');
+    if (!consentsFor(ctx.deps).consume(request.consent, { ...who, provider: config.cloud.provider })) {
+      return refuse(403, 'consent_required', `consent to send this utterance to ${config.cloud.provider} first; no audio was sent`);
+    }
+    result = await (ctx.deps.recognizeInCloud ?? recognizeInCloud)(config.cloud, request.audio);
+  }
+  request.audio.fill(0);
+  if (!result.ok) {
+    return refuse(result.code === 'nothing_recognized' ? 422 : 502, result.code,
+      result.code === 'nothing_recognized' ? 'no words were recognized; try again or type' : 'recognition failed; try again or type');
+  }
+  return ctx.sendJson(200, { text: result.text }, { 'Cache-Control': 'no-store' });
+}

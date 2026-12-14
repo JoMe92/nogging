@@ -11,9 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, voiceStatus,
+  MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, sweepVoiceTemp, voiceStatus,
 } from '../server/chat-voice.js';
 import { createStepUps } from '../server/chat-send.js';
+import { createRecognizerRunner } from '../server/nogg-client.js';
+import { utimesSync } from 'node:fs';
 import { createLoginCode } from '../server/login-codes.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
@@ -213,7 +215,7 @@ test('the cloud fallback names the provider and asks per utterance; declining se
 
 // --- medium: the composer against a real server ------------------------------------------------
 
-async function startConsole({ voice, cloudCalls }) {
+async function startConsole({ voice, cloudCalls, recognize = undefined }) {
   const root = scratch();
   const stateDir = join(root, '.nogging', 'state', 'console');
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -225,7 +227,8 @@ async function startConsole({ voice, cloudCalls }) {
   const server = createConsoleServer({
     address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [chatSendRoute, chatVoiceRoute, plannerRoute],
     deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, now: () => NOW,
-      recognizeInCloud: async () => { cloudCalls.push(1); return { ok: true, text: 'cloud' }; } },
+      recognizeInCloud: async () => { cloudCalls.push(1); return { ok: true, text: 'cloud' }; },
+      ...(recognize ? { recognizeLocally: recognize } : {}) },
   });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
@@ -353,4 +356,54 @@ test('a consent nonce expires and is bound to its session, device, origin and pr
   assert.equal(consents.consume(late, who), false, 'expired');
   assert.equal(consents.consume(consents.issue(who), who), true);
   assert.equal(consents.consume('nope', who), false);
+});
+
+test('one dictation at a time: a concurrent one is refused while the first is recognized', async () => {
+  const fx = fixture();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [],
+    recognize: async () => { await gate; return { ok: true, text: 'eins' }; } });
+  const { flow } = await composer(where, stubMedia());
+  const audio = Buffer.alloc(32).toString('base64');
+  const dictate = () => where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  const first = dictate();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const second = await dictate();
+  assert.equal(second.status, 429);
+  assert.equal((await second.json()).error.code, 'voice_busy');
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await dictate()).status, 200, 'free again afterwards');
+});
+
+test('a recognizer timeout kills its whole process group', { skip: process.platform === 'win32' }, async () => {
+  const dir = scratch();
+  const pidFile = join(dir, 'helper.pid');
+  const command = join(dir, 'recognize');
+  writeFileSync(command, `#!/bin/sh\nsleep 8 &\necho $! > '${pidFile}'\nwait\n`);
+  chmodSync(command, 0o700);
+  const started = Date.now();
+  await assert.rejects(createRecognizerRunner()(command, [], { timeoutMs: 300 }));
+  assert.ok(Date.now() - started < 4000, 'the timeout does not wait for a helper still holding the output');
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // gone, or a zombie waiting for its new parent to reap it
+  const alive = (() => { try { return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; } })();
+  if (!existsSync('/proc/self/stat')) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  else assert.equal(alive, false, 'the helper the recognizer started is gone too');
+});
+
+test('stale voice temporary directories are swept at startup; fresh and foreign ones stay', () => {
+  const tmp = scratch();
+  const stale = join(tmp, 'nogg-voice-old');
+  const fresh = join(tmp, 'nogg-voice-new');
+  const other = join(tmp, 'something-else');
+  for (const d of [stale, fresh, other]) { mkdirSync(d); writeFileSync(join(d, 'utterance.wav'), 'RIFF'); }
+  const old = new Date(NOW - 10 * 60_000);
+  for (const d of [stale, other]) utimesSync(d, old, old);
+  utimesSync(fresh, new Date(NOW), new Date(NOW));
+  assert.equal(sweepVoiceTemp({ tmp, now: () => NOW }), 1);
+  assert.deepEqual(readdirSync(tmp).sort(), ['nogg-voice-new', 'something-else']);
+  assert.equal(sweepVoiceTemp({ tmp: join(tmp, 'missing') }), 0);
 });

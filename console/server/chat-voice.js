@@ -23,7 +23,7 @@
 // lived) and the cloud request must carry it; the nonce is spent by that one request, so a consent
 // can never be replayed for another utterance. Without it, no audio leaves this host.
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createRecognizerRunner } from './nogg-client.js';
@@ -230,4 +230,28 @@ export function parseConsentBody(body) {
   if (Object.keys(doc).some((k) => !['step_up', 'provider'].includes(k))) return bad('a consent takes only step_up, provider');
   if (typeof doc.provider !== 'string' || !doc.provider) return bad('a consent names the provider');
   return { ok: true, stepUp: typeof doc.step_up === 'string' ? doc.step_up : '', provider: doc.provider };
+}
+
+/**
+ * Remove the voice temporary directories a crashed Console left behind (raw audio must not
+ * outlive its utterance). Only this user's `nogg-voice-*` directories older than `minAgeMs` go, so
+ * a dictation of another Console process running right now is left alone.
+ * @returns {number} how many directories were removed
+ */
+export function sweepVoiceTemp({ tmp = tmpdir(), now = Date.now, minAgeMs = 2 * RECOGNIZE_TIMEOUT_MS } = {}) {
+  let removed = 0;
+  let names;
+  try { names = readdirSync(tmp); } catch { return 0; }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  for (const name of names) {
+    if (!name.startsWith('nogg-voice-')) continue;
+    const path = join(tmp, name);
+    try {
+      const info = lstatSync(path);
+      if (!info.isDirectory() || (uid !== null && info.uid !== uid) || now() - info.mtimeMs < minAgeMs) continue;
+      rmSync(path, { recursive: true, force: true });
+      removed += 1;
+    } catch { /* gone meanwhile or not ours */ }
+  }
+  return removed;
 }
