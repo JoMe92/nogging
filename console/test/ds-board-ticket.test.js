@@ -79,9 +79,18 @@ test('A busy control says so on a running ticket action', () => {
   const idle = cardControlsNode(ticket, [ticket], () => {}, undefined);
   const idleButtons = findAll(idle, (n) => n.tag === 'button');
   assert.ok(idleButtons.length > 0);
+  assert.equal(idle.getAttribute('role'), 'group');
+  assert.equal(idle.getAttribute('aria-label'), 'Board controls of SPEC-b1');
+  assert.ok(idleButtons.every((node) => hasClass(node, 'ds-btn')), 'card actions are shared buttons');
+  assert.ok(idleButtons.some((node) => hasClass(node, 'ds-btn-secondary')), 'ordinary actions have a visible button surface');
+  assert.ok(idleButtons.every((node) => hasClass(node, 'ds-btn-secondary') || hasClass(node, 'ds-btn-danger')),
+    'only destructive actions use the danger treatment');
   for (const node of idleButtons) {
-    assert.ok(hasClass(node, 'ds-btn') && (hasClass(node, 'ds-btn-quiet') || hasClass(node, 'ds-btn-danger')) && !node.hasAttribute('disabled') && !node.hasAttribute('aria-busy'));
+    assert.equal(node.getAttribute('type'), 'button', 'a card action cannot accidentally submit a surrounding form');
+    assert.ok(node.getAttribute('aria-label')?.endsWith(': SPEC-b1'), 'each control has an accessible ticket-specific name');
   }
+  assert.ok(find(idle, (n) => n.tag === 'select').getAttribute('aria-label') === 'Priority of SPEC-b1');
+  for (const node of idleButtons) assert.ok(!node.hasAttribute('disabled') && !node.hasAttribute('aria-busy'));
   const running = cardControlsNode(ticket, [ticket], () => {}, 'next');
   const buttons = findAll(running, (n) => n.tag === 'button');
   const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Move to top'));
@@ -135,7 +144,7 @@ test('A field explains its problem on a refused new ticket', async () => {
   await fire(title, 'input');
   const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
   const problemOf = (id) => find(form, (n) => n.getAttribute('id') === `${id}-problem`);
-  assert.equal(textOf(problemOf('new-ticket-title')), '', 'an untouched form stays quiet');
+  assert.equal(textOf(problemOf('new-ticket-title')), 'A title is needed.', 'the unavailable create is explained before input');
   title.value = 'x'.repeat(201);
   await fire(title, 'input');
   assert.equal(textOf(problemOf('new-ticket-title')), 'A title is at most 200 characters.');
@@ -147,6 +156,49 @@ test('A field explains its problem on a refused new ticket', async () => {
   await fire(title, 'input');
   assert.equal(textOf(problemOf('new-ticket-title')), '');
   assert.equal(title.getAttribute('aria-invalid'), null);
+});
+
+test('Opening the ticket form explains the missing title and valid fields enable Create', async () => {
+  const { toggle, form } = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+  const title = prepare(form);
+  const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
+  const problem = () => textOf(find(form, (n) => n.getAttribute('id') === 'new-ticket-title-problem'));
+
+  assert.ok(form.hasAttribute('hidden'));
+  assert.equal(problem(), 'A title is needed.');
+  assert.ok(create.disabled);
+  await fire(toggle, 'click');
+  assert.equal(problem(), 'A title is needed.', 'the open form explains why creation is unavailable');
+  assert.equal(title.getAttribute('aria-invalid'), 'true');
+  assert.ok(create.disabled);
+
+  title.value = 'A valid title';
+  await fire(title, 'input');
+  assert.equal(problem(), '');
+  assert.equal(title.getAttribute('aria-invalid'), null);
+  assert.equal(create.disabled, false, 'valid ticket fields enable Create');
+});
+
+test('An invalid description explains the requirement and keeps Create disabled until corrected', async () => {
+  const { toggle, form } = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+  const title = prepare(form);
+  const description = find(form, (n) => n.tag === 'textarea');
+  const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
+  const problem = find(form, (n) => n.getAttribute('id') === 'new-ticket-description-problem');
+  title.value = 'A valid title';
+  description.value = 'é'.repeat(4097);
+
+  await fire(toggle, 'click');
+  await fire(description, 'input');
+  assert.equal(textOf(problem), 'A description is at most 8 KiB.');
+  assert.equal(description.getAttribute('aria-invalid'), 'true');
+  assert.ok(create.disabled);
+
+  description.value = 'A valid description';
+  await fire(description, 'input');
+  assert.equal(textOf(problem), '');
+  assert.equal(description.getAttribute('aria-invalid'), null);
+  assert.equal(create.disabled, false);
 });
 
 // TASK-NCW-004: a card names the owner's stage, marks a routine ticket and says where its next step is.
