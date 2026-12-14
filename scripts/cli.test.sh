@@ -873,15 +873,21 @@ assert 'someone@example.org' not in sys.argv[1] and 'owner' not in sys.argv[1]" 
             const data = await fetch(new URL('/api/v1/sessions', base));
             process.exit(data.status === 401 ? 0 : 1);
           })().catch(() => process.exit(1));" "$con_url"
-      # The Cockpit (TASK-CKP-008): the shell serves every script and stylesheet it names, its router
-      # opens `#/` and each Cockpit sub-page and no other, and each Cockpit read needs a login.
-      check "the installed Console serves the Cockpit and refuses its data without a login" \
-        node --input-type=module - "$con_url" "file://$packrepo/console/web" <<'NODE'
+      # The Chat-first Console: the packed install includes the complete web tree, `/` and `#/chat`
+      # select Chat, Cockpit routes remain addressable, and every read still needs a login.
+      check "the installed Console serves Chat and Cockpit and refuses their data without a login" \
+        node --input-type=module - "$con_url" "file://$packrepo/console/web" "$root" "$packrepo/console/web" <<'NODE'
+import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { extname, join } from 'node:path';
 const base = process.argv[2];
 const get = (path) => fetch(new URL(path, base));
 const html = await (await get('/')).text();
 const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
 if (!assets.includes('/views/cockpit.js')) throw new Error('the shell does not load the Cockpit view');
+const requiredAssets = ['/app.js', '/shell.js', '/router.js', '/views/chat.js', '/views/planner.js', '/css/shell.css'];
+if (!requiredAssets.every((asset) => assets.includes(asset))) throw new Error('the packed shell omits a Chat/Devices asset');
 for (const asset of assets) {
   const answer = await get(asset);
   if (answer.status !== 200) throw new Error(`GET ${asset} answered ${answer.status}`);
@@ -889,18 +895,100 @@ for (const asset of assets) {
 // router.js imports navigation.js, so it is loaded from the packed copy's files, not from a data: URL.
 const answered = await get('/router.js');
 if (answered.status !== 200) throw new Error(`GET /router.js answered ${answered.status}`);
-const { parseRoute } = await import(`${process.argv[3]}/router.js`);
-const pages = { '#/': 'today', '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
+const { parseRoute, sectionOf, SECTIONS, BOTTOM_BAR } = await import(`${process.argv[3]}/router.js`);
+const { bottomCurrent } = await import(`${process.argv[3]}/shell.js`);
+const rootRoute = parseRoute('#/');
+if (rootRoute.view !== 'chat' || rootRoute.params.default !== '1') throw new Error(`#/ opens ${JSON.stringify(rootRoute)}`);
+if (parseRoute('').view !== 'chat') throw new Error('an empty hash no longer opens Chat');
+if (sectionOf(rootRoute) !== 'chat' || bottomCurrent(rootRoute) !== 'chat') throw new Error('root does not select Chat');
+const chatRoute = parseRoute('#/chat');
+if (chatRoute.view !== 'chat' || chatRoute.params.default !== '1') throw new Error(`#/chat opens ${JSON.stringify(chatRoute)}`);
+if (sectionOf(chatRoute) !== 'chat' || bottomCurrent(chatRoute) !== 'chat') throw new Error('#/chat does not select Chat');
+if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe chat name accepted');
+const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
+if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
+const desktopNavigation = SECTIONS.slice(0, 10).map(({ label, href }) => [label, href]);
+const expectedDesktop = [['Overview', '#/cockpit'], ['Planner', '#/planner'], ['Inbox', '#/inbox'],
+  ['Reviews', '#/reviews'], ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
+  ['Agents', '#/agents'], ['Delivery and usage', '#/cockpit/delivery'], ['Dashboard', '#/dashboard'],
+  ['Settings', '#/settings']];
+if (JSON.stringify(desktopNavigation) !== JSON.stringify(expectedDesktop)) throw new Error('desktop navigation changed');
+if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,More') throw new Error('phone bar changed');
+const parentCases = [
+  ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'agents', 'work'],
+  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'more'],
+  ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'], ['#/cockpit/delivery', 'delivery', 'more'],
+];
+for (const [hash, parent, phone] of parentCases) {
+  const route = parseRoute(hash);
+  if (sectionOf(route) !== parent || bottomCurrent(route) !== phone) throw new Error(`${hash} has the wrong navigation parent`);
+}
+const pages = { '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
   '#/cockpit/discoveries': 'discoveries', '#/cockpit/usage': 'usage', '#/cockpit/release': 'release' };
 for (const [hash, page] of Object.entries(pages)) {
   const route = parseRoute(hash);
   if (route.view !== 'cockpit' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
 }
 if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
+const cockpitRoute = parseRoute('#/cockpit');
+if (sectionOf(cockpitRoute) !== 'overview' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
+const sourceRoot = process.argv[4];
+const packedWeb = process.argv[5];
+const require = createRequire(join(sourceRoot, 'package.json'));
+const manifest = require(join(sourceRoot, 'bin/lib/manifest.js'));
+const { collectPackageFiles } = require(join(sourceRoot, 'bin/lib/manifest-store.js'));
+const packageFiles = require(join(sourceRoot, 'package.json')).files;
+if (!manifest.verbatimDirs.some(({ from, to }) => from === 'console' && to === 'console')) {
+  throw new Error('the install manifest does not copy the Console directory');
+}
+if (!packageFiles.includes('console')) throw new Error('package.json does not pack the Console directory');
+function filesUnder(directory, prefix = '') {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.name.startsWith('.')) return [];
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    return entry.isDirectory() ? filesUnder(join(directory, entry.name), relative) : entry.isFile() ? [relative] : [];
+  });
+}
+const sourceWeb = join(sourceRoot, 'console/web');
+const packageFileMap = collectPackageFiles(sourceRoot, manifest);
+const webFiles = filesUnder(sourceWeb);
+for (const relative of webFiles) {
+  if (!packageFileMap[`console/web/${relative}`]) throw new Error(`install manifest omits console/web/${relative}`);
+}
+const installedManifest = JSON.parse(readFileSync(join(packedWeb, '../../.nogging/installed-manifest.json'), 'utf8'));
+const manifestWebFiles = Object.keys(installedManifest.files).filter((path) => path.startsWith('console/web/'));
+if (manifestWebFiles.length !== webFiles.length) throw new Error('installed manifest does not list the complete Console web tree');
+for (const relative of webFiles) {
+  const source = join(sourceWeb, relative);
+  const installed = join(packedWeb, relative);
+  if (!existsSync(installed)) {
+    throw new Error(`packed Console web file is missing or differs: ${relative}`);
+  }
+  const contents = readFileSync(installed);
+  if (!readFileSync(source).equals(contents)) throw new Error(`packed Console web file differs: ${relative}`);
+  const recordedDigest = installedManifest.files[`console/web/${relative}`];
+  const actualDigest = createHash('sha256').update(contents).digest('hex');
+  if (recordedDigest !== actualDigest) throw new Error(`installed manifest does not record ${relative}`);
+  if (['.html', '.js', '.css', '.svg', '.png', '.woff2', '.txt'].includes(extname(relative))) {
+    const response = await get('/' + relative.split('/').map(encodeURIComponent).join('/'));
+    if (response.status !== 200) throw new Error(`packed Console does not serve ${relative}: ${response.status}`);
+    const served = Buffer.from(await response.arrayBuffer());
+    // The server stamps the installed version into index.html at startup.
+    if (relative !== 'index.html' && !contents.equals(served)) throw new Error(`served Console asset differs: ${relative}`);
+  }
+}
 for (const verb of ['attention', 'health', 'usage', 'delivery', 'discoveries', 'release', 'roadmap']) {
   const answer = await get(`/api/v1/${verb}`);
   if (answer.status !== 401) throw new Error(`GET /api/v1/${verb} without a cookie answered ${answer.status}`);
 }
+const chatData = await get('/api/v1/chat/nogg-orchestrator-codex');
+if (chatData.status !== 401) throw new Error(`GET /api/v1/chat without a cookie answered ${chatData.status}`);
+const chatEvents = await get('/api/v1/chat/nogg-orchestrator-codex/events?cursor=0');
+if (chatEvents.status !== 401) throw new Error(`GET /api/v1/chat/events without a cookie answered ${chatEvents.status}`);
+if (chatData.headers.has('set-cookie') || chatEvents.headers.has('set-cookie')) throw new Error('an unauthenticated chat read set a cookie');
+const refusal = await chatData.json();
+if (!refusal.error) throw new Error('unauthenticated chat refusal has no error response');
+if (Object.hasOwn(refusal, 'data')) throw new Error('unauthenticated chat response disclosed data');
 NODE
       # #/agents and #/graph: the packed shell serves both views and the Graph's model, its router
       # maps both addresses (and the old #/overview) to them, and the graph's data needs a login.
