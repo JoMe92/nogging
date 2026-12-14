@@ -211,6 +211,42 @@ class ChatApiTests(unittest.TestCase):
                 self.assertIn(caught.exception.code, {"pi_identity_unverified", "transcript_unavailable", "transcript_missing"})
         self.assertTrue(all(path.endswith(".jsonl") for path in opened))
 
+    def test_pi_file_must_resolve_inside_the_pi_sessions_root(self):
+        record = self.pi_record()
+        outside = self.base / "outside"
+        outside.mkdir()
+        target = outside / Path(record["pi_session_file"]).name
+        target.write_bytes(Path(record["pi_session_file"]).read_bytes())
+        link = self.home / ".pi" / "agent" / "sessions" / "--linked--"
+        link.symlink_to(outside, target_is_directory=True)
+        for path in (str(target), str(link / target.name)):
+            with self.subTest(path=path), self.assertRaises(chat.ChatUnavailable) as caught:
+                self.read([{**record, "pi_session_file": path}], record["name"])
+            self.assertEqual(caught.exception.code, "pi_identity_unverified")
+
+    def test_two_records_claiming_one_pi_transcript_are_refused(self):
+        record = self.pi_record()
+        for twin in ({**record, "name": "sf-twin"},
+                     {**record, "name": "sf-twin", "pi_session_id": OTHER_PI_ID},
+                     {**record, "name": "sf-twin", "pi_session_file": "/elsewhere/x.jsonl"}):
+            with self.subTest(twin=twin), self.assertRaises(chat.ChatUnavailable) as caught:
+                self.read([record, twin], record["name"])
+            self.assertEqual(caught.exception.code, "pi_identity_unverified")
+
+    def test_pi_token_like_secret_is_redacted(self):
+        record = self.pi_record()
+        path = Path(record["pi_session_file"])
+        secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        with path.open("ab") as handle:
+            handle.write(row(pi_msg("assistant", f"token {secret} and owner@example.com")))
+        import session_signals as signals
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=signals.scrub_secrets)
+        dumped = json.dumps(data)
+        self.assertNotIn(secret, dumped)
+        self.assertNotIn("owner@example.com", dumped)
+        self.assertIn("token", data["latest"]["text"])
+
     def test_cursors_stay_scoped_to_their_own_session(self):
         first, second = self.pi_record(), self.pi_record(name="sf-other", session_id=OTHER_PI_ID)
         records = [first, second]

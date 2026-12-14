@@ -153,14 +153,29 @@ def pi_message(row: Any) -> dict | None:
     return {"sender": "owner" if role == "user" else "agent", "text": text} if text.strip() else None
 
 
-def _pi_path(record: dict, identity: str, working_dir: str) -> Path:
-    """The exact recorded Pi transcript, or refusal: no directory is searched."""
+def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
+             records: list[dict] = ()) -> Path:
+    """The exact recorded Pi transcript, or refusal: no directory is searched.
+
+    The file must resolve inside Pi's sessions root (``~/.pi/agent/sessions``), so a symlinked
+    parent directory cannot lead elsewhere, and no other record may claim the same file or ID."""
     recorded = record.get("pi_session_file")
     if not isinstance(recorded, str) or not recorded.startswith("/"):
         raise ChatUnavailable("pi_identity_unverified")
     path = Path(recorded)
     if not path.name.endswith(f"_{identity}.jsonl") or ".." in path.parts:
         raise ChatUnavailable("pi_identity_unverified")
+    root = os.path.realpath(home / ".pi" / "agent" / "sessions")
+    real = os.path.realpath(path)
+    if os.path.commonpath([root, real]) != root or real == root:
+        raise ChatUnavailable("pi_identity_unverified")
+    for other in records:
+        if other is record or not isinstance(other, dict) or other.get("name") == record.get("name"):
+            continue
+        if (other.get("agent") == "pi" and other.get("pi_session_id") == identity) or \
+                (isinstance(other.get("pi_session_file"), str)
+                 and os.path.realpath(other["pi_session_file"]) == real):
+            raise ChatUnavailable("pi_identity_unverified")
     first = _read_at(path, 0, 16 * 1024).split(b"\n", 1)[0]
     try:
         header = json.loads(first.decode("utf-8"))
@@ -249,7 +264,7 @@ def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path |
     return found[0]
 
 
-def _source(record: dict, *, home: Path, codex_home: Path) -> tuple[Path, Callable]:
+def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] = ()) -> tuple[Path, Callable]:
     agent = record.get("agent") or "claude"
     identity = record.get(IDENTITY_FIELD.get(agent, ""))
     working_dir = record.get("working_dir")
@@ -260,7 +275,7 @@ def _source(record: dict, *, home: Path, codex_home: Path) -> tuple[Path, Callab
     if not isinstance(working_dir, str) or not working_dir.startswith("/"):
         raise ChatUnavailable("transcript_unavailable")
     if agent == "pi":
-        return _pi_path(record, identity, working_dir), pi_message
+        return _pi_path(record, identity, working_dir, home=home, records=records), pi_message
     if agent == "claude":
         project = re.sub(r"[^A-Za-z0-9]", "-", working_dir)
         return home / ".claude" / "projects" / project / f"{identity}.jsonl", claude_message
@@ -278,7 +293,7 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
     record = next((item for item in records if isinstance(item, dict) and item.get("name") == name), None)
     if not eligible(record):
         raise ChatUnavailable("unknown_session")
-    path, adapter = _source(record, home=home, codex_home=codex_home)
+    path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
     size = _size(path)
     head = _sanitize_messages(
         _lines(_read_at(path, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
