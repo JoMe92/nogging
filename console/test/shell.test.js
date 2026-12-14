@@ -83,13 +83,16 @@ const attr = (node, name) => node.getAttribute(name);
 
 test('the shell has one main navigation with every parent, a bottom bar and the page', () => {
   const { shell, rail, bottom, main } = shellOf();
-  assert.equal(attr(rail, 'aria-label'), 'Main');
-  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
+  assert.equal(attr(rail, 'aria-label'), 'Hauptmenü');
+  const railLabels = SECTIONS.map((s) => [({ overview: 'Übersicht', planner: 'Planer', inbox: 'Posteingang', reviews: 'Prüfungen',
+    features: 'Funktionen', queue: 'Warteschlange und Roadmap', agents: 'Agenten', delivery: 'Auslieferung und Nutzung',
+    dashboard: 'Dashboard', settings: 'Einstellungen', chat: 'Chat', design: 'Design', devices: 'Geräte' })[s.id], s.href]);
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), railLabels);
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 10).map(textOf),
-    ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings'],
+    ['Übersicht', 'Planer', 'Posteingang', 'Prüfungen', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
     'the existing desktop rail order stays first');
-  assert.equal(attr(bottom, 'aria-label'), 'Quick links');
-  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
+  assert.equal(attr(bottom, 'aria-label'), 'Schnellzugriff');
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
   assert.ok(hasClass(find(rail, (n) => hasClass(n, 'nav-theme')), 'nav-theme'), 'theme control belongs to the drawer used by More');
   assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
   assert.equal(find(shell, (n) => n.tag === 'main'), main);
@@ -192,7 +195,7 @@ test('the open-work count shows on Overview and Home and nowhere else, and goes 
   const badged = () => findAll(built.shell, (n) => hasClass(n, 'ds-badge')).length;
   built.setCount(3, { text: '3', label: '3 to act on' });
   assert.equal(badged(), 2);
-  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'overview'), 'aria-label'), 'Overview, 3 to act on');
+  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'overview'), 'aria-label'), 'Übersicht, 3 to act on');
   assert.equal(attr(built.bottomItems[1], 'aria-label'), 'Wartet auf dich, 3 to act on');
   built.setCount(5, { text: '5', label: '5 to act on' });
   assert.equal(badged(), 2, 'a new count replaces the old badge');
@@ -287,9 +290,10 @@ test('at 1024 px the rail is a column beside the page, 216 px wide, and it can c
 test('phone More contains Chat, Design and Devices while a tablet drawer keeps desktop links', () => {
   const phone = shellOf({ value: false, phone: true });
   const labels = phone.sectionLinks.map(textOf);
-  for (const label of ['Chat', 'Planner', 'Design', 'Settings', 'Devices']) assert.ok(labels.includes(label), label);
+  assert.deepEqual(labels, ['Übersicht', 'Planer', 'Posteingang', 'Prüfungen', 'Funktionen', 'Warteschlange und Roadmap',
+    'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen', 'Chat', 'Design', 'Geräte']);
   assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
-  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
+  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
 
   const tablet = shellOf({ value: false, phone: false });
   tablet.setCurrent(parseRoute('#/'), '#/');

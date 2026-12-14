@@ -3,6 +3,7 @@
 // model or a quota reading means for a request. No DOM and no fetch; the views put every string in
 // as text. A pause only stops this page from reading: it never reaches a worker.
 import { sessionState } from './format.js';
+import { message } from './messages.js';
 
 export const REFRESH_LABEL = 'Refresh now';
 export const PAUSE_LABEL = 'Pause live updates';
@@ -13,12 +14,12 @@ export const RESUME_LABEL = 'Resume live updates';
  * and an ended one is a record. `word` is the chip text, `current` is true only while it runs.
  * @param {{state?: string}} session
  */
-export function activityLine(session) {
+export function activityLine(session, locale = 'en') {
   const state = sessionState(session);
   return {
     state,
     current: state === 'running',
-    word: { running: 'Active now', idle: 'Not working now', ended: 'Ended' }[state] ?? 'Unknown',
+    word: { running: message('session.activeNow', {}, locale), idle: message('session.notWorking', {}, locale), ended: message('status.ended', {}, locale) }[state] ?? message('status.unknown', {}, locale),
   };
 }
 
@@ -27,12 +28,12 @@ export function activityLine(session) {
  * says what the worker reported once, not what it does now.
  * @param {{before?: boolean} | null} summary what `signalSummary` returned
  */
-export function signalHeading(summary) {
-  if (!summary) return { title: 'Latest signal', note: 'No signal has been recorded.', historical: false };
+export function signalHeading(summary, locale = 'en') {
+  if (!summary) return { title: message('session.latestSignal', {}, locale), note: message('session.signalRecorded', {}, locale), historical: false };
   if (summary.before) {
-    return { title: 'Historical signal', note: 'The worker reported this before its current state. It is history, not what the worker does now.', historical: true };
+    return { title: message('session.historicalSignal', {}, locale), note: message('session.signalHistory', {}, locale), historical: true };
   }
-  return { title: 'Latest signal', note: 'It matches the current state.', historical: false };
+  return { title: message('session.latestSignal', {}, locale), note: message('session.signalCurrent', {}, locale), historical: false };
 }
 
 /**

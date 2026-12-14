@@ -15,7 +15,7 @@
   Tests: small (panel visibility for absent and present actions, short label and plain status wording). Medium (phone session detail layout and keyboard access with both action states; existing action refusal remains unchanged).
   Check: console/test/session-intervention.test.js; console/test/session.test.js; console/test/touch-targets.test.js; scripts/console-intervention.test.sh.
 
-- [ ] TASK-CMF-004 [standard] [~750 loc] Add one German-first message table for the phone shell, Chat, waiting list and session details.
+- [x] TASK-CMF-004 [standard] [~750 loc] Add one German-first message table for the phone shell, Chat, waiting list and session details.
   Route every Console-owned label, status, helper, error, empty-state and accessible name in these primary surfaces through one shared table with German as the default and English fallback. Translate dynamic status codes through that table. Leave transcripts, Bead titles, PR titles and other source text unchanged. Use plain status words, including wording that says pausing only stops this page from reading. Do not add a language setting or change any action.
   Tests: small (German lookup, English fallback, interpolation and dynamic status wording). Medium (render the primary routes with German UI text, retain source-provided text, and show no raw message keys in empty, error or loaded states).
   Check: console/test/messages.test.js; console/test/chat.test.js; console/test/cockpit.test.js; console/test/session.test.js; console/test/shell.test.js.

@@ -42,7 +42,7 @@ test('The Discoveries page is a landed sub-page of the submenu', () => {
   assert.ok(COCKPIT_PAGES.some((entry) => entry.page === 'discoveries' && entry.href === '#/cockpit/discoveries'));
   const links = findAll(cockpitMenu('discoveries'), (n) => n.tag === 'a');
   const current = links.filter((link) => link.getAttribute('aria-current') === 'page');
-  assert.deepEqual(current.map(textOf), ['Discoveries']);
+  assert.deepEqual(current.map(textOf), ['Erkenntnisse']);
   for (const hash of ['#/cockpit/discoveries/x', '#/cockpit/Discoveries']) assert.equal(parseRoute(hash).view, 'not-found', hash);
 });
 

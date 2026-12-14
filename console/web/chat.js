@@ -2,6 +2,7 @@
 // the reader owns its unread cursor in this Console's local storage and never writes to the agent.
 import { el, clear } from './dom.js';
 import { button, panel } from './components.js';
+import { message as msg } from './messages.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
@@ -37,7 +38,7 @@ export function chatAtBottom(node, slack = 3) {
 }
 
 function senderName(sender, agent) {
-  return sender === 'owner' ? 'You' : agent === 'codex' ? 'Codex' : 'Claude';
+  return sender === 'owner' ? msg('chat.you') : agent === 'codex' ? 'Codex' : 'Claude';
 }
 
 function messageNode(message, agent, unread) {
@@ -47,13 +48,13 @@ function messageNode(message, agent, unread) {
   el('p', { class: 'chat-message-text' }, safeChatText(message.text)));
 }
 
-function summary(label, message, agent, className) {
+function summary(label, record, agent, className) {
   return el('section', { class: 'chat-boundary ' + className },
     el('h3', null, label),
-    message ? el('div', null,
-      el('p', { class: 'chat-message-sender' }, senderName(message.sender, agent)),
-      el('p', { class: 'chat-boundary-text' }, safeChatText(message.text)))
-      : el('p', { class: 'chat-boundary-text' }, 'No messages recorded.'));
+    record ? el('div', null,
+      el('p', { class: 'chat-message-sender' }, senderName(record.sender, agent)),
+      el('p', { class: 'chat-boundary-text' }, safeChatText(record.text)))
+      : el('p', { class: 'chat-boundary-text' }, msg('chat.noMessages')));
 }
 
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {} }) {
@@ -64,13 +65,13 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let latest = null;
   let loaded = false;
   const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
-  const markRead = button({ label: 'Mark latest as read', variant: 'quiet', on: { click: () => advanceRead() } });
+  const markRead = button({ label: msg('chat.markRead'), variant: 'quiet', on: { click: () => advanceRead() } });
   const boundaries = el('div', { class: 'chat-boundaries' });
-  const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': 'Conversation messages' });
+  const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': msg('chat.paneLabel') });
   const list = el('ol', { class: 'chat-messages' });
   pane.appendChild(list);
   const node = el('div', { class: 'chat-panel' },
-    panel({ title: 'Conversation', level: 2, class: 'chat-summary' }, boundaries, unread, markRead), pane);
+    panel({ title: msg('chat.title'), level: 2, class: 'chat-summary' }, boundaries, unread, markRead), pane);
 
   function advanceRead(value = latest?.cursor ?? 0) {
     if (!Number.isSafeInteger(value) || value < (cursor ?? 0)) return;
@@ -81,16 +82,18 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   function paint() {
     const pending = messages.filter((message) => message.cursor > (cursor ?? 0));
-    unread.textContent = pending.length ? pending.length + ' unread ' + (pending.length === 1 ? 'message' : 'messages') : 'No unread messages';
+    unread.textContent = pending.length ? msg('chat.unreadCount', {
+      count: pending.length, messages: msg(pending.length === 1 ? 'chat.unreadMessage' : 'chat.unreadMessages'),
+    }) : msg('chat.noUnread');
     markRead.hidden = pending.length === 0;
     clear(boundaries);
-    boundaries.append(summary('First message', first, identity.agent, 'chat-first'), summary('Latest message', latest, identity.agent, 'chat-latest'));
+    boundaries.append(summary(msg('chat.first'), first, identity.agent, 'chat-first'), summary(msg('chat.latest'), latest, identity.agent, 'chat-latest'));
     clear(list);
     let marked = false;
     for (const message of messages) {
       const isUnread = message.cursor > (cursor ?? 0);
       if (isUnread && !marked) {
-        list.appendChild(el('li', { class: 'chat-unread-marker', 'aria-label': 'Unread messages begin here' }, 'Unread messages'));
+        list.appendChild(el('li', { class: 'chat-unread-marker', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')));
         marked = true;
       }
       list.appendChild(messageNode(message, identity.agent, isUnread));

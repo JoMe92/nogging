@@ -39,7 +39,7 @@ test('Release is a landed sub-page of the Cockpit', () => {
   assert.deepEqual(COCKPIT_PAGES.find((entry) => entry.page === 'release'), { page: 'release', label: 'Release', href: '#/cockpit/release' });
   assert.deepEqual(parseRoute('#/cockpit/release'), { view: 'cockpit', params: { page: 'release' } });
   const current = findAll(cockpitMenu('release'), (n) => n.tag === 'a').filter((link) => link.getAttribute('aria-current') === 'page');
-  assert.deepEqual(current.map(textOf), ['Release']);
+  assert.deepEqual(current.map(textOf), ['Veröffentlichung']);
   for (const hash of ['#/cockpit/release/x', '#/cockpit/Release']) assert.equal(parseRoute(hash).view, 'not-found', hash);
 });
 

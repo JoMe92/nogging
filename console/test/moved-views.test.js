@@ -56,16 +56,16 @@ test('A busy control says so: Refresh while the session is read', async () => {
   const container = new FakeNode('div');
   getView('session').render(container, { name: 'lead-a' });
   const [pause, refresh] = buttonsOf(container);
-  assert.equal(textOf(pause), 'Pause live updates');
+  assert.equal(textOf(pause), 'Live-Aktualisierung pausieren');
   assert.ok(hasClass(refresh, 'ds-btn') && hasClass(pause, 'ds-btn'), 'the shared button');
   assert.equal(refresh.getAttribute('aria-busy'), 'true', 'Refresh says it runs');
   assert.equal(refresh.hasAttribute('disabled'), true);
-  assert.equal(textOf(refresh), 'Refreshing…');
+  assert.equal(textOf(refresh), 'Aktualisiere …');
   release();
   for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(refresh.getAttribute('aria-busy'), null, 'and says so no more when the read is done');
   assert.equal(refresh.hasAttribute('disabled'), false);
-  assert.equal(textOf(refresh), 'Refresh now');
+  assert.equal(textOf(refresh), 'Jetzt aktualisieren');
   const classes = classesOf(container);
   for (const name of ['ds-page-heading', 'ds-chip-agent-claude', 'ds-chip-status-working', 'ds-notice-info', 'ds-time', 'ds-card']) assert.ok(classes.has(name), name);
   for (const legacy of ['detail-refresh', 'detail-more', 'badge', 'detail-head']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
@@ -80,7 +80,7 @@ test('Empty, loading and failed read the same everywhere: a failed session read'
   const state = find(container, (n) => hasClass(n, 'ds-state-error'));
   assert.ok(state, 'the shared failed state');
   assert.equal(state.getAttribute('role'), 'alert');
-  assert.equal(textOf(find(state, (n) => n.tag === 'h2')), 'No such session');
+  assert.equal(textOf(find(state, (n) => n.tag === 'h2')), 'Sitzung nicht gefunden');
   assert.match(textOf(state), /nogg api session gone/);
   assert.equal(findAll(container, (n) => n.tag === 'img').length, 0, 'the answer stays text');
   getView('session').leave();
