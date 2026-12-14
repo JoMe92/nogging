@@ -143,7 +143,7 @@ test('login uses the verified HTTPS hostname when Tailscale Serve is configured'
     });
     const result = await login(made, 7480);
     assert.equal(result.status, 0, result.run.lines.err.join('\n'));
-    assert.match(result.run.lines.out.join('\n'), /^Log in once, within 10 minutes: https:\/\/console\.tailnet\.ts\.net\/#login=/);
+    assert.match(result.run.lines.out.join('\n'), /^Log in once, within 10 minutes: https:\/\/console\.tailnet\.ts\.net:8443\/#login=/);
     assert.doesNotMatch(result.run.lines.out.join('\n'), /http:\/\/127\.0\.0\.1/);
   } finally {
     made.remove();
