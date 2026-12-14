@@ -32,7 +32,7 @@ test('Usage is a sub-page of the Cockpit with its submenu entry', () => {
   assert.deepEqual(parseRoute('#/cockpit/usage'), { view: 'cockpit', params: { page: 'usage' } });
   assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.href), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/usage', '#/cockpit/release']);
   const links = findAll(cockpitMenu('usage'), (n) => n.tag === 'a');
-  assert.deepEqual(links.map((n) => [textOf(n), n.getAttribute('aria-current')]), [['Today', null], ['Delivery', null], ['Discoveries', null], ['Usage', 'page'], ['Release', null]]);
+  assert.deepEqual(links.map((n) => [textOf(n), n.getAttribute('aria-current')]), [['Heute', null], ['Auslieferung', null], ['Erkenntnisse', null], ['Nutzung', 'page'], ['Veröffentlichung', null]]);
   assert.equal(parseRoute('#/cockpit/usage/x').view, 'not-found');
 });
 

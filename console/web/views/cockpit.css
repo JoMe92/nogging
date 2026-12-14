@@ -25,3 +25,10 @@
 /* Touch targets (TASK-CUX-002): every link in a Cockpit row or list is at least --target (44 px)
    high on a phone, also in compact density, which trims only the padding around it. */
 .cockpit a { display: inline-flex; align-items: center; min-height: var(--target); }
+
+/* "Wartet auf dich" (TASK-CMF-002): one card per Bead, its actions and a Dismiss button. */
+.waiting-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.waiting-row { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); overflow-wrap: anywhere; }
+.waiting-head { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.waiting-actions { margin: 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
+.waiting-row > .ds-button { justify-self: start; min-height: var(--target); }

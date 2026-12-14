@@ -46,7 +46,7 @@ function draftRow(draft, nowMs, onArchive) {
 }
 
 /** The draft list: New chat, search, the archived switch, the rows, and the devices panel. */
-export function listNodes({ list, query = '', archived = false, problem = null, devices = null, pairing = null, nowMs = Date.now() }, on) {
+export function listNodes({ list, query = '', archived = false, problem = null, nowMs = Date.now() }, on) {
   const search = input({ type: 'search', name: 'q', value: query, maxlength: '120' });
   const form = el('form', { class: 'planner-search', role: 'search', on: { submit: (event) => { event.preventDefault(); on.search(search.value); } } },
     field({ id: 'planner-search', label: 'Search drafts by title', control: search }),
@@ -63,7 +63,6 @@ export function listNodes({ list, query = '', archived = false, problem = null, 
     el('p', null, el('a', { href: archived ? '#/planner' : '#/planner?archived=1' }, archived ? 'Show active drafts' : 'Show archived drafts')),
     body,
     list?.truncated ? el('p', null, `Showing the newest ${drafts.length} of ${list.total}. Search to find the others.`) : null,
-    devicesPanel({ devices, pairing, nowMs }, on),
   ];
 }
 
@@ -169,18 +168,11 @@ registerView('planner', {
       },
       archive: async (draft) => { note(await api.archive(draft.id, !draft.archived, draft.version)); paintList(); },
       retention: async (days) => { note(await api.setRetention(days)); paintList(); },
-      pairCode: async () => { const r = await api.pairCode(); note(r); state.pairing = r.ok ? r.body : null; paintList(); },
-      revoke: async (device) => {
-        const what = device.current ? 'this device' : `“${device.label}”`;
-        if (!window.confirm(`Revoke ${what}? It loses access to these drafts at once and needs a new pairing code to return. Its Console login stays.`)) return;
-        note(await api.revoke(device.id));
-        start();
-      },
     };
     const paintList = async () => {
-      const [list, devices, retention] = await Promise.all([api.list({ q: state.query, archived: state.archived }), api.devices(), api.retention()]);
+      const [list, retention] = await Promise.all([api.list({ q: state.query, archived: state.archived }), api.retention()]);
       if (!list.ok) return list.code === 'owner_required' ? start() : fail(list);
-      show([...listNodes({ list: list.body, devices: devices.ok ? devices.body.devices : null, ...state }, listOn),
+      show([...listNodes({ list: list.body, ...state }, listOn),
         retention.ok ? retentionNodes({ retention: retention.body.retention }, listOn) : null]);
     };
 
@@ -204,5 +196,38 @@ registerView('planner', {
   },
   leave() {
     leaveCurrent();
+  },
+});
+
+registerView('devices', {
+  title: 'Devices',
+  render(container) {
+    const api = plannerClient((url, init) => window.fetch(url, init));
+    const state = { problem: null, pairing: null };
+    const show = (nodes) => { clear(container); container.append(...nodes.filter(Boolean)); };
+    const note = (result) => { state.problem = result.ok ? null : result.text; };
+    const on = {
+      pairCode: async () => { const result = await api.pairCode(); note(result); state.pairing = result.ok ? result.body : null; start(); },
+      revoke: async (device) => {
+        const what = device.current ? 'this device' : `“${device.label}”`;
+        if (!window.confirm(`Revoke ${what}? It loses access to these drafts at once and needs a new pairing code to return. Its Console login stays.`)) return;
+        note(await api.revoke(device.id));
+        start();
+      },
+    };
+    const start = async () => {
+      const owner = await api.owner();
+      if (!owner.ok) return show([pageHeading('Devices'), errorState({ title: 'Device access is not available', text: owner.text })]);
+      if (!owner.body.enrolled) return show([...enrolNodes({ problem: state.problem,
+        onEnrol: async () => { note(await api.enrol(deviceLabel())); start(); },
+        onPair: async (code) => { note(await api.pair(code, deviceLabel())); start(); },
+      }), el('p', null, el('a', { href: '#/planner' }, 'Open Planner'))]);
+      const result = await api.devices();
+      if (!result.ok) return show([pageHeading('Devices'), errorState({ title: 'Devices are not available', text: result.text })]);
+      show([pageHeading('Devices'), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
+        devicesPanel({ devices: result.body.devices, pairing: state.pairing }, on)]);
+    };
+    show([pageHeading('Devices'), loadingState()]);
+    start();
   },
 });

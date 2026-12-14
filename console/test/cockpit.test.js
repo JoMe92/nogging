@@ -27,11 +27,12 @@ const state = (data, extra = {}) => ({ reply: { fetched_at: '2026-12-11T11:59:30
 
 // ---- routing and navigation ----------------------------------------------------------------
 
-test('The start page is the Cockpit', () => {
-  for (const hash of ['', '#', '#/', '#/cockpit']) assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
+test('The root opens Chat and the Cockpit remains at its named route', () => {
+  for (const hash of ['', '#', '#/']) assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+  assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
   const marked = SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
-  assert.deepEqual(marked.map((entry) => entry.id), ['overview']);
-  assert.deepEqual(SECTIONS.map((entry) => entry.id), ['overview', 'planner', 'inbox', 'reviews', 'features', 'queue', 'agents', 'delivery', 'dashboard', 'settings']);
+  assert.deepEqual(marked.map((entry) => entry.id), ['chat']);
+  assert.ok(SECTIONS.some((entry) => entry.id === 'overview' && entry.href === '#/cockpit'));
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 
@@ -56,7 +57,7 @@ test('The submenu lists only the landed sub-pages and marks the open one', () =>
   assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today', 'Delivery', 'Discoveries', 'Usage', 'Release']);
   const menu = cockpitMenu('today');
   const links = findAll(menu, (n) => n.tag === 'a');
-  assert.deepEqual(links.map(textOf), ['Today', 'Delivery', 'Discoveries', 'Usage', 'Release']);
+  assert.deepEqual(links.map(textOf), ['Heute', 'Auslieferung', 'Erkenntnisse', 'Nutzung', 'Veröffentlichung']);
   assert.deepEqual(links.map((link) => link.getAttribute('href')), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/usage', '#/cockpit/release']);
   assert.deepEqual(links.map((link) => link.getAttribute('aria-current')), ['page', null, null, null, null]);
   assert.ok(hasClass(menu, 'ds-tabs'), 'it is the shared submenu component');
@@ -67,8 +68,8 @@ test('The navigation counts what needs the Product Owner', () => {
   const data = { items: [], total: 5, act: 3, watch: 2 };
   assert.equal(actCount({ data }), 3);
   assert.equal(countText(3), '3');
-  assert.match(countLabel(3), /^3 items need you$/);
-  assert.equal(countLabel(1), '1 item needs you');
+  assert.equal(countLabel(3), '3 Einträge warten auf dich');
+  assert.equal(countLabel(1), '1 Eintrag wartet auf dich');
   assert.equal(countText(250), '99+');
   for (const reply of [null, {}, { data: null }, { data: { act: 0 } }, { data: { act: -2 } }, { data: { act: '3' } }, { data: { act: 1.5 } }]) {
     assert.equal(actCount(reply), 0, JSON.stringify(reply));
@@ -84,40 +85,40 @@ test('Act items are listed with level, title, age and a link', () => {
     total: 2, act: 1, watch: 1, sections: {} };
   const rows = attentionRows(data, NOW);
   assert.deepEqual(rows.map((r) => [r.levelText, r.title, r.ageText, r.href]), [
-    ['Act now', 'SPEC-t: plan waits for release', '3 h ago', '#/ticket/SPEC-a'],
-    ['Watch', 'SPEC-a: blocked', '3 h ago', '#/ticket/SPEC-a'],
+    ['Jetzt handeln', 'SPEC-t: plan waits for release', 'vor 3 h', '#/ticket/SPEC-a'],
+    ['Beobachten', 'SPEC-a: blocked', 'vor 3 h', '#/ticket/SPEC-a'],
   ]);
   const nodes = needsYouNodes(state(data), NOW);
   const links = findAll(nodes, (n) => n.tag === 'a');
   assert.equal(links.length, 2);
-  assert.ok(findAll(nodes, (n) => hasClass(n, 'ds-chip')).some((n) => textOf(n) === 'Act now'), 'the level is a chip with its text');
+  assert.ok(findAll(nodes, (n) => hasClass(n, 'ds-chip')).some((n) => textOf(n) === 'Jetzt handeln'), 'the level is a chip with its text');
   assert.ok(findAll(nodes, (n) => hasClass(n, 'ds-table')).length === 1, 'the shared table');
-  assert.match(textOf(nodes), /2 items wait for the Product Owner: 1 to act on now, 1 to watch\./);
+  assert.match(textOf(nodes), /2 Einträge warten auf die Product Owner: 1 sofort zu erledigen, 1 im Blick behalten\./);
 });
 
 test('Nothing waits', () => {
   const nodes = needsYouNodes(state({ items: [], total: 0, act: 0, watch: 0, sections: {} }), NOW);
-  assert.match(textOf(nodes), /Nothing waits for the Product Owner right now\./);
+  assert.match(textOf(nodes), /Im Moment wartet nichts auf die Product Owner\./);
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 0);
-  assert.equal(summaryText({ items: [], total: 0 }), 'Nothing waits for the Product Owner right now.');
+  assert.equal(summaryText({ items: [], total: 0 }), 'Im Moment wartet nichts auf die Product Owner.');
 });
 
 test('A cut list says how many are shown, and an unreadable source is named', () => {
   const data = { items: [item({})], total: 140, act: 30, watch: 110, sections: { acceptance: { state: 'unavailable', error: 'source_error' }, sync: { state: 'ok' } } };
-  assert.match(summaryText(data), /140 items wait/);
-  assert.match(summaryText(data), /Showing the first 1\./);
-  assert.match(unavailableText(data), /Could not read acceptance reports/);
+  assert.match(summaryText(data), /140 Einträge warten/);
+  assert.match(summaryText(data), /Die ersten 1 werden angezeigt/);
+  assert.match(unavailableText(data), /Abnahmeberichte konnten nicht gelesen werden/);
   assert.equal(unavailableText({ sections: { sync: { state: 'ok' } } }), '');
-  assert.match(textOf(needsYouNodes(state(data), NOW)), /Could not read acceptance reports/);
+  assert.match(textOf(needsYouNodes(state(data), NOW)), /Abnahmeberichte konnten nicht gelesen werden/);
 });
 
 test('A stale list says so, and no answer yet is said in words', () => {
   const stale = state({ items: [item({})], total: 1, act: 0, watch: 1, sections: {} });
   stale.reply.stale = true;
-  assert.match(textOf(needsYouNodes(stale, NOW)), /the last refresh failed; showing the last good list/);
-  assert.match(textOf(needsYouNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading what needs you/);
+  assert.match(textOf(needsYouNodes(stale, NOW)), /letzte Aktualisierung ist fehlgeschlagen/);
+  assert.match(textOf(needsYouNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Prüfe, was deine Aufmerksamkeit braucht/);
   const failed = needsYouNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW);
-  assert.match(textOf(failed), /The list is not available/);
+  assert.match(textOf(failed), /Die Liste ist nicht verfügbar/);
   assert.match(textOf(failed), /nogg api attention/);
 });
 
@@ -331,7 +332,7 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.render(container, { page: 'today' });
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
-    for (const heading of ['Needs you', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
+    for (const heading of ['Wartet auf dich', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
     assert.match(text, /The health is not available/, 'the failing source is said in words');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');
@@ -346,4 +347,146 @@ test('Today reads each source once, keeps working when health fails and links a 
     for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) assert.ok(feed.state().loaded, 'the feed finished its read');
     globalThis.fetch = realFetch;
   }
+});
+
+// ---- Wartet auf dich (TASK-CMF-002): owner rows only, one per Bead, dismissed locally ----------
+
+const { waitingRows, visibleRows, waitingCount, shortLabel, roleLabel } = await import('../web/waiting-model.js');
+const { createDismissals, STORAGE_KEY } = await import('../web/waiting-dismiss.js');
+
+const owner = (fields) => ({
+  kind: 'session-blocked', level: 'act', group: 'decision', ref: 'sf-lead-spec-a-20261211t090000-aa11', since: '2026-12-11T09:00:00Z',
+  title: 'sf-lead-spec-a-20261211t090000-aa11 signalled blocked (SPEC-a)', detail: 'Needs a decision on the API shape',
+  target: { kind: 'console', href: '#/session/sf-lead-spec-a-20261211t090000-aa11' }, instance: '2026-12-11T09:00:00Z',
+  observation: '2026-12-11T09:00:00Z', affected: [{ label: 'SPEC-a', href: '#/ticket/SPEC-a' }], ...fields,
+});
+const memoryStorage = (initial = {}) => {
+  const data = new Map(Object.entries(initial));
+  return { data, getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, v) };
+};
+
+test('Only current owner decisions, reviews and failures are eligible', () => {
+  const items = [
+    owner({}),
+    owner({ kind: 'session-limit', group: 'problem', level: 'watch', ref: 'sf-lead-spec-b-1', affected: [{ label: 'SPEC-b' }] }),
+    owner({ kind: 'bead-blocked', group: 'watch', level: 'watch', ref: 'SPEC-c', affected: [{ label: 'SPEC-c' }] }),
+    owner({ ref: 'sf-lead-spec-d-1', detail: 'Allocation only: session signalled blocked so it can be restarted in the worktree',
+      affected: [{ label: 'SPEC-d' }] }),
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', title: 'SPEC-e: result awaits review', instance: null, affected: [{ label: 'SPEC-e' }] }),
+    owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-7', title: 'Pull request #7 has failing checks', instance: null, affected: [] }),
+    owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-8', title: 'Pull request #8 has failing checks', instance: null, affected: [] }),
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-f', title: 'SPEC-f: result awaits review', instance: null, affected: [{ label: 'SPEC-f' }] }),
+  ];
+  const delivery = { sections: { pulls: { state: 'ok', items: [{ number: 7 }] }, merged: { state: 'ok', items: [{ number: 3, bead: 'SPEC-f' }] } } };
+  const keys = waitingRows({ items }, delivery, NOW).map((row) => row.key);
+  assert.deepEqual(keys, ['bead:SPEC-a', 'bead:SPEC-e', 'ci-failing:pr-7'], 'limit, watch, restart step, closed PR and merged work are hidden');
+  assert.equal(waitingRows({ items }, null, NOW).length, 5, 'without a delivery read nothing is assumed resolved');
+});
+
+test('Repeated records of one Bead are one row that keeps each distinct owner action', () => {
+  const items = [
+    owner({}),
+    owner({}),
+    owner({ kind: 'discovery-blocking', ref: 'SPEC-a', title: 'SPEC-a: blocking discovery', instance: null }),
+    owner({ ref: 'sf-lead-spec-a-20261210t080000-bb22', instance: '2026-12-10T08:00:00Z', detail: 'old reason' }),
+  ];
+  const rows = waitingRows({ items }, null, NOW);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].title, 'SPEC-a');
+  assert.equal(rows[0].href, '#/ticket/SPEC-a');
+  assert.deepEqual(rows[0].actions.map((action) => action.kind), ['session-blocked', 'discovery-blocking'],
+    'the duplicate and the superseded older session are gone');
+  assert.equal(rows[0].label, 'Lead · Erkenntnis');
+  assert.ok(rows[0].actions.every((action) => !action.text.includes('sf-lead')), 'no session id in the words');
+});
+
+test('Row keys are stable across reads and orders, the revision follows the source', () => {
+  const one = waitingRows({ items: [owner({}), owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', affected: [{ label: 'SPEC-e' }] })] }, null, NOW);
+  const two = waitingRows({ items: [owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', affected: [{ label: 'SPEC-e' }] }), owner({})] }, null, NOW + 60_000);
+  assert.deepEqual(one.map((row) => row.key).sort(), two.map((row) => row.key).sort());
+  assert.deepEqual(one.map((row) => row.revision).sort(), two.map((row) => row.revision).sort());
+  const changed = waitingRows({ items: [owner({ observation: '2026-12-11T10:00:00Z' })] }, null, NOW);
+  assert.equal(changed[0].key, one.find((row) => row.key === 'bead:SPEC-a').key);
+  assert.notEqual(changed[0].revision, one.find((row) => row.key === 'bead:SPEC-a').revision);
+});
+
+test('Labels are short roles or purposes, never session ids', () => {
+  assert.equal(roleLabel('sf-lead-spec-a-20261211t090000-aa11'), 'Lead');
+  assert.equal(roleLabel('sf-planner-x'), 'Planner');
+  assert.equal(roleLabel('nogg-orchestrator-nogging'), 'Orchestrator');
+  assert.equal(roleLabel('my-own-name'), null);
+  assert.equal(shortLabel({ kind: 'session-needs-input', ref: 'odd-name' }), 'Agent');
+  assert.equal(shortLabel({ kind: 'ci-failing', ref: 'pr-1' }), 'Prüfungen fehlgeschlagen');
+  assert.equal(shortLabel({ kind: 'result-awaits-review', ref: 'SPEC-e' }), 'Prüfung');
+});
+
+test('A dismissal hides a row until its revision changes, and the count follows the visible rows', () => {
+  const storage = memoryStorage();
+  const store = createDismissals({ storage });
+  const data = { items: [owner({}), owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', affected: [{ label: 'SPEC-e' }] })] };
+  const rows = waitingRows(data, null, NOW);
+  assert.equal(waitingCount(data, null, store.current(), NOW), 2);
+  store.dismiss(rows[0]);
+  assert.deepEqual(visibleRows(waitingRows(data, null, NOW), store.current()).map((row) => row.key), ['bead:SPEC-e']);
+  assert.equal(waitingCount(data, null, store.current(), NOW), 1);
+  assert.deepEqual(JSON.parse(storage.data.get(STORAGE_KEY)), { [rows[0].key]: rows[0].revision }, 'kept in this browser only');
+  const again = createDismissals({ storage });
+  assert.equal(waitingCount(data, null, again.current(), NOW), 1, 'a reload keeps the dismissal');
+  const newer = { items: [owner({ observation: '2026-12-11T11:00:00Z' }), data.items[1]] };
+  assert.equal(waitingCount(newer, null, again.current(), NOW), 2, 'a changed source shows the row again');
+  again.prune(waitingRows(newer, null, NOW));
+  assert.deepEqual(JSON.parse(storage.data.get(STORAGE_KEY)), {}, 'an outdated dismissal is forgotten');
+  assert.equal(createDismissals({ storage: memoryStorage({ [STORAGE_KEY]: 'not json' }) }).current().size, 0);
+});
+
+test('A refresh with active and stopped sessions keeps one row per Bead, the count equal to the rows, and a dismissal across reloads', async () => {
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  const { bindWaitingCount } = await import('../web/waiting-dismiss.js');
+  const stopped = owner({ ref: 'sf-lead-spec-a-20261210t080000-bb22', instance: '2026-12-10T08:00:00Z',
+    detail: 'Allocation only: claimed, session signalled blocked so it can be restarted in the worktree' });
+  const stoppedOld = owner({ ref: 'sf-lead-spec-a-20261209t080000-cc33', instance: '2026-12-09T08:00:00Z', detail: 'An older question' });
+  const active = owner({ kind: 'session-needs-input', title: 'x waits for input (SPEC-a)', detail: null });
+  const pull = owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-9', title: 'Pull request #9 has failing checks — fix [SPEC-a]', instance: null,
+    target: { kind: 'pull_request', href: 'https://github.com/o/r/pull/9' } });
+  const review = owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', title: 'SPEC-e: result awaits review', instance: null, affected: [{ label: 'SPEC-e' }] });
+  const reads = [];
+  const replies = [
+    { items: [stopped, stoppedOld], sections: {} },
+    { items: [stopped, stoppedOld, active, pull, review], sections: {} },
+    { items: [stopped, stoppedOld, active, pull, review], sections: {} },
+  ];
+  let n = 0;
+  const time = manualClock(NOW);
+  const attention = createAttentionFeed({ read: async () => { reads.push('GET /api/v1/attention'); return { body: { data: replies[Math.min(n++, 2)], fetched_at: '2026-12-11T11:59:30Z' } }; }, timers: time.timers, isVisible: () => true });
+  const delivery = createAttentionFeed({ read: async () => { reads.push('GET /api/v1/delivery'); return { body: { data: { sections: { pulls: { state: 'ok', items: [{ number: 9 }] }, merged: { state: 'ok', items: [] } } } } }; }, timers: time.timers, isVisible: () => true });
+  const storage = memoryStorage();
+  const store = createDismissals({ storage });
+  const counts = [];
+  const stop = bindWaitingCount({ attention, delivery, store, setCount: (count) => counts.push(count), now: () => NOW });
+  await attention.refresh();
+  assert.equal(counts.at(-1), 0, 'a stopped session that only reported a restart step is not shown');
+  await delivery.refresh();
+  await attention.refresh();
+  let nodes = waitingNodes(attention.state(), delivery.state(), store, NOW);
+  let rows = findAll(nodes, (node) => hasClass(node, 'waiting-row'));
+  assert.deepEqual(rows.map((row) => row.getAttribute('data-key')), ['bead:SPEC-a', 'bead:SPEC-e']);
+  assert.equal(counts.at(-1), rows.length, 'the phone count matches the visible rows');
+  const beadA = textOf(rows[0]);
+  assert.match(beadA, /Lead wartet auf deine Antwort/);
+  assert.match(beadA, /Pull request #9 has failing checks/);
+  assert.doesNotMatch(beadA, /older question|restarted in the worktree|sf-lead-/, 'superseded and internal records and session ids stay out');
+  const dismiss = find(rows[1], (node) => node.tag === 'button');
+  dismiss.listeners.click[0]();
+  assert.equal(counts.at(-1), 1, 'dismissing recounts at once');
+  const reloaded = createDismissals({ storage });
+  await attention.refresh();
+  nodes = waitingNodes(attention.state(), delivery.state(), reloaded, NOW);
+  rows = findAll(nodes, (node) => hasClass(node, 'waiting-row'));
+  assert.deepEqual(rows.map((row) => row.getAttribute('data-key')), ['bead:SPEC-a'], 'the dismissal survives a refresh and a reload');
+  assert.match(textOf(nodes), /1 in diesem Browser ausgeblendet/);
+  assert.ok(reads.every((read) => read.startsWith('GET ')), 'only reads of the existing sources');
+  assert.deepEqual([...new Set(reads)].sort(), ['GET /api/v1/attention', 'GET /api/v1/delivery']);
+  stop();
+  attention.stop();
+  delivery.stop();
 });

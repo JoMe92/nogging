@@ -1,3 +1,5 @@
+import { message, relativeAgeText, statusMessage } from './messages.js';
+
 // The Agents page's pure model: grouping, nesting, ordering, badges, state, note and age text. No DOM
 // here, so the node tests run it on the shared example. Every string is shown by the view
 // with textContent; nothing in this file builds markup.
@@ -46,9 +48,12 @@ export function knownStatus(status) {
   return STATUSES.includes(status) ? status : 'unknown';
 }
 
-export function statusLabel(status) {
-  return STATUS_LABELS[knownStatus(status)];
+export function statusLabel(status, locale = 'en') {
+  return statusMessage(knownStatus(status), locale);
 }
+
+const statusWord = (status, locale) => locale === 'en'
+  ? statusMessage(status, locale).toLowerCase() : statusMessage(status, locale);
 
 /** The one session state of `nogg api sessions` (design Decision 2): the word every page shows first. */
 export const SESSION_STATES = Object.freeze(['running', 'idle', 'ended']);
@@ -79,28 +84,29 @@ export function isActive(session) {
  * @param {{status?: string, limit_reset_at?: string, lifecycle_state?: unknown, ended_at?: unknown}} session
  * @param {{nowMs?: number, signalAt?: string | null}} [options]
  */
-export function noteText(session, { nowMs = Date.now(), signalAt = null } = {}) {
+export function noteText(session, { nowMs = Date.now(), signalAt = null, locale = 'en' } = {}) {
   const status = knownStatus(session.status);
   const state = sessionState(session);
   if (state === 'ended') {
     const open = !session.ended_at && ['starting', 'running', 'idle'].includes(String(session.lifecycle_state ?? '').toLowerCase());
-    if (open) return 'record not closed';
-    return { done: 'finished', stopped: 'stopped', failed: 'failed', blocked: 'signalled blocked' }[status] ?? 'finished';
+    if (open) return message('status.recordOpen', {}, locale);
+    if (status === 'blocked') return message('status.signalBlocked', {}, locale);
+    return status === 'stopped' || status === 'failed' ? statusWord(status, locale) : message('status.finished', {}, locale);
   }
   switch (status) {
-    case 'working': return 'working';
+    case 'working': return statusWord('working', locale);
     case 'done':
     case 'blocked': {
       const age = signalAt ? formatAge(signalAt, nowMs) : '';
-      return `signalled ${status}${age ? ` ${age === 'now' ? 'just now' : `${age} ago`}` : ''}`;
+      return message('status.signalled', { status: statusWord(status, locale), age: age ? ` ${relativeAgeText(age, locale)}` : '' }, locale);
     }
-    case 'needs_input': return 'needs input';
+    case 'needs_input': return message('status.needsInput', {}, locale);
     case 'limit': {
       const reset = formatReset(session.limit_reset_at);
-      return reset ? `usage limit, resets ${reset}` : 'usage limit';
+      return reset ? message('status.limitReset', { time: reset }, locale) : statusWord('limit', locale);
     }
-    case 'idle': return 'waiting';
-    default: return status === 'unknown' ? 'status unknown' : STATUS_LABELS[status].toLowerCase();
+    case 'idle': return message('status.waiting', {}, locale);
+    default: return status === 'unknown' ? message('status.statusUnknown', {}, locale) : statusWord(status, locale);
   }
 }
 
@@ -113,8 +119,9 @@ export function stateColour(session) {
 }
 
 /** The state line of a card, headline and table: the word first, then the note ("idle · needs input"). */
-export function stateText(session, options) {
-  return `${sessionState(session)} · ${noteText(session, options)}`;
+export function stateText(session, options = {}) {
+  const locale = options.locale ?? 'en';
+  return `${statusWord(sessionState(session), locale)} · ${noteText(session, options)}`;
 }
 
 /**
@@ -145,7 +152,7 @@ export function formatReset(iso) {
 }
 
 /** The state line plus where the status came from, for the fields list: "idle · needs input · event". */
-export function statusText(session, options) {
+export function statusText(session, options = {}) {
   const parts = [stateText(session, options)];
   if (session.status_source) parts.push(String(session.status_source));
   return parts.join(' · ');

@@ -85,7 +85,7 @@ test('A failing pull request is an act item of Needs you, linked to the pull req
   assert.equal(failing.level, 'act');
   assert.equal(failing.href, 'https://github.com/example-org/example-repo/pull/123');
   assert.match(failing.title, /failing checks/);
-  assert.match(unavailableText({ sections: { ci: { state: 'unavailable', error: 'not_read' } } }), /Could not read pull request checks/);
+  assert.match(unavailableText({ sections: { ci: { state: 'unavailable', error: 'not_read' } } }), /Pull-Request-Prüfungen konnten nicht gelesen werden/);
 });
 
 // ---- the view -----------------------------------------------------------------------------------

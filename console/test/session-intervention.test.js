@@ -78,6 +78,19 @@ test('the panel sends guidance and stop only for the previewed target and tree',
     bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, worktree: 'b'.repeat(64) });
 });
 
+test('the intervention panel is absent without a current authorized action and visible with one', () => {
+  const panel = createInterventionPanel({ name: 'sf-lead-a', run: async () => ({}), randomUUID: () => 'e'.repeat(32) });
+  assert.equal(panel.node.hidden, true);
+  panel.update({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true,
+    worktree: { state: 'clean', paths: [], fingerprint: 'b'.repeat(64) } });
+  assert.equal(panel.node.hidden, false);
+  assert.ok(find(panel.node, (node) => node.tag === 'summary'), 'secondary action explanations can be opened by keyboard');
+  assert.ok(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Review and send guidance'));
+  assert.ok(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Review and stop Lead'));
+  panel.update({ active: false, reason: 'unknown_ownership' });
+  assert.equal(panel.node.hidden, true);
+});
+
 test('scope handoff confirms and creates a private draft with only Bead and task IDs', async () => {
   const made = [];
   const confirmed = [];

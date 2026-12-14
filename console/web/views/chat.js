@@ -3,6 +3,7 @@ import { registerView } from '../router.js';
 import { el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
 import { createChatPanel, readChatCursor, writeChatCursor } from '../chat.js';
+import { message } from '../messages.js';
 
 const POLL_MS = 3000;
 let leaveChat = null;
@@ -16,13 +17,39 @@ async function getJson(path) {
 }
 
 registerView('chat', {
-  title: 'Conversation',
+  title: message('chat.title'),
   render(container, params) {
+    if (!params.name) {
+      const status = el('p', { role: 'status' }, message('chat.finding'));
+      container.append(pageHeading(message('chat.heading')), status);
+      let closed = false;
+      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => response.ok ? response.json() : null)
+        .then(async (answer) => {
+          if (closed) return;
+          const candidates = [...(answer?.data?.groups?.orchestrator ?? [])]
+            .filter((session) => typeof session?.name === 'string')
+            .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''));
+          for (const session of candidates) {
+            try {
+              const response = await fetch('/api/v1/chat/' + encodeURIComponent(session.name), { headers: { Accept: 'application/json' } });
+              if (response.ok && !closed) { window.location.hash = '#/chat/' + encodeURIComponent(session.name); return; }
+            } catch { /* try the next recorded orchestrator session */ }
+          }
+          if (!closed) {
+            status.textContent = message('chat.none');
+          }
+        }).catch(() => {
+          if (!closed) status.textContent = message('chat.noneError');
+        });
+      leaveChat?.();
+      leaveChat = () => { closed = true; };
+      return;
+    }
     const name = params.name;
-    const status = el('p', { class: 'chat-status', role: 'status' }, 'Loading the recorded conversation…');
+    const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
     const body = el('div', { class: 'chat-body' });
-    container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, '← Session details')),
-      pageHeading('Conversation'), el('p', { class: 'chat-read-only-note' }, 'Read-only transcript. Messages are shown as plain text; nothing here reaches the session.'),
+    container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
+      pageHeading(message('chat.title')), el('p', { class: 'chat-read-only-note' }, message('chat.readOnly')),
       status, body);
     let closed = false;
     let timer = null;
@@ -43,19 +70,19 @@ registerView('chat', {
         const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
         const result = await getJson(path);
         if (closed) return;
-        if (result.error) { say('The conversation could not refresh: ' + result.error); return; }
+        if (result.error) { say(message('chat.refreshError', { error: result.error })); return; }
         if (result.data.reset) {
           const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
           if (closed) return;
-          if (snapshot.error) { say('The conversation could not refresh: ' + snapshot.error); return; }
+          if (snapshot.error) { say(message('chat.refreshError', { error: snapshot.error })); return; }
           panel.apply({ ...snapshot.data, reset: true });
-          say('Connected. The transcript was refreshed.');
+          say(message('chat.connected'));
         } else {
           panel.apply(result.data);
-          say('Connected. Checking for new messages every three seconds.');
+          say(message('chat.polling'));
         }
       } catch {
-        if (!closed) say('The conversation could not refresh. The messages already loaded remain available.');
+        if (!closed) say(message('chat.refreshOffline'));
       } finally { reading = false; }
     };
 
@@ -65,8 +92,8 @@ registerView('chat', {
         if (closed) return;
         if (result.error) {
           say('');
-          body.appendChild(errorState({ title: 'The conversation is not available', text: result.error,
-            hint: 'Only recorded Claude or Codex orchestrator sessions are supported.' }));
+          body.appendChild(errorState({ title: message('chat.unavailable'), text: result.error,
+            hint: message('chat.hint') }));
           return;
         }
         identity = result.data.identity;
@@ -78,7 +105,7 @@ registerView('chat', {
           onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
         body.appendChild(panel.node);
         panel.apply(result.data);
-        say(result.data.truncated ? 'Showing a bounded transcript window.' : 'Transcript loaded.');
+        say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'));
         onVisibilityChange = () => { if (!document.hidden) void poll(); };
         document.addEventListener('visibilitychange', onVisibilityChange);
         timer = setInterval(poll, POLL_MS);
@@ -86,7 +113,7 @@ registerView('chat', {
       } catch {
         if (!closed) {
           say('');
-          body.appendChild(errorState({ title: 'The conversation is not available', text: 'The Console could not read the recorded transcript.' }));
+          body.appendChild(errorState({ title: message('chat.unavailable'), text: message('chat.readFailure') }));
         }
       }
     };

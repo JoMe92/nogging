@@ -7,17 +7,19 @@ import { button, emptyState } from './components.js';
 import { startRouter, registerView } from './router.js';
 import { DESKTOP_MIN_WIDTH, buildShell } from './shell.js';
 import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
-import { attentionFeed } from './attention-feed.js';
-import { actCount, countLabel, countText } from './cockpit-model.js';
+import { attentionFeed, deliveryFeed } from './attention-feed.js';
+import { countLabel, countText } from './cockpit-model.js';
+import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
+import { message } from './messages.js';
 
-const THEME_LABELS = { system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' };
+const THEME_LABELS = { system: message('nav.theme.system'), light: message('nav.theme.light'), dark: message('nav.theme.dark') };
 
 registerView('not-found', {
-  title: 'Not found',
+  title: message('error.notFoundTitle'),
   render(container, params) {
-    const state = emptyState({ title: 'Nothing here', text: `The Console has no page at ${params.path || '/'}.` });
-    state.appendChild(el('p', null, el('a', { href: '#/' }, 'Back to the Cockpit')));
+    const state = emptyState({ title: message('error.nothingHere'), text: message('error.noPage', { path: params.path || '/' }) });
+    state.appendChild(el('p', null, el('a', { href: '#/' }, message('error.backCockpit'))));
     container.appendChild(state);
   },
 });
@@ -25,10 +27,14 @@ registerView('not-found', {
 function boot() {
   applyTheme(storedTheme());
   const themeButton = button({ label: THEME_LABELS[storedTheme()] });
-  themeButton.addEventListener('click', () => {
+  const moreThemeButton = button({ label: THEME_LABELS[storedTheme()] });
+  const chooseTheme = () => {
     const choice = setTheme(nextTheme(storedTheme()));
     themeButton.textContent = THEME_LABELS[choice];
-  });
+    moreThemeButton.textContent = THEME_LABELS[choice];
+  };
+  themeButton.addEventListener('click', chooseTheme);
+  moreThemeButton.addEventListener('click', chooseTheme);
   const brand = el('a', { href: '#/', class: 'brand' },
     el('img', { src: '/images/nogging-mark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-light' }),
     el('img', { src: '/images/nogging-mark-dark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-dark' }),
@@ -36,16 +42,21 @@ function boot() {
   const main = el('main', { id: 'view', class: 'app-main', tabindex: '-1' });
   const desktop = window.matchMedia(`(min-width: ${DESKTOP_MIN_WIDTH}px)`);
   const shell = buildShell({
-    brand, themeButton, main,
-    env: { desktop: () => desktop.matches, focus: (node) => node.focus({ preventScroll: true }) },
+    brand, themeButton, moreThemeButton, main,
+    env: {
+      desktop: () => desktop.matches,
+      phone: () => window.matchMedia('(max-width: 767px)').matches,
+      focus: (node) => node.focus({ preventScroll: true }),
+    },
   });
   desktop.addEventListener('change', () => shell.resized());
   const root = document.getElementById('app');
   clear(root);
   root.append(shell.shell);
-  attentionFeed.subscribe((state) => {
-    const count = actCount(state.reply);
-    shell.setCount(count, { text: countText(count), label: countLabel(count) });
+  // The phone count is the visible, non-dismissed rows of "Wartet auf dich" (TASK-CMF-002).
+  bindWaitingCount({
+    attention: attentionFeed, delivery: deliveryFeed, store: dismissals,
+    setCount: (count) => shell.setCount(count, { text: countText(count), label: countLabel(count) }),
   });
   startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.

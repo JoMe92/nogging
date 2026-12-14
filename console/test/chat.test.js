@@ -19,6 +19,8 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   const identity = { session: 'nogg-orchestrator-codex', agent: 'codex', conversation: 'thread-1' };
   const values = new Map();
   const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.deepEqual(parseRoute('#/'), { view: 'chat', params: { default: '1' } });
+  assert.deepEqual(parseRoute('#/chat'), { view: 'chat', params: { default: '1' } });
   assert.equal(parseRoute('#/chat/nogg-orchestrator-codex').view, 'chat');
   assert.equal(parseRoute('#/chat/%2e%2e').view, 'not-found');
   assert.equal(chatCursorKey(identity), 'nogging-console-chat:v1:nogg-orchestrator-codex:codex:thread-1');
@@ -27,6 +29,45 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   assert.equal(readChatCursor(storage, identity), 42);
   assert.notEqual(chatCursorKey(identity), chatCursorKey({ ...identity, conversation: 'thread-2' }));
   assert.equal(safeChatText('\u061c\u200b\u200c\u200d\u2028\u2029\ufeff<b>literal</b>\u0000\u202e'), '<b>literal</b>');
+});
+
+test('root Chat shows a safe empty selection when no recorded orchestrator conversation exists', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => {
+    calls.push(path);
+    return { ok: true, json: async () => ({ data: { groups: { orchestrator: [] } } }) };
+  };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /Kein aufgezeichnetes Gespräch verfügbar/);
+    assert.match(textOf(container), /startet keine Sitzung/);
+    assert.deepEqual(calls, ['/api/v1/sessions'], 'empty selection does not call chat or start an agent');
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('root Chat reports a session-list failure without probing guessed conversation names', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => { calls.push(path); throw new Error('offline'); };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /Sitzungsliste konnte nicht gelesen werden/);
+    assert.match(textOf(container), /startet keine Sitzung/);
+    assert.deepEqual(calls, ['/api/v1/sessions']);
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test('stored cursors outside the transcript window preserve unread state but poll from the server cursor', () => {
@@ -58,12 +99,12 @@ test('the component renders sender, first and latest text, with inert unread mar
     messages: [{ cursor: 10, sender: 'owner', text: 'first <img src=x>' }, { cursor: 20, sender: 'agent', text: 'latest' }],
     cursor: 20, floor: 10 });
   const content = textOf(panel.node);
-  assert.match(content, /First message/);
-  assert.match(content, /Latest message/);
-  assert.match(content, /You/);
+  assert.match(content, /Erste Nachricht/);
+  assert.match(content, /Neueste Nachricht/);
+  assert.match(content, /Du/);
   assert.match(content, /Claude/);
   assert.match(content, /first <img src=x>/);
-  assert.match(content, /1 unread message/);
+  assert.match(content, /1 ungelesene Nachricht/);
   assert.equal(findAll(panel.node, (node) => node.tag === 'li' && node.className.includes('chat-unread-marker')).length, 1);
   assert.equal(findAll(panel.node, (node) => node.tag === 'img').length, 0);
   assert.equal(chatAtBottom({ scrollTop: 96, clientHeight: 100, scrollHeight: 200 }), false);
@@ -80,7 +121,7 @@ test('phone follows smoothly only when already at the bottom; a reader above the
   atTop.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
   assert.equal(atTop.pane.scrollTop, 90);
   assert.equal(atTop.cursor, 10);
-  assert.match(textOf(atTop.node), /1 unread message/);
+  assert.match(textOf(atTop.node), /1 ungelesene Nachricht/);
 
   const followed = createChatPanel({ identity, readCursor: 10, isPhone: () => true });
   followed.apply({ messages: [{ cursor: 10, sender: 'owner', text: 'one' }], first: { cursor: 10, sender: 'owner', text: 'one' }, cursor: 10 });
@@ -106,7 +147,7 @@ test('desktop updates preserve the reader position and leave unread state visibl
   assert.equal(panel.pane.scrollTop, 500);
   assert.equal(followed, false);
   assert.equal(panel.cursor, 10);
-  assert.match(textOf(panel.node), /1 unread message/);
+  assert.match(textOf(panel.node), /1 ungelesene Nachricht/);
 });
 
 test('the transcript route is authenticated and read-only', () => {

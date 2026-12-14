@@ -5,6 +5,8 @@
 
 .detail-back { margin: 0; }
 .detail-back a { display: inline-block; min-height: var(--target); line-height: var(--target); }
+.session-page-heading { overflow-wrap: anywhere; }
+.session-display-help summary { display: block; min-height: var(--target); line-height: var(--target); cursor: pointer; }
 
 .detail-lead { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-4); }
 .detail-section { margin: 0 0 var(--space-5); }
@@ -55,6 +57,17 @@
   .detail-fields dd { margin-bottom: var(--space-2); }
 }
 .session-intervention { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-2); background: var(--surface-1); }
+.session-intervention[hidden] { display: none; }
 .session-intervention h2 { margin: 0; }
 .session-intervention-controls { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .session-intervention-status { min-height: 1.5em; margin: 0; }
+.session-intervention-explanation summary { display: block; min-height: var(--target); line-height: var(--target); cursor: pointer; }
+
+@media (max-width: 480px) {
+  .session-page-heading { margin-block: var(--space-2); font-size: var(--type-4); }
+  .detail-lead { margin-bottom: var(--space-2); }
+  .detail-section { margin-bottom: var(--space-3); }
+  .session-display-help:not([open]) > :not(summary) { display: none; }
+  .session-intervention { gap: var(--space-2); padding: var(--space-3); }
+  .session-intervention-explanation:not([open]) > :not(summary) { display: none; }
+}

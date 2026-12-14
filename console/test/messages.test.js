@@ -1,0 +1,19 @@
+// TASK-CMF-004: the primary phone surfaces share one German-first catalog.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_LOCALE, message, statusMessage } from '../web/messages.js';
+
+test('message lookup defaults to German, falls back to English, and interpolates values', () => {
+  assert.equal(DEFAULT_LOCALE, 'de');
+  assert.equal(message('nav.attention'), 'Wartet auf dich');
+  assert.equal(message('chat.title', {}, 'en'), 'Conversation');
+  assert.equal(message('cockpit.itemWaits', { count: 2, items: 'Einträge' }), '2 Einträge warten auf die Product Owner');
+  assert.equal(message('chat.title', {}, 'missing-locale'), 'Conversation');
+});
+
+test('dynamic status codes resolve to plain localized words', () => {
+  assert.equal(statusMessage('blocked'), 'Blockiert');
+  assert.equal(statusMessage('needs_input'), 'Eingabe nötig');
+  assert.equal(statusMessage('blocked', 'en'), 'Blocked');
+  assert.equal(statusMessage('new_status'), 'new_status');
+});

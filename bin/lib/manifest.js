@@ -70,14 +70,9 @@ module.exports = {
     'scripts/lib/bead_handoff.py',
     'scripts/lib/writer_authority.py',
     'scripts/lib/dashboard_cache.py',
-    'scripts/lib/dashboard_graph.py',
-    'scripts/lib/dashboard_metrics.py',
     'scripts/lib/dashboard_model.py',
-    'scripts/lib/dashboard_security.py',
-    'scripts/lib/dashboard_server.py',
-    'scripts/lib/dashboard_service.py',
-    'scripts/lib/dashboard_slow_sources.py',
-    'scripts/lib/dashboard_sources.py',
+    'scripts/lib/dashboard_retired.py',
+    'scripts/lib/operator_terminal.py',
     'scripts/lib/loop_schedule.py',
     'scripts/lib/loop_config.py',
     'scripts/lib/loop_state.py',
@@ -177,9 +172,6 @@ module.exports = {
     // glm-usage, enabled per repository through `pi_extensions`. Shipping the
     // tree enables nothing; templates/nogging-config.json scaffolds [].
     { from: '.pi/nogging', to: '.pi/nogging' },
-    // The dashboard's shell and assets. They are copied as bytes, so the fonts stay
-    // intact, and the fonts and logo are copies because docs/assets is not packaged.
-    { from: 'scripts/dashboard', to: 'scripts/dashboard' },
     { from: 'schemas', to: 'schemas' },
     // The Nogging Console: a separate Node.js component with no runtime dependency and no
     // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
@@ -274,6 +266,14 @@ module.exports = {
       hookMarker: 'pre-tool-use-lead-launch-guard',
     },
     { path: 'scripts/hooks/pre-tool-use-lead-launch-guard.test.sh' },
+    { path: 'scripts/dashboard' },
+    { path: 'scripts/lib/dashboard_graph.py' },
+    { path: 'scripts/lib/dashboard_metrics.py' },
+    { path: 'scripts/lib/dashboard_security.py' },
+    { path: 'scripts/lib/dashboard_server.py' },
+    { path: 'scripts/lib/dashboard_service.py' },
+    { path: 'scripts/lib/dashboard_slow_sources.py' },
+    { path: 'scripts/lib/dashboard_sources.py' },
   ],
 
   // Marker block maintained inside CLAUDE.md and AGENTS.md.

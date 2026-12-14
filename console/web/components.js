@@ -5,6 +5,7 @@
 // Classes carry the `ds-` prefix so a page that has not moved yet keeps its own look.
 import { el } from './dom.js';
 import { describeTime } from './format.js';
+import { message, relativeAgeText } from './messages.js';
 
 const WORD = /^[a-z][a-z0-9_]*$/;
 const join = (...names) => names.filter(Boolean).join(' ');
@@ -236,11 +237,14 @@ export function freshnessState(iso, nowMs, { staleMs = 5 * 60 * 1000, oldMs = 60
  * @param {string | null | undefined} iso when the facts were read
  * @param {{nowMs?: number, staleMs?: number, oldMs?: number}} [options]
  */
-export function freshness(iso, { nowMs = Date.now(), ...limits } = {}) {
+export function freshness(iso, { nowMs = Date.now(), locale = 'en', ...limits } = {}) {
   const state = freshnessState(iso, nowMs, limits);
   const described = describeTime(iso, nowMs);
-  const age = described?.age || 'just now';
-  const words = { fresh: `Updated ${age}`, stale: `Stale, updated ${age}`, old: `Out of date, updated ${age}`, unknown: 'Not updated yet' }[state];
+  const rawAge = described?.age || 'now';
+  const age = relativeAgeText(rawAge, locale);
+  const words = state === 'fresh' ? message('session.fresh', { age }, locale)
+    : state === 'stale' ? message('session.staleFresh', { age }, locale)
+      : state === 'old' ? message('session.oldFresh', { age }, locale) : message('session.unknownFresh', {}, locale);
   const mark = { fresh: '●', stale: '◐', old: '○', unknown: '–' }[state];
   return el('span', { class: join('ds-fresh', `ds-fresh-${state}`) },
     el('span', { class: 'ds-fresh-mark', 'aria-hidden': 'true' }, mark), words);

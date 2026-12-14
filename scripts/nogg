@@ -8235,35 +8235,29 @@ def collect_store():
     return collect.Store(ROOT, canonical_repository_state)
 def dashboard_secret_path():
     return ORCHESTRATOR_HOME / ".nogging/state/dashboard/secret"
-def dashboard_secret_diagnostics():
-    """Silent on an install that never used the dashboard: no module, no port probe."""
-    path = dashboard_secret_path()
-    if not os.path.lexists(path):
-        return []
-    problem = dashboard_modules()[0].mode_problem(path)
-    return [f"dashboard secret: {problem}; fix it with `chmod 600 {path}` or `nogg dashboard --rotate-token`"] if problem else []
-def dashboard_modules():
-    """The dashboard's own modules, from scripts/lib beside this script."""
+def dashboard_retired_module():
     sys.dont_write_bytecode = True
     lib = str(Path(__file__).resolve().parent / "lib")
     if lib not in sys.path:
         sys.path.insert(0, lib)
-    import dashboard_security, dashboard_server
-    return dashboard_security, dashboard_server
-def dashboard_service_module():
-    dashboard_modules()                # puts scripts/lib on sys.path
-    import dashboard_service
-    return dashboard_service
-def dashboard_service_paths():
-    """The service's files, all from the canonical checkout, so a linked worktree names
-    the same consent, unit and audit trail."""
-    service = dashboard_service_module()
-    return service.Paths(state=dashboard_secret_path().parent, unit_dir=service.user_unit_dir(),
-                         slug=orchestrator_slug(), workdir=ORCHESTRATOR_HOME, name=ORCHESTRATOR_HOME.name)
+    import dashboard_retired
+    return dashboard_retired
+def operator_terminal_module():
+    """The operator-terminal proof and secret mode check shared by CLI callers."""
+    sys.dont_write_bytecode = True
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import operator_terminal
+    return operator_terminal
+def dashboard_retired_paths():
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return dashboard_retired_module().Paths(state=dashboard_secret_path().parent,
+                                            unit_dir=Path(config) / "systemd/user",
+                                            slug=orchestrator_slug())
 def dashboard_caller(purpose, *, terminal=True):
     """What this process proves about itself for a dashboard service step. The
     operator-terminal test runs only when no session claims the caller."""
-    service = dashboard_service_module()
     records = [rec for _, rec in session_records(orchestrator_sessions_dir())]
     try:
         session, error = calling_session_record(records, purpose=purpose), None
@@ -8276,78 +8270,13 @@ def dashboard_caller(purpose, *, terminal=True):
         stdout_tty = os.isatty(1)
     except OSError:
         stdout_tty = False
-    return service.Caller(refusal=refusal or error or (f"it runs inside supervised session {session.get('name')}"
-                                                       if session else None),
-                          session=session, session_error=error, stdout_tty=stdout_tty)
+    return {"refusal": refusal, "session": session, "session_error": error,
+            "stdout_tty": stdout_tty}
 def dashboard_diagnostics():
-    """`(warnings, notes)` for doctor: the secret's mode and the consented service.
-    Silent on an install that never used the dashboard: no module, no port probe."""
-    warnings = dashboard_secret_diagnostics()
-    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    used = (dashboard_secret_path(), dashboard_secret_path().parent / "consent.json",
-            Path(config) / f"systemd/user/nogg-dashboard-{orchestrator_slug()}.service")
-    if not any(os.path.lexists(path) for path in used):
-        return warnings, []
-    service = dashboard_service_module()
-    more, notes = service.doctor_lines(dashboard_service_paths(), service.Host())
-    return warnings + more, notes
-def read_terminal_line():
-    """One line typed at the controlling terminal, never from a pipe on stdin; and the
-    terminal's device name, from stdin, which the operator-terminal test has proven to
-    be a terminal (a descriptor opened through /dev/tty only names /dev/tty)."""
-    refused = dashboard_service_module().ServiceRefused
-    try:
-        name = os.ttyname(0)
-        fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
-    except OSError as exc:
-        raise refused(f"refusing `nogg dashboard service enable`: no controlling terminal to read the "
-                      f"confirmation from ({exc.strerror}); nothing was written") from None
-    line = b""
-    try:
-        with os.fdopen(fd, "r+b", buffering=0) as tty:
-            while not line.endswith(b"\n") and len(line) < 512:
-                chunk = tty.read(1)
-                if not chunk:
-                    break
-                line += chunk
-    except KeyboardInterrupt:
-        raise refused("aborted at the confirmation; nothing was written") from None
-    return line.decode("utf-8", "replace"), name
-def dashboard_readers():
-    """Every reader of the dashboard's data contract, resolved against the canonical
-    checkout. Each one is a call for the refresher, so a request never runs one, and
-    the loaders are looked up late: their modules fill in as the change lands."""
-    import dashboard_slow_sources as slow, dashboard_sources as sources
-    home = ORCHESTRATOR_HOME
-    return {"beads": lambda: sources.read_beads(CFG["beads_command"], home),
-            "sessions": lambda: sources.read_sessions(
-                [rec for _, rec in session_records(orchestrator_sessions_dir())]),
-            "tests": lambda: sources.read_tests(testing_modules()[1].read_records(TEST_STATE)),
-            "git": lambda: slow.read_git(home),
-            "tokens": lambda: slow.read_tokens(collect_store, usage_report_module)}
-def dashboard_gates():
-    """Change gates: a token that moves when the data does, so the refresher skips a
-    reload that would read the same bytes. They only stat, read a status file or list
-    the refs, and each runs on the refresher thread."""
-    import dashboard_slow_sources as slow, dashboard_sources as sources
-    return {"sessions": sources.directory_gate(orchestrator_sessions_dir()),
-            "tests": sources.files_gate(TEST_STATE / "runs.jsonl", TEST_STATE / "runs.jsonl.1"),
-            "git": slow.git_gate(ORCHESTRATOR_HOME),
-            "tokens": slow.tokens_gate(collect_store)}
+    return dashboard_retired_module().doctor_lines(dashboard_retired_paths(), dashboard_retired_module().Host())
 def read_login_cgroup(path=Path("/proc/self/cgroup"), systemd=Path("/run/systemd/system")):
-    """This process's cgroup text, or None where the operator-terminal test skips the
-    cgroup condition: no /proc/self/cgroup, or a host that does not run systemd. A
-    hidden /run/systemd does not skip it while the cgroup path itself shows systemd's
-    slices. An unreadable file reads as empty, which fails the condition."""
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text()
-    except OSError:
-        return ""
-    if systemd.is_dir() or ".slice/" in (dashboard_modules()[0].systemd_cgroup(text) or ""):
-        return text
-    return None
+    """Compatibility wrapper; the cgroup reader lives in operator_terminal."""
+    return operator_terminal_module().read_login_cgroup(path, systemd)
 def tmux_server_ancestors(socket_name, ancestry):
     """`(label, pid, start)` for each ancestor whose command line is a tmux on `socket_name`
     (`-L <socket>`): found from /proc alone, whatever socket directory the caller names."""
@@ -8409,7 +8338,7 @@ def operator_terminal_refusal(records=None, *, stdin_tty=None, read_cgroup=None,
             stdin_tty = os.isatty(0)
         except OSError:
             stdin_tty = False
-    return dashboard_modules()[0].terminal_refusal(
+    return operator_terminal_module().terminal_refusal(
         session_problem=problem, stdin_tty=stdin_tty,
         servers=server_pids or (lambda: session_server_processes()),
         ancestry=ancestry or (lambda: process_ancestors()),
@@ -9517,7 +9446,9 @@ def console_insights_data(api, now_fn):
     import console_api_insights as insights
     import console_api_insights_sources as readers
     import session_signals as signals
-    dashboard_modules()
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
     import dashboard_model
     home = ORCHESTRATOR_HOME
     cache_home = insights.cache_home(os.environ.get("XDG_CACHE_HOME"), Path.home())
@@ -9547,6 +9478,9 @@ def console_work_record_command(api, signals, name, now_fn):
                                       now=now_fn), ensure_ascii=False))
         return 1
     import console_api_insights_sources as readers
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
     import dashboard_cache
     home = ORCHESTRATOR_HOME
     cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "nogging"
@@ -10868,121 +10802,28 @@ def console_command(argv):
     os.chdir(ORCHESTRATOR_HOME)
     os.execv(node, [node, str(entry), *argv])
 def dashboard_command(args):
-    """`nogg dashboard`: the foreground read-only web server."""
-    # Set before any reader runs: a plain `bd` call could otherwise start Dolt, and
-    # Git and the Dolt CLI write lock and event files on a read.
-    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
-    security, server = dashboard_modules()
-    if getattr(args, "dashboard_command", None):
-        if args.bind != "127.0.0.1" or args.port is not None or args.allow_host or args.list_binds or args.rotate_token:
-            raise RuntimeError(f"`nogg dashboard {args.dashboard_command}` takes none of --bind, --port, "
-                               "--allow-host, --list-binds or --rotate-token before it; pass `service enable` "
-                               "its own --bind")
-        service = dashboard_service_module()
+    """Keep the old command as a safe migration path and nothing more."""
+    command = getattr(args, "dashboard_command", None)
+    action = getattr(args, "service_action", None)
+    module = dashboard_retired_module()
+    paths = dashboard_retired_paths()
+    host = module.Host()
+    if command == "service" and action == "disable":
         try:
-            return dashboard_service_command(args, service)
-        except service.ServiceRefused as exc:
+            return module.disable(paths, host, dashboard_caller("disabling the dashboard service"),
+                                  out=sys.stdout)
+        except module.Refused as exc:
             print(f"nogg: {exc}", file=sys.stderr)
             sys.exit(exc.code)
-    if args.list_binds:
-        return dashboard_list_binds(security)
-    if args.rotate_token:
-        return dashboard_rotate(security)
-    bind = security.check_bind(args.bind)
-    hosts = [security.check_allow_host(value) for value in args.allow_host]
-    if not bind.loopback:
-        records = [rec for _, rec in session_records(orchestrator_sessions_dir())]
-        if calling_session_record(records, purpose="a network dashboard bind") is not None:
-            raise RuntimeError(f"refusing --bind {args.bind} inside a supervised session: the token would "
-                               "reach the session log, and network exposure stays an operator act")
-        refusal = operator_terminal_refusal(records)
-        if refusal:
-            raise RuntimeError(security.terminal_refusal_message(args.bind, refusal))
-    hooks = {} if bind.loopback else dashboard_terminal_audit(bind)
-    server.serve(bind, server.DEFAULT_PORT if args.port is None else args.port, dashboard_readers(),
-                 static_dir=Path(__file__).resolve().parent / "dashboard",
-                 secret_path=dashboard_secret_path(), allow_hosts=hosts, gates=dashboard_gates(), **hooks)
-def dashboard_terminal_audit(bind):
-    """`started` (mode `terminal`) once the socket is bound, and `stopped` when it closes.
-    An exposure that cannot be recorded does not start."""
-    service = dashboard_service_module()
-    paths = dashboard_service_paths()
-    audit = service.Audit(paths.audit, journal=service.journal_sender(service.Host()))
-    def started(port):
-        try:
-            audit.append("started", mode="terminal", bind=service.bind_text(bind), port=port, pid=os.getpid())
-        except OSError as exc:
-            raise RuntimeError(f"refusing the network bind: the exposure cannot be recorded in {paths.audit} "
-                               f"({exc.__class__.__name__})") from None
-    def stopped():
-        try:
-            audit.append("stopped")
-        except OSError as exc:
-            print(f"WARNING: cannot append `stopped` to {paths.audit}: {exc.__class__.__name__}", file=sys.stderr)
-    return {"on_start": started, "on_stop": stopped}
-def dashboard_rotate(security):
-    """`--rotate-token`: from anywhere, since it can only reduce access. It appends
-    `rotated` and names the next step that fits."""
-    service = dashboard_service_module()
-    paths, host = dashboard_service_paths(), service.Host()
-    security.rotate_secret(dashboard_secret_path())
-    try:
-        service.Audit(paths.audit, journal=service.journal_sender(host)).append("rotated")
-    except OSError as exc:
-        print(f"WARNING: cannot append `rotated` to {paths.audit}: {exc.__class__.__name__}", file=sys.stderr)
-    running = service.service_answers(paths) or (
-        paths.unit_path.exists() and service.unit_state(paths, host)[1] == "active")
-    step = ("The consented service uses the new secret at once; every phone signs in again with a new link "
-            "from `nogg dashboard pair`." if running
-            else "Run `nogg dashboard --bind <address>` on a terminal to print a new link.")
-    print(f"rotated the dashboard secret in {dashboard_secret_path()}: every browser session has ended, "
-          f"and a running dashboard uses the new secret at once. {step}")
-def dashboard_service_command(args, service):
-    """`nogg dashboard service {enable,disable,run}`, `nogg dashboard pair` and `nogg dashboard status`."""
-    paths, host = dashboard_service_paths(), service.Host()
-    if args.dashboard_command == "pair":
-        return service.pair(paths, dashboard_caller("a dashboard pairing link"), out=sys.stdout)
-    if args.dashboard_command == "status":
-        return service.status(paths, host, out=sys.stdout, cgroup_applies=read_login_cgroup() is not None,
-                              journal_is_persistent=service.journal_persistent())
-    action = args.service_action
-    if action == "enable":
-        security = dashboard_modules()[0]
-        caller = dashboard_caller("enabling the dashboard service")
-        nat = None
-        if caller.refusal is None:
-            nat = next((warning for address, warning in dashboard_eligible_binds(security) or ()
-                        if address == args.service_bind and warning), None)
-        port = dashboard_modules()[1].DEFAULT_PORT if args.service_port is None else args.service_port
-        return service.enable(paths, host, caller, address=args.service_bind, port=port,
-                              allow_hosts=args.service_allow_host, confirm=read_terminal_line,
-                              out=sys.stdout, nat_warning=f"WARNING: {nat}" if nat else None)
-    if action == "disable":
-        caller = dashboard_caller("disabling the dashboard service")
-        return service.disable(paths, host, caller, out=sys.stdout)
-    caller = dashboard_caller("the dashboard service", terminal=False)
-    server = dashboard_modules()[1]
-    def serve(bind, port, allow_hosts, on_start, on_stop, audit, control):
-        server.serve(bind, port, dashboard_readers(), static_dir=Path(__file__).resolve().parent / "dashboard",
-                     secret_path=dashboard_secret_path(), allow_hosts=allow_hosts, gates=dashboard_gates(),
-                     service=True, on_start=on_start, on_stop=on_stop, audit=audit, control=control)
-    return service.run(paths, caller, cgroup=read_login_cgroup, serve=serve, out=sys.stdout)
-def dashboard_eligible_binds(security):
-    """`(address, warning)` rows from `ip -j addr`, or None where it is unavailable. A
-    hint for the operator: its output never feeds the bind decision."""
-    try:
-        listed = subprocess.run(["ip", "-j", "addr"], text=True, capture_output=True, timeout=5)
-        return security.eligible_binds(json.loads(listed.stdout))
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return None
-def dashboard_list_binds(security):
-    """A hint for the operator: its output never feeds the bind decision."""
-    rows = dashboard_eligible_binds(security)
-    if rows is None:
-        print("cannot list addresses here: `ip -j addr` is unavailable. Pass a literal private address to --bind.")
-        return
-    for address, warning in rows:
-        print(f"{address}  (WARNING: {warning})" if warning else address)
+    if command == "service" and action == "run":
+        print("nogg: the dashboard service is retired; the Dashboard page is in the Console.", file=sys.stderr)
+        sys.exit(module.EX_CONFIG)
+    if command == "service" and action is None:
+        return module.status(paths, host, out=sys.stdout)
+    if command == "status":
+        return module.status(paths, host, out=sys.stdout)
+    print("The dashboard is now the Console's Dashboard page; run `nogg console` and open `#/dashboard`.")
+    sys.exit(2)
 COMPLEXITY_VOCABULARY_VERSION = "1"   # routine/standard/complex + unknown, Product Owner confirmed
 def complexity_snapshot(tier, explicit):
     """(complexity, source) for usage attribution. An explicit --complexity that

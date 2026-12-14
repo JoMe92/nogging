@@ -4,16 +4,21 @@
 // from an answer stays text there.
 import { formatAge } from './format.js';
 import { parseRoute } from './router.js';
+import { message, relativeAgeText } from './messages.js';
 
 export const LEVELS = Object.freeze({
-  act: { text: 'Act now', status: 'blocked' },
-  watch: { text: 'Watch', status: 'in_progress' },
+  act: { text: message('cockpit.actLabel'), status: 'blocked' },
+  watch: { text: message('cockpit.watchLabel'), status: 'in_progress' },
 });
 
 /** What each source of the list is called when it could not be read. */
 export const SECTION_WORDS = Object.freeze({
   sessions: 'sessions', tickets: 'tickets', beads: 'blocked Beads', acceptance: 'acceptance reports', sync: 'develop',
   ci: 'pull request checks',
+});
+const SECTION_MESSAGE_KEYS = Object.freeze({
+  sessions: 'source.sessions', tickets: 'source.tickets', beads: 'source.beads', acceptance: 'source.acceptance',
+  sync: 'source.develop', ci: 'source.ci',
 });
 
 /** How often the shell asks the Console for the count, the pace of the shared read (Decision 2). */
@@ -65,7 +70,7 @@ export function attentionRows(data, nowMs) {
       title: String(item.title ?? item.ref ?? ''),
       detail: typeof item.detail === 'string' && item.detail ? item.detail : null,
       since: typeof item.since === 'string' ? item.since : null,
-      ageText: age ? (age === 'now' ? 'just now' : `${age} ago`) : 'unknown',
+      ageText: relativeAgeText(age),
       href: safeHref(item.target),
     };
   });
@@ -84,7 +89,8 @@ export function actCount(reply) {
 export const countText = (count) => (count > 0 ? String(count > 99 ? '99+' : count) : '');
 
 /** The words of the count for a screen reader: "3 items need you". */
-export const countLabel = (count) => (count > 0 ? `${count} ${count === 1 ? 'item needs' : 'items need'} you` : '');
+export const countLabel = (count) => (count > 0
+  ? count === 1 ? message('nav.oneItemWaits') : message('nav.attentionCount', { count, items: message('nav.items') }) : '');
 
 /**
  * The sentence above the list: how many wait, or that nothing does.
@@ -92,12 +98,13 @@ export const countLabel = (count) => (count > 0 ? `${count} ${count === 1 ? 'ite
  */
 export function summaryText(data) {
   const total = Number.isInteger(data?.total) ? data.total : asArray(data?.items).length;
-  if (total === 0) return 'Nothing waits for the Product Owner right now.';
+  if (total === 0) return message('cockpit.noItems');
   const act = Number.isInteger(data?.act) ? data.act : 0;
   const watch = Number.isInteger(data?.watch) ? data.watch : total - act;
   const shown = asArray(data?.items).length;
-  const parts = [`${total} ${total === 1 ? 'item waits' : 'items wait'} for the Product Owner`, `${act} to act on now`, `${watch} to watch`];
-  const cut = shown < total ? ` Showing the first ${shown}.` : '';
+  const parts = [total === 1 ? message('cockpit.oneItemWaits') : message('cockpit.itemWaits', { count: total, items: message('cockpit.items') }),
+    message('cockpit.actNow', { count: act }), message('cockpit.watch', { count: watch })];
+  const cut = shown < total ? message('cockpit.showing', { count: shown }) : '';
   return `${parts[0]}: ${parts[1]}, ${parts[2]}.${cut}`;
 }
 
@@ -106,7 +113,7 @@ export function unavailableText(data) {
   const sections = data?.sections && typeof data.sections === 'object' ? data.sections : {};
   const names = Object.keys(SECTION_WORDS).filter((name) => sections[name]?.state === 'unavailable');
   if (names.length === 0) return '';
-  return `Could not read ${names.map((name) => SECTION_WORDS[name]).join(', ')}; items from ${names.length === 1 ? 'that source are' : 'those sources are'} missing.`;
+  return message('cockpit.missing', { sources: names.map((name) => message(SECTION_MESSAGE_KEYS[name])).join(', '), which: message(names.length === 1 ? 'cockpit.sourceOne' : 'cockpit.sourceMany') });
 }
 
 // ---- Delivery (console-observability Decision 7) ----------------------------------------------------

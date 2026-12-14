@@ -72,8 +72,9 @@ function shellOf(width = { value: false }) {
   const built = buildShell({
     brand: el('a', { href: '#/', class: 'brand' }, 'Nogging Console'),
     themeButton: el('button', { type: 'button' }, 'Theme: system'),
+    moreThemeButton: el('button', { type: 'button' }, 'Theme: system'),
     main: el('main', { id: 'view', tabindex: '-1' }),
-    env: { desktop: () => width.value, focus: (node) => focused.push(node) },
+    env: { desktop: () => width.value, phone: () => width.phone ?? !width.value, focus: (node) => focused.push(node) },
   });
   return { ...built, focused, width };
 }
@@ -82,10 +83,17 @@ const attr = (node, name) => node.getAttribute(name);
 
 test('the shell has one main navigation with every parent, a bottom bar and the page', () => {
   const { shell, rail, bottom, main } = shellOf();
-  assert.equal(attr(rail, 'aria-label'), 'Main');
-  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), SECTIONS.map((s) => [s.label, s.href]));
-  assert.equal(attr(bottom, 'aria-label'), 'Quick links');
-  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Overview', 'Planner', 'Features', 'More']);
+  assert.equal(attr(rail, 'aria-label'), 'Hauptmenü');
+  const railLabels = SECTIONS.map((s) => [({ overview: 'Übersicht', planner: 'Planer', inbox: 'Posteingang', reviews: 'Prüfungen',
+    features: 'Funktionen', queue: 'Warteschlange und Roadmap', agents: 'Agenten', delivery: 'Auslieferung und Nutzung',
+    dashboard: 'Dashboard', settings: 'Einstellungen', chat: 'Chat', design: 'Design', devices: 'Geräte' })[s.id], s.href]);
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), railLabels);
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 10).map(textOf),
+    ['Übersicht', 'Planer', 'Posteingang', 'Prüfungen', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
+    'the existing desktop rail order stays first');
+  assert.equal(attr(bottom, 'aria-label'), 'Schnellzugriff');
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
+  assert.ok(hasClass(find(rail, (n) => hasClass(n, 'nav-theme')), 'nav-theme'), 'theme control belongs to the drawer used by More');
   assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
   assert.equal(find(shell, (n) => n.tag === 'main'), main);
   assert.equal(attr(shell, 'data-rail'), 'open');
@@ -107,14 +115,20 @@ test('a ticket, a session and a settings page keep their parent selected in the 
   assert.deepEqual(current(), { sections: ['features:page'], bottom: ['work'] });
   go('#/ticket/SPEC-ab12');
   assert.deepEqual(current(), { sections: ['features:true'], bottom: ['work'] });
+  go('#/chat/nogg-orchestrator-codex');
+  assert.deepEqual(current(), { sections: ['chat:true'], bottom: ['chat'] });
   go('#/session/sf-lead-1');
   assert.deepEqual(current(), { sections: ['agents:true'], bottom: ['work'] });
   go('#/settings/routing');
   assert.deepEqual(current(), { sections: ['settings:true'], bottom: ['more'] });
+  go('#/planner/0123456789abcdef0123456789abcdef');
+  assert.deepEqual(current(), { sections: ['planner:true'], bottom: ['more'] });
+  go('#/devices');
+  assert.deepEqual(current(), { sections: ['devices:page'], bottom: ['more'] });
   go('#/');
-  assert.deepEqual(current(), { sections: ['overview:page'], bottom: ['home'] });
+  assert.deepEqual(current(), { sections: ['chat:page'], bottom: ['chat'] });
   go('#/design');
-  assert.deepEqual(current(), { sections: [], bottom: [] });
+  assert.deepEqual(current(), { sections: ['design:page'], bottom: ['more'] });
 });
 
 test('at 768 px the header button opens the drawer, moves the focus in and Escape returns it', () => {
@@ -140,12 +154,12 @@ test('at 360 px More opens the same navigation and the focus stays inside it', (
   fire(more, 'click');
   assert.equal(attr(built.shell, 'data-drawer'), 'open');
   assert.equal(attr(more, 'aria-expanded'), 'true');
-  const last = built.sectionLinks.at(-1);
+  const last = find(built.rail, (n) => hasClass(n, 'nav-theme'));
   const close = find(built.rail, (n) => hasClass(n, 'nav-close'));
   let prevented = 0;
   // Listeners sit on the shell, so the keydown is dispatched there with the link as its target.
   for (const listener of built.shell.listeners.keydown) listener({ target: last, key: 'Tab', shiftKey: false, preventDefault: () => { prevented += 1; } });
-  assert.equal(built.focused.at(-1), close, 'Tab from the last link wraps to the first control');
+  assert.equal(built.focused.at(-1), close, 'Tab from the theme control wraps to the first control');
   for (const listener of built.shell.listeners.keydown) listener({ target: close, key: 'Tab', shiftKey: true, preventDefault: () => { prevented += 1; } });
   assert.equal(built.focused.at(-1), last, 'Shift+Tab from the first control wraps to the last link');
   assert.ok(prevented >= 2);
@@ -181,13 +195,13 @@ test('the open-work count shows on Overview and Home and nowhere else, and goes 
   const badged = () => findAll(built.shell, (n) => hasClass(n, 'ds-badge')).length;
   built.setCount(3, { text: '3', label: '3 to act on' });
   assert.equal(badged(), 2);
-  assert.equal(attr(built.sectionLinks[0], 'aria-label'), 'Overview, 3 to act on');
-  assert.equal(attr(built.bottomItems[0], 'aria-label'), 'Overview, 3 to act on');
+  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'overview'), 'aria-label'), 'Übersicht, 3 to act on');
+  assert.equal(attr(built.bottomItems[1], 'aria-label'), 'Wartet auf dich, 3 to act on');
   built.setCount(5, { text: '5', label: '5 to act on' });
   assert.equal(badged(), 2, 'a new count replaces the old badge');
   built.setCount(0, { text: '', label: '' });
   assert.equal(badged(), 0);
-  assert.equal(attr(built.sectionLinks[0], 'aria-label'), null);
+  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'overview'), 'aria-label'), null);
 });
 
 // ---- what the stylesheet shows at each width -------------------------------------------------
@@ -241,6 +255,8 @@ test('at 360 px the bottom bar and the drawer show, the rail and the Menu button
   assert.equal(at('.app-main', 'min-width'), '0', 'a wide table cannot widen the page');
   assert.equal(at('.nav-link', 'overflow-wrap'), 'anywhere', 'a long name wraps');
   assert.equal(at('.nav-link', 'min-height'), 'var(--target)');
+  assert.equal(at('.nav-theme', 'display'), 'flex', 'the drawer theme control is available in More');
+  assert.equal(at('.nav-link[data-section="chat"]', 'display'), undefined, 'phone-only links are visible by default on a phone');
 });
 
 test('at 768 px the bottom bar is gone and the Menu button opens the drawer', () => {
@@ -250,6 +266,10 @@ test('at 768 px the bottom bar is gone and the Menu button opens the drawer', ()
   assert.equal(at('.app-rail', 'position'), 'fixed');
   assert.equal(at('.app-rail', 'visibility'), 'hidden');
   assert.equal(at('.app-main', 'padding-bottom'), 'var(--gutter)');
+  assert.equal(at('.nav-link[data-section="chat"]', 'display'), 'none');
+  assert.equal(at('.nav-link[data-section="design"]', 'display'), 'none');
+  assert.equal(at('.nav-link[data-section="devices"]', 'display'), 'none');
+  assert.equal(at('.nav-theme', 'display'), 'none');
 });
 
 test('at 1024 px the rail is a column beside the page, 216 px wide, and it can collapse', () => {
@@ -257,11 +277,29 @@ test('at 1024 px the rail is a column beside the page, 216 px wide, and it can c
   assert.equal(at('.app-rail', 'position'), 'sticky');
   assert.equal(at('.app-rail', 'width'), 'var(--rail-width)');
   assert.equal(at('.app-rail', 'visibility'), undefined, 'the rail is always visible');
+  for (const section of ['chat', 'design', 'devices']) {
+    assert.equal(at(`.nav-link[data-section="${section}"]`, 'display'), 'none', `${section} does not change the desktop rail`);
+  }
   assert.equal(at('.app-shell[data-rail="collapsed"] .app-rail', 'display'), 'none');
   assert.equal(at('.app-bottom', 'display'), 'none');
   assert.equal(at('.nav-toggle', 'display'), 'inline-flex', 'the button collapses the rail');
   assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'tokens.css'), 'utf8'), /--rail-width:\s*216px;/);
   assert.equal(at('.app-scrim', 'display'), 'none', 'no scrim behind a rail');
+});
+
+test('phone More contains Chat, Design and Devices while a tablet drawer keeps desktop links', () => {
+  const phone = shellOf({ value: false, phone: true });
+  const labels = phone.sectionLinks.map(textOf);
+  assert.deepEqual(labels, ['Übersicht', 'Planer', 'Posteingang', 'Prüfungen', 'Funktionen', 'Warteschlange und Roadmap',
+    'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen', 'Chat', 'Design', 'Geräte']);
+  assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
+  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
+
+  const tablet = shellOf({ value: false, phone: false });
+  tablet.setCurrent(parseRoute('#/'), '#/');
+  fire(tablet.toggle, 'click');
+  assert.equal(tablet.focused.at(-1), tablet.sectionLinks.find((node) => attr(node, 'data-section') === 'overview'),
+    'a hidden phone-only Chat link is never focused in the tablet drawer');
 });
 
 test('the shell asks for the whole screen and the keyboard resizes the page, not the layout viewport', () => {
@@ -390,12 +428,12 @@ test('the owner scrolling by hand ends the wait to restore, so the page never fi
   }
 });
 
-test('Phone bar and drawer destinations share names and routes', () => {
+test('Phone bar and drawer destinations share routes', () => {
   const built = shellOf();
   for (const node of built.bottomItems.filter((n) => n.tag === 'a')) {
     const twin = built.sectionLinks.find((link) => attr(link, 'href') === attr(node, 'href'));
     assert.ok(twin, `${attr(node, 'href')} is also in the drawer`);
-    assert.equal(textOf(node), textOf(twin), 'the bar and the drawer use the same name');
+    assert.ok(textOf(node).length > 0);
   }
 });
 
