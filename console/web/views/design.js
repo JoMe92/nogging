@@ -5,126 +5,128 @@
 import { registerView } from '../router.js';
 import { el } from '../dom.js';
 import { chartPanel } from '../chart.js';
+import { message, statusMessage } from '../messages.js';
 import {
   actionable, badge, button, card, chip, counterText, emptyState, errorState, field, freshness, input, loadingState, nextAction, notice, pageHeading, panel,
   priority, row, select, statusRow, submenu, tab, table, tabs, textarea, time, toolbar,
 } from '../components.js';
 
 const specimen = (label, ...nodes) => el('div', { class: 'ds-specimen' }, el('span', { class: 'ds-specimen-label' }, label), ...nodes);
+const d = (key, values) => message(`design.${key}`, values);
 
 function buttons() {
   return ['primary', 'secondary', 'quiet', 'danger'].map((variant) => specimen(variant,
-    button({ label: 'Default', variant }),
-    button({ label: 'Hover', variant, class: 'is-hover' }),
-    button({ label: 'Focus', variant, class: 'is-focus' }),
-    button({ label: 'Active', variant, class: 'is-active' }),
-    button({ label: 'Disabled', variant, disabled: true }),
-    button({ label: 'Save', variant, busy: true, busyLabel: 'Saving…' })));
+    button({ label: d('default'), variant }),
+    button({ label: d('hover'), variant, class: 'is-hover' }),
+    button({ label: d('focus'), variant, class: 'is-focus' }),
+    button({ label: d('active'), variant, class: 'is-active' }),
+    button({ label: d('disabled'), variant, disabled: true }),
+    button({ label: d('save'), variant, busy: true, busyLabel: d('saving') })));
 }
 
 function fields() {
-  const options = [{ value: 'a', label: 'First choice' }, { value: 'b', label: 'Second choice' }];
+  const options = [{ value: 'a', label: d('firstChoice') }, { value: 'b', label: d('secondChoice') }];
   return el('div', { class: 'ds-specimen' },
-    field({ id: 'ds-plain', label: 'A plain field', control: input({ placeholder: 'Invented text' }) }),
-    field({ id: 'ds-hint', label: 'With a hint', hint: 'One short line that says what to enter.', control: input({ value: 'Sample value' }), counter: counterText('Sample value', 120) }),
-    field({ id: 'ds-problem', label: 'With a problem', hint: 'Letters only.', problem: 'This value is not accepted. Use letters only.', control: input({ value: '12345' }) }),
-    field({ id: 'ds-off', label: 'Disabled', control: input({ value: 'Cannot change', disabled: true }) }),
-    field({ id: 'ds-select', label: 'A select', control: select({ options, value: 'b' }) }),
-    field({ id: 'ds-area', label: 'A text area', hint: 'Several lines.', control: textarea({ value: 'First line\nSecond line' }) }));
+    field({ id: 'ds-plain', label: d('plainField'), control: input({ placeholder: d('inventedText') }) }),
+    field({ id: 'ds-hint', label: d('withHint'), hint: d('enterShort'), control: input({ value: d('sampleValue') }), counter: counterText(d('sampleValue'), 120) }),
+    field({ id: 'ds-problem', label: d('withProblem'), hint: d('lettersOnly'), problem: d('notAccepted'), control: input({ value: '12345' }) }),
+    field({ id: 'ds-off', label: d('disabled'), control: input({ value: d('cannotChange'), disabled: true }) }),
+    field({ id: 'ds-select', label: d('select'), control: select({ options, value: 'b' }) }),
+    field({ id: 'ds-area', label: d('textArea'), hint: d('severalLines'), control: textarea({ value: `${d('firstLine')}\n${d('secondLine')}` }) }));
 }
 
 function chips() {
   return [
-    specimen('status', ...['open', 'in_progress', 'blocked', 'deferred', 'closed'].map((status) => chip({ kind: 'status', value: status, text: status.replace('_', ' ') }))),
+    specimen(d('status'), ...['open', 'in_progress', 'blocked', 'deferred', 'closed'].map((status) => chip({ kind: 'status', value: status, text: statusMessage(status) }))),
     specimen('agent', ...[['claude', 'Claude Code'], ['codex', 'Codex'], ['pi', 'Pi'], ['agy', 'Antigravity'], ['unknown', 'Other']].map(([value, text]) => chip({ kind: 'agent', value, text }))),
-    specimen('CI', chip({ kind: 'ci', value: 'passing', text: 'CI passing' }), chip({ kind: 'ci', value: 'failing', text: 'CI failing' }), chip({ kind: 'ci', value: 'pending', text: 'CI pending' })),
-    specimen('live', chip({ kind: 'live', value: 'live', text: 'Live' }), chip({ kind: 'live', value: 'ended', text: 'Ended' })),
-    specimen('badge', 'Sessions ', badge(3)),
+    specimen('CI', chip({ kind: 'ci', value: 'passing', text: message('delivery.ci.passing') }), chip({ kind: 'ci', value: 'failing', text: message('delivery.ci.failing') }), chip({ kind: 'ci', value: 'pending', text: message('delivery.ci.pending') })),
+    specimen(d('live'), chip({ kind: 'live', value: 'live', text: d('runningLive') }), chip({ kind: 'live', value: 'ended', text: statusMessage('ended') })),
+    specimen(d('badge'), `${d('sessions')} `, badge(3)),
   ];
 }
 
 function tabStates(nowMs) {
-  const items = [tab({ label: 'Current', href: '#/design', current: true }), tab({ label: 'Hover', href: '#/design', class: 'is-hover' }),
-    tab({ label: 'Focus', href: '#/design', class: 'is-focus' }), tab({ label: 'Active', href: '#/design', class: 'is-active' }), tab({ label: 'Other', href: '#/design' })];
-  return [tabs('Tabs example', items), submenu('Submenu example', [tab({ label: 'First page', href: '#/design', current: true }), tab({ label: 'Second page', href: '#/design' })]),
-    specimen('time', time('2026-12-11T09:30:00Z', { nowMs, timeZone: 'UTC' }), ' ', time('2026-12-09T09:30:00Z', { nowMs, timeZone: 'UTC' }))];
+  const items = [tab({ label: d('current'), href: '#/design', current: true }), tab({ label: d('hover'), href: '#/design', class: 'is-hover' }),
+    tab({ label: d('focus'), href: '#/design', class: 'is-focus' }), tab({ label: d('active'), href: '#/design', class: 'is-active' }), tab({ label: d('other'), href: '#/design' })];
+  return [tabs(d('tabsExample'), items), submenu(d('submenuExample'), [tab({ label: d('firstPage'), href: '#/design', current: true }), tab({ label: d('secondPage'), href: '#/design' })]),
+    specimen(d('time'), time('2026-12-11T09:30:00Z', { nowMs, timeZone: 'UTC' }), ' ', time('2026-12-09T09:30:00Z', { nowMs, timeZone: 'UTC' }))];
 }
 
-const NAMES = [['Review the login screen', 'high', '2026-12-11T11:58:00Z'], ['Check the contrast report', 'medium', '2026-12-11T11:20:00Z'], ['Tidy the sample list', 'low', '2026-12-10T08:00:00Z']];
+const NAMES = [['taskLogin', 'high', '2026-12-11T11:58:00Z'], ['taskContrast', 'medium', '2026-12-11T11:20:00Z'], ['taskList', 'low', '2026-12-10T08:00:00Z']];
 
 function densities(nowMs) {
-  const list = (density) => el('ul', { class: 'ds-rows', 'data-density': density, 'aria-label': `${density} density example` },
-    NAMES.map(([name, level, at], index) => row({ selected: index === 0 }, el('span', null, name), priority(level), freshness(at, { nowMs }))));
-  return [specimen('comfortable', list('comfortable')), specimen('compact', list('compact')),
-    el('p', { class: 'ds-hint' }, 'Density trims row padding and gaps only. Every control stays 44 pixels high.')];
+  const list = (density) => el('ul', { class: 'ds-rows', 'data-density': density, 'aria-label': d('densityAria', { density: d(density) }) },
+    NAMES.map(([name, level, at], index) => row({ selected: index === 0 }, el('span', null, d(name)), priority(level), freshness(at, { nowMs }))));
+  return [specimen(d('comfortable'), list('comfortable')), specimen(d('compact'), list('compact')),
+    el('p', { class: 'ds-hint' }, d('densityHint'))];
 }
 
 function actionsExample() {
-  return [nextAction({ title: 'Approve for development', effect: 'Starts the work in this plan. Nothing else changes and you can pause it later.', action: button({ label: 'Approve', variant: 'primary' }) }),
-    specimen('hierarchy', button({ label: 'Approve', variant: 'primary' }), button({ label: 'Refresh', variant: 'secondary' }), button({ label: 'Later', variant: 'quiet' }), button({ label: 'Drop', variant: 'danger' })),
-    el('p', { class: 'ds-hint' }, 'One prominent action per page. Refresh stays secondary. The line above the action says what it changes.')];
+  return [nextAction({ title: d('approveDevelopment'), effect: d('approveEffect'), action: button({ label: d('approve'), variant: 'primary' }) }),
+    specimen(d('hierarchy'), button({ label: d('approve'), variant: 'primary' }), button({ label: d('refresh'), variant: 'secondary' }), button({ label: d('later'), variant: 'quiet' }), button({ label: d('drop'), variant: 'danger' })),
+    el('p', { class: 'ds-hint' }, d('actionHint'))];
 }
 
 function freshnessExample(nowMs) {
-  return [specimen('freshness', freshness('2026-12-11T11:58:00Z', { nowMs }), freshness('2026-12-11T11:20:00Z', { nowMs }), freshness('2026-12-10T08:00:00Z', { nowMs }), freshness(null, { nowMs })),
-    specimen('priority', priority('high'), priority('medium'), priority('low'))];
+  return [specimen(d('freshnessSpecimen'), freshness('2026-12-11T11:58:00Z', { nowMs }), freshness('2026-12-11T11:20:00Z', { nowMs }), freshness('2026-12-10T08:00:00Z', { nowMs }), freshness(null, { nowMs })),
+    specimen(d('prioritySpecimen'), priority('high'), priority('medium'), priority('low'))];
 }
 
 function toolbarExample(nowMs) {
-  return [specimen('toolbar', toolbar('Display of this page', button({ label: 'Pause live updates', variant: 'quiet' }), button({ label: 'Refresh now', variant: 'secondary' }))),
-    specimen('status row', statusRow([freshness('2026-12-11T11:58:00Z', { nowMs }), 'Reads again every 10 s', 'Running is active now; ended is history'])),
-    specimen('paused and stale', statusRow([freshness('2026-12-11T11:20:00Z', { nowMs }), 'Display paused; the worker continues'], { stale: true })),
-    el('p', { class: 'ds-hint' }, 'Pause names what it stops: this display only. Refresh is secondary and reads once. Neither reaches a worker.')];
+  return [specimen('toolbar', toolbar(d('toolbarTitle'), button({ label: d('pause'), variant: 'quiet' }), button({ label: d('refreshNow'), variant: 'secondary' }))),
+    specimen(d('statusRow'), statusRow([freshness('2026-12-11T11:58:00Z', { nowMs }), d('readsEvery'), d('runningHistory')])),
+    specimen(d('pausedStale'), statusRow([freshness('2026-12-11T11:20:00Z', { nowMs }), d('pausedContinues')], { stale: true })),
+    el('p', { class: 'ds-hint' }, d('pauseHint'))];
 }
 
 function focusExample() {
-  return [specimen('focus ring', button({ label: 'Button', variant: 'secondary', class: 'is-focus' }), tab({ label: 'Tab', href: '#/design', class: 'is-focus' }),
-    input({ class: 'is-focus', 'aria-label': 'A focused field', value: 'Focused' })),
-    el('p', { class: 'ds-hint' }, 'Press Tab anywhere: a 3-pixel ring with a 2-pixel gap shows on every control, in both themes.')];
+  return [specimen(d('focusRing'), button({ label: d('button'), variant: 'secondary', class: 'is-focus' }), tab({ label: d('tab'), href: '#/design', class: 'is-focus' }),
+    input({ class: 'is-focus', 'aria-label': d('focusedField'), value: d('focused') })),
+    el('p', { class: 'ds-hint' }, d('focusHint'))];
 }
 
 function messagesExample() {
-  return [actionable({ kind: 'danger', title: 'The save did not go through', why: 'The server answered with an error, so nothing changed.', next: 'Check the connection, then run', command: 'invented-command --retry', actions: [button({ label: 'Try again', variant: 'primary' })] }),
-    actionable({ kind: 'warning', title: 'Updates are paused', why: 'You paused live updates. Workers keep running.', next: 'Resume to see new results.', actions: [button({ label: 'Resume updates', variant: 'secondary' })] })];
+  return [actionable({ kind: 'danger', title: d('saveFailed'), why: d('serverError'), next: d('checkConnection'), command: 'invented-command --retry', actions: [button({ label: d('tryAgain'), variant: 'primary' })] }),
+    actionable({ kind: 'warning', title: d('updatesPaused'), why: d('youPaused'), next: d('resumeSee'), actions: [button({ label: d('resume'), variant: 'secondary' })] })];
 }
 
 /** Every section of the reference page, built from invented text and a fixed clock. */
 export function designNodes(nowMs = Date.parse('2026-12-11T12:00:00Z')) {
   return [
-    pageHeading('Design system'),
-    notice({ kind: 'info', title: 'Reference page' }, 'Every component in every state, with invented text. Switch the theme in the header and narrow the window to 360 pixels to check both.'),
-    panel({ title: 'Colour roles', id: 'ds-colours' }, el('ul', { class: 'ds-swatches' },
+    pageHeading(message('design.title')),
+    notice({ kind: 'info', title: message('design.reference') }, message('design.referenceText')),
+    panel({ title: message('design.colours'), id: 'ds-colours' }, el('ul', { class: 'ds-swatches' },
       ['canvas', 'raised', 'surface', 'selected', 'emphasis', 'accent', 'info', 'success', 'warning', 'danger'].map((role) => el('li', { class: `ds-swatch ds-swatch-${role}` }, role)))),
-    panel({ title: 'Density and rows', id: 'ds-density' }, densities(nowMs)),
-    panel({ title: 'Actions', id: 'ds-actions' }, actionsExample()),
-    panel({ title: 'Freshness and priority', id: 'ds-freshness' }, freshnessExample(nowMs)),
-    panel({ title: 'Toolbar and status row', id: 'ds-toolbar' }, toolbarExample(nowMs)),
-    panel({ title: 'Keyboard focus', id: 'ds-focus' }, focusExample()),
-    panel({ title: 'Actionable messages', id: 'ds-messages' }, messagesExample()),
-    panel({ title: 'Buttons', id: 'ds-buttons' }, buttons()),
-    panel({ title: 'Form fields', id: 'ds-fields' }, fields()),
-    panel({ title: 'Chips and badges', id: 'ds-chips' }, chips()),
-    panel({ title: 'Cards and panels', id: 'ds-cards' }, specimen('card', card(null, 'A card holds one thing.'), card({ nested: true }, 'A nested card.'))),
-    panel({ title: 'Table', id: 'ds-table' }, table({ caption: 'Models per tier (invented)', head: ['Harness', 'Standard', 'Complex'], rows: [['Alpha', 'model-one', 'model-two'], ['Beta', 'model-three', 'none']], rowHeader: true })),
-    panel({ title: 'Tabs and submenu', id: 'ds-tabs' }, tabStates(nowMs)),
-    panel({ title: 'Notices', id: 'ds-notices' }, ['info', 'success', 'warning', 'danger'].map((kind) => notice({ kind, title: `A ${kind} notice` }, 'One line that says what happened.'))),
-    panel({ title: 'Empty, loading and failed', id: 'ds-states' },
-      emptyState({ title: 'Nothing here yet', text: 'Start one with', hint: 'an invented command' }),
-      loadingState({ title: 'Loading…', text: 'Waiting for the first answer.' }),
-      errorState({ title: 'This is not available', text: 'The page tries again shortly.' })),
-    panel({ title: 'Charts', id: 'ds-charts' },
-      chartPanel({ title: 'Daily bars', rows: [{ day: '2026-12-10', value: 2 }, { day: '2026-12-11', value: 4 }], freshnessText: 'Updated just now · Beads' }),
-      chartPanel({ title: 'Histogram', rows: [{ label: '1-4 h', value: 3 }, { label: '4-12 h', value: 1 }], freshnessText: 'Updated just now · Beads' }),
-      chartPanel({ title: 'A source starts late', rows: [{ day: '2026-11-01', value: null }, { day: '2026-11-20', value: 1 }], freshnessText: 'Updated just now · Tests' }),
-      chartPanel({ title: 'Stale chart', state: 'stale', rows: [{ day: '2026-12-10', value: 2 }], freshnessText: 'Stale · Beads' }),
-      chartPanel({ title: 'Not available', state: 'unavailable', freshnessText: 'Tests unavailable here' }),
-      chartPanel({ title: 'No records', state: 'absent', freshnessText: 'Not recorded here' }),
-      chartPanel({ title: 'Loading chart', state: 'loading', freshnessText: 'Waiting for first read' })),
+    panel({ title: message('design.density'), id: 'ds-density' }, densities(nowMs)),
+    panel({ title: message('design.actions'), id: 'ds-actions' }, actionsExample()),
+    panel({ title: message('design.freshness'), id: 'ds-freshness' }, freshnessExample(nowMs)),
+    panel({ title: message('design.toolbar'), id: 'ds-toolbar' }, toolbarExample(nowMs)),
+    panel({ title: message('design.focus'), id: 'ds-focus' }, focusExample()),
+    panel({ title: message('design.messages'), id: 'ds-messages' }, messagesExample()),
+    panel({ title: message('design.buttons'), id: 'ds-buttons' }, buttons()),
+    panel({ title: message('design.fields'), id: 'ds-fields' }, fields()),
+    panel({ title: message('design.chips'), id: 'ds-chips' }, chips()),
+    panel({ title: message('design.cards'), id: 'ds-cards' }, specimen(d('card'), card(null, d('cardCopy')), card({ nested: true }, d('nestedCard')))),
+    panel({ title: message('design.table'), id: 'ds-table' }, table({ caption: d('modelsInvented'), head: [d('harness'), d('standard'), d('complex')], rows: [[d('alpha'), 'model-one', 'model-two'], [d('beta'), 'model-three', d('none')]], rowHeader: true })),
+    panel({ title: message('design.tabs'), id: 'ds-tabs' }, tabStates(nowMs)),
+    panel({ title: message('design.notices'), id: 'ds-notices' }, ['info', 'success', 'warning', 'danger'].map((kind) => notice({ kind, title: d('focusNotice', { kind: d(`kind.${kind}`) }) }, d('oneLine')))),
+    panel({ title: message('design.states'), id: 'ds-states' },
+      emptyState({ title: message('design.empty'), text: message('design.startWith'), hint: d('inventedCommand') }),
+      loadingState({ title: message('design.loading'), text: message('design.waiting') }),
+      errorState({ title: message('design.unavailable'), text: message('design.retry') })),
+    panel({ title: message('design.charts'), id: 'ds-charts' },
+      chartPanel({ title: d('dailyBars'), rows: [{ day: '2026-12-10', value: 2 }, { day: '2026-12-11', value: 4 }], freshnessText: d('updatedBeads') }),
+      chartPanel({ title: d('histogram'), rows: [{ label: '1-4 h', value: 3 }, { label: '4-12 h', value: 1 }], freshnessText: d('updatedBeads') }),
+      chartPanel({ title: d('lateSource'), rows: [{ day: '2026-11-01', value: null }, { day: '2026-11-20', value: 1 }], freshnessText: d('updatedTests') }),
+      chartPanel({ title: d('staleChart'), state: 'stale', rows: [{ day: '2026-12-10', value: 2 }], freshnessText: d('staleBeads') }),
+      chartPanel({ title: d('notAvailable'), state: 'unavailable', freshnessText: d('testsUnavailable') }),
+      chartPanel({ title: d('noRecords'), state: 'absent', freshnessText: d('notRecordedHere') }),
+      chartPanel({ title: d('loadingChart'), state: 'loading', freshnessText: d('waitingFirstRead') })),
   ];
 }
 
 registerView('design', {
-  title: 'Design system',
+  title: message('design.title'),
   render(container) {
     container.append(...designNodes());
   },
