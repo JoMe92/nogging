@@ -1102,7 +1102,7 @@ It is an act of the operator or the Orchestration Agent, once: it refuses unless
 the class `orchestrator`; then it checks the address as `--bind` does (loopback is allowed
 too, for a Console reached through a tunnel). Only then does it:
 
-1. record the address and port in `.nogging/state/console/service.json` (mode `0600`);
+1. record the local address and port, plus the Tailscale HTTPS port (default `8443`), in `.nogging/state/console/service.json` (mode `0600`);
 2. write `nogg-console-<slug>.service` into `~/.config/systemd/user/` (or
    `$XDG_CONFIG_HOME/systemd/user/`), with the canonical checkout as working directory;
 3. run `systemctl --user daemon-reload` and `systemctl --user enable --now` on it, and
@@ -1114,18 +1114,23 @@ user lingering (`loginctl enable-linger`) the service stops when you log out.
 
 For phone access, enable the Console service on `127.0.0.1` as shown above, then run
 `nogg console service tailscale enable` at the operator terminal (or through the permitted
-Orchestration Agent). This is a separate, explicit operator action. It checks Tailscale's node
-DNS name and current Serve state, configures the HTTPS root path on port 443 to proxy to the
-loopback listener, then verifies that exact mapping and restarts the Console with the expected
-tailnet host. Tailscale must be connected and tailnet HTTPS certificates must be available.
+Orchestration Agent). This is a separate, explicit operator action. The service defaults to
+HTTPS port `8443`; choose another port with `nogg console service enable --serve-port <port>`.
+It checks Tailscale's node DNS name and current Serve state, configures only the selected
+HTTPS root path to proxy to the loopback listener, then verifies that exact mapping and
+restarts the Console with the expected tailnet host and port. Tailscale must be connected and
+tailnet HTTPS certificates must be available. The default leaves any existing port 443 mapping
+alone. An occupied requested port, an unparseable status or Funnel exposure on the Console's
+own host and port makes setup refuse without changing another mapping. An empty `{}` Serve
+status is a valid starting state.
 If the CLI is unavailable, the node has no verified `*.ts.net` name, HTTPS is unavailable,
-the local service is not active on loopback, the root path belongs to another Serve target,
-or public Funnel state is reported, setup refuses. It does not fall back to HTTP or call the
-Funnel command.
+the local service is not active on loopback, the selected root path belongs to another Serve
+target, status cannot be parsed, or Funnel is enabled on the Console's own host and port,
+setup refuses. It does not fall back to HTTP or call the Funnel command.
 
-After setup, `nogg console login` prints an `https://<node>.<tailnet>.ts.net/` link when the
-recorded loopback service has a verified Serve host. Open it on the phone and complete the
-ordinary one-time login. Tailscale Serve limits network reachability to tailnet policy; the
+After setup, `nogg console login` prints an `https://<node>.<tailnet>.ts.net:<port>/` link when
+the recorded loopback service has a verified Serve host and port. Open it on the phone and
+complete the ordinary one-time login. Tailscale Serve limits network reachability to tailnet policy; the
 Console login remains required. Check `nogg console service tailscale status` after a node or
 tailnet DNS change, then run `tailscale serve status` at the host to inspect all Serve paths.
 The Console checks the exact configured Host and HTTPS Origin itself; it does not infer a
@@ -1134,7 +1139,7 @@ trusted host from forwarded headers.
 `nogg console service tailscale status` reports whether the recorded HTTPS mapping still
 matches Tailscale's Serve status and flags a public Funnel endpoint for this host.
 `nogg console service tailscale disable` removes only the
-Console's `/` mapping on port 443. `nogg console service disable` does this cleanup before
+Console's `/` mapping on its recorded HTTPS port. `nogg console service disable` does this cleanup before
 stopping the local service. Other HTTPS paths and unrelated Serve configuration stay in
 place. If the Console mapping was changed after setup, disable refuses to remove the changed
 target; restore the recorded mapping or remove it in Tailscale first.
@@ -1142,6 +1147,32 @@ Do not use `tailscale serve reset` to remove the Console: it clears every Serve 
 the node. The Console disable path is scoped to its own root path.
 If Tailscale is offline, phone access is unavailable until it reconnects; the Console never
 opens an HTTP fallback.
+
+### Choosing or changing the Serve port
+
+The service's `--port` is the Console's loopback listener; `--serve-port` is the HTTPS port
+Tailscale presents to tailnet devices. They are stored separately. For example, the default
+keeps the local listener at `7480` and serves the phone URL at `8443`:
+
+```bash
+./scripts/nogg console service enable --bind 127.0.0.1 --port 7480 --serve-port 8443
+./scripts/nogg console service tailscale enable
+./scripts/nogg console service tailscale status
+```
+
+To move an existing Console mapping, first remove that mapping, then update the service
+record through the command and enable Serve again:
+
+```bash
+./scripts/nogg console service tailscale disable
+./scripts/nogg console service enable --bind 127.0.0.1 --port 7480 --serve-port 9443
+./scripts/nogg console service tailscale enable
+```
+
+The login link, expected Host, HTTPS Origin and Secure cookies use the selected external
+port. Include it exactly when making requests; another port is refused even when it reaches
+the same loopback listener. A requested port already in use is refused without falling back
+to 443 or altering the existing mapping.
 
 The unit starts `nogg console service run`, which serves exactly the recorded address and
 port. With Tailscale Serve enabled it also checks the configured tailnet Host and Origin,

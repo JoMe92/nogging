@@ -629,25 +629,25 @@ test('service run behind Tailscale Serve checks the HTTPS host and sets Secure l
     probe.signals.emit('SIGTERM');
     assert.equal(await probing, 0);
     writeRecord(h.stateDir, {
-      schema: 1, bind: '127.0.0.1', port, servePort: 8443, unit: h.unit, at: 'x', serveHost: 'console.tailnet.ts.net',
+      schema: 1, bind: '127.0.0.1', port, servePort: 9443, unit: h.unit, at: 'x', serveHost: 'console.tailnet.ts.net',
     });
     const { code } = createLoginCode(h.stateDir, { now: () => T0 });
     const run = io(h, { readCgroup: () => `0::/user.slice/user@1000.service/app.slice/${h.unit}\n` });
     const serving = main(['service', 'run'], run);
     assert.equal(await run.firstLine, `Nogging Console listening on http://127.0.0.1:${port}/`);
 
-    const accepted = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net:8443' } });
+    const accepted = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net:9443' } });
     assert.equal(accepted.status, 200);
     const wrongHost = await send({ port, path: '/', headers: { host: 'attacker.example' } });
     assert.equal(wrongHost.status, 421);
-    const wrongPort = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net:443' } });
+    const wrongPort = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net:8443' } });
     assert.equal(wrongPort.status, 421);
-    const wrongOrigin = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net:8443', origin: `http://console.tailnet.ts.net:8443` } });
+    const wrongOrigin = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net:9443', origin: `http://console.tailnet.ts.net:9443` } });
     assert.equal(wrongOrigin.status, 403);
 
     const body = JSON.stringify({ code });
     const login = await send({ port, method: 'POST', path: '/api/v1/login', body, headers: {
-      host: 'console.tailnet.ts.net:8443', origin: 'https://console.tailnet.ts.net:8443', 'content-type': 'application/json',
+      host: 'console.tailnet.ts.net:9443', origin: 'https://console.tailnet.ts.net:9443', 'content-type': 'application/json',
       'content-length': Buffer.byteLength(body),
     } });
     assert.equal(login.status, 200);
