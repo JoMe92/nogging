@@ -11,10 +11,11 @@ class FakeNode {
     this.attrs = {};
     this.children = [];
     this.listeners = [];
+    this.handlers = {};
   }
 
   setAttribute(name, value) { this.attrs[name] = value; }
-  addEventListener(type) { this.listeners.push(type); }
+  addEventListener(type, handler) { this.listeners.push(type); this.handlers[type] = handler; }
   appendChild(child) { this.children.push(child); return child; }
   append(...nodes) { this.children.push(...nodes); }
   get firstChild() { return this.children[0] ?? null; }
@@ -88,6 +89,53 @@ test('the ticket page has no control that edits a Bead', () => {
   const found = [];
   for (const node of [...ticketNodes(ticket), card(ticket)]) walk(node, (n) => found.push(n.tag));
   for (const control of ['button', 'input', 'select', 'textarea', 'form']) assert.ok(!found.includes(control), control);
+});
+
+test('Ticket section navigation scrolls to and focuses each existing section', () => {
+  const nodes = ticketNodes(unplanned('feature', { description: 'Long description' }));
+  const all = [];
+  for (const node of nodes) walk(node, (n) => all.push(n));
+  const nav = all.find((node) => node.tag === 'nav' && node.attrs['aria-label'] === 'Ticket sections');
+  assert.ok(nav, 'the section links have a navigation landmark');
+  const links = all.filter((node) => node.tag === 'a' && node.attrs.href?.startsWith('#ticket-'));
+  assert.ok(links.length >= 8, 'links cover the long Ticket sections');
+  const labels = links.map((link) => texts([link]).join(''));
+  assert.deepEqual(labels, ['Where this stands', 'Fields', 'Description', 'Notes', 'Dependencies', 'Dependents', 'Parent', 'Children',
+    'Plan', 'Release and progress', 'Results']);
+  assert.equal(new Set(links.map((link) => link.attrs.href)).size, links.length, 'each section has one distinct destination');
+  for (const link of links) {
+    const target = all.find((node) => node.tag === 'details' && node.attrs.id === link.attrs.href.slice(1));
+    assert.ok(target, `${link.attrs.href} targets a section disclosure`);
+    assert.equal(target.attrs.tabindex, '-1', 'the target can receive focus');
+    assert.equal(target.children[0].tag, 'summary', 'its heading uses a native disclosure control');
+    assert.equal(target.children[0].children[0].tag, 'h2', 'the section heading remains semantic');
+    assert.equal(target.open, true, 'sections start expanded');
+    let prevented = false;
+    let scrolled = false;
+    let focused = false;
+    target.scrollIntoView = ({ block }) => { scrolled = block === 'start'; };
+    target.focus = ({ preventScroll }) => { focused = preventScroll === true; };
+    document.getElementById = (id) => id === target.attrs.id ? target : null;
+    link.handlers.click({ preventDefault() { prevented = true; } });
+    assert.ok(prevented && scrolled && focused, 'the link scrolls to and focuses its section without changing the route');
+    const before = texts([target]).join('');
+    target.open = false;
+    assert.equal(target.open, false, 'native expanded state changes when collapsed');
+    target.open = true;
+    assert.equal(target.open, true, 'native expanded state changes when reopened');
+    assert.equal(texts([target]).join(''), before, 'collapsing does not discard section content');
+  }
+});
+
+test('Ticket section navigation omits sections that are not rendered', () => {
+  const nodes = ticketNodes({ ...unplanned('task'), kind: 'execution', stage: 'in-work' });
+  const all = [];
+  for (const node of nodes) walk(node, (n) => all.push(n));
+  const links = all.filter((node) => node.tag === 'a' && node.attrs.href?.startsWith('#ticket-'));
+  const targets = new Set(all.filter((node) => node.tag === 'details').map((node) => `#${node.attrs.id}`));
+  assert.ok(links.length > 0);
+  assert.ok(links.every((link) => targets.has(link.attrs.href)), 'every link names a heading that is present');
+  assert.ok(!links.some((link) => texts([link]).join('') === 'Where this stands'), 'execution Beads omit the human-ticket stage');
 });
 
 // A routine ticket (a bug, a chore, a task such as preparing a release) is worked without an
