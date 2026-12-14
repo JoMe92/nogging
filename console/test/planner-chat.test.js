@@ -77,8 +77,8 @@ test('the byte budget and the Pi quota line', () => {
   assert.equal(messageBytes('ü'), 2);
   const usage = { quota: { harnesses: [{ harness: 'claude', windows: [] },
     { harness: 'pi', state: 'ok', windows: [{ label: '5 h', state: 'known', used_percent: 41.6 }, { label: 'week', state: 'unknown' }] }] } };
-  assert.equal(quotaText(usage), '5 h 42 % used');
-  assert.equal(quotaText({ quota: { harnesses: [{ harness: 'pi', state: 'not_sampled', windows: [] }] } }), 'not sampled yet');
+  assert.equal(quotaText(usage), '5 h 42 % genutzt');
+  assert.equal(quotaText({ quota: { harnesses: [{ harness: 'pi', state: 'not_sampled', windows: [] }] } }), 'noch nicht erfasst');
   assert.equal(quotaText(null), null);
 });
 

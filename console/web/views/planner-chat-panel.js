@@ -53,14 +53,14 @@ export function leavesPin(pinned, choice) {
 /** What a fork into another client carries and may cost, and the owner's two answers. */
 export function consentNodes(preview, on) {
   const to = `${clientLabel(preview.to?.runtime)} ${preview.to?.model ?? ''}`.trim();
-  return notice({ kind: 'warning', title: `Fork this chat into ${to}?` },
-    el('p', null, `Model: ${to} (${preview.to?.provider ?? 'unknown provider'}), instead of ${clientLabel(preview.from?.runtime)} ${preview.from?.model ?? ''}.`),
-    el('p', null, `Context: ${preview.transfer?.turns ?? 0} earlier turns (${preview.transfer?.bytes ?? 0} bytes) go to it as quoted text with your first message.`),
-    el('p', null, `Charges: ${preview.charges ?? 'not known'}`),
+  return notice({ kind: 'warning', title: message('plannerChat.forkTitle', { client: to }) },
+    el('p', null, message('plannerChat.modelInstead', { to, provider: preview.to?.provider ?? message('plannerChat.unknownProvider'), from: `${clientLabel(preview.from?.runtime)} ${preview.from?.model ?? ''}`.trim() })),
+    el('p', null, message('plannerChat.context', { turns: preview.transfer?.turns ?? 0, bytes: preview.transfer?.bytes ?? 0 })),
+    el('p', null, message('plannerChat.charges', { charges: preview.charges ?? message('common.unknown') })),
     ...(preview.notes ?? []).map((note) => el('p', { class: 'planner-chat-meta' }, note)),
     el('div', { class: 'ds-actions' },
-      button({ label: 'Fork and continue there', variant: 'primary', on: { click: () => on.confirmFork() } }),
-      button({ label: 'Keep this chat', variant: 'quiet', on: { click: () => on.cancelFork() } })));
+      button({ label: message('plannerChat.forkContinue'), variant: 'primary', on: { click: () => on.confirmFork() } }),
+      button({ label: message('plannerChat.keepChat'), variant: 'quiet', on: { click: () => on.cancelFork() } })));
 }
 
 /** The client, model and effort choices, or the reason the chat or the chosen client cannot run here. */
@@ -76,7 +76,7 @@ export function controlsNodes({ caps, choice, quota, pinned = null, consent = nu
   if (clients.length > 1) {
     row.push(field({ id: 'planner-chat-client', label: message('plannerChat.client'), control: select({
       name: 'client', value: client.runtime,
-      options: clients.map((c) => ({ value: c.runtime, label: `${clientLabel(c.runtime)}${c.available ? '' : ' (unavailable)'}` })),
+      options: clients.map((c) => ({ value: c.runtime, label: c.available ? clientLabel(c.runtime) : message('plannerChat.unavailableOption', { client: clientLabel(c.runtime) }) })),
       on: { change: (event) => on.client?.(event.target.value) },
     }) }));
   }
@@ -95,14 +95,15 @@ export function controlsNodes({ caps, choice, quota, pinned = null, consent = nu
     on: { change: (event) => on.effort(event.target.value) },
   }) }));
   const nodes = [el('div', { class: 'planner-chat-controls' }, ...row)];
-  nodes.push(el('p', { class: 'planner-chat-meta' }, client.runtime === 'pi'
-    ? `Pi quota: ${quota ?? 'not read yet'}. Tools: ${client.tools.join(', ')} (read only).`
-    : `Charges: ${client.charges ?? 'not known'} Tools: none; ${clientLabel(client.runtime)} sees only what you write.`));
-  for (const mode of (client.modes ?? []).filter((m) => !m.available)) nodes.push(el('p', { class: 'planner-chat-meta' }, `Not offered: ${mode.reason}`));
+  const usageLine = client.runtime === 'pi'
+    ? message('plannerChat.quota', { quota: quota ?? message('plannerChat.notReadYet'), tools: client.tools.join(', ') })
+    : message('plannerChat.clientCharges', { charges: client.charges ?? message('common.unknown'), client: clientLabel(client.runtime) });
+  nodes.push(el('p', { class: 'planner-chat-meta' }, usageLine));
+  for (const mode of (client.modes ?? []).filter((m) => !m.available)) nodes.push(el('p', { class: 'planner-chat-meta' }, message('plannerChat.notOffered', { reason: mode.reason })));
   if (consent) nodes.push(consentNodes(consent, on));
   else if (leavesPin(pinned, choice)) {
-    nodes.push(el('p', { class: 'planner-chat-meta' }, `This chat continues with ${clientLabel(pinned.runtime)} ${pinned.model}; another client or model continues in a fork.`),
-      el('div', { class: 'ds-actions' }, button({ label: `Fork into ${clientLabel(choice.runtime)} ${choice.model}`, variant: 'secondary', on: { click: () => on.forkInto?.() } })));
+    nodes.push(el('p', { class: 'planner-chat-meta' }, message('plannerChat.keepClient')),
+      el('div', { class: 'ds-actions' }, button({ label: message('plannerChat.forkInto', { client: clientLabel(choice.runtime), model: choice.model }), variant: 'secondary', on: { click: () => on.forkInto?.() } })));
   }
   return nodes;
 }
@@ -236,7 +237,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
   /** Fork from the newest finished answer into the chosen client: first the preview, then with its consent. */
   async function forkInto(preview = null) {
     const turn = [...state.turns].reverse().find(canFork);
-    if (!turn) { say('Nothing here can be carried over yet; start a new chat for this client.'); return; }
+    if (!turn) { say(message('plannerChat.carryNothing')); return; }
     const { runtime = 'pi', provider, model } = state.choice ?? {};
     state.forkRequest = preview ? state.forkRequest : newUuid();
     const r = await api.fork(draftId, turn.seq, state.copy?.chat.revision, state.forkRequest,
@@ -268,7 +269,7 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
   async function send(text) {
     if (state.active || !chosenAvailable() || !text.trim() || messageBytes(text) > MESSAGE_MAX_BYTES) return;
     if (leavesPin(state.copy?.chat, state.choice) && state.copy?.chat?.turns > 0) {
-      say('This chat continues with the client and model it started with; fork it to use another one.');
+      say(message('plannerChat.keepClient'));
       return;
     }
     const turn = newTurn(requestFor(draftId, seenTurns(state.copy, state.turns), text), text);

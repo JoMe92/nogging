@@ -20,7 +20,7 @@
   Tests: small (German lookup, English fallback, interpolation and dynamic status wording). Medium (render the primary routes with German UI text, retain source-provided text, and show no raw message keys in empty, error or loaded states).
   Check: console/test/messages.test.js; console/test/chat.test.js; console/test/cockpit.test.js; console/test/session.test.js; console/test/shell.test.js.
 
-- [ ] TASK-CMF-005 [standard] [security] [~760 loc] Use the shared German message table on Planner, Devices and Settings.
+- [x] TASK-CMF-005 [standard] [security] [~760 loc] Use the shared German message table on Planner, Devices and Settings.
   Translate all Console-owned text on private draft, pairing, revocation, device-management, and settings views through the same message table, retaining English fallback and leaving user-authored draft titles unchanged. Keep device placement under Mehr and preserve the existing owner authentication, pairing, revocation, API and audit behavior. Do not add a new server route or auth rule.
   Tests: small (screen labels and device status translation, source titles unchanged). Medium (render enrolled and unenrolled device states, pairing/revocation refusal and Planner draft states in German with existing authorization behavior).
   Check: console/test/messages.test.js; console/test/planner-owner.test.js; console/test/planner-chat.test.js; console/test/settings-request.test.js; scripts/console-planner-owner.test.sh.

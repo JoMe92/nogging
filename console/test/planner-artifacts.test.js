@@ -177,7 +177,7 @@ test('Chat, Plan and Sources tabs switch panes without unmounting the chat', asy
   assert.equal(workspace.panes.chat.hasAttribute('hidden'), true);
   assert.equal(workspace.panes.plan.hasAttribute('hidden'), false);
   assert.equal(tab('Plan').getAttribute('aria-selected'), 'true');
-  tab('Sources').listeners.click[0]();
+  tab('Quellen').listeners.click[0]();
   assert.equal(workspace.panes.sources.hasAttribute('hidden'), false);
   tab('Chat').listeners.click[0]();
   assert.equal(workspace.panes.chat.children[0], transcript);
