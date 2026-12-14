@@ -1,6 +1,6 @@
 # Read-only conversations and local voice evidence
 
-- [ ] TASK-CCH-001 [complex] [~180 loc: bounded hardware benchmark and report, intentionally below the implementation range] Measure local German speech recognition and synthesis on the Raspberry Pi 5 and record reproducible load and latency figures without adding product code.
+- [x] TASK-CCH-001 [complex] [~180 loc: bounded hardware benchmark and report, intentionally below the implementation range] Measure local German speech recognition and synthesis on the Raspberry Pi 5 and record reproducible load and latency figures without adding product code.
   Follow design Decision 1. Run sherpa-onnx with whisper small int8, Moonshine German and Parakeet TDT 0.6B v3 German on real German clips; run Piper thorsten and kerstin synthesis. If time permits, include whisper.cpp base or small as a separately identified low-priority run. Record versions, quantization, board/runtime conditions, clip source/licence and duration, repetitions, startup and per-clip latency, real-time factor, CPU and peak memory/load, failures, and voice licence findings in `docs/research/console-chat-hub-speech-benchmark.md`. Keep audio and generated samples out of Git; do not call cloud speech services or add product code.
   Tests: large (real German clips on Pi 5; verify each candidate completes or has a recorded failure, and report latency, real-time factor, CPU and peak memory/load with conditions).
   Check: scripts/docs-site.test.sh.
