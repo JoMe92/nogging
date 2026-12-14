@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.18.0] - 2026-12-14
+
+### Added
+
+- Make Console chat the phone landing page and show only open items in “Wartet auf dich”. (CMF-001, PR #749; CMF-002, PR #752)
+- Give the Console session page a compact layout without dead controls. (CMF-003, PR #751)
+- Add German messages across the shell, chat, waiting list and session details. (CMF-004, PR #754)
+
+### Changed
+
+- Move operator-terminal checks into their own module without changing behaviour. (CDB-004, PR #746)
+
 ## [3.17.0] - 2026-12-14
 
 ### Added
