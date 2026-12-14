@@ -3,7 +3,8 @@
 //
 // Local first. The owner's phone captures one utterance only after an explicit Dictate action and
 // hands it, as 16 kHz mono 16-bit PCM inside the step-up-protected composer, to this Console. The
-// Console runs the operator's configured local German streaming recognizer once: the audio is
+// Console runs the operator's configured local German recognizer once per utterance (not a streaming
+// recognizer: the whole recorded utterance is recognized after Stop): the audio is
 // written to a private temporary directory (0700, the file 0600), the recognizer reads it, and the
 // directory is removed in every outcome (completion, failure, timeout). The recognized text goes
 // back to the browser as an editable draft; nothing here sends a message.
@@ -13,11 +14,16 @@
 // documented gate result on a representative German phrase set that meets VOICE_GATE: a word
 // error rate and a real-time factor no worse than the gate. A candidate without such a record —
 // Whisper small int8 among them, whose Pi 5 RTF was 1.27–3.06 — leaves voice `unavailable`.
+// The gate figures are attested by the operator, not measured here: the Console checks that they
+// meet VOICE_GATE and that the named report file exists, nothing more.
 //
 // Cloud. A cloud provider exists only when the Product Owner's enablement is recorded in the same
-// file. Even then it is a per-utterance fallback: a request names the provider and carries the
-// owner's consent for that one utterance; without both, no audio leaves this host.
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+// file. Even then it is a per-utterance fallback: after the owner consents in the browser, the
+// Console issues a one-time consent nonce (bound to the session, device, origin and provider, short
+// lived) and the cloud request must carry it; the nonce is spent by that one request, so a consent
+// can never be replayed for another utterance. Without it, no audio leaves this host.
+import { randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createRecognizerRunner } from './nogg-client.js';
@@ -30,6 +36,9 @@ export const MAX_SECONDS = 30;
 export const MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * MAX_SECONDS;
 export const RECOGNIZE_TIMEOUT_MS = 20_000;
 export const TEXT_MAX_BYTES = 4096;
+export const CONSENT_TTL_MS = 60_000;
+const CONSENT_MAX = 64;
+const NONCE = /^[0-9a-f]{64}$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,63}$/;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
@@ -74,7 +83,7 @@ export function gatePassed(gate) {
   return Number.isFinite(wer) && wer >= 0 && wer <= VOICE_GATE.maxWer
     && Number.isFinite(rtf) && rtf > 0 && rtf <= VOICE_GATE.maxRtf
     && Number.isInteger(phrases) && phrases >= VOICE_GATE.minPhrases
-    && typeof report === 'string' && report.length > 0;
+    && typeof report === 'string' && isAbsolute(report) && existsSync(report);
 }
 
 /** A cloud fallback only with the Product Owner's recorded enablement, a named provider and HTTPS. */
@@ -182,4 +191,67 @@ export async function recognizeInCloud(cloud, pcm, { fetch = globalThis.fetch, t
   } catch {
     return { ok: false, code: 'recognition_failed' };
   }
+}
+
+/**
+ * One-time cloud consents of one Console process: one nonce per consented utterance.
+ * @param {{now?: () => number, ttlMs?: number}} [options]
+ */
+export function createConsents({ now = Date.now, ttlMs = CONSENT_TTL_MS } = {}) {
+  /** @type {Map<string, {binding: string, expiresAt: number}>} */
+  const nonces = new Map();
+  const key = ({ sessionId, device, origin, provider }) => JSON.stringify([String(sessionId ?? ''), String(device ?? ''),
+    String(origin ?? ''), String(provider ?? '')]);
+  return {
+    issue(who) {
+      const at = now();
+      for (const [id, entry] of nonces) if (entry.expiresAt <= at) nonces.delete(id);
+      while (nonces.size >= CONSENT_MAX) nonces.delete(nonces.keys().next().value);
+      const id = randomBytes(32).toString('hex');
+      nonces.set(id, { binding: key(who), expiresAt: at + ttlMs });
+      return id;
+    },
+    /** Spend a nonce: a presented, known nonce is gone afterwards, whatever the outcome. */
+    consume(id, who) {
+      if (typeof id !== 'string' || !NONCE.test(id)) return false;
+      const entry = nonces.get(id);
+      nonces.delete(id);
+      return Boolean(entry) && entry.expiresAt > now() && entry.binding === key(who);
+    },
+    get size() { return nonces.size; },
+  };
+}
+
+/** The fields of a consent request, or a refusal. */
+export function parseConsentBody(body) {
+  let doc;
+  try { doc = JSON.parse(body ? body.toString('utf8') : ''); } catch { return bad('a consent takes a JSON object'); }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('a consent takes a JSON object');
+  if (Object.keys(doc).some((k) => !['step_up', 'provider'].includes(k))) return bad('a consent takes only step_up, provider');
+  if (typeof doc.provider !== 'string' || !doc.provider) return bad('a consent names the provider');
+  return { ok: true, stepUp: typeof doc.step_up === 'string' ? doc.step_up : '', provider: doc.provider };
+}
+
+/**
+ * Remove the voice temporary directories a crashed Console left behind (raw audio must not
+ * outlive its utterance). Only this user's `nogg-voice-*` directories older than `minAgeMs` go, so
+ * a dictation of another Console process running right now is left alone.
+ * @returns {number} how many directories were removed
+ */
+export function sweepVoiceTemp({ tmp = tmpdir(), now = Date.now, minAgeMs = 2 * RECOGNIZE_TIMEOUT_MS } = {}) {
+  let removed = 0;
+  let names;
+  try { names = readdirSync(tmp); } catch { return 0; }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  for (const name of names) {
+    if (!name.startsWith('nogg-voice-')) continue;
+    const path = join(tmp, name);
+    try {
+      const info = lstatSync(path);
+      if (!info.isDirectory() || (uid !== null && info.uid !== uid) || now() - info.mtimeMs < minAgeMs) continue;
+      rmSync(path, { recursive: true, force: true });
+      removed += 1;
+    } catch { /* gone meanwhile or not ours */ }
+  }
+  return removed;
 }

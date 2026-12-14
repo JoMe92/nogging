@@ -297,8 +297,8 @@ outcome. Neither audio nor recognized text is logged, audited or stored; the bro
 copy afterwards.
 
 **Choosing the recognizer.** The Console ships no model and downloads none, ever, on microphone
-use. The operator installs a German-capable local streaming recognizer (for example the Moonshine
-German streaming runtime or Parakeet TDT through sherpa-onnx, which the
+use. The operator installs a German-capable local recognizer (for example the Moonshine
+German runtime or Parakeet TDT through sherpa-onnx, which the
 Pi 5 speech benchmark (`docs/research/console-chat-hub-speech-benchmark.md` in the Nogging repository) timed) and records it in
 `voice.json` in the Console state directory:
 
@@ -314,7 +314,10 @@ text on stdout. Voice is offered only when the model path exists and the recorde
 on at least 20 representative German phrases (owner-style instructions with names, numbers and
 technical words), measured on the delivery host, a word error rate of at most 15 % and a
 real-time factor of at most 0.75. The benchmark is timing evidence only; it scored no accuracy,
-so its numbers do not pass the gate. Whisper small int8 (RTF 1.27–3.06 on the Pi 5) fails the
+so its numbers do not pass the gate. The gate figures are **operator-attested**: the Console does
+not measure them, it only checks that the recorded figures meet the gate and that `report` names
+an existing file (an absolute path) on this host. Recognition is utterance-at-a-time, not
+streaming: the recorded utterance is recognized once after Stop. Whisper small int8 (RTF 1.27–3.06 on the Pi 5) fails the
 latency criterion and is not shipped for live dictation. Without an accepted recognizer the
 composer reads "Dictation is unavailable" and typing works as before;
 `GET /api/v1/planner/chat-voice/status` reports the reason (`not_configured`, `not_german`,

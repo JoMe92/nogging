@@ -172,7 +172,9 @@ export function createDictateControl({ stepUp, getDraft, setDraft, post, status,
     }
     if (!cloud) return { ok: false, code: 'local_unavailable' };
     if (!deps.confirm(msg('voice.consent', { provider: cloud }))) return { ok: false, code: 'consent_declined' };
-    const answer = await post('/api/v1/planner/chat-voice/dictate', { step_up: stepUp(), audio, via: 'cloud', consent: cloud });
+    const granted = await post('/api/v1/planner/chat-voice/consent', { step_up: stepUp(), provider: cloud });
+    if (granted.status !== 200 || typeof granted.body?.consent !== 'string') return { ok: false, code: granted.body?.error?.code ?? 'recognition_failed' };
+    const answer = await post('/api/v1/planner/chat-voice/dictate', { step_up: stepUp(), audio, via: 'cloud', consent: granted.body.consent });
     if (answer.status === 200 && typeof answer.body.text === 'string') return { ok: true, text: answer.body.text };
     return { ok: false, code: answer.body?.error?.code ?? 'recognition_failed' };
   }

@@ -9,10 +9,13 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
-  MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, voiceStatus,
+  MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, sweepVoiceTemp, voiceStatus,
 } from '../server/chat-voice.js';
 import { createStepUps } from '../server/chat-send.js';
+import { createRecognizerRunner } from '../server/nogg-client.js';
+import { utimesSync } from 'node:fs';
 import { createLoginCode } from '../server/login-codes.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
@@ -28,7 +31,7 @@ const NOW = Date.parse('2026-12-14T12:00:00Z');
 const SECRET = Buffer.alloc(32, 9);
 const TARGET = 'nogg-orchestrator-demo';
 const SPOKEN = 'Bitte prüfe den Build';
-const GATE = { wer: 0.08, rtf: 0.4, phrases: 40, report: 'docs/console.md#dictation' };
+const GATE = { wer: 0.08, rtf: 0.4, phrases: 40, report: fileURLToPath(import.meta.url) };
 const cleanups = [];
 after(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
 
@@ -60,7 +63,8 @@ test('a local recognizer is offered only in German, with an existing model and a
   assert.equal(checkLocal({ ...local, command: 'recognize' }).reason, 'bad_config', 'an absolute command only');
   // The Pi 5 benchmark's Whisper small int8: too slow for live dictation, and no accuracy score.
   assert.equal(checkLocal({ ...local, name: 'Whisper small int8', gate: { ...GATE, rtf: 1.273 } }).reason, 'gate_not_passed');
-  for (const gate of [undefined, { ...GATE, wer: 0.3 }, { ...GATE, phrases: 5 }, { ...GATE, report: '' }, { rtf: 0.2 }]) {
+  for (const gate of [undefined, { ...GATE, wer: 0.3 }, { ...GATE, phrases: 5 }, { ...GATE, report: '' }, { ...GATE, report: 'docs/console.md' },
+    { ...GATE, report: join(tmpdir(), 'nogg-no-such-gate-report.md') }, { rtf: 0.2 }]) {
     assert.equal(gatePassed(gate), false, JSON.stringify(gate));
   }
   assert.equal(gatePassed(GATE), true);
@@ -187,7 +191,8 @@ test('the cloud fallback names the provider and asks per utterance; declining se
   const control = createDictateControl({
     stepUp: () => 'g', getDraft: () => draft, setDraft: (v) => { draft = v; },
     status: { local: { available: false, reason: 'gate_not_passed' }, cloud: { available: true, provider: 'Example STT' } },
-    post: async (path, body) => { posts.push(body); return { status: 200, body: { text: 'aus der Cloud' } }; },
+    post: async (path, body) => { posts.push({ path, ...body });
+      return { status: 200, body: path.endsWith('/consent') ? { consent: 'n'.repeat(64) } : { text: 'aus der Cloud' } }; },
     deps: { media: stubMedia(), confirm: (text) => { confirms.push(text); return answerConsent; } },
   });
   await click(findAll(control.node, hasCls('chat-voice-start'))[0]);
@@ -200,15 +205,17 @@ test('the cloud fallback names the provider and asks per utterance; declining se
   await click(findAll(control.node, hasCls('chat-voice-start'))[0]);
   await click(findAll(control.node, hasCls('chat-voice-stop'))[0]);
   assert.equal(confirms.length, 2, 'consent is asked again for the next utterance');
-  assert.deepEqual(Object.keys(posts[0]).sort(), ['audio', 'consent', 'step_up', 'via']);
-  assert.equal(posts[0].via, 'cloud');
-  assert.equal(posts[0].consent, 'Example STT');
+  assert.deepEqual(posts[0], { path: '/api/v1/planner/chat-voice/consent', step_up: 'g', provider: 'Example STT' },
+    'the consent is first exchanged for a one-time nonce, without audio');
+  assert.deepEqual(Object.keys(posts[1]).sort(), ['audio', 'consent', 'path', 'step_up', 'via']);
+  assert.equal(posts[1].via, 'cloud');
+  assert.equal(posts[1].consent, 'n'.repeat(64), 'the dictation carries the nonce, not the provider name');
   assert.equal(draft, 'Schon da aus der Cloud');
 });
 
 // --- medium: the composer against a real server ------------------------------------------------
 
-async function startConsole({ voice, cloudCalls }) {
+async function startConsole({ voice, cloudCalls, recognize = undefined }) {
   const root = scratch();
   const stateDir = join(root, '.nogging', 'state', 'console');
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -220,7 +227,8 @@ async function startConsole({ voice, cloudCalls }) {
   const server = createConsoleServer({
     address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [chatSendRoute, chatVoiceRoute, plannerRoute],
     deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, now: () => NOW,
-      recognizeInCloud: async () => { cloudCalls.push(1); return { ok: true, text: 'cloud' }; } },
+      recognizeInCloud: async () => { cloudCalls.push(1); return { ok: true, text: 'cloud' }; },
+      ...(recognize ? { recognizeLocally: recognize } : {}) },
   });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
@@ -310,5 +318,92 @@ test('without an accepted recognizer the composer says so, and the server refuse
   const noGrant = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ audio, via: 'local' }) });
   assert.equal((await noGrant.json()).error.code, 'step_up_required');
   assert.deepEqual(cloudCalls, []);
+  assert.equal((await (await where.fetchAs('/api/v1/planner/chat-voice/consent', { method: 'POST',
+    body: JSON.stringify({ step_up: flow.stepUp, provider: 'Example STT' }) })).json()).error.code, 'cloud_disabled');
   assert.ok(ROUTES.indexOf(chatVoiceRoute) < ROUTES.indexOf(plannerRoute), 'the voice route sits before the planner route');
+});
+
+test('a cloud consent is a one-time nonce: the provider name is refused and a spent nonce is not replayed', async () => {
+  const fx = fixture();
+  const cloudCalls = [];
+  const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
+  const where = await startConsole({ voice: { local: { ...fx.local, gate: { ...GATE, rtf: 1.273 } }, cloud }, cloudCalls });
+  const { flow } = await composer(where, stubMedia());
+  const audio = Buffer.alloc(32).toString('base64');
+  const post = async (kind, body) => where.fetchAs(`/api/v1/planner/chat-voice/${kind}`, { method: 'POST', body: JSON.stringify(body) });
+  const dictate = (consent) => post('dictate', { step_up: flow.stepUp, audio, via: 'cloud', consent });
+  assert.equal((await (await dictate('Example STT')).json()).error.code, 'consent_required', 'the provider name is no consent');
+  assert.equal((await (await post('consent', { provider: 'Example STT' })).json()).error.code, 'step_up_required');
+  assert.equal((await (await post('consent', { step_up: flow.stepUp, provider: 'Other' })).json()).error.code, 'wrong_provider');
+  const granted = await post('consent', { step_up: flow.stepUp, provider: 'Example STT' });
+  assert.equal(granted.status, 200);
+  const { consent } = await granted.json();
+  assert.match(consent, /^[0-9a-f]{64}$/);
+  assert.equal((await dictate(consent)).status, 200);
+  assert.equal((await (await dictate(consent)).json()).error.code, 'consent_required', 'a spent consent is not replayed');
+  assert.equal(cloudCalls.length, 1);
+});
+
+test('a consent nonce expires and is bound to its session, device, origin and provider', () => {
+  let at = NOW;
+  const consents = createConsents({ now: () => at, ttlMs: 1000 });
+  const who = { sessionId: 's', device: 'd', origin: 'o', provider: 'P' };
+  const id = consents.issue(who);
+  assert.equal(consents.consume(id, { ...who, device: 'x' }), false);
+  assert.equal(consents.consume(id, who), false, 'a refused nonce is spent too');
+  const late = consents.issue(who);
+  at += 1000;
+  assert.equal(consents.consume(late, who), false, 'expired');
+  assert.equal(consents.consume(consents.issue(who), who), true);
+  assert.equal(consents.consume('nope', who), false);
+});
+
+test('one dictation at a time: a concurrent one is refused while the first is recognized', async () => {
+  const fx = fixture();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [],
+    recognize: async () => { await gate; return { ok: true, text: 'eins' }; } });
+  const { flow } = await composer(where, stubMedia());
+  const audio = Buffer.alloc(32).toString('base64');
+  const dictate = () => where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  const first = dictate();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const second = await dictate();
+  assert.equal(second.status, 429);
+  assert.equal((await second.json()).error.code, 'voice_busy');
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await dictate()).status, 200, 'free again afterwards');
+});
+
+test('a recognizer timeout kills its whole process group', { skip: process.platform === 'win32' }, async () => {
+  const dir = scratch();
+  const pidFile = join(dir, 'helper.pid');
+  const command = join(dir, 'recognize');
+  writeFileSync(command, `#!/bin/sh\nsleep 8 &\necho $! > '${pidFile}'\nwait\n`);
+  chmodSync(command, 0o700);
+  const started = Date.now();
+  await assert.rejects(createRecognizerRunner()(command, [], { timeoutMs: 300 }));
+  assert.ok(Date.now() - started < 4000, 'the timeout does not wait for a helper still holding the output');
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // gone, or a zombie waiting for its new parent to reap it
+  const alive = (() => { try { return !/\) Z /.test(readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; } })();
+  if (!existsSync('/proc/self/stat')) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  else assert.equal(alive, false, 'the helper the recognizer started is gone too');
+});
+
+test('stale voice temporary directories are swept at startup; fresh and foreign ones stay', () => {
+  const tmp = scratch();
+  const stale = join(tmp, 'nogg-voice-old');
+  const fresh = join(tmp, 'nogg-voice-new');
+  const other = join(tmp, 'something-else');
+  for (const d of [stale, fresh, other]) { mkdirSync(d); writeFileSync(join(d, 'utterance.wav'), 'RIFF'); }
+  const old = new Date(NOW - 10 * 60_000);
+  for (const d of [stale, other]) utimesSync(d, old, old);
+  utimesSync(fresh, new Date(NOW), new Date(NOW));
+  assert.equal(sweepVoiceTemp({ tmp, now: () => NOW }), 1);
+  assert.deepEqual(readdirSync(tmp).sort(), ['nogg-voice-new', 'something-else']);
+  assert.equal(sweepVoiceTemp({ tmp: join(tmp, 'missing') }), 0);
 });

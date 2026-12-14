@@ -26,6 +26,7 @@ import { createLive } from '../server/live.js';
 import * as service from '../server/service.js';
 import { tailscaleDisable, tailscaleEnable, tailscaleStatus } from '../server/tailscale-serve.js';
 import { NotBuilt } from '../server/not-built.js';
+import { sweepVoiceTemp } from '../server/chat-voice.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WEB_DIR = join(HERE, '..', 'web');
@@ -238,6 +239,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     err(`nogg console: cannot prepare the login secret in ${stateDir}: ${error.message}`);
     return 1;
   }
+  sweepVoiceTemp(); // raw audio a crashed Console left in /tmp does not outlive it
   const sessionsSource = createSessionsSource({ nogg });
   const live = createLive({ nogg, sessionsSource });
   const assets = loadAssets(WEB_DIR);
