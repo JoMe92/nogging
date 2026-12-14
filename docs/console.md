@@ -407,7 +407,10 @@ in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens ar
 
 ## Dashboard
 
-Dashboard (`#/dashboard`) is the read-only Work history. The range and grouping live in the address:
+The standalone dashboard server is retired. `nogg dashboard` refuses with exit 2 and points here;
+`nogg dashboard status` and `nogg dashboard service disable` remain available to inspect and end an
+older exposure. Start the Console with `nogg console`, then open Dashboard (`#/dashboard`) for the
+read-only Work history. Its range and grouping live in the address:
 `?range=30d|90d|all&group=day|week`. Changing a selector updates the address, so it can be bookmarked
 or shared. **Work** shows Beads by status (each status opens the Board filtered to that status and all
 kinds), project age, closed Beads over time and by change, and cycle and lead time. Cycle and lead
@@ -416,7 +419,8 @@ days before its first recorded close are gaps, not zeroes. A source line reports
 source state. Failed reads keep the last answer visibly stale, and unavailable, absent and loading
 states are labelled. Each chart has a Table view, which also works on a phone.
 
-The page reads `nogg api insights` from a shared Console refresher. Every browser sees the same read;
+The page reads `nogg api insights` from a shared Console refresher. The API also serves the ticket's
+Work record through `nogg api work-record <id>`; see [Console API](console-api.md#insights). Every browser sees the same read;
 the refresher polls every five minutes only while a Dashboard browser is open. It does not create or
 change Beads. The Work page also shows activity per UTC day or week: Beads created and closed,
 commits, sessions started and test runs. Each series starts at its own first record; earlier dates are

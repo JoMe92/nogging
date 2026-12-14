@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Fixed
+
+- Include the Dashboard API verbs in packed installs, serve both Console Dashboard pages, and direct the retired `nogg dashboard` command to the Console. (CDB-007)
+
 ## [3.18.0] - 2026-12-14
 
 ### Added

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import console_api_evidence as evidence
+import dashboard_cache as cache
 import dashboard_model as model
 
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")

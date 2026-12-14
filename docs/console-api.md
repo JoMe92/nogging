@@ -532,6 +532,8 @@ id pattern is the error `unknown_ticket` (exit 1) before any `bd`, `git` or Dolt
 No owner, author, assignee, command, working directory, host or process id is returned. Schema
 `schemas/console-api/v1/work-record.schema.json`, example
 `schemas/console-api/v1/examples/work-record.json`.
+The packed install includes this verb and the Dashboard pages; the retired standalone `nogg dashboard`
+server is not part of this API. See [Dashboard in the Console guide](console.md#dashboard).
 
 ## insights
 
