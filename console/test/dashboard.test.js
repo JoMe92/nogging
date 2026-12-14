@@ -46,11 +46,11 @@ test('weekly activity keeps UTC weeks and source gaps', () => {
   assert.deepEqual(groupedSeries(['2026-11-01', '2026-11-02', '2026-11-03'], [null, 2, 1], 'week'), [
     { day: '2026-10-26', value: null }, { day: '2026-11-02', value: 3 },
   ]);
-  assert.match(projectAgeText({ basis: 'first_bead', age_days: 9 }), /first Bead; Git is not available/);
+  assert.match(projectAgeText({ basis: 'first_bead', age_days: 9 }), /ersten Bead; Git ist nicht verfügbar/);
   const work = dashboardNodes({ reply: { data: example.data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'work', group: 'week' });
-  assert.match(textOf(work), /Beads created per week/);
-  assert.match(textOf(work), /Sessions started per week/);
-  assert.match(textOf(work), /Test runs per week/);
+  assert.match(textOf(work), /Erstellte Beads pro Woche/);
+  assert.match(textOf(work), /Gestartete Sitzungen pro Woche/);
+  assert.match(textOf(work), /Testläufe pro Woche/);
 });
 
 test('Usage history shows partial commit counts and links back from current pages', () => {
@@ -67,8 +67,8 @@ test('Usage history shows partial commit counts and links back from current page
       periods: { '30d': { stages: [{ stage: 'full', runs: 0, failures: 0, total_seconds: null, median_seconds: null }] } }, days: [] },
   };
   const history = dashboardNodes({ reply: { data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'usage' });
-  assert.match(textOf(history), /counted 1,200 of 3,400 commits/);
-  assert.match(textOf(history), /No run/);
+  assert.match(textOf(history), /1,200 von 3,400 Commits gezählt/);
+  assert.match(textOf(history), /Kein Lauf/);
   assert.ok(findAll(history, (node) => node.tag === 'a').some((node) => node.getAttribute('href') === '#/cockpit/usage'));
   const usage = usageNodes({ reply: { data: { quota: {}, tokens: {} }, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, Date.now());
   const delivery = deliveryNodes({ reply: { data: { sections: {} }, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, Date.now());
@@ -91,8 +91,8 @@ test('a host without session records keeps the other history panels available', 
       days: [{ day: '2026-12-14', seconds: 4, runs: 1, failures: 0 }] },
   };
   const nodes = dashboardNodes({ reply: { data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'usage' });
-  assert.match(textOf(nodes), /Not available here/);
-  assert.match(textOf(nodes), /Test time by stage/);
+  assert.match(textOf(nodes), /Hier nicht verfügbar/);
+  assert.match(textOf(nodes), /Testzeit nach Stufe/);
   assert.match(textOf(nodes), /2026-12-144/);
 });
 

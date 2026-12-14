@@ -1,5 +1,6 @@
 // Pure view models for the Dashboard's Work page. All day keys are UTC, and a null before the
 // source floor stays a gap rather than becoming a zero.
+import { message } from './messages.js';
 export const DASHBOARD_RANGES = Object.freeze(['30d', '90d', 'all']);
 export const DASHBOARD_GROUPS = Object.freeze(['day', 'week']);
 export const DASHBOARD_STATUSES = Object.freeze(['open', 'in_progress', 'blocked', 'deferred', 'closed']);
@@ -36,20 +37,20 @@ export function groupedSeries(days, values, group = 'day') {
 }
 
 export function freshnessLine(data, fetchedAt, stale = false) {
-  const sources = Object.entries(data?.sources ?? {}).map(([name, source]) => `${name}: ${source.state}${source.reason ? ` (${source.reason})` : ''}`);
-  const prefix = fetchedAt ? `Updated ${fetchedAt}` : 'Not updated yet';
-  return [stale ? `Stale · ${prefix}` : prefix, sources.length ? `Sources: ${sources.join(', ')}` : null].filter(Boolean).join(' · ');
+  const sources = Object.entries(data?.sources ?? {}).map(([name, source]) => `${name}: ${message(`dashboard.sourceState.${source.state}`)}${source.reason ? ` (${source.reason})` : ''}`);
+  const prefix = fetchedAt ? message('dashboard.freshnessUpdated', { at: fetchedAt }) : message('dashboard.freshnessMissing');
+  return [stale ? `${message('dashboard.stale')} · ${prefix}` : prefix, sources.length ? `${message('dashboard.sources')}: ${sources.join(', ')}` : null].filter(Boolean).join(' · ');
 }
 
 export function rangeLabel(range) {
-  return ({ '30d': '30 days', '90d': '90 days', all: 'All history' })[range] ?? '30 days';
+  return ({ '30d': message('dashboard.days', { count: 30 }), '90d': message('dashboard.days', { count: 90 }), all: message('dashboard.allHistory') })[range] ?? message('dashboard.days', { count: 30 });
 }
 
 export function projectAgeText(project) {
-  if (!project || project.age_days === null) return 'Project age is not available.';
-  if (project.basis === 'first_bead') return `${project.age_days} days since the first Bead; Git is not available.`;
-  if (project.basis === 'root_commit') return `${project.age_days} days since the root commit.`;
-  return 'Project age is not available.';
+  if (!project || project.age_days === null) return message('dashboard.projectAgeUnavailable');
+  if (project.basis === 'first_bead') return message('dashboard.ageSinceBead', { count: project.age_days });
+  if (project.basis === 'root_commit') return message('dashboard.ageSinceCommit', { count: project.age_days });
+  return message('dashboard.projectAgeUnavailable');
 }
 
 export function durationRows(block) {
@@ -57,7 +58,7 @@ export function durationRows(block) {
 }
 
 export function changeRows(block) {
-  const rows = Array.isArray(block?.rows) ? block.rows.map((row) => ({ label: row.change ?? 'No change', value: row.closed })) : [];
-  if (block?.other) rows.push({ label: `Other (${block.other.changes} changes)`, value: block.other.closed });
+  const rows = Array.isArray(block?.rows) ? block.rows.map((row) => ({ label: row.change ?? message('dashboard.noChange'), value: row.closed })) : [];
+  if (block?.other) rows.push({ label: message('dashboard.otherChanges', { count: block.other.changes }), value: block.other.closed });
   return rows;
 }
