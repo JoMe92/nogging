@@ -492,6 +492,27 @@ session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
 leading punctuation) or the Console answers 404 without starting a process.
 Output, like every agent string, is shown as text.
 
+Claude and Codex orchestrator session details also link to a Conversation
+view (#/chat/<name>). The view reads only the transcript bound to that
+recorded session. It shows the first and latest message, ordered sender-labeled
+messages, and a visible unread marker. The transcript is a bounded snapshot of
+up to 100 messages from the latest 2 MiB; a reconnect asks for the bounded gap
+after the Console's cursor and reloads a snapshot if that cursor has expired.
+Unsafe controls are stripped, message text is size-limited, and markup is
+displayed literally.
+Secret redaction is best-effort; a pasted credential can still appear in the
+transcript.
+
+The unread cursor is stored in this Console's browser storage and keyed by
+session, runtime and conversation id. On a phone, new messages scroll smoothly
+only when the reader is already at the bottom; while reviewing older messages,
+the view preserves the scroll position and shows the unread count. Desktop
+updates preserve the reading position. The view has no composer or session
+control, and its GET-only routes never send, steer, wake, stop or launch a
+session. The server reads Claude JSONL or Codex rollout records only through
+the read-only nogg api chat boundary; it never scrapes a terminal pane or
+reads another session's transcript. See the Console API, console-api.md#chat.
+
 ## Settings
 
 Settings (`#/settings`) is read-only except for one form, the settings request on "Models per

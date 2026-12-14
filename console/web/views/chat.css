@@ -1,0 +1,26 @@
+/* The conversation view: bounded messages scroll inside their own pane, even on a phone. */
+.chat-read-only-note { color: var(--text-2); }
+.chat-status { min-height: 1.5em; color: var(--text-2); }
+.chat-panel { display: grid; gap: var(--space-4); }
+.chat-summary { margin: 0; }
+.chat-boundaries { display: grid; gap: var(--space-3); }
+.chat-boundary h3 { margin: 0 0 var(--space-1); font-size: var(--type-2); color: var(--text-2); }
+.chat-boundary-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-message-sender { margin: 0 0 var(--space-1); font-weight: var(--weight-bold); }
+.chat-unread { margin: var(--space-3) 0 0; font-weight: var(--weight-bold); }
+.chat-pane {
+  height: min(60vh, 32rem);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.chat-messages { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
+.chat-message { min-width: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--surface-1); }
+.chat-message-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-message.is-unread { border-inline-start: var(--space-1) solid var(--accent); }
+.chat-unread-marker { padding: var(--space-2); text-align: center; color: var(--text-2); border-block: 1px solid var(--border); }
+.detail-chat-link { margin: 0 0 var(--space-3); }

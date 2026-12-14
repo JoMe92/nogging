@@ -33,7 +33,6 @@ test('Dashboard navigation and range survive reload, and offer no 7-day range', 
   assert.ok(!dashboardNodes({ reply: { data: example.data }, loaded: true }, { range: '30d', group: 'day' })
     .some((node) => textOf(node).includes('7 days')));
 });
-
 test('a status tile opens the Board filtered to that status and every kind', () => {
   assert.equal(statusHref('blocked'), '#/board?status=blocked&kind=all');
   assert.deepEqual(parseRoute(statusHref('blocked')), { view: 'board', params: { status: 'blocked', kind: 'all' } });
@@ -109,4 +108,3 @@ test('ten Dashboard browsers share one read; no browser means no scheduled read'
   assert.equal(reads, 1, 'source idles after the last Dashboard visitor');
   source.stop();
 });
-
