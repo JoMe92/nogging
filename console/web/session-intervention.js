@@ -179,18 +179,19 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
 
   function update(data) {
     model = interventionModel(data);
+    node.hidden = !model.active;
     clear(node);
     node.append(el('h2', { id: 'intervention-title' }, 'Intervene in this task'));
-    if (!model.active) {
-      node.append(notice({ kind: 'info', title: 'No action available' }, model.reason));
-    } else {
-      node.append(el('p', { class: 'ds-hint' }, `Lead ${model.session}, task ${model.task} on ${model.bead}. Guidance is limited to this task.`));
+    if (model.active) {
+      const explanation = el('details', { class: 'session-intervention-explanation' },
+        el('summary', null, 'About these actions'),
+        el('p', { class: 'ds-hint' }, `Lead ${model.session}, task ${model.task} on ${model.bead}. Guidance is limited to this task.`),
+        el('p', { class: 'ds-hint' }, 'A scope decision opens a new private draft using only these IDs. ',
+          el('a', { href: '#/planner' }, 'Open Planner')));
+      node.append(explanation);
       node.append(inputField, controls);
       controls.append(guide, stop);
       node.append(handoff);
-      const scope = el('p', { class: 'ds-hint' }, 'A scope decision opens a new private draft using only these IDs. ',
-        el('a', { href: '#/planner' }, 'Open Planner'));
-      node.append(scope);
       if (model.worktree.state === 'dirty') {
         node.append(notice({ kind: 'warning', title: 'Uncommitted work will be preserved' }, model.worktree.paths.join(', ') || 'Changed files are present.'));
       } else if (model.worktree.state === 'clean') {
@@ -199,7 +200,6 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
       node.append(status);
       sync();
     }
-    if (!model.active) node.append(status);
   }
 
   update(null);
