@@ -22,7 +22,7 @@
 
 ## 3. P2: Board and phone interactions
 
-- [ ] TASK-CUX-005 [standard] [~240 loc: focused Board controls slice] P2: Board card actions are visibly button-like and consistently arranged. When ticket creation is unavailable, the form explains the missing or invalid requirement; Create becomes available after valid input.
+- [x] TASK-CUX-005 [standard] [~240 loc: focused Board controls slice] P2: Board card actions are visibly button-like and consistently arranged. When ticket creation is unavailable, the form explains the missing or invalid requirement; Create becomes available after valid input.
   Tests: small (Console, in-process): “Card actions are recognizable keyboard controls”; “Create explains the invalid requirement”; “Valid ticket fields enable Create”.
   Check: scripts/console.test.sh.
 

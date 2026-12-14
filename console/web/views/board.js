@@ -60,7 +60,7 @@ const busy = new Map();
 export function cardControlsNode(ticket, column, onAct, running = busy.get(ticket.id)) {
   const controls = cardControls(ticket, column);
   const buttons = controls.map((control) => button({
-    label: control.label, variant: control.drop ? 'danger' : 'quiet', class: 'card-control',
+    label: control.label, variant: control.drop ? 'danger' : 'secondary', class: 'card-control',
     disabled: running !== undefined, busy: running === control.id, busyLabel: `${control.label}…`,
     title: control.title ?? control.label, 'aria-label': `${control.title ?? control.label}: ${ticket.id}`,
     on: { click: () => onAct(ticket, control) },
@@ -180,7 +180,7 @@ export function columnsNodes(tickets, onPick, onAct = null) {
  */
 export function newTicketForm({ isClosed, onCreated }) {
   const toggle = button({ label: 'New ticket', variant: 'primary', class: 'new-ticket-toggle', 'aria-expanded': 'false', 'aria-controls': 'new-ticket' });
-  const title = input({ name: 'title', autocomplete: 'off', required: true, maxlength: '400' });
+  const title = input({ name: 'title', autocomplete: 'off', required: true, maxlength: '200' });
   const description = textarea({ name: 'description', rows: '6' });
   const type = selectNode({ name: 'type', value: DEFAULTS.type, options: TYPES.map((value) => ({ value, label: value })) });
   const priority = selectNode({ name: 'priority', value: String(DEFAULTS.priority),
@@ -195,10 +195,8 @@ export function newTicketForm({ isClosed, onCreated }) {
   const values = () => ({ title: title.value, description: description.value, type: type.value, priority: Number(priority.value) });
   const check = () => {
     const facts = formFacts(values());
-    // A field says what is wrong with it once something is typed; an untouched form stays quiet.
-    const touched = title.value !== '' || description.value !== '';
-    setField(titleField, { counter: facts.titleCount, problem: touched ? facts.problems.title ?? '' : '' });
-    setField(descriptionField, { counter: facts.descriptionCount, problem: touched ? facts.problems.description ?? '' : '' });
+    setField(titleField, { counter: facts.titleCount, problem: facts.problems.title ?? '' });
+    setField(descriptionField, { counter: facts.descriptionCount, problem: facts.problems.description ?? '' });
     create.disabled = running || !facts.ready;
     return facts;
   };
@@ -213,7 +211,10 @@ export function newTicketForm({ isClosed, onCreated }) {
   const show = (open) => {
     form.hidden = !open;
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) title.focus();
+    if (open) {
+      check();
+      title.focus();
+    }
   };
   toggle.addEventListener('click', () => show(form.hidden));
   cancel.addEventListener('click', () => show(false));

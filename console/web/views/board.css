@@ -43,7 +43,7 @@
 .new-ticket-actions { margin: 0; }
 
 /* Card controls (console-board-actions Decision 4): one wrapping row under the card's text. */
-.ticket-controls { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.ticket-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .card-priority { width: auto; }
 .board-acted:empty { display: none; }
 
