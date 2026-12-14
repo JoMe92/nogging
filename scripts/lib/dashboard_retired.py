@@ -143,7 +143,14 @@ def audit_append(path, event, fields=None, *, clock=None):
     at = now.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     line = json.dumps({"at": at, "event": event, **fields}, separators=(",", ":"))
     path = Path(path)
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.parent.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.mkdir(path.parent, 0o700)
+    except FileExistsError:
+        pass
+    directory = os.lstat(path.parent)
+    if not stat.S_ISDIR(directory.st_mode) or stat.S_IMODE(directory.st_mode) & 0o077:
+        raise OSError(f"{path.parent} must be a directory with mode 0700")
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         info = os.fstat(fd)
@@ -192,6 +199,8 @@ def disable(paths, host, caller, *, out, stale_probe=stale_control_socket, audit
         if result.returncode != 0:
             raise Refused(f"`systemctl --user disable --now {paths.unit_name}` failed: "
                           f"{(result.stderr or '').strip() or 'no reason given'}")
+        if os.path.lexists(paths.control):
+            stale_socket = stale_socket or stale_probe(paths.control)
     for path in (paths.unit_path, *cleanup_paths):
         try:
             os.unlink(path)

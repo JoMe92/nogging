@@ -27,6 +27,7 @@ class RetiredDashboardCliTests(unittest.TestCase):
         root = Path(self.tmp.name)
         self.paths = self.app.dashboard_retired_module().Paths(root / "state", root / "units", "repo")
         self.paths.state.mkdir()
+        self.paths.state.chmod(0o700)
         self.paths.unit_dir.mkdir()
         self.module = self.app.dashboard_retired_module()
         self.operator = {"refusal": None, "session": None, "session_error": None}

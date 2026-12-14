@@ -115,8 +115,8 @@ class DoltBoundTests(unittest.TestCase):
 
 
 class ReadLeaseTests(unittest.TestCase):
-    """The lease against the writer lock. The collision it prevents is proved with
-    real Dolt in scripts/dashboard-usage.test.sh; these need no Dolt."""
+    """The lease against the writer lock. These contract checks need no Dolt; the old
+    dashboard suite's separate real-Dolt process proof is recorded as a discovery."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='nogg-lease-')

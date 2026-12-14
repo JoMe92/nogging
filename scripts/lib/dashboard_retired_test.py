@@ -11,8 +11,10 @@ import dashboard_retired as retired
 
 
 class FakeHost:
-    def __init__(self, *, enabled="disabled", active="inactive", available=True, disable=0):
+    def __init__(self, *, enabled="disabled", active="inactive", available=True, disable=0,
+                 on_disable=None):
         self.enabled, self.active, self.available, self.disable = enabled, active, available, disable
+        self.on_disable = on_disable
         self.calls = []
 
     def has_systemctl(self):
@@ -26,6 +28,8 @@ class FakeHost:
             value = self.active
         else:
             value = ""
+        if args[0] == "disable" and self.on_disable:
+            self.on_disable()
         code = self.disable if args[0] == "disable" else (0 if value in ("enabled", "active") else 3)
         return SimpleNamespace(stdout=value, stderr="fake failure" if code else "", returncode=code)
 
@@ -36,6 +40,7 @@ class RetiredDashboardTests(unittest.TestCase):
         root = Path(self.tmp.name)
         self.paths = retired.Paths(root / "state", root / "units", "repo")
         self.paths.state.mkdir()
+        self.paths.state.chmod(0o700)
         self.paths.unit_dir.mkdir()
         self.host = FakeHost()
         self.operator = {"refusal": None, "session": None, "session_error": None}
@@ -67,6 +72,12 @@ class RetiredDashboardTests(unittest.TestCase):
         self.assertFalse(changed)
         self.assertEqual((self.paths.audit.stat().st_mtime_ns, self.paths.audit.read_text()), before)
         self.assertIn("nothing to change", output)
+
+    def test_audit_refuses_an_open_state_directory(self):
+        self.paths.state.chmod(0o755)
+        with self.assertRaisesRegex(OSError, "mode 0700"):
+            retired.audit_append(self.paths.audit, "revoked", {"caller": "operator"})
+        self.assertFalse(self.paths.audit.exists())
 
     def test_orchestrator_is_allowed_and_lead_is_refused_before_changes(self):
         self.put(self.paths.secret)
@@ -110,6 +121,17 @@ class RetiredDashboardTests(unittest.TestCase):
         self.assertTrue(self.paths.unit_path.exists())
         self.assertTrue(self.paths.secret.exists())
         self.assertFalse(self.paths.audit.exists())
+
+    def test_stopping_old_unit_removes_the_control_socket_it_leaves_stale(self):
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(str(self.paths.control))
+        listener.listen()
+        self.addCleanup(listener.close)
+        self.put(self.paths.unit_path)
+        self.host.enabled = "enabled"
+        self.host.on_disable = listener.close
+        self.assertTrue(self.disable(probe=retired.stale_control_socket)[0])
+        self.assertFalse(self.paths.control.exists())
 
     def test_doctor_warns_for_unit_or_answering_socket(self):
         self.put(self.paths.unit_path)

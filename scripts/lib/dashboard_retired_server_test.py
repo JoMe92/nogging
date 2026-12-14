@@ -24,6 +24,7 @@ class RetiredServerTests(unittest.TestCase):
             root = Path(temp)
             paths = retired.Paths(root / "state", root / "units", "repo")
             paths.state.mkdir()
+            paths.state.chmod(0o700)
             paths.unit_dir.mkdir()
             paths.secret.write_text("old browser secret")
             listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
