@@ -223,7 +223,7 @@ test('Back to planner and Back to Leads stay at stage rejected', () => {
   const section = reviewSection(ticket('rejected'), { onSendBack: (destination) => pressed.push(destination) });
   const buttons = find(section, (n) => n.tag === 'button' && /sendback/.test(n.attrs.class));
   assert.deepEqual(buttons.map((b) => [b.attrs['data-action'], textOf(b)]),
-    [['ticket.plan', 'Back to planner'], ['ticket.rework', 'Back to Leads']]);
+    [['ticket.plan', 'Zurück zur Planung'], ['ticket.rework', 'Zurück zu den Leads']]);
   buttons.forEach((b) => b.fire('click'));
   assert.deepEqual(pressed, ['planner', 'leads']);
   for (const stage of ['review', 'in-work', 'planning', 'done']) assert.equal(canSendBack(ticket(stage)), false, stage);
@@ -273,7 +273,7 @@ test('A second press reuses the rework Bead: Back to Leads stays while it waits 
   assert.deepEqual(buttons.map((b) => b.attrs['data-action']), ['ticket.rework'], 'only Back to Leads, no verdict control');
   buttons[0].fire('click');
   assert.deepEqual(pressed, ['leads']);
-  assert.ok(textOf(section).includes('Rework Bead SPEC-rw01 waits for a Lead'));
+  assert.ok(textOf(section).includes('Der Nacharbeits-Bead SPEC-rw01 wartet auf einen Lead'));
   const dialog = sendBackConfirmation('leads', waiting(), board(), routing);
   assert.ok(dialog.lines[0].startsWith('Then: back to the Leads. Rework Bead SPEC-rw01 of this round (Rework for SPEC-ab12: Board) gets one Lead'));
   // Held by a live Lead, closed, an older round's Bead or an accepted round: nothing waits.

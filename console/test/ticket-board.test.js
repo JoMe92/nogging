@@ -211,7 +211,7 @@ test('other controls run on one press without a dialog', async () => {
   const deps = browser({ prompt: () => { throw new Error('no prompt'); }, confirm: () => { throw new Error('no confirm'); } });
   await runControl(ticket, cardControls(ticket, [ticket]).find((control) => control.id === 'later'), deps);
   assert.deepEqual(deps.posts[0].body, { to: 'deferred', ticket: 'SPEC-ab12', idempotency_key: KEY });
-  assert.equal(reasonProblem('x'.repeat(1025)), 'A reason holds at most 1024 bytes.');
+  assert.equal(reasonProblem('x'.repeat(1025)), 'Der Grund darf höchstens 1024 Byte lang sein.');
   assert.equal(controlProgress({ state: 'refused', code: 'unchanged', message: 'x' }), 'Nothing to change: the ticket already is there.');
   assert.equal(controlProgress({ state: 'done', message: 'SPEC-ab12 dropped' }), 'SPEC-ab12 dropped');
 });

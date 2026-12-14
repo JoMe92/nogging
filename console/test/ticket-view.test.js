@@ -84,7 +84,7 @@ test('a card and a roadmap keep hostile text as text too', () => {
 test('the desktop Board offers a visible horizontal-scroll instruction', () => {
   const [, hint, grid] = columnsNodes([], () => {});
   assert.equal(hint.attrs.class, 'board-scroll-hint');
-  assert.match(texts([hint]).join(''), /Scroll horizontally to see all columns/);
+  assert.match(texts([hint]).join(''), /Horizontal scrollen, um alle Spalten zu sehen/);
   assert.equal(grid.attrs.class, 'board-columns');
 });
 
@@ -98,13 +98,13 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
   const nodes = ticketNodes(unplanned('feature', { description: 'Long description' }));
   const all = [];
   for (const node of nodes) walk(node, (n) => all.push(n));
-  const nav = all.find((node) => node.tag === 'nav' && node.attrs['aria-label'] === 'Ticket sections');
+  const nav = all.find((node) => node.tag === 'nav' && node.attrs['aria-label'] === 'Zu diesem Ticket');
   assert.ok(nav, 'the section links have a navigation landmark');
   const links = all.filter((node) => node.tag === 'a' && node.attrs.href?.startsWith('#ticket-'));
   assert.ok(links.length >= 8, 'links cover the long Ticket sections');
   const labels = links.map((link) => texts([link]).join(''));
-  assert.deepEqual(labels, ['Where this stands', 'Fields', 'Description', 'Notes', 'Dependencies', 'Dependents', 'Parent', 'Children',
-    'Plan', 'Release and progress', 'Results']);
+  assert.deepEqual(labels, ['Aktueller Stand', 'Felder', 'Beschreibung', 'Notizen', 'Abhängigkeiten', 'Abhängige Tickets', 'Übergeordnetes Ticket', 'Untergeordnete Tickets',
+    'Plan', 'Freigabe und Fortschritt', 'Ergebnisse']);
   assert.equal(new Set(links.map((link) => link.attrs.href)).size, links.length, 'each section has one distinct destination');
   for (const link of links) {
     const target = all.find((node) => node.tag === 'details' && node.attrs.id === link.attrs.href.slice(1));
@@ -161,17 +161,17 @@ const buttonsOf = (nodes) => {
   for (const node of nodes) walk(node, (n) => n.tag === 'button' && found.push(n));
   return found;
 };
-const WAITING = ['No change is linked yet', 'Nothing to release until a change is linked', 'No results until a change is linked',
-  'No planner has worked on this ticket yet'];
+const WAITING = ['Noch keine Änderung verknüpft', 'Eine Freigabe ist erst möglich', 'Ergebnisse erscheinen, sobald eine Änderung verknüpft ist',
+  'Noch kein Planer hat an diesem Ticket gearbeitet'];
 
 test('a routine ticket with no change says it needs none and offers the planner only as a secondary action', () => {
   for (const type of ['bug', 'chore', 'task']) {
     const nodes = ticketNodes(unplanned(type), { onHandToPlanner: () => {} });
     const all = texts(nodes).join('');
     for (const waiting of WAITING) assert.ok(!all.includes(waiting), `${type}: no "${waiting}"`);
-    assert.match(sectionText(nodes, 'data-plan'), /No change needed for a routine ticket/, type);
-    assert.match(sectionText(nodes, 'data-release'), /No change needed, so there is nothing to release/, type);
-    assert.match(sectionText(nodes, 'data-results'), /No change needed, so there are no Lead results/, type);
+    assert.match(sectionText(nodes, 'data-plan'), /Für ein einfaches Ticket ist keine Änderung nötig/, type);
+    assert.match(sectionText(nodes, 'data-release'), /Keine Änderung nötig, daher gibt es hier nichts freizugeben/, type);
+    assert.match(sectionText(nodes, 'data-results'), /Keine Änderung nötig, daher gibt es hier keine Ergebnisse eines Leads/, type);
     const hands = buttonsOf(nodes);
     assert.equal(hands.length, 1, type);
     assert.equal(hands[0].attrs['data-action'], 'ticket.plan', type);
@@ -180,7 +180,7 @@ test('a routine ticket with no change says it needs none and offers the planner 
   }
   // Closed, it still needs no change and offers nothing.
   const closed = ticketNodes(unplanned('bug', { status: 'closed', stage: 'done' }));
-  assert.match(sectionText(closed, 'data-plan'), /No change needed for a routine ticket/);
+  assert.match(sectionText(closed, 'data-plan'), /Für ein einfaches Ticket ist keine Änderung nötig/);
   assert.equal(buttonsOf(closed).length, 0);
 });
 
@@ -189,13 +189,13 @@ test('a feature ticket, or a routine one a planner worked on, still waits for a 
     const nodes = ticketNodes(unplanned(type), { onHandToPlanner: () => {} });
     const all = texts(nodes).join('');
     for (const waiting of WAITING) assert.ok(all.includes(waiting), `${type}: "${waiting}"`);
-    assert.ok(!all.includes('No change needed'), String(type));
+  assert.ok(!all.includes('Keine Änderung nötig'), String(type));
     assert.match(buttonsOf(nodes)[0].attrs.class, /\bds-btn-primary\b/, String(type));
   }
   const planner = { name: 'sf-planning-ticket-spec-ab12-tmux', role: 'planning', status: 'stopped', lifecycle_state: 'stopped',
     started_at: '2026-12-11T09:00:00Z', ended_at: '2026-12-11T10:00:00Z' };
   const handed = ticketNodes(unplanned('bug', { stage: 'planner-ended' }, { planners: [planner] }), { onHandToPlanner: () => {} });
-  assert.match(sectionText(handed, 'data-plan'), /No change is linked yet/);
+  assert.match(sectionText(handed, 'data-plan'), /Noch keine Änderung verknüpft/);
   assert.match(sectionText(handed, 'data-plan'), /sf-planning-ticket-spec-ab12-tmux/);
   assert.ok(!texts(handed).join('').includes('No change needed'));
   assert.match(buttonsOf(handed)[0].attrs.class, /\bds-btn-primary\b/);
@@ -209,9 +209,9 @@ test('A linked ticket shows closed tasks of the total with the unresolved ones a
   const linked = unplanned('feature', { stage: 'in-work' }, { change: 'partial', on_develop: true, tasks: [exact, unresolved],
     tasks_done: 1, tasks_total: 2, tasks_unresolved: 1, tasks_reopened: 0, tasks_mirror_pending: 0 });
   const text = sectionText(ticketNodes(linked), 'data-plan');
-  assert.match(text, /1 of 2 tasks closed · 1 unresolved\./);
-  assert.match(text, /Only a Bead of another change carries this task id\. Inspect: SPEC-x9/);
-  assert.match(text, /Pull request, CI, owner acceptance and archive are separate facts/);
+  assert.match(text, /1 von 2 Aufgaben geschlossen · 1 ungeklärt/);
+  assert.match(text, /Only a Bead of another change carries this task id\. Prüfen: SPEC-x9/);
+  assert.match(text, /Pull Request, CI, Abnahme und Archivierung sind getrennte Angaben/);
 });
 
 test('A linked ticket from an older answer shows its tasks without counters', () => {
@@ -235,15 +235,15 @@ test('a planned feature shows its timeline, one next step and the transitions it
   const planned = unplanned('feature', { stage: 'plan-review', plan: { change: 'a-change', on_develop: true, tasks: [], planners: [], release: null } });
   const section = stageSection(planned);
   const shown = stageText(section);
-  assert.match(shown, /Plan ready for approval/);
-  for (const step of ['Request: done', 'Plan: done', 'Approve plan: now', 'Development: to come', 'Accept result: to come', 'Done: to come']) {
+  assert.match(shown, /Plan zur Freigabe bereit/);
+  for (const step of ['Anfrage: erledigt', 'Plan: erledigt', 'Plan freigeben: aktuell', 'Entwicklung: als Nächstes', 'Ergebnis annehmen: als Nächstes', 'Erledigt: als Nächstes']) {
     assert.ok(shown.includes(step), step);
   }
   assert.equal(attrsOf(section).filter((a) => a['aria-current'] === 'step').length, 1, 'one current step');
-  assert.match(shown, /Next step: Release plan \(in the Release and progress section below\)/);
-  assert.match(shown, /Only a release starts the Leads/);
-  assert.match(shown, /Hand to planner: A plan exists/);
-  assert.match(shown, /Accept: Nothing to accept until the work reaches review/);
+  assert.match(shown, /Nächster Schritt: Plan freigeben \(Freigabe und Fortschritt weiter unten\)/);
+  assert.match(shown, /Erst die Freigabe startet die Leads/);
+  assert.match(shown, /An die Planung übergeben: Ein Plan liegt vor/);
+  assert.match(shown, /Annehmen: Das Ergebnis kann erst angenommen werden/);
   assert.equal(buttonsOf([section]).length, 0, 'the section holds no control: the buttons stay in their sections');
 });
 
@@ -251,23 +251,23 @@ test('a routine ticket shows which steps do not apply and offers no primary step
   const nodes = ticketNodes(unplanned('chore'), { onHandToPlanner: () => {} });
   const section = nodes.find((node) => 'data-stage' in node.attrs);
   const shown = stageText(section);
-  assert.match(shown, /Worked directly/);
-  assert.match(shown, /Routine ticket/);
-  for (const step of ['Plan: not needed', 'Approve plan: not needed', 'Development: not needed', 'Accept result: not needed']) {
+  assert.match(shown, /Direkt erledigt/);
+  assert.match(shown, /Einfache Aufgabe/);
+  for (const step of ['Plan: nicht nötig', 'Plan freigeben: nicht nötig', 'Entwicklung: nicht nötig', 'Ergebnis annehmen: nicht nötig']) {
     assert.ok(shown.includes(step), step);
   }
-  assert.match(shown, /Next step: none/);
-  assert.match(shown, /Nothing to approve/);
-  assert.match(shown, /Release plan: A routine ticket has no plan to release/);
+  assert.match(shown, /Kein nächster Schritt/);
+  assert.match(shown, /Nichts freizugeben/);
+  assert.match(shown, /Plan freigeben: Für eine einfache Aufgabe gibt es keinen Plan freizugeben/);
   assert.equal(buttonsOf(nodes).length, 1, 'still exactly one control: "Hand to planner", secondary');
 });
 
 test('the stage section is left out for an execution Bead and a closed ticket has nothing next', () => {
   assert.equal(stageSection({ ...unplanned('task'), kind: 'execution' }), null);
   const closed = stageText(stageSection(unplanned('feature', { status: 'closed', stage: 'done' })));
-  assert.match(closed, /Next step: none/);
-  assert.match(closed, /the ticket is closed/);
-  assert.match(closed, /Done: now/);
+  assert.match(closed, /Kein nächster Schritt/);
+  assert.match(closed, /Das Ticket ist geschlossen/);
+  assert.match(closed, /Erledigt: aktuell/);
 });
 
 // TASK-CDB-003: the Work record section of the ticket page.
@@ -292,7 +292,7 @@ test('A slow token store does not hold the ticket back', async () => {
   const { section, done } = workRecord.attachWorkRecord(body, () => new Promise((resolve) => { answer = resolve; }));
   // The fields are on the page and the Work record waits in its loading state.
   assert.equal(body.children.length, before + 1);
-  assert.ok(allText(body.children.slice(0, before)).includes('Fields'));
+    assert.ok(allText(body.children.slice(0, before)).includes('Felder'));
   assert.match(allText([section]), /Still loading\./);
   await new Promise((resolve) => setImmediate(resolve));
   answer({ body: { data: { ...record, tokens: { state: 'stale', as_of: at, reason: 'busy', usage: null, events: null, tokens: null, unknown: null } } } });
