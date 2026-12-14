@@ -14,7 +14,7 @@ The Lead did not create a login link, start or stop the Console, or change the o
 | Operator (Lead part) | Nogging-supervised Codex Lead `sf-lead-spec-gdjf-20261214t120736-dff2` |
 | Operator (live part) | _Product Owner: fill in_ |
 | Toolkit version | 3.18.0 |
-| Git commit | `develop` `4e8418d` for the starting package; task branch revision to be recorded after commit |
+| Git commit | Task implementation and packed acceptance checks at `1ce6f2fd` (branch `chore/task-cdb-007`) |
 | Runbook | TASK-CDB-007 in `openspec/changes/console-dashboard/tasks.md` |
 | Install path exercised | `npm pack`, then `node <package>/bin/cli.js init --no-beads --no-systemd` in the existing packed `scripts/cli.test.sh` case |
 | Backend | Mechanical packed API checks use a read-only `bd` stub; host status/doctor reads used the real checkout |
@@ -27,6 +27,9 @@ The Lead did not create a login link, start or stop the Console, or change the o
 | M2 | Packed `nogg api work-record SPEC-pk01` answers with its installed schema | pass | Same run; response checked against `schemas/console-api/v1/work-record.schema.json`. |
 | M3 | Packed Console serves the Dashboard web files and maps `#/dashboard` and `#/dashboard/usage` | pass | Same packed server and router case; both addresses map to the Dashboard view and expected page. |
 | M4 | Packed `nogg dashboard` refuses and points to the Console | pass | Same run; exit 2 and output names `#/dashboard`. |
+| M5 | Finalize Dashboard guide, API links and changelog | pass | Commit `1ce6f2fd` updates `docs/console.md`, `docs/console-api.md` and the `[Unreleased]` entry. |
+| M6 | Run the changed stage | pass | `./scripts/nogg test changed` passed in 153.5 s, including the packed installer path in `scripts/cli.test.sh`. |
+| M7 | Run the commit stage before commit | pass | `./scripts/nogg test commit` passed in 124.9 s before commit `1ce6f2fd`. |
 
 The packed API responses were checked for owner, assignee, author and address fields. The test's `bd`
 stub permits only read-only sandboxed list calls; it does not start Dolt, probe providers or fetch Git.
@@ -35,10 +38,12 @@ stub permits only read-only sandboxed list calls; it does not start Dolt, probe 
 
 | # | Check | Result | Evidence |
 | --- | --- | --- | --- |
-| A1 | Read `nogg dashboard status` and `nogg doctor` before retiring the old exposure | pass, with note | Status reported the retired dashboard control socket answering and the unit as `exists, enabled=unknown, active=unknown`. `doctor` warned that the retired dashboard exposure remains and named `nogg dashboard service disable`. |
+| A1 | Read `nogg dashboard status` before retiring the old exposure | pass | Status reported consent recorded, the retired dashboard unit exists with enabled/active `unknown`, and its control socket answers. |
+| A2 | Read `nogg doctor` before retiring the old exposure | observed; doctor exit 1 | `doctor` printed `WARN: retired dashboard exposure remains; run nogg dashboard service disable`. It also reported four unrelated Beads with incomplete OpenSpec labels and other pre-existing recovery/CI findings. |
 
 The supervised Lead did not invoke the disable command: the task assigns it to the Product Owner's
-operator terminal. The old service still needs the operator's retirement check below.
+operator terminal. `systemd` did not report whether the unit is enabled or active. The old service
+still needs the operator's retirement check below.
 
 ## Open, for the Product Owner `[PO]`
 
@@ -61,8 +66,8 @@ Compare the values with commands run at the same time from the operator terminal
   `dashboard_cache` import was added, and the next `./scripts/nogg test changed` run passed.
 - The service status reports an active control socket, while systemd enabled/active values are
   unknown from this session. The required operator-terminal disable and port check are still open.
-- `nogg doctor` also reported pre-existing unrelated tracker, session, CI and recovery findings;
-  they are outside SPEC-gdjf and were not changed.
+- `nogg doctor` also returned exit 1 for pre-existing unrelated tracker, session, CI and recovery
+  findings; they are outside SPEC-gdjf and were not changed.
 
 ## Outcome
 
