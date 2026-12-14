@@ -321,8 +321,24 @@ states are labelled. Each chart has a Table view, which also works on a phone.
 
 The page reads `nogg api insights` from a shared Console refresher. Every browser sees the same read;
 the refresher polls every five minutes only while a Dashboard browser is open. It does not create or
-change Beads. **Usage history** is reserved for a later task and currently explains that no history is
-available. See [`console-api.md`](console-api.md#insights) for the read contract.
+change Beads. The Work page also shows activity per UTC day or week: Beads created and closed,
+commits, sessions started and test runs. Each series starts at its own first record; earlier dates are
+shown as gaps.
+
+**Usage history** (`#/dashboard/usage`) shows finished agent hours per UTC day or week, running
+sessions, requested launch models and tiers per agent, and observed models from the usage store in a
+separate list. The always-on orchestrator's hours have their own line and do not inflate the agent
+hours. Session records are local to this host; the page gives the first record date, or says
+“Not available here” when none exist. Known input plus output tokens are charted per runtime and day;
+`+?` marks an unknown counter, partial runtimes are named, and batches waiting in the spool are said
+to be outside the totals. There are no prices or quota shares on this page.
+
+The page also lists commits with Bead tokens and their production and test lines, counts commits
+without a token, and shows test runs, failures, total and median seconds per stage plus seconds per
+day. A stage with no run reads “No run”. A large Git history is counted in steps, with the counted
+and total commits shown while it continues. Links lead to the Cockpit's current Usage and Delivery
+pages; both pages link back to Usage history. See [`console-api.md`](console-api.md#insights) for the
+read and cache contract.
 
 ## Inbox
 
