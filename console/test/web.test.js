@@ -7,9 +7,10 @@ import { THEMES, knownTheme, nextTheme } from '../web/theme.js';
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from '../web/navigation.js';
 
 test('the routing table', () => {
-  assert.deepEqual(parseRoute(''), { view: 'cockpit', params: { page: 'today' } });
-  assert.deepEqual(parseRoute('#'), { view: 'cockpit', params: { page: 'today' } });
-  assert.deepEqual(parseRoute('#/'), { view: 'cockpit', params: { page: 'today' } });
+  assert.deepEqual(parseRoute(''), { view: 'chat', params: { default: '1' } });
+  assert.deepEqual(parseRoute('#'), { view: 'chat', params: { default: '1' } });
+  assert.deepEqual(parseRoute('#/'), { view: 'chat', params: { default: '1' } });
+  assert.deepEqual(parseRoute('#/chat'), { view: 'chat', params: { default: '1' } });
   assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
   assert.deepEqual(parseRoute('#/overview'), { view: 'agents', params: {} });
   assert.deepEqual(parseRoute('#/agents'), { view: 'agents', params: {} });
@@ -37,31 +38,63 @@ test('an unknown or unsafe address is not found', () => {
 });
 
 test('the navigation names every parent section, each of which opens a view that exists', () => {
-  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
-  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Overview', 'Planner', 'Features', 'More']);
+  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
   for (const item of BOTTOM_BAR.filter((entry) => entry.section)) {
-    assert.deepEqual([item.label, item.href], [sectionById(item.section).label, sectionById(item.section).href], item.id);
+    assert.equal(item.href, sectionById(item.section).href, item.id);
   }
   for (const item of BOTTOM_BAR.filter((entry) => entry.href)) assert.notEqual(parseRoute(item.href).view, 'not-found', item.id);
   // Every section group is covered by exactly one bottom-bar entry, so no section is out of reach on a phone.
   for (const section of SECTIONS) assert.equal(BOTTOM_BAR.filter((item) => item.groups.includes(section.group)).length, 1, section.id);
 });
 
+test('the original desktop sections keep their order and the three extra destinations are phone-only', () => {
+  assert.deepEqual(SECTIONS.slice(0, 10).map(({ id, label, href }) => [id, label, href]), [
+    ['overview', 'Overview', '#/cockpit'], ['planner', 'Planner', '#/planner'],
+    ['inbox', 'Inbox', '#/inbox'], ['reviews', 'Reviews', '#/reviews'],
+    ['features', 'Features', '#/board'], ['queue', 'Queue and Roadmap', '#/queue'],
+    ['agents', 'Agents', '#/agents'], ['delivery', 'Delivery and usage', '#/cockpit/delivery'],
+    ['dashboard', 'Dashboard', '#/dashboard'], ['settings', 'Settings', '#/settings'],
+  ]);
+  assert.deepEqual(SECTIONS.slice(10).map(({ id, href, group }) => [id, href, group]), [
+    ['chat', '#/chat', 'chat'], ['design', '#/design', 'more'], ['devices', '#/devices', 'more'],
+  ]);
+});
+
+test('the new deep links keep their owner parent and phone group selected', () => {
+  const cases = [
+    ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'],
+    ['#/session/sf-lead-1', 'agents', 'work'],
+    ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'more'],
+    ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'],
+  ];
+  for (const [hash, parent, group] of cases) {
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), [parent], hash);
+    assert.equal(bottomCurrent(parseRoute(hash)), group === 'work' ? 'work' : group, hash);
+  }
+  assert.equal(navCurrent(sectionById('chat'), parseRoute('#/chat'), '#/chat'), 'page');
+  assert.equal(navCurrent(sectionById('overview'), parseRoute('#/cockpit'), '#/cockpit'), 'page');
+  assert.equal(navCurrent(sectionById('planner'), parseRoute('#/planner'), '#/planner'), 'page');
+  assert.equal(navCurrent(sectionById('devices'), parseRoute('#/devices'), '#/devices'), 'page');
+  assert.equal(bottomCurrent(parseRoute('#/cockpit')), 'attention');
+  assert.equal(bottomCurrent(parseRoute('#/planner')), 'more');
+});
+
 test('every legacy address selects its parent section, and a detail keeps its parent selected', () => {
   const parent = (hash) => SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id);
   const expected = {
-    '#/': ['overview'], '#/cockpit': ['overview'], '#/cockpit/delivery': ['delivery'], '#/cockpit/discoveries': ['delivery'],
+    '#/': ['chat'], '#/chat': ['chat'], '#/chat/nogg-orchestrator-codex': ['chat'], '#/cockpit': ['overview'], '#/cockpit/delivery': ['delivery'], '#/cockpit/discoveries': ['delivery'],
     '#/cockpit/usage': ['delivery'], '#/cockpit/release': ['delivery'],
     '#/inbox': ['inbox'], '#/inbox/ci-failing/pr-12': ['inbox'], '#/reviews': ['reviews'],
     '#/board': ['features'], '#/ticket/SPEC-ab12': ['features'], '#/roadmap': ['queue'], '#/graph': ['queue'], '#/graph/SPEC-ab12': ['queue'],
     '#/agents': ['agents'], '#/overview': ['agents'], '#/session/sf-lead-spec-8s54-20261208t1': ['agents'],
     '#/settings': ['settings'], '#/settings/models': ['settings'], '#/settings/routing': ['settings'], '#/settings/defaults': ['settings'],
-    '#/dashboard': ['dashboard'], '#/dashboard/usage': ['dashboard'],
+    '#/devices': ['devices'], '#/planner': ['planner'], '#/design': ['design'], '#/dashboard': ['dashboard'], '#/dashboard/usage': ['dashboard'],
   };
   for (const [hash, ids] of Object.entries(expected)) assert.deepEqual(parent(hash), ids, hash);
   // The login page, the hidden reference page and an unknown address select no section at all.
-  for (const hash of ['#/login', '#login=abc', '#/design', '#/nope', '#/cockpit/nope']) assert.deepEqual(parent(hash), [], hash);
+  for (const hash of ['#/login', '#login=abc', '#/nope', '#/cockpit/nope']) assert.deepEqual(parent(hash), [], hash);
 });
 
 test('a section is the page itself on its landing address and the parent anywhere deeper', () => {
@@ -71,15 +104,19 @@ test('a section is the page itself on its landing address and the parent anywher
   assert.equal(current('agents', '#/agents'), 'page');
   assert.equal(current('agents', '#/overview'), 'true');
   assert.equal(current('agents', '#/session/sf-lead-1'), 'true');
-  assert.equal(current('overview', '#/'), 'page');
+  assert.equal(current('chat', '#/'), 'page');
+  assert.equal(current('chat', '#/chat/nogg-orchestrator-codex'), 'true');
+  assert.equal(current('devices', '#/devices'), 'page');
+  assert.equal(current('planner', '#/planner/0123456789abcdef0123456789abcdef'), 'true');
   assert.equal(current('overview', '#/cockpit?x=1'), 'page');
   assert.equal(current('settings', '#/settings/routing'), 'true');
   assert.equal(current('features', '#/agents'), null);
 });
 
-test('the bottom bar files every route under Home, Work or More', () => {
+test('the bottom bar files every route under Chat, attention, Work or More', () => {
   const bottom = (hash) => bottomCurrent(parseRoute(hash));
-  assert.equal(bottom('#/'), 'home');
+  assert.equal(bottom('#/'), 'chat');
+  assert.equal(bottom('#/chat/nogg-orchestrator-codex'), 'chat');
   assert.equal(bottom('#/board'), 'work');
   assert.equal(bottom('#/ticket/SPEC-ab12'), 'work');
   assert.equal(bottom('#/graph/SPEC-ab12'), 'work');
@@ -87,7 +124,8 @@ test('the bottom bar files every route under Home, Work or More', () => {
   assert.equal(bottom('#/settings/models'), 'more');
   assert.equal(bottom('#/dashboard'), 'more');
   assert.equal(bottom('#/cockpit/usage'), 'more');
-  assert.equal(bottom('#/design'), null);
+  assert.equal(bottom('#/design'), 'more');
+  assert.equal(bottom('#/devices'), 'more');
   assert.equal(bottom('#/nope'), null);
 });
 

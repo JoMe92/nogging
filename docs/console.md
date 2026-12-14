@@ -123,28 +123,125 @@ files, as for the dashboard; see Security.
 
 ## Navigation
 
-The shell has nine parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
-(`#/planner`, `#/planner/<id>`; see Planner), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
+The desktop rail keeps its existing destinations and order. The phone's More drawer adds **Chat**
+(`#/`, `#/chat`, `#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
+available recorded Orchestration Agent transcript through the authenticated read-only chat API; if
+none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
+that transcript. **Planner** (`#/planner`, `#/planner/<id>`; see Planner) contains private drafts;
+device pairing and revocation are on Devices and retain the same owner checks and server routes.
+The existing **Overview** (`#/cockpit`), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
 `#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
 **Settings** (`#/settings/…`). Every
 address that worked before still works. A detail page keeps its parent selected: a ticket keeps
-Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
-landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
-(`#/design`) and an unknown address select no section. On a phone the Inbox sits under Home in the
-bottom bar and has its own entry in the drawer.
+Features current, a session keeps Agents current, a named chat keeps Chat current, and Planner or
+Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
+`aria-current="true"` anywhere deeper. Login and unknown addresses select no section. The theme
+control is in the navigation drawer.
 
 | Width | Navigation |
 | --- | --- |
 | 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
 | 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
-| Below 768 px | A bottom bar of Home, Planner, Work and More over one pane. Work covers Features, Queue and Roadmap and Agents; More opens the drawer with every section. |
+| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit and More. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details. More opens the drawer with Planner, Design, Settings, Devices and secondary pages, plus the theme control. |
+
+The phone entries map to these destinations:
+
+| Phone entry | Opens | Also stays selected for |
+| --- | --- | --- |
+| Chat | `#/` or `#/chat` | `#/chat/<name>` recorded transcripts |
+| Wartet auf dich | `#/cockpit` | The current Cockpit waiting view |
+| Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
+| More | Opens the navigation drawer | Planner, Design, Devices, Settings and other secondary pages |
+
+Direct links retain their parent destinations as follows:
+
+| Address | Drawer parent | Phone selection |
+| --- | --- | --- |
+| `#/chat/<name>` | Chat | Chat |
+| `#/session/<name>` | Agents | Arbeit |
+| `#/ticket/<id>` | Features | Arbeit |
+| `#/queue`, `#/roadmap`, `#/graph/<id>` | Queue and Roadmap | Arbeit |
+| `#/planner/<id>` | Planner | More |
+| `#/devices` | Devices | More |
+| `#/settings/<page>` | Settings | More |
+
+The rail and drawer retain their descriptive desktop section names. The phone bar uses short task
+labels while keeping the same route targets, and deep links select their owning desktop section as
+well as the matching phone group. For example, a named transcript sets Chat to `aria-current="true"`;
+opening the Chat landing itself sets it to `aria-current="page"`. A session detail page belongs to
+Agents in the rail and Arbeit on a phone, while a device page belongs to Devices and More. This
+keeps browser Back and bookmarks on their existing URLs; navigation grouping does not rewrite a
+deep link except when opening the root Chat route selects the actual recorded transcript.
+At widths of 768 px and above the rail and drawer keep the original ten destinations in their
+original order; Chat, Design and Devices are hidden there. Below 768 px those destinations become
+available in More alongside the existing secondary pages. The tablet drawer keeps its existing
+focus order and does not send keyboard focus to a hidden phone-only link. The phone's More drawer
+does include the theme button, and its label stays synchronized with the desktop header control.
+These are visibility and grouping changes in the existing shell, not parallel pages: the same hash
+router, view registrations, browser history and server endpoints serve each destination at every
+screen size. A direct URL works even when its link is hidden at that width.
+
+Chat treats an explicit named route as authoritative: if that transcript is no longer available,
+the page reports the unavailable transcript instead of silently switching to another session. The
+root selector tries recorded Orchestration Agent entries newest first and stops at the first chat
+read that succeeds. A failed session-list read, an empty orchestrator list, or unavailable
+transcripts all end in a safe empty state; none of those cases start an agent or create a chat.
+
+Planner and Devices are separate routes with distinct navigation parents. `#/planner` and
+`#/planner/<id>` keep Planner selected in the desktop rail and More selected in the phone bar.
+`#/devices` keeps Devices selected in the drawer and More selected in the phone bar. Existing
+Settings sub-pages keep Settings selected, and `#/design` now selects Design under More. These
+selection rules apply to bookmarks and links opened directly, not just clicks made from the drawer.
+
+Devices shows only active paired devices. Pairing offers the existing short-lived code flow and
+shows its expiry; the code remains one-use. Revocation always asks for confirmation before calling
+the existing owner endpoint. If an owner check or write is refused, the existing Console message is
+shown and the server's authorization decision remains final. An unenrolled device can enrol or pair
+from this route, but it never sees a device list until the owner check succeeds.
 
 The bottom bar respects the phone's safe area and steps aside while a text field has the focus, so the
 keyboard never covers a control (the page asks for `viewport-fit=cover` and
 `interactive-widget=resizes-content`). The page has no horizontal scroll at 320 px; a long section
 name wraps, and tables, the graph and code scroll inside their own box.
+
+## Chat
+
+The root address (`#/`) and `#/chat` open Chat. The Console reads the current session list, then
+checks the recorded Orchestration Agent sessions newest first through the authenticated
+`GET /api/v1/chat/<name>` read. It selects the first transcript that is available. This is the same
+bounded, read-only transcript used by a named chat link; opening Chat never launches or resumes an
+agent, sends a message, or writes to a session.
+
+A link such as `#/chat/nogg-orchestrator-codex` continues to select that recorded conversation. It
+keeps Chat current in the navigation. If no recorded Orchestration Agent transcript is available,
+the page explains that there is no conversation to show and that it will not start a session. If the
+session list cannot be read, it shows a safe empty state rather than treating the failure as an
+empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
+current in the desktop navigation and Arbeit current in the phone bar.
+
+The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
+authenticated and read-only; the page renders transcript content as text, retains its bounded
+message window, and pauses polling when the page is hidden. The named chat route remains available
+for links from sessions and external bookmarks.
+
+## Devices
+
+`#/devices` is the device-management destination under More. Planner now contains private drafts
+only. Devices uses the existing private Planner owner API and first checks whether this browser is
+enrolled. An unenrolled browser sees the existing enrol and pair choices; an enrolled browser sees
+the active devices, can request a one-use pairing code, and can revoke a device after confirmation.
+
+The Console login does not itself grant access to another owner's devices. The API continues to
+require the existing owner cookie and its normal CSRF checks for writes. Pairing and revocation keep
+their existing refusal responses, owner checks, audit records and server routes. Revoking a device
+ends that device's draft access immediately while leaving its Console login in place. These controls
+are reachable from Devices without moving or weakening the owner boundary.
+
+Design and Settings, along with Inbox, Reviews, Dashboard, Delivery and other secondary pages, stay
+available from More. The theme button shown in the phone drawer changes the same saved theme as the
+desktop header button; both controls stay in sync.
 
 Back returns to where the owner was. Each history entry remembers its scroll position and the link
 that was used to leave it: Back from a ticket or a session restores the list's position and puts the
@@ -155,7 +252,7 @@ is on a ticket. The code is `web/router.js` (sections), `web/shell.js` (rail and
 
 ## Cockpit
 
-The Cockpit is the Console's start page: `#/` opens it, and it answers "does anything need me?".
+The Cockpit is the Console's owner overview: `#/cockpit` opens it, and it answers "does anything need me?". The root route `#/` opens Chat.
 The navigation is described under [Navigation](#navigation); the Overview section opens the Cockpit. The Cockpit has a submenu of its
 sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
 has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former

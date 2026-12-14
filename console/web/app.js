@@ -25,10 +25,14 @@ registerView('not-found', {
 function boot() {
   applyTheme(storedTheme());
   const themeButton = button({ label: THEME_LABELS[storedTheme()] });
-  themeButton.addEventListener('click', () => {
+  const moreThemeButton = button({ label: THEME_LABELS[storedTheme()] });
+  const chooseTheme = () => {
     const choice = setTheme(nextTheme(storedTheme()));
     themeButton.textContent = THEME_LABELS[choice];
-  });
+    moreThemeButton.textContent = THEME_LABELS[choice];
+  };
+  themeButton.addEventListener('click', chooseTheme);
+  moreThemeButton.addEventListener('click', chooseTheme);
   const brand = el('a', { href: '#/', class: 'brand' },
     el('img', { src: '/images/nogging-mark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-light' }),
     el('img', { src: '/images/nogging-mark-dark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-dark' }),
@@ -36,8 +40,12 @@ function boot() {
   const main = el('main', { id: 'view', class: 'app-main', tabindex: '-1' });
   const desktop = window.matchMedia(`(min-width: ${DESKTOP_MIN_WIDTH}px)`);
   const shell = buildShell({
-    brand, themeButton, main,
-    env: { desktop: () => desktop.matches, focus: (node) => node.focus({ preventScroll: true }) },
+    brand, themeButton, moreThemeButton, main,
+    env: {
+      desktop: () => desktop.matches,
+      phone: () => window.matchMedia('(max-width: 767px)').matches,
+      focus: (node) => node.focus({ preventScroll: true }),
+    },
   });
   desktop.addEventListener('change', () => shell.resized());
   const root = document.getElementById('app');

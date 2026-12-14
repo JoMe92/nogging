@@ -18,6 +18,32 @@ async function getJson(path) {
 registerView('chat', {
   title: 'Conversation',
   render(container, params) {
+    if (!params.name) {
+      const status = el('p', { role: 'status' }, 'Looking for the current recorded Orchestration Agent conversation…');
+      container.append(pageHeading('Chat'), status);
+      let closed = false;
+      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => response.ok ? response.json() : null)
+        .then(async (answer) => {
+          if (closed) return;
+          const candidates = [...(answer?.data?.groups?.orchestrator ?? [])]
+            .filter((session) => typeof session?.name === 'string')
+            .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''));
+          for (const session of candidates) {
+            try {
+              const response = await fetch('/api/v1/chat/' + encodeURIComponent(session.name), { headers: { Accept: 'application/json' } });
+              if (response.ok && !closed) { window.location.hash = '#/chat/' + encodeURIComponent(session.name); return; }
+            } catch { /* try the next recorded orchestrator session */ }
+          }
+          if (!closed) {
+            status.textContent = 'No recorded conversation is available. The Console will not start a session.';
+          }
+        }).catch(() => {
+          if (!closed) status.textContent = 'No recorded conversation is available. The session list could not be read; the Console will not start a session.';
+        });
+      leaveChat?.();
+      leaveChat = () => { closed = true; };
+      return;
+    }
     const name = params.name;
     const status = el('p', { class: 'chat-status', role: 'status' }, 'Loading the recorded conversation…');
     const body = el('div', { class: 'chat-body' });

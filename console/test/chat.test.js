@@ -19,6 +19,8 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   const identity = { session: 'nogg-orchestrator-codex', agent: 'codex', conversation: 'thread-1' };
   const values = new Map();
   const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.deepEqual(parseRoute('#/'), { view: 'chat', params: { default: '1' } });
+  assert.deepEqual(parseRoute('#/chat'), { view: 'chat', params: { default: '1' } });
   assert.equal(parseRoute('#/chat/nogg-orchestrator-codex').view, 'chat');
   assert.equal(parseRoute('#/chat/%2e%2e').view, 'not-found');
   assert.equal(chatCursorKey(identity), 'nogging-console-chat:v1:nogg-orchestrator-codex:codex:thread-1');
@@ -27,6 +29,45 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   assert.equal(readChatCursor(storage, identity), 42);
   assert.notEqual(chatCursorKey(identity), chatCursorKey({ ...identity, conversation: 'thread-2' }));
   assert.equal(safeChatText('\u061c\u200b\u200c\u200d\u2028\u2029\ufeff<b>literal</b>\u0000\u202e'), '<b>literal</b>');
+});
+
+test('root Chat shows a safe empty selection when no recorded orchestrator conversation exists', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => {
+    calls.push(path);
+    return { ok: true, json: async () => ({ data: { groups: { orchestrator: [] } } }) };
+  };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /No recorded conversation is available/);
+    assert.match(textOf(container), /will not start a session/);
+    assert.deepEqual(calls, ['/api/v1/sessions'], 'empty selection does not call chat or start an agent');
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('root Chat reports a session-list failure without probing guessed conversation names', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => { calls.push(path); throw new Error('offline'); };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /session list could not be read/);
+    assert.match(textOf(container), /will not start a session/);
+    assert.deepEqual(calls, ['/api/v1/sessions']);
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test('stored cursors outside the transcript window preserve unread state but poll from the server cursor', () => {
