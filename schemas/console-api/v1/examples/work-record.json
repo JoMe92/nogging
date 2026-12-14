@@ -1,0 +1,76 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-14T09:00:00Z",
+  "data": {
+    "bead_id": "SPEC-ab12",
+    "commits": {
+      "state": "fresh",
+      "as_of": "2026-12-14T09:00:00Z",
+      "items": [
+        {
+          "sha": "1111111111111111111111111111111111111111",
+          "subject": "feat(console): add the reader [SPEC-ab12]",
+          "at": "2026-12-13T10:00:00Z",
+          "production_lines": 120,
+          "test_lines": 80
+        },
+        {
+          "sha": "2222222222222222222222222222222222222222",
+          "subject": "docs(console): describe the reader [SPEC-ab12]",
+          "at": "2026-12-13T11:00:00Z",
+          "production_lines": 12,
+          "test_lines": 0
+        }
+      ],
+      "totals": {
+        "commits": 2,
+        "production_lines": 132,
+        "test_lines": 80
+      }
+    },
+    "sessions": {
+      "state": "fresh",
+      "as_of": "2026-12-14T09:00:00Z",
+      "host_local": true,
+      "items": [
+        {
+          "name": "sf-lead-spec-ab12-20261213t095500-a1b2",
+          "agent": "pi",
+          "requested_model": "claude-opus-5-5",
+          "reasoning_effort": "high",
+          "selection_tier": "standard",
+          "role": "lead",
+          "state": "stopped",
+          "started_at": "2026-12-13T09:55:00Z",
+          "ended_at": "2026-12-13T11:30:00Z",
+          "duration_seconds": 5700,
+          "duration_word": null
+        }
+      ]
+    },
+    "tokens": {
+      "state": "fresh",
+      "as_of": "2026-12-14T09:00:00Z",
+      "usage": "no_usage_event",
+      "events": 0,
+      "tokens": null,
+      "unknown": null
+    },
+    "tests": {
+      "state": "fresh",
+      "as_of": "2026-12-14T09:00:00Z",
+      "stages": [
+        {
+          "stage": "changed",
+          "seconds": 42.5,
+          "runs": 3
+        },
+        {
+          "stage": "commit",
+          "seconds": 61.0,
+          "runs": 2
+        }
+      ]
+    }
+  }
+}

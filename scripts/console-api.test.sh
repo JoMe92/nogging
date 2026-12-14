@@ -18,6 +18,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_health_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_graph_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_release_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_insights_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_work_record_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -90,6 +91,59 @@ PY
   [[ "$(stat -c '%a' "$cache_file")" == 600 ]]
 )
 echo "ok   - nogg api insights: one allow-listed read, valid ranges and private-only cache write"
+
+# `nogg api work-record <id>` lists a Bead's commits with their lines; a malformed id starts nothing.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT|XDG_CACHE_HOME) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cworkrec.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/bin" "$work/src"
+  cp "$here/nogg" "$work/scripts/nogg"
+  cp "$here/../package.json" "$work/package.json"
+  ln -s "$here/lib" "$work/scripts/lib"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  mkdir -p "$work/.nogging"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"$BD_CALLS"\nexit 2\n' >"$work/bin/bd"
+  chmod +x "$work/bin/bd"
+  python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+work = Path(sys.argv[1])
+config = json.loads((work / ".nogging/config.json").read_text())
+config["beads_command"] = str(work / "bin/bd")
+(work / ".nogging/config.json").write_text(json.dumps(config))
+PY
+  git -C "$work" init -q
+  printf 'a\nb\n' >"$work/src/one.py"
+  git -C "$work" add src/one.py
+  git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm "feat: one [SPEC-ab12]"
+  printf 'c\n' >"$work/src/two.py"
+  git -C "$work" add src/two.py
+  git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm "fix: two by test@example.org [SPEC-ab12]"
+  export PATH="$work/bin:$PATH" NOGGING_ROOT="$work" XDG_CACHE_HOME="$work/.cache" BD_CALLS="$work/bd-calls.txt"
+  out="$(cd "$work" && ./scripts/nogg api work-record SPEC-ab12 </dev/null)"
+  code=0
+  bad="$(cd "$work" && ./scripts/nogg api work-record '../x' </dev/null)" || code=$?
+  [[ "$code" == 1 ]]
+  [[ ! -e "$BD_CALLS" ]]
+  python3 - "$out" "$bad" "$here/lib" "$here/../schemas/console-api/v1/work-record.schema.json" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[3])
+from console_api_test import validate_subset
+schema = json.load(open(sys.argv[4]))
+doc = json.loads(sys.argv[1])
+assert validate_subset(doc, schema, schema), doc
+commits = doc["data"]["commits"]
+assert [c["subject"] for c in commits["items"]] == ["feat: one [SPEC-ab12]", "fix: two by <address> [SPEC-ab12]"], commits
+assert commits["totals"]["commits"] == 2 and commits["totals"]["production_lines"] == 3, commits
+assert json.loads(sys.argv[2])["error"]["code"] == "unknown_ticket"
+PY
+)
+echo "ok   - nogg api work-record: two commits with lines, valid document; a malformed id starts nothing"
 
 # `nogg api watch` end to end in a temporary repository: with no herdr server it
 # prints a herdr-down snapshot, starts no server, and exits 0 when stdin closes.

@@ -1,0 +1,423 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api work-record",
+  "description": "One Bead's commits, its session records on this host, its known tokens and its test seconds per stage. Each block carries its own source state; a Bead with no usage event has no token figures, which is not zero.",
+  "type": "object",
+  "required": [
+    "api_version",
+    "generated_at"
+  ],
+  "properties": {
+    "api_version": {
+      "const": 1
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "bead_id",
+        "commits",
+        "sessions",
+        "tokens",
+        "tests"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bead_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+        },
+        "commits": {
+          "type": "object",
+          "required": [
+            "state",
+            "as_of",
+            "items",
+            "totals"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "fresh",
+                "stale",
+                "unavailable",
+                "absent"
+              ]
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "reason": {
+              "enum": [
+                "busy",
+                "timeout",
+                "git_unavailable",
+                "store_unavailable",
+                "error"
+              ]
+            },
+            "items": {
+              "type": "array",
+              "description": "Oldest first.",
+              "items": {
+                "type": "object",
+                "required": [
+                  "sha",
+                  "subject",
+                  "at",
+                  "production_lines",
+                  "test_lines"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sha": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{7,64}$"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "production_lines": {
+                    "type": "integer"
+                  },
+                  "test_lines": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "totals": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "commits",
+                "production_lines",
+                "test_lines"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "commits": {
+                  "type": "integer"
+                },
+                "production_lines": {
+                  "type": "integer"
+                },
+                "test_lines": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "sessions": {
+          "type": "object",
+          "required": [
+            "state",
+            "as_of",
+            "host_local",
+            "items"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "fresh",
+                "stale",
+                "unavailable",
+                "absent"
+              ]
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "reason": {
+              "enum": [
+                "busy",
+                "timeout",
+                "git_unavailable",
+                "store_unavailable",
+                "error"
+              ]
+            },
+            "host_local": {
+              "const": true
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "started_at",
+                  "ended_at",
+                  "duration_seconds",
+                  "duration_word"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "agent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "requested_model": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "reasoning_effort": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "selection_tier": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "role": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "state": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "started_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "ended_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "duration_seconds": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "duration_word": {
+                    "enum": [
+                      "Running",
+                      "Not recorded",
+                      null
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "tokens": {
+          "type": "object",
+          "required": [
+            "state",
+            "as_of",
+            "usage",
+            "events",
+            "tokens",
+            "unknown"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "fresh",
+                "stale",
+                "unavailable",
+                "absent"
+              ]
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "reason": {
+              "enum": [
+                "busy",
+                "timeout",
+                "git_unavailable",
+                "store_unavailable",
+                "error"
+              ]
+            },
+            "usage": {
+              "enum": [
+                "known",
+                "no_usage_event",
+                null
+              ]
+            },
+            "events": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tokens": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "description": "Known token counters; null when the Bead has no usage event."
+            },
+            "unknown": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "tests": {
+          "type": "object",
+          "required": [
+            "state",
+            "as_of",
+            "stages"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "fresh",
+                "stale",
+                "unavailable",
+                "absent"
+              ]
+            },
+            "as_of": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "reason": {
+              "enum": [
+                "busy",
+                "timeout",
+                "git_unavailable",
+                "store_unavailable",
+                "error"
+              ]
+            },
+            "stages": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "stage",
+                  "seconds",
+                  "runs"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "stage": {
+                    "enum": [
+                      "changed",
+                      "commit",
+                      "bead",
+                      "full"
+                    ]
+                  },
+                  "seconds": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "runs": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "unknown_ticket",
+            "source_error"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "data"
+      ],
+      "not": {
+        "required": [
+          "error"
+        ]
+      }
+    },
+    {
+      "required": [
+        "error"
+      ],
+      "not": {
+        "required": [
+          "data"
+        ]
+      }
+    }
+  ]
+}
