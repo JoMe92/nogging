@@ -153,7 +153,7 @@ def _duration(beads: list[dict[str, Any]] | None, start_field: str, since: datet
 def _closed(beads: list[dict[str, Any]] | None, since: datetime | None,
             first_bead: datetime | None, now: datetime, clean: Callable[[str], str | None]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if beads is None:
-        return {"state": "unavailable", "events": [], "without_time": 0, "floor": stamp(first_bead)}, []
+        return {"state": "unavailable", "without_time": 0, "floor": stamp(first_bead)}, []
     events, untimed, counts = [], 0, {}
     for bead in beads:
         if bead.get("status") != "closed":
@@ -172,7 +172,7 @@ def _closed(beads: list[dict[str, Any]] | None, since: datetime | None,
     first = day_of(since) if since else floor or last
     first = min(first, last)
     rows = _days(counts, floor, first, last)
-    return {"state": "fresh" if events else "absent", "events": events, "without_time": untimed,
+    return {"state": "fresh" if events else "absent", "without_time": untimed,
             "floor": datetime.combine(floor, time.min, timezone.utc).isoformat().replace("+00:00", "Z") if floor else None,
             "since": stamp(since), "until": stamp(now),
             "days": rows}, events
@@ -463,7 +463,10 @@ def root_commit_reader(root: str | Path, cache_dir: str | Path, run: Callable[..
     cached = cache.read_document("root.json", limit=4096)
     if cached:
         document, _ = cached
-        if set(document) == {"root_commit_at", "at"} and (document["root_commit_at"] is None or parse(document["root_commit_at"])):
+        cached_at = parse(document.get("at"))
+        age = datetime.now(timezone.utc) - cached_at if cached_at else None
+        if (set(document) == {"root_commit_at", "at"} and age is not None and age < timedelta(hours=24)
+                and (document["root_commit_at"] is None or parse(document["root_commit_at"]))):
             return document["root_commit_at"]
     try:
         done = run(["git", "-C", str(root), "rev-list", "--max-parents=0", "--format=%cI", "HEAD"],
@@ -476,3 +479,9 @@ def root_commit_reader(root: str | Path, cache_dir: str | Path, run: Callable[..
     value = stamp(min(dates)) if dates else None
     cache.write_document("root.json", {"root_commit_at": value})
     return value
+
+
+def cache_home(xdg_cache_home: str | None, home: str | Path) -> Path:
+    """Use XDG_CACHE_HOME only when it is absolute, as required by the XDG base directory spec."""
+    configured = Path(xdg_cache_home).expanduser() if xdg_cache_home else None
+    return configured if configured is not None and configured.is_absolute() else Path(home) / ".cache"

@@ -54,6 +54,12 @@ class MetricTests(unittest.TestCase):
         rows = result["ranges"]["30d"]["by_change"]["rows"]
         self.assertEqual(rows, [{"change": "sample-change", "closed": 1}, {"change": None, "closed": 1}])
 
+    def test_closed_events_are_internal_only_and_counts_stay_available(self):
+        bead = {"status": "closed", "closed_at": at(), "labels": ["openspec:change:sample-change"]}
+        closed, events = insights._closed([bead], insights.range_start("30d", NOW), None, NOW, lambda text: text)
+        self.assertNotIn("events", closed)
+        self.assertEqual(insights._by_change(events, True)["rows"], [{"change": "sample-change", "closed": 1}])
+
     def test_one_read_serves_every_range(self):
         calls = []
         source = insights.InsightsSources(
@@ -135,6 +141,10 @@ class MetricTests(unittest.TestCase):
 
 
 class ReaderTests(unittest.TestCase):
+    def test_relative_xdg_cache_home_uses_home_cache(self):
+        self.assertEqual(insights.cache_home("relative/cache", "/home/example"), Path("/home/example/.cache"))
+        self.assertEqual(insights.cache_home("/var/cache/nogging", "/home/example"), Path("/var/cache/nogging"))
+
     def test_example_matches_the_api_schema(self):
         root = LIB.parents[1] / "schemas/console-api/v1"
         schema = json.loads((root / "insights.schema.json").read_text())
@@ -160,6 +170,24 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(set(json.loads(cache_file.read_text())), {"root_commit_at", "at"})
             self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+
+    def test_root_cache_older_than_24_hours_is_rebuilt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            key = __import__("hashlib").sha256(str(root.resolve()).encode()).hexdigest()[:24]
+            folder = Path(tmp) / "cache" / "console-insights" / key
+            folder.mkdir(parents=True, mode=0o700)
+            cache_file = folder / "root.json"
+            cache_file.write_text(json.dumps({"root_commit_at": at(10), "at": "2020-01-01T00:00:00Z"}))
+            cache_file.chmod(0o600)
+            calls = []
+            def run(argv, **kwargs):
+                calls.append(argv)
+                return SimpleNamespace(returncode=0, stdout="2026-01-02T03:04:05+00:00\n", stderr="")
+            value = insights.root_commit_reader(root, Path(tmp) / "cache", run)
+            self.assertEqual(value, "2026-01-02T03:04:05Z")
+            self.assertEqual(len(calls), 1)
 
 
 if __name__ == "__main__":
