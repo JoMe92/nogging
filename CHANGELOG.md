@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.17.0] - 2026-12-14
+
+### Added
+
+- Record benchmark results for local German speech recognition on Raspberry Pi 5, including the measured models and hardware. (CCH-001, PR #737)
+- Read orchestrator conversations in the Console, with bounded transcript access and a mobile conversation view. (CCH-002, PR #736)
+- Add the Console Dashboard Work page with read-only Bead status, project age and delivery history, shared five-minute insights reads, and accessible charts with table views. (CDB-001, PR #739)
+- Add Dashboard Usage history with agent sessions, requested and observed models, known tokens, commits, test time and Work activity; budget and cache the slow Git and token sources. (CDB-002, PR #740)
+- Show a Work record on every Console ticket page: the Bead's commits with lines and totals, its sessions on this host, its known tokens or "No usage event", and its test time per stage, read from the new `nogg api work-record <id>` after the ticket's fields so it never delays them. (CDB-003, PR #742)
+
 ## [3.16.0] - 2026-12-14
 
 ### Added

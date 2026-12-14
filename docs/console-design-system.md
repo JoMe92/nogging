@@ -44,6 +44,7 @@ prefix, so a page that has not moved keeps its own look.
 | Notice | `notice` | info, success, warning, danger; warning and danger are announced at once |
 | Page heading | `pageHeading` | with optional actions beside it |
 | Time | `time` | a `<time>` with `datetime` and `title`, text from the time helpers of the session page |
+| Chart | `chartPanel` | accessible SVG bars with a text summary and a Table view; includes loading, absent, unavailable, stale and source-floor gap states |
 | Freshness and priority | `freshness`, `freshnessState`, `priority` | a mark and words, never colour alone: "Updated 2 min ago", "Stale, updated …", "Out of date, updated …"; High, Medium or Low priority with a shape. Fresh within 5 minutes, stale within an hour |
 | Row | `row` | a list item with the shared density and a 44 px minimum; `selected` adds the selection role and `aria-current` |
 | Toolbar and status row | `toolbar`, `statusRow` | a labelled row of the controls of one page (`role="toolbar"`) and one row of short facts under it (how fresh, how often it reads, what it covers; `role="status"`, a stale row in the warning colour). The Agents, Session, Usage and Settings pages use them. The words of the activity views (current activity against a historical signal, "Pause live updates" as display-only, Refresh as secondary, what a request limits) come from `console/web/activity-model.js` |
@@ -57,6 +58,7 @@ prefix, so a page that has not moved keeps its own look.
 | --- | --- |
 | Login | the one-task screen (`ds-auth`): a raised card with steps and "Copy command", a busy state with a spinner and words, and a refusal as an actionable message (danger, or warning for "Too many attempts") |
 | App shell, Overview | the header, navigation, theme toggle and banner, the login form, the session cards and groups |
+| Dashboard | status links, project age, history range controls, chart panels and their Table views; the SVG chart and its state labels are shared |
 | Board | the tabs (the strip that picks a column on a phone), the filters (shared fields and a secondary "Clear filters"), the "New ticket" form (shared fields with a counter and a problem per field, a primary "Create" that says "Creating…" while it runs), the card controls (quiet buttons; "Drop" is the danger variant, the running control says what runs and the others wait), the status, priority, type, stage, change and label chips, the cards, and the badge on a column |
 | Roadmap | the change and archived blocks (cards), the task rows, the change state and Bead status chips, the page heading |
 | Ticket page | the heading and "Refresh" (busy while it reads), "Hand to planner", the release control, "Accept", "Reject" and the two send-backs (busy while their action runs), the note field with its problem, the status, CI and live chips, the progress line (a notice), the task and result rows |

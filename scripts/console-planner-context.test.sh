@@ -30,6 +30,13 @@ cleanup() {
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
+  # A detached grandchild of the server (a planner run) can still write into
+  # the tree for a moment after the server exits; retry instead of racing it.
+  local try
+  for try in 1 2 3 4 5 6 7 8 9 10; do
+    rm -rf -- "$work" 2>/dev/null && return 0
+    sleep 0.2
+  done
   rm -rf -- "$work"
 }
 trap cleanup EXIT

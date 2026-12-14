@@ -31,8 +31,11 @@ test('Only one module starts processes', () => {
 });
 
 test('Only three command words are started', async () => {
-  const { COMMAND_WORDS, TICKET_VERBS, PLANNER_VERBS } = await import('../server/nogg-client.js');
+  const { COMMAND_WORDS, API_VERBS, TICKET_VERBS, PLANNER_VERBS } = await import('../server/nogg-client.js');
   assert.deepEqual([...COMMAND_WORDS], ['api', 'ticket', 'planner']);
+  assert.ok(API_VERBS.includes('insights'));
+  // TASK-CDB-003: one Bead's Work record is an allowed read verb.
+  assert.ok(API_VERBS.includes('work-record'));
   // The planning chat (TASK-NCW-008): its read and its one turn; the chooser's read-only source
   // reader (TASK-NCW-010); nothing else.
   assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source', 'web-search']);
@@ -140,7 +143,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'evidence', 'build', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'evidence', 'build', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

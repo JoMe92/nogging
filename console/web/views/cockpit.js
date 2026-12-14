@@ -181,6 +181,7 @@ export function usageNodes(state, nowMs) {
               rows: beads.map((row) => [row.href ? el('a', { href: row.href }, row.bead) : row.bead, row.runtimes, row.total]),
             }))),
     el('p', { class: 'usage-note' }, 'Tokens are counts the sessions reported; a plus marks a total that is at least that, because a count was missing. See docs/usage-limits.md and docs/token-usage.md.'),
+    el('p', { class: 'usage-note' }, el('a', { href: '#/dashboard/usage?range=30d&group=day' }, 'Usage history: agents, commits and test time')),
   ].filter(Boolean);
 }
 
@@ -251,6 +252,7 @@ export function deliveryNodes(state, nowMs) {
         })),
     sections.sync?.state !== 'ok' ? missing('Develop', sections.sync)
       : panel({ title: 'Develop', id: 'delivery-sync' }, el('p', { class: 'cockpit-summary' }, sync)),
+    el('p', { class: 'usage-note' }, el('a', { href: '#/dashboard/usage?range=30d&group=day' }, 'Usage history: agents, commits and test time')),
   ].filter(Boolean);
 }
 

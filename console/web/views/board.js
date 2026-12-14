@@ -248,7 +248,11 @@ let stopPolling = null;
 
 registerView('board', {
   title: 'Board',
-  render(container) {
+  render(container, params = {}) {
+    if (['open', 'in_progress', 'blocked', 'deferred', 'closed'].includes(params.status)) {
+      filters = { ...DEFAULT_FILTERS, kind: params.kind === 'all' ? 'all' : DEFAULT_FILTERS.kind, status: params.status };
+      activeColumn = params.status;
+    }
     const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
     const bar = el('div', { class: 'board-filters' });
     const body = el('div', { class: 'board' });

@@ -4,6 +4,7 @@
 // CSS pixels. Hover, focus and active are shown through the `is-*` classes components.css defines.
 import { registerView } from '../router.js';
 import { el } from '../dom.js';
+import { chartPanel } from '../chart.js';
 import {
   actionable, badge, button, card, chip, counterText, emptyState, errorState, field, freshness, input, loadingState, nextAction, notice, pageHeading, panel,
   priority, row, select, statusRow, submenu, tab, table, tabs, textarea, time, toolbar,
@@ -111,6 +112,14 @@ export function designNodes(nowMs = Date.parse('2026-12-11T12:00:00Z')) {
       emptyState({ title: 'Nothing here yet', text: 'Start one with', hint: 'an invented command' }),
       loadingState({ title: 'Loading…', text: 'Waiting for the first answer.' }),
       errorState({ title: 'This is not available', text: 'The page tries again shortly.' })),
+    panel({ title: 'Charts', id: 'ds-charts' },
+      chartPanel({ title: 'Daily bars', rows: [{ day: '2026-12-10', value: 2 }, { day: '2026-12-11', value: 4 }], freshnessText: 'Updated just now · Beads' }),
+      chartPanel({ title: 'Histogram', rows: [{ label: '1-4 h', value: 3 }, { label: '4-12 h', value: 1 }], freshnessText: 'Updated just now · Beads' }),
+      chartPanel({ title: 'A source starts late', rows: [{ day: '2026-11-01', value: null }, { day: '2026-11-20', value: 1 }], freshnessText: 'Updated just now · Tests' }),
+      chartPanel({ title: 'Stale chart', state: 'stale', rows: [{ day: '2026-12-10', value: 2 }], freshnessText: 'Stale · Beads' }),
+      chartPanel({ title: 'Not available', state: 'unavailable', freshnessText: 'Tests unavailable here' }),
+      chartPanel({ title: 'No records', state: 'absent', freshnessText: 'Not recorded here' }),
+      chartPanel({ title: 'Loading chart', state: 'loading', freshnessText: 'Waiting for first read' })),
   ];
 }
 

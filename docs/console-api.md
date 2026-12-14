@@ -5,7 +5,8 @@ document. Successful documents contain `api_version`, UTC `generated_at` and
 `data`; failures contain the same envelope and an `error` with a stable `code`
 and one-line `message`. Exit codes are 0 for data, 1 for an error document and
 2 for invalid usage. Fields may be added within v1; clients ignore unknown
-fields. A field removal or changed meaning requires a new API version.
+fields. A new read verb is additive within v1. A field removal or changed meaning
+requires a new API version; release version bumps follow the repository's release procedure.
 
 ## version
 
@@ -142,6 +143,29 @@ blank line, so a key body whose header was cut off is not shown. **Pane and log
 text is another agent's and can still contain absolute paths and other
 host-specific text** that no pattern recognises; the Console shows it only to a
 logged-in operator.
+
+## chat
+
+The read-only nogg api chat <name> verb returns one recorded Claude or
+Codex orchestrator transcript as a common data.identity, data.first,
+data.messages, data.latest, data.cursor, data.floor and data.truncated shape.
+nogg api chat <name> --cursor N returns the bounded messages after that cursor,
+or data.reset: true with a fresh snapshot when the cursor is outside the
+retained window. Cursors are byte offsets within that exact transcript; the
+Console uses them only for this recorded session identity. Snapshots read at
+most 2 MiB of transcript history and return at most 100 messages. Each message
+is at most 12 KiB, has only sender, text and cursor, and excludes tool records.
+The record's runtime id and working directory must match the Claude project
+transcript or the Codex rollout header. The API does not infer a Codex id,
+change a session record or read a terminal pane. A missing or unsupported
+conversation fails closed as transcript_missing, transcript_unavailable or
+unknown_session.
+
+The Console routes /api/v1/chat/<name> and
+/api/v1/chat/<name>/events?cursor=N require login and accept GET only. They
+call this API and return no raw runtime records. Unread cursors live in the
+browser's Console-scoped local storage; advancing one does not change runtime
+or Beads state.
 
 ## question
 
@@ -489,6 +513,67 @@ included) each have `from`, `to`, a `total`, and `runtimes`, each with its `mode
 `partial: true` when a counter was not reported, which makes the total a floor. `top_beads` lists up to
 ten Beads by total tokens in the 7 days. There is no currency amount anywhere, and no owner, author or
 token in the answer.
+
+## work-record
+
+`nogg api work-record <id>` returns one Bead's Work record for its ticket page: `commits` (the
+commits whose subject carries `[<id>]`, oldest first, with SHA, cleaned subject, production and test
+lines, and `totals`), `sessions` (the allow-listed fields of its session records on this host, with
+`duration_seconds` and `duration_word` "Running" or "Not recorded"; `host_local` is always true),
+`tokens` (`usage` `known` with the known counters and `unknown` for a floor, or `no_usage_event`
+with `tokens: null`, which is not zero) and `tests` (seconds and run count per `nogg test` stage).
+Each block carries its own `state` (`fresh`, `stale`, `unavailable`, `absent`), `as_of` and, when
+not fresh, a fixed `reason`; a busy token store is `stale` with reason `busy` and the store is not
+touched. Commits and tokens come from the private caches of `nogg api insights` (Git line
+counts per commit, the reduced token figures), each read bounded to 6 seconds; a Git count that ran
+out of time leaves `commits` `partial` with `counted` and `total`, and a busy or stale token store
+serves the cached figures as `stale`. An id that does not match the Bead
+id pattern is the error `unknown_ticket` (exit 1) before any `bd`, `git` or Dolt process starts.
+No owner, author, assignee, command, working directory, host or process id is returned. Schema
+`schemas/console-api/v1/work-record.schema.json`, example
+`schemas/console-api/v1/examples/work-record.json`.
+
+## insights
+
+`nogg api insights` returns one stage-one document for the Dashboard. It reads Beads once with
+`bd --readonly --sandbox` and Dolt auto-start disabled, plus the Git root commit time, local session
+records, test-run records, Git commit facts and reduced token figures. Its private cache is under
+`$XDG_CACHE_HOME/nogging/console-insights/<checkout key>/` (or `~/.cache/nogging/...`): directory
+and file modes are `0700` and `0600`. The root timestamp, counted commit facts and reduced token
+figures are its only writes. Beads, sessions, tests, Git and tokens report independent source states
+and `as_of` times, so one unavailable source does not hide the others. The answer carries no owner,
+author, assignee or person fields; commit cache entries never store an author. Free text is cleaned
+with the same rules as ticket text. Schema `schemas/console-api/v1/insights.schema.json`, example
+`schemas/console-api/v1/examples/insights.json`.
+
+`data.work` contains status counts, project age and the `30d`, `90d` and `all` ranges. Ranges use UTC
+days. Closed counts include a gap before the first recorded close; gaps are `null`, while known days
+with no closes are zero. `group=week` is a presentation choice in the Console. The by-change table
+keeps unlabelled closes under “No change” and groups overflow into “Other”. Cycle time runs from
+`started_at` to close; lead time runs from creation to close. Both report median, nearest-rank p90,
+histogram bins and excluded records.
+
+`data.work.activity` holds UTC daily counts of Beads created and closed, commits, sessions started and
+test runs. `floors` gives each series' first recorded date: before that date its value is `null`, and
+after it a day without a record is zero.
+
+`data.usage_history` carries `sources` plus `activity`, `sessions`, `tokens`, `commits` and `tests`.
+Sessions are local to this host. Ended non-orchestrator sessions contribute hours; running sessions
+are counted separately, and orchestrator hours stay outside the headline. Each agent lists requested
+launch models and selection tiers. Observed models are in the token figures, not the requested list.
+The token cache stores reduced totals per Bead, runtime and UTC day, model, floors, partial runtimes,
+pending batches and the collector's `last_success_at`; it is reread only when that timestamp moves.
+Every Dolt call holds the shared non-blocking read lease on `collector.lock`. If collection owns the
+lock, cached figures are returned stale with reason `busy`, and the store is untouched. A token read
+has a six-second cap.
+
+Git facts cover branches, remotes and tags, with rebased or cherry-picked copies counted once. The
+private cache holds each commit's SHA, cleaned subject, Bead token, production lines and test lines,
+never an author. It is refreshed when the `git for-each-ref` hash moves. A read counts new commits for
+at most six seconds; incomplete counts report `partial`, `counted` and `total`, then continue on the
+next read. A commit without a Bead token contributes to `tokenless`. Test runs report runs, failures,
+total and median seconds per stage for 30 days, 90 days and all history; absent stages say “No run”.
+Known token totals never convert unknown counters to zero, and this API contains no currency values.
 
 ## graph
 

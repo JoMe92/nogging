@@ -123,11 +123,12 @@ files, as for the dashboard; see Security.
 
 ## Navigation
 
-The shell has eight parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
+The shell has nine parent sections, in this order: **Overview** (`#/`, `#/cockpit`), **Planner**
 (`#/planner`, `#/planner/<id>`; see Planner), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
-`#/cockpit/delivery`, `discoveries`, `usage` and `release`) and **Settings** (`#/settings/…`). Every
+`#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
+**Settings** (`#/settings/…`). Every
 address that worked before still works. A detail page keeps its parent selected: a ticket keeps
 Features current, a session keeps Agents current. The parent is `aria-current="page"` on its own
 landing address and `aria-current="true"` anywhere deeper. The login page, the hidden reference page
@@ -307,6 +308,38 @@ again and never asks a provider) and a status row shows the age of the reading. 
 browser, and a failed read keeps the last good answer marked stale. How the windows are observed is
 in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens are counted is in [Token usage](token-usage.md).
 
+## Dashboard
+
+Dashboard (`#/dashboard`) is the read-only Work history. The range and grouping live in the address:
+`?range=30d|90d|all&group=day|week`. Changing a selector updates the address, so it can be bookmarked
+or shared. **Work** shows Beads by status (each status opens the Board filtered to that status and all
+kinds), project age, closed Beads over time and by change, and cycle and lead time. Cycle and lead
+time include median, nearest-rank p90 and a histogram. The closed series groups UTC days or weeks;
+days before its first recorded close are gaps, not zeroes. A source line reports freshness, age and
+source state. Failed reads keep the last answer visibly stale, and unavailable, absent and loading
+states are labelled. Each chart has a Table view, which also works on a phone.
+
+The page reads `nogg api insights` from a shared Console refresher. Every browser sees the same read;
+the refresher polls every five minutes only while a Dashboard browser is open. It does not create or
+change Beads. The Work page also shows activity per UTC day or week: Beads created and closed,
+commits, sessions started and test runs. Each series starts at its own first record; earlier dates are
+shown as gaps.
+
+**Usage history** (`#/dashboard/usage`) shows finished agent hours per UTC day or week, running
+sessions, requested launch models and tiers per agent, and observed models from the usage store in a
+separate list. The always-on orchestrator's hours have their own line and do not inflate the agent
+hours. Session records are local to this host; the page gives the first record date, or says
+“Not available here” when none exist. Known input plus output tokens are charted per runtime and day;
+`+?` marks an unknown counter, partial runtimes are named, and batches waiting in the spool are said
+to be outside the totals. There are no prices or quota shares on this page.
+
+The page also lists commits with Bead tokens and their production and test lines, counts commits
+without a token, and shows test runs, failures, total and median seconds per stage plus seconds per
+day. A stage with no run reads “No run”. A large Git history is counted in steps, with the counted
+and total commits shown while it continues. Links lead to the Cockpit's current Usage and Delivery
+pages; both pages link back to Usage history. See [`console-api.md`](console-api.md#insights) for the
+read and cache contract.
+
 ## Inbox
 
 The Inbox (`#/inbox`) is where the owner triages what waits for them. It reads the same
@@ -363,13 +396,14 @@ Each page has one job, and no list or count is shown on two pages:
 | Page | Address | Its one job | It does not show |
 | --- | --- | --- | --- |
 | Cockpit | `#/`, `#/cockpit/…` | What needs you now, and the system's health | single sessions, configuration |
+| Dashboard | `#/dashboard` | Work history by status, age, closed count, cycle and lead time | live activity |
 | Agents | `#/agents` (`#/overview` too) | Every session, live, grouped by role, with the session counts | configuration |
 | Board | `#/board` | Human tickets and their stages | execution Beads |
 | Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
 | Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
 
-The navigation is the six sections of [Navigation](#navigation).
+The navigation is the seven sections described in [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
@@ -473,6 +507,27 @@ session routes accept GET and HEAD only. The name in the address must match the
 session-name pattern (letters, digits, `.`, `_`, `-`, at most 128 characters, no
 leading punctuation) or the Console answers 404 without starting a process.
 Output, like every agent string, is shown as text.
+
+Claude and Codex orchestrator session details also link to a Conversation
+view (#/chat/<name>). The view reads only the transcript bound to that
+recorded session. It shows the first and latest message, ordered sender-labeled
+messages, and a visible unread marker. The transcript is a bounded snapshot of
+up to 100 messages from the latest 2 MiB; a reconnect asks for the bounded gap
+after the Console's cursor and reloads a snapshot if that cursor has expired.
+Unsafe controls are stripped, message text is size-limited, and markup is
+displayed literally.
+Secret redaction is best-effort; a pasted credential can still appear in the
+transcript.
+
+The unread cursor is stored in this Console's browser storage and keyed by
+session, runtime and conversation id. On a phone, new messages scroll smoothly
+only when the reader is already at the bottom; while reviewing older messages,
+the view preserves the scroll position and shows the unread count. Desktop
+updates preserve the reading position. The view has no composer or session
+control, and its GET-only routes never send, steer, wake, stop or launch a
+session. The server reads Claude JSONL or Codex rollout records only through
+the read-only nogg api chat boundary; it never scrapes a terminal pane or
+reads another session's transcript. See the Console API, console-api.md#chat.
 
 ## Settings
 
@@ -882,6 +937,23 @@ action runs says what runs and waits, and the reject note explains its problem i
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
 process, and at most four detail reads run at once; further ones are told to try again.
+
+### Work record
+
+Every ticket page, human ticket or execution Bead, ends with a **Work record** read from
+`GET /api/v1/tickets/<id>/work-record` (`nogg api work-record <id>`). It lists the commits whose
+subject carries `[<id>]`, oldest first, with SHA, subject, production and test lines and their
+totals; the Bead's sessions on this host with agent, model, role, start and duration ("Running" or
+"Not recorded" where no end is known); its known tokens, or "No usage event", which is not zero;
+and its test seconds per stage with the run count. Each block names its source and the time it was
+read. A block whose source gave nothing says why (still loading, could not be read, not available
+here) and shows no list; with no session on this host it says that session records are local to
+the host they ran on. The assignee is never shown.
+
+The section loads on its own after the ticket's fields are shown, so a busy token store never holds
+the ticket back: its block then says the data may be stale. It is read when the page opens and when
+Refresh is pressed, never on its own. The route checks the id like the detail route, runs at most
+four reads at once and tells further ones to try again.
 
 ## Network
 

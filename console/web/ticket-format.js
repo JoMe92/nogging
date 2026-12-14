@@ -19,7 +19,7 @@ export const KINDS = Object.freeze([
 ]);
 
 /** The filters the board opens with: human tickets only, nothing else narrowed. */
-export const DEFAULT_FILTERS = Object.freeze({ kind: 'ticket', change: '', label: '', priority: '', type: '', text: '' });
+export const DEFAULT_FILTERS = Object.freeze({ kind: 'ticket', change: '', label: '', priority: '', type: '', text: '', status: '' });
 
 const STAGES = Object.freeze({
   none: 'No plan yet',
@@ -109,6 +109,7 @@ export function matches(ticket, filters = DEFAULT_FILTERS) {
   const f = { ...DEFAULT_FILTERS, ...filters };
   if (f.kind === 'ticket' && ticket.kind !== 'ticket') return false;
   if (f.kind === 'execution' && ticket.kind !== 'execution') return false;
+  if (f.status && ticket.status !== f.status) return false;
   if (f.change && ticket.change !== f.change) return false;
   if (f.label && !asArray(ticket.labels).includes(f.label)) return false;
   if (f.priority !== '' && String(ticket.priority) !== String(f.priority)) return false;

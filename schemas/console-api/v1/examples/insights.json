@@ -1,0 +1,42 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-14T12:00:00Z",
+  "data": {
+    "work": {
+      "status": {"state": "fresh", "counts": {"open": 18, "in_progress": 4, "blocked": 2, "deferred": 1, "closed": 75}, "other": 0, "total": 100},
+      "project": {"state": "fresh", "root_commit_at": "2025-01-03T10:00:00Z", "first_bead_at": "2025-02-01T10:00:00Z", "age_days": 345, "basis": "root_commit"},
+      "ranges": {
+        "30d": {"since": "2026-11-15T00:00:00Z", "until": "2026-12-14T12:00:00Z", "closed": {"state": "fresh", "without_time": 0, "floor": "2025-02-01T10:00:00Z", "since": "2026-11-15T00:00:00Z", "until": "2026-12-14T12:00:00Z", "days": [{"day": "2026-11-15", "value": 0}, {"day": "2026-12-14", "value": 1}]}, "by_change": {"state": "fresh", "rows": [{"change": "console-dashboard", "closed": 1}], "other": null}, "cycle": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 3600, "p90_seconds": 3600, "bins": [{"label": "1-4 h", "upper_seconds": 14400, "count": 1}]}, "lead": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 86400, "p90_seconds": 86400, "bins": [{"label": "12-24 h", "upper_seconds": 86400, "count": 1}]}},
+        "90d": {"since": "2026-09-16T00:00:00Z", "until": "2026-12-14T12:00:00Z", "closed": {"state": "absent", "without_time": 0, "floor": "2025-02-01T10:00:00Z", "since": "2026-09-16T00:00:00Z", "until": "2026-12-14T12:00:00Z", "days": []}, "by_change": {"state": "absent", "rows": [], "other": null}, "cycle": {"state": "absent", "count": 0, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": null, "p90_seconds": null, "bins": []}, "lead": {"state": "absent", "count": 0, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": null, "p90_seconds": null, "bins": []}},
+        "all": {"since": null, "until": "2026-12-14T12:00:00Z", "closed": {"state": "fresh", "without_time": 0, "floor": "2025-02-01T10:00:00Z", "since": null, "until": "2026-12-14T12:00:00Z", "days": []}, "by_change": {"state": "fresh", "rows": [{"change": "console-dashboard", "closed": 1}], "other": null}, "cycle": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 3600, "p90_seconds": 3600, "bins": [{"label": "1-4 h", "upper_seconds": 14400, "count": 1}]}, "lead": {"state": "fresh", "count": 1, "excluded": {"no_start": 0, "backwards": 0}, "median_seconds": 86400, "p90_seconds": 86400, "bins": [{"label": "12-24 h", "upper_seconds": 86400, "count": 1}]}}
+      },
+      "sources": {"beads": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}, "git": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}}
+    },
+    "usage_history": {
+      "state": "fresh",
+      "sources": {
+        "sessions": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
+        "tests": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
+        "git": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"},
+        "tokens": {"state": "fresh", "as_of": "2026-12-14T12:00:00Z"}
+      },
+      "activity": {"floor": "2026-12-01", "floors": {"created": "2026-12-01", "closed": "2026-12-02", "commits": "2026-12-03", "sessions": "2026-12-04", "tests": "2026-12-05"},
+        "days": [{"day": "2026-12-14", "created": 1, "closed": 1, "commits": 1, "sessions": 1, "tests": 1}]},
+      "sessions": {"floor": "2026-12-01", "running": 1, "hours": 2.5, "orchestrator_hours": 300,
+        "days": [{"day": "2026-12-14", "hours": 2.5}],
+        "agents": [{"agent": "codex", "sessions": 2, "running": 1, "hours": 2.5,
+          "requested_models": [{"model": "gpt-5", "sessions": 2}], "tiers": [{"tier": "complex", "sessions": 1}, {"tier": "Not recorded", "sessions": 1}]}]},
+      "tokens": {"floors": {"codex": "2026-12-01T10:00:00Z"},
+        "days": [{"day": "2026-12-14", "runtimes": [{"runtime": "codex", "known": 12000, "unknown": true, "partial": false}]}],
+        "partial_runtimes": ["codex"], "pending_batches": 1,
+        "models": {"gpt-5": {"tokens": {"input_tokens": 8000, "output_tokens": 4000}, "unknown_counters": {"input_tokens": 0, "output_tokens": 1}}}},
+      "commits": {"state": "partial", "counted": 1200, "total": 3400, "tokenless": 8,
+        "rows": [{"sha": "abc123", "at": "2026-12-14T11:00:00Z", "subject": "feat(console): add report", "beads": ["SPEC-ab12"], "production_lines": 12, "test_lines": 8}]},
+      "tests": {"floor": "2026-12-01", "stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}],
+        "periods": {"30d": {"stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}]},
+          "90d": {"stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}]},
+          "all": {"stages": [{"stage": "full", "runs": 0, "failures": 0, "total_seconds": null, "median_seconds": null}]}},
+        "days": [{"day": "2026-12-14", "seconds": 10.5, "runs": 1, "failures": 0}]}
+    }
+  }
+}

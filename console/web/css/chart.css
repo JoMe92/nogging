@@ -1,0 +1,12 @@
+/* Shared chart layout; colour comes only from the Console token sheet. */
+.ds-chart-panel { min-width: 0; }
+.ds-chart-freshness, .ds-chart-summary { margin: 0 0 var(--space-3); color: var(--text-2); }
+.ds-chart-freshness.is-stale { color: var(--warning-text); }
+.ds-chart-toggle { margin: 0 0 var(--space-3); }
+.ds-chart-svg { display: block; width: 100%; min-height: calc(var(--space-7) * 2.5); overflow: visible; }
+.ds-chart-bar { fill: var(--accent); }
+.ds-chart-gap-mark { fill: var(--surface-2); stroke: var(--border); }
+.ds-chart-hatch { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+.ds-chart-label { fill: var(--text-2); font: var(--weight-regular) var(--type-1)/var(--leading-tight) var(--font-body); }
+.ds-chart-content [hidden] { display: none; }
+.ds-chart-content .ds-table-scroll { margin-top: var(--space-2); }

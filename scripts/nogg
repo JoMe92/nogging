@@ -9511,6 +9511,56 @@ def console_delivery_data(api, now_fn):
     network is `gh`, behind a 60 s private cache; a missing `gh` makes its sections unavailable."""
     import console_api_delivery as delivery
     return delivery.delivery_data(console_delivery_sources(api, now_fn))
+
+def console_insights_data(api, now_fn):
+    """`nogg api insights`: Work, usage history and activity from local read-only sources."""
+    import console_api_insights as insights
+    import console_api_insights_sources as readers
+    import session_signals as signals
+    dashboard_modules()
+    import dashboard_model
+    home = ORCHESTRATOR_HOME
+    cache_home = insights.cache_home(os.environ.get("XDG_CACHE_HOME"), Path.home())
+    source = insights.InsightsSources(
+        beads=lambda: insights.read_beads(CFG["beads_command"], home),
+        root_commit_at=lambda: insights.root_commit_reader(home, cache_home / "nogging"),
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets),
+        sessions=lambda: [item for item in map(dashboard_model.allow_session,
+                                               (rec for _, rec in session_records(orchestrator_sessions_dir()))) if item],
+        tests=lambda: [item for item in map(dashboard_model.allow_test_record,
+                                            testing_modules()[1].read_records(TEST_STATE)) if item],
+        commits=lambda: readers.read_git(home, cache_home / "nogging",
+                                         lambda text: api.clean(text, redact, signals.scrub_secrets)),
+        tokens=lambda: readers.read_tokens(collect_store, usage_report_module, cache_home / "nogging",
+                                           now=now_fn),
+        now=now_fn)
+    return insights.insights_data(source)
+
+def console_work_record_command(api, signals, name, now_fn):
+    """`nogg api work-record <id>` (TASK-CDB-003): one Bead's commits, sessions on this host,
+    known tokens and test time. A malformed id is `unknown_ticket` before any process starts."""
+    import console_api_work_record as wr
+    try:
+        bead_id = wr.check_id(name)
+    except wr.UnknownTicket:
+        print(json.dumps(api.envelope(error={"code": "unknown_ticket", "message": "no ticket has that id"},
+                                      now=now_fn), ensure_ascii=False))
+        return 1
+    import console_api_insights_sources as readers
+    import dashboard_cache
+    home = ORCHESTRATOR_HOME
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "nogging"
+    clean = lambda text: api.clean(text, redact, signals.scrub_secrets)
+    data = wr.work_record_data(bead_id, wr.WorkRecordSources(
+        commits=lambda: wr.commits_from_insights(lambda: readers.read_git(home, cache_home, clean), dashboard_cache, bead_id),
+        sessions=lambda: [rec for _, rec in session_records(orchestrator_sessions_dir())],
+        tokens=lambda: wr.tokens_from_insights(
+            lambda: readers.read_tokens(collect_store, usage_report_module, cache_home, now=now_fn), bead_id),
+        tests=lambda: testing_modules()[1].read_records(TEST_STATE),
+        clean=clean, now=now_fn))
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
+
 def console_delivery_sources(api, now_fn):
     """The readers of the delivery document, shared by `nogg api delivery` and `nogg api release`."""
     import console_api_delivery as delivery
@@ -10639,13 +10689,15 @@ def console_ticket_link(ticket, change, via, session):
                          change_exists=exists)
     return ct.link_ticket(facts, ct.LinkEffects(labels=labels,
                                                 note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via)))
-def _console_api_command(verb, name=None, lines=None, extra=None):
+def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = console_api_modules()
     import session_signals as signals
-    records = [rec for _, rec in session_records(canonical_sessions_dir())]
     now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    if verb == "work-record":
+        return console_work_record_command(api, signals, name, now_fn)
+    records = [rec for _, rec in session_records(canonical_sessions_dir())]
     if verb == "version":
         data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
@@ -10697,12 +10749,36 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_attention_data(api, records, signals, now_fn)
     elif verb == "delivery":
         data = console_delivery_data(api, now_fn)
+    elif verb == "insights":
+        data = console_insights_data(api, now_fn)
     elif verb == "discoveries":
         data = console_discoveries_data(api, records, signals, now_fn)
     elif verb == "loops":
         data = console_loops_data(api, signals)
     elif verb == "usage":
         data = console_usage_data(now_fn)
+    elif verb == "chat":
+        if not name:
+            raise ValueError("nogg api chat requires a recorded session name")
+        import console_api_chat as chat
+        try:
+            if cursor is not None:
+                if not isinstance(cursor, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", cursor):
+                    raise chat.ChatUnavailable("bad_cursor")
+                cursor = int(cursor)
+            data = chat.chat_data(records, name, cursor=cursor, home=Path.home(), codex_home=codex_home(),
+                                 redact=redact, scrub_secrets=signals.scrub_secrets)
+        except chat.ChatUnavailable as refused:
+            messages = {
+                "unknown_session": "no recorded Claude or Codex orchestrator session has that name",
+                "transcript_missing": "the recorded conversation is not available on this host",
+                "transcript_unavailable": "the recorded conversation cannot be read safely",
+                "bad_cursor": "the chat cursor must be a non-negative integer",
+            }
+            print(json.dumps(api.envelope(error={"code": refused.code,
+                                                 "message": messages.get(refused.code, "the conversation is unavailable")},
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb == "health":
         data = console_health_data(api, records, signals, now_fn)
     elif verb == "graph":
@@ -10767,10 +10843,10 @@ def console_loops_data(api, signals):
     config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
     entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
     return api.loops_data(entries, redact, signals.scrub_secrets)
-def console_api_command(verb, name=None, lines=None, extra=None):
+def console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
     """Convert source failures to the API's one-document error contract."""
     try:
-        return _console_api_command(verb, name, lines, extra)
+        return _console_api_command(verb, name, lines, extra, cursor)
     except Exception as exc:
         api = console_api_modules()
         import session_signals as signals
@@ -20631,6 +20707,7 @@ def main():
     api_parser.add_argument("verb")
     api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
+    api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
     bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
@@ -21169,11 +21246,13 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing", "capabilities",
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question"):
+                                                  "graph", "health", "question", "insights", "work-record"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
+        sys.exit(2)
+    if args.command == "api" and args.cursor is not None and args.verb != "chat":
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
@@ -21208,7 +21287,7 @@ def main():
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
-        code = console_api_command(args.verb, args.name, args.lines, args.extra)
+        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor)
         if code:
             sys.exit(code)
     elif args.command == "ticket":
