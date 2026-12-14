@@ -14,11 +14,12 @@ import { createInterventionPanel } from '../session-intervention.js';
 import {
   button, card, chip, errorState, freshness as freshnessNode, notice, pageHeading, setBusy, statusRow, time, toolbar,
 } from '../components.js';
-import { PAUSE_LABEL, REFRESH_LABEL, activityLine, displayControl, refreshNote, signalHeading } from '../activity-model.js';
+import { activityLine, displayControl, signalHeading } from '../activity-model.js';
 import {
   REFRESH_MS, atBottom, collapseLifecycle, createRefresher, describeTime, harnessBadge, isActive, modelText,
   nextScrollTop, signalSummary, stateColour, stateText, statusText, workId,
 } from '../format.js';
+import { DEFAULT_LOCALE, message, relativeAgeText, statusMessage } from '../messages.js';
 
 /** The label and value of every field the detail lists, in order; absent values are skipped.
  * A time field also carries its full value as `iso`, for the `datetime` and `title` of its element. */
@@ -27,22 +28,17 @@ export function detailFields(session, nowMs, timeZone) {
     const time = iso ? describeTime(iso, nowMs, timeZone) : null;
     if (!iso) return {};
     if (!time) return { value: iso };
-    return { value: time.age ? `${time.text} (${time.age})` : time.text, iso: time.full };
+    const age = time.age ? relativeAgeText(time.age, DEFAULT_LOCALE) : '';
+    return { value: age ? `${time.text} (${age})` : time.text, iso: time.full };
   };
   return [
-    ['State', { value: statusText(session, { nowMs }) }],
-    ['Role', { value: session.role }],
-    ['Group', { value: session.group }],
-    ['Specialist of', { value: session.parent }],
-    ['Work', { value: workId(session) }],
-    ['Backend', { value: session.backend }],
-    ['Model', { value: modelText(session) }],
-    ['Profile', { value: session.profile_label }],
-    ['Lifecycle', { value: session.lifecycle_state }],
-    ['Started', when(session.started_at)],
-    ['Ended', when(session.ended_at)],
-    ['Exit reason', { value: session.exit_reason }],
-    ['Directory', { value: session.working_directory }],
+    [message('field.state'), { value: statusText(session, { nowMs, locale: DEFAULT_LOCALE }) }],
+    [message('field.role'), { value: session.role }], [message('field.group'), { value: session.group }],
+    [message('field.parent'), { value: session.parent }], [message('field.work'), { value: workId(session) }],
+    [message('field.backend'), { value: session.backend }], [message('field.model'), { value: modelText(session) }],
+    [message('field.profile'), { value: session.profile_label }], [message('field.lifecycle'), { value: session.lifecycle_state ? statusMessage(session.lifecycle_state) : null }],
+    [message('field.started'), when(session.started_at)], [message('field.ended'), when(session.ended_at)],
+    [message('field.exitReason'), { value: session.exit_reason }], [message('field.directory'), { value: session.working_directory }],
   ].filter(([, field]) => field.value !== null && field.value !== undefined && field.value !== '')
     .map(([label, field]) => ({ label, value: String(field.value), ...(field.iso ? { iso: field.iso } : {}) }));
 }
@@ -50,17 +46,17 @@ export function detailFields(session, nowMs, timeZone) {
 /** The output as one block of text; an empty output says so in words, not as a blank. */
 export function outputBlock(output) {
   const lines = Array.isArray(output?.lines) ? output.lines : [];
-  return lines.length ? lines.join('\n') : '(no output recorded)';
+  return lines.length ? lines.join('\n') : message('session.noOutput');
 }
 
 /** A readable purpose for the compact heading; the full session name remains available as its title. */
 export function sessionPurpose(session) {
-  return session?.task || session?.bead_id || session?.bead || session?.role || 'Session';
+  return session?.task || session?.bead_id || session?.bead || session?.role || message('session.title');
 }
 
 async function fetchJson(path) {
   const response = await fetch(path, { headers: { Accept: 'application/json' } });
-  if (response.status === 401) return { failure: 'Your login has ended. Log in again with a new link from `nogg console login`.' };
+  if (response.status === 401) return { failure: message('session.loginEnded') };
   let body = null;
   try {
     body = await response.json();
@@ -81,49 +77,49 @@ function fieldsList(session, nowMs) {
 
 function historyList(history, nowMs, showAll, onShowAll) {
   const { lines, hidden } = collapseLifecycle(history, { showAll });
-  if (lines.length === 0) return el('p', { class: 'detail-none' }, 'No state changes recorded.');
+  if (lines.length === 0) return el('p', { class: 'detail-none' }, message('session.noChanges'));
   const items = lines.map((line) => el('li', null,
     chip({ kind: 'neutral', text: line.state }),
     line.count > 1 ? el('span', { class: 'history-count' }, ` ×${line.count}`) : null, ' ',
     time(line.first, { nowMs, text: describeTime(line.first, nowMs)?.text }),
     line.count > 1 ? [' – ', time(line.last, { nowMs, text: describeTime(line.last, nowMs)?.text })] : null));
   return el('div', null,
-    hidden > 0 ? el('p', { class: 'detail-none' }, `${hidden} earlier ${hidden === 1 ? 'line is' : 'lines are'} not shown. `,
-      button({ label: 'Show all', variant: 'quiet', on: { click: onShowAll } })) : null,
+    hidden > 0 ? el('p', { class: 'detail-none' }, message('session.earlierLine', { count: hidden, lines: message(hidden === 1 ? 'session.line' : 'session.lines') }), ' ',
+      button({ label: message('session.showAll'), variant: 'quiet', on: { click: onShowAll } })) : null,
     // A fixed-height pane that scrolls on its own, so a long lifecycle never grows the page; it
     // opens on the newest line (the caller scrolls it to its end after it is in the page).
-    el('div', { class: 'detail-history-pane', tabindex: '0', role: 'region', 'aria-label': 'Lifecycle lines, newest last' },
+    el('div', { class: 'detail-history-pane', tabindex: '0', role: 'region', 'aria-label': message('session.historyLabel') },
       el('ol', { class: 'detail-history' }, items)));
 }
 
 function signalBlock(summary, nowMs) {
-  if (!summary) return el('p', { class: 'detail-none' }, 'No signal yet.');
+  if (!summary) return el('p', { class: 'detail-none' }, message('session.noSignal'));
   return el('div', { class: 'detail-signal' },
-    el('p', null, el('strong', null, summary.event), ' ',
+    el('p', null, el('strong', null, statusMessage(summary.event)), ' ',
       summary.time ? time(summary.raw, { nowMs }) : summary.raw,
-      summary.before ? el('span', { class: 'signal-before' }, ' · before the current state') : null),
+      summary.before ? el('span', { class: 'signal-before' }, message('session.signalBefore')) : null),
     summary.excerpt ? el('p', { class: 'signal-excerpt' }, summary.excerpt) : null);
 }
 
 let leaveView = null;
 
 registerView('session', {
-  title: 'Session',
+  title: message('session.title'),
   render(container, params) {
     const name = params.name;
-    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'session-display-note' });
-    const pause = button({ label: PAUSE_LABEL, variant: 'quiet', 'aria-describedby': 'session-display-note' });
+    const refresh = button({ label: message('session.refresh'), variant: 'secondary', 'aria-describedby': 'session-display-note' });
+    const pause = button({ label: message('session.pause'), variant: 'quiet', 'aria-describedby': 'session-display-note' });
     const displayNote = el('p', { id: 'session-display-note', class: 'ds-hint display-note' });
-    const displayHelp = el('details', { class: 'session-display-help' }, el('summary', null, 'About updates'), displayNote);
-    const status = el('div', { class: 'detail-status' }, statusRow(['Loading…']));
+    const displayHelp = el('details', { class: 'session-display-help' }, el('summary', null, message('session.about')), displayNote);
+    const status = el('div', { class: 'detail-status' }, statusRow([message('session.loading')]));
     const headline = el('div', { class: 'detail-headline' });
-    const signalTitle = el('h2', { id: 'detail-signal-title', class: 'ds-notice-title' }, 'Latest signal');
+    const signalTitle = el('h2', { id: 'detail-signal-title', class: 'ds-notice-title' }, message('session.latestSignal'));
     const signalBody = el('div', { class: 'detail-signal-body' });
     const signalBox = notice({ kind: 'info', role: null, class: 'detail-section', 'aria-labelledby': 'detail-signal-title' }, signalTitle, signalBody);
-    const output = el('pre', { class: 'detail-output', tabindex: '0', 'aria-label': 'Recent output' });
+    const output = el('pre', { class: 'detail-output', tabindex: '0', 'aria-label': message('session.outputLabel') });
     const outputNote = el('p', { class: 'detail-none' });
     const outputBox = el('section', { class: 'detail-section', 'aria-labelledby': 'detail-output-title' },
-      el('h2', { id: 'detail-output-title' }, 'Recent output'), output, outputNote);
+      el('h2', { id: 'detail-output-title' }, message('session.outputHeading')), output, outputNote);
     const detailBox = el('div', { class: 'detail-rest' });
     const planner = plannerClient((url, init) => window.fetch(url, init));
     const intervention = createInterventionPanel({ name,
@@ -135,13 +131,13 @@ registerView('session', {
         `Create a new private Planner draft?\n\nBead: ${bead}\nTask: ${task}\n\nOnly these IDs will be added to the draft title: ${title}. No worker text will be copied.`),
       navigate: (id) => { window.location.hash = `#/planner/${encodeURIComponent(id)}`; },
     });
-    const pageTitle = pageHeading('Session');
+    const pageTitle = pageHeading(message('session.title'));
     pageTitle.setAttribute('class', 'ds-page-heading session-page-heading');
     const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, intervention.node, detailBox);
     container.append(
-      el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, '← Agents')),
+      el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, message('session.agents'))),
       pageTitle,
-      toolbar('Display of this session', pause, refresh),
+      toolbar(message('session.display'), pause, refresh),
       displayHelp, status, body);
 
     let closed = false;
@@ -155,7 +151,7 @@ registerView('session', {
       signalBox.hidden = true;
       outputBox.hidden = true;
       headline.appendChild(errorState({
-        title: detail.status === 404 ? 'No such session' : 'The session is not available',
+        title: detail.status === 404 ? message('session.noSuch') : message('session.unavailable'),
         text: detail.failure,
         hint: `nogg api session ${name}`,
       }));
@@ -164,14 +160,14 @@ registerView('session', {
     const paintOutput = (result) => {
       outputBox.hidden = false;
       if (result.failure) {
-        outputNote.textContent = `The output could not be read: ${result.failure}`;
+        outputNote.textContent = message('session.outputError', { error: result.failure });
         return;
       }
       const wasAtBottom = atBottom(output);
       const scrollTop = output.scrollTop;
       output.textContent = outputBlock(result.data);
       output.scrollTop = nextScrollTop({ first: firstRead, wasAtBottom, scrollTop, scrollHeight: output.scrollHeight, clientHeight: output.clientHeight });
-      outputNote.textContent = result.data?.truncated ? 'Earlier output is not shown.' : '';
+      outputNote.textContent = result.data?.truncated ? message('session.earlierOutput') : '';
       firstRead = false;
     };
 
@@ -186,41 +182,41 @@ registerView('session', {
       const latestSignal = detail.data.signal_is_current ? detail.data.latest_signal : null;
       const signalAt = latestSignal?.timestamp ?? null;
       clear(headline);
-      const activity = activityLine(session);
+      const activity = activityLine(session, DEFAULT_LOCALE);
       headline.append(el('p', { class: 'detail-lead' },
         chip({ kind: 'agent', value: badge.key, text: badge.label }), ' ',
-        chip({ kind: 'live', value: activity.current ? 'live' : 'ended', text: activity.word }), ' ',
-        chip({ kind: 'status', value: stateColour(session), text: stateText(session, { nowMs, signalAt }) })));
+        chip({ kind: 'live', value: activity.current ? 'live' : 'ended', text: activity.current ? message('status.running') : message('status.ended') }), ' ',
+        chip({ kind: 'status', value: stateColour(session), text: stateText(session, { nowMs, signalAt, locale: DEFAULT_LOCALE }) })));
       signalBox.hidden = false;
       const summary = signalSummary(detail.data, nowMs);
-      const signal = signalHeading(summary);
+      const signal = signalHeading(summary, DEFAULT_LOCALE);
       signalTitle.textContent = signal.title;
       clear(signalBody);
       signalBody.append(signalBlock(summary, nowMs), el('p', { class: 'ds-hint' }, signal.note));
       clear(detailBox);
       const conversation = session.role === 'orchestrator' && ['claude', 'codex'].includes(session.harness)
-        ? el('p', { class: 'detail-chat-link' }, el('a', { href: '#/chat/' + encodeURIComponent(name) }, 'Read conversation'))
+        ? el('p', { class: 'detail-chat-link' }, el('a', { href: '#/chat/' + encodeURIComponent(name) }, message('session.readConversation')))
         : null;
       if (conversation) detailBox.appendChild(conversation);
       detailBox.append(
         el('section', { class: 'detail-section', 'aria-labelledby': 'detail-history-title' },
-          el('h2', { id: 'detail-history-title' }, 'Lifecycle'),
+          el('h2', { id: 'detail-history-title' }, message('session.lifecycle')),
           historyList(detail.data.history, nowMs, showAll, () => {
             showAll = true;
             if (last) paintDetail(last);
           })),
         el('section', { class: 'detail-section', 'aria-labelledby': 'detail-fields-title' },
-          el('h2', { id: 'detail-fields-title' }, 'Fields'), fieldsList(session, nowMs)));
+          el('h2', { id: 'detail-fields-title' }, message('session.fields')), fieldsList(session, nowMs)));
       const pane = detailBox.querySelector('.detail-history-pane');
       if (pane) pane.scrollTop = pane.scrollHeight;
     };
 
     const paintDisplay = () => {
       const control = displayControl({ paused: refresher.isPaused(), active });
-      pause.textContent = control.label;
+      pause.textContent = refresher.isPaused() ? message('session.resume') : message('session.pause');
       if (control.disabled) pause.setAttribute('disabled', '');
       else pause.removeAttribute('disabled');
-      displayNote.textContent = `${control.note} ${refreshNote}`;
+      displayNote.textContent = `${refresher.isPaused() ? message('session.resumeNote') : active ? message('session.pauseNote') : message('session.endedNote')} ${message('session.refreshNote')}`;
     };
 
     const setStatus = (items, stale = false) => {
@@ -230,15 +226,15 @@ registerView('session', {
 
     const note = () => {
       paintDisplay();
-      const mode = refresher.isPaused() ? 'Display paused; the worker continues'
-        : !active ? 'The session has ended'
-          : `Reads again every ${REFRESH_MS / 1000} s while the session runs`;
-      return [freshnessNode(last?.at ?? new Date().toISOString()), mode];
+      const mode = refresher.isPaused() ? message('session.paused')
+        : !active ? message('session.ended')
+          : message('session.readsAgain', { seconds: REFRESH_MS / 1000 });
+      return [freshnessNode(last?.at ?? new Date().toISOString(), { locale: DEFAULT_LOCALE }), mode];
     };
 
     const read = async () => {
       if (closed) return;
-      setBusy(refresh, true, 'Refreshing…');
+      setBusy(refresh, true, message('session.refreshing'));
       setStatus(['Reading…']);
       try {
         const [detail, text, controls] = await Promise.all([
@@ -258,7 +254,7 @@ registerView('session', {
         }
         setStatus(note());
       } catch {
-        if (!closed) setStatus(['The Console did not answer. Press Refresh now to try again.'], true);
+      if (!closed) setStatus([message('session.offline')], true);
       } finally {
         setBusy(refresh, false);
       }
@@ -271,7 +267,7 @@ registerView('session', {
     pause.addEventListener('click', () => {
       if (refresher.isPaused()) refresher.resume();
       else refresher.pause();
-      if (!closed) setStatus(last ? note() : ['Waiting for the first reading']);
+      if (!closed) setStatus(last ? note() : [message('session.waiting')]);
       paintDisplay();
       if (!refresher.isPaused()) refresher.tick();
     });

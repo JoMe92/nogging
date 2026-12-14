@@ -6,6 +6,7 @@
 // session of the same Bead replaced are left out. A dismissal is kept in this browser only and
 // holds until the row's source revision changes.
 import { attentionRows } from './cockpit-model.js';
+import { message } from './messages.js';
 
 /** The attention groups that ask something of the owner; `watch` items only inform. */
 export const OWNER_GROUPS = Object.freeze(['decision', 'review', 'problem']);
@@ -21,12 +22,12 @@ const ROLE_WORDS = Object.freeze({
   lead: 'Lead', planner: 'Planner', planning: 'Planner', specialist: 'Specialist', orchestrator: 'Orchestrator', researcher: 'Researcher',
 });
 const PURPOSE = Object.freeze({
-  'session-needs-input': 'Question', 'session-blocked': 'Blocked', 'plan-awaits-release': 'Plan to release',
-  'result-awaits-review': 'Review', 'discovery-blocking': 'Discovery', 'acceptance-unsigned': 'Acceptance',
-  'develop-diverged': 'Develop', 'ci-failing': 'Failing checks',
+  'session-needs-input': 'waiting.question', 'session-blocked': 'waiting.blocked', 'plan-awaits-release': 'waiting.plan',
+  'result-awaits-review': 'waiting.review', 'discovery-blocking': 'waiting.discovery', 'acceptance-unsigned': 'waiting.acceptance',
+  'develop-diverged': 'waiting.develop', 'ci-failing': 'waiting.failing',
 });
 const ACTION_WORDS = Object.freeze({
-  'session-needs-input': 'waits for your answer', 'session-blocked': 'signalled blocked',
+  'session-needs-input': 'waiting.answerAction', 'session-blocked': 'waiting.blockedAction',
 });
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -40,8 +41,8 @@ export function roleLabel(name) {
 
 /** The short label of one item: the role of its session, else the purpose of its kind. */
 export function shortLabel(item) {
-  if (String(item?.kind ?? '').startsWith('session-')) return roleLabel(item.ref) ?? 'Agent';
-  return PURPOSE[item?.kind] ?? 'Needs you';
+  if (String(item?.kind ?? '').startsWith('session-')) return roleLabel(item.ref) ?? message('waiting.agent');
+  return PURPOSE[item?.kind] ? message(PURPOSE[item.kind]) : message('waiting.needsYou');
 }
 
 /** The Bead an item is about, or null. */
@@ -110,7 +111,7 @@ export function waitingRows(attention, delivery, nowMs) {
       key: `${text(item.kind)}:${text(item.ref)}`,
       kind: text(item.kind),
       label: shortLabel(item),
-      text: ACTION_WORDS[item.kind] ? `${shortLabel(item)} ${ACTION_WORDS[item.kind]}` : view.title,
+      text: ACTION_WORDS[item.kind] ? message(ACTION_WORDS[item.kind], { role: roleLabel(item.ref) ?? message('waiting.agent') }) : view.title,
       detail: view.detail,
       href: view.href,
       level: view.level,

@@ -4,6 +4,9 @@ export const DEFAULT_LOCALE = 'de';
 
 const EN = Object.freeze({
   'nav.main': 'Main', 'nav.quick': 'Quick links', 'nav.close': 'Close menu', 'nav.menu': 'Menu',
+  'nav.planner': 'Planner', 'nav.inbox': 'Inbox', 'nav.reviews': 'Reviews', 'nav.queue': 'Queue and Roadmap',
+  'nav.agents': 'Agents', 'nav.delivery': 'Delivery and usage', 'nav.dashboard': 'Dashboard', 'nav.settings': 'Settings',
+  'nav.design': 'Design', 'nav.devices': 'Devices',
   'nav.chat': 'Chat', 'nav.attention': 'Wartet auf dich', 'nav.work': 'Arbeit', 'nav.more': 'More',
   'nav.overview': 'Overview', 'nav.features': 'Features', 'nav.theme.system': 'Theme: system',
   'nav.theme.light': 'Theme: light', 'nav.theme.dark': 'Theme: dark', 'nav.attentionCount': '{count} {items} need you',
@@ -93,6 +96,9 @@ const EN = Object.freeze({
 
 const DE = Object.freeze({
   'nav.main': 'Hauptmenü', 'nav.quick': 'Schnellzugriff', 'nav.close': 'Menü schließen', 'nav.menu': 'Menü',
+  'nav.planner': 'Planer', 'nav.inbox': 'Posteingang', 'nav.reviews': 'Prüfungen', 'nav.queue': 'Warteschlange und Roadmap',
+  'nav.agents': 'Agenten', 'nav.delivery': 'Auslieferung und Nutzung', 'nav.dashboard': 'Dashboard', 'nav.settings': 'Einstellungen',
+  'nav.design': 'Design', 'nav.devices': 'Geräte',
   'nav.chat': 'Chat', 'nav.attention': 'Wartet auf dich', 'nav.work': 'Arbeit', 'nav.more': 'Mehr',
   'nav.overview': 'Übersicht', 'nav.features': 'Funktionen', 'nav.theme.system': 'Design: System',
   'nav.theme.light': 'Design: Hell', 'nav.theme.dark': 'Design: Dunkel', 'nav.attentionCount': '{count} {items} warten auf dich',

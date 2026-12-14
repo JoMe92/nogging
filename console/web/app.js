@@ -11,14 +11,15 @@ import { attentionFeed, deliveryFeed } from './attention-feed.js';
 import { countLabel, countText } from './cockpit-model.js';
 import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
+import { message } from './messages.js';
 
-const THEME_LABELS = { system: 'Theme: system', light: 'Theme: light', dark: 'Theme: dark' };
+const THEME_LABELS = { system: message('nav.theme.system'), light: message('nav.theme.light'), dark: message('nav.theme.dark') };
 
 registerView('not-found', {
-  title: 'Not found',
+  title: message('error.notFoundTitle'),
   render(container, params) {
-    const state = emptyState({ title: 'Nothing here', text: `The Console has no page at ${params.path || '/'}.` });
-    state.appendChild(el('p', null, el('a', { href: '#/' }, 'Back to the Cockpit')));
+    const state = emptyState({ title: message('error.nothingHere'), text: message('error.noPage', { path: params.path || '/' }) });
+    state.appendChild(el('p', null, el('a', { href: '#/' }, message('error.backCockpit'))));
     container.appendChild(state);
   },
 });

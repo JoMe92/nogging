@@ -43,8 +43,8 @@ test('root Chat shows a safe empty selection when no recorded orchestrator conve
   try {
     view.render(container, { default: '1' });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.match(textOf(container), /No recorded conversation is available/);
-    assert.match(textOf(container), /will not start a session/);
+    assert.match(textOf(container), /Kein aufgezeichnetes Gespräch verfügbar/);
+    assert.match(textOf(container), /startet keine Sitzung/);
     assert.deepEqual(calls, ['/api/v1/sessions'], 'empty selection does not call chat or start an agent');
   } finally {
     view.leave();
@@ -61,8 +61,8 @@ test('root Chat reports a session-list failure without probing guessed conversat
   try {
     view.render(container, { default: '1' });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.match(textOf(container), /session list could not be read/);
-    assert.match(textOf(container), /will not start a session/);
+    assert.match(textOf(container), /Sitzungsliste konnte nicht gelesen werden/);
+    assert.match(textOf(container), /startet keine Sitzung/);
     assert.deepEqual(calls, ['/api/v1/sessions']);
   } finally {
     view.leave();
@@ -99,12 +99,12 @@ test('the component renders sender, first and latest text, with inert unread mar
     messages: [{ cursor: 10, sender: 'owner', text: 'first <img src=x>' }, { cursor: 20, sender: 'agent', text: 'latest' }],
     cursor: 20, floor: 10 });
   const content = textOf(panel.node);
-  assert.match(content, /First message/);
-  assert.match(content, /Latest message/);
-  assert.match(content, /You/);
+  assert.match(content, /Erste Nachricht/);
+  assert.match(content, /Neueste Nachricht/);
+  assert.match(content, /Du/);
   assert.match(content, /Claude/);
   assert.match(content, /first <img src=x>/);
-  assert.match(content, /1 unread message/);
+  assert.match(content, /1 ungelesene Nachricht/);
   assert.equal(findAll(panel.node, (node) => node.tag === 'li' && node.className.includes('chat-unread-marker')).length, 1);
   assert.equal(findAll(panel.node, (node) => node.tag === 'img').length, 0);
   assert.equal(chatAtBottom({ scrollTop: 96, clientHeight: 100, scrollHeight: 200 }), false);
@@ -121,7 +121,7 @@ test('phone follows smoothly only when already at the bottom; a reader above the
   atTop.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
   assert.equal(atTop.pane.scrollTop, 90);
   assert.equal(atTop.cursor, 10);
-  assert.match(textOf(atTop.node), /1 unread message/);
+  assert.match(textOf(atTop.node), /1 ungelesene Nachricht/);
 
   const followed = createChatPanel({ identity, readCursor: 10, isPhone: () => true });
   followed.apply({ messages: [{ cursor: 10, sender: 'owner', text: 'one' }], first: { cursor: 10, sender: 'owner', text: 'one' }, cursor: 10 });
@@ -147,7 +147,7 @@ test('desktop updates preserve the reader position and leave unread state visibl
   assert.equal(panel.pane.scrollTop, 500);
   assert.equal(followed, false);
   assert.equal(panel.cursor, 10);
-  assert.match(textOf(panel.node), /1 unread message/);
+  assert.match(textOf(panel.node), /1 ungelesene Nachricht/);
 });
 
 test('the transcript route is authenticated and read-only', () => {

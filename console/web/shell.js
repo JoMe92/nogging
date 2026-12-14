@@ -8,6 +8,14 @@
 import { el } from './dom.js';
 import { badge } from './components.js';
 import { BOTTOM_BAR, SECTIONS, navCurrent, sectionById, sectionOf } from './router.js';
+import { message } from './messages.js';
+
+const SECTION_MESSAGES = Object.freeze({
+  overview: 'nav.overview', planner: 'nav.planner', inbox: 'nav.inbox', reviews: 'nav.reviews',
+  features: 'nav.features', queue: 'nav.queue', agents: 'nav.agents', delivery: 'nav.delivery',
+  dashboard: 'nav.dashboard', settings: 'nav.settings', chat: 'nav.chat', design: 'nav.design', devices: 'nav.devices',
+});
+const sectionMessage = (id, fallback) => SECTION_MESSAGES[id] ? message(SECTION_MESSAGES[id]) : fallback;
 
 /** The width from which the rail replaces the drawer (a media query in css/shell.css says the same). */
 export const DESKTOP_MIN_WIDTH = 1024;
@@ -78,15 +86,16 @@ export function bottomCurrent(route) {
  * @param {{brand: Node, themeButton: Node, moreThemeButton: Node, main: Node, env: {desktop: () => boolean, phone?: () => boolean, focus: (node: any) => void}}} parts
  */
 export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
-  const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, section.label));
-  const closeButton = el('button', { type: 'button', class: 'nav-close' }, 'Close menu');
+  const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, sectionMessage(section.id, section.label)));
+  const closeButton = el('button', { type: 'button', class: 'nav-close' }, message('nav.close'));
   moreThemeButton.setAttribute('class', 'nav-theme');
-  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': 'Main' }, closeButton, ...sectionLinks, moreThemeButton);
+  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton);
+  const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), more: message('nav.more') })[item.id] ?? item.label;
   const bottomItems = BOTTOM_BAR.map((item) => (item.href
-    ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, item.label)
-    : el('button', { type: 'button', class: 'bottom-link', 'data-bottom': item.id, 'aria-controls': 'app-nav', 'aria-expanded': 'false' }, item.label)));
-  const bottom = el('nav', { class: 'app-bottom', 'aria-label': 'Quick links' }, ...bottomItems);
-  const toggle = el('button', { type: 'button', class: 'nav-toggle', 'aria-controls': 'app-nav', 'aria-expanded': 'true' }, 'Menu');
+    ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, bottomLabel(item))
+    : el('button', { type: 'button', class: 'bottom-link', 'data-bottom': item.id, 'aria-controls': 'app-nav', 'aria-expanded': 'false' }, message('nav.more'))));
+  const bottom = el('nav', { class: 'app-bottom', 'aria-label': message('nav.quick') }, ...bottomItems);
+  const toggle = el('button', { type: 'button', class: 'nav-toggle', 'aria-controls': 'app-nav', 'aria-expanded': 'true' }, message('nav.menu'));
   const scrim = el('div', { class: 'app-scrim', 'aria-hidden': 'true' });
   const header = el('header', { class: 'app-header' }, toggle, brand);
   const frame = el('div', { class: 'app-frame' }, rail, scrim, main);
@@ -172,7 +181,7 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
     },
     /** Show the number of things to act on at the Overview entries, and nothing at zero. */
     setCount(count, { text, label }) {
-      const targets = [[linkOf('overview'), 'Overview'], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'attention'), 'Wartet auf dich']];
+      const targets = [[linkOf('overview'), message('nav.overview')], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'attention'), message('nav.attention')]];
       for (const [link, name] of targets) {
         const old = badges.get(link);
         if (old) link.removeChild(old);
