@@ -454,8 +454,30 @@ export function ticketNodes(ticket, actions = {}) {
   ].filter(Boolean);
   return [
     sectionNavigation(sections),
-    ...sections,
+    ...sections.map(collapsibleSection),
   ];
+}
+
+/** Native disclosures preserve their children and expose expanded state to assistive technology. */
+function collapsibleSection(section) {
+  const attr = (node, name) => node.getAttribute?.(name) ?? node.attrs?.[name] ?? null;
+  const headingId = attr(section, 'aria-labelledby');
+  const children = Array.from(section.children ?? []);
+  const heading = children.find((child) => attr(child, 'id') === headingId);
+  if (!headingId || !heading) return section;
+  const names = section.getAttributeNames?.() ?? Object.keys(section.attrs ?? {});
+  const attrs = Object.fromEntries(names.filter((name) => name !== 'aria-labelledby').map((name) => [name, attr(section, name)]));
+  attrs.id = headingId;
+  attrs['aria-labelledby'] = `${headingId}-heading`;
+  attrs.class = `${attrs.class ?? ''} ticket-detail-section`.trim();
+  attrs.tabindex = '-1';
+  const disclosure = el('details', attrs);
+  disclosure.open = true;
+  const summary = el('summary', { class: 'detail-section-summary' });
+  heading.setAttribute('id', `${headingId}-heading`);
+  summary.append(heading);
+  disclosure.append(summary, ...children.filter((child) => child !== heading));
+  return disclosure;
 }
 
 function sectionNavigation(sections) {
@@ -466,7 +488,7 @@ function sectionNavigation(sections) {
     el('ul', null, sections.map((section) => {
       const headingId = attr(section, 'aria-labelledby');
       const heading = Array.from(section.children ?? []).find((child) => attr(child, 'id') === headingId);
-      const id = headingId;
+      const id = attr(section, 'id') ?? headingId;
       if (!id || !heading) return null;
       heading.setAttribute('tabindex', '-1');
       const link = el('a', { href: `#${id}` }, textOf(heading));

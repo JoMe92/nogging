@@ -104,9 +104,12 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
     'Plan', 'Release and progress', 'Results']);
   assert.equal(new Set(links.map((link) => link.attrs.href)).size, links.length, 'each section has one distinct destination');
   for (const link of links) {
-    const target = all.find((node) => node.tag === 'h2' && node.attrs.id === link.attrs.href.slice(1));
-    assert.ok(target, `${link.attrs.href} targets a section heading`);
+    const target = all.find((node) => node.tag === 'details' && node.attrs.id === link.attrs.href.slice(1));
+    assert.ok(target, `${link.attrs.href} targets a section disclosure`);
     assert.equal(target.attrs.tabindex, '-1', 'the target can receive focus');
+    assert.equal(target.children[0].tag, 'summary', 'its heading uses a native disclosure control');
+    assert.equal(target.children[0].children[0].tag, 'h2', 'the section heading remains semantic');
+    assert.equal(target.open, true, 'sections start expanded');
     let prevented = false;
     let scrolled = false;
     let focused = false;
@@ -115,6 +118,12 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
     document.getElementById = (id) => id === target.attrs.id ? target : null;
     link.handlers.click({ preventDefault() { prevented = true; } });
     assert.ok(prevented && scrolled && focused, 'the link scrolls to and focuses its section without changing the route');
+    const before = texts([target]).join('');
+    target.open = false;
+    assert.equal(target.open, false, 'native expanded state changes when collapsed');
+    target.open = true;
+    assert.equal(target.open, true, 'native expanded state changes when reopened');
+    assert.equal(texts([target]).join(''), before, 'collapsing does not discard section content');
   }
 });
 
@@ -123,7 +132,7 @@ test('Ticket section navigation omits sections that are not rendered', () => {
   const all = [];
   for (const node of nodes) walk(node, (n) => all.push(n));
   const links = all.filter((node) => node.tag === 'a' && node.attrs.href?.startsWith('#ticket-'));
-  const targets = new Set(all.filter((node) => node.tag === 'h2').map((node) => `#${node.attrs.id}`));
+  const targets = new Set(all.filter((node) => node.tag === 'details').map((node) => `#${node.attrs.id}`));
   assert.ok(links.length > 0);
   assert.ok(links.every((link) => targets.has(link.attrs.href)), 'every link names a heading that is present');
   assert.ok(!links.some((link) => texts([link]).join('') === 'Where this stands'), 'execution Beads omit the human-ticket stage');
