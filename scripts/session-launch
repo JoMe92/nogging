@@ -673,6 +673,100 @@ PI_ID
       set -- "$@" --append-system-prompt "$(cat "$prompt")"
     fi
     echo "nogg: starting Pi for ${bead:-<no bead>} in $(pwd) (authority=${authority} read-only=${read_only} mcp=${mcp} session_id=${session_id:-} resume_id=${resume_id:-})"
+    # Public search (pi-planner-research Decisions 1, 2 and 4): a trusted, writable
+    # planner gets a host-side broker beside Pi. The launcher copies the key file
+    # into a private per-launch runtime directory; the broker reads that copy once
+    # and unlinks it, and asks the Console owner to approve each query. Broker and
+    # Pi start with an explicit environment allowlist (env -i by unsetting the
+    # rest, so no value ever appears in an argv), and this launcher then execs into
+    # a supervisor with Pi's environment, so no process left in the session holds
+    # NOGG_ROOT or a key variable. Pi receives the broker's socket path and, for
+    # its guard only, the key file's path.
+    case " $pi_extensions " in
+      *" web-fetch "*)
+        if [ "$authority" = trusted ] && [ "$read_only" -eq 0 ] \
+            && [ "${NOGG_SESSION_ROLE:-}" = planning ] && [ -n "${NOGG_SESSION_NAME:-}" ]; then
+          pi_search_key_file=${NOGG_PI_SEARCH_KEY_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/nogging/pi-search.key}
+          pi_search_console=${NOGG_PI_SEARCH_CONSOLE_SOCKET:-}
+          if [ -z "$pi_search_console" ]; then
+            pi_search_common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || pi_search_common=/nonexistent/.git
+            pi_search_console="$(dirname "$pi_search_common")/.nogging/state/console/pi-search.sock"
+          fi
+          pi_search_runtime=$(mktemp -d "${TMPDIR:-/tmp}/nogg-pi-search.XXXXXX")
+          chmod 700 "$pi_search_runtime"
+          # Until the supervisor takes over, a failed launch still removes the key copy.
+          trap 'python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$pi_search_runtime"' EXIT
+          pi_search_socket="$pi_search_runtime/broker.sock"
+          pi_search_copy="$pi_search_runtime/key"
+          pi_search_key=provider_unconfigured
+          if [ -n "${NOGG_PLANNER_BRAVE_API_KEY:-}" ]; then
+            # A key that travelled through the environment is not a safe channel.
+            echo "session-launch: warning: NOGG_PLANNER_BRAVE_API_KEY is in the launch environment; Pi public search stays off until the key comes only from $pi_search_key_file" >&2
+            pi_search_key=unsafe_key
+          elif [ -e "$pi_search_key_file" ] || [ -L "$pi_search_key_file" ]; then
+            # The per-launch copy: only from a regular 0600 file of this user, never a link.
+            if python3 - "$pi_search_key_file" "$pi_search_copy" <<'PI_SEARCH_COPY'
+import os, stat, sys
+source, copy = sys.argv[1:]
+fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
+info = os.fstat(fd)
+if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 514:
+    sys.exit(1)
+data = os.read(fd, 515)
+os.close(fd)
+out = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+os.write(out, data)
+os.close(out)
+PI_SEARCH_COPY
+            then pi_search_key=copy
+            else
+              echo "session-launch: warning: $pi_search_key_file is not a regular mode-0600 file of this user; Pi public search stays off" >&2
+              pi_search_key=unsafe_key
+            fi
+          fi
+          # Unexport every variable whose name the pattern does not match.
+          pi_search_keep() {
+            local name
+            while IFS= read -r name; do
+              eval "case \"\$name\" in $1) ;; *) unset \"\$name\" 2>/dev/null || true ;; esac"
+            done < <(compgen -e)
+          }
+          pi_search_broker() {
+            set -- "$repo_root/scripts/lib/pi_planner_research.py" --serve "$pi_search_socket" \
+              --session "$NOGG_SESSION_NAME" --console-socket "$pi_search_console"
+            pi_search_keep 'PATH|HOME|LANG|LC_*|TMPDIR'
+            export PYTHONDONTWRITEBYTECODE=1
+            if [ "$pi_search_key" = copy ]; then exec python3 "$@" --key-file "$pi_search_copy"; fi
+            exec python3 "$@" --no-key "$pi_search_key"
+          }
+          (pi_search_broker) </dev/null >/dev/null 2>&1 3<&- &
+          pi_search_pid=$!
+          if ! python3 "$repo_root/scripts/lib/pi_planner_research.py" --wait "$pi_search_socket"; then
+            echo "session-launch: the Pi public search broker did not start; continuing without public search" >&2
+          fi
+          # Pi's environment: the names below and nothing else. NOGG_ROOT,
+          # NOGGING_ROOT and every key variable are never on the list. The model
+          # provider keys are Pi's own; SSH_AUTH_SOCK lets a planner push its
+          # branch and Beads data over SSH.
+          pi_search_keep 'HOME|USER|LOGNAME|SHELL|PATH|TERM|COLORTERM|TERM_PROGRAM|LANG|LANGUAGE|LC_*|TZ|TMPDIR|EDITOR|VISUAL|SSH_AUTH_SOCK|TMUX|TMUX_PANE|XDG_*|NOGG_SESSION_*|NOGG_PI_INBOX|HERDR_*|PI_*|BEADS_DIR|BEADS_DOLT_AUTO_START|ANTHROPIC_API_KEY|OPENAI_API_KEY|OPENROUTER_API_KEY|ZAI_API_KEY'
+          export NOGG_PI_RESEARCH_SOCKET="$pi_search_socket" NOGG_PI_SEARCH_KEY_FILE="$pi_search_key_file"
+          # The supervisor replaces this launcher: it runs Pi, then stops the
+          # broker and removes the runtime directory (and any unread key copy).
+          exec bash -c '
+            broker=$1 runtime=$2
+            shift 2
+            pi_search_cleanup() {
+              kill "$broker" 2>/dev/null || true
+              python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$runtime"
+            }
+            trap pi_search_cleanup EXIT
+            trap "exit 130" INT
+            trap "exit 143" TERM
+            pi "$@" 3<&-
+          ' nogg-pi-search "$pi_search_pid" "$pi_search_runtime" "$@"
+        fi
+        ;;
+    esac
     exec pi "$@"
     ;;
   *)

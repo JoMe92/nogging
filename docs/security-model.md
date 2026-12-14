@@ -369,6 +369,82 @@ Everything returned is untrusted source content between fresh-nonce markers,
 with control and bidi characters, Unicode tag characters, U+2028/U+2029,
 variation selectors and soft hyphen removed; it carries no authority.
 
+### Pi's Console-approved public search
+
+`web_search` is registered only for trusted, writable planning sessions that
+load the `web-fetch` extension; restricted, read-only and loop sessions have no
+public research tool.
+
+**What this enforces, and against whom.** Pi runs without OS isolation: it
+reaches Claude's restricted level without it, by decision
+([capabilities](agent-capabilities.md)). The model, Pi, the broker, the Console
+and the user's own shells all run as the same user. So the owner's approval is
+enforced **against the model only by the Pi guard**, which refuses tool calls
+that read or write the search key, its setting, the key copy's directory or the
+Console state (where the cookie secret lives). It is **not** enforced against
+another process of the same user: such a process can read the key file and call
+the provider directly, read the Console secret and forge an owner session, or
+replace the Console's socket and answer for it. The guard matches shell
+commands by their text, so it stops the direct and the naive attempt, not a
+determined same-user program. Nothing below claims more than that.
+
+**The approval path.** A Pi dialog, the broker's socket, a same-UID file
+permission or a file the model can write is never taken as consent. The tool
+sends one closed request (`{"v":1,"action":"search","query"}`) to a host-side
+broker that `session-launch` starts. The broker scrubs the query with the
+Console planner adapter's policy and submits the session and query to the
+Console over its private Unix socket (`pi-search.sock`, `0600` in the Console
+state directory). The Console accepts it only when its own session list names a
+live supervised Pi planning session, and holds it only in memory, bound to that
+session, the exact normalized query, a 120-second expiry and one use; at most
+eight wait, two per session. Because the model writes the query, both the
+broker and the Console refuse any character the owner could not see (control,
+zero-width, bidi, private-use or unassigned characters, and whitespace other
+than a plain space after normalization). The owner sees the request in the
+Inbox and approves with the Console session cookie and its CSRF token,
+repeating the displayed session and query. The decision is delivered only on
+the broker connection that asked, so it cannot be replayed or moved; no grant
+file or approval token exists and none reaches Pi. Decline, expiry,
+cancellation (Pi closing its connection), a stopped Console and secret rotation
+make no provider request.
+
+**Key delivery.** The key lives in a `0600` file of the user
+(`~/.config/nogging/pi-search.key`). At each launch the launcher copies it,
+only from a regular `0600` file of this user and never through a link, into the
+session's `0700` runtime directory. The broker opens that copy without following
+links, checks it and its directory, reads it once and unlinks it. The key is
+never in an argv or an environment, and is not written into request state,
+results or logs. A key found in the launch environment disables Pi search
+instead of being used. Pi receives the key file's *path*, so its guard can
+refuse it, never its content.
+
+**Environment.** Broker and Pi start with explicit allowlists, built by
+unsetting every other exported name so that no value appears in an argv. After
+starting the broker, the launcher execs into a small supervisor with Pi's
+environment, so no process left in the session keeps `NOGG_ROOT`, `NOGGING_ROOT`
+or a search key variable in its `/proc/<pid>/environ`. Pi's list keeps the
+login, terminal, locale and XDG variables, `NOGG_SESSION_*`, tmux and herdr
+pane variables, `PI_*`, `BEADS_DIR`, `BEADS_DOLT_AUTO_START`, the model
+provider keys Pi itself uses and `SSH_AUTH_SOCK`, which a planner needs to push
+its branch and Beads data over SSH.
+
+**Limits.** The broker reads one request per connection, at most 4 KiB within
+5 seconds, before it takes a search slot; at most 16 connections may be sending
+at once. Partial, oversized or malformed input is refused before the Console or
+provider sees it. At most two searches run at once and a third gets a busy
+refusal without queueing. The adapter's public-address validation, response
+limits and timeouts apply; at most five snippets and citation URLs return, no
+result page is fetched, invisible Unicode is removed from titles and snippets,
+a result whose URL holds such a character is dropped, and every snippet is
+untrusted content between fresh-nonce markers.
+
+**Residual risk, beyond the same-user bypass above.** A same-user process can
+also submit requests under a live planner's name and take that planner's two
+waiting slots; the Inbox shows them, and approving one reaches no provider
+unless it came from that planner's broker. A stray file at the socket path
+disables Pi search, not the Console. No OpenAI API login or personal Pi setting
+is created or changed.
+
 ### The Codex stop hook
 
 Codex runs a local hook directly, outside its sandbox, so a hook is a way out of
