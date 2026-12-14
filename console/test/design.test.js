@@ -36,7 +36,7 @@ test('Every button variant appears disabled and busy', () => {
   for (const variant of ['primary', 'secondary', 'quiet', 'danger']) {
     const ofVariant = buttons.filter((b) => hasClass(b, `ds-btn-${variant}`));
     assert.ok(ofVariant.some((b) => b.hasAttribute('disabled') && b.getAttribute('aria-busy') === null), `${variant} disabled`);
-    assert.ok(ofVariant.some((b) => b.getAttribute('aria-busy') === 'true' && textOf(b) === 'Saving…'), `${variant} busy`);
+    assert.ok(ofVariant.some((b) => b.getAttribute('aria-busy') === 'true' && textOf(b) === 'Wird gespeichert …'), `${variant} busy`);
   }
 });
 
@@ -46,7 +46,7 @@ test('The Design page is available from the secondary navigation and makes no re
   assert.equal(sectionOf(parseRoute('#/design')), 'design');
   assert.equal(parseRoute('#/design/x').view, 'not-found');
   const view = getView('design');
-  assert.equal(view.title, 'Design system');
+  assert.equal(view.title, 'Designsystem');
   const container = { children: [], append(...nodes) { this.children.push(...nodes); } };
   view.render(container, {}); // fetch and EventSource throw when touched
   assert.ok(container.children.length > 5);
@@ -63,10 +63,10 @@ test('The page shows density, actions, freshness, keyboard focus and actionable 
   assert.deepEqual(densities.sort(), ['comfortable', 'compact']);
   assert.equal(findAll(nodes, (n) => hasClass(n, 'ds-next')).length, 1, 'one prominent next action');
   const text = textOf(nodes);
-  assert.match(text, /Updated 2 min ago/);
-  assert.match(text, /Stale, updated/);
-  assert.match(text, /Out of date, updated/);
-  assert.match(text, /Not updated yet/);
+  assert.match(text, /Aktualisiert: vor 2 min/);
+  assert.match(text, /Veraltet, aktualisiert/);
+  assert.match(text, /Nicht aktuell, aktualisiert/);
+  assert.match(text, /Noch nicht aktualisiert/);
   assert.ok(findAll(nodes, (n) => n.tag === 'input' && hasClass(n, 'is-focus')).length > 0, 'a focused field');
   for (const message of findAll(nodes, (n) => hasClass(n, 'ds-actionable'))) {
     assert.ok(findAll(message, (n) => hasClass(n, 'ds-notice-title')).length === 1, 'says what happened');
@@ -88,8 +88,8 @@ test('Freshness and priority carry words and a shape, never colour alone', async
     assert.ok(findAll(node, (n) => hasClass(n, 'ds-fresh-mark') && n.getAttribute('aria-hidden') === 'true').length === 1);
     assert.ok(textOf(node).length > 3);
   }
-  assert.match(textOf(priority('high')), /High priority/);
-  assert.match(textOf(priority('nonsense')), /Low priority/);
+  assert.match(textOf(priority('high')), /Hohe Priorität/);
+  assert.match(textOf(priority('nonsense')), /Niedrige Priorität/);
 });
 
 test('Both themes and reduced motion reach every reference stylesheet rule', async () => {

@@ -155,6 +155,14 @@ The phone entries map to these destinations:
 | Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
 | More | Opens the navigation drawer | Planner, Design, Devices, Settings and other secondary pages |
 
+Console-owned labels and messages use the shared German catalog by default. A missing German
+message falls back to English; user and repository content such as task titles, Bead names, pull
+request titles, transcript text and command output stays unchanged. The phone's waiting-list count
+matches its visible rows. Dismissing a row is local to this browser and lasts until the source record
+changes; it does not acknowledge the item or write to the server or a Bead. The Console's existing
+authentication, owner checks, confirmation, audit and read/write boundaries continue to govern every
+action. The mobile layout does not grant access or add an action.
+
 Direct links retain their parent destinations as follows:
 
 | Address | Drawer parent | Phone selection |
@@ -277,11 +285,12 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
 | `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
-The list is computed on every read and stores nothing: an item disappears when its fact changes,
-and nothing can be dismissed or acknowledged from the Console. When nothing waits, the page says so
-in words. A source that cannot be read is named above the list ("Could not read ...") and only its
-own items are missing. The Overview entry of the navigation (and Home on a phone) carries the number of act-now items, and
-no number at zero.
+The list is computed from current reads. Dismiss hides one row in this browser until its source
+record changes; the dismissal is stored locally and writes nothing to the server or a Bead. It does
+not acknowledge or resolve the underlying fact. When nothing waits, the page says so in words. A
+source that cannot be read is named above the list ("Could not read ...") and only its own items are
+missing. The phone navigation count follows the visible, non-dismissed rows and has no number at
+zero.
 
 The Cockpit only reads. The page asks the Console every 30 seconds while it is open (the navigation
 count uses the same read), and the Console reads `nogg api attention` at most once every 30 seconds
@@ -456,7 +465,8 @@ observation appear once; the same object with new evidence is a new report.
 **Defer** hides a report for 1 hour, 4 hours or 1 day and **Restore** brings it back. A deferral is a
 note in this browser (`nogging-console-inbox` in local storage): it writes nothing to the Console,
 cannot reach a worker and ends by itself when new evidence arrives. When its time is up the report
-returns with a reminder. A report that leaves the list is never silently dropped: it moves to
+returns with a reminder. This is separate from the Cockpit waiting list's local dismissal, which
+lasts until its source record changes. A report that leaves the Inbox is never silently dropped: it moves to
 **History** for 14 days (50 entries) as **Resolved** (its source can still be read and no longer
 reports the fact), **Later activity** (a session's question or blocker followed by a new turn: it was
 not answered here and is not called resolved) or **Superseded** (newer evidence replaced it). A source

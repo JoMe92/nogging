@@ -2,6 +2,7 @@
 // in review; detail reads supply their scoped PRs, checks and review history. This model
 // keeps evidence, acceptance gaps and the human verdict as separate facts.
 import { planComparison } from './ticket-release.js';
+import { message } from './messages.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const safeText = (value, max = 500) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max) : '';
@@ -21,14 +22,14 @@ export function reviewCandidates(tickets, limit = 20) {
 export function deferReviewRequest(ticket) {
   if (!ticket || !BEAD_ID.test(String(ticket.id ?? '')) || ticket.kind !== 'ticket' || ticket.status !== 'open' || ticket.stage !== 'review') return null;
   const id = safeText(ticket.id, 64);
-  const change = safeText(ticket.plan?.change ?? ticket.change, 120) || 'not linked';
+  const change = safeText(ticket.plan?.change ?? ticket.change, 120) || message('review.notLinked');
   return { name: 'ticket.move', ticket: id, fields: { to: 'deferred' }, confirm: true,
-    title: `Defer review of ${id}?`,
-    lines: [`Change: ${change}.`, 'The ticket moves to Deferred. No verdict is recorded and no work or report is changed.'],
+    title: message('review.confirmTitle', { ticket: id }),
+    lines: [message('review.confirmChange', { change }), message('review.confirmEffect')],
   };
 }
 
-const STATUS_WORDS = Object.freeze({ proven: 'proven', stale: 'stale', failed: 'failed', missing: 'missing', unknown: 'unknown' });
+const STATUS_WORDS = Object.freeze(Object.fromEntries(['proven', 'stale', 'failed', 'missing', 'unknown'].map((status) => [status, message(`review.proof.${status}`)])));
 
 /** One ticket's review evidence. Missing facts stay missing; none are inferred from a green CI badge. */
 export function reviewEvidence(ticket) {
@@ -73,13 +74,13 @@ export function reviewEvidence(ticket) {
   })).filter((item) => item.id);
   const comparison = ticket?.plan ? planComparison(ticket) : null;
   const gaps = [];
-  if (beads.length === 0) gaps.push('No scoped implementation evidence is available.');
-  if (criteria.some((item) => item.status !== 'current')) gaps.push(`${criteria.filter((item) => item.status !== 'current').length} approved criterion(s) lack unambiguous current passing evidence.`);
-  if (incomplete.length) gaps.push(`${incomplete.length} required test stage${incomplete.length === 1 ? ' is' : 's are'} not currently proven.`);
-  if (ciUnclear.length) gaps.push(`CI is not confirmed passing for ${ciUnclear.join(', ')}.`);
-  if (missingScreenshots.length) gaps.push(`No screenshot evidence for ${missingScreenshots.join(', ')}.`);
-  if (beads.some((bead) => !bead.handoffComplete)) gaps.push('One or more implementation hand-offs are incomplete.');
-  if (comparison && !['identical', 'progress_only'].includes(comparison.status)) gaps.push('The plan changed or its comparison is unavailable; inspect the current requirements before judging.');
+  if (beads.length === 0) gaps.push(message('review.noScopedEvidence'));
+  if (criteria.some((item) => item.status !== 'current')) gaps.push(message('review.gap.criteria', { count: criteria.filter((item) => item.status !== 'current').length }));
+  if (incomplete.length) gaps.push(message(incomplete.length === 1 ? 'review.gap.stages.one' : 'review.gap.stages.many', { count: incomplete.length }));
+  if (ciUnclear.length) gaps.push(message('review.gap.ci', { beads: ciUnclear.join(', ') }));
+  if (missingScreenshots.length) gaps.push(message('review.gap.screenshots', { beads: missingScreenshots.join(', ') }));
+  if (beads.some((bead) => !bead.handoffComplete)) gaps.push(message('review.gap.handoff'));
+  if (comparison && !['identical', 'progress_only'].includes(comparison.status)) gaps.push(message('review.gap.plan'));
   const planCommit = ticket?.plan?.plan_commit;
   const releaseCommit = ticket?.plan?.release?.plan_commit;
   return {

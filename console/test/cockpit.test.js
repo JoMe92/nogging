@@ -301,7 +301,7 @@ test('Recent results come from the merged pull requests, and an unreadable sourc
   const broken = { ...delivery, sections: { ...delivery.sections, merged: { state: 'unavailable', error: 'gh_unavailable' } } };
   const text = textOf(resultNodes({ reply: { ...reply, data: broken }, failure: null, loaded: true }, null, NOW));
   assert.match(text, /Results are unknown/);
-  assert.match(text, /`gh` is not installed/);
+  assert.match(text, /`gh` ist nicht installiert/);
 });
 
 test('The Overview keeps its deep links to Delivery, Discoveries, Usage and Release', () => {
@@ -333,7 +333,7 @@ test('Today reads each source once, keeps working when health fails and links a 
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
     for (const heading of ['Wartet auf dich', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
-    assert.match(text, /The health is not available/, 'the failing source is said in words');
+    assert.match(text, /Systemzustand ist nicht verfügbar/, 'the failing source is said in words');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');
     assert.deepEqual(['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/roadmap'], [...new Set(calls)].sort(), 'one read per source');

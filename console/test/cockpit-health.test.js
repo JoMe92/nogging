@@ -31,50 +31,50 @@ const byKey = (lines) => Object.fromEntries(lines.map((line) => [line.key, line]
 test('The panel has one line per section with its level, in a fixed order', () => {
   const lines = healthLines(example().data, NOW, 'UTC');
   assert.deepEqual(lines.map((line) => [line.label, line.level]),
-    [['Host', 'watch'], ['Tests', 'ok'], ['Loops', 'watch'], ['Pause', 'ok'], ['Sessions', 'ok'], ['Develop', 'unknown']]);
-  assert.deepEqual(lines.map((line) => line.levelText), ['Watch', 'OK', 'Watch', 'OK', 'OK', 'Unknown']);
-  assert.equal(healthSummary(lines), '2 parts to watch; 1 could not be read.');
-  assert.equal(healthSummary(lines.map((line) => ({ ...line, level: 'ok' }))), 'Nothing to watch.');
+    [['Host', 'watch'], ['Tests', 'ok'], ['Schleifen', 'watch'], ['Pause', 'ok'], ['Sitzungen', 'ok'], ['Develop', 'unknown']]);
+  assert.deepEqual(lines.map((line) => line.levelText), ['Beobachten', 'OK', 'Beobachten', 'OK', 'OK', 'Unbekannt']);
+  assert.equal(healthSummary(lines), '2 Bereiche beobachten; 1 konnten nicht gelesen werden.');
+  assert.equal(healthSummary(lines.map((line) => ({ ...line, level: 'ok' }))), 'Nichts zu beobachten.');
 });
 
 test('A busy host is marked', () => {
   const { host } = byKey(healthLines(example().data, NOW, 'UTC'));
   assert.equal(host.level, 'watch');
-  assert.equal(host.text, 'Load 6.00 on 4 cores (5 min 3.52, 15 min 2.10). Memory 61 % in use. Busy: the load is above the core count.');
+  assert.equal(host.text, 'Auslastung 6.00 auf 4 Kerne (5 Min. 3.52, 15 Min. 2.10). Speicher zu 61 % belegt. Hohe Last: über der Kernanzahl.');
 });
 
 test('Slot holders are named by stage, with the queue and the nightly run', () => {
   const { tests } = byKey(healthLines(example().data, NOW, 'UTC'));
-  assert.equal(tests.text, '1 of 2 heavy slots held: bead for 3 min; 2 runs wait for a slot. The last nightly run passed 6 h ago (5084e1e0c3a9).');
+  assert.equal(tests.text, '1 von 2 Testplätzen belegt: bead · vor 3 min; 2 Läufe warten auf einen Platz. Der letzte nächtliche Lauf war erfolgreich vor 6 h (5084e1e0c3a9).');
   const data = example().data;
   data.sections.tests = { state: 'ok', level: 'watch', slots: 2, held: [], queue: 0, nightly: { status: 'failed', at: '2026-12-11T05:00:00Z', head: null } };
   const line = byKey(healthLines(data, NOW, 'UTC')).tests;
   assert.equal(line.level, 'watch');
-  assert.equal(line.text, 'No heavy test slot is held; no run waits. The last nightly run failed 7 h ago.');
+  assert.equal(line.text, 'Kein intensiver Testplatz belegt; Kein Lauf wartet. Der letzte nächtliche Lauf war fehlgeschlagen vor 7 h.');
 });
 
 test('Loops are counted with the next run and the latest failure', () => {
   const { loops } = byKey(healthLines(example().data, NOW, 'UTC'));
-  assert.equal(loops.text, '3 loops: 1 active, 1 paused, 1 not running. Next: morning-digest in 19 h. Last failed: weekly-sweep (failed, 14 h ago).');
+  assert.equal(loops.text, '3 Schleifen: 1 aktiv, 1 pausiert, 1 inaktiv. Als Nächstes: morning-digest in 19 Std. Zuletzt fehlgeschlagen: weekly-sweep (fehlgeschlagen, vor 14 h).');
   const data = example().data;
   data.sections.loops = { state: 'ok', level: 'ok', total: 0, active: 0, paused: 0, suspended: 0, inactive: 0, next: null, failing: [], last_failed: null };
-  assert.equal(byKey(healthLines(data, NOW, 'UTC')).loops.text, 'No loop is defined.');
+  assert.equal(byKey(healthLines(data, NOW, 'UTC')).loops.text, 'Keine Schleife definiert.');
 });
 
 test('A pause is shown with its end', () => {
   const { pause } = byKey(healthLines(example().data, NOW, 'UTC'));
-  assert.equal(pause.text, 'Paused until 2026-12-14 08:00:00; keeps morning-digest.');
+  assert.equal(pause.text, 'Pausiert bis 2026-12-14 08:00:00; aktiv bleiben: morning-digest.');
   const data = example().data;
   data.sections.pause = { state: 'ok', level: 'watch', paused: false, until: null, keep_loops: [], problem: 'not valid JSON' };
   const broken = byKey(healthLines(data, NOW, 'UTC')).pause;
-  assert.deepEqual([broken.level, broken.text], ['watch', 'Not paused: the pause file cannot be used (not valid JSON), so it holds nothing.']);
+  assert.deepEqual([broken.level, broken.text], ['watch', 'Nicht pausiert: Die Pausendatei kann nicht verwendet werden (not valid JSON) und hält daher nichts an.']);
   data.sections.pause = { state: 'ok', level: 'ok', paused: false, until: null, keep_loops: [], problem: null };
-  assert.equal(byKey(healthLines(data, NOW, 'UTC')).pause.text, 'Not paused.');
+  assert.equal(byKey(healthLines(data, NOW, 'UTC')).pause.text, 'Nicht pausiert.');
 });
 
 test('Sessions are counted per group as the Agents page badge says it', () => {
   const { sessions } = byKey(healthLines(example().data, NOW, 'UTC'));
-  assert.equal(sessions.text, 'Orchestrator 1 idle; Planning none running; Execution 2 running · 1 idle; Loops none running. 4 ended in the last 24 hours.');
+  assert.equal(sessions.text, 'Orchestrator 1 untätig; Planning nichts aktiv; Execution 2 aktiv · 1 untätig; Loops nichts aktiv. 4 beendet in den letzten 24 Stunden.');
 });
 
 test('Develop against origin/develop, with the last fetch', () => {
@@ -84,9 +84,9 @@ test('Develop against origin/develop, with the last fetch', () => {
     return byKey(healthLines(data, NOW, 'UTC')).sync;
   };
   assert.deepEqual([line({ ahead: 4, behind: 19 }).level, line({ ahead: 4, behind: 19 }).text],
-    ['watch', 'Local develop has diverged: 4 commits ahead of and 19 commits behind origin/develop; last fetch 30 min ago.']);
-  assert.equal(line({ ahead: 0, behind: 1 }).text, 'Local develop is 1 commit behind origin/develop; last fetch 30 min ago.');
-  assert.equal(line({ ahead: 0, behind: 0, fetched_at: null }).text, 'Local develop is level with origin/develop; never fetched.');
+    ['watch', 'Lokales develop ist abgewichen: 4 Commits voraus und 19 Commits zurück; zuletzt abgerufen vor 30 min.']);
+  assert.equal(line({ ahead: 0, behind: 1 }).text, 'Lokales develop ist 1 Commit zurück; zuletzt abgerufen vor 30 min.');
+  assert.equal(line({ ahead: 0, behind: 0, fetched_at: null }).text, 'Lokales develop ist auf Stand von origin/develop; noch nie abgerufen.');
 });
 
 test('An unknown or unreadable section is said in words, never as OK', () => {
@@ -95,7 +95,7 @@ test('An unknown or unreadable section is said in words, never as OK', () => {
   assert.equal(lines.host.level, 'unknown');
   for (const key of ['tests', 'loops', 'pause', 'sessions', 'sync']) {
     assert.equal(lines[key].level, 'unknown', key);
-    assert.equal(lines[key].text, 'Could not be read; the Console tries again shortly.');
+    assert.equal(lines[key].text, 'Konnte nicht gelesen werden; die Console versucht es gleich erneut.');
   }
   assert.equal(healthLines(null, NOW).length, 6);
 });
@@ -107,9 +107,9 @@ test('The panel shows each line with its level in words', () => {
   assert.ok(find(nodes, (n) => n.getAttribute?.('id') === 'cockpit-health'), 'the Health panel');
   const rows = findAll(nodes, (n) => n.tag === 'tr');
   assert.equal(rows.length, 1 + 6);
-  assert.match(textOf(rows[1]), /^WatchHostLoad 6\.00 on 4 cores/);
-  assert.match(textOf(rows[6]), /^UnknownDevelopCould not be read/);
-  assert.match(textOf(nodes), /Health read 10 s ago/);
+  assert.match(textOf(rows[1]), /^BeobachtenHostAuslastung 6\.00 auf 4 Kerne/);
+  assert.match(textOf(rows[6]), /^UnbekanntDevelopKonnte nicht gelesen werden/);
+  assert.match(textOf(nodes), /Systemzustand gelesen vor 10 s/);
 });
 
 test('A failed read keeps the last answer', async () => {
@@ -126,16 +126,16 @@ test('A failed read keeps the last answer', async () => {
   assert.equal(kept.reply, good.body, 'the last good answer stays');
   assert.equal(kept.failure, 'The Console did not answer.');
   const text = textOf(healthNodes(kept, NOW + 60_000, 'UTC'));
-  assert.match(text, /Health read 1 min ago · the last refresh failed; showing the last good reading/);
-  assert.match(text, /Load 6\.00 on 4 cores/);
+  assert.match(text, /Systemzustand gelesen vor 1 min · Letzte Aktualisierung fehlgeschlagen; letzter gültiger Stand wird angezeigt/);
+  assert.match(text, /Auslastung 6\.00 auf 4 Kerne/);
   feed.stop();
   assert.equal(time.pending(), 0);
 });
 
 test('No answer yet is said in words, with the command to try', () => {
-  assert.match(textOf(healthNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading the health/);
+  assert.match(textOf(healthNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Systemzustand wird gelesen/);
   const failed = textOf(healthNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW));
-  assert.match(failed, /The health is not available/);
+  assert.match(failed, /Systemzustand ist nicht verfügbar/);
   assert.match(failed, /nogg api health/);
 });
 
@@ -145,8 +145,8 @@ test('Markup stays text', () => {
   data.sections.pause.keep_loops = ['<b>bold</b>'];
   const nodes = healthNodes(state(data), NOW, 'UTC');
   assert.equal(findAll(nodes, (n) => n.tag === 'img' || n.tag === 'b').length, 0);
-  assert.match(textOf(nodes), /Next: <img src=x onerror=alert\(1\)>/);
-  assert.match(textOf(nodes), /keeps <b>bold<\/b>/);
+  assert.match(textOf(nodes), /Als Nächstes: <img src=x onerror=alert\(1\)>/);
+  assert.match(textOf(nodes), /aktiv bleiben: <b>bold<\/b>/);
 });
 
 // ---- the shared server read and the route ----------------------------------------------------------

@@ -145,7 +145,7 @@ test('The page heading and the time', () => {
   assert.equal(node.tag, 'time');
   assert.equal(node.getAttribute('datetime'), '2026-12-11T11:55:00Z');
   assert.equal(node.getAttribute('title'), '2026-12-11T11:55:00Z');
-  assert.equal(textOf(node), '11:55:00 (5 min ago)');
+  assert.equal(textOf(node), '11:55:00 (vor 5 min)');
   assert.equal(textOf(time('2026-12-10T11:55:00Z', { nowMs: now, timeZone: 'UTC', text: 'yesterday' })), 'yesterday');
   assert.equal(time('not a time').tag, 'span', 'an unreadable value shows as is');
 });
