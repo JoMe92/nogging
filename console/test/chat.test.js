@@ -340,3 +340,22 @@ test('only a Claude or Codex orchestrator chat offers Reply', async () => {
     document.removeEventListener = old.removeEventListener;
   }
 });
+
+test('the reply composer is typed-only when this page offers no microphone (TASK-CVS-003)', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const paths = [];
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => false, randomUUID: () => 'x',
+    fetch: async (path) => {
+      paths.push(path);
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
+    },
+  } });
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  assert.ok(findAll(flow.node, (n) => n.tag === 'textarea')[0], 'typing still works');
+  assert.equal(findAll(flow.node, hasCls('chat-voice')).length, 0);
+  assert.ok(!paths.some((p) => p.includes('chat-voice')), 'no voice request without a microphone');
+});

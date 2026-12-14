@@ -6,15 +6,27 @@
 // default, and the confirmed send uses the same protected flow. Nothing sleeps.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, voiceStatus,
 } from '../server/chat-voice.js';
 import { createStepUps } from '../server/chat-send.js';
+import { createLoginCode } from '../server/login-codes.js';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import plannerRoute from '../server/routes/planner.js';
+import chatSendRoute from '../server/routes/chat-send.js';
+import chatVoiceRoute from '../server/routes/chat-voice.js';
+import { ROUTES } from '../server/routes/index.js';
+import { createCapture, createDictateControl, mergeDraft, pcmBase64 } from '../web/chat-voice.js';
+import { createReplyFlow } from '../web/chat-reply.js';
+import { findAll, textOf } from './helpers/fake-dom.js';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
+const SECRET = Buffer.alloc(32, 9);
+const TARGET = 'nogg-orchestrator-demo';
 const SPOKEN = 'Bitte prüfe den Build';
 const GATE = { wer: 0.08, rtf: 0.4, phrases: 40, report: 'docs/console.md#dictation' };
 const cleanups = [];
@@ -114,3 +126,189 @@ test('a step-up check does not spend the grant, and a wrong binding is refused',
   assert.equal(ups.check(grant.id, who).reason, 'unknown');
 });
 
+function stubMedia({ fail = null } = {}) {
+  const log = { opened: 0, cancelled: 0, stopped: 0, samples: [] };
+  return {
+    log,
+    async start() {
+      if (fail) throw Object.assign(new Error(fail), { name: fail });
+      log.opened += 1;
+      return {
+        async stop() { log.stopped += 1; const s = new Int16Array([1, 2, 3, 4]); log.samples.push(s); return s; },
+        cancel() { log.cancelled += 1; },
+      };
+    },
+  };
+}
+
+test('capture moves idle → recording → recognizing → idle, and the audio is zeroed afterwards', async () => {
+  const media = stubMedia();
+  const states = [];
+  const capture = createCapture({ media, recognize: async (s) => ({ ok: true, text: `n=${s.length}` }), onChange: (s, d) => states.push([s, d]) });
+  await capture.start();
+  assert.equal(capture.state, 'recording');
+  assert.equal(await capture.stop(), 'n=4');
+  assert.deepEqual(states.map(([s]) => s), ['requesting', 'recording', 'recognizing', 'idle']);
+  assert.deepEqual([...media.log.samples[0]], [0, 0, 0, 0], 'the utterance is zeroed after recognition');
+  assert.equal(await capture.stop(), null, 'stop without recording does nothing');
+});
+
+test('cancel, a refused permission and a failed recognition leave nothing behind and report why', async () => {
+  const media = stubMedia();
+  let recognized = 0;
+  const capture = createCapture({ media, recognize: async () => { recognized += 1; return { ok: true, text: 'x' }; } });
+  await capture.start();
+  capture.cancel();
+  assert.equal(capture.state, 'idle');
+  assert.equal(media.log.cancelled, 1);
+  assert.equal(recognized, 0, 'a cancelled utterance is never recognized');
+  const seen = [];
+  const denied = createCapture({ media: stubMedia({ fail: 'NotAllowedError' }), recognize: async () => assert.fail(), onChange: (s, d) => seen.push(d) });
+  await denied.start();
+  assert.equal(seen.at(-1).failure, 'denied');
+  const broken = createCapture({ media: stubMedia(), recognize: async () => { throw new Error('net'); }, onChange: (s, d) => seen.push(d) });
+  await broken.start();
+  assert.equal(await broken.stop(), null);
+  assert.equal(seen.at(-1).failure, 'recognition_failed');
+  assert.equal(mergeDraft('Hallo', 'Welt'), 'Hallo Welt');
+  assert.equal(mergeDraft('', ' Welt '), 'Welt');
+  assert.equal(mergeDraft('Hallo ', ''), 'Hallo ');
+  assert.equal(pcmBase64(new Int16Array([1])), 'AQA=');
+});
+
+const hasCls = (name) => (node) => String(node.className ?? '').split(/\s+/).includes(name);
+const click = async (node) => { for (const listener of node.listeners.click ?? []) await listener({}); };
+
+test('the cloud fallback names the provider and asks per utterance; declining sends no audio and keeps the draft', async () => {
+  const posts = [];
+  const confirms = [];
+  let draft = 'Schon da';
+  let answerConsent = false;
+  const control = createDictateControl({
+    stepUp: () => 'g', getDraft: () => draft, setDraft: (v) => { draft = v; },
+    status: { local: { available: false, reason: 'gate_not_passed' }, cloud: { available: true, provider: 'Example STT' } },
+    post: async (path, body) => { posts.push(body); return { status: 200, body: { text: 'aus der Cloud' } }; },
+    deps: { media: stubMedia(), confirm: (text) => { confirms.push(text); return answerConsent; } },
+  });
+  await click(findAll(control.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(control.node, hasCls('chat-voice-stop'))[0]);
+  assert.match(confirms[0], /Example STT/);
+  assert.equal(posts.length, 0, 'no audio without consent');
+  assert.equal(draft, 'Schon da');
+  assert.match(textOf(control.node), /draft is unchanged|Entwurf ist unverändert/);
+  answerConsent = true;
+  await click(findAll(control.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(control.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(confirms.length, 2, 'consent is asked again for the next utterance');
+  assert.deepEqual(Object.keys(posts[0]).sort(), ['audio', 'consent', 'step_up', 'via']);
+  assert.equal(posts[0].via, 'cloud');
+  assert.equal(posts[0].consent, 'Example STT');
+  assert.equal(draft, 'Schon da aus der Cloud');
+});
+
+// --- medium: the composer against a real server ------------------------------------------------
+
+async function startConsole({ voice, cloudCalls }) {
+  const root = scratch();
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(stateDir, VOICE_FILE), JSON.stringify(voice));
+  const sends = [];
+  const nogg = { ticket: async (verb) => { sends.push(verb); return { result: 'started', session: TARGET }; } };
+  const sessionCheck = { check: (req) => (req.headers['x-test-session'] ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+    : { ok: false, status: 401, code: 'login_required', message: 'log in' }) };
+  const server = createConsoleServer({
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [chatSendRoute, chatVoiceRoute, plannerRoute],
+    deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, now: () => NOW,
+      recognizeInCloud: async () => { cloudCalls.push(1); return { ok: true, text: 'cloud' }; } },
+  });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  const origin = `http://127.0.0.1:${port}`;
+  let cookie = null;
+  const fetchAs = async (path, init = {}) => {
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: csrfToken(SECRET, 'sess-1') }) };
+    const answer = await fetch(origin + path, { ...init, headers: { ...(init.headers ?? {}), 'x-test-session': 'sess-1', origin,
+      ...(init.method === 'POST' && !init.headers?.['X-Nogg-Csrf'] ? { 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, 'sess-1') } : {}),
+      ...(cookie ? { cookie } : {}) } });
+    const set = answer.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return answer;
+  };
+  assert.equal((await fetchAs('/api/v1/planner/owner/enrol', { method: 'POST', body: JSON.stringify({ label: 'Phone' }) })).status, 201);
+  return { stateDir, sends, fetchAs };
+}
+
+async function composer(where, media, confirm = () => true) {
+  const flow = createReplyFlow({ target: TARGET, identity: { agent: 'claude', conversation: 'conv-1' },
+    deps: { fetch: where.fetchAs, confirm, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', media } });
+  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before Reply and step-up');
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before the step-up');
+  const { code } = createLoginCode(where.stateDir, { now: () => NOW });
+  findAll(flow.node, hasCls('chat-reply-code'))[0].value = code;
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  return { flow, text: findAll(flow.node, (n) => n.tag === 'textarea')[0] };
+}
+
+test('dictation fills an editable draft and the confirmed send uses the same protected flow', async () => {
+  const fx = fixture();
+  const cloudCalls = [];
+  const where = await startConsole({ voice: { local: fx.local }, cloudCalls });
+  const { flow, text } = await composer(where, stubMedia());
+  text.value = 'Hallo,';
+  await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(text.value, `Hallo, ${SPOKEN}`, 'recognized text is appended to the draft');
+  assert.equal(where.sends.length, 0, 'dictation never sends');
+  assert.equal(existsSync(readFileSync(fx.seen, 'utf8')), false, 'no audio file remains');
+  text.value += '.';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(where.sends, ['chat-send'], 'the edited draft goes through the ordinary confirmed send');
+  assert.equal(cloudCalls.length, 0);
+  const stored = readdirSync(where.stateDir).map((f) => { try { return readFileSync(join(where.stateDir, f), 'utf8'); } catch { return ''; } }).join('\n');
+  assert.ok(!stored.includes(SPOKEN), 'no recognized text in Console state');
+});
+
+test('a refused permission, a cancel and a failing recognizer keep the draft; no cloud request by default', async () => {
+  const fx = fixture({ exit: 1 });
+  const cloudCalls = [];
+  const originalFetch = globalThis.fetch;
+  const where = await startConsole({ voice: { local: fx.local }, cloudCalls });
+  const outbound = [];
+  globalThis.fetch = (url, init) => { if (!String(url).startsWith('http://127.0.0.1:')) outbound.push(url); return originalFetch(url, init); };
+  cleanups.push(() => { globalThis.fetch = originalFetch; });
+  for (const [media, act] of [[stubMedia({ fail: 'NotAllowedError' }), 'denied'], [stubMedia(), 'cancel'], [stubMedia(), 'fail']]) {
+    const { flow, text } = await composer(where, media);
+    text.value = 'Mein Entwurf';
+    await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+    if (act === 'cancel') await click(findAll(flow.node, hasCls('chat-voice-cancel'))[0]);
+    if (act === 'fail') await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+    assert.equal(text.value, 'Mein Entwurf', act);
+    assert.ok(findAll(flow.node, hasCls('chat-voice-start')).length === 1, `${act}: the owner can retry`);
+  }
+  assert.deepEqual(cloudCalls, []);
+  assert.deepEqual(outbound, []);
+  assert.equal(where.sends.length, 0);
+});
+
+test('without an accepted recognizer the composer says so, and the server refuses dictation and cloud alike', async () => {
+  const fx = fixture();
+  const cloudCalls = [];
+  const where = await startConsole({ voice: { local: { ...fx.local, gate: { ...GATE, rtf: 1.273 } } }, cloudCalls });
+  const { flow } = await composer(where, stubMedia());
+  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0);
+  assert.match(textOf(flow.node), /unavailable|nicht verfügbar/);
+  const status = await (await where.fetchAs('/api/v1/planner/chat-voice/status')).json();
+  assert.deepEqual(status, { local: { available: false, reason: 'gate_not_passed' }, cloud: { available: false } });
+  const audio = Buffer.alloc(32).toString('base64');
+  const local = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  assert.equal((await local.json()).error.code, 'local_unavailable');
+  const cloud = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST',
+    body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'cloud', consent: 'Example STT' }) });
+  assert.equal((await cloud.json()).error.code, 'cloud_disabled');
+  const noGrant = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ audio, via: 'local' }) });
+  assert.equal((await noGrant.json()).error.code, 'step_up_required');
+  assert.deepEqual(cloudCalls, []);
+  assert.ok(ROUTES.indexOf(chatVoiceRoute) < ROUTES.indexOf(plannerRoute), 'the voice route sits before the planner route');
+});
