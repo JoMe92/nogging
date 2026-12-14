@@ -20,6 +20,7 @@ and GitHub Releases for that history.
 ### Changed
 
 - Move operator-terminal checks into their own module without changing behaviour. (CDB-004, PR #746)
+- Retire the standalone dashboard; use the Console Dashboard page instead. (CDB-005, PR #753)
 
 ## [3.17.0] - 2026-12-14
 
