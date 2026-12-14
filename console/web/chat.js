@@ -4,7 +4,7 @@ import { el, clear } from './dom.js';
 import { button, panel } from './components.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
 
 /** Display text gets one more bounded pass before it becomes a text node. */
 export function safeChatText(value) {
@@ -58,6 +58,7 @@ function summary(label, message, agent, className) {
 
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {} }) {
   let cursor = readCursor;
+  let requestCursor = null;
   let messages = [];
   let first = null;
   let latest = null;
@@ -100,6 +101,11 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!data || !Array.isArray(data.messages)) return;
     const before = pane.scrollTop ?? 0;
     const wasAtBottom = loaded && chatAtBottom(pane);
+    if (Number.isSafeInteger(data.cursor) && data.cursor >= 0) {
+      requestCursor = data.cursor;
+      if (cursor === null) cursor = data.cursor;
+      else if (!loaded || data.reset) cursor = Math.min(cursor, data.cursor);
+    }
     if (data.first) first = data.first;
     if (data.latest) latest = data.latest;
     if (data.reset) messages = [];
@@ -111,7 +117,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     }
     messages = [...byCursor.values()].sort((a, b) => a.cursor - b.cursor).slice(-100);
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
-    if (cursor === null) cursor = data.cursor ?? latest?.cursor ?? 0;
     paint();
     if (!loaded) {
       pane.scrollTop = pane.scrollHeight;
@@ -129,5 +134,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   pane.addEventListener('scroll', () => {
     if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
   });
-  return { node, pane, apply, markRead: advanceRead, get cursor() { return cursor; }, get messages() { return [...messages]; } };
+  return { node, pane, apply, markRead: advanceRead, get cursor() { return cursor; },
+    get requestCursor() { return requestCursor ?? cursor ?? 0; }, get messages() { return [...messages]; } };
 }

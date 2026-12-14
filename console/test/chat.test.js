@@ -6,8 +6,9 @@ import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
 import { chatAtBottom, chatCursorKey, createChatPanel, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
-import { parseRoute } from '../web/router.js';
+import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
+import '../web/views/chat.js';
 
 const assets = loadAssets(`${CONSOLE_DIR}/web`);
 const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
@@ -25,7 +26,28 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   assert.equal(writeChatCursor(storage, identity, 42), true);
   assert.equal(readChatCursor(storage, identity), 42);
   assert.notEqual(chatCursorKey(identity), chatCursorKey({ ...identity, conversation: 'thread-2' }));
-  assert.equal(safeChatText('<b>literal</b>\u0000\u202e'), '<b>literal</b>');
+  assert.equal(safeChatText('\u061c\u200b\u200c\u200d\u2028\u2029\ufeff<b>literal</b>\u0000\u202e'), '<b>literal</b>');
+});
+
+test('stored cursors outside the transcript window preserve unread state but poll from the server cursor', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const belowFloor = createChatPanel({ identity, readCursor: 10 });
+  const snapshot = { first: { cursor: 50, sender: 'owner', text: 'first' },
+    latest: { cursor: 100, sender: 'agent', text: 'latest' },
+    messages: [{ cursor: 50, sender: 'owner', text: 'first' }, { cursor: 100, sender: 'agent', text: 'latest' }],
+    cursor: 100, floor: 50 };
+  belowFloor.apply(snapshot);
+  assert.equal(belowFloor.cursor, 10, 'the stored read cursor still marks retained messages unread');
+  assert.equal(belowFloor.requestCursor, 100, 'the event request starts at the snapshot cursor');
+  belowFloor.apply({ ...snapshot, reset: true, cursor: 110, latest: { cursor: 110, sender: 'agent', text: 'new' },
+    messages: [...snapshot.messages, { cursor: 110, sender: 'agent', text: 'new' }] });
+  assert.equal(belowFloor.cursor, 10);
+  assert.equal(belowFloor.requestCursor, 110, 'a reset snapshot advances the transport cursor');
+
+  const aboveCurrent = createChatPanel({ identity, readCursor: 200 });
+  aboveCurrent.apply(snapshot);
+  assert.equal(aboveCurrent.cursor, 100, 'a stored cursor ahead of the transcript is clamped');
+  assert.equal(aboveCurrent.requestCursor, 100, 'polling starts from the current transcript cursor');
 });
 
 test('the component renders sender, first and latest text, with inert unread markers', () => {
@@ -146,4 +168,54 @@ test('unrecorded sessions and invalid cursors return bounded errors', async () =
   assert.equal(badCursor.status, 400);
   const duplicateCursor = await send({ ...endpoint, path: '/api/v1/chat/not-recorded/events?cursor=1&cursor=2' });
   assert.equal(duplicateCursor.status, 400);
+});
+
+test('chat polling pauses while hidden and refreshes when the document becomes visible', async () => {
+  const old = { hidden: document.hidden, hadHidden: Object.hasOwn(document, 'hidden'),
+    addEventListener: document.addEventListener, removeEventListener: document.removeEventListener,
+    window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval };
+  const listeners = new Map();
+  const calls = [];
+  let interval = null;
+  const name = 'nogg-orchestrator-chat';
+  const identity = { session: name, agent: 'claude', conversation: 'chat-id' };
+  const snapshot = { identity, first: null, latest: null, messages: [], cursor: 10, floor: 0, truncated: false };
+  const gap = { reset: false, identity, messages: [], cursor: 10, floor: 0 };
+  document.hidden = false;
+  document.addEventListener = (type, listener) => listeners.set(type, listener);
+  document.removeEventListener = (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); };
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.fetch = async (path) => {
+    calls.push(String(path));
+    return { ok: true, json: async () => ({ data: String(path).includes('/events?') ? gap : snapshot }) };
+  };
+  globalThis.setInterval = (callback) => { interval = callback; return { unref() {} }; };
+  globalThis.clearInterval = () => {};
+  const view = getView('chat');
+  try {
+    view.render(new FakeNode('div'), { name });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.length, 1, 'initial snapshot loads');
+    document.hidden = true;
+    await interval();
+    assert.equal(calls.length, 1, 'a timer tick while hidden does not poll');
+    document.hidden = false;
+    listeners.get('visibilitychange')();
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.length, 2, 'becoming visible triggers one immediate poll');
+    assert.match(calls[1], /\/events\?cursor=10$/);
+  } finally {
+    view.leave();
+    document.addEventListener = old.addEventListener;
+    document.removeEventListener = old.removeEventListener;
+    if (old.hadHidden) document.hidden = old.hidden;
+    else delete document.hidden;
+    if (old.window === undefined) delete globalThis.window;
+    else globalThis.window = old.window;
+    globalThis.fetch = old.fetch;
+    globalThis.setInterval = old.setInterval;
+    globalThis.clearInterval = old.clearInterval;
+  }
 });

@@ -26,7 +26,7 @@ registerView('chat', {
       status, body);
     let closed = false;
     let timer = null;
-    let active = false;
+    let onVisibilityChange = null;
     let panel = null;
     let identity = null;
     let reading = false;
@@ -37,10 +37,10 @@ registerView('chat', {
     };
 
     const poll = async () => {
-      if (closed || reading || !identity || !panel) return;
+      if (closed || document.hidden || reading || !identity || !panel) return;
       reading = true;
       try {
-        const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.cursor ?? 0));
+        const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
         const result = await getJson(path);
         if (closed) return;
         if (result.error) { say('The conversation could not refresh: ' + result.error); return; }
@@ -48,7 +48,7 @@ registerView('chat', {
           const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
           if (closed) return;
           if (snapshot.error) { say('The conversation could not refresh: ' + snapshot.error); return; }
-          panel.apply(snapshot.data);
+          panel.apply({ ...snapshot.data, reset: true });
           say('Connected. The transcript was refreshed.');
         } else {
           panel.apply(result.data);
@@ -78,8 +78,9 @@ registerView('chat', {
           onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
         body.appendChild(panel.node);
         panel.apply(result.data);
-        active = true;
         say(result.data.truncated ? 'Showing a bounded transcript window.' : 'Transcript loaded.');
+        onVisibilityChange = () => { if (!document.hidden) void poll(); };
+        document.addEventListener('visibilitychange', onVisibilityChange);
         timer = setInterval(poll, POLL_MS);
         timer.unref?.();
       } catch {
@@ -90,7 +91,11 @@ registerView('chat', {
       }
     };
     leaveChat?.();
-    leaveChat = () => { closed = true; active = false; if (timer !== null) clearInterval(timer); };
+    leaveChat = () => {
+      closed = true;
+      if (timer !== null) clearInterval(timer);
+      if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
     void load();
   },
   leave() {

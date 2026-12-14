@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_SNAPSHOT_MESSAGES = 100
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
@@ -99,18 +99,18 @@ def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable
     return encoded.decode("utf-8", errors="ignore")
 
 
-def claude_message(row: Any, *, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict | None:
+def claude_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     role = message.get("role") or row.get("type")
     if role not in ("user", "assistant"):
         return None
-    text = _safe_text(_content_text(message.get("content", row.get("content"))), redact, scrub_secrets)
+    text = _content_text(message.get("content", row.get("content")))
     return {"sender": "owner" if role == "user" else "agent", "text": text} if text.strip() else None
 
 
-def codex_message(row: Any, *, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict | None:
+def codex_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
     payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
@@ -121,12 +121,11 @@ def codex_message(row: Any, *, redact: Callable[[str], str], scrub_secrets: Call
         role, content = "user", payload.get("message")
     if role not in ("user", "assistant"):
         return None
-    text = _safe_text(_content_text(content), redact, scrub_secrets)
+    text = _content_text(content)
     return {"sender": "owner" if role == "user" else "agent", "text": text} if text.strip() else None
 
 
-def _lines(raw: bytes, start: int, adapter: Callable[..., dict | None], *, redact, scrub_secrets,
-           drop_partial: bool = True) -> list[dict]:
+def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True) -> list[dict]:
     result = []
     offset = 0
     while offset < len(raw):
@@ -144,10 +143,21 @@ def _lines(raw: bytes, start: int, adapter: Callable[..., dict | None], *, redac
             row = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             continue
-        message = adapter(row, redact=redact, scrub_secrets=scrub_secrets)
+        message = adapter(row)
         if message:
             result.append({"cursor": absolute_end, **message})
     return result
+
+
+def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
+                       scrub_secrets: Callable[[str], str]) -> list[dict]:
+    """Redact only messages selected for the bounded response, never the full parsed window."""
+    safe = []
+    for message in messages:
+        text = _safe_text(message.get("text"), redact, scrub_secrets)
+        if text.strip():
+            safe.append({**message, "text": text})
+    return safe
 
 
 def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path | None:
@@ -217,8 +227,10 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
         raise ChatUnavailable("unknown_session")
     path, adapter = _source(record, home=home, codex_home=codex_home)
     size = _size(path)
-    head = _lines(_read_at(path, 0, min(size, MAX_GAP_BYTES)), 0, adapter,
-                  redact=redact, scrub_secrets=scrub_secrets)[0:1]
+    head = _sanitize_messages(
+        _lines(_read_at(path, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
+        redact=redact, scrub_secrets=scrub_secrets,
+    )
     tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
     tail = _read_at(path, tail_start, size - tail_start)
     if tail_start:
@@ -226,7 +238,8 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
         if newline >= 0:
             tail_start += newline + 1
             tail = tail[newline + 1:]
-    messages = _lines(tail, tail_start, adapter, redact=redact, scrub_secrets=scrub_secrets)[-MAX_SNAPSHOT_MESSAGES:]
+    tail_messages = _lines(tail, tail_start, adapter)[-MAX_SNAPSHOT_MESSAGES:]
+    messages = _sanitize_messages(tail_messages, redact=redact, scrub_secrets=scrub_secrets)
     first = head[0] if head else None
     latest = messages[-1] if messages else first
     current = latest["cursor"] if latest else 0

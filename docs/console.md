@@ -482,6 +482,8 @@ up to 100 messages from the latest 2 MiB; a reconnect asks for the bounded gap
 after the Console's cursor and reloads a snapshot if that cursor has expired.
 Unsafe controls are stripped, message text is size-limited, and markup is
 displayed literally.
+Secret redaction is best-effort; a pasted credential can still appear in the
+transcript.
 
 The unread cursor is stored in this Console's browser storage and keyed by
 session, runtime and conversation id. On a phone, new messages scroll smoothly

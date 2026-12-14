@@ -56,7 +56,7 @@ class ChatApiTests(unittest.TestCase):
         return path
 
     def test_claude_text_is_sanitized_and_markup_stays_data(self):
-        self.write_claude([claude("user", "first <script>alert(1)</script>\x00\x1b[31m"),
+        self.write_claude([claude("user", "first <script>alert(1)</script>\x00\x1b[31m\u061c\u200b\u200c\u200d\u2028\u2029\ufeff"),
                            {"type": "progress", "message": {"content": "private tool data"}},
                            claude("assistant", "latest\x7f")])
         data = chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
@@ -66,6 +66,16 @@ class ChatApiTests(unittest.TestCase):
                          [("owner", "first <script>alert(1)</script>[31m"), ("agent", "latest")])
         self.assertEqual(data["latest"]["text"], "latest")
         self.assertEqual(self.session_bytes, json.dumps(self.session).encode())
+
+    def test_only_head_and_bounded_tail_messages_are_redacted(self):
+        self.write_claude([claude("user", f"message-{index}") for index in range(150)])
+        redacted = []
+        scrubbed = []
+        chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                       redact=lambda value: redacted.append(value) or value,
+                       scrub_secrets=lambda value: scrubbed.append(value) or value)
+        self.assertEqual(len(redacted), chat.MAX_SNAPSHOT_MESSAGES + 1)
+        self.assertEqual(len(scrubbed), chat.MAX_SNAPSHOT_MESSAGES + 1)
 
     def test_codex_rollout_must_match_recorded_thread_and_working_directory(self):
         record = {"name": "nogg-orchestrator-codex", "role": "orchestrator", "agent": "codex",
