@@ -3,6 +3,7 @@
 // said in words and carry no bar value, so they can never look like 0 %; tokens are counts, and
 // nothing here knows a price. Every string from an answer stays text in the view.
 import { formatAge } from './format.js';
+import { message, relativeAgeText } from './messages.js';
 
 /** How often the page asks the Console, the pace of the shared read (Decision 2). */
 export const USAGE_POLL_MS = 60_000;
@@ -11,27 +12,27 @@ const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 export const HARNESS_STATE_TEXT = Object.freeze({
-  ok: 'Read',
-  stale: 'Stale',
-  unknown: 'Unknown',
-  not_sampled: 'Not sampled',
-  unavailable: 'Not readable',
+  ok: message('usage.state.ok'),
+  stale: message('usage.state.stale'),
+  unknown: message('usage.state.unknown'),
+  not_sampled: message('usage.state.not_sampled'),
+  unavailable: message('usage.state.unavailable'),
 });
 
 const agoText = (iso, nowMs) => {
   const age = formatAge(iso, nowMs);
-  return age ? (age === 'now' ? 'just now' : `${age} ago`) : '';
+  return age ? relativeAgeText(age) : '';
 };
 
 /** "in 2 h" for a time ahead of `nowMs`, "now" when it has passed or cannot be read. */
 export function untilText(iso, nowMs) {
   const at = Date.parse(iso ?? '');
-  if (Number.isNaN(at) || at <= nowMs) return 'now';
+  if (Number.isNaN(at) || at <= nowMs) return message('usage.now');
   const minutes = Math.ceil((at - nowMs) / 60_000);
-  if (minutes < 60) return `in ${minutes} min`;
+  if (minutes < 60) return message('usage.inMinutes', { minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `in ${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
-  return `in ${Math.floor(hours / 24)} d`;
+  if (hours < 48) return message('usage.inHours', { hours, rest: minutes % 60 ? ` ${minutes % 60} min` : '' });
+  return message('usage.inDays', { days: Math.floor(hours / 24) });
 }
 
 /**
@@ -44,16 +45,16 @@ export function windowView(window, nowMs) {
   const known = share !== null;
   const read = agoText(window?.observed_at, nowMs);
   let note;
-  if (known) note = window.stale ? `Last read ${read}; older than its freshness limit` : (read ? `Read ${read}` : 'Read now');
-  else if (state === 'stale') note = `Stale: last read ${read || 'a while ago'}, so no share is shown`;
-  else note = `Unknown${window?.reason ? `: ${window.reason}` : ''}`;
+  if (known) note = window.stale ? message('usage.lastReadOld', { age: read }) : (read ? message('usage.readAge', { age: read }) : message('usage.readNow'));
+  else if (state === 'stale') note = message('usage.staleRead', { age: read || 'a while ago' });
+  else note = message('usage.unknownReason', { reason: window?.reason ? `: ${window.reason}` : '' });
   return {
     key: String(window?.bucket ?? 'window'),
     label: String(window?.label ?? window?.bucket ?? 'Window'),
     known,
     bar: known ? share : null,
-    usedText: known ? `${Number.isInteger(share) ? share : share.toFixed(1)} % used` : (state === 'stale' ? 'Stale' : 'Unknown'),
-    resetText: known && window.resets_at ? `Resets ${untilText(window.resets_at, nowMs)}` : null,
+    usedText: known ? message('usage.percentUsed', { percent: Number.isInteger(share) ? share : share.toFixed(1) }) : (state === 'stale' ? message('usage.stale') : message('usage.unknown')),
+    resetText: known && window.resets_at ? message('usage.resets', { time: untilText(window.resets_at, nowMs) }) : null,
     resetAt: known ? window.resets_at ?? null : null,
     observedAt: typeof window?.observed_at === 'string' ? window.observed_at : null,
     note,
@@ -67,10 +68,10 @@ export function harnessViews(data, nowMs) {
     const state = Object.hasOwn(HARNESS_STATE_TEXT, item.state) ? item.state : 'unknown';
     const windows = asArray(item.windows).map((window) => windowView(window, nowMs));
     let summary = null;
-    if (state === 'unknown') summary = 'Whether this provider is available is not known; each window says why.';
-    else if (state === 'not_sampled') summary = 'No local reading exists yet. Nothing is sampled from the Console.';
-    else if (state === 'unavailable') summary = 'The reading could not be taken; the others still answer.';
-    else if (state === 'stale') summary = `The last reading is ${agoText(new Date(nowMs - (Number(item.age_seconds) || 0) * 1000).toISOString(), nowMs) || 'old'}.`;
+    if (state === 'unknown') summary = message('usage.providerUnknown');
+    else if (state === 'not_sampled') summary = message('usage.notSampled');
+    else if (state === 'unavailable') summary = message('usage.unavailable');
+    else if (state === 'stale') summary = message('usage.lastReading', { age: agoText(new Date(nowMs - (Number(item.age_seconds) || 0) * 1000).toISOString(), nowMs) || 'old' });
     return {
       key: String(item.harness ?? ''),
       label: String(item.label ?? item.harness ?? ''),
@@ -127,6 +128,6 @@ export function tokensUnavailableText(data) {
   const section = data?.tokens;
   if (!section || section.state === 'ok') return '';
   return section.error === 'store_absent'
-    ? 'No token store exists on this host yet, so no tokens are counted.'
-    : 'The token store could not be read just now.';
+    ? message('usage.tokensAbsent')
+    : message('usage.tokensFailed');
 }

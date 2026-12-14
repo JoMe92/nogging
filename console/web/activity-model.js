@@ -5,9 +5,9 @@
 import { sessionState } from './format.js';
 import { message } from './messages.js';
 
-export const REFRESH_LABEL = 'Refresh now';
-export const PAUSE_LABEL = 'Pause live updates';
-export const RESUME_LABEL = 'Resume live updates';
+export const REFRESH_LABEL = message('common.refresh');
+export const PAUSE_LABEL = message('common.pauseLive');
+export const RESUME_LABEL = message('common.resumeLive');
 
 /**
  * Whether a session is doing something now: a running one is current activity, an idle one waits
@@ -62,7 +62,7 @@ export function displayControl({ paused, active }) {
 }
 
 /** The sentence of the Refresh button, which is secondary: it reads the same evidence once, now. */
-export const refreshNote = message('settings.refreshNote');
+export const refreshNote = message('session.refreshNote');
 
 /**
  * What a model cell of the table says about availability. `cell` is what `cellModel` returned,

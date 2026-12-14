@@ -42,31 +42,31 @@ test('A window is shown with its share, its reset and the age of the reading', (
   const data = example().data;
   const codex = harnessViews(data, NOW).find((h) => h.key === 'codex');
   const weekly = codex.windows.find((w) => w.key === 'weekly');
-  assert.deepEqual([weekly.known, weekly.bar, weekly.usedText, weekly.resetText], [true, 62, '62 % used', 'Resets in 3 d']);
-  assert.match(weekly.note, /Read 3 min ago/);
+  assert.deepEqual([weekly.known, weekly.bar, weekly.usedText, weekly.resetText], [true, 62, '62 % genutzt', 'Wird zurückgesetzt in 3 Tagen']);
+  assert.match(weekly.note, /Gelesen vor 3 min/);
   const nodes = usageNodes(state(data), NOW);
   const bars = findAll(nodes, (n) => n.tag === 'progress');
   assert.deepEqual(bars.map((n) => n.getAttribute('value')), ['12.5', '62'], 'a bar per known window and no other');
-  assert.ok(bars.every((n) => n.getAttribute('max') === '100' && /% used/.test(n.getAttribute('aria-label'))));
-  assert.match(textOf(nodes), /Weekly62 % used · Resets in 3 d/);
+  assert.ok(bars.every((n) => n.getAttribute('max') === '100' && /% genutzt/.test(n.getAttribute('aria-label'))));
+  assert.match(textOf(nodes), /Weekly62 % genutzt · Wird zurückgesetzt in 3 Tagen/);
   assert.ok(find(nodes, (n) => n.tag === 'time' && n.getAttribute('datetime')), 'the reset is a time element');
-  assert.equal(untilText('2026-12-11T12:30:00Z', NOW), 'in 30 min');
-  assert.equal(untilText('2026-12-11T14:10:00Z', NOW), 'in 2 h 10 min');
-  assert.equal(untilText('2026-12-11T11:00:00Z', NOW), 'now');
+  assert.equal(untilText('2026-12-11T12:30:00Z', NOW), 'in 30 Min.');
+  assert.equal(untilText('2026-12-11T14:10:00Z', NOW), 'in 2 Std. 10 min');
+  assert.equal(untilText('2026-12-11T11:00:00Z', NOW), 'jetzt');
 });
 
 test('Unknown is not zero', () => {
   const data = example().data;
   const claude = harnessViews(data, NOW).find((h) => h.key === 'claude');
   for (const window of claude.windows) {
-    assert.deepEqual([window.known, window.bar, window.usedText], [false, null, 'Unknown']);
-    assert.match(window.note, /Unknown: missing usage source/);
+    assert.deepEqual([window.known, window.bar, window.usedText], [false, null, 'Unbekannt']);
+    assert.match(window.note, /Unbekannt: missing usage source/);
     assert.match(window.hint, /install-statusline/);
   }
   const text = textOf(usageNodes(state(data), NOW));
   assert.match(text, /Claude/);
   assert.match(text, /opt in with nogg usage install-statusline/);
-  assert.doesNotMatch(text, /\b0 % used/, 'no window reads as zero');
+  assert.doesNotMatch(text, /\b0 % genutzt/, 'no window reads as zero');
   // A window that claims a share but is not known never gets a bar.
   assert.equal(windowView({ state: 'stale', used_percent: 40, observed_at: '2026-12-11T09:00:00Z' }, NOW).bar, null);
   assert.equal(windowView({ state: 'unknown', used_percent: 0 }, NOW).bar, null);
@@ -78,14 +78,14 @@ test('Pi is not sampled from the page: a stale or missing reading names its comm
   const views = harnessViews(data, NOW);
   const pi = views.find((h) => h.key === 'pi');
   assert.equal(pi.state, 'stale');
-  assert.match(pi.windows[0].note, /^Stale: last read 3 h ago, so no share is shown/);
+  assert.match(pi.windows[0].note, /^Veraltet: zuletzt vor 3 h gelesen, daher wird kein Anteil angezeigt/);
   assert.equal(pi.command, 'nogg usage --agent pi');
   const agy = views.find((h) => h.key === 'antigravity');
-  assert.deepEqual([agy.state, agy.stateText, agy.command], ['not_sampled', 'Not sampled', 'nogg usage --agent antigravity']);
+  assert.deepEqual([agy.state, agy.stateText, agy.command], ['not_sampled', 'Noch nicht erfasst', 'nogg usage --agent antigravity']);
   const nodes = usageNodes(state(data), NOW);
   const commands = findAll(nodes, (n) => n.tag === 'code').map(textOf);
   assert.ok(commands.includes('nogg usage --agent pi') && commands.includes('nogg usage --agent antigravity'));
-  assert.match(textOf(nodes), /Nothing is sampled from the Console/);
+  assert.match(textOf(nodes), /Die Console erfasst nichts/);
   // The page offers nothing to press: it is read-only.
   assert.equal(findAll(nodes, (n) => n.tag === 'button' || n.tag === 'form' || n.tag === 'input').length, 0);
 });
@@ -95,7 +95,7 @@ test('A harness that could not be read is said, and the others still show', () =
   harness(data, 'codex').state = 'unavailable';
   harness(data, 'codex').windows = [];
   const text = textOf(usageNodes(state(data), NOW));
-  assert.match(text, /Not readable/);
+  assert.match(text, /Nicht lesbar/);
   assert.match(text, /Claude/);
 });
 
@@ -116,8 +116,8 @@ test('Tokens are tables per runtime and model, and the top Beads link to their t
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 3, 'today, 7 days, top Beads');
   assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')),
     ['#/ticket/SPEC-ab12', '#/ticket/SPEC-cd34', '#/dashboard/usage?range=30d&group=day']);
-  assert.match(textOf(nodes), /a plus marks a total that is at least that/);
-  assert.match(textOf(nodes), /docs\/usage-limits\.md and docs\/token-usage\.md/);
+  assert.match(textOf(nodes), /ein Plus bedeutet mindestens diesen Wert/);
+  assert.match(textOf(nodes), /docs\/usage-limits\.md und docs\/token-usage\.md/);
 });
 
 test('An empty window and an unreadable store are said in words', () => {
@@ -125,12 +125,12 @@ test('An empty window and an unreadable store are said in words', () => {
   data.tokens.today = { ...data.tokens.today, runtimes: [] };
   data.tokens.top_beads = [];
   const text = textOf(usageNodes(state(data), NOW));
-  assert.match(text, /No tokens counted/);
-  assert.match(text, /No Bead is named/);
-  assert.match(textOf(usageNodes(state({ ...example().data, tokens: { state: 'unavailable', error: 'store_absent' } }), NOW)), /No token store exists on this host yet/);
+  assert.match(text, /Keine Tokens gezählt/);
+  assert.match(text, /Kein Bead angegeben/);
+  assert.match(textOf(usageNodes(state({ ...example().data, tokens: { state: 'unavailable', error: 'store_absent' } }), NOW)), /Auf diesem Host gibt es noch keinen Token-Speicher/);
   const failed = textOf(usageNodes(state({ ...example().data, tokens: { state: 'unavailable', error: 'source_error' } }), NOW));
-  assert.match(failed, /could not be read just now/);
-  assert.match(failed, /Quota windows/, 'the quota panel still shows');
+  assert.match(failed, /Token-Speicher konnte gerade nicht gelesen werden/);
+  assert.match(failed, /Kontingentfenster/, 'the quota panel still shows');
 });
 
 test('No currency', () => {
@@ -160,10 +160,10 @@ test('Markup stays text and a hostile Bead id leaves no link', () => {
 test('A stale answer says so, and no answer yet is said in words', () => {
   const stale = state(example().data);
   stale.reply.stale = true;
-  assert.match(textOf(usageNodes(stale, NOW)), /the last refresh failed; showing the last good reading/);
-  assert.match(textOf(usageNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading the usage/);
+  assert.match(textOf(usageNodes(stale, NOW)), /Letzte Aktualisierung fehlgeschlagen; letzter gültiger Stand wird angezeigt/);
+  assert.match(textOf(usageNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Nutzung wird gelesen/);
   const failed = usageNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW);
-  assert.match(textOf(failed), /The usage is not available/);
+  assert.match(textOf(failed), /Nutzung ist nicht verfügbar/);
   assert.match(textOf(failed), /nogg api usage/);
 });
 
@@ -247,15 +247,15 @@ test('The Usage page has no write', () => {
 test('The page says the limits are the account\'s and an unavailable provider is explained', () => {
   const data = example().data;
   const nodes = usageNodes(state(data), NOW);
-  assert.match(textOf(nodes), /Provider limits belong to the account/);
+  assert.match(textOf(nodes), /Anbieterkontingente gehören zum Konto/);
   const row = find(nodes, (n) => n.getAttribute('role') === 'status');
-  assert.match(textOf(row), /Updated .* ago/);
-  assert.match(textOf(row), /Reads again every 60 s/);
-  for (const [harnessState, words] of [['unavailable', /could not be taken/], ['not_sampled', /No local reading exists yet/], ['unknown', /not known; each window says why/]]) {
+  assert.match(textOf(row), /Aktualisiert vor 30 s/);
+  assert.match(textOf(row), /Erneuter Abruf alle 60 s/);
+  for (const [harnessState, words] of [['unavailable', /Messwert konnte nicht erfasst werden/], ['not_sampled', /noch keinen lokalen Messwert/], ['unknown', /verfügbar ist, ist unbekannt/]]) {
     const views = harnessViews({ quota: { harnesses: [{ harness: 'claude', label: 'Claude', state: harnessState, windows: [] }] } }, NOW);
     assert.match(views[0].summary, words, harnessState);
   }
   const stale = usageNodes({ ...state(data), failure: 'the Console did not answer' }, NOW);
   assert.match(find(stale, (n) => n.getAttribute('role') === 'status').className, /ds-status-row-stale/);
-  assert.match(textOf(stale), /showing the last good reading/);
+  assert.match(textOf(stale), /Letzte Aktualisierung fehlgeschlagen; letzter gültiger Stand wird angezeigt/);
 });
