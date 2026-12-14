@@ -434,7 +434,7 @@ export function stageSection(ticket, { liveState = null } = {}) {
 /** The detail for one answer of /api/v1/tickets/<id>. */
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
-  return [
+  const sections = [
     el('p', { class: 'detail-lead' }, chip({ kind: 'status', value: ticket.status, text: statusLabel(ticket.status) }), ' ',
       el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300))),
     stageSection(ticket, actions),
@@ -452,6 +452,32 @@ export function ticketNodes(ticket, actions = {}) {
     resultsSection(ticket),
     reviewSection(ticket, actions),
   ].filter(Boolean);
+  return [
+    sectionNavigation(sections),
+    ...sections,
+  ];
+}
+
+function sectionNavigation(sections) {
+  const attr = (node, name) => node.getAttribute?.(name) ?? node.attrs?.[name] ?? null;
+  const textOf = (node) => node.textContent ?? (node.text ?? '') + Array.from(node.childNodes ?? node.children ?? []).map(textOf).join('');
+  return el('nav', { class: 'ticket-section-nav', 'aria-label': 'Ticket sections' },
+    el('h2', null, 'On this ticket'),
+    el('ul', null, sections.map((section) => {
+      const headingId = attr(section, 'aria-labelledby');
+      const heading = Array.from(section.children ?? []).find((child) => attr(child, 'id') === headingId);
+      const id = headingId;
+      if (!id || !heading) return null;
+      heading.setAttribute('tabindex', '-1');
+      const link = el('a', { href: `#${id}` }, textOf(heading));
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        const target = globalThis.document?.getElementById?.(id);
+        target?.scrollIntoView?.({ block: 'start' });
+        target?.focus?.({ preventScroll: true });
+      });
+      return el('li', null, link);
+    }).filter(Boolean)));
 }
 
 let leaveView = null;
