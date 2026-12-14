@@ -2,7 +2,8 @@
 // the shared components, so a running act says so and a refused value is explained in its field.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { FakeNode, find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { getView } from '../web/router.js';
 
 const { cardControlsNode, columnsNodes, newTicketForm, card, boardNotes, filterBar } = await import('../web/views/board.js');
 
@@ -19,13 +20,77 @@ const prepare = (form) => {
 };
 const ticket = { id: 'SPEC-b1', kind: 'ticket', title: 'A ticket', status: 'open', stage: 'none', priority: 2, labels: [] };
 
+test('A failed first Board read presents its diagnostic once with retry guidance', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 503,
+    json: async () => ({ error: { message: 'The ticket source failed.' } }),
+  });
+  const container = new FakeNode('main');
+  try {
+    getView('board').render(container);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const text = textOf(container);
+    assert.equal(text.match(/The ticket source failed\./g)?.length, 1);
+    const status = find(container, (node) => hasClass(node, 'freshness'));
+    assert.equal(textOf(status), '', 'the status line does not repeat the error');
+    const state = find(container, (node) => hasClass(node, 'ds-state-error'));
+    assert.ok(state, 'the first failed read uses the shared error state');
+    assert.equal(state.getAttribute('role'), 'alert');
+    assert.match(textOf(state), /The ticket source failed\./);
+    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /nogg api tickets/);
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('A successful response without Board data also presents one diagnostic', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ error: { message: 'The Board data is missing' } }),
+  });
+  const container = new FakeNode('main');
+  try {
+    getView('board').render(container);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    const text = textOf(container);
+    assert.equal(text.match(/The Board data is missing\./g)?.length, 1);
+    assert.equal(textOf(find(container, (node) => hasClass(node, 'freshness'))), '');
+    const state = find(container, (node) => hasClass(node, 'ds-state-error'));
+    assert.equal(state.getAttribute('role'), 'alert');
+    assert.match(textOf(state), /tries again shortly/);
+    assert.match(textOf(state), /nogg api tickets/);
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('A busy control says so on a running ticket action', () => {
   const idle = cardControlsNode(ticket, [ticket], () => {}, undefined);
   const idleButtons = findAll(idle, (n) => n.tag === 'button');
   assert.ok(idleButtons.length > 0);
+  assert.equal(idle.getAttribute('role'), 'group');
+  assert.equal(idle.getAttribute('aria-label'), 'Board controls of SPEC-b1');
+  assert.ok(idleButtons.every((node) => hasClass(node, 'ds-btn')), 'card actions are shared buttons');
+  assert.ok(idleButtons.some((node) => hasClass(node, 'ds-btn-secondary')), 'ordinary actions have a visible button surface');
+  assert.ok(idleButtons.every((node) => hasClass(node, 'ds-btn-secondary') || hasClass(node, 'ds-btn-danger')),
+    'only destructive actions use the danger treatment');
   for (const node of idleButtons) {
-    assert.ok(hasClass(node, 'ds-btn') && (hasClass(node, 'ds-btn-quiet') || hasClass(node, 'ds-btn-danger')) && !node.hasAttribute('disabled') && !node.hasAttribute('aria-busy'));
+    assert.equal(node.getAttribute('type'), 'button', 'a card action cannot accidentally submit a surrounding form');
+    assert.ok(node.getAttribute('aria-label')?.endsWith(': SPEC-b1'), 'each control has an accessible ticket-specific name');
   }
+  assert.ok(find(idle, (n) => n.tag === 'select').getAttribute('aria-label') === 'Priority of SPEC-b1');
+  for (const node of idleButtons) assert.ok(!node.hasAttribute('disabled') && !node.hasAttribute('aria-busy'));
   const running = cardControlsNode(ticket, [ticket], () => {}, 'next');
   const buttons = findAll(running, (n) => n.tag === 'button');
   const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Move to top'));
@@ -79,7 +144,7 @@ test('A field explains its problem on a refused new ticket', async () => {
   await fire(title, 'input');
   const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
   const problemOf = (id) => find(form, (n) => n.getAttribute('id') === `${id}-problem`);
-  assert.equal(textOf(problemOf('new-ticket-title')), '', 'an untouched form stays quiet');
+  assert.equal(textOf(problemOf('new-ticket-title')), 'A title is needed.', 'the unavailable create is explained before input');
   title.value = 'x'.repeat(201);
   await fire(title, 'input');
   assert.equal(textOf(problemOf('new-ticket-title')), 'A title is at most 200 characters.');
@@ -91,6 +156,49 @@ test('A field explains its problem on a refused new ticket', async () => {
   await fire(title, 'input');
   assert.equal(textOf(problemOf('new-ticket-title')), '');
   assert.equal(title.getAttribute('aria-invalid'), null);
+});
+
+test('Opening the ticket form explains the missing title and valid fields enable Create', async () => {
+  const { toggle, form } = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+  const title = prepare(form);
+  const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
+  const problem = () => textOf(find(form, (n) => n.getAttribute('id') === 'new-ticket-title-problem'));
+
+  assert.ok(form.hasAttribute('hidden'));
+  assert.equal(problem(), 'A title is needed.');
+  assert.ok(create.disabled);
+  await fire(toggle, 'click');
+  assert.equal(problem(), 'A title is needed.', 'the open form explains why creation is unavailable');
+  assert.equal(title.getAttribute('aria-invalid'), 'true');
+  assert.ok(create.disabled);
+
+  title.value = 'A valid title';
+  await fire(title, 'input');
+  assert.equal(problem(), '');
+  assert.equal(title.getAttribute('aria-invalid'), null);
+  assert.equal(create.disabled, false, 'valid ticket fields enable Create');
+});
+
+test('An invalid description explains the requirement and keeps Create disabled until corrected', async () => {
+  const { toggle, form } = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+  const title = prepare(form);
+  const description = find(form, (n) => n.tag === 'textarea');
+  const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
+  const problem = find(form, (n) => n.getAttribute('id') === 'new-ticket-description-problem');
+  title.value = 'A valid title';
+  description.value = 'é'.repeat(4097);
+
+  await fire(toggle, 'click');
+  await fire(description, 'input');
+  assert.equal(textOf(problem), 'A description is at most 8 KiB.');
+  assert.equal(description.getAttribute('aria-invalid'), 'true');
+  assert.ok(create.disabled);
+
+  description.value = 'A valid description';
+  await fire(description, 'input');
+  assert.equal(textOf(problem), '');
+  assert.equal(description.getAttribute('aria-invalid'), null);
+  assert.equal(create.disabled, false);
 });
 
 // TASK-NCW-004: a card names the owner's stage, marks a routine ticket and says where its next step is.
@@ -155,11 +263,11 @@ test('The picked column survives a repaint and Reopen stays on the Closed card',
   fire(tab, 'click');
   assert.equal(repainted, 1);
   assert.ok(closedTab);
-  const [after, grid] = columnsNodes(tickets, () => {});
+  const [after, , grid] = columnsNodes(tickets, () => {});
   assert.match(current(after), /^Closed 1/, 'the picked column is shown again');
   const reopen = findAll(grid, (n) => n.tag === 'button').map(textOf);
   assert.deepEqual(reopen, [], 'a card without an act handler carries no control');
-  const [, withActs] = columnsNodes(tickets, () => {}, () => {});
+  const [, , withActs] = columnsNodes(tickets, () => {}, () => {});
   assert.ok(findAll(withActs, (n) => n.tag === 'button').some((n) => textOf(n) === 'Reopen'), 'Reopen is a button, so the keyboard reaches it');
   const [reset] = columnsNodes([ticket], () => {});
   const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Open/.test(textOf(n)));

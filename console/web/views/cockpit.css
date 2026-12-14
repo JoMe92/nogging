@@ -21,3 +21,7 @@
 /* Overview: the deep links are a plain list; the progress bar reuses the Usage bar. */
 .overview-links { margin: 0; padding-left: var(--space-4); display: grid; gap: var(--space-2); }
 .cockpit-development .usage-bar, .cockpit-next .usage-bar { width: 100%; }
+
+/* Touch targets (TASK-CUX-002): every link in a Cockpit row or list is at least --target (44 px)
+   high on a phone, also in compact density, which trims only the padding around it. */
+.cockpit a { display: inline-flex; align-items: center; min-height: var(--target); }

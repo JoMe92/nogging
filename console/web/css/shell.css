@@ -2,7 +2,7 @@
    colours and sizes are tokens.
      1024 px and up    a rail of --rail-width beside the page, collapsible with the header button
      768 to 1023 px    the same navigation as a drawer, opened with the header button
-     below 768 px      a bottom bar (Home, Work, More) over one pane; More opens the drawer
+     below 768 px      a bottom bar (Overview, Planner, Features, More) over one pane; More opens the drawer
    The header's Menu button is hidden below 768 px, where More does its job. */
 
 .app-shell { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }

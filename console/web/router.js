@@ -36,14 +36,20 @@ export const SECTIONS = Object.freeze([
 ]);
 
 /**
- * The bottom bar of a phone (below 768 px): Home, Planner, Work, then More, which opens the drawer.
- * `href` is where Home, Planner and Work go; `groups` are the section groups each one stands for.
+ * The bottom bar of a phone (below 768 px): Overview, Planner, Features, then More, which opens the
+ * drawer. Each direct entry stands for one drawer section (`section`) and takes that section's
+ * name and address, so the bar and the drawer name and open the same page; `groups` are the
+ * section groups each entry marks current.
  */
+const barEntry = (id, sectionId, groups) => {
+  const section = SECTIONS.find((entry) => entry.id === sectionId);
+  return Object.freeze({ id, section: sectionId, label: section.label, href: section.href, groups });
+};
 export const BOTTOM_BAR = Object.freeze([
-  { id: 'home', label: 'Home', href: '#/cockpit', groups: ['home'] },
-  { id: 'planner', label: 'Planner', href: '#/planner', groups: ['planner'] },
-  { id: 'work', label: 'Work', href: '#/board', groups: ['work'] },
-  { id: 'more', label: 'More', href: null, groups: ['more'] },
+  barEntry('home', 'overview', ['home']),
+  barEntry('planner', 'planner', ['planner']),
+  barEntry('work', 'features', ['work']),
+  Object.freeze({ id: 'more', section: null, label: 'More', href: null, groups: ['more'] }),
 ]);
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */

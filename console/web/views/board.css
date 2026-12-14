@@ -12,6 +12,7 @@
 .filter-text, .filter-reset { grid-column: 1 / -1; }
 
 .board-tabs { margin: 0 0 var(--space-3); }
+.board-scroll-hint { display: none; }
 .board-columns { display: grid; gap: var(--space-4); }
 .board-column { min-width: 0; }
 .board-column:not(.is-active) { display: none; }
@@ -30,6 +31,7 @@
   .filter-text { grid-column: 1 / 5; }
   .filter-reset { grid-column: 5; align-self: end; }
   .board-tabs { display: none; }
+  .board-scroll-hint { display: block; margin: 0 0 var(--space-2); color: var(--text-2); text-align: right; }
   .board-columns { grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); overflow-x: auto; align-items: start; }
   .board-column:not(.is-active) { display: block; }
 }
@@ -41,7 +43,7 @@
 .new-ticket-actions { margin: 0; }
 
 /* Card controls (console-board-actions Decision 4): one wrapping row under the card's text. */
-.ticket-controls { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); }
+.ticket-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .card-priority { width: auto; }
 .board-acted:empty { display: none; }
 

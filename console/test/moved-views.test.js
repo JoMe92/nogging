@@ -145,3 +145,34 @@ test('[SPEC-2ptg] The Routing page returns flat nodes, so append never stringifi
   assert.match(text, /Routing order/);
   assert.doesNotMatch(text, /running session/);
 });
+
+// TASK-CUX-008 (small, in-process): the phone Settings tabs.
+const SETTINGS_CSS = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'settings.css'), 'utf8');
+const phoneRules = () => SETTINGS_CSS.match(/@media \(max-width: 767px\) \{([\s\S]*?)\n\}/)?.[1] ?? '';
+
+test('Phone Settings tabs navigate to every sub-page', async () => {
+  const { parseRoute } = await import('../web/router.js');
+  const { SETTINGS_PAGES } = await import('../web/settings-model.js');
+  for (const page of SETTINGS_PAGES.map((entry) => entry.page)) {
+    const menu = submenu(page);
+    assert.ok(hasClass(menu, 'settings-tabs') && hasClass(menu, 'ds-tabs'), 'the shared tabs with the phone row');
+    assert.equal(menu.getAttribute('aria-label'), 'Settings');
+    const links = findAll(menu, (n) => n.tag === 'a');
+    assert.deepEqual(links.map((a) => parseRoute(a.getAttribute('href'))), SETTINGS_PAGES.map((entry) => ({ view: 'settings', params: { page: entry.page } })),
+      'one tab per sub-page, each opening that sub-page');
+  }
+  const rules = phoneRules();
+  assert.match(rules, /\.settings-tabs \{[^}]*flex-direction: row/, 'a row of tabs on a phone, not a stacked list');
+  assert.match(rules, /\.settings-tabs \{[^}]*overflow-x: auto/, 'a row too wide for the phone scrolls, no tab is cut off');
+  assert.doesNotMatch(rules, /display: none|min-height: 0/, 'no tab is hidden or shrunk below the target');
+});
+
+test('The active phone tab is distinguishable', () => {
+  for (const page of ['models', 'routing', 'defaults']) {
+    const current = findAll(submenu(page), (n) => n.tag === 'a' && n.getAttribute('aria-current') === 'page');
+    assert.equal(current.length, 1, `exactly one current tab on ${page}`);
+    assert.equal(current[0].getAttribute('href'), `#/settings/${page}`);
+  }
+  assert.match(phoneRules(), /\.settings-tabs \.ds-tab\[aria-current="page"\] \{[^}]*border-bottom-color: currentColor/, 'the current tab is underlined on a phone');
+  assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'components.css'), 'utf8'), /\.ds-tab\[aria-current="page"\] \{[^}]*font-weight: var\(--weight-bold\)/, 'and bold');
+});

@@ -26,3 +26,7 @@
 @media (min-width: 768px) {
   .inbox-facts { grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-3); }
 }
+
+/* Touch targets (TASK-CUX-002): every Inbox row link and action is at least --target (44 px) high,
+   also in compact density. */
+.inbox a { display: inline-flex; align-items: center; min-height: var(--target); }

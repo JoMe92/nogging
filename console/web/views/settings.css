@@ -7,6 +7,16 @@
 .settings .ds-chip { white-space: normal; }
 .routing-error { margin: 0 0 var(--space-3); overflow-wrap: anywhere; }
 
+/* The submenu stays a row of tabs on a phone: every sub-page one tap away, the row scrolling
+   sideways when it is too wide, the current tab bold with an underline (as on a desktop). */
+@media (max-width: 767px) {
+  .settings-tabs { flex-direction: row; gap: var(--space-1); overflow-x: auto; -webkit-overflow-scrolling: touch; border-bottom: 1px solid var(--border); }
+  .settings-tabs .ds-tab, .settings-tabs .ds-tab:first-child, .settings-tabs .ds-tab:last-child {
+    flex: 0 0 auto; white-space: nowrap; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+  }
+  .settings-tabs .ds-tab[aria-current="page"] { border-left: 0; border-bottom-color: currentColor; }
+}
+
 /* The diagnostics row: which page, service, files and CLI are running. */
 .settings-build { margin: var(--space-3) 0; }
 .settings-build-title { margin: 0 0 var(--space-2); }
