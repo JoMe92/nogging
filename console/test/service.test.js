@@ -199,7 +199,7 @@ if [ "$1" = serve ] && [ "$2" = status ] && [ "$3" = --json ]; then
   [ ! -e "$dir/port" ] || port=$(cat "$dir/port")
   if [ -e "$dir/invalid-serve" ]; then printf '%s\\n' 'not JSON'; exit 0; fi
   if [ -e "$dir/empty" ] && [ ! -e "$dir/console" ]; then printf '%s\\n' '{}'; exit 0; fi
-  if [ -e "$dir/no-https" ]; then printf '{"TCP":{},"Web":{}}\\n'; exit 0; fi
+  if [ -e "$dir/no-https" ] || [ -e "$dir/permission-denied" ]; then printf '{"TCP":{},"Web":{}}\\n'; exit 0; fi
   funnel=''
   if [ -e "$dir/allow-funnel" ] || [ -e "$dir/public" ]; then funnel=",\\"AllowFunnel\\":{\\"console.tailnet.ts.net:$port\\":true}"; fi
   if [ -e "$dir/foreign-443" ]; then
@@ -220,6 +220,10 @@ if [ "$1" = serve ] && [ "$2" = status ] && [ "$3" = --json ]; then
     printf '{"TCP":{"%s":{"HTTPS":true}},"Web":{"console.tailnet.ts.net:%s":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3005"}}}}}\\n' "$port" "$port"
   fi
   exit 0
+fi
+if [ "$1" = serve ] && [ -e "$dir/permission-denied" ]; then
+  printf '%s\\n' 'Error: serve config denied' 'To configure HTTPS, run: sudo tailscale set --operator=$USER' >&2
+  exit 1
 fi
 if [ "$1" = serve ] && [ -e "$dir/no-https" ]; then echo 'HTTPS setup failed; authenticate at https://login.tailscale.com/auth/secret-example' >&2; exit 1; fi
 case "$*" in *" off") rm -f "$dir/console"; exit 0 ;; esac
@@ -513,6 +517,23 @@ test('Tailscale Serve refuses unavailable HTTPS without recording or exposing th
     assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
     assert.match(refused.lines.err.join('\n'), /tailnet HTTPS is unavailable/);
     assert.doesNotMatch(refused.lines.err.join('\n'), /login\.tailscale\.com|secret-example/);
+    assert.equal(readRecord(h.stateDir).serveHost, undefined);
+    assert.equal(existsSync(join(h.env.STUB_TAILSCALE_DIR, 'console')), false);
+  } finally {
+    h.remove();
+  }
+});
+
+test('Tailscale Serve reports operator access denial despite the HTTPS hint in stderr', async () => {
+  const h = host(OPERATOR);
+  try {
+    assert.equal(await main(['service', 'enable', '--bind', '127.0.0.1'], io(h)), 0);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'permission-denied'), '');
+    const refused = io(h);
+    assert.equal(await main(['service', 'tailscale', 'enable'], refused), 1);
+    assert.match(refused.lines.err.join('\n'), /permission was denied/i);
+    assert.match(refused.lines.err.join('\n'), /sudo tailscale set --operator=\$USER/);
+    assert.doesNotMatch(refused.lines.err.join('\n'), /tailnet HTTPS is unavailable/);
     assert.equal(readRecord(h.stateDir).serveHost, undefined);
     assert.equal(existsSync(join(h.env.STUB_TAILSCALE_DIR, 'console')), false);
   } finally {
