@@ -20,9 +20,11 @@ speech output is out of scope by PO decision 2026-12-14.
 
 ### 1. Tailscale Serve is the only phone exposure
 
-Keep the Console application listener on loopback. The operator explicitly enables a Tailscale Serve HTTPS endpoint that proxies to that listener. The setup checks the local Tailscale installation and tailnet Serve state, uses the device's tailnet HTTPS name, and refuses or reports incomplete setup when HTTPS is unavailable. It never invokes Funnel, opens a public bind, or silently falls back to HTTP for phone use. Disable removes only the Console's own Serve mapping and leaves unrelated Tailscale configuration alone. Existing local HTTP use remains available.
+Keep the Console application listener on loopback. `nogg console service enable` accepts a separate `--serve-port` value for the public Tailscale HTTPS port and stores it in the private service record; it defaults to 8443 and is distinct from the local application `--port`. The explicit Tailscale Serve enable, status and disable commands use that stored value. If port 443 belongs to another app, the default remains 8443; an explicitly requested port already owned by another mapping is refused without fallback or mutation. A verified empty Serve configuration (`{}`) is a valid starting state. Status parsing treats only recognized structures or this exact empty state as valid and fails closed on other shapes. Funnel state is checked for the Console's own `<host>:<port>` only. The Console never invokes Funnel, opens a public bind, or falls back to HTTP for phone use. Disable removes only the Console's exact root mapping on the selected port. The generated phone URL, expected Host and HTTPS Origin include that port. Existing local HTTP use remains available.
 
 Phone acceptance must confirm the Console login cookie is Secure on HTTPS, host checks accept the intended Serve host, and another tailnet device can reach the Console while an off-tailnet client cannot. Serve setup and removal remain explicit operator actions; no persistent service is installed implicitly.
+
+Tailscale's CLI supports an explicit HTTPS listener port (`--https=<port>`); use that port when configuring the endpoint. Do not select or rewrite another app's port to make the Console endpoint fit.
 
 ### 2. Sending uses a short, action-only step-up grant
 
@@ -48,6 +50,7 @@ Do not make a cloud provider available by default. A future explicit Product Own
 
 - A Console send is an agent instruction. The short grant, per-message confirmation, target/readiness checks, audit without plaintext, and no retry on uncertain delivery are all required boundaries.
 - A tailnet-only address is not a substitute for application login. Tailscale Serve must remain distinct from Funnel and other public exposure.
+- The selected port can already be in use or exposed through Funnel. Inspect and verify the exact host-and-port ownership before mutation; refuse a conflict and leave all existing Serve and Funnel state unchanged.
 - Speech models can be fast but inaccurate. The existing five-clip benchmark measures timing, not word error rate; model selection needs a separate representative accuracy check before shipping.
 - Browser microphone permission and audio format support vary. Failure must leave typed chat and transcript reading available and must not weaken authentication.
 
