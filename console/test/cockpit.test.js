@@ -27,11 +27,12 @@ const state = (data, extra = {}) => ({ reply: { fetched_at: '2026-12-11T11:59:30
 
 // ---- routing and navigation ----------------------------------------------------------------
 
-test('The start page is the Cockpit', () => {
-  for (const hash of ['', '#', '#/', '#/cockpit']) assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
+test('The root opens Chat and the Cockpit remains at its named route', () => {
+  for (const hash of ['', '#', '#/']) assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+  assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
   const marked = SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
-  assert.deepEqual(marked.map((entry) => entry.id), ['overview']);
-  assert.deepEqual(SECTIONS.map((entry) => entry.id), ['overview', 'planner', 'inbox', 'reviews', 'features', 'queue', 'agents', 'delivery', 'dashboard', 'settings']);
+  assert.deepEqual(marked.map((entry) => entry.id), ['chat']);
+  assert.ok(SECTIONS.some((entry) => entry.id === 'overview' && entry.href === '#/cockpit'));
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 

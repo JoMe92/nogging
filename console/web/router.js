@@ -25,11 +25,14 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
  * shell never links to a page that is not there.
  */
 export const SECTIONS = Object.freeze([
-  { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'home' },
-  { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'planner' },
-  { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'home' },
-  { id: 'reviews', view: 'reviews', label: 'Reviews', href: '#/reviews', group: 'home' },
+  { id: 'chat', view: 'chat', label: 'Chat', href: '#/chat', group: 'chat' },
+  { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
+  { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'more' },
+  { id: 'design', view: 'design', label: 'Design', href: '#/design', group: 'more' },
+  { id: 'devices', view: 'devices', label: 'Devices', href: '#/devices', group: 'more' },
+  { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'more' },
+  { id: 'reviews', view: 'reviews', label: 'Reviews', href: '#/reviews', group: 'more' },
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
   { id: 'delivery', view: 'cockpit', label: 'Delivery and usage', href: '#/cockpit/delivery', group: 'more' },
@@ -38,26 +41,26 @@ export const SECTIONS = Object.freeze([
 ]);
 
 /**
- * The bottom bar of a phone (below 768 px): Overview, Planner, Features, then More, which opens the
+ * The bottom bar of a phone (below 768 px): Chat, Wartet auf dich, Arbeit, then More, which opens the
  * drawer. Each direct entry stands for one drawer section (`section`) and takes that section's
  * name and address, so the bar and the drawer name and open the same page; `groups` are the
  * section groups each entry marks current.
  */
-const barEntry = (id, sectionId, groups) => {
+const barEntry = (id, sectionId, groups, label = null) => {
   const section = SECTIONS.find((entry) => entry.id === sectionId);
-  return Object.freeze({ id, section: sectionId, label: section.label, href: section.href, groups });
+  return Object.freeze({ id, section: sectionId, label: label ?? section.label, href: section.href, groups });
 };
 export const BOTTOM_BAR = Object.freeze([
-  barEntry('home', 'overview', ['home']),
-  barEntry('planner', 'planner', ['planner']),
-  barEntry('work', 'features', ['work']),
+  barEntry('chat', 'chat', ['chat'], 'Chat'),
+  barEntry('attention', 'overview', ['attention'], 'Wartet auf dich'),
+  barEntry('work', 'features', ['work'], 'Arbeit'),
   Object.freeze({ id: 'more', section: null, label: 'More', href: null, groups: ['more'] }),
 ]);
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
   inbox: 'inbox', reviews: 'reviews', board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
-  agents: 'agents', session: 'agents', chat: 'agents', settings: 'settings', planner: 'planner', dashboard: 'dashboard',
+  agents: 'agents', session: 'agents', chat: 'chat', devices: 'devices', settings: 'settings', planner: 'planner', design: 'design', dashboard: 'dashboard',
 });
 
 /** The Cockpit pages that are Delivery and usage rather than the Overview. */
@@ -86,7 +89,7 @@ export function isCurrentNav(entry, route) {
 export function navCurrent(entry, route, hash = '') {
   if (!isCurrentNav(entry, route)) return null;
   const path = `#${String(hash).replace(/^#/, '').split('?', 1)[0]}`;
-  const landing = path === entry.href || (entry.id === 'overview' && (path === '#/' || path === '#'));
+  const landing = path === entry.href || (entry.id === 'overview' && (path === '#/' || path === '#')) || (entry.id === 'chat' && (path === '#/' || path === '#'));
   return landing ? 'page' : 'true';
 }
 
@@ -127,7 +130,9 @@ export function parseRoute(hash) {
   const fragment = String(hash ?? '').replace(/^#/, '');
   if (fragment.startsWith('login=') || fragment === '/login') return { view: 'login', params: {} };
   const path = fragment.split('?', 1)[0];
-  if (path === '' || path === '/' || path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
+  if (path === '' || path === '/') return { view: 'chat', params: { default: '1' } };
+  if (path === '/chat') return { view: 'chat', params: { default: '1' } };
+  if (path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
   if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
   if (path === '/dashboard' || path === '/dashboard/usage') {
     const query = new URLSearchParams(fragment.slice(path.length));
@@ -140,6 +145,7 @@ export function parseRoute(hash) {
     return known ? { view: 'cockpit', params: { page: known.page } } : { view: 'not-found', params: { path } };
   }
   if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
+  if (path === '/devices') return { view: 'devices', params: {} };
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
   if (path === '/inbox') return { view: 'inbox', params: {} };

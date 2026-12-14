@@ -19,6 +19,8 @@ test('chat route and Console cursor stay scoped to the session identity', () => 
   const identity = { session: 'nogg-orchestrator-codex', agent: 'codex', conversation: 'thread-1' };
   const values = new Map();
   const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  assert.deepEqual(parseRoute('#/'), { view: 'chat', params: { default: '1' } });
+  assert.deepEqual(parseRoute('#/chat'), { view: 'chat', params: { default: '1' } });
   assert.equal(parseRoute('#/chat/nogg-orchestrator-codex').view, 'chat');
   assert.equal(parseRoute('#/chat/%2e%2e').view, 'not-found');
   assert.equal(chatCursorKey(identity), 'nogging-console-chat:v1:nogg-orchestrator-codex:codex:thread-1');

@@ -40,10 +40,10 @@ test('Every button variant appears disabled and busy', () => {
   }
 });
 
-test('The reference page is a route that is not in the navigation and makes no read', () => {
+test('The Design page is available from the secondary navigation and makes no read', () => {
   assert.deepEqual(parseRoute('#/design'), { view: 'design', params: {} });
-  assert.ok(!SECTIONS.some((entry) => entry.view === 'design' || entry.href.includes('design')));
-  assert.equal(sectionOf(parseRoute('#/design')), null, 'the reference page selects no section');
+  assert.ok(SECTIONS.some((entry) => entry.view === 'design' && entry.group === 'more'));
+  assert.equal(sectionOf(parseRoute('#/design')), 'design');
   assert.equal(parseRoute('#/design/x').view, 'not-found');
   const view = getView('design');
   assert.equal(view.title, 'Design system');

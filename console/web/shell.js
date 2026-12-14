@@ -1,7 +1,7 @@
 // The responsive shell (design Decision 1): one navigation, three layouts.
 //   1024 px and up   a rail of 216 px beside the page; the header button collapses and restores it
 //   768 to 1023 px   the same navigation as a drawer that the header button opens
-//   below 768 px     a bottom bar (Overview, Planner, Features, More) over one pane; More opens the drawer
+//   below 768 px     a bottom bar (Chat, Wartet auf dich, Arbeit, More) over one pane; More opens the drawer
 // css/shell.css decides what shows at each width; this file builds the markup once and keeps the
 // two bits of state (rail collapsed, drawer open) in createNavState(), which is pure so the rules
 // are tested without a browser. app.js starts the shell; the router keeps the page itself.
@@ -74,19 +74,20 @@ export function bottomCurrent(route) {
 /**
  * Build the shell. Nothing here reads the page or the clock: `env` brings the two things only a
  * browser knows (`desktop()`, whether the width is 1024 px or more, and `focus(node)`).
- * @param {{brand: Node, themeButton: Node, main: Node, env: {desktop: () => boolean, focus: (node: any) => void}}} parts
+ * @param {{brand: Node, themeButton: Node, moreThemeButton: Node, main: Node, env: {desktop: () => boolean, phone?: () => boolean, focus: (node: any) => void}}} parts
  */
-export function buildShell({ brand, themeButton, main, env }) {
+export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
   const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, section.label));
   const closeButton = el('button', { type: 'button', class: 'nav-close' }, 'Close menu');
-  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': 'Main' }, closeButton, ...sectionLinks);
+  moreThemeButton.setAttribute('class', 'nav-theme');
+  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': 'Main' }, closeButton, ...sectionLinks, moreThemeButton);
   const bottomItems = BOTTOM_BAR.map((item) => (item.href
     ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, item.label)
     : el('button', { type: 'button', class: 'bottom-link', 'data-bottom': item.id, 'aria-controls': 'app-nav', 'aria-expanded': 'false' }, item.label)));
   const bottom = el('nav', { class: 'app-bottom', 'aria-label': 'Quick links' }, ...bottomItems);
   const toggle = el('button', { type: 'button', class: 'nav-toggle', 'aria-controls': 'app-nav', 'aria-expanded': 'true' }, 'Menu');
   const scrim = el('div', { class: 'app-scrim', 'aria-hidden': 'true' });
-  const header = el('header', { class: 'app-header' }, toggle, brand, themeButton);
+  const header = el('header', { class: 'app-header' }, toggle, brand);
   const frame = el('div', { class: 'app-frame' }, rail, scrim, main);
   const shell = el('div', { class: 'app-shell', 'data-rail': 'open', 'data-drawer': 'closed' }, header, frame, bottom);
   const badges = new Map();
@@ -108,7 +109,7 @@ export function buildShell({ brand, themeButton, main, env }) {
   });
 
   /** The drawer's controls in order, for the focus trap. */
-  const trapped = [closeButton, ...sectionLinks];
+  const trapped = () => [closeButton, ...sectionLinks, ...(env.phone?.() ? [moreThemeButton] : [])];
   let opener = toggle;
   const openFrom = (button) => {
     opener = button;
@@ -129,10 +130,11 @@ export function buildShell({ brand, themeButton, main, env }) {
       return;
     }
     if (event.key === 'Tab' && nav.state.drawerOpen && !env.desktop()) {
-      const edge = event.shiftKey ? trapped[0] : trapped[trapped.length - 1];
+      const items = trapped();
+      const edge = event.shiftKey ? items[0] : items[items.length - 1];
       if (event.target === edge) {
         event.preventDefault?.();
-        env.focus(event.shiftKey ? trapped[trapped.length - 1] : trapped[0]);
+        env.focus(event.shiftKey ? items[items.length - 1] : items[0]);
       }
     }
   });
@@ -164,7 +166,7 @@ export function buildShell({ brand, themeButton, main, env }) {
     },
     /** Show the number of things to act on at the Overview entries, and nothing at zero. */
     setCount(count, { text, label }) {
-      const targets = [[linkOf('overview'), 'Overview'], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'home'), 'Overview']];
+      const targets = [[linkOf('overview'), 'Overview'], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'attention'), 'Wartet auf dich']];
       for (const [link, name] of targets) {
         const old = badges.get(link);
         if (old) link.removeChild(old);
