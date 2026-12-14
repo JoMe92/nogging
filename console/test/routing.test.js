@@ -40,13 +40,13 @@ test('A project override is marked', () => {
   assert.deepEqual([both.rows[0].cells[2].source, both.rows[0].cells[2].sourceText], ['project', 'project, table: m-t · xhigh']);
   const model = modelTable({ codex: { standard: { model: 'm-x', effort: 'low', model_source: 'project', table_model: 'm-t', effort_source: 'table' } } });
   assert.equal(model.rows[0].cells[1].sourceText, 'project, table: m-t');
-  assert.match(overrideSummary(EXAMPLE.data.models), /^3 cells are set by a project override/);
+  assert.match(overrideSummary(EXAMPLE.data.models), /^3 Zellen werden durch eine Projektvorgabe/);
 });
 
 test('No override is said in words', () => {
   const none = { claude: { standard: { model: 'm', effort: 'high', effort_source: 'table', table_effort: 'high' } } };
-  assert.match(overrideSummary(none), /No project override is in force.*tier_overrides key of the Nogging config file/);
-  assert.match(overrideSummary(undefined), /No project override is in force/);
+  assert.match(overrideSummary(none), /Keine Projektvorgabe aktiv.*tier_overrides in der Nogging-Konfigurationsdatei/);
+  assert.match(overrideSummary(undefined), /Keine Projektvorgabe aktiv/);
   assert.equal(modelTable(none).rows[0].cells[1].sourceText, 'table');
 });
 

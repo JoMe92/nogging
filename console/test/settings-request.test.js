@@ -181,11 +181,11 @@ test('A busy control says so: "Request change" while the request runs', async ()
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
   assert.equal(form.submit.getAttribute('aria-busy'), 'true');
   assert.ok(form.submit.hasAttribute('disabled'));
-  assert.equal(textOf(form.submit), 'Requesting…');
+  assert.equal(textOf(form.submit), 'Anfrage läuft…');
   release();
   await running;
   assert.equal(form.submit.getAttribute('aria-busy'), null);
-  assert.equal(textOf(form.submit), 'Request change');
+  assert.equal(textOf(form.submit), 'Änderung anfragen');
   assert.deepEqual(fetched, ['/api/v1/csrf', '/api/v1/actions/ticket.settings']);
   assert.ok(hasClass(form.status, 'ds-notice-warning'));
   assert.equal(textOf(form.status), 'settings Bead SPEC-st01 already requests another value');
@@ -322,7 +322,7 @@ test('an unlisted model says so, a project override says it is this project\'s o
   assert.equal(modelAvailability(cells.find((cell) => cell?.source === 'table')).text, 'From the model table.');
   const page = settingsNodes('models', { fetched_at: '2026-12-11T09:30:00Z', stale: false, data: EXAMPLE.data, error: null }, NOW).flat(Infinity);
   assert.ok(findAll(page, (n) => hasClass(n, 'cell-none')).every((n) => textOf(n) === 'Not listed'));
-  assert.match(textOf(page), /not a check that the provider offers it or has quota left/);
+  assert.match(textOf(page), /Ein Modellname in der Tabelle bedeutet nicht, dass der Anbieter es bereitstellt/);
 });
 
 test('the preview shows the exact key and value before anything is asked, and the confirmation limits it to this project', () => {
@@ -339,8 +339,8 @@ test('the preview shows the exact key and value before anything is asked, and th
 test('the form is a tracked request: a keyboard path through labelled controls to one submit, previewed as it changes', () => {
   const { form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
   const text = textOf(form.form);
-  assert.match(text, /Request a change \(tracked work\)/);
-  assert.match(text, /creates a tracked settings Bead and does nothing else now/);
+  assert.match(text, /Änderung anfragen \(verfolgte Aufgabe\)/);
+  assert.match(text, /Sie erstellt einen Einstellungs-Bead und ändert jetzt nichts/);
   // Every control is a native one in reading order, each with a label, and the only button submits.
   const controls = findAll(form.form, (n) => ['select', 'input', 'button'].includes(n.tag));
   assert.deepEqual(controls.map((n) => n.tag), ['select', 'select', 'select', 'input', 'select', 'input', 'button']);

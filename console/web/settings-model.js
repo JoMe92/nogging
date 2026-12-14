@@ -2,6 +2,8 @@
 // the answers of /api/v1/routing and /api/v1/tickets. No DOM and no fetch, so the node tests read
 // them directly. Every value is plain data; the views put it into the page as text.
 
+import { message } from './messages.js';
+
 export const TIERS = Object.freeze(['routine', 'standard', 'complex']);
 const ROLE_ORDER = Object.freeze(['lead', 'specialist', 'planning']);
 const HARNESS_ORDER = Object.freeze(['claude', 'codex', 'antigravity', 'pi']);
@@ -9,9 +11,9 @@ const DEFAULT_MAX_LEADS = 5;
 
 /** The sub-pages in order: the key is the address part, the label the submenu text. */
 export const SETTINGS_PAGES = Object.freeze([
-  { page: 'models', label: 'Models per tier', href: '#/settings/models' },
-  { page: 'routing', label: 'Routing', href: '#/settings/routing' },
-  { page: 'defaults', label: 'Defaults', href: '#/settings/defaults' },
+  { page: 'models', get label() { return message('settings.modelsTier'); }, href: '#/settings/models' },
+  { page: 'routing', get label() { return message('settings.routing'); }, href: '#/settings/routing' },
+  { page: 'defaults', get label() { return message('settings.defaults'); }, href: '#/settings/defaults' },
 ]);
 
 const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
@@ -93,9 +95,9 @@ export function modelTable(models) {
 export function overrideSummary(models) {
   const count = modelTable(models).rows.flatMap((row) => row.cells).filter((cell) => cell?.source === 'project').length;
   if (count === 0) {
-    return 'No project override is in force: every model and effort comes from the model table (nogg models). A project sets one in the tier_overrides key of the Nogging config file.';
+    return message('settings.overrideNone');
   }
-  return `${count === 1 ? '1 cell is' : `${count} cells are`} set by a project override (marked "project", with the table's value). The others come from the model table.`;
+  return message(count === 1 ? 'settings.overrideOne' : 'settings.overrideMany', { count });
 }
 
 /**

@@ -89,7 +89,7 @@ test('Empty, loading and failed read the same everywhere: a failed session read'
 test('Empty, loading and failed read the same everywhere: an empty Settings sub-page', () => {
   const empty = settingsNodes('models', answer({ ...EXAMPLE.data, models: null }), NOW);
   assert.ok(findAll(empty.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length === 1, 'the models page is empty in the shared way');
-  assert.match(textOf(empty.flat(Infinity)), /The model table is not available here\. It is read from nogg models; the Console shows nothing it cannot read\./);
+  assert.match(textOf(empty.flat(Infinity)), /Die Modelltabelle ist hier nicht verfügbar\. Sie wird mit nogg models gelesen/);
   const routing = settingsNodes('routing', answer({ ...EXAMPLE.data, roles: [], sessions: [] }), NOW);
   assert.equal(findAll(routing.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length, 1, 'no routing order, and no session section at all');
   assert.doesNotMatch(textOf(routing.flat(Infinity)), /session/i, 'Settings lists no session');
@@ -103,7 +103,7 @@ test('The Settings sub-pages use the shared submenu, table and chips', () => {
   assert.equal(menu.tag, 'nav');
   assert.ok(hasClass(menu, 'ds-tabs'));
   const tabs = findAll(menu, (n) => n.tag === 'a');
-  assert.deepEqual(tabs.map(textOf), ['Models per tier', 'Routing', 'Defaults']);
+  assert.deepEqual(tabs.map(textOf), ['Modelle pro Stufe', 'Weiterleitung', 'Vorgaben']);
   assert.deepEqual(tabs.map((t) => t.getAttribute('aria-current')), [null, 'page', null]);
 
   const models = settingsNodes('models', answer(EXAMPLE.data), NOW);
@@ -142,7 +142,7 @@ test('[SPEC-2ptg] The Routing page returns flat nodes, so append never stringifi
   assert.equal(nodes.length, 2, 'freshness line plus the routing section');
   const text = textOf(nodes);
   assert.ok(!text.includes('[object'), 'no node is stringified');
-  assert.match(text, /Routing order/);
+  assert.match(text, /Weiterleitungsreihenfolge/);
   assert.doesNotMatch(text, /running session/);
 });
 
@@ -156,7 +156,7 @@ test('Phone Settings tabs navigate to every sub-page', async () => {
   for (const page of SETTINGS_PAGES.map((entry) => entry.page)) {
     const menu = submenu(page);
     assert.ok(hasClass(menu, 'settings-tabs') && hasClass(menu, 'ds-tabs'), 'the shared tabs with the phone row');
-    assert.equal(menu.getAttribute('aria-label'), 'Settings');
+    assert.equal(menu.getAttribute('aria-label'), 'Einstellungen');
     const links = findAll(menu, (n) => n.tag === 'a');
     assert.deepEqual(links.map((a) => parseRoute(a.getAttribute('href'))), SETTINGS_PAGES.map((entry) => ({ view: 'settings', params: { page: entry.page } })),
       'one tab per sub-page, each opening that sub-page');

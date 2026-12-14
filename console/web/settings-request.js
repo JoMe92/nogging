@@ -1,3 +1,4 @@
+import { message } from './messages.js';
 // The settings request on "Models per tier" (console-settings-and-polish Decision 3), as a pure
 // model: the form's choices for one harness and tier, the request its choices make, the exact key
 // and value the confirmation names, the result sentence, and the pending requests. No DOM and no
@@ -37,18 +38,18 @@ export function modelChoices(models, harness) {
   const cells = asObject(asObject(models)[harness]);
   const names = [...new Set(REQUEST_TIERS.map((tier) => tableModel(asObject(cells[tier]))).filter(Boolean))];
   return [
-    { value: KEEP, label: 'Keep as it is' },
+    { value: KEEP, label: message('settings.keep') },
     ...names.map((name) => ({ value: name, label: name })),
-    { value: TABLE, label: 'Table default' },
-    { value: OTHER, label: 'Other…' },
+    { value: TABLE, label: message('settings.tableDefault') },
+    { value: OTHER, label: message('settings.other') },
   ];
 }
 
 /** The effort choices of one harness: keep, the table default, and its effort set. */
 export function effortChoices(harness) {
   return [
-    { value: KEEP, label: 'Keep as it is' },
-    { value: TABLE, label: 'Table default' },
+    { value: KEEP, label: message('settings.keep') },
+    { value: TABLE, label: message('settings.tableDefault') },
     ...(EFFORTS[harness] ?? []).map((effort) => ({ value: effort, label: effort })),
   ];
 }
