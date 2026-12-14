@@ -14,9 +14,12 @@ import { join } from 'node:path';
 import { renderUnit } from '../server/service.js';
 import { CONSOLE_DIR, REPO_DIR } from './helpers/root.js';
 
-const NAMESPACES = spawnSync('unshare', ['-rm', 'true']).status === 0
-  && spawnSync('unshare', ['-rm', 'sh', '-c', 'exec unshare --map-user=1 --map-group=1 true']).status === 0;
-const SKIP = NAMESPACES ? false : 'unprivileged user and mount namespaces are not available on this host';
+const NAMESPACE_PROBE = spawnSync('unshare', ['-rm', 'sh', '-c', 'mount -o remount,bind,ro /'], { encoding: 'utf8' });
+const MAPPED_NAMESPACE_PROBE = NAMESPACE_PROBE.status === 0
+  ? spawnSync('unshare', ['-rm', 'sh', '-c', 'exec unshare --map-user=1 --map-group=1 true'])
+  : null;
+const NAMESPACES = NAMESPACE_PROBE.status === 0 && MAPPED_NAMESPACE_PROBE.status === 0;
+const SKIP = NAMESPACES ? false : `unprivileged user and mount namespaces are not available: ${(NAMESPACE_PROBE.stderr || MAPPED_NAMESPACE_PROBE?.stderr || 'namespace probe failed').trim()}`;
 const HAS_TMUX = spawnSync('tmux', ['-V']).status === 0;
 const HAS_GIT = spawnSync('git', ['--version']).status === 0;
 const HANDLED = new Set(['ProtectSystem', 'ProtectHome', 'PrivateTmp', 'CacheDirectory', 'CacheDirectoryMode', 'ReadWritePaths']);
