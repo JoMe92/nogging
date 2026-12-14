@@ -136,3 +136,25 @@ test('The page has the four groups, a history and the words for a missing or fai
   assert.match(text, /nogg api attention/);
   assert.match(textOf(inboxNodes(state, buildInbox(reply([]), emptyStore(), NOW), NOW, {})), /Nothing waits for you\./);
 });
+
+test('A successful defer shows completion', () => {
+  let store = read(emptyStore(), reply([blocked()]), NOW);
+  const state = { reply: reply([blocked()]), failure: null, loggedOut: false, loaded: true };
+  let deferredNow = null;
+  const handlers = () => ({
+    onDefer: (key, choice) => { store = defer(store, key, choice, NOW); deferredNow = key; },
+    onRestore: () => {}, deferredNow,
+  });
+  let nodes = inboxNodes(state, buildInbox(state.reply, store, NOW), NOW, handlers());
+  assert.equal(find(nodes, (n) => n.getAttribute?.('class')?.includes('ds-notice-success')), null, 'no completion before a deferral');
+  const card = find(nodes, (n) => n.tag === 'article');
+  find(card, (n) => n.tag === 'select').value = '1h';
+  for (const listener of findAll(card, (n) => n.tag === 'button').find((n) => textOf(n) === 'Defer').listeners.click) listener({});
+  nodes = inboxNodes(state, buildInbox(state.reply, store, NOW), NOW, handlers());
+  const deferredCard = find(find(nodes, (n) => n.getAttribute?.('aria-labelledby') === 'inbox-deferred'), (n) => n.tag === 'article');
+  assert.equal(deferredCard.getAttribute('data-report'), 'session-blocked/sf-lead-a', 'the completion sits on the deferred item');
+  const done = find(deferredCard, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
+  assert.ok(done, 'a completion notice on the card');
+  assert.equal(done.getAttribute('role'), 'status');
+  assert.match(textOf(done), /Deferred.*hidden until.*returns to its group/);
+});

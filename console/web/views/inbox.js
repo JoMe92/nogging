@@ -24,7 +24,7 @@ const link = (href, label) => (href ? el('a', { href }, label) : label);
 
 /** One report: its facts, what to do next, the answer panel of a blocked Lead (TASK-NCW-024) and the
  * controls to defer or restore it. `answerFor` gives the panel node of a row, or null. */
-export function reportCard(row, { nowMs, onDefer, onRestore, answerFor }) {
+export function reportCard(row, { nowMs, onDefer, onRestore, answerFor, deferredNow }) {
   const affected = row.affected.map((entry, index) => [index > 0 ? ', ' : null, link(entry.href, entry.label)]).flat();
   const next = [
     ...row.actions.map((action) => el('a', { class: 'ds-btn ds-btn-secondary', href: action.href }, action.label)),
@@ -33,6 +33,11 @@ export function reportCard(row, { nowMs, onDefer, onRestore, answerFor }) {
   const choices = el('span', { class: 'inbox-defer' });
   const picker = select({ options: DEFER_CHOICES.map((choice) => ({ value: choice.id, label: choice.label })), 'aria-label': `Defer ${row.title} for` });
   if (row.deferredUntil !== null) {
+    // The completion of a deferral the owner just made (TASK-CUX-007), on the card it hid.
+    if (deferredNow === row.key) {
+      choices.append(notice({ kind: 'success', title: 'Deferred' },
+        'This report is hidden until ', time(row.deferredUntil, { nowMs }), '. It returns to its group then, or when you restore it.'));
+    }
     choices.append(el('span', { class: 'inbox-note' }, 'Deferred until ', time(row.deferredUntil, { nowMs }), '. Deferring only hides it here.'),
       button({ label: 'Restore', on: { click: () => onRestore(row.key) } }));
   } else {
@@ -109,6 +114,7 @@ registerView('inbox', {
     const body = el('div', { class: 'inbox' });
     container.append(pageHeading('Inbox'), body);
     let notes = loadStore();
+    let deferredNow = null;
     // One answer panel per blocked Lead, kept across repaints so an unsent answer survives a new reading.
     const answers = createAnswerSlots({
       read: (name) => readQuestion(name, (url, init) => globalThis.fetch(url, init)),
@@ -125,8 +131,16 @@ registerView('inbox', {
         paint();
       };
       const handlers = {
-        onDefer: (key, choice) => update(defer(notes, key, choice, Date.now())),
-        onRestore: (key) => update(restore(notes, key)),
+        onDefer: (key, choice) => {
+          const next = defer(notes, key, choice, Date.now());
+          deferredNow = next !== notes ? key : null;
+          update(next);
+        },
+        onRestore: (key) => {
+          if (deferredNow === key) deferredNow = null;
+          update(restore(notes, key));
+        },
+        deferredNow,
         onDismiss: (id) => update(dismissHistory(notes, id)),
         answerFor: (row) => answers.nodeFor(row),
       };
