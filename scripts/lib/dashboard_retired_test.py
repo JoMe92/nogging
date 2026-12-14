@@ -12,8 +12,9 @@ import dashboard_retired as retired
 
 class FakeHost:
     def __init__(self, *, enabled="disabled", active="inactive", available=True, disable=0,
-                 on_disable=None):
+                 disable_stderr="fake failure", on_disable=None):
         self.enabled, self.active, self.available, self.disable = enabled, active, available, disable
+        self.disable_stderr = disable_stderr
         self.on_disable = on_disable
         self.calls = []
 
@@ -31,7 +32,8 @@ class FakeHost:
         if args[0] == "disable" and self.on_disable:
             self.on_disable()
         code = self.disable if args[0] == "disable" else (0 if value in ("enabled", "active") else 3)
-        return SimpleNamespace(stdout=value, stderr="fake failure" if code else "", returncode=code)
+        stderr = self.disable_stderr if args[0] == "disable" and code else ""
+        return SimpleNamespace(stdout=value, stderr=stderr, returncode=code)
 
 
 class RetiredDashboardTests(unittest.TestCase):
@@ -122,6 +124,26 @@ class RetiredDashboardTests(unittest.TestCase):
         self.assertTrue(self.paths.secret.exists())
         self.assertFalse(self.paths.audit.exists())
 
+    def test_active_unit_missing_from_disk_is_revoked_when_systemctl_reports_not_found(self):
+        self.put(self.paths.secret)
+        self.put(self.paths.consent)
+        control = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        control.bind(str(self.paths.control))
+        control.close()
+        self.host.active = "active"
+        self.host.disable = 1
+        self.host.disable_stderr = f"Failed to disable {self.paths.unit_name}: Unit does not exist."
+        changed, _ = self.disable(probe=retired.stale_control_socket)
+        self.assertTrue(changed)
+        self.assertEqual(self.host.calls, [("is-enabled", self.paths.unit_name),
+                                          ("is-active", self.paths.unit_name),
+                                          ("disable", "--now", self.paths.unit_name),
+                                          ("daemon-reload",)])
+        self.assertFalse(self.paths.secret.exists())
+        self.assertFalse(self.paths.consent.exists())
+        self.assertFalse(self.paths.control.exists())
+        self.assertTrue(self.paths.audit.exists())
+
     def test_stopping_old_unit_removes_the_control_socket_it_leaves_stale(self):
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(str(self.paths.control))
@@ -144,13 +166,18 @@ class RetiredDashboardTests(unittest.TestCase):
         self.assertIn("WARN", warnings[0])
         self.assertEqual(notes, [])
 
-    def test_doctor_notes_credentials_but_ignores_audit_only(self):
+    def test_doctor_warns_for_credentials_but_ignores_audit_only(self):
         self.put(self.paths.secret)
         warnings, notes = retired.doctor_lines(self.paths, self.host, probe=lambda _path: False)
-        self.assertEqual(warnings, [])
-        self.assertIn("NOTE", notes[0])
-        self.assertIn("nogg dashboard service disable", notes[0])
+        self.assertIn("WARN", warnings[0])
+        self.assertIn("nogg dashboard service disable", warnings[0])
+        self.assertEqual(notes, [])
         self.paths.secret.unlink()
+        self.put(self.paths.consent)
+        warnings, notes = retired.doctor_lines(self.paths, self.host, probe=lambda _path: False)
+        self.assertIn("WARN", warnings[0])
+        self.assertEqual(notes, [])
+        self.paths.consent.unlink()
         self.put(self.paths.audit, '{"event":"revoked"}\n')
         self.assertEqual(retired.doctor_lines(self.paths, self.host, probe=lambda _path: False), ([], []))
 

@@ -361,6 +361,23 @@ try {
       assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
     }
   });
+
+  check('Update and remove put dashboard disable first while its unit is active but disabled', () => {
+    const bin = path.join(work, `systemctl-${++count}`);
+    fs.mkdirSync(bin);
+    const systemctl = path.join(bin, 'systemctl');
+    fs.writeFileSync(systemctl,
+      '#!/bin/sh\n[ "$2" = is-enabled ] && { echo disabled; exit 1; }\n' +
+      '[ "$2" = is-active ] && { echo active; exit 0; }\nexit 3\n',
+      { mode: 0o755 });
+    const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    for (const command of ['update', 'remove']) {
+      const items = nextsteps.nextStepItems(ctx, command, [], env);
+      assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
+    }
+  });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

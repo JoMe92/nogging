@@ -197,8 +197,12 @@ def disable(paths, host, caller, *, out, stale_probe=stale_control_socket, audit
     if unit_loaded and host.has_systemctl():
         result = host.systemctl("disable", "--now", paths.unit_name)
         if result.returncode != 0:
-            raise Refused(f"`systemctl --user disable --now {paths.unit_name}` failed: "
-                          f"{(result.stderr or '').strip() or 'no reason given'}")
+            details = f"{result.stdout or ''}\n{result.stderr or ''}".lower()
+            unit_missing = any(marker in details for marker in
+                               ("not-found", "not found", "does not exist", "not loaded"))
+            if not unit_missing:
+                raise Refused(f"`systemctl --user disable --now {paths.unit_name}` failed: "
+                              f"{(result.stderr or '').strip() or 'no reason given'}")
         if os.path.lexists(paths.control):
             stale_socket = stale_socket or stale_probe(paths.control)
     for path in (paths.unit_path, *cleanup_paths):
@@ -220,7 +224,7 @@ def disable(paths, host, caller, *, out, stale_probe=stale_control_socket, audit
 
 
 def doctor_lines(paths, host, *, probe=server_answers):
-    """Return WARNs for a unit or live server, NOTE for credentials alone."""
+    """Return WARNs for any retired exposure or credentials that remain."""
     audit_only = os.path.lexists(paths.audit)
     has_unit = os.path.lexists(paths.unit_path)
     enabled, active = unit_state(paths, host)
@@ -231,7 +235,7 @@ def doctor_lines(paths, host, *, probe=server_answers):
     if has_unit or answers:
         return [f"WARN: retired dashboard exposure remains; {remedy}"], []
     if has_credentials:
-        return [], [f"NOTE: retired dashboard credentials remain; {remedy}"]
+        return [f"WARN: retired dashboard credentials remain; {remedy}"], []
     if audit_only:
         return [], []
     return [], []

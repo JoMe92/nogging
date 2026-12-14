@@ -120,6 +120,16 @@ function unitState(name, env = process.env) {
   return 'unknown';
 }
 
+function unitActive(name, env = process.env) {
+  const r = spawnSync('systemctl', ['--user', 'is-active', name], {
+    encoding: 'utf8',
+    timeout: probeTimeout(env),
+    env,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  return !r.error && r.status === 0 && (r.stdout || '').trim() === 'active';
+}
+
 // Timers whose service must be linked first, by the unit's name prefix.
 const PAIRED_TIMERS = { 'nogg-loops-': 'loop scheduler', 'nogg-nightly-': 'nightly test' };
 const pairedLabel = (unit) => {
@@ -153,7 +163,8 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
   const optional = [];
   const trackerGap = gaps.some((g) => g.gap === TRACKER_GAP);
   const dashboard = `nogg-dashboard-${ctx.slug}.service`;
-  const dashboardEnabled = () => Boolean(ctx.slug) && unitState(dashboard, env) === 'enabled';
+  const dashboardEnabled = () => Boolean(ctx.slug) &&
+    (unitState(dashboard, env) === 'enabled' || unitActive(dashboard, env));
   const resolve = () => {
     if (gaps.length === 0) return;
     required.push(`Resolve each gap above, following its fix line${trackerGap ? ' (`bd init` for the tracker)' : ''}.`);
