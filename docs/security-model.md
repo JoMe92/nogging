@@ -671,8 +671,9 @@ intent: every descendant of the orchestrator's session process (its subagents, i
 a command that injected content made it run) gets the class `orchestrator`. The Product
 Owner accepted this because:
 
-- the Console is read-only in this version, and phone access uses Tailscale Serve on the
-  tailnet with no Funnel or public bind;
+- an orchestrator-made link opens a session, but sending a message also needs an enrolled
+  device and a fresh step-up (see Orchestrator messages below); phone access uses Tailscale
+  Serve on the tailnet with no Funnel or public bind;
 - the orchestrator already runs as the operator's user without a command fence, so it could
   already read the secret or write a code file; the gate only closed Nogging's own path;
 - every act lands in `.nogging/state/console/audit.jsonl` and `nogg console service status`,
@@ -694,6 +695,39 @@ Console may serve actions.
 **Agents and the Console state.** Which runtimes keep an agent's file tools out of
 `.nogging/state/console/`, and what stays a residual risk, is in
 [Console actions](#console-actions) below.
+
+### Orchestrator messages from the Console
+
+A Console message is an agent instruction, so it has its own gates (the
+flow is in [Console › Replying to the orchestrator](console.md#replying-to-the-orchestrator)):
+
+- **Who.** A login session alone is not enough: the request must carry the owner cookie of an
+  enrolled or paired device and a **step-up grant**. Step-up redeems a fresh one-time code from
+  `nogg console login`; the grant lives three minutes in the Console's memory only, is bound to
+  the session (by hash), the device and the Origin, authorizes one message and no other act, and
+  is consumed by the first send that presents it. A failed step-up counts against a per-session
+  limiter (five per ten minutes).
+- **What.** Each message is confirmed in the browser and sent with `confirmed: true`, a CSRF
+  token, a same-origin JSON request and a fresh idempotency key. Text is at most 4096 bytes,
+  non-empty, without control or invisible format characters, and may not begin (after blanks)
+  with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
+  the Console's own origin. Only an attempt that may have reached the agent is kept under its
+  idempotency key; a refusal frees the key. No refusal echoes the message text.
+- **Where.** Only the selected canonical Claude or Codex orchestrator. `nogg ticket chat-send`
+  accepts its fields only from a single-use Console grant (an operator uses `nogg session send`),
+  checks the recorded target, agent, conversation and running state immediately before delivery,
+  and attempts delivery once. `unverified` is reported, never retried; a repeated key returns the
+  first outcome from a text-free receipt.
+- **What is kept.** The audit and the receipt hold target, time, outcome, length and SHA-256;
+  there is no field for the text. The text exists on the host only in the 0600 grant file for
+  the duration of the call and in the agent's own conversation, which is its purpose. The
+  browser keeps the draft only in page memory.
+
+Residual risk: the step-up code comes from the same login-code source as a login link. Create it
+at your own terminal; a code the Orchestration Agent prints passes through its transcript (see
+above), and an agent that already runs as your user could reach the agent directly anyway. The
+gate protects against a stolen or left-open browser session and against cross-site requests,
+not against a compromised host account.
 
 ### Console actions
 

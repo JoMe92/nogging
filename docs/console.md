@@ -220,7 +220,7 @@ The root address (`#/`) and `#/chat` open Chat. The Console reads the current se
 checks the recorded Orchestration Agent sessions newest first through the authenticated
 `GET /api/v1/chat/<name>` read. It selects the first transcript that is available. This is the same
 bounded, read-only transcript used by a named chat link; opening Chat never launches or resumes an
-agent, sends a message, or writes to a session.
+agent, sends a message, or writes to a session. Sending is the separate Reply flow below.
 
 A link such as `#/chat/nogg-orchestrator-codex` continues to select that recorded conversation. It
 keeps Chat current in the navigation. If no recorded Orchestration Agent transcript is available,
@@ -233,6 +233,51 @@ The Chat view uses the existing transcript cursor in this browser's local storag
 authenticated and read-only; the page renders transcript content as text, retains its bounded
 message window, and pauses polling when the page is hidden. The named chat route remains available
 for links from sessions and external bookmarks.
+
+### Replying to the orchestrator
+
+Below a recorded **Claude or Codex** orchestrator transcript the Chat view offers one action:
+**Reply**. The landing itself stays transcript-only; no other page (a session detail, a Lead, a
+planner chat, Pi) has a composer, and Pi sending is not part of this flow.
+
+1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
+   terminal and paste the fresh code or the whole link. The Console redeems it through
+   `POST /api/v1/planner/chat-send/step-up` and answers with a step-up grant. The grant is not a
+   new login: it lives three minutes in the Console's memory, is bound to this browser session,
+   this enrolled device and this origin, and authorizes **one** message and nothing else (no
+   device administration, no other action). Only an enrolled or paired device (see Devices) can
+   step up.
+2. The separate **message composer** appears: plain text, at most 4096 bytes, with a byte counter.
+   A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
+   slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
+   message, however many lines it has.
+   The draft lives only in the page's memory; it is never written to browser storage.
+3. **Send…** shows the target and the whole message and asks once more. Only after that
+   confirmation does the browser post `POST /api/v1/planner/chat-send/<session>` with the step-up
+   grant, a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
+   conversation.
+4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
+   (`queued`: Codex took it into its queue) or **Unverified** (`unverified`: the transport could
+   not confirm it). An unverified message is **never retried**; read the transcript before you
+   write again. Any answer spends the grant, so the next message needs a new step-up.
+
+The server checks, in this order and before anything reaches the agent: the login session, the
+exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
+repeated key of the same session returns the first result of an attempt that may have reached
+the agent and sends nothing; a refused attempt is not kept, and the browser mints a new key for
+every confirmed attempt; the same key with another text is refused), the confirmation and bounds of the body, then the step-up grant (an
+expired, replayed, foreign-session, foreign-device or foreign-origin grant is refused with
+`step_up_required`). `nogg ticket chat-send` then checks, last, that the target is still the
+selected canonical Claude or Codex orchestrator, that its agent and conversation are those you
+read, and that it is running, and delivers once through the serialized `session send` path. It
+refuses `unknown_session`, `not_orchestrator`, `unsupported_agent`, `stale_target` or `not_ready`
+without sending.
+
+The text reaches `nogg` only inside the Console's single-use grant file (mode 0600, removed after
+the call). The audit (`audit.jsonl`) records each step-up and each send with the time, a session
+hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
+the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
+Wake, dispatch, loops and the Inbox are unchanged.
 
 ## Devices
 

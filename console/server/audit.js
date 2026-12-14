@@ -39,6 +39,17 @@ export function appendAudit(stateDir, entry, { now = Date.now } = {}) {
     address: text(entry.address, 64),
     port: Number.isInteger(entry.port) && entry.port >= 0 && entry.port <= 65535 ? entry.port : null,
   };
+  return appendAuditLine(stateDir, line);
+}
+
+/**
+ * Append one already allow-listed line to the audit file with the care described above. Throws
+ * AuditRefused when it cannot be written safely. Shared by the other Console audit writers.
+ * @param {string} stateDir
+ * @param {object} line
+ * @returns {object} the line as written
+ */
+export function appendAuditLine(stateDir, line) {
   ensurePrivateDir(stateDir);
   const path = join(stateDir, AUDIT_FILE);
   // eslint-disable-next-line no-bitwise

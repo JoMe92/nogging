@@ -9395,6 +9395,72 @@ def console_ticket_intervene(api, args, grant, now_fn):
         raise grants.GateRefused(refused.code, refused.message) from None
 
 
+def console_ticket_chat_send(args, grant, now_fn):
+    """`nogg ticket chat-send --grant <id>` (TASK-CVS-002): one confirmed Console message to the recorded
+    Claude or Codex orchestrator. Every field comes from the grant; the target and its readiness are
+    checked last, delivery is attempted once, and the receipt holds no text."""
+    import console_chat_send as cs
+    import console_receipts as store
+    import console_ticket_grants as grants
+    if grant is None:
+        raise grants.GateRefused("not_allowed", "a Console message needs a Console grant; "
+                                 "the operator uses `nogg session send`")
+    try:
+        fields = cs.check_fields(grants.bind_params(grant, {}))
+        name = fields["session"]
+        directory = store.private_dir(ORCHESTRATOR_HOME / ".nogging" / "state" / "console" / "chat-sends")
+        issue = cs.receipt_issue(fields["key"])
+        with store.hold(directory, issue):
+            prior = cs.prior_outcome(store.read(directory, issue), fields)
+            if prior is not None:
+                return cs.result(fields, prior, repeat=True)
+
+            def recheck():
+                records_now = [rec for _, rec in session_records(canonical_sessions_dir())]
+                rec = next((item for item in records_now if isinstance(item, dict) and item.get("name") == name), None)
+                state = reconciled_state(rec, tmux_sessions()) if isinstance(rec, dict) else None
+                cs.check_target(rec, fields, orchestrator_name=orchestrator_session_name(), state=state)
+                return rec
+
+            target_record = recheck()
+            stamp = lambda: now_fn().isoformat()
+
+            class Attempt:
+                begun = False
+                def begin(self, source=None):
+                    recheck()
+                    store.write(directory, issue, cs.receipt(fields, "pending", stamp()))
+                    self.begun = True
+                def retract(self):
+                    if self.begun:
+                        store.remove(directory, issue)
+                        self.begun = False
+                def finish(self, state, route=None):
+                    pass
+
+            attempt = Attempt()
+            if target_record.get("control") == "happier":
+                # The Happier route takes no attempt hook: mark the attempt before it can send.
+                attempt.begin()
+            try:
+                with redirect_stdout(io.StringIO()):
+                    route = _send_serialized(name, fields["text"], verify=True, attempt=attempt)
+            except cs.Refused:
+                raise
+            except Exception:
+                if not attempt.begun:
+                    raise cs.Refused("not_delivered", "the message was not delivered; nothing is reported as sent") from None
+                store.write(directory, issue, cs.receipt(fields, "unverified", stamp()))
+                return cs.result(fields, "unverified", repeat=False)
+            state = cs.outcome_of(route)
+            store.write(directory, issue, cs.receipt(fields, state, stamp()))
+            return cs.result(fields, state, repeat=False)
+    except store.StoreError as exc:
+        raise grants.GateRefused("source_error", str(exc)) from None
+    except cs.Refused as refused:
+        raise grants.GateRefused(refused.code, refused.message) from None
+
+
 def console_attention_data(api, records, signals, now_fn):
     """`nogg api attention` (TASK-CKP-001): what waits for the Product Owner. The ticket readers
     are reused; the acceptance reports and local `develop` against `origin/develop` are read from
@@ -9779,6 +9845,8 @@ def console_ticket_command(args):
             data = console_ticket_answer(api, args, claimed.get("doc"), via, now_fn)
         elif args.verb == "intervene":
             data = console_ticket_intervene(api, args, claimed.get("doc"), now_fn)
+        elif args.verb == "chat-send":
+            data = console_ticket_chat_send(args, claimed.get("doc"), now_fn)
         elif args.verb == "transfer":
             data = console_ticket_transfer(api, args, claimed.get("doc"), via, now_fn)
         else:
@@ -20741,6 +20809,9 @@ def main():
     tintervene.add_argument("--text", default=None, help="bounded guidance; travels only in the private grant")
     tintervene.add_argument("--worktree", default=None, help="confirmed worktree fingerprint for stop")
     tintervene.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tchat = ticket_sub.add_parser("chat-send", help="deliver one confirmed Console message to the recorded "
+                                  "Claude or Codex orchestrator (a Console grant only)")
+    tchat.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     ttransfer = ticket_sub.add_parser("transfer", help="hand one confirmed Prepare brief to the formal planner as one "
                                       "human ticket (the operator or a Console grant)")
     ttransfer.add_argument("--receipt", default=None, help="the transfer receipt (32 hex characters)")

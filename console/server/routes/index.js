@@ -23,6 +23,7 @@ import ticket from './ticket.js';
 import evidence from './evidence.js';
 import workRecord from './work-record.js';
 import build from './build.js';
+import chatSend from './chat-send.js';
 import planner from './planner.js';
 import plannerInterview from './planner-interview.js';
 import plannerArtifacts from './planner-artifacts.js';
@@ -30,4 +31,4 @@ import plannerTransfer from './planner-transfer.js';
 import piSearch from './pi-search.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, chat, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, workRecord, evidence, build, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, chat, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, workRecord, evidence, build, chatSend, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);
