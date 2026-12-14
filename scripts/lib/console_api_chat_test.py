@@ -34,6 +34,15 @@ def codex_assistant(text: str) -> dict:
                                                     "content": [{"type": "output_text", "text": text}]}}
 
 
+PI_ID = "aeff2846-0817-4bda-b5a7-74f2f6ee8911"
+OTHER_PI_ID = "beff2846-0817-4bda-b5a7-74f2f6ee8912"
+
+
+def pi_msg(role: str, text: str) -> dict:
+    return {"type": "message", "message": {"role": role, "content": [{"type": "thinking", "thinking": "hidden"},
+                                                                       {"type": "text", "text": text}]}}
+
+
 class ChatApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-api-")
@@ -132,14 +141,121 @@ class ChatApiTests(unittest.TestCase):
         self.assertEqual(checked, chat.MAX_CODEX_FILES)
         self.assertLessEqual(scan.yielded, chat.MAX_CODEX_FILES + 1)
 
-    def test_only_a_recorded_orchestrator_is_read(self):
+    def test_only_a_recorded_supervised_session_is_read(self):
         self.write_claude([claude("user", "secret")])
-        for records, name in [([], self.session["name"]), ([{**self.session, "role": "lead"}], self.session["name"]),
-                              (self.records, "another-session")]:
+        for records, name in [([], self.session["name"]), ([{**self.session, "role": "loop"}], self.session["name"]),
+                              ([{**self.session, "agent": "agy"}], self.session["name"]),
+                              ([{**self.session, "role": "researcher"}], self.session["name"]),
+                              (self.records, "another-session"), (self.records, "../escape")]:
             with self.assertRaises(chat.ChatUnavailable) as caught:
                 chat.chat_data(records, name, home=self.home, codex_home=self.codex,
                                redact=lambda value: value, scrub_secrets=lambda value: value)
             self.assertEqual(caught.exception.code, "unknown_session")
+
+    def test_planning_lead_and_specialist_sessions_are_eligible(self):
+        self.write_claude([claude("user", "hello"), claude("assistant", "hi")])
+        for role in ("orchestrator", "planning", "lead", "specialist:code-reviewer", None):
+            record = {**self.session, "role": role}
+            data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.codex,
+                                  redact=lambda value: value, scrub_secrets=lambda value: value)
+            self.assertEqual(data["identity"]["role"], role or "lead")
+            self.assertEqual([item["text"] for item in data["messages"]], ["hello", "hi"])
+
+    def pi_record(self, name="sf-lead-pi", session_id=PI_ID, cwd="/tmp/project", header=None, file_id=None):
+        directory = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"2026-12-14T20-00-00-000Z_{file_id or session_id}.jsonl"
+        head = header if header is not None else {"type": "session", "version": 3, "id": session_id, "cwd": cwd}
+        path.write_bytes(row(head) + row({"type": "message", "message": {"role": "system", "content": "sys"}})
+                         + row(pi_msg("user", f"ask {name}")) + row({"type": "custom_message", "content": "x"})
+                         + row({"type": "message", "message": {"role": "toolResult", "content": [{"type": "text", "text": "tool"}]}})
+                         + row(pi_msg("assistant", f"answer {name}")))
+        return {"name": name, "role": "lead", "agent": "pi", "working_dir": "/tmp/project",
+                "pi_session_id": session_id, "pi_session_file": str(path)}
+
+    def read(self, records, name, **kw):
+        return chat.chat_data(records, name, home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kw)
+
+    def test_pi_is_read_only_from_its_exactly_matched_recorded_file(self):
+        record = self.pi_record()
+        data = self.read([record], record["name"])
+        self.assertEqual(data["identity"], {"session": "sf-lead-pi", "agent": "pi", "role": "lead", "conversation": PI_ID})
+        self.assertEqual([(m["sender"], m["text"]) for m in data["messages"]],
+                         [("owner", "ask sf-lead-pi"), ("agent", "answer sf-lead-pi")])
+
+    def test_pi_refuses_without_an_exact_identity_match(self):
+        good = self.pi_record()
+        other = self.pi_record(name="sf-other", session_id=OTHER_PI_ID)
+        cases = [
+            {k: v for k, v in good.items() if k != "pi_session_file"},
+            {k: v for k, v in good.items() if k != "pi_session_id"},
+            {**good, "pi_session_file": other["pi_session_file"]},
+            {**good, "pi_session_file": "relative_" + PI_ID + ".jsonl"},
+            {**good, "working_dir": "/tmp/elsewhere"},
+            self.pi_record(name="sf-wrong-header", file_id=PI_ID, session_id=OTHER_PI_ID),
+            self.pi_record(name="sf-fork", header={"type": "session", "id": PI_ID, "cwd": "/tmp/project", "parentSession": "x"}),
+            self.pi_record(name="sf-noheader", header={"type": "message", "id": PI_ID, "cwd": "/tmp/project"}),
+        ]
+        cases[5] = {**cases[5], "pi_session_id": PI_ID}
+        opened = []
+        real_open = chat.os.open
+        def spy(path, *args, **kwargs):
+            opened.append(str(path))
+            return real_open(path, *args, **kwargs)
+        for record in cases:
+            with self.subTest(record=record.get("name")), patch.object(chat.os, "open", spy), \
+                    patch.object(chat.os, "scandir", side_effect=AssertionError("no search")):
+                with self.assertRaises(chat.ChatUnavailable) as caught:
+                    self.read([record], record["name"])
+                self.assertIn(caught.exception.code, {"pi_identity_unverified", "transcript_unavailable", "transcript_missing"})
+        self.assertTrue(all(path.endswith(".jsonl") for path in opened))
+
+    def test_pi_file_must_resolve_inside_the_pi_sessions_root(self):
+        record = self.pi_record()
+        outside = self.base / "outside"
+        outside.mkdir()
+        target = outside / Path(record["pi_session_file"]).name
+        target.write_bytes(Path(record["pi_session_file"]).read_bytes())
+        link = self.home / ".pi" / "agent" / "sessions" / "--linked--"
+        link.symlink_to(outside, target_is_directory=True)
+        for path in (str(target), str(link / target.name)):
+            with self.subTest(path=path), self.assertRaises(chat.ChatUnavailable) as caught:
+                self.read([{**record, "pi_session_file": path}], record["name"])
+            self.assertEqual(caught.exception.code, "pi_identity_unverified")
+
+    def test_two_records_claiming_one_pi_transcript_are_refused(self):
+        record = self.pi_record()
+        for twin in ({**record, "name": "sf-twin"},
+                     {**record, "name": "sf-twin", "pi_session_id": OTHER_PI_ID},
+                     {**record, "name": "sf-twin", "pi_session_file": "/elsewhere/x.jsonl"}):
+            with self.subTest(twin=twin), self.assertRaises(chat.ChatUnavailable) as caught:
+                self.read([record, twin], record["name"])
+            self.assertEqual(caught.exception.code, "pi_identity_unverified")
+
+    def test_pi_token_like_secret_is_redacted(self):
+        record = self.pi_record()
+        path = Path(record["pi_session_file"])
+        secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        with path.open("ab") as handle:
+            handle.write(row(pi_msg("assistant", f"token {secret} and owner@example.com")))
+        import session_signals as signals
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=signals.scrub_secrets)
+        dumped = json.dumps(data)
+        self.assertNotIn(secret, dumped)
+        self.assertNotIn("owner@example.com", dumped)
+        self.assertIn("token", data["latest"]["text"])
+
+    def test_cursors_stay_scoped_to_their_own_session(self):
+        first, second = self.pi_record(), self.pi_record(name="sf-other", session_id=OTHER_PI_ID)
+        records = [first, second]
+        a = self.read(records, first["name"])
+        b = self.read(records, second["name"])
+        self.assertNotEqual(a["identity"]["conversation"], b["identity"]["conversation"])
+        self.assertTrue(all("sf-other" not in m["text"] for m in a["messages"]))
+        gap = self.read(records, second["name"], cursor=a["cursor"])
+        self.assertTrue(all("sf-lead-pi" not in m["text"] for m in gap["messages"]))
 
     def test_cursor_gaps_are_bounded_and_invalid_cursors_reset(self):
         path = self.write_claude([claude("user", f"message-{index}") for index in range(5)])

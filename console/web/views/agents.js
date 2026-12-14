@@ -9,6 +9,7 @@ import { registerView } from '../router.js';
 import { DEFAULT_LOCALE, message, relativeAgeText, statusMessage } from '../messages.js';
 import { createLiveClient } from '../live.js';
 import { el, clear } from '../dom.js';
+import { chatEligible, chatHref } from '../chat.js';
 import {
   badge, button, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
 } from '../components.js';
@@ -49,7 +50,8 @@ function card(session, nowMs, { nested = false } = {}) {
     // The one-line last output of a running session; the server reads it once for every client.
     sessionState(session) === 'running' && session.last_output
       ? el('p', { class: 'card-output', title: message('agents.lastOutput') }, session.last_output) : null,
-    el('p', { class: 'card-facts' }, facts.join(' · ')));
+    el('p', { class: 'card-facts' }, facts.join(' · ')),
+    chatEligible(session) ? el('p', { class: 'card-chat' }, el('a', { href: chatHref(session.name) }, message('session.readConversation'))) : null);
 }
 
 function activeCard({ session, children }, nowMs) {

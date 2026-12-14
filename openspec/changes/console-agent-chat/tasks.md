@@ -2,7 +2,7 @@
 
 ## 1. Read agent conversations
 
-- [ ] TASK-CAG-001 [complex] [security] [~900 loc] Read the selected supervised Claude, Codex or safely supported Pi conversation in the Console.
+- [x] TASK-CAG-001 [complex] [security] [~900 loc] Read the selected supervised Claude, Codex or safely supported Pi conversation in the Console.
   From the session list and session page, open the selected recorded Orchestrator, Planning, Lead or specialist conversation in `console/web/chat.js`. Extend `nogg api chat` to return only that session's transcript in the existing bounded message shape, with per-session unread state and reconnect support. Support Pi only when its transcript identity can be matched exactly; otherwise fail closed and document the limitation. Preserve inert text rendering and the current Orchestrator chat and local-dictation behavior. Do not add a Researcher role, sending, terminal scraping, search, session controls, dispatch, loops, session wake or inbox behavior.
   Tests: small (recorded-session eligibility, exact identity match, Pi match/refusal, cursor isolation and hostile text sanitization); medium (authenticated Claude, Codex and Pi reads across available roles, reconnect after a bounded gap, session-list navigation, unread state per session, unsupported-source refusal and proof no session action is sent).
   Check: scripts/lib/console_api_chat_test.py; console/test/chat.test.js; console/test/session.test.js; scripts/console-chat.test.sh.

@@ -14,6 +14,28 @@ export function safeChatText(value) {
   return new TextDecoder().decode(bytes).replace(/\uFFFD$/u, '');
 }
 
+const CHAT_HARNESSES = new Set(['claude', 'codex', 'pi']);
+const CHAT_ROLES = new Set(['orchestrator', 'planning', 'lead']);
+
+/** Whether a recorded session may offer a conversation link: a supervised Orchestrator, Planning,
+ * Lead or specialist session of a supported runtime. The server still decides (a Pi transcript is
+ * read only when its identity matches exactly); this only avoids links that cannot work. */
+export function chatEligible(session) {
+  const role = typeof session?.role === 'string' ? session.role : 'lead';
+  return typeof session?.name === 'string' && CHAT_HARNESSES.has(session?.harness ?? 'claude')
+    && (CHAT_ROLES.has(role) || role.startsWith('specialist'));
+}
+
+export function chatHref(name) {
+  return '#/chat/' + encodeURIComponent(String(name));
+}
+
+/** The existing confirmed reply flow is scoped to an Orchestrator; reading adds no sending. */
+export function replyAllowed(identity) {
+  return (identity?.role ?? 'orchestrator') === 'orchestrator' && (identity?.agent === 'claude' || identity?.agent === 'codex')
+    && typeof identity?.conversation === 'string' && identity.conversation !== '';
+}
+
 export function chatCursorKey(identity) {
   return 'nogging-console-chat:v1:' + encodeURIComponent(identity.session) + ':' + identity.agent + ':' + encodeURIComponent(identity.conversation);
 }
@@ -38,7 +60,8 @@ export function chatAtBottom(node, slack = 3) {
 }
 
 function senderName(sender, agent) {
-  return sender === 'owner' ? msg('chat.you') : agent === 'codex' ? 'Codex' : 'Claude';
+  if (sender === 'owner') return msg('chat.you');
+  return agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude';
 }
 
 function messageNode(message, agent, unread) {
