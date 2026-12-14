@@ -52,7 +52,7 @@ test('The checklist counts the checks that pass', () => {
   assert.deepEqual(list.map((check) => check.key), ['tag', 'changelog', 'archive', 'acceptance', 'develop_ci', 'sync']);
   assert.deepEqual(levels(example()), { tag: 'ok', changelog: 'ok', archive: 'watch', acceptance: 'watch', develop_ci: 'ok', sync: 'watch' });
   assert.deepEqual(tally(list), { pass: 3, total: 6, unknown: 0 });
-  assert.equal(summaryText(list), '3 of 6 checks pass.');
+  assert.equal(summaryText(list), '3 von 6 Prüfungen bestanden.');
 });
 
 test('An unsigned report is a check needing attention while the others still count', () => {
@@ -61,25 +61,25 @@ test('An unsigned report is a check needing attention while the others still cou
   data.sections.sync = { state: 'ok', ahead: 0, behind: 0 };
   const list = checks(data, NOW);
   assert.equal(list.find((check) => check.key === 'acceptance').level, 'watch');
-  assert.equal(list.find((check) => check.key === 'acceptance').levelText, 'Needs attention');
-  assert.match(list.find((check) => check.key === 'acceptance').text, /1 active change has an unsigned acceptance report: board-filters\./);
-  assert.equal(summaryText(list), '5 of 6 checks pass.');
+  assert.equal(list.find((check) => check.key === 'acceptance').levelText, 'Aufmerksamkeit nötig');
+  assert.match(list.find((check) => check.key === 'acceptance').text, /1 aktive Änderung hat einen nicht unterschriebenen Abnahmebericht: board-filters\./);
+  assert.equal(summaryText(list), '5 von 6 Prüfungen bestanden.');
 });
 
 test('Every check has its words and the levels follow the facts', () => {
   const data = example();
   data.sections.develop_ci = { state: 'ok', ci: 'failing', at: '2026-12-11T11:00:00Z', commit: '1a2b3c4', runs: 1 };
   assert.equal(levels(data).develop_ci, 'act');
-  assert.match(checks(data, NOW).find((c) => c.key === 'develop_ci').text, /commit 1a2b3c4, 1 h ago: the checks fail\./);
+  assert.match(checks(data, NOW).find((c) => c.key === 'develop_ci').text, /Commit 1a2b3c4, vor 1 h: Prüfungen fehlgeschlagen/);
   data.sections.develop_ci = { state: 'ok', ci: 'pending', at: null, commit: null, runs: 0 };
   assert.equal(levels(data).develop_ci, 'watch');
   data.sections.tag = { state: 'ok', tag: null, date: null, commits: 0, feat: 0, fix: 0, other: 0 };
-  assert.equal(checks(data, NOW)[0].text, 'No version tag exists yet.');
+  assert.equal(checks(data, NOW)[0].text, 'Es gibt noch keinen Versions-Tag.');
   data.sections.tag = { state: 'ok', tag: 'v3.9.0', date: null, commits: 0, feat: 0, fix: 0, other: 0 };
   assert.equal(checks(data, NOW)[0].level, 'watch');
   data.sections.changelog = { state: 'ok', entries: 0, truncated: false, lines: [] };
   assert.equal(levels(data).changelog, 'watch');
-  assert.match(checks(example(), NOW)[0].text, /^42 commits on develop since v3\.9\.0: 9 feat, 14 fix, 19 other\.$/);
+  assert.match(checks(example(), NOW)[0].text, /^42 Commits auf develop seit v3\.9\.0: 9 Funktionen, 14 Fehlerbehebungen, 19 sonstige\.$/);
 });
 
 test('A section that could not be read is a check of unknown level that says why', () => {
@@ -88,9 +88,9 @@ test('A section that could not be read is a check of unknown level that says why
   data.sections.tag = { state: 'unavailable', error: 'source_error' };
   const list = checks(data, NOW);
   assert.deepEqual([list[0].level, list[4].level], ['unknown', 'unknown']);
-  assert.match(list[4].text, /`gh` is not installed or not signed in/);
-  assert.equal(list[0].text, 'The source could not be read.');
-  assert.equal(summaryText(list), '1 of 6 checks pass. 2 checks could not be read.');
+  assert.match(list[4].text, /`gh` ist nicht installiert oder nicht angemeldet/);
+  assert.equal(list[0].text, 'Die Quelle konnte nicht gelesen werden.');
+  assert.equal(summaryText(list), '1 von 6 Prüfungen bestanden. 2 Prüfungen konnten nicht gelesen werden.');
 });
 
 test('The changelog and acceptance rows keep only what is text and a known shape', () => {
@@ -102,10 +102,10 @@ test('The changelog and acceptance rows keep only what is text and a known shape
   data.sections.acceptance.items.push({ change: '../x', state: 'signed', report: null }, { change: 'odd', state: 'weird', report: 5 });
   const rows = acceptanceRows(data);
   assert.deepEqual(rows.map((row) => [row.change, row.stateText, row.report]), [
-    ['board-filters', 'Unsigned', '2026-12-05-board-filters.md'],
-    ['console-observability', 'Signed', '2026-12-09-console-observability.md'],
-    ['roadmap-view', 'No report', null],
-    ['odd', 'No report', null],
+    ['board-filters', 'Nicht unterschrieben', '2026-12-05-board-filters.md'],
+    ['console-observability', 'Unterschrieben', '2026-12-09-console-observability.md'],
+    ['roadmap-view', 'Kein Bericht', null],
+    ['odd', 'Kein Bericht', null],
   ]);
 });
 
@@ -114,10 +114,10 @@ test('The changelog and acceptance rows keep only what is text and a known shape
 test('The page shows each check with its level and "N of M checks pass", and decides nothing', () => {
   const nodes = releaseNodes(state(example()), NOW);
   const text = textOf(nodes);
-  assert.match(text, /3 of 6 checks pass\./);
-  for (const title of ['Commits since the last tag', 'Unreleased changelog', 'Changes ready to archive', 'Acceptance reports', 'CI on develop', 'Develop against origin']) assert.match(text, new RegExp(title));
-  assert.match(text, /Needs attention/);
-  assert.match(text, /decides nothing/);
+  assert.match(text, /3 von 6 Prüfungen bestanden\./);
+  for (const title of ['Commits seit dem letzten Tag', 'Unveröffentlichte Änderungen', 'Änderungen bereit zur Archivierung', 'Abnahmeberichte', 'CI auf develop', 'Develop im Vergleich zu origin']) assert.match(text, new RegExp(title));
+  assert.match(text, /Aufmerksamkeit nötig/);
+  assert.match(text, /entscheidet nichts/);
   assert.doesNotMatch(text, /ready to release|release is ready|safe to release/i);
   const chips = findAll(nodes, (n) => hasClass(n, 'ds-chip'));
   assert.equal(chips.length, 6, 'one chip with words per check');
@@ -138,16 +138,16 @@ test('Markup in a changelog line stays text', () => {
 });
 
 test('The page says so while loading, when nothing could be read, and when the last refresh failed', () => {
-  assert.match(textOf(releaseNodes({ reply: null, loaded: false, failure: null }, NOW)), /Reading the release checks/);
+  assert.match(textOf(releaseNodes({ reply: null, loaded: false, failure: null }, NOW)), /Prüfungen für die Veröffentlichung werden gelesen/);
   const failed = textOf(releaseNodes({ reply: null, loaded: true, failure: 'The Console did not answer' }, NOW));
-  assert.match(failed, /not available/);
+  assert.match(failed, /nicht verfügbar/);
   assert.match(failed, /nogg api release/);
   const stale = releaseNodes(state(example(), { failure: 'The Console did not answer' }), NOW);
-  assert.match(textOf(stale), /the last refresh failed; showing the last good answer/);
+  assert.match(textOf(stale), /Die letzte Aktualisierung ist fehlgeschlagen/);
   assert.ok(find(stale, (n) => hasClass(n, 'freshness-stale')));
   const down = example();
   for (const name of Object.keys(down.sections)) down.sections[name] = { state: 'unavailable', error: 'source_error' };
-  assert.match(textOf(releaseNodes(state(down), NOW)), /0 of 6 checks pass\. 6 checks could not be read\./);
+  assert.match(textOf(releaseNodes(state(down), NOW)), /0 von 6 Prüfungen bestanden\. 6 Prüfungen konnten nicht gelesen werden\./);
 });
 
 // ---- the page's own reads -------------------------------------------------------------------

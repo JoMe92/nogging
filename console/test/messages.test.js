@@ -46,4 +46,8 @@ test('remaining Console sections share German messages and keep English fallback
   assert.equal(message('inbox.group.decision', {}, 'en'), 'Owner decisions');
   assert.equal(message('inbox.risk.high'), 'Hohes Risiko');
   assert.equal(message('inbox.defer'), 'Zurückstellen');
+  assert.equal(message('discoveries.group.blocked'), 'Blockierend');
+  assert.equal(message('discoveries.group.blocked', {}, 'en'), 'Blocking');
+  assert.equal(message('release.level.ok'), 'Bestanden');
+  assert.equal(message('release.level.ok', {}, 'en'), 'Passes');
 });
