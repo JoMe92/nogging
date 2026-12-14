@@ -14,6 +14,8 @@ The Pi 5 benchmark in `docs/research/console-chat-hub-speech-benchmark.md` is re
 
 **Non-goals:** public or Funnel access; changing login or owner enrollment privileges for existing read-only features; sending to arbitrary sessions, workers or planner conversations; sending automatically after dictation; cloud audio by default; changing dispatch, loops, session wake or inbox behavior; implementing Pi-specific sending in this change.
 
+speech output is out of scope by PO decision 2026-12-14.
+
 ## Decisions
 
 ### 1. Tailscale Serve is the only phone exposure
