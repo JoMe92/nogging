@@ -16,9 +16,15 @@
   Check: console/test/chat.test.js; new console/test/chat-voice.test.js; scripts/console-chat.test.sh.
 
 - [ ] TASK-CVS-004 [complex] [security] [~160 loc: live phone acceptance report, deliberately small] Record an unsigned delivery-host acceptance of phone access, protected sending and local voice dictation.
-  Verify HTTPS and Secure cookie, off-tailnet refusal, no Funnel/public endpoint, login on an enrolled device, short step-up expiry/replay refusal, one confirmed Claude or Codex send with visible reply, and local German dictation that creates an editable draft but sends nothing without confirmation. Record unavailable or failed rows honestly. Keep `Signed-off-by:` blank and do not enable any service beyond this Console's explicit Tailscale Serve mapping.
-  Tests: none (manual phone and delivery-host acceptance; automated behavior is covered in TASK-CVS-001 through TASK-CVS-003).
+  Verify HTTPS on the Console's dedicated port 8443 and a Secure cookie, off-tailnet refusal, no Funnel/public endpoint, preservation of a foreign port 443 mapping, login on an enrolled device, short step-up expiry/replay refusal, one confirmed Claude or Codex send with visible reply, and local German dictation that creates an editable draft but sends nothing without confirmation. Record unavailable or failed rows honestly. Keep `Signed-off-by:` blank and do not enable any service beyond this Console's explicit Tailscale Serve mapping.
+  Tests: none (manual phone and delivery-host acceptance; automated behavior is covered in TASK-CVS-001 through TASK-CVS-003 and TASK-CVS-005).
   Check: scripts/docs-site.test.sh.
+
+## 5. Dedicated Console phone port
+
+- [ ] 5.1 TASK-CVS-005 [complex] [security] [~240 loc: security fix for live-host port collision] Keep Console phone access available on its dedicated Tailscale HTTPS port when another app owns the default port. Accept a verified empty Serve configuration; preserve mappings on other ports; refuse conflicts or public Funnel state on the Console port without mutation; include the port in the generated URL and HTTPS Host/Origin checks. Update `docs/console.md` and `docs/security-model.md` with the port and ownership behavior.
+  Tests: small (empty Serve state, dedicated-port URL and Host/Origin checks, foreign mapping preservation); medium (stub Tailscale CLI: enable beside a foreign port 443 mapping, enable from empty state, refuse a conflicting port 8443 mapping without mutation, disable removes only the Console port).
+  Check: console/test/tailscale-serve.test.js; console/test/service.test.js; console/test/login.test.js; scripts/console.test.sh.
 
 ## Dependency contract
 
@@ -26,7 +32,8 @@ Explicit Beads edges (`A <- B` means A depends on B):
 
 - TASK-CVS-002 <- TASK-CVS-001, TASK-CMF-007.
 - TASK-CVS-003 <- TASK-CVS-002.
-- TASK-CVS-004 <- TASK-CVS-001, TASK-CVS-002, TASK-CVS-003.
+- TASK-CVS-004 <- TASK-CVS-001, TASK-CVS-002, TASK-CVS-003, TASK-CVS-005.
+- TASK-CVS-005 <- TASK-CVS-001.
 - Existing deferred TASK-PPR-006 <- TASK-CVS-001, TASK-CVS-002 (Pi-specific message parsing and delivery remain in `pi-orchestrator`).
 
 The prerequisite relationships are wired explicitly after materialization. A shared change association or task-list order does not create a blocker.

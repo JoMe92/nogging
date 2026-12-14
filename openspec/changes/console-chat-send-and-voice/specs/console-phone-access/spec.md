@@ -2,22 +2,31 @@
 
 ### Requirement: Phone access uses tailnet-only HTTPS
 
-The Console SHALL support operator-managed Tailscale Serve HTTPS for phone
-access while its application listener stays on loopback. Access SHALL be tailnet
-only, use Secure cookies and validate the expected host. Setup SHALL never enable
-Funnel or a public bind and SHALL fail closed if HTTPS cannot be verified.
-Disabling access SHALL remove only this Console's Serve mapping; loopback and
-unrelated Tailscale configuration SHALL remain unchanged.
+The Console SHALL serve phone access through HTTPS on dedicated Tailscale port
+8443 while the app listens only on loopback. The endpoint SHALL be tailnet-only,
+verify host and port, use Secure cookies, accept a valid empty Serve state, and
+never enable Funnel or public binds. Setup and disable SHALL preserve unrelated
+mappings and refuse port 8443 conflicts.
 
-#### Scenario: The operator enables phone access on a healthy tailnet
+#### Scenario: The operator enables phone access beside another app on port 443
 
-- **WHEN** the operator enables access and Tailscale Serve provides the expected tailnet HTTPS name
-- **THEN** a tailnet phone reaches the Console over HTTPS through its loopback listener and receives a Secure session cookie
+- **WHEN** the operator enables access and port 443 already has another root mapping
+- **THEN** Tailscale Serve maps the Console loopback listener at the root on HTTPS port 8443, leaves the port 443 mapping unchanged, and the Console uses its port-bearing tailnet URL with a Secure session cookie
+
+#### Scenario: The operator enables phone access with an empty Serve configuration
+
+- **WHEN** Tailscale reports a valid Serve configuration with no existing handlers
+- **THEN** the Console configures and verifies its port 8443 mapping without treating the empty state as unknown
 
 #### Scenario: Tailscale or HTTPS is unavailable
 
 - **WHEN** Tailscale is missing, Serve is unavailable or the HTTPS name cannot be verified
 - **THEN** setup reports the reason and creates no public listener or Funnel configuration
+
+#### Scenario: The Console's dedicated port is already owned
+
+- **WHEN** another Serve mapping or public Funnel state conflicts with the Console root mapping on port 8443
+- **THEN** setup refuses without changing any Serve or Funnel configuration
 
 #### Scenario: An off-tailnet client attempts access
 
@@ -32,4 +41,4 @@ unrelated Tailscale configuration SHALL remain unchanged.
 #### Scenario: The operator disables phone access
 
 - **WHEN** the operator disables the Console Serve endpoint
-- **THEN** only this Console's Serve mapping is removed, unrelated Tailscale Serve configuration remains intact, and loopback access continues
+- **THEN** only this Console's root mapping on port 8443 is removed, mappings on other ports remain intact, and loopback access continues

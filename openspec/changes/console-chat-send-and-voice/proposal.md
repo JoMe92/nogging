@@ -7,6 +7,7 @@ The Console can read the Orchestration Agent conversation but cannot reply from 
 ## What Changes
 
 - Serve phone access through Tailscale Serve over HTTPS, restricted to the tailnet; never configure Tailscale Funnel or a public listener.
+- Give the Console its own Tailscale HTTPS port so an existing app on the default root port does not block phone access; accept a verified empty Serve configuration and preserve every unrelated mapping.
 - Let an enrolled device reauthenticate for a short period and send a confirmed text message to the selected supported orchestrator conversation, with bounded input, delivery status and an audit record that does not retain message text.
 - Add local German voice dictation to the message composer. Use a German-capable local streaming recognizer supported by the Pi benchmark; do not save audio and never send a dictated message without the existing confirmation.
 - Keep cloud speech recognition unavailable by default. If enabled later by the Product Owner, it remains a per-use opt-in fallback and receives only the current utterance.
@@ -24,4 +25,4 @@ The Console can read the Orchestration Agent conversation but cannot reply from 
 
 ## Impact
 
-Console service setup, authentication and owner-device checks, chat actions and composer, local speech recognition, tests, and `docs/console.md` and `docs/security-model.md`. The change does not add a public listener, Tailscale Funnel, automatic send on speech recognition, or changes to dispatch, loops, session wake or inbox behavior. Pi-specific Console sending remains in deferred TASK-PPR-006 and must use the same phone-access and step-up gates when resumed.
+Console service setup, authentication and owner-device checks, chat actions and composer, local speech recognition, tests, and `docs/console.md` and `docs/security-model.md`. Console phone access uses its own HTTPS port and does not take over a root mapping on another port. The change does not add a public listener, Tailscale Funnel, automatic send on speech recognition, or changes to dispatch, loops, session wake or inbox behavior. Pi-specific Console sending remains in deferred TASK-PPR-006 and must use the same phone-access and step-up gates when resumed.
