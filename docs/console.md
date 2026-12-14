@@ -299,7 +299,7 @@ copy afterwards.
 **Choosing the recognizer.** The Console ships no model and downloads none, ever, on microphone
 use. The operator installs a German-capable local streaming recognizer (for example the Moonshine
 German streaming runtime or Parakeet TDT through sherpa-onnx, which the
-[Pi 5 speech benchmark](research/console-chat-hub-speech-benchmark.md) timed) and records it in
+Pi 5 speech benchmark (`docs/research/console-chat-hub-speech-benchmark.md` in the Nogging repository) timed) and records it in
 `voice.json` in the Console state directory:
 
 ```json
