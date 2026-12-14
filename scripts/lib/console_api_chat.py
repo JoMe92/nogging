@@ -1,4 +1,8 @@
-"""Read a bounded text transcript for one recorded Claude or Codex orchestrator.
+"""Read a bounded text transcript for one recorded supervised Claude, Codex or Pi session.
+
+Eligible records are Orchestrator, Planning, Lead and specialist sessions. A Pi record is read only
+from its recorded ``pi_session_file``, named for its ``pi_session_id`` and whose session header
+names that ID and the recorded working directory; nothing is searched, and any mismatch fails closed.
 
 This module receives the canonical session records from ``scripts/nogg`` and has no path back to
 its writer. It reads only the selected record's runtime transcript, never a pane, and returns a
@@ -23,6 +27,19 @@ MAX_GAP_BYTES = 256 * 1024
 MAX_MESSAGE_BYTES = 12 * 1024
 MAX_LINE_BYTES = 256 * 1024
 MAX_CODEX_FILES = 2000
+PI_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+CHAT_ROLES = frozenset({"orchestrator", "planning", "lead"})
+IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
+
+
+def eligible(record: Any) -> bool:
+    """A recorded Orchestrator, Planning, Lead or specialist session of a supported runtime."""
+    if not isinstance(record, dict):
+        return False
+    role = record.get("role") or "lead"
+    agent = record.get("agent") or "claude"
+    return (isinstance(role, str) and (role in CHAT_ROLES or role.startswith("specialist"))
+            and agent in IDENTITY_FIELD)
 
 
 class ChatUnavailable(Exception):
@@ -125,6 +142,38 @@ def codex_message(row: Any) -> dict | None:
     return {"sender": "owner" if role == "user" else "agent", "text": text} if text.strip() else None
 
 
+def pi_message(row: Any) -> dict | None:
+    if not isinstance(row, dict) or row.get("type") != "message":
+        return None
+    message = row.get("message") if isinstance(row.get("message"), dict) else {}
+    role = message.get("role")
+    if role not in ("user", "assistant"):
+        return None
+    text = _content_text(message.get("content"))
+    return {"sender": "owner" if role == "user" else "agent", "text": text} if text.strip() else None
+
+
+def _pi_path(record: dict, identity: str, working_dir: str) -> Path:
+    """The exact recorded Pi transcript, or refusal: no directory is searched."""
+    recorded = record.get("pi_session_file")
+    if not isinstance(recorded, str) or not recorded.startswith("/"):
+        raise ChatUnavailable("pi_identity_unverified")
+    path = Path(recorded)
+    if not path.name.endswith(f"_{identity}.jsonl") or ".." in path.parts:
+        raise ChatUnavailable("pi_identity_unverified")
+    first = _read_at(path, 0, 16 * 1024).split(b"\n", 1)[0]
+    try:
+        header = json.loads(first.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ChatUnavailable("pi_identity_unverified") from None
+    cwd = header.get("cwd") if isinstance(header, dict) else None
+    if (not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != identity
+            or not isinstance(cwd, str) or os.path.realpath(cwd) != os.path.realpath(working_dir)
+            or header.get("parentSession")):
+        raise ChatUnavailable("pi_identity_unverified")
+    return path
+
+
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True) -> list[dict]:
     result = []
     offset = 0
@@ -202,12 +251,16 @@ def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path |
 
 def _source(record: dict, *, home: Path, codex_home: Path) -> tuple[Path, Callable]:
     agent = record.get("agent") or "claude"
-    identity = record.get("claude_session_id") if agent == "claude" else record.get("codex_thread_id")
+    identity = record.get(IDENTITY_FIELD.get(agent, ""))
     working_dir = record.get("working_dir")
-    if agent not in {"claude", "codex"} or not isinstance(identity, str) or not UUID.fullmatch(identity):
-        raise ChatUnavailable("transcript_unavailable")
+    if agent not in IDENTITY_FIELD or not isinstance(identity, str):
+        raise ChatUnavailable("pi_identity_unverified" if agent == "pi" else "transcript_unavailable")
+    if not (PI_SESSION_ID if agent == "pi" else UUID).fullmatch(identity):
+        raise ChatUnavailable("pi_identity_unverified" if agent == "pi" else "transcript_unavailable")
     if not isinstance(working_dir, str) or not working_dir.startswith("/"):
         raise ChatUnavailable("transcript_unavailable")
+    if agent == "pi":
+        return _pi_path(record, identity, working_dir), pi_message
     if agent == "claude":
         project = re.sub(r"[^A-Za-z0-9]", "-", working_dir)
         return home / ".claude" / "projects" / project / f"{identity}.jsonl", claude_message
@@ -223,7 +276,7 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
     if not isinstance(name, str) or not SESSION_NAME.fullmatch(name):
         raise ChatUnavailable("unknown_session")
     record = next((item for item in records if isinstance(item, dict) and item.get("name") == name), None)
-    if not isinstance(record, dict) or record.get("role") != "orchestrator":
+    if not eligible(record):
         raise ChatUnavailable("unknown_session")
     path, adapter = _source(record, home=home, codex_home=codex_home)
     size = _size(path)
@@ -245,9 +298,8 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
     current = latest["cursor"] if latest else 0
     floor = messages[0]["cursor"] if messages else 0
     agent = record.get("agent") or "claude"
-    snapshot = {"identity": {"session": name, "agent": agent,
-                              "conversation": record.get("claude_session_id") if agent == "claude"
-                              else record.get("codex_thread_id")},
+    snapshot = {"identity": {"session": name, "agent": agent, "role": record.get("role") or "lead",
+                              "conversation": record.get(IDENTITY_FIELD[agent])},
                 "first": first, "messages": messages, "latest": latest, "cursor": current,
                 "floor": floor, "truncated": size > MAX_SNAPSHOT_BYTES or len(messages) >= MAX_SNAPSHOT_MESSAGES}
     if cursor is None:

@@ -731,7 +731,11 @@ only when the reader is already at the bottom; while reviewing older messages,
 the view preserves the scroll position and shows the unread count. Desktop
 updates preserve the reading position. The view has no composer or session
 control, and its GET-only routes never send, steer, wake, stop or launch a
-session. The server reads Claude JSONL or Codex rollout records only through
+session. A "Read conversation" link on the session list and session page opens
+the same view for any recorded Orchestrator, Planning, Lead or specialist
+session; each has its own unread cursor, and a Pi conversation opens only when
+its transcript matches the recorded session exactly (console-api.md#chat).
+The server reads Claude JSONL, Codex rollout or Pi session records only through
 the read-only nogg api chat boundary; it never scrapes a terminal pane or
 reads another session's transcript. See the Console API, console-api.md#chat.
 
