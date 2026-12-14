@@ -455,11 +455,13 @@ Owner asks. The audit trail is kept and may be deleted by hand. See [Dashboard](
 
 ## The Console
 
-`nogg console` is optional and, in this version, read-only. It needs a login on every
-bind, loopback included: a browser trades a one-time code, printed only on the operator's
-terminal, for a signed cookie. It checks `Host` and `Origin`, answers `GET` and `HEAD`
-plus the login `POST`, sends a strict content security policy, and learns Nogging's state
-only through `nogg api`. See [Console](console.md).
+`nogg console` is optional and needs a login on every bind, loopback included: a browser
+trades a one-time code, printed only on the operator's terminal, for a signed cookie. It
+checks `Host` and `Origin`, answers `GET` and `HEAD` plus the login `POST`, sends a strict
+content security policy, and learns Nogging's state only through `nogg api`. For phone
+access, the application stays on loopback behind the explicitly configured Tailscale Serve
+HTTPS mapping; the Console checks its expected tailnet host and Origin and sets a `Secure`
+cookie. See [Console](console.md).
 
 The operator-terminal proof and shared secret file-mode check live in
 `scripts/lib/operator_terminal.py`, with their tests in `scripts/lib/operator_terminal_test.py`.
@@ -477,7 +479,7 @@ Who can do what:
 
 | Who | Login link, network bind, always-on service |
 |---|---|
-| The operator at a login terminal (console or SSH): caller class `operator` | May print a login link (valid 10 minutes, only to a terminal), bind a literal private address with `--bind`, rotate the secret, and enable or disable the service (`nogg console service enable`), which records the address and runs `systemctl --user enable --now` |
+| The operator at a login terminal (console or SSH): caller class `operator` | May print a login link (valid 10 minutes, only to a terminal), bind a literal private address with `--bind`, rotate the secret, enable or disable the service (`nogg console service enable`), and explicitly manage its Tailscale Serve mapping (`nogg console service tailscale enable|disable`) |
 | The Orchestration Agent: caller class `orchestrator` | Allowed all of it since the Product Owner decision of 2026-12-10, on the same private addresses. Its link is printed once on standard output, terminal or not, lives 5 minutes, and replaces its previous one. Every act lands in the audit file |
 | A proven supervised session (Lead, planner, specialist, loop): caller class `session` | Refused for all of it: nothing is bound, no code or secret is created, no unit is rendered and `systemctl` is never called. May not disable the service |
 | A process without a proof (a pipe for standard input, `nohup`, `setsid`, a pane of the shared tmux or herdr server outside the orchestrator, a session name set in the environment, a process inside two sessions' trees): caller class `unknown` | Refused. `nogg api caller`, which the command runs from its own process, decides the class from the ancestry-proven session record, never from an environment variable or a flag |
@@ -491,6 +493,20 @@ unit. The operator-only gate is a policy governing Nogging's own command path, n
 an enforcement boundary against agents sharing the operator's user account. File modes,
 record checks and the service cgroup check do not prevent that user from changing the
 record or unit outside the gated command.
+
+For phone access, `nogg console service tailscale enable` configures only the Tailscale Serve
+HTTPS root path and proxies it to the loopback listener. It verifies Tailscale's reported
+HTTPS mapping before success. Neither the Console nor its service invokes Funnel or opens a
+public bind. `service tailscale disable` turns off only that path; `service disable` removes
+the mapping first, then stops the local service. Other Serve paths remain untouched. If HTTPS
+is unavailable, Tailscale is not connected, the expected tailnet DNS name cannot be verified,
+or the root path is already owned by another mapping, enable refuses and does not fall back to
+HTTP.
+
+The HTTPS host comes from the connected node's Tailscale DNS identity and is stored in the
+private Console service record. Requests with another Host or an HTTP Origin are refused before
+login or route handling. Session and enrolled-device cookies both receive `Secure` on this
+path; local loopback continues to work over HTTP without that attribute.
 
 **The service's file system is confined, which narrows mistakes but stops no attacker.** The
 unit runs with `NoNewPrivileges=yes`, `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`,
@@ -559,8 +575,8 @@ intent: every descendant of the orchestrator's session process (its subagents, i
 a command that injected content made it run) gets the class `orchestrator`. The Product
 Owner accepted this because:
 
-- the Console is read-only in this version, and the private address list keeps it off
-  public networks;
+- the Console is read-only in this version, and phone access uses Tailscale Serve on the
+  tailnet with no Funnel or public bind;
 - the orchestrator already runs as the operator's user without a command fence, so it could
   already read the secret or write a code file; the gate only closed Nogging's own path;
 - every act lands in `.nogging/state/console/audit.jsonl` and `nogg console service status`,

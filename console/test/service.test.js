@@ -10,6 +10,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../bin/nogg-console.js';
+import { createLoginCode } from '../server/login-codes.js';
 import {
   EX_CONFIG, readRecord, renderUnit, ServiceRefused, slugify, UNIT_TEMPLATE, unitDir, unitName, unitValue,
   writableParentProblem, writeRecord,
@@ -319,6 +320,11 @@ test('Tailscale Serve enables verified HTTPS on the loopback service and disable
     const status = io(h);
     assert.equal(await main(['service', 'tailscale', 'status'], status), 0);
     assert.match(status.lines.out.join('\n'), /enabled, verified HTTPS.*tailnet only/);
+    writeFileSync(join(h.env.STUB_TAILSCALE_DIR, 'public'), '');
+    const publicStatus = io(h);
+    assert.equal(await main(['service', 'tailscale', 'status'], publicStatus), 0);
+    assert.match(publicStatus.lines.out.join('\n'), /public Funnel exposure.*disable Funnel/);
+    rmSync(join(h.env.STUB_TAILSCALE_DIR, 'public'));
 
     const disabled = io(h);
     assert.equal(await main(['service', 'disable'], disabled), 0, disabled.lines.err.join('\n'));
@@ -476,6 +482,43 @@ test('service run serves exactly the recorded address, prints no link, and stops
     run.signals.emit('SIGTERM');
     assert.equal(await serving, 0);
     assert.doesNotMatch(run.lines.out.join('\n'), /#login=/);
+  } finally {
+    h.remove();
+  }
+});
+
+test('service run behind Tailscale Serve checks the HTTPS host and sets Secure login cookies', async () => {
+  const h = host(OPERATOR);
+  try {
+    const probe = io(h, { isTTY: false });
+    const probing = main(['serve', '--port', '0'], probe);
+    const port = Number((await probe.firstLine).match(/:(\d+)\/$/)[1]);
+    probe.signals.emit('SIGTERM');
+    assert.equal(await probing, 0);
+    writeRecord(h.stateDir, {
+      schema: 1, bind: '127.0.0.1', port, unit: h.unit, at: 'x', serveHost: 'console.tailnet.ts.net',
+    });
+    const { code } = createLoginCode(h.stateDir, { now: () => T0 });
+    const run = io(h, { readCgroup: () => `0::/user.slice/user@1000.service/app.slice/${h.unit}\n` });
+    const serving = main(['service', 'run'], run);
+    assert.equal(await run.firstLine, `Nogging Console listening on http://127.0.0.1:${port}/`);
+
+    const accepted = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net' } });
+    assert.equal(accepted.status, 200);
+    const wrongHost = await send({ port, path: '/', headers: { host: 'attacker.example' } });
+    assert.equal(wrongHost.status, 421);
+    const wrongOrigin = await send({ port, path: '/', headers: { host: 'console.tailnet.ts.net', origin: `http://console.tailnet.ts.net` } });
+    assert.equal(wrongOrigin.status, 403);
+
+    const body = JSON.stringify({ code });
+    const login = await send({ port, method: 'POST', path: '/api/v1/login', body, headers: {
+      host: 'console.tailnet.ts.net', origin: 'https://console.tailnet.ts.net', 'content-type': 'application/json',
+      'content-length': Buffer.byteLength(body),
+    } });
+    assert.equal(login.status, 200);
+    assert.match(login.headers['set-cookie'][0], /; Secure/);
+    run.signals.emit('SIGTERM');
+    assert.equal(await serving, 0);
   } finally {
     h.remove();
   }

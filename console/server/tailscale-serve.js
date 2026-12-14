@@ -123,12 +123,15 @@ export async function tailscaleStatus(_options, ctx) {
     return { enabled: false };
   }
   const inspected = serveMapping(await statusText(ctx), record.serveHost);
+  const publicFunnel = funnelIsPublic(await funnelText(ctx), record.serveHost);
   const target = `http://127.0.0.1:${record.port}`;
-  const active = inspected.ok && inspected.handler?.Proxy === target;
+  const active = inspected.ok && inspected.handler?.Proxy === target && !publicFunnel;
   ctx.out(active
     ? `Console Tailscale Serve: enabled, verified HTTPS at https://${record.serveHost}/ -> ${target}; tailnet only.`
-    : `Console Tailscale Serve: configured for ${record.serveHost}, but the expected HTTPS mapping is unavailable or changed; no public fallback is used.`);
-  return { enabled: active, host: record.serveHost, target };
+    : publicFunnel
+      ? `Console Tailscale Serve: public Funnel exposure is reported for ${record.serveHost}; disable Funnel. No public exposure is configured by Nogging.`
+      : `Console Tailscale Serve: configured for ${record.serveHost}, but the expected HTTPS mapping is unavailable or changed; no public fallback is used.`);
+  return { enabled: active, publicFunnel, host: record.serveHost, target };
 }
 
 export async function tailscaleDisable(_options, ctx) {
