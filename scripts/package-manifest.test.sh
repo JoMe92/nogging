@@ -14,16 +14,6 @@ cd "$snapshot"
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
-# The dashboard's fonts, licence and logo are copies: docs/assets is not packaged.
-for asset in \
-  fonts/OFL.txt fonts/poppins-latin-400-normal.woff2 fonts/poppins-latin-500-normal.woff2 \
-  fonts/poppins-latin-600-normal.woff2 fonts/poppins-latin-700-normal.woff2 \
-  images/apple-touch-icon.png images/favicon.svg images/nogging-mark.svg images/nogging-mark-dark.svg
-do
-  cmp "docs/assets/$asset" "scripts/dashboard/$asset" \
-    || fail "scripts/dashboard/$asset drifted from docs/assets/$asset"
-done
-
 node <<'NODE'
 const pkg = require('./package.json');
 const broad = new Set(['bin', 'docs', 'scripts', 'templates', '.agents']);
@@ -34,7 +24,7 @@ for (const entry of pkg.files) {
 }
 NODE
 
-npm pack --dry-run --json >"$pack_json"
+npm_config_cache="$snapshot/.npm-cache" npm pack --dry-run --json >"$pack_json"
 
 node - "$pack_json" <<'NODE'
 const fs = require('fs');
@@ -69,13 +59,21 @@ for (const dir of manifest.verbatimDirs) {
   walk(dir.from);
 }
 
-// The installer writes no dashboard unit: `nogg dashboard service enable` is its only writer.
+// The retired dashboard shim remains only to refuse old commands and clean old exposure.
 const dashboardUnits = manifest.systemd.filter(item => /dashboard/.test(item.from) || /dashboard/.test(item.to));
 if (dashboardUnits.length) {
   throw new Error(`manifest.systemd must not render a dashboard unit: ${dashboardUnits.map(i => i.to).join(', ')}`);
 }
-if (!manifest.verbatim.includes('scripts/lib/dashboard_service.py')) {
-  throw new Error('scripts/lib/dashboard_service.py must ship with init and update');
+if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
+  throw new Error('scripts/lib/dashboard_retired.py must ship with init and update');
+}
+if (manifest.verbatim.includes('scripts/lib/dashboard_service.py') ||
+    manifest.verbatimDirs.some(item => item.from === 'scripts/dashboard')) {
+  throw new Error('retired dashboard implementation and shell must not ship');
+}
+if (!manifest.retired.some(item => item.path === 'scripts/dashboard') ||
+    !manifest.retired.some(item => item.path === 'scripts/lib/dashboard_service.py')) {
+  throw new Error('update must retire the old dashboard shell and service module');
 }
 
 const missing = [...new Set(required)].filter(path => !packed.has(path));

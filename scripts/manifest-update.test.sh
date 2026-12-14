@@ -313,6 +313,71 @@ try {
     updateRetired(dir);
     assert.deepStrictEqual(snapshot(dir), after);
   });
+
+  check('An unmodified retired directory is removed while local files are reported and kept', () => {
+    const dir = path.join(work, `retired-tree-${++count}`);
+    const tree = 'scripts/dashboard';
+    fs.mkdirSync(path.join(dir, tree), { recursive: true });
+    fs.mkdirSync(path.join(dir, '.nogging'), { recursive: true });
+    const paths = [`${tree}/index.html`, `${tree}/app.js`];
+    fs.writeFileSync(path.join(dir, paths[0]), 'old page\n');
+    fs.writeFileSync(path.join(dir, paths[1]), 'consumer edit\n');
+    fs.writeFileSync(path.join(dir, `${tree}/local.js`), 'consumer file\n');
+    store.writeManifest(dir, { manifest_version: 1, nogging_version: 'old', files: {
+      [paths[0]]: store.sha256('old page\n'), [paths[1]]: store.sha256('old app\n'),
+    } });
+    const manifest = require(path.join(root, 'bin/lib/manifest'));
+    const old = manifest.retired;
+    manifest.retired = [{ path: tree }];
+    try {
+      const installedManifest = store.readManifest(dir);
+      const ctx = {
+        targetRoot: dir, dryRun: false, force: false, installedManifest,
+        warnings: [], log: new fsops.ChangeLog(),
+        nextInstalledManifest: { ...installedManifest, files: { ...installedManifest.files } },
+      };
+      install.retireFiles(ctx);
+      assert.ok(!fs.existsSync(path.join(dir, paths[0])));
+      assert.strictEqual(fs.readFileSync(path.join(dir, paths[1]), 'utf8'), 'consumer edit\n');
+      assert.strictEqual(fs.readFileSync(path.join(dir, `${tree}/local.js`), 'utf8'), 'consumer file\n');
+      assert.deepStrictEqual(ctx.review, [{ kind: 'retired', path: paths[1] }]);
+      assert.deepStrictEqual(Object.keys(ctx.nextInstalledManifest.files), [paths[1]]);
+    } finally {
+      manifest.retired = old;
+    }
+  });
+
+  check('Update and remove put dashboard disable first while its unit is enabled', () => {
+    const bin = path.join(work, `systemctl-${++count}`);
+    fs.mkdirSync(bin);
+    const systemctl = path.join(bin, 'systemctl');
+    fs.writeFileSync(systemctl, '#!/bin/sh\n[ "$2" = is-enabled ] && { echo enabled; exit 0; }\nexit 3\n',
+      { mode: 0o755 });
+    const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    for (const command of ['update', 'remove']) {
+      const items = nextsteps.nextStepItems(ctx, command, [], env);
+      assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
+    }
+  });
+
+  check('Update and remove put dashboard disable first while its unit is active but disabled', () => {
+    const bin = path.join(work, `systemctl-${++count}`);
+    fs.mkdirSync(bin);
+    const systemctl = path.join(bin, 'systemctl');
+    fs.writeFileSync(systemctl,
+      '#!/bin/sh\n[ "$2" = is-enabled ] && { echo disabled; exit 1; }\n' +
+      '[ "$2" = is-active ] && { echo active; exit 0; }\nexit 3\n',
+      { mode: 0o755 });
+    const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    for (const command of ['update', 'remove']) {
+      const items = nextsteps.nextStepItems(ctx, command, [], env);
+      assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
+    }
+  });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }

@@ -464,8 +464,8 @@ if command -v npm >/dev/null 2>&1; then
     pkg="$pack/package"
     check "npm pack ships the operator-terminal security module" \
       test -f "$pkg/scripts/lib/operator_terminal.py"
-    check "packed dashboard security imports the operator-terminal module" \
-      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_security"
+    check "packed dashboard retirement module imports" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_retired"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
@@ -1060,6 +1060,46 @@ PY
     check "packed update with no changes writes no .nogging-new" \
       [ -z "$(find "$packrepo" -name '*.nogging-new' -not -path '*/.git/*' | head -1)" ]
     check "packed update keeps the brief hooks at one each" brief_entries_installed 1
+
+    # A previous release's standalone dashboard is retired by the packed update.
+    # One unchanged file is removed, a consumer edit is retained and reported, and
+    # an enabled old unit puts the disable command first in the update steps.
+    mkdir -p "$packrepo/scripts/dashboard/views" "$work/dashboard-update-bin"
+    printf 'old dashboard shell\n' > "$packrepo/scripts/dashboard/index.html"
+    printf 'consumer dashboard edit\n' > "$packrepo/scripts/dashboard/views/custom.js"
+    node - "$manifest" "$packrepo" "$root" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const store = require(path.join(process.argv[4], 'bin/lib/manifest-store'));
+const [manifestPath, target] = process.argv.slice(2, 4);
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+manifest.files['scripts/dashboard/index.html'] = store.hashFile(path.join(target, 'scripts/dashboard/index.html'));
+manifest.files['scripts/dashboard/views/custom.js'] = store.sha256('upstream dashboard view\n');
+fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+NODE
+    dashboard_unit="nogg-dashboard-$(basename "$packrepo" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//').service"
+    cat > "$work/dashboard-update-bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+if [[ "${2:-}" == is-enabled && "${3:-}" == "${DASHBOARD_UNIT:?}" ]]; then
+  echo enabled
+  exit 0
+fi
+echo disabled
+exit 3
+STUB
+    chmod +x "$work/dashboard-update-bin/systemctl"
+    rc=0
+    upd_out=$(cd "$packrepo" && PATH="$work/dashboard-update-bin:$PATH" DASHBOARD_UNIT="$dashboard_unit" \
+      node "$pkg/bin/cli.js" update --no-systemd 2>&1) || rc=$?
+    check "packed dashboard retirement update exits successfully" [ "$rc" -eq 0 ]
+    check "packed update removes an unmodified old dashboard file" \
+      test ! -e "$packrepo/scripts/dashboard/index.html"
+    check "packed update keeps and reports a modified old dashboard file" \
+      bash -c 'grep -qF "consumer dashboard edit" "$1/scripts/dashboard/views/custom.js" && grep -qF "scripts/dashboard/views/custom.js — retired upstream; kept" <<< "$2"' _ "$packrepo" "$upd_out"
+    check "packed update keeps the modified dashboard baseline" \
+      node -e "process.exit(require('$manifest').files['scripts/dashboard/views/custom.js'] ? 0 : 1)"
+    check "packed update lists dashboard disable first while its unit is enabled" \
+      bash -c 'first=$(sed -n "/^Next steps$/ { n; p; q; }" <<< "$1"); [[ "$first" == *"./scripts/nogg dashboard service disable"* ]]' _ "$upd_out"
 
     # TASK-DRO-006, "Upgrade preserves a stopped Codex selection": the package ships the Codex
     # orchestrator payload, and update and remove keep a saved Codex/happier selection, its

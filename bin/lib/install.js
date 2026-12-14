@@ -115,24 +115,39 @@ function retireFiles(ctx) {
   prepareInstalledManifest(ctx);
   ctx.log.setClass('tools');
   ctx.retiredGone = new Set();
+  function removeEmptyTree(abs) {
+    let entries;
+    try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch (_) { return; }
+    for (const entry of entries) if (entry.isDirectory()) removeEmptyTree(path.join(abs, entry.name));
+    try { if (fs.readdirSync(abs).length === 0) fs.rmdirSync(abs); } catch (_) {}
+  }
   for (const { path: rel } of manifest.retired) {
     const abs = path.join(ctx.targetRoot, rel);
-    if (!fs.existsSync(abs)) {
-      delete ctx.nextInstalledManifest.files[rel];
-      ctx.retiredGone.add(rel);
-      continue;
+    const directory = fs.existsSync(abs) && fs.lstatSync(abs).isDirectory();
+    const prefix = `${rel.replace(/\/$/, '')}/`;
+    const candidates = directory
+      ? Object.keys(ctx.installedManifest.files).filter(file => file.startsWith(prefix))
+      : [rel];
+    for (const file of candidates) {
+      const fileAbs = path.join(ctx.targetRoot, file);
+      if (!fs.existsSync(fileAbs)) {
+        delete ctx.nextInstalledManifest.files[file];
+        ctx.retiredGone.add(file);
+        continue;
+      }
+      const curDigest = manifestStore.hashFile(fileAbs);
+      const recorded = manifestStore.getRecordedDigest(ctx.installedManifest, file);
+      if (recorded && curDigest === recorded) {
+        if (!ctx.dryRun) fs.unlinkSync(fileAbs);
+        delete ctx.nextInstalledManifest.files[file];
+        ctx.retiredGone.add(file);
+        ctx.log.add('remove', file, 'retired');
+        continue;
+      }
+      ctx.log.add('keep', file, 'retired, modified');
+      (ctx.review ||= []).push({ kind: 'retired', path: file });
     }
-    const curDigest = manifestStore.hashFile(abs);
-    const recorded = manifestStore.getRecordedDigest(ctx.installedManifest, rel);
-    if (recorded && curDigest === recorded) {
-      if (!ctx.dryRun) fs.unlinkSync(abs);
-      delete ctx.nextInstalledManifest.files[rel];
-      ctx.retiredGone.add(rel);
-      ctx.log.add('remove', rel, 'retired');
-      continue;
-    }
-    ctx.log.add('keep', rel, 'retired, modified');
-    (ctx.review ||= []).push({ kind: 'retired', path: rel });
+    if (directory && !ctx.dryRun) removeEmptyTree(abs);
   }
 }
 

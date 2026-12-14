@@ -56,17 +56,20 @@ class NoggingCallers(unittest.TestCase):
             systemd.mkdir()
             self.assertEqual(app.read_login_cgroup(proc, systemd), "0::/init.scope\n")
 
-    def test_doctor_checks_secret_mode_through_the_shared_module(self):
+    def test_doctor_names_a_leftover_dashboard_secret_without_fixing_it(self):
         app = nogg()
         with tempfile.TemporaryDirectory() as temp:
-            secret = Path(temp) / "secret"
+            state = Path(temp) / "state"
+            state.mkdir()
+            secret = state / "secret"
             secret.write_text("old secret")
-            secret.chmod(0o644)
-            with mock.patch.object(app, "dashboard_secret_path", return_value=secret):
-                warnings = app.dashboard_secret_diagnostics()
-            self.assertEqual(len(warnings), 1)
-            self.assertIn("0644", warnings[0])
-            self.assertIn("0600", warnings[0])
+            paths = app.dashboard_retired_module().Paths(state, Path(temp) / "units", "repo")
+            with mock.patch.object(app, "dashboard_retired_paths", return_value=paths):
+                warnings, notes = app.dashboard_diagnostics()
+            self.assertEqual(warnings, [])
+            self.assertEqual(len(notes), 1)
+            self.assertIn("nogg dashboard service disable", notes[0])
+            self.assertTrue(secret.exists())
 
 
 if __name__ == "__main__":
