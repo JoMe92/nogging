@@ -9536,6 +9536,27 @@ def console_insights_data(api, now_fn):
         now=now_fn)
     return insights.insights_data(source)
 
+def console_work_record_command(api, signals, name, now_fn):
+    """`nogg api work-record <id>` (TASK-CDB-003): one Bead's commits, sessions on this host,
+    known tokens and test time. A malformed id is `unknown_ticket` before any process starts."""
+    import console_api_work_record as wr
+    try:
+        bead_id = wr.check_id(name)
+    except wr.UnknownTicket:
+        print(json.dumps(api.envelope(error={"code": "unknown_ticket", "message": "no ticket has that id"},
+                                      now=now_fn), ensure_ascii=False))
+        return 1
+    home = ORCHESTRATOR_HOME
+    data = wr.work_record_data(bead_id, wr.WorkRecordSources(
+        commits=lambda: wr.read_commits(usage_report_module(), home, bead_id),
+        sessions=lambda: [rec for _, rec in session_records(orchestrator_sessions_dir())],
+        tokens=lambda: wr.read_tokens(collect_store(), usage_report_module(), bead_id),
+        tests=lambda: testing_modules()[1].read_records(TEST_STATE),
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets),
+        now=now_fn))
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
+
 def console_delivery_sources(api, now_fn):
     """The readers of the delivery document, shared by `nogg api delivery` and `nogg api release`."""
     import console_api_delivery as delivery
@@ -10669,8 +10690,10 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = console_api_modules()
     import session_signals as signals
-    records = [rec for _, rec in session_records(canonical_sessions_dir())]
     now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    if verb == "work-record":
+        return console_work_record_command(api, signals, name, now_fn)
+    records = [rec for _, rec in session_records(canonical_sessions_dir())]
     if verb == "version":
         data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
@@ -21221,7 +21244,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights"):
+                                                  "graph", "health", "question", "insights", "work-record"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
