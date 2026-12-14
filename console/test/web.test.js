@@ -30,13 +30,14 @@ test('the routing table', () => {
 test('an unknown or unsafe address is not found', () => {
   for (const hash of ['#/nope', '#/session/', '#/session/..', '#/session/a%2Fb', '#/session/%zz', '#/session/<img>', '#/agents/x', '#/settings/nope', '#/settings/', '#/settings/models/x', '#/settings/..', '#/settings/<img>',
     '#/ticket/', '#/ticket/..', '#/ticket/..%2Fx', '#/ticket/-x', '#/ticket/a%2Fb', '#/ticket/%zz', '#/ticket/<img>', `#/ticket/${'a'.repeat(65)}`, '#/board/x', '#/overview/x', '#/cockpit/x',
-    '#/graph/', '#/graph/..', '#/graph/a%2Fb', '#/graph/%zz', '#/graph/<img>', `#/graph/${'a'.repeat(65)}`]) {
+    '#/graph/', '#/graph/..', '#/graph/a%2Fb', '#/graph/%zz', '#/graph/<img>', `#/graph/${'a'.repeat(65)}`,
+    '#/dashboard/unknown']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
 });
 
 test('the navigation names every parent section, each of which opens a view that exists', () => {
-  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Settings']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
   assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Overview', 'Planner', 'Features', 'More']);
   for (const item of BOTTOM_BAR.filter((entry) => entry.section)) {
@@ -56,6 +57,7 @@ test('every legacy address selects its parent section, and a detail keeps its pa
     '#/board': ['features'], '#/ticket/SPEC-ab12': ['features'], '#/roadmap': ['queue'], '#/graph': ['queue'], '#/graph/SPEC-ab12': ['queue'],
     '#/agents': ['agents'], '#/overview': ['agents'], '#/session/sf-lead-spec-8s54-20261208t1': ['agents'],
     '#/settings': ['settings'], '#/settings/models': ['settings'], '#/settings/routing': ['settings'], '#/settings/defaults': ['settings'],
+    '#/dashboard': ['dashboard'], '#/dashboard/usage': ['dashboard'],
   };
   for (const [hash, ids] of Object.entries(expected)) assert.deepEqual(parent(hash), ids, hash);
   // The login page, the hidden reference page and an unknown address select no section at all.
@@ -83,6 +85,7 @@ test('the bottom bar files every route under Home, Work or More', () => {
   assert.equal(bottom('#/graph/SPEC-ab12'), 'work');
   assert.equal(bottom('#/session/sf-lead-1'), 'work');
   assert.equal(bottom('#/settings/models'), 'more');
+  assert.equal(bottom('#/dashboard'), 'more');
   assert.equal(bottom('#/cockpit/usage'), 'more');
   assert.equal(bottom('#/design'), null);
   assert.equal(bottom('#/nope'), null);

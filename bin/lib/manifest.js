@@ -40,6 +40,7 @@ module.exports = {
     'scripts/lib/console_api_health.py',
     'scripts/lib/console_api_release.py',
     'scripts/lib/console_api_usage.py',
+    'scripts/lib/console_api_insights.py',
     'scripts/lib/planner_claude.py',
     'scripts/lib/planner_codex.py',
     'scripts/lib/planner_transfer.py',

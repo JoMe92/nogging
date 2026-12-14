@@ -14,6 +14,7 @@ import attention from './attention.js';
 import usage from './usage.js';
 import graph from './graph.js';
 import delivery from './delivery.js';
+import insights from './insights.js';
 import discoveries from './discoveries.js';
 import health from './health.js';
 import release from './release.js';
@@ -26,4 +27,4 @@ import plannerArtifacts from './planner-artifacts.js';
 import plannerTransfer from './planner-transfer.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, discoveries, usage, graph, release, health, ticket, evidence, build, planner, plannerInterview, plannerArtifacts, plannerTransfer, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, evidence, build, planner, plannerInterview, plannerArtifacts, plannerTransfer, staticFiles]);

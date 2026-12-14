@@ -9511,6 +9511,20 @@ def console_delivery_data(api, now_fn):
     network is `gh`, behind a 60 s private cache; a missing `gh` makes its sections unavailable."""
     import console_api_delivery as delivery
     return delivery.delivery_data(console_delivery_sources(api, now_fn))
+
+def console_insights_data(api, now_fn):
+    """`nogg api insights` (TASK-CDB-001): the independent Beads and root-date sources."""
+    import console_api_insights as insights
+    import session_signals as signals
+    home = ORCHESTRATOR_HOME
+    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
+    source = insights.InsightsSources(
+        beads=lambda: insights.read_beads(CFG["beads_command"], home),
+        root_commit_at=lambda: insights.root_commit_reader(home, cache_home / "nogging"),
+        clean=lambda text: api.clean(text, redact, signals.scrub_secrets),
+        now=now_fn)
+    return insights.insights_data(source)
+
 def console_delivery_sources(api, now_fn):
     """The readers of the delivery document, shared by `nogg api delivery` and `nogg api release`."""
     import console_api_delivery as delivery
@@ -10697,6 +10711,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None):
         data = console_attention_data(api, records, signals, now_fn)
     elif verb == "delivery":
         data = console_delivery_data(api, now_fn)
+    elif verb == "insights":
+        data = console_insights_data(api, now_fn)
     elif verb == "discoveries":
         data = console_discoveries_data(api, records, signals, now_fn)
     elif verb == "loops":
@@ -21171,7 +21187,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question"):
+                                                  "graph", "health", "question", "insights"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
