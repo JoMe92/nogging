@@ -42,6 +42,16 @@ dashboard and Console) are in `.nogging/launch-prompts/orchestrator.md`, the sam
 orchestrator reads; the Claude entry point `.claude/commands/orchestrate.md` carries the matching
 operator-facing detail.
 
+## The retired dashboard and its Console replacement
+
+- When the Product Owner asks for the dashboard, create one Console login link and send it only
+  in your reply. Name `#/dashboard` so it opens the Dashboard page. Do not send a link without a
+  request.
+- If `nogg doctor` or `nogg dashboard status` shows a retired dashboard exposure, tell the Product
+  Owner. Run `nogg dashboard service disable` only when they ask.
+- Never run `nogg dashboard pair`, start a dashboard bind, run dashboard `service enable`, or read
+  the dashboard secret.
+
 ## Giving the orchestrator a takeover task
 
 To have it do one task directly, type — in the orchestrator session — exactly one of:

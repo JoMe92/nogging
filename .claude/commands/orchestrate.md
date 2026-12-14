@@ -152,20 +152,17 @@ A takeover is scoped to that one task. The orchestrator never completes the
 `Signed-off-by:` line of an acceptance report — acceptance stays the Product
 Owner's.
 
-## Handing over the dashboard link
+## The retired dashboard and its Console replacement
 
-The orchestrator runs `./scripts/nogg dashboard pair` only when the Product Owner asks for the
-dashboard link in the conversation. It sends the printed link once, to the Product Owner and
-to nobody else, and never writes it into a Bead, a commit, a file or another session. When
-`pair` says no service runs, it gives the Product Owner the one terminal command,
-`./scripts/nogg dashboard service enable --bind <tailscale address>`, and does not start a bind
-itself. It runs `./scripts/nogg dashboard service disable` when the Product Owner asks to switch
-the dashboard off, and `./scripts/nogg dashboard --rotate-token` when they report a link that was
-already used from another address. It never reads the dashboard secret, never builds or sends a
-`#token=` link, never runs `service enable` or `service run`, never runs `systemctl` on the
-dashboard unit, never writes its consent or unit file, and never starts a network bind. The
-orchestrator reads this from its launch prompt, so a change takes effect when the operator
-restarts it.
+- When the Product Owner asks for the dashboard, create one Console login link and send it only
+  in your reply. Name `#/dashboard` so it opens the Dashboard page. Do not send a link without a
+  request.
+- If `nogg doctor` or `nogg dashboard status` shows a retired dashboard exposure, tell the Product
+  Owner. Run `nogg dashboard service disable` only when they ask.
+- Never run `nogg dashboard pair`, start a dashboard bind, run dashboard `service enable`, or read
+  the dashboard secret.
+
+The launch prompt carries the same rules; they apply after the operator restarts the orchestrator.
 
 ## Starting the Console
 
@@ -180,7 +177,7 @@ conversation, one link per request, and sends it once, only in its reply, never 
 commit, a file, a notification, a session message or another session. It runs `login --rotate`
 on request when a link was refused. It never reads the Console secret or a code file and
 never writes the service record or unit by hand. Every such act is recorded and shown by
-`./scripts/nogg console service status`. The dashboard rules above are unchanged.
+`./scripts/nogg console service status`. The retired dashboard rules above still apply.
 
 ## Choosing the runtime
 
