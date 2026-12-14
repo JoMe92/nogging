@@ -255,6 +255,13 @@ echo "ok   - nogg api sessions: 1501 records, only the recent one listed, inside
   # shellcheck source=scripts/lib/test-fixture-config.sh
   source "$here/lib/test-fixture-config.sh"
   copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  python3 - "$work/.nogging/config.json" <<'CFG'
+import json, sys
+path = sys.argv[1]
+config = json.load(open(path))
+config["agent_routing_file"] = ".nogging/agent-routing.json"
+json.dump(config, open(path, "w"))
+CFG
   cp "$here/../.nogging/model-selection.json" "$work/.nogging/"
   git init -q "$work"
   routing() { (cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api routing); }
