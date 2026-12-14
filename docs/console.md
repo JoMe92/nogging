@@ -901,6 +901,23 @@ The id in the address must match the Bead id pattern (letters, digits, `.`, `_`,
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
 process, and at most four detail reads run at once; further ones are told to try again.
 
+### Work record
+
+Every ticket page, human ticket or execution Bead, ends with a **Work record** read from
+`GET /api/v1/tickets/<id>/work-record` (`nogg api work-record <id>`). It lists the commits whose
+subject carries `[<id>]`, oldest first, with SHA, subject, production and test lines and their
+totals; the Bead's sessions on this host with agent, model, role, start and duration ("Running" or
+"Not recorded" where no end is known); its known tokens, or "No usage event", which is not zero;
+and its test seconds per stage with the run count. Each block names its source and the time it was
+read. A block whose source gave nothing says why (still loading, could not be read, not available
+here) and shows no list; with no session on this host it says that session records are local to
+the host they ran on. The assignee is never shown.
+
+The section loads on its own after the ticket's fields are shown, so a busy token store never holds
+the ticket back: its block then says the data may be stale. It is read when the page opens and when
+Refresh is pressed, never on its own. The route checks the id like the detail route, runs at most
+four reads at once and tells further ones to try again.
+
 ## Network
 
 ```bash
