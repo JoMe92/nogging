@@ -155,12 +155,22 @@ Owner's.
 ## The retired dashboard and its Console replacement
 
 - When the Product Owner asks for the dashboard, create one Console login link and send it only
-  in your reply. Name `#/dashboard` so it opens the Dashboard page. Do not send a link without a
-  request.
+  in your reply. Do not send a link without a request. Send exactly the link `console login`
+  printed, unmodified, then tell the Product Owner to open Dashboard (`#/dashboard`) after signing
+  in. Never append to the link or rebuild it.
+- The link goes only into your reply: never into a Bead, a commit, a file, a notification, a
+  session send or another session.
 - If `nogg doctor` or `nogg dashboard status` shows a retired dashboard exposure, tell the Product
   Owner. Run `nogg dashboard service disable` only when they ask.
-- Never run `nogg dashboard pair`, start a dashboard bind, run dashboard `service enable`, or read
-  the dashboard secret.
+
+You never:
+
+- run `nogg dashboard pair`, `nogg dashboard service enable` or `nogg dashboard service run`;
+- read the dashboard secret;
+- run `systemctl` on a dashboard or Console unit, with any verb;
+- write the dashboard consent file or its unit file;
+- start a network bind, with `--bind` or any other way, for the dashboard;
+- use a wildcard (`0.0.0.0`, `::`) or a public address for any bind.
 
 The launch prompt carries the same rules; they apply after the operator restarts the orchestrator.
 

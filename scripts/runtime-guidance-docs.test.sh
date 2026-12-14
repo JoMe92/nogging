@@ -59,10 +59,19 @@ require(".claude/commands/orchestrate.md", *console_rules, "never reads the Cons
 # The dashboard request and a retired exposure (console-dashboard TASK-CDB-006): the same rules
 # in the launch prompt and both orchestrator entry points.
 dashboard_rules = ("When the Product Owner asks for the dashboard, create one Console login link",
-                   "send it only in your reply", "Name `#/dashboard`",
+                   "send it only in your reply", "Do not send a link without a request",
                    "shows a retired dashboard exposure, tell the Product Owner",
                    "Run `nogg dashboard service disable` only when they ask",
-                   "Never run `nogg dashboard pair`, start a dashboard bind, run dashboard `service enable`, or read the dashboard secret")
+                   "Send exactly the link `console login` printed, unmodified",
+                   "tell the Product Owner to open Dashboard (`#/dashboard`)",
+                   "Never append to the link or rebuild it",
+                   "never into a Bead, a commit, a file, a notification, a session send or another session",
+                   "run `nogg dashboard pair`, `nogg dashboard service enable` or `nogg dashboard service run`",
+                   "read the dashboard secret",
+                   "run `systemctl` on a dashboard or Console unit, with any verb",
+                   "write the dashboard consent file or its unit file",
+                   "start a network bind, with `--bind` or any other way",
+                   "use a wildcard (`0.0.0.0`, `::`) or a public address for any bind")
 for rel in (".nogging/launch-prompts/orchestrator.md", ".claude/commands/orchestrate.md",
             ".codex/prompts/orchestrate.md"):
     require(rel, *dashboard_rules)
