@@ -1,57 +1,116 @@
-# Design: mobile-first Console conversations
+# Design: mobile Console around chat and owner decisions
 
 ## Context
 
-The read-only `console-chat` capability already reads authenticated Claude and
-Codex orchestrator transcripts through bounded snapshots and resumable events.
-The existing page is linked from session details and supports phone scrolling,
-but it lives inside the general Console shell. This change is about making the
-conversation itself the primary phone surface without changing the transcript
-contract or making it a control channel.
+The Console already has authenticated, bounded, read-only Claude and Codex
+orchestrator transcripts, a shared attention feed, a four-entry phone bar, and
+an existing owner/device authorization boundary. The screenshots from Chrome
+on Android show the current experience: chat is a small link on the session
+page, session details expose an empty intervention box, and the Overview
+counts old internal worktree restart notices as owner actions. The Planner also
+places device management and long helper text in the main draft list.
+
+This plan changes the browser presentation and route selection only. Existing
+read APIs and any supported write actions retain their current authentication,
+grants, audit and refusal behavior.
 
 ## Decisions
 
-### 1. Prioritize the conversation within the existing route
+### 1. Start on the recorded orchestrator conversation
 
-Keep `#/chat/<name>` and existing session links stable. On phone widths, give
-the message history the available viewport, move low-frequency session context
-into a compact conversation header, and keep a clear route back to the Console.
-Do not change the default Console landing route or desktop navigation.
+The root route and `#/chat` open the current recorded Orchestration Agent
+conversation through the existing read-only sessions and chat reads. A named
+`#/chat/<name>` deep link continues to select that recorded conversation. If
+there is no recorded conversation or the transcript is unavailable, show a
+plain empty or unavailable state; do not launch a session or offer sending.
 
-The header identifies the session and runtime, exposes the current loading,
-unavailable, or stale state, and shows unread count when the reader is away from
-the latest message. The message area remains the main scroll region. Unread
-navigation returns the owner to the newest messages without discarding history
-before it is requested.
+The phone bar is `Chat`, `Wartet auf dich`, `Arbeit`, `Mehr`. Chat opens the
+conversation, Wartet auf dich opens the owner waiting list, and Arbeit opens
+Features. Detail routes keep their parent current: a session page belongs to
+Arbeit, while any chat route belongs to Chat. More opens the secondary
+destinations, including Planner, Design, Settings and Devices. The theme
+control also lives under More. Planner keeps private drafts only; device
+management moves to Devices and reuses the same existing owner routes and
+checks. Desktop destinations and existing deep links remain available.
 
-### 2. Preserve reading position and safe-area behavior
+### 2. Make the waiting list answer “what needs the owner?”
 
-New transcript data follows the latest message only when the owner is already
-at the bottom. Otherwise the view preserves the visible message position and
-offers a compact unread affordance. Use the available phone viewport and safe
-areas so the header, message history, and navigation remain reachable at 360
-CSS pixels; account for browser viewport changes when mobile browser controls
-or the on-screen keyboard appear. Do not introduce a composer or focusable
-control that sends transcript text.
+Use the existing attention and delivery reads. Present only current owner
+decisions, pull requests that need review, and failures that still need an
+owner. Do not display internal launch steps such as “restart needed in
+worktree”, resolved work, or superseded/stale signals from stopped sessions.
+Collapse repeated records into one row per Bead while retaining its distinct
+current owner actions. Use a short role or purpose label instead of a session
+identifier. The phone navigation count equals the visible, non-dismissed rows.
 
-### 3. Keep the existing security and data boundaries
+Dismissal is local to this Console browser. It hides the selected record across
+refreshes until the source record changes; it writes nothing to the server or
+to a Bead. Filtering, grouping and dismissal are presentation rules only. The
+`nogg api attention` producer, signals, wake, dispatch, loops and session-wake
+behavior do not change.
 
-The page continues to use the current authenticated read-only transcript API,
-session scoping, bounds, cursor persistence, sanitization, and inert text
-rendering. Do not add a new route, server behavior, transcript storage, or
-runtime interaction. A missing or unsupported transcript remains visibly
-unavailable and never falls back to terminal output.
+### 3. Keep the session page useful and safe
+
+When no supported session action is available, omit the “Intervene in this
+task” panel. When an existing authorized action is available, retain its
+current grant, ownership, authentication, audit, confirmation and refusal
+checks without changing its routes or effects. Show a short session label in
+the phone heading rather than the full session identifier.
+
+On phones, use a compact header, move theme selection into More, and put
+secondary explanations behind short accessible disclosures. Chat, the waiting
+list and session status fit the 360 × 800 CSS-pixel viewport without a tall
+navigation stack. Maintain the design system's 44 px targets, focus indication,
+safe-area behavior, both themes, and reduced-motion behavior.
+
+### 4. Use one German-first message table
+
+Every Console-owned interface string—navigation labels, headings, statuses,
+helper copy, errors, empty states, accessible names and dynamic status wording—
+comes from one shared message table. German is the default catalog; a missing
+German entry falls back to English. Labels for session and Bead identifiers,
+transcript text, task titles, pull request titles and other source data remain
+data and are not translated. Wording uses short, plain status terms; for
+example, a blocked signal is shown as “Blockiert”, and pausing updates says
+that only this page stops reading.
+
+The catalog is rolled across route groups in dependent, test-backed tasks.
+There is no second catalog or route-local translation table.
+
+### 5. Sequence future sending after this read-side restructure
+
+The existing read-only transcript task `TASK-CCH-002` is already closed. The
+separate deferred send task is `TASK-PPR-006` (`SPEC-n13e`) in
+`pi-orchestrator`. Keep its task definition unchanged and add a Beads blocking
+edge from it to the final mobile-experience task. That edge sequences any
+future sending implementation after all mobile navigation, owner-waiting and
+German interface tasks. This change plans no message sending, voice or
+Researcher role; those remain subject to Product Owner decisions.
+
+## Task dependency contract
+
+- `TASK-CMF-002` and `TASK-CMF-003` depend on `TASK-CMF-001`.
+- `TASK-CMF-004` depends on `TASK-CMF-001`, `TASK-CMF-002` and
+  `TASK-CMF-003`.
+- `TASK-CMF-005` depends on `TASK-CMF-004`.
+- `TASK-CMF-006` depends on `TASK-CMF-005`.
+- `TASK-CMF-007` depends on `TASK-CMF-006`.
+- `TASK-PPR-006` depends on `TASK-CMF-007` through an explicit Beads edge.
 
 ## Risks
 
-- Mobile browser viewport and safe-area behavior varies. Verify representative
-  narrow viewport and scrolling behavior in the existing browser test harness.
-- A compact header can hide useful context. Keep session identity, runtime,
-  freshness/unavailable state, and unread navigation visible or directly
-  reachable.
+- A presentation filter could hide a genuine owner decision. Keep source facts
+  intact, test resolved, stale and active cases, and never dismiss on the
+  server.
+- A German catalog can miss dynamic copy. Test the primary routes in German
+  and test the English fallback for an absent message.
+- Moving device management could accidentally change ownership behavior. Keep
+  the existing owner API and security checks and cover pairing and revocation
+  in the existing security tests.
 
 ## Non-goals
 
-No change to the Console landing page, navigation model outside the chat route,
-transcript API, desktop layout, message sending, steering, session lifecycle,
-microphone, speech services, dispatch, loops, session wake, or inbox.
+No change to the attention or signal producer, wake, dispatch, loops, session
+wake, authentication, existing write routes, grant policy or audit records. No
+message sending, voice, microphone, speech service, device enrollment flow
+change, or Researcher role.
