@@ -238,7 +238,7 @@ for links from sessions and external bookmarks.
 
 Below a recorded **Claude or Codex** orchestrator transcript the Chat view offers one action:
 **Reply**. The landing itself stays transcript-only; no other page (a session detail, a Lead, a
-planner chat, Pi) has a composer, and Pi sending stays with TASK-PPR-006.
+planner chat, Pi) has a composer, and Pi sending is not part of this flow.
 
 1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
    terminal and paste the fresh code or the whole link. The Console redeems it through

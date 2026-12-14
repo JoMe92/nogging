@@ -698,8 +698,8 @@ Console may serve actions.
 
 ### Orchestrator messages from the Console
 
-A Console message is an agent instruction, so it has its own gates (console-chat-send-and-voice
-Decision 2; the flow is in [Console › Replying to the orchestrator](console.md#replying-to-the-orchestrator)):
+A Console message is an agent instruction, so it has its own gates (the
+flow is in [Console › Replying to the orchestrator](console.md#replying-to-the-orchestrator)):
 
 - **Who.** A login session alone is not enough: the request must carry the owner cookie of an
   enrolled or paired device and a **step-up grant**. Step-up redeems a fresh one-time code from
