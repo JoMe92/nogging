@@ -118,6 +118,8 @@ test('a ticket, a session and a settings page keep their parent selected in the 
   assert.deepEqual(current(), { sections: ['features:true'], bottom: ['work'] });
   go('#/chat/nogg-orchestrator-codex');
   assert.deepEqual(current(), { sections: ['chat:true'], bottom: ['chat'] });
+  go('#/');
+  assert.deepEqual(current(), { sections: ['chat:page'], bottom: ['chat'] });
   go('#/session/sf-lead-1');
   assert.deepEqual(current(), { sections: ['agents:true'], bottom: ['work'] });
   go('#/settings/routing');
@@ -296,6 +298,7 @@ test('phone More contains Chat, Design and Devices while a tablet drawer keeps d
     'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen', 'Chat', 'Design', 'Geräte']);
   assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
   assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
+  assert.equal(attr(phone.bottomItems[0], 'href'), '#/chat', 'the phone Chat entry keeps its existing route');
 
   const tablet = shellOf({ value: false, phone: false });
   tablet.setCurrent(parseRoute('#/'), '#/');
