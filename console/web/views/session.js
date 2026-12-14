@@ -53,6 +53,11 @@ export function outputBlock(output) {
   return lines.length ? lines.join('\n') : '(no output recorded)';
 }
 
+/** A readable purpose for the compact heading; the full session name remains available as its title. */
+export function sessionPurpose(session) {
+  return session?.task || session?.bead_id || session?.bead || session?.role || 'Session';
+}
+
 async function fetchJson(path) {
   const response = await fetch(path, { headers: { Accept: 'application/json' } });
   if (response.status === 401) return { failure: 'Your login has ended. Log in again with a new link from `nogg console login`.' };
@@ -109,6 +114,7 @@ registerView('session', {
     const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'session-display-note' });
     const pause = button({ label: PAUSE_LABEL, variant: 'quiet', 'aria-describedby': 'session-display-note' });
     const displayNote = el('p', { id: 'session-display-note', class: 'ds-hint display-note' });
+    const displayHelp = el('details', { class: 'session-display-help' }, el('summary', null, 'About updates'), displayNote);
     const status = el('div', { class: 'detail-status' }, statusRow(['Loading…']));
     const headline = el('div', { class: 'detail-headline' });
     const signalTitle = el('h2', { id: 'detail-signal-title', class: 'ds-notice-title' }, 'Latest signal');
@@ -129,12 +135,14 @@ registerView('session', {
         `Create a new private Planner draft?\n\nBead: ${bead}\nTask: ${task}\n\nOnly these IDs will be added to the draft title: ${title}. No worker text will be copied.`),
       navigate: (id) => { window.location.hash = `#/planner/${encodeURIComponent(id)}`; },
     });
-    const body = el('div', { class: 'detail-body' }, headline, intervention.node, signalBox, outputBox, detailBox);
+    const pageTitle = pageHeading('Session');
+    pageTitle.setAttribute('class', 'ds-page-heading session-page-heading');
+    const body = el('div', { class: 'detail-body' }, headline, signalBox, outputBox, intervention.node, detailBox);
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, '← Agents')),
-      pageHeading(name),
+      pageTitle,
       toolbar('Display of this session', pause, refresh),
-      displayNote, status, body);
+      displayHelp, status, body);
 
     let closed = false;
     let firstRead = true;
@@ -170,6 +178,8 @@ registerView('session', {
     const paintDetail = (detail) => {
       const nowMs = Date.now();
       const session = detail.data.session;
+      pageTitle.textContent = sessionPurpose(session);
+      pageTitle.setAttribute('title', name);
       const badge = harnessBadge(session.harness);
       active = isActive(session);
       // The age of the signal belongs to the note only while that signal decides the status.
@@ -183,10 +193,10 @@ registerView('session', {
         chip({ kind: 'status', value: stateColour(session), text: stateText(session, { nowMs, signalAt }) })));
       signalBox.hidden = false;
       const summary = signalSummary(detail.data, nowMs);
-      const heading = signalHeading(summary);
-      signalTitle.textContent = heading.title;
+      const signal = signalHeading(summary);
+      signalTitle.textContent = signal.title;
       clear(signalBody);
-      signalBody.append(signalBlock(summary, nowMs), el('p', { class: 'ds-hint' }, heading.note));
+      signalBody.append(signalBlock(summary, nowMs), el('p', { class: 'ds-hint' }, signal.note));
       clear(detailBox);
       const conversation = session.role === 'orchestrator' && ['claude', 'codex'].includes(session.harness)
         ? el('p', { class: 'detail-chat-link' }, el('a', { href: '#/chat/' + encodeURIComponent(name) }, 'Read conversation'))

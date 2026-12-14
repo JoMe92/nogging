@@ -79,6 +79,16 @@ test('Ticket link and action targets are 44 px', () => {
   assertTarget(at, '.detail-back a');
   assert.equal(at('.related a', 'min-height'), 'var(--target)');
 });
+test('Session detail action and explanation controls remain reachable on a phone', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/session.css');
+  assert.equal(at('.session-intervention-explanation summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.session-display-help summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.session-intervention[hidden]', 'display'), 'none');
+  assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'shared buttons keep their 44 px target');
+  assert.equal(at('.session-page-heading', 'font-size'), 'var(--type-4)', 'the phone heading is compact');
+  assert.equal(at('.session-intervention-explanation:not([open]) > :not(summary)', 'display'), 'none');
+  assert.equal(at('.session-display-help:not([open]) > :not(summary)', 'display'), 'none');
+});
 test('Roadmap row targets are 44 px', () => {
   const at = rulesAt(PHONE, ...SHARED, 'views/roadmap.css');
   assertTarget(at, '.roadmap a');
