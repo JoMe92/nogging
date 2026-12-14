@@ -53,20 +53,20 @@ test('Blocking discoveries come first, as the verb gave them, with the counts', 
     ...['c1', 'c2', 'c3', 'c4', 'c5'].map((n) => item({ id: `SPEC-${n}`, group: 'closed', status: 'closed' }))];
   const rows = discoveryRows(data(items), NOW);
   assert.deepEqual(rows.map((r) => r.id).slice(0, 2), ['SPEC-b1', 'SPEC-b2']);
-  assert.deepEqual(rows.map((r) => r.groupText).slice(0, 3), ['Blocking', 'Blocking', 'Closed, awaiting review']);
+  assert.deepEqual(rows.map((r) => r.groupText).slice(0, 3), ['Blockierend', 'Blockierend', 'Geschlossen, Prüfung ausstehend']);
   assert.deepEqual(groupCounts(data(items)), { blocked: 2, open: 0, closed: 5 });
-  assert.match(summaryText(data(items)), /7 discoveries wait for the next planning session: 2 blocking, 0 open, 5 closed and awaiting review\./);
+  assert.match(summaryText(data(items)), /7 Erkenntnisse warten auf die nächste Planungssitzung: 2 blockierend, 0 offen, 5 geschlossen und Prüfung ausstehend\./);
 });
 
 test('The page says how many wait, or that none do', () => {
-  assert.equal(summaryText(data([])), 'No discovery waits for the next planning session.');
-  assert.match(summaryText(data([item({})])), /^1 discovery waits for the next planning session/);
+  assert.equal(summaryText(data([])), 'Keine Erkenntnis wartet auf die nächste Planungssitzung.');
+  assert.match(summaryText(data([item({})])), /^1 Erkenntnis wartet auf die nächste Planungssitzung/);
   const cut = { ...data([item({})]), total: 230 };
-  assert.match(summaryText(cut), /Showing the first 1\./);
-  assert.match(unavailableText({ sections: { discoveries: { state: 'unavailable', error: 'beads_unavailable' } } }), /Could not read the discoveries/);
+  assert.match(summaryText(cut), /Die ersten 1 werden angezeigt\./);
+  assert.match(unavailableText({ sections: { discoveries: { state: 'unavailable', error: 'beads_unavailable' } } }), /Erkenntnisse konnten nicht gelesen werden/);
   assert.equal(unavailableText(data([])), '');
   const nodes = page(data([]));
-  assert.match(textOf(nodes), /Nothing waits/);
+  assert.match(textOf(nodes), /Nichts wartet/);
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 0);
 });
 
@@ -99,7 +99,7 @@ test('The page filters through its two selects and says when nothing matches', (
   group.listeners.change[0]();
   assert.deepEqual(changes, [{ group: 'blocked', change: '' }]);
   const narrowed = page(body, { group: 'blocked', change: 'b-change' });
-  assert.match(textOf(narrowed), /No listed discovery matches these filters\./);
+  assert.match(textOf(narrowed), /Keine aufgeführte Erkenntnis passt zu diesen Filtern\./);
   assert.equal(findAll(narrowed, (n) => n.tag === 'table').length, 0);
 });
 
@@ -113,7 +113,7 @@ test('A row has the Bead as a ticket link, the change, the age and the note as t
   assert.match(text, /<img src=x onerror=alert\(1\)>/);
   assert.match(text, /…<b>bold<\/b>\nsecond line/, 'a cut note is marked, and stays text');
   assert.match(text, /board-filters/);
-  assert.match(text, /3 h ago/);
+  assert.match(text, /vor 3 h/);
   assert.equal(findAll(nodes, (n) => ['img', 'b', 'script'].includes(n.tag)).length, 0);
   assert.equal(ticketHref('SPEC-x1'), '#/ticket/SPEC-x1');
   for (const id of ['', '../x', 'a/b', '<x>', 'javascript:alert(1)', 7, null]) assert.equal(ticketHref(id), null, String(id));
@@ -125,7 +125,7 @@ test('Nothing is acknowledged from the Console', () => {
   const nodes = page(data([item({ group: 'blocked', status: 'blocked' }), item({ id: 'SPEC-2', group: 'closed', status: 'closed' })]));
   assert.equal(findAll(nodes, (n) => ['button', 'textarea'].includes(n.tag)).length, 0, 'no button');
   assert.equal(findAll(nodes, (n) => n.tag === 'input').length, 0, 'no input');
-  assert.deepEqual(findAll(nodes, (n) => n.tag === 'form').map((n) => n.getAttribute('aria-label')), ['Discovery filters']);
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'form').map((n) => n.getAttribute('aria-label')), ['Erkenntnisfilter']);
   assert.equal(findAll(nodes, (n) => n.tag === 'form' && n.getAttribute('method') !== null).length, 0, 'the filters submit nothing');
   const words = textOf(nodes);
   assert.doesNotMatch(words, /\b(Acknowledge|Close|Edit|Dismiss|Resolve)\b/);
@@ -133,24 +133,24 @@ test('Nothing is acknowledged from the Console', () => {
 });
 
 test('A failed or missing read is said in words, an unreadable source is not "0 wait"', () => {
-  assert.match(textOf(discoveriesNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Reading the discoveries/);
+  assert.match(textOf(discoveriesNodes({ reply: null, failure: null, loggedOut: false, loaded: false }, NOW)), /Erkenntnisse werden gelesen/);
   const failed = discoveriesNodes({ reply: null, failure: 'The Console did not answer.', loggedOut: false, loaded: true }, NOW);
-  assert.match(textOf(failed), /The discoveries are not available/);
+  assert.match(textOf(failed), /Erkenntnisse sind nicht verfügbar/);
   assert.match(textOf(failed), /nogg api discoveries/);
   const unavailable = { items: [], total: 0, counts: { blocked: 0, open: 0, closed: 0 }, sections: { discoveries: { state: 'unavailable', error: 'beads_unavailable' } } };
   const nodes = page(unavailable);
-  assert.match(textOf(nodes), /Could not read the discoveries/);
-  assert.doesNotMatch(textOf(nodes), /No discovery waits|Nothing waits/);
+  assert.match(textOf(nodes), /Erkenntnisse konnten nicht gelesen werden/);
+  assert.doesNotMatch(textOf(nodes), /Keine Erkenntnis wartet|Nichts wartet/);
   const stale = state(data([item({})]));
   stale.reply.stale = true;
-  assert.match(textOf(discoveriesNodes(stale, NOW)), /the last refresh failed; showing the last good list/);
+  assert.match(textOf(discoveriesNodes(stale, NOW)), /Die letzte Aktualisierung ist fehlgeschlagen/);
 });
 
 test('The published example renders', () => {
   const nodes = page(example().data);
   assert.equal(findAll(nodes, (n) => n.tag === 'tr').length, 1 + example().data.items.length);
   assert.ok(find(nodes, (n) => hasClass(n, 'ds-panel')));
-  assert.match(textOf(nodes), /3 discoveries wait for the next planning session: 1 blocking, 1 open, 1 closed and awaiting review\./);
+  assert.match(textOf(nodes), /3 Erkenntnisse warten auf die nächste Planungssitzung: 1 blockierend, 1 offen, 1 geschlossen und Prüfung ausstehend\./);
 });
 
 // ---- the page's own reads ---------------------------------------------------------------------
