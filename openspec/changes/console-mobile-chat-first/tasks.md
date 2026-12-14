@@ -25,7 +25,7 @@
   Tests: small (screen labels and device status translation, source titles unchanged). Medium (render enrolled and unenrolled device states, pairing/revocation refusal and Planner draft states in German with existing authorization behavior).
   Check: console/test/messages.test.js; console/test/planner-owner.test.js; console/test/planner-chat.test.js; console/test/settings-request.test.js; scripts/console-planner-owner.test.sh.
 
-- [ ] TASK-CMF-006 [standard] [~920 loc] Use the shared German message table on Features, Tickets, Queue, Roadmap, Agents and Graph.
+- [x] TASK-CMF-006 [standard] [~920 loc] Use the shared German message table on Features, Tickets, Queue, Roadmap, Agents and Graph.
   Translate every Console-owned label, status, helper, error and empty state on the Work pages through the one shared table. Keep Bead content, task titles, agent names and command output as data. Use short plain status words without changing the existing action or security behavior. Keep phone targets, active route selection and existing deep links intact.
   Tests: small (shared status and action labels, route labels, source data unchanged). Medium (render representative ready, blocked, failed, empty and selected states across Work routes in German and confirm all existing actions retain their current outcomes).
   Check: console/test/messages.test.js; console/test/ds-board-ticket.test.js; console/test/ticket-view.test.js; console/test/workspace-queue.test.js; console/test/roadmap-order.test.js; console/test/session.test.js; console/test/graph.test.js; scripts/console-queue.test.sh; scripts/console-roadmap.test.sh; scripts/console-tickets.test.sh.

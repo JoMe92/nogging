@@ -67,7 +67,9 @@ test('The suggested, waiting, warning and conflict marks are text', () => {
   assert.match(textOf(item('beta')), /Konflikte mit gamma: both rewrite the router/);
   assert.match(textOf(item('delta')), /Warnung: now waits on alpha; move it/);
   assert.match(textOf(item('delta')), /through SPEC-b1/);
-  assert.match(textOf(find(chart, (n) => hasClass(n, 'order-note'))), /Die Reihenfolge hält .* fest/);
+  const note = textOf(find(chart, (n) => hasClass(n, 'order-note')));
+  assert.match(note, /Die Reihenfolge hält .* fest/);
+  assert.match(note, /Sie steuert noch nicht, welche Arbeit startet/);
 });
 
 test('Hostile text stays text and the chart has no control', () => {
@@ -382,7 +384,9 @@ test('A keyboard move into a conflicting step names the conflicting change and s
 
 test('The chart says that its order authorises nothing and carries a legend and a text alternative', () => {
   const chart = chartOf(data());
-  assert.match(textOf(find(chart, (n) => hasClass(n, 'order-authority'))), /Eine Änderung hier zu sortieren, genehmigt, startet und gibt sie nicht frei/);
+  const authority = textOf(find(chart, (n) => hasClass(n, 'order-authority')));
+  assert.match(authority, /Eine Änderung hier zu sortieren, genehmigt, startet und gibt sie nicht frei/);
+  assert.match(authority, /Ein Start braucht eine eigene Freigabe und durchläuft die Warteschlangenprüfungen/);
   const legend = find(chart, (n) => hasClass(n, 'order-legend'));
   assert.deepEqual(findAll(legend, (n) => n.tag === 'dt').map(textOf), ['Schritt N', 'Vorgeschlagen', 'Wartet auf', 'Warnung', 'Konflikte mit']);
   const alternative = find(chart, (n) => hasClass(n, 'order-text'));

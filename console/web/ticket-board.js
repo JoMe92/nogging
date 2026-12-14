@@ -86,9 +86,10 @@ export async function runControl(ticket, control, deps) {
   if (problem) return { state: 'error', code: 'bad_field', message: problem };
   return runAction({
     name: control.name, ticket: ticket.id, fields: { ...control.fields, reason }, confirm: true,
-    title: `Drop ${ticket.id}`,
-    lines: [plainText(String(ticket.title ?? ''), 200), `Reason: ${plainText(reason, 300)}`,
-      'The ticket is closed. "Reopen" on the Closed column brings it back.'],
+    ask: message('board.dropConfirmAsk'),
+    title: message('board.dropConfirmTitle', { id: ticket.id }),
+    lines: [plainText(String(ticket.title ?? ''), 200), message('board.dropConfirmReason', { reason: plainText(reason, 300) }),
+      message('board.dropConfirmClosed')],
   }, deps);
 }
 
@@ -97,7 +98,7 @@ export function controlProgress(action) {
   if (!action || action.state === 'cancelled') return '';
   if (action.state === 'running') return message('board.working');
   if (action.state === 'done') return action.message || message('board.done');
-  if (action.code === 'unchanged') return 'Nothing to change: the ticket already is there.';
-  const message = typeof action.message === 'string' && action.message ? action.message : `refused (${action.code ?? 'unknown'})`;
-  return action.state === 'failed' ? `The action did not finish: ${message}` : message;
+  if (action.code === 'unchanged') return message('board.unchanged');
+  const actionMessage = typeof action.message === 'string' && action.message ? action.message : `refused (${action.code ?? 'unknown'})`;
+  return action.state === 'failed' ? `${message('board.actionFailed')}: ${actionMessage}` : actionMessage;
 }

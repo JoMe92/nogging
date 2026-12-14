@@ -176,10 +176,12 @@ test('the board shows ranked tickets in rank order, then by priority', () => {
 
 function browser({ prompt = () => null, confirm = () => true } = {}) {
   const posts = [];
+  const confirmations = [];
   return {
     posts,
     prompt,
-    confirm,
+    confirmations,
+    confirm: (text) => { confirmations.push(text); return confirm(); },
     randomUUID: () => KEY,
     wait: async () => {},
     fetch: async (url, init) => {
@@ -204,6 +206,7 @@ test('A drop asks first', async () => {
   await runControl(ticket, drop, sent);
   assert.deepEqual(sent.posts.map((p) => [p.url, p.body]), [['/api/v1/actions/ticket.move',
     { to: 'closed', reason: 'Done elsewhere.', ticket: 'SPEC-ab12', idempotency_key: KEY }]]);
+  assert.deepEqual(sent.confirmations, ['Ticket schließen: SPEC-ab12\n\nTitle of SPEC-ab12\nGrund: Done elsewhere.\nDas Ticket wird geschlossen. Mit „Wieder öffnen“ in der Spalte Geschlossen kommt es zurück.\n\nJetzt ausführen?']);
 });
 
 test('other controls run on one press without a dialog', async () => {
@@ -212,6 +215,6 @@ test('other controls run on one press without a dialog', async () => {
   await runControl(ticket, cardControls(ticket, [ticket]).find((control) => control.id === 'later'), deps);
   assert.deepEqual(deps.posts[0].body, { to: 'deferred', ticket: 'SPEC-ab12', idempotency_key: KEY });
   assert.equal(reasonProblem('x'.repeat(1025)), 'Der Grund darf höchstens 1024 Byte lang sein.');
-  assert.equal(controlProgress({ state: 'refused', code: 'unchanged', message: 'x' }), 'Nothing to change: the ticket already is there.');
+  assert.equal(controlProgress({ state: 'refused', code: 'unchanged', message: 'x' }), 'Nichts zu ändern: Das Ticket ist bereits dort.');
   assert.equal(controlProgress({ state: 'done', message: 'SPEC-ab12 dropped' }), 'SPEC-ab12 dropped');
 });

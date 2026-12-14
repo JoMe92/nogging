@@ -39,8 +39,7 @@ const arrowDefs = () => svg('defs', null,
     svg('path', { class: 'graph-arrow', d: 'M 0 0 L 10 5 L 0 10 z' })));
 
 /** The sentence under the timeline: what a past day can and cannot show. */
-export const HISTORY_NOTE = 'A Bead shows as open from its creation until it is closed: Beads keeps no other change of status, '
-  + 'so a past day shows each Bead as open or closed, and only today shows its present status.';
+export const HISTORY_NOTE = message('graph.historyNote');
 
 /** A day as a `<time>` element. */
 const dayTime = (day) => el('time', { datetime: dayText(day) }, dayText(day));
@@ -112,13 +111,13 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     on: { input: () => api.setDay(line.first + Number(slider.value)) },
   });
   const date = el('p', { class: 'graph-date' });
-  const steps = el('div', { class: 'graph-steps', role: 'group', 'aria-label': 'Timeline steps' },
-    button({ label: 'A week back', on: { click: () => api.setDay(stepWeek(line, day, -1)) } }),
-    button({ label: 'A week forward', on: { click: () => api.setDay(stepWeek(line, day, 1)) } }),
-    button({ label: 'Today', on: { click: () => api.setDay(null) } }));
+  const steps = el('div', { class: 'graph-steps', role: 'group', 'aria-label': message('graph.timelineSteps') },
+    button({ label: message('graph.weekBack'), on: { click: () => api.setDay(stepWeek(line, day, -1)) } }),
+    button({ label: message('graph.weekForward'), on: { click: () => api.setDay(stepWeek(line, day, 1)) } }),
+    button({ label: message('work.today'), on: { click: () => api.setDay(null) } }));
   const filterSlot = el('div', { class: 'graph-filter' });
-  const historyBar = el('div', { class: 'graph-history', role: 'group', 'aria-label': 'History and filter' },
-    field({ id: 'graph-timeline', label: 'Timeline', control: slider, hint: HISTORY_NOTE, class: 'graph-timeline-field' }),
+  const historyBar = el('div', { class: 'graph-history', role: 'group', 'aria-label': message('graph.historyFilter') },
+    field({ id: 'graph-timeline', label: message('work.timeline'), control: slider, hint: HISTORY_NOTE, class: 'graph-timeline-field' }),
     el('div', { class: 'graph-when' }, date, steps),
     filterSlot);
   const empty = el('p', { class: 'graph-empty', role: 'status', hidden: true });
@@ -226,16 +225,16 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     slider.setAttribute('max', String(line.today - line.first));
     slider.setAttribute('value', String(shown - line.first));
     slider.value = String(shown - line.first);
-    slider.setAttribute('aria-valuetext', today ? `Today, ${dayText(shown)}` : dayText(shown));
+    slider.setAttribute('aria-valuetext', today ? message('graph.todayDate', { date: dayText(shown) }) : dayText(shown));
     clear(date);
-    date.append(today ? 'Showing today, ' : 'Showing ', dayTime(shown));
+    date.append(today ? message('graph.showingToday') : message('graph.showing'), dayTime(shown));
     const choices = filterChoices(data);
     const key = JSON.stringify(choices);
     if (key !== choicesKey) {
       choicesKey = key;
       filterControl = selectNode({ options: choices, value: filter, on: { change: () => api.setFilter(filterControl.value) } });
       clear(filterSlot);
-      filterSlot.appendChild(field({ id: 'graph-filter', label: 'Show', control: filterControl }));
+      filterSlot.appendChild(field({ id: 'graph-filter', label: message('work.show'), control: filterControl }));
     }
     filterControl.value = filter;
   }
@@ -246,19 +245,19 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     if (key === listKey) return;
     listKey = key;
     clear(listSlot);
-    const when = day === null ? 'today' : `on ${dayText(day)}`;
-    listCount.textContent = `${rows.length} ${rows.length === 1 ? 'Bead' : 'Beads'} ${when}, as on the map.`;
+    const when = day === null ? message('work.today').toLowerCase() : `am ${dayText(day)}`;
+    listCount.textContent = message('graph.listCount', { count: rows.length, when });
     if (rows.length === 0) {
       listSlot.appendChild(el('p', { class: 'graph-none' }, empty.textContent));
       return;
     }
     const at = now();
     listSlot.appendChild(table({
-      caption: `The Beads the map shows ${when}`,
-      head: ['Id', 'Title', 'Change', 'Status', 'Created', 'Closed'],
+      caption: message('graph.listCaption', { when }),
+      head: ['graph.id', 'graph.title', 'graph.change', 'graph.status', 'graph.created', 'graph.closed'].map((key) => message(key)),
       rowHeader: true,
       rows: rows.map((row) => [
-        [el('a', { href: row.href }, row.id), row.id === selectedId ? el('span', { class: 'graph-list-selected' }, 'Selected on map') : null],
+        [el('a', { href: row.href }, row.id), row.id === selectedId ? el('span', { class: 'graph-list-selected' }, message('graph.selected')) : null],
         row.title,
         row.change,
         chip({ kind: 'status', value: row.status, text: row.statusText }),
@@ -301,10 +300,10 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
       }));
     }
     for (const item of view.items) itemLayer.appendChild(itemNode(item));
-    map.setAttribute('aria-label', view.mode === 'clusters' ? 'Map of all changes' : `Beads of ${view.cluster.label}`);
+    map.setAttribute('aria-label', view.mode === 'clusters' ? message('graph.mapAll') : message('graph.beadsOf', { change: view.cluster.label }));
     if (view.mode === 'clusters') {
       back.setAttribute('hidden', '');
-      where.textContent = `All changes · ${view.items.length} ${view.items.length === 1 ? 'group' : 'groups'}`;
+      where.textContent = message('graph.allChanges', { count: view.items.length, groups: message(view.items.length === 1 ? 'graph.group' : 'graph.groups') });
     } else {
       back.removeAttribute('hidden');
       where.textContent = `${view.cluster.label} · ${view.counts}`;
@@ -320,7 +319,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
     drawList();
     drawText();
     if (chosen && clusterIdsHas(chosen)) {
-      roadmapLink.textContent = `Show ${chosen} on the roadmap`;
+      roadmapLink.textContent = message('graph.showRoadmap', { change: chosen });
       roadmapLink.removeAttribute('hidden');
     } else {
       roadmapLink.setAttribute('hidden', '');
@@ -365,21 +364,21 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
         ? el('ul', { class: 'graph-edge-list' }, entries.map((entry) =>
           el('li', null, el('a', { href: entry.href, on: { click: follow(entry.id) } }, entry.id), ` ${entry.title}`,
             el('span', { class: 'graph-edge-type' }, ` (${entry.type})`))))
-        : el('p', { class: 'graph-none' }, 'None.'));
+        : el('p', { class: 'graph-none' }, message('graph.none')));
     const fields = el('dl', { class: 'detail-fields' });
     for (const [label, value] of panel.fields) fields.append(el('dt', null, label), el('dd', null, value));
-    fields.append(el('dt', null, 'Created'), el('dd', null, panel.created ? time(panel.created) : '—'),
-      el('dt', null, 'Closed'), el('dd', null, panel.closed ? time(panel.closed) : '—'));
+    fields.append(el('dt', null, message('graph.created')), el('dd', null, panel.created ? time(panel.created) : '—'),
+      el('dt', null, message('graph.closed')), el('dd', null, panel.closed ? time(panel.closed) : '—'));
     const aside = card({ tag: 'aside', class: 'graph-panel', 'aria-labelledby': 'graph-panel-title',
       on: { keydown: (event) => { if (event.key === 'Escape') api.close(); } } },
     el('div', { class: 'graph-panel-head' }, heading,
-      button({ label: 'Close', variant: 'quiet', on: { click: () => api.close() } })),
+      button({ label: message('graph.close'), variant: 'quiet', on: { click: () => api.close() } })),
     el('p', { class: 'graph-panel-text' }, panel.title),
     el('p', null, chip({ kind: 'status', value: panel.status, text: panel.statusText })),
     fields,
-    edgeList('Depends on', panel.dependsOn),
-    edgeList('Needed by', panel.neededBy),
-    el('p', null, el('a', { class: 'graph-ticket-link', href: panel.href }, `Open the ticket ${panel.id}`)));
+    edgeList(message('graph.dependsOn'), panel.dependsOn),
+    edgeList(message('graph.neededBy'), panel.neededBy),
+    el('p', null, el('a', { class: 'graph-ticket-link', href: panel.href }, message('graph.ticketLink', { id: panel.id }))));
     panelSlot.appendChild(aside);
     if (focus || heldFocus) focusOn(heading);
   }
@@ -571,10 +570,10 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
 export function graphNotes(data) {
   const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
   if (nodes.length === 0) {
-    return [emptyState({ title: 'The graph is empty', text: 'Beads holds no Bead yet.', hint: 'nogg api graph' })];
+    return [emptyState({ title: message('work.graphEmpty'), text: message('work.emptyGraph'), hint: 'nogg api graph' })];
   }
   return data.truncated
-    ? [notice({ kind: 'info' }, `Showing ${nodes.length} of ${data.total} Beads: the open ones first, then the newest.`)]
+    ? [notice({ kind: 'info' }, message('graph.partial', { shown: nodes.length, total: data.total }))]
     : [];
 }
 
@@ -587,7 +586,7 @@ registerView('graph', {
     const notes = el('div', { class: 'graph-notes' });
     const page = createGraphPage({ selected: params?.node ?? null, width: globalThis.innerWidth, change: selectedChange(), onChange: selectChange });
     page.root.setAttribute('hidden', '');
-    container.append(pageHeading('Graph'), status, notes, page.root);
+    container.append(pageHeading(message('work.graph')), status, notes, page.root);
     let closed = false;
     let good = null;
     const load = async () => {
@@ -597,12 +596,12 @@ registerView('graph', {
       const reply = result.body;
       if (result.failure || !reply.data) {
         // No data is "not available", never an empty graph.
-        const message = result.failure ?? `${reply.error?.message ?? 'The Console has no graph to show yet'}.`;
+        const failureText = result.failure ?? `${reply.error?.message ?? message('work.graphUnavailable')}.`;
         status.className = 'freshness freshness-stale';
-        status.textContent = good ? `${freshnessText(good, Date.now(), 'graph')} · ${message}` : message;
+        status.textContent = good ? `${freshnessText(good, Date.now(), message('work.graph'))} · ${failureText}` : failureText;
         if (!good) {
           clear(notes);
-          notes.appendChild(emptyState({ title: 'The graph is not available', text: `${message} The Console tries again shortly.`, hint: 'nogg api graph' }));
+          notes.appendChild(emptyState({ title: message('work.unavailable', { what: message('work.graph') }), text: `${failureText} ${message('work.retry')}`, hint: 'nogg api graph' }));
         }
         return;
       }

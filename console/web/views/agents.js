@@ -6,7 +6,7 @@
 // Below the groups, "What each agent may do" shows /api/v1/capabilities (TASK-PPR-001): per agent
 // the isolation answer in words and the answers that are not `yes` with their enforcing control.
 import { registerView } from '../router.js';
-import { DEFAULT_LOCALE, message, statusMessage } from '../messages.js';
+import { DEFAULT_LOCALE, message, relativeAgeText, statusMessage } from '../messages.js';
 import { createLiveClient } from '../live.js';
 import { el, clear } from '../dom.js';
 import {
@@ -48,7 +48,7 @@ function card(session, nowMs, { nested = false } = {}) {
     modelText(session) ? el('p', { class: 'card-model' }, modelText(session)) : null,
     // The one-line last output of a running session; the server reads it once for every client.
     sessionState(session) === 'running' && session.last_output
-      ? el('p', { class: 'card-output', title: 'Last output' }, session.last_output) : null,
+      ? el('p', { class: 'card-output', title: message('agents.lastOutput') }, session.last_output) : null,
     el('p', { class: 'card-facts' }, facts.join(' · ')));
 }
 
@@ -56,7 +56,7 @@ function activeCard({ session, children }, nowMs) {
   const node = card(session, nowMs);
   if (children.length) {
     node.appendChild(el('div', { class: 'card-children' },
-      el('p', { class: 'card-children-title' }, children.length === 1 ? 'Specialist' : 'Specialists'),
+      el('p', { class: 'card-children-title' }, message(children.length === 1 ? 'agents.specialist' : 'agents.specialists')),
       children.map((child) => card(child, nowMs, { nested: true }))));
   }
   return node;
@@ -65,30 +65,30 @@ function activeCard({ session, children }, nowMs) {
 /** The Loops group's definitions: loops are schedules, not sessions, so each row is a loop with its
  * last and next run (`nogg loop list`). `loops` is null while it could not be read. */
 function loopDefinitions(loops, nowMs) {
-  if (loops === null) return el('p', { class: 'group-empty' }, 'The loop definitions are not available.');
-  const rows = loopRows(loops, nowMs);
-  if (rows.length === 0) return el('p', { class: 'group-empty' }, 'No loop is defined. A loop is added with nogg loop add.');
+  if (loops === null) return el('p', { class: 'group-empty' }, message('agents.loopUnavailable'));
+  const rows = loopRows(loops, nowMs, DEFAULT_LOCALE);
+  if (rows.length === 0) return el('p', { class: 'group-empty' }, message('agents.noLoop'));
   return table({
-    caption: 'Loop definitions', head: ['Loop', 'State', 'Schedule', 'Last run', 'Next run'], rowHeader: true,
+    caption: message('agents.loopCaption'), head: ['agents.loop', 'agents.state', 'agents.schedule', 'agents.lastRun', 'agents.nextRun'].map((key) => message(key)), rowHeader: true,
     rows: rows.map((row) => [row.name, row.state, row.schedule, row.last, row.next]),
   });
 }
 
 function group(entry, nowMs, loops) {
   const isLoops = entry.key === 'loop';
-  const count = isLoops && entry.count === 0 ? null : countText(entry);
+  const count = isLoops && entry.count === 0 ? null : countText(entry, DEFAULT_LOCALE);
   return el('section', { class: 'group', 'aria-labelledby': `group-${entry.key}` },
-    el('h2', { id: `group-${entry.key}`, class: 'group-title' }, entry.title,
-      isLoops && loops ? chip({ kind: 'neutral', text: `${loopRows(loops, nowMs).length} defined` }) : null,
+    el('h2', { id: `group-${entry.key}`, class: 'group-title' }, message(`agents.${entry.key === 'loop' ? 'loops' : entry.key}`),
+      isLoops && loops ? chip({ kind: 'neutral', text: message('agents.definedCount', { count: loopRows(loops, nowMs, DEFAULT_LOCALE).length }) }) : null,
       count ? chip({ kind: 'neutral', text: count }) : null,
-      entry.endedCount > 0 ? el('span', { class: 'group-ended-count' }, `${entry.endedCount} ended`) : null),
+      entry.endedCount > 0 ? el('span', { class: 'group-ended-count' }, message('agents.ended', { count: entry.endedCount })) : null),
     isLoops ? loopDefinitions(loops, nowMs) : null,
     entry.active.length === 0 && entry.ended.length === 0
-      ? (isLoops ? null : el('p', { class: 'group-empty' }, 'None.'))
+      ? (isLoops ? null : el('p', { class: 'group-empty' }, message('work.none')))
       : el('div', { class: 'cards' }, entry.active.map((item) => activeCard(item, nowMs))),
     entry.ended.length > 0
       ? el('details', { class: 'ended' },
-        el('summary', null, `History: ended in the last 24 hours (${entry.ended.length}), not current activity`),
+        el('summary', null, message('agents.history', { count: entry.ended.length })),
         el('div', { class: 'cards' }, entry.ended.map((session) => card(session, nowMs))))
       : null);
 }
@@ -96,7 +96,7 @@ function group(entry, nowMs, loops) {
 function unmanaged(list) {
   if (!Array.isArray(list) || list.length === 0) return null;
   return el('section', { class: 'group', 'aria-labelledby': 'group-unmanaged' },
-    el('h2', { id: 'group-unmanaged', class: 'group-title' }, 'Not managed by Nogging',
+    el('h2', { id: 'group-unmanaged', class: 'group-title' }, message('agents.notManaged'),
       badge(list.length)),
     el('div', { class: 'cards' }, list.map((agent) => {
       const harness = harnessBadge(agent.harness);
@@ -104,7 +104,7 @@ function unmanaged(list) {
         el('div', { class: 'card-head' },
           el('span', { class: 'card-name' }, agent.working_directory ?? '(unknown directory)'),
           chip({ kind: 'agent', value: harness.key, text: harness.label })),
-        el('p', { class: 'card-status' }, chip({ kind: 'status', value: knownStatus(agent.status), text: agent.status ?? 'unknown' })),
+        el('p', { class: 'card-status' }, chip({ kind: 'status', value: knownStatus(agent.status), text: statusMessage(agent.status) })),
         agent.terminal_title ? el('p', { class: 'card-facts' }, agent.terminal_title) : null);
     })));
 }
@@ -115,12 +115,12 @@ function capabilityCard(line) {
     el('div', { class: 'card-head' },
       chip({ kind: 'agent', value: harness.key, text: line.label }),
       line.profile ? el('span', { class: 'card-facts' }, `${line.profile} profile`) : null),
-    line.error ? el('p', { class: 'card-facts' }, `The answer could not be derived: ${line.error}`) : null,
+    line.error ? el('p', { class: 'card-facts' }, message('agents.answerFailed', { error: line.error })) : null,
     line.isolation ? el('p', { class: 'capability-isolation' }, line.isolation) : null,
     line.gaps.length
-      ? el('ul', { class: 'capability-gaps', 'aria-label': `What ${line.label} may not do, or what is not known` },
+      ? el('ul', { class: 'capability-gaps', 'aria-label': message('agents.capabilityGaps', { agent: line.label }) },
         line.gaps.map((gap) => el('li', { title: gap.reason }, gapText(gap))))
-      : (line.error ? null : el('p', { class: 'card-facts' }, 'Every other answer is yes.')));
+      : (line.error ? null : el('p', { class: 'card-facts' }, message('agents.everyOtherYes'))));
 }
 
 /**
@@ -131,19 +131,19 @@ export function capabilitiesSection(capabilities) {
   if (capabilities === undefined) return null;
   const lines = capabilities === null ? [] : capabilityLines(capabilities);
   return el('section', { class: 'group', 'aria-labelledby': 'group-capabilities' },
-    el('h2', { id: 'group-capabilities', class: 'group-title' }, 'What each agent may do'),
-    el('p', { class: 'group-empty' }, 'For a Lead under the default profile. Missing OS isolation is reported here, never enforced.'),
+    el('h2', { id: 'group-capabilities', class: 'group-title' }, message('agents.capabilities')),
+    el('p', { class: 'group-empty' }, message('agents.capabilityLead')),
     lines.length
       ? el('div', { class: 'cards' }, lines.map(capabilityCard))
-      : el('p', { class: 'group-empty' }, 'The agent capabilities are not available.'));
+      : el('p', { class: 'group-empty' }, message('agents.capabilityUnavailable')));
 }
 
 /** The freshness line: when the data was read or confirmed, and whether the last refresh failed. */
 export function freshness(answer, nowMs) {
   const age = formatAge(answer.fetched_at, nowMs);
-  if (answer.live) return `Live · last confirmed ${age === 'now' || age === '' ? 'just now' : `${age} ago`}`;
-  const parts = [age ? `Updated ${age === 'now' ? 'just now' : `${age} ago`}` : 'Not read yet'];
-  if (answer.stale) parts.push('the last refresh failed; showing the last good list');
+  if (answer.live) return message('agents.liveFresh', { age: age === 'now' || age === '' ? message('common.now') : relativeAgeText(age) });
+  const parts = [age ? message('work.updated', { age: relativeAgeText(age) }) : message('work.notRead')];
+  if (answer.stale) parts.push(message('agents.stale'));
   return parts.join(' · ');
 }
 
@@ -152,14 +152,14 @@ export function agentsNodes(answer, nowMs) {
   if (answer.error && !answer.data) {
     return [errorState({
       title: message('work.sessionListError'),
-      text: `${answer.error.message}. The Console tries again every 15 seconds.`,
+      text: message('agents.errorRetry', { error: answer.error.message }),
       hint: 'nogg api sessions',
     }), capabilitiesSection(answer.capabilities)].filter(Boolean);
   }
   const nodes = [statusRow([
     el('span', { 'data-freshness': '' }, freshness(answer, nowMs)),
-    answer.live ? 'Following the live stream' : `Reading the list every ${POLL_MS / 1000} s`,
-    'Running sessions are active now; idle ones wait; ended ones are history',
+    answer.live ? message('agents.following') : message('work.readsAgain', { seconds: POLL_MS / 1000 }),
+    message('work.runningIdleEnded'),
   ], { stale: Boolean(answer.stale) })];
   if (isEmpty(answer.data) && !(answer.loops?.loops?.length > 0)) {
     nodes.push(emptyState({
@@ -181,9 +181,9 @@ registerView('agents', {
   render(container) {
     const body = el('div', { class: 'agents' });
     const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
-      el('p', null, 'Live updates have stopped arriving. This list may be out of date; the Console is reconnecting.'));
+      el('p', null, message('agents.refreshStopped')));
     const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'agents-refresh-note' });
-    container.append(pageHeading('Agents'), toolbar('Agent list', refresh),
+    container.append(pageHeading(message('work.agents')), toolbar(message('agents.toolbar'), refresh),
       el('p', { id: 'agents-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} The list follows the live stream on its own; there is nothing to pause here.`),
       banner, body);
     let answer = null;
@@ -208,7 +208,7 @@ registerView('agents', {
       try {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         if (response.status === 401) {
-          answer = { fetched_at: null, stale: false, data: null, error: { code: 'login', message: 'Your login has ended' } };
+          answer = { fetched_at: null, stale: false, data: null, error: { code: 'login', message: message('agents.loginEnded') } };
         } else if (response.ok) {
           answer = await response.json();
         } else {
@@ -217,7 +217,7 @@ registerView('agents', {
       } catch {
         answer = answer
           ? { ...answer, stale: true }
-          : { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } };
+          : { fetched_at: null, stale: false, data: null, error: { code: 'network', message: message('agents.noAnswer') } };
       }
       paint();
     };
@@ -267,7 +267,7 @@ registerView('agents', {
       },
     });
     refresh.addEventListener('click', async () => {
-      setBusy(refresh, true, 'Refreshing…');
+      setBusy(refresh, true, message('agents.refreshing'));
       await Promise.all([load({ force: true }), loadLoops(), loadCapabilities()]);
       setBusy(refresh, false);
     });

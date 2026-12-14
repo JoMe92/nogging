@@ -141,7 +141,7 @@ test('A phone opens on open work', () => {
   assert.equal(defaultFilter(undefined), FILTER_ALL, 'an unknown width is not a phone');
 });
 
-test('The filters are "Nur offene", "Alle" and each change', () => {
+test('The filters are "Open only", "All" and each change', () => {
   const data = historyGraph();
   assert.deepEqual(filterChoices(data), [
     { value: 'open', label: 'Nur offene' }, { value: 'all', label: 'Alle' },
