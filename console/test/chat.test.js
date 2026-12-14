@@ -260,3 +260,80 @@ test('chat polling pauses while hidden and refreshes when the document becomes v
     globalThis.clearInterval = old.clearInterval;
   }
 });
+
+// --- TASK-CVS-002: the Reply flow -------------------------------------------------------------
+
+const hasCls = (name) => (node) => String(node.className ?? '').split(/\s+/).includes(name);
+const click = async (node) => { for (const listener of node.listeners.click ?? []) await listener({}); };
+
+test('the reply flow shows the composer only after Reply and a step-up, and confirms each message', async () => {
+  const { createReplyFlow, stepUpCodeFrom } = await import('../web/chat-reply.js');
+  const code = 'A'.repeat(43);
+  assert.equal(stepUpCodeFrom(code), code);
+  assert.equal(stepUpCodeFrom(`https://host.ts.net:8443/#login=${code}`), code);
+  assert.equal(stepUpCodeFrom('nope'), null);
+  const posts = [];
+  const confirms = [];
+  const deps = {
+    confirm: (text) => { confirms.push(text); return confirms.length > 1; },
+    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body), csrf: init.headers['X-Nogg-Csrf'] });
+      if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
+      return { status: 200, json: async () => ({ result: 'unverified' }) };
+    },
+  };
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'thread-1' }, deps });
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, 'the landing is transcript-only: no composer');
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, 'Reply asks for a step-up first');
+  findAll(flow.node, hasCls('chat-reply-code'))[0].value = `#login=${code}`;
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  assert.deepEqual(posts[0], { path: '/api/v1/planner/chat-send/step-up', body: { code }, csrf: 't' });
+  const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  assert.ok(text, 'the composer appears after the step-up');
+  text.value = 'Bitte stoppe die Schleife.';
+  const send = findAll(flow.node, hasCls('chat-reply-send'))[0];
+  await click(send);
+  assert.equal(posts.length, 1, 'a declined confirmation sends nothing');
+  assert.match(confirms[0], /Codex/);
+  assert.match(confirms[0], /Bitte stoppe die Schleife\./);
+  await click(send);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[1].body, { step_up: 'f'.repeat(64), idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
+    text: 'Bitte stoppe die Schleife.', confirmed: true, agent: 'codex', conversation: 'thread-1' });
+  assert.equal(posts[1].path, '/api/v1/planner/chat-send/nogg-orchestrator-x');
+  assert.equal(flow.draft, '', 'the sent draft is cleared');
+  assert.equal(flow.stepUp, null, 'the grant is spent; a new message needs a new step-up');
+  assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /nicht erneut gesendet/);
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0);
+});
+
+test('only a Claude or Codex orchestrator chat offers Reply', async () => {
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    addEventListener: document.addEventListener, removeEventListener: document.removeEventListener };
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.setInterval = () => ({ unref() {} });
+  const view = getView('chat');
+  try {
+    for (const [agent, offered] of [['claude', 1], ['codex', 1], ['pi', 0]]) {
+      const identity = { session: 'nogg-orchestrator-x', agent, conversation: 'c-1' };
+      globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: { identity, messages: [], cursor: 0, floor: 0 } }) });
+      const container = new FakeNode('div');
+      view.render(container, { name: 'nogg-orchestrator-x' });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(findAll(container, hasCls('chat-reply')).length, offered, agent);
+      assert.equal(findAll(container, (n) => n.tag === 'textarea').length, 0, 'no composer before Reply');
+      view.leave();
+    }
+  } finally {
+    globalThis.window = old.window;
+    globalThis.fetch = old.fetch;
+    globalThis.setInterval = old.setInterval;
+    document.addEventListener = old.addEventListener;
+    document.removeEventListener = old.removeEventListener;
+  }
+});
