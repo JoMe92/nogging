@@ -433,3 +433,27 @@ test('TASK-CAG-001: an unverifiable Pi transcript is refused without leaking its
   assert.equal(JSON.parse(refused.body).error.code, 'pi_identity_unverified');
   assert.doesNotMatch(refused.body, /secret\.jsonl/);
 });
+
+test('TASK-CAG-001: two session panels keep separate unread state and marking one read leaves the other', () => {
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const lead = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  const planner = { session: 'sf-plan-b', agent: 'claude', role: 'planning', conversation: 'c-1' };
+  writeChatCursor(storage, lead, 10);
+  writeChatCursor(storage, planner, 10);
+  const panels = [lead, planner].map((identity) => createChatPanel({ identity, readCursor: readChatCursor(storage, identity),
+    onRead: (cursor) => writeChatCursor(storage, identity, cursor) }));
+  const messages = [10, 20, 30].map((cursor) => ({ cursor, sender: 'agent', text: 'm' + cursor }));
+  for (const panel of panels) panel.apply({ cursor: 30, first: messages[0], latest: messages[2], messages });
+  const unread = (panel) => findAll(panel.node, (node) => hasClassName(node, 'is-unread')).length;
+  assert.deepEqual(panels.map(unread), [2, 2]);
+  panels[0].markRead();
+  assert.deepEqual(panels.map(unread), [0, 2]);
+  assert.equal(readChatCursor(storage, lead), 30);
+  assert.equal(readChatCursor(storage, planner), 10);
+  assert.match(textOf(panels[1].node), /2/);
+});
+
+function hasClassName(node, name) {
+  return typeof node?.getAttribute === 'function' && (node.getAttribute('class') ?? '').split(/\s+/).includes(name);
+}
