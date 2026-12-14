@@ -9,7 +9,7 @@
 
 ## 2. Send to Planner and Lead
 
-- [ ] TASK-CAG-002 [complex] [security] [~850 loc] Send one confirmed message to a recorded Planner or Lead through the existing protected chat flow.
+- [x] TASK-CAG-002 [complex] [security] [~850 loc] Send one confirmed message to a recorded Planner or Lead through the existing protected chat flow.
   Reuse CVS-002's enrolled-device step-up, explicit per-message confirmation, role and readiness checks, CSRF and same-origin validation, idempotency, single delivery attempt and audit without message text. Permit only recorded Planner and Lead targets for this new path and use the existing session-send mechanism. Refuse messages whose first character is `!` or `/` before delivery. Keep Orchestrator sending on its existing path; do not enable Researcher, arbitrary session targets, shell or runtime commands, new auth settings, dispatch, loops or session wake.
   Tests: small (role allow-list, leading `!` and `/` refusal, grant expiry and binding, confirmation, idempotency, audit redaction and unverified delivery); medium (authenticated Planner and Lead sends once, duplicate requests do not resend, unsupported roles and unready sessions refuse, sentinel absent from audit/log/event records, and existing Orchestrator and local dictation flows remain intact).
   Check: console/test/actions.test.js; console/test/audit.test.js; console/test/csrf-grants.test.js; console/test/chat.test.js; console/test/orchestrator.test.js; scripts/console-chat.test.sh.
