@@ -2,16 +2,15 @@
 
 ## Why
 
-The Console can read the Orchestration Agent's Claude and Codex conversation, but a Lead, specialist or Planning session has no equivalent conversation view. Extending the same authenticated, read-only chat to those supervised sessions lets the operator inspect agent conversations without reading terminal panes or adding a control channel.
+The Console already shows the Orchestrator conversation, protected reply flow and local dictation. The owner needs the same per-agent chat for recorded Planner and Lead sessions, with a safe path for Claude, Codex and Pi transcripts, so agent work can be read and deliberately steered from the existing Console.
 
 ## What Changes
 
-- Let the Console read the selected recorded Claude or Codex session transcript for Orchestrator, Planning, Lead and specialist roles.
-- Link supported agent sessions to the existing reusable chat view and keep unsupported transcript sources visibly unavailable.
-- Preserve bounded snapshots, reconnect cursors, unread state, text-only rendering and read-only behavior.
-- Document which sessions are supported and how transcript identity is checked.
+- Extend the generic chat view and `nogg api chat` to recorded supervised Claude, Codex and Pi sessions, with session-list entry points and per-session unread state. If Pi transcripts cannot be matched safely to their recorded sessions, refuse them and document the limitation.
+- Extend the existing enrolled-device step-up and confirmed send flow to recorded Planner and Lead sessions. Keep idempotency, role scoping and audit records without message text; refuse messages beginning with `!` or `/`.
+- Record an unsigned, live acceptance of the supported reads and protected sends after implementation. Preserve the existing Orchestrator chat, protected reply and local dictation behavior.
 
-This change does not add message sending, speech input or output, session controls, transcript search, or support for runtime formats that cannot be safely matched to a recorded session.
+This change adds no Researcher role, speech output, dispatch, loops, session-wake behavior, session controls or new external configuration. Delivery uses the existing session-send path only.
 
 ## Capabilities
 
@@ -21,8 +20,8 @@ None.
 
 ### Modified Capabilities
 
-- `console-chat`: extend transcript reads and chat navigation from orchestrator sessions to supported Claude and Codex sessions of all supervised roles.
+- `console-chat`: extend bounded reads to supervised Claude, Codex and safely supported Pi sessions; add protected, role-scoped sends to Planner and Lead conversations.
 
 ## Impact
 
-The `nogg api chat` read boundary, the Console chat and session views, transcript adapter tests, and `docs/console.md` and `docs/console-api.md`. Existing authentication, transcript bounds, unread cursors and read-only routes remain the contract. Pi and other unsupported runtime formats continue to report chat unavailable until a safe adapter is specified.
+`console/web/chat.js`, the `nogg api chat` boundary, the existing Console send flow, transcript and action tests, and `docs/console.md`, `docs/console-api.md` and an unsigned acceptance report. Use existing device enrollment, step-up, audit, login and phone-access settings; make no external settings changes or publication.

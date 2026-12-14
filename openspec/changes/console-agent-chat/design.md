@@ -2,87 +2,84 @@
 
 ## Context
 
-The Console already has an authenticated read-only transcript view for Claude
-and Codex orchestrator sessions. It returns a common message shape, bounds
-history and message size, resumes from a Console-side cursor, and renders text
-without interpreting markup. The Agents page and session details already know
-the recorded session identity, but the transcript reader currently accepts
-only orchestrator sessions.
+The Console already reads bounded Claude and Codex Orchestrator transcripts,
+keeps browser-local unread cursors, and provides an enrolled-device step-up,
+confirmed reply flow with an audit that omits message text. Local dictation
+fills that same composer. The chat view is shared in `console/web/chat.js`; the
+read boundary is `nogg api chat`.
 
-The product decision behind the Console chat hub calls for a reusable per-agent
-view that can serve additional supervised conversations. This change extends
-that reader to the existing Claude and Codex transcript formats for the
-Planning, Lead and specialist roles.
+The existing send flow is scoped to an Orchestrator. This change extends the
+same boundaries to selected Planner and Lead sessions and broadens transcript
+selection to recorded supervised sessions.
 
 ## Goals / Non-Goals
 
-**Goals:** make a supported recorded agent conversation reachable from its
-Console session page; preserve the existing authenticated, bounded, resumable,
-read-only transcript contract for each session.
+**Goals:** read a selected recorded Claude/Codex/Pi conversation when its
+runtime identity can be verified; offer the same protected, confirmed send
+flow for Planner and Lead sessions; keep chat per-session and reusable.
 
-**Non-Goals:** supporting Pi or other transcript formats without a safe
-identity-matched adapter; adding a conversation inbox or cross-session search;
-message sending, speech, or any change to session control and dispatch paths.
+**Non-Goals:** creating or enabling Researcher, sending to arbitrary sessions,
+introducing a new transport, changing enrollment or step-up rules, changing
+phone access configuration, publishing an acceptance report, or changing
+dispatch, loops, session wake, inbox or any other session-control behavior.
 
 ## Decisions
 
-### 1. Select the conversation from an exact recorded session
+### 1. Bind every read to one recorded session
 
-The chat link originates from a recorded session shown by the Console. The
-server verifies the selected session record and binds the transcript source to
-its runtime conversation identity and working directory. It does not infer a
-conversation from a role, search for a nearby transcript, follow a transcript
-link, or fall back to pane output. Unknown, mismatched and unsupported sources
-return an unavailable result without exposing raw transcript records.
+Session-list entries select a specific recorded session and the shared chat
+view receives only that session's bounded messages and cursor. Claude and
+Codex use their supported transcript sources. Pi is supported only if its
+recorded session identity and transcript can be matched without searching
+unrelated files or reading a pane. Otherwise the read fails closed and the
+docs name the Pi limitation. The generic component stays runtime-neutral and
+does not add a Researcher role.
 
-Alternative considered: enumerate and search all runtime transcript files.
-That would expose conversations without proving they belong to the selected
-record and is rejected.
+Alternative considered: search runtime transcript directories by timestamps or
+working directory. That can select another session's private conversation and
+is rejected.
 
-### 2. Reuse the bounded reader and message contract
+### 2. Extend the existing confirmed send path by role
 
-Claude and Codex use their existing transcript formats and the same common
-message shape, history limits, message-size limits, cursor behavior and
-sanitization as orchestrator chat. The unread cursor remains browser-local and
-scoped to the selected session identity. An agent's conversation is not merged
-with the orchestrator's or another session's conversation.
+The owner selects a Planner or Lead session from the existing session list and
+uses the CVS-002 step-up, per-message confirmation, idempotency, audit and
+delivery checks. The final target is checked against the recorded session and
+its role immediately before the single existing session-send attempt. Only
+Planner and Lead are added as targets. Leading `!` and `/` are refused before
+delivery so a chat message cannot invoke an agent command. The audit records
+the existing non-text facts and never message text. No alternate send path,
+provider API or session-control command is introduced.
 
-Alternative considered: add role-specific pages and cursor state. Reusing the
-existing component keeps the observable message contract and reading behavior
-consistent across agent roles.
+Alternative considered: a second generic Console action for all agent roles.
+That would widen authority and duplicate the existing protected flow; role
+checks in the established path are narrower.
 
-### 3. Add navigation without adding control
+### 3. Preserve existing chat behavior and local configuration
 
-Supported session pages link to the existing chat route and reusable view.
-Sessions without a safely supported transcript show an unavailable state and
-do not present a misleading chat link. Chat remains GET-only and offers no
-composer or session control. This change does not alter dispatch, loops, session
-wake, inbox, message sending or voice behavior.
+Orchestrator reading, step-up reply and local dictation keep their existing
+routes, limits and persistence rules. New session links lead to the same
+per-agent component. Live acceptance uses the already configured Console and
+enrolled device; it changes no phone-access or external settings and leaves
+`Signed-off-by:` empty.
 
-Alternative considered: add a session selector that lists transcript files.
-Session-page navigation keeps selection anchored to the Console's existing
-recorded session list.
-
-### 4. Defer unsupported runtime formats
-
-Pi and any other runtime without a transcript adapter that verifies its source
-against the recorded session remain unavailable. Supporting those formats
-requires a separate contract and fixtures that prove session identity,
-bounded parsing and reconnect behavior; terminal scraping is not a fallback.
+Alternative considered: create a separate page or separate phone exposure for
+Planner/Lead chat. Reusing the existing surface and access path avoids a second
+security boundary and does not require configuration changes.
 
 ## Risks / Trade-offs
 
-- Runtime transcript files can contain private or hostile text → retain the
-  authenticated boundary, strict session binding, bounded reads, and inert text
-  rendering for every role.
-- A session may outlive or fork its runtime conversation → if recorded identity
-  no longer matches the source, fail closed and report unavailable.
-- Chat links may outlive the transcript source → retain the existing safe
-  unavailable state when a file is missing or unsupported.
+- Pi transcript metadata may not prove exact session ownership → fail closed,
+  document the supported limit and test that no other source is read.
+- Planner and Lead messages are agent instructions → reuse step-up, confirmation,
+  role and readiness checks, idempotency, one attempt, and text-free audit.
+- A leading command marker could steer a runtime unexpectedly → refuse text
+  whose first character is `!` or `/` before invoking session send.
+- The live acceptance depends on an enrolled device and the existing Console
+  phone path → record unavailable rows honestly without changing settings.
 
 ## Migration Plan
 
-No persisted data migration is needed. Existing orchestrator links, transcript
-shape, browser cursor keys, authentication and GET-only behavior remain valid.
-If the expanded reader fails validation, revert the new role eligibility and
-navigation while retaining the existing orchestrator chat path.
+No persisted format or external configuration changes. Existing Orchestrator
+chat state and cursor keys remain valid. Keep the existing Orchestrator path
+available if Pi transcript verification fails; an unsupported Pi source is
+reported as unavailable rather than migrated or guessed.
