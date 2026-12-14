@@ -114,6 +114,27 @@ def server_answers(path, *, timeout=SOCKET_TIMEOUT, connect=socket.socket):
         sock.close()
 
 
+def stale_control_socket(path, *, timeout=SOCKET_TIMEOUT, connect=socket.socket):
+    """Only a refused connection proves that a socket path is stale."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISSOCK(info.st_mode):
+        return False
+    sock = connect(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect(str(path))
+        return False
+    except (ConnectionRefusedError, FileNotFoundError):
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
 def audit_append(path, event, fields=None, *, clock=None):
     fields = fields or {}
     if event != "revoked" or set(fields) != {"caller"}:
@@ -152,7 +173,7 @@ def _caller_label(caller):
     return "operator"
 
 
-def disable(paths, host, caller, *, out, probe=server_answers, audit=audit_append):
+def disable(paths, host, caller, *, out, stale_probe=stale_control_socket, audit=audit_append):
     """Stop and remove the old unit and revoke every durable browser credential."""
     label = _caller_label(caller)
     enabled, active = unit_state(paths, host)
@@ -160,11 +181,8 @@ def disable(paths, host, caller, *, out, probe=server_answers, audit=audit_appen
                    or active == "active")
     cleanup_paths = (paths.consent, paths.secret)
     stale_socket = False
-    if os.path.lexists(paths.control) and not probe(paths.control):
-        try:
-            stale_socket = stat.S_ISSOCK(os.lstat(paths.control).st_mode)
-        except OSError:
-            stale_socket = False
+    if os.path.lexists(paths.control):
+        stale_socket = stale_probe(paths.control)
     changed = unit_loaded or any(os.path.lexists(path) for path in cleanup_paths) or stale_socket
     if not changed:
         print("the dashboard exposure is already disabled; nothing to change", file=out)
@@ -208,3 +226,22 @@ def doctor_lines(paths, host, *, probe=server_answers):
     if audit_only:
         return [], []
     return [], []
+
+
+def status(paths, host, *, out, probe=server_answers):
+    """The retained read-only status command; it never creates or removes state."""
+    print(f"consent: {'recorded' if os.path.lexists(paths.consent) else 'no exposure is consented'}", file=out)
+    enabled, active = unit_state(paths, host)
+    print(f"unit: {paths.unit_name} {'exists' if paths.unit_path.exists() else 'absent'}, "
+          f"enabled={enabled}, active={active}", file=out)
+    print(f"service: {'answers on the control socket' if probe(paths.control) else 'not answering'}", file=out)
+    try:
+        with paths.audit.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - 64 * 1024))
+            events = [line for line in handle.read().decode("utf-8", "replace").splitlines() if line.strip()][-10:]
+    except OSError:
+        events = []
+    print("last events:" if events else "last events: none recorded", file=out)
+    for event in events:
+        print(f"  {event}", file=out)

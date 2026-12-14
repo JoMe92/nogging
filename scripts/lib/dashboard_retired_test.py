@@ -50,7 +50,7 @@ class RetiredDashboardTests(unittest.TestCase):
     def disable(self, *, probe=lambda _path: False, caller=None):
         out = io.StringIO()
         result = retired.disable(self.paths, self.host, caller or self.operator,
-                                 out=out, probe=probe)
+                                 out=out, stale_probe=probe)
         return result, out.getvalue()
 
     def test_terminal_cleanup_deletes_secret_without_unit_and_is_idempotent(self):
@@ -90,7 +90,7 @@ class RetiredDashboardTests(unittest.TestCase):
         stale.bind(str(control))
         stale.close()
         self.host.enabled = "enabled"
-        changed, _ = self.disable()
+        changed, _ = self.disable(probe=lambda _path: True)
         self.assertTrue(changed)
         self.assertEqual(self.host.calls, [("is-enabled", self.paths.unit_name),
                                           ("is-active", self.paths.unit_name),
@@ -131,6 +131,13 @@ class RetiredDashboardTests(unittest.TestCase):
         self.paths.secret.unlink()
         self.put(self.paths.audit, '{"event":"revoked"}\n')
         self.assertEqual(retired.doctor_lines(self.paths, self.host, probe=lambda _path: False), ([], []))
+
+    def test_status_is_read_only_for_every_caller(self):
+        before = sorted(path.name for path in self.paths.state.iterdir())
+        output = io.StringIO()
+        retired.status(self.paths, self.host, out=output, probe=lambda _path: False)
+        self.assertIn("consent: no exposure", output.getvalue())
+        self.assertEqual(sorted(path.name for path in self.paths.state.iterdir()), before)
 
 if __name__ == "__main__":
     unittest.main()
