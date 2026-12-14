@@ -1,0 +1,124 @@
+"""Pure tests for the Work part of ``nogg api insights`` (TASK-CDB-001)."""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.dont_write_bytecode = True
+LIB = Path(__file__).resolve().parent
+sys.path.insert(0, str(LIB))
+
+import console_api_insights as insights  # noqa: E402
+
+NOW = datetime(2026, 12, 14, 12, tzinfo=timezone.utc)
+
+
+def at(days=0, hours=0):
+    return (NOW - timedelta(days=days, hours=hours)).isoformat().replace("+00:00", "Z")
+
+
+class MetricTests(unittest.TestCase):
+    def test_cycle_time_leaves_out_what_it_cannot_measure(self):
+        beads = [
+            {"status": "closed", "closed_at": at(1), "started_at": None, "created_at": at(3)},
+            {"status": "closed", "closed_at": at(), "started_at": at(2), "created_at": at(3)},
+            {"status": "closed", "closed_at": at(), "started_at": at(1), "created_at": at(2)},
+        ]
+        result = insights._duration(beads, "started_at", None)
+        self.assertEqual(result["excluded"]["no_start"], 1)
+        self.assertEqual(result["median_seconds"], 36 * 3600)
+        self.assertEqual(result["count"], 2)
+
+    def test_no_data_is_not_zero(self):
+        result = insights.work_view([], None, NOW)
+        self.assertIsNone(result["ranges"]["30d"]["cycle"]["median_seconds"])
+        self.assertIsNone(result["ranges"]["30d"]["lead"]["p90_seconds"])
+        self.assertEqual(result["ranges"]["30d"]["cycle"]["bins"], [])
+        self.assertEqual(result["status"]["counts"], {name: 0 for name in insights.STATUSES})
+
+    def test_even_count_median_and_nearest_rank_p90(self):
+        self.assertEqual(insights.median([1, 4, 2, 3]), 2.5)
+        self.assertEqual(insights.percentile(list(range(1, 11)), 0.9), 9)
+
+    def test_beads_without_a_change_stay_visible(self):
+        beads = [{"status": "closed", "closed_at": at(), "created_at": at(1), "labels": []},
+                 {"status": "closed", "closed_at": at(), "created_at": at(1),
+                  "labels": ["openspec:change:sample-change"]}]
+        result = insights.work_view(beads, None, NOW, lambda text: text)
+        rows = result["ranges"]["30d"]["by_change"]["rows"]
+        self.assertEqual(rows, [{"change": "sample-change", "closed": 1}, {"change": None, "closed": 1}])
+
+    def test_one_read_serves_every_range(self):
+        calls = []
+        source = insights.InsightsSources(
+            beads=lambda: calls.append("beads") or [{"status": "open", "created_at": at(2)}],
+            root_commit_at=lambda: calls.append("git") or at(30), clean=lambda text: text, now=lambda: NOW)
+        data = insights.insights_data(source)
+        self.assertEqual(calls, ["beads", "git"])
+        self.assertEqual(set(data["work"]["ranges"]), {"30d", "90d", "all"})
+        self.assertEqual(data["usage_history"]["state"], "absent")
+
+    def test_a_late_source_shows_a_gap(self):
+        floor = datetime(2026, 11, 20, tzinfo=timezone.utc)
+        rows = insights._days({"2026-11-20": 1}, floor.date(), datetime(2026, 11, 1).date(),
+                              datetime(2026, 11, 21).date())
+        self.assertIsNone(rows[0]["value"])
+        self.assertEqual(rows[19]["value"], 1)
+        self.assertEqual(rows[20]["value"], 0)
+
+    def test_dolt_down_does_not_hide_the_git_source(self):
+        def run(argv, **kwargs):
+            self.assertEqual(argv[1:3], ["--readonly", "--sandbox"])
+            self.assertEqual(kwargs["env"]["BEADS_DOLT_AUTO_START"], "0")
+            return SimpleNamespace(returncode=1, stderr="connection refused", stdout="")
+        with self.assertRaises(insights.SourceError) as error:
+            insights.read_beads("bd", ".", run)
+        self.assertEqual(error.exception.reason, "dolt_unreachable")
+        source = insights.InsightsSources(beads=lambda: (_ for _ in ()).throw(error.exception),
+                                          root_commit_at=lambda: at(20), clean=lambda text: text, now=lambda: NOW)
+        doc = insights.insights_data(source)
+        self.assertEqual(doc["work"]["sources"]["beads"],
+                         {"state": "unavailable", "as_of": insights.stamp(NOW), "reason": "dolt_unreachable"})
+        self.assertEqual(doc["work"]["sources"]["git"]["state"], "fresh")
+
+    def test_an_answer_has_no_person_fields_and_cleans_change_text(self):
+        bead = {"id": "SPEC-ab12", "status": "closed", "created_at": at(4), "started_at": at(3),
+                "closed_at": at(), "labels": ["openspec:change:owned-by-person@example.org"],
+                "owner": "Owner Name", "created_by": "Creator Name", "assignee": "Assignee Name"}
+        source = insights.InsightsSources(beads=lambda: [bead], root_commit_at=lambda: None,
+                                          clean=lambda text: text.replace("@example.org", "@<address>"), now=lambda: NOW)
+        raw = json.dumps(insights.insights_data(source))
+        for forbidden in ("Owner Name", "Creator Name", "Assignee Name", '"owner"', '"created_by"', '"assignee"'):
+            self.assertNotIn(forbidden, raw)
+        self.assertIn("owned-by-person@<address>", raw)
+
+
+class ReaderTests(unittest.TestCase):
+    def test_a_tampered_cache_file_is_rebuilt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            key = __import__("hashlib").sha256(str(root.resolve()).encode()).hexdigest()[:24]
+            folder = Path(tmp) / "cache" / "console-insights" / key
+            folder.mkdir(parents=True, mode=0o700)
+            cache_file = folder / "root.json"
+            cache_file.write_text(json.dumps({"root_commit_at": at(10), "tampered": "not allowed", "at": at()}))
+            cache_file.chmod(0o600)
+            calls = []
+            def run(argv, **kwargs):
+                calls.append(argv)
+                return SimpleNamespace(returncode=0, stdout="2026-01-02T03:04:05+00:00\n", stderr="")
+            value = insights.root_commit_reader(root, Path(tmp) / "cache", run)
+            self.assertEqual(value, "2026-01-02T03:04:05+00:00")
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(set(json.loads(cache_file.read_text())), {"root_commit_at", "at"})
+            self.assertEqual(cache_file.stat().st_mode & 0o777, 0o600)
+
+
+if __name__ == "__main__":
+    unittest.main()
