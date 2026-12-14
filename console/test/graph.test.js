@@ -453,6 +453,81 @@ test('The page carries the text alternative and keeps it current', () => {
   assert.match(textOf(find(details, (n) => hasClass(n, 'graph-text-summary'))), /Beads of/);
 });
 
+test('Phone Graph switches to the filtered text list', () => {
+  const made = page(example().data, { width: 360 });
+  const button = (label) => find(made.root, (n) => n.tag === 'button' && textOf(n) === label);
+  const switcher = find(made.root, (n) => hasClass(n, 'graph-phone-view'));
+  assert.equal(switcher.getAttribute('role'), 'group');
+  assert.equal(switcher.getAttribute('aria-label'), 'Graph view');
+  assert.equal(button('Map view').getAttribute('aria-pressed'), 'true');
+  assert.equal(button('List view').getAttribute('aria-pressed'), 'false');
+  const listIds = () => findAll(find(made.root, (n) => hasClass(n, 'graph-list')),
+    (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').map((n) => textOf(find(n, (child) => child.tag === 'a')));
+  made.setFilter('change:board-filters');
+  const beadIds = beads(made).map((node) => node.getAttribute('data-id'));
+  assert.deepEqual(beadIds, ['SPEC-a', 'SPEC-b']);
+  button('List view').listeners.click[0]();
+  assert.equal(made.root.getAttribute('data-phone-view'), 'list');
+  assert.equal(button('List view').getAttribute('aria-pressed'), 'true');
+  assert.equal(button('Map view').getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(listIds(), beadIds, 'the list follows the same filtered nodes as the map');
+  made.setFilter('open');
+  assert.deepEqual(listIds(), ['SPEC-b', 'SPEC-c'], 'changing the filter refreshes the phone list');
+  assert.equal(made.state().phoneView, 'list');
+});
+
+test('Switching views preserves the selected node', () => {
+  const made = page(example().data, { width: 360, selected: 'SPEC-b' });
+  const button = (label) => find(made.root, (n) => n.tag === 'button' && textOf(n) === label);
+  const box = made.state().box;
+  const listIds = () => findAll(find(made.root, (n) => hasClass(n, 'graph-list')),
+    (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').map((n) => textOf(find(n, (child) => child.tag === 'a')));
+  button('List view').listeners.click[0]();
+  assert.equal(made.state().selected, 'SPEC-b');
+  assert.ok(panelOfPage(made), 'the selected Bead panel remains available beside the list');
+  assert.equal(button('List view').getAttribute('aria-pressed'), 'true');
+  assert.ok(listIds().includes('SPEC-b'), 'the selected Bead remains in the list');
+  assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Selected on map');
+  button('Map view').listeners.click[0]();
+  assert.equal(made.state().selected, 'SPEC-b');
+  assert.equal(button('Map view').getAttribute('aria-pressed'), 'true');
+  assert.ok(hasClass(made.element('SPEC-b'), 'graph-selected'), 'the selected Bead remains marked on the map');
+  assert.deepEqual(made.state().box, box, 'switching views keeps the map framing');
+  made.setPhoneView('list');
+  made.select('SPEC-c');
+  assert.equal(made.state().selected, 'SPEC-c');
+  assert.deepEqual(findAll(made.root, (n) => hasClass(n, 'graph-list-selected')).map(textOf), ['Selected on map'],
+    'the list marker follows a new selection');
+});
+
+test('A phone Graph keeps its list choice and selected Bead on refresh', () => {
+  const made = page(example().data, { width: 360, selected: 'SPEC-b' });
+  const listButton = find(made.root, (n) => n.tag === 'button' && textOf(n) === 'List view');
+  listButton.listeners.click[0]();
+  const next = example().data;
+  next.nodes.find((node) => node.id === 'SPEC-b').title = 'A refreshed selected Bead';
+  made.show(next);
+  assert.equal(made.state().phoneView, 'list');
+  assert.equal(made.state().selected, 'SPEC-b');
+  assert.equal(made.state().filter, 'open');
+  assert.match(textOf(find(made.root, (n) => hasClass(n, 'graph-list'))), /A refreshed selected Bead/);
+  assert.equal(textOf(find(made.root, (n) => hasClass(n, 'graph-list-selected'))), 'Selected on map');
+});
+
+test('A selected closed Bead stays available in the phone list', () => {
+  const made = page(example().data, { width: 360, selected: 'SPEC-a' });
+  const listButton = find(made.root, (n) => n.tag === 'button' && textOf(n) === 'List view');
+  assert.equal(made.state().filter, 'all', 'the selected closed Bead is not lost to the phone Open only filter');
+  listButton.listeners.click[0]();
+  const selected = find(made.root, (n) => hasClass(n, 'graph-list-selected'));
+  assert.equal(textOf(selected), 'Selected on map');
+  const row = find(made.root, (n) => n.tag === 'th' && n.getAttribute('scope') === 'row'
+    && find(n, (child) => hasClass(child, 'graph-list-selected')));
+  const link = find(row, (n) => n.tag === 'a');
+  assert.equal(textOf(link), 'SPEC-a');
+  assert.equal(link.getAttribute('href'), '#/ticket/SPEC-a');
+});
+
 test('A change chosen on the roadmap opens its cluster and is marked in words', () => {
   const made = page(example().data, { change: 'board-filters' });
   assert.equal(made.state().open, 'change:board-filters');

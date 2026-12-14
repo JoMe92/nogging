@@ -44,7 +44,7 @@
   Tests: small (Console, in-process): “Ticket section navigation reaches its section”; “A Ticket section collapses and restores its content and expanded state”.
   Check: scripts/console.test.sh.
 
-- [ ] TASK-CUX-010 [standard] [~160 loc: focused Graph phone view slice] P2: At phone widths, the Graph offers a clearly reachable text-list view of the same filtered nodes and keeps the selected node available when switching views.
+- [x] TASK-CUX-010 [standard] [~160 loc: focused Graph phone view slice] P2: At phone widths, the Graph offers a clearly reachable text-list view of the same filtered nodes and keeps the selected node available when switching views.
   Tests: small (Console, in-process): “Phone Graph switches to the filtered text list”; “Switching views preserves the selected node”.
   Check: scripts/console.test.sh.
 
