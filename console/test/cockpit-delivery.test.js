@@ -104,6 +104,7 @@ test('The table: pull requests with check chips and ticket links', () => {
   const text = textOf(nodes);
   for (const heading of ['Open pull requests', 'Recently merged', 'CI on develop', 'Tests, last 7 days', 'Develop']) assert.ok(text.includes(heading), heading);
   assert.match(text, /Test runs per stage over the last 7 days/);
+  assert.ok(findAll(nodes, (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/dashboard/usage?range=30d&group=day'));
   for (const a of findAll(nodes, (n) => n.tag === 'a' && /^https:/.test(n.getAttribute('href') ?? ''))) assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
 });
 

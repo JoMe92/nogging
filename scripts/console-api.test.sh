@@ -18,6 +18,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_health_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_graph_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_release_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_insights_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_insights_sources_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -69,27 +70,39 @@ config["beads_command"] = str(work / "bin/bd")
 PY
   git -C "$work" init -q
   git -C "$work" -c user.name=Tester -c user.email=test@example.org commit --allow-empty -qm seed
+  mkdir -p "$work/src"
+  printf 'one\ntwo\n' >"$work/src/sample.py"
+  git -C "$work" add src/sample.py
+  git -C "$work" -c user.name=Tester -c user.email=test@example.org commit -qm 'feat: sample [SPEC-ab12]'
   export PATH="$work/bin:$PATH" NOGGING_ROOT="$work" XDG_CACHE_HOME="$cache"
   export BEADS_FIXTURE="$work/beads.json" BD_CALLS="$cache/bd-calls.txt"
   before="$(git -C "$work" status --porcelain --untracked-files=all)"
   out="$(cd "$work" && ./scripts/nogg api insights </dev/null)"
+  again="$(cd "$work" && ./scripts/nogg api insights </dev/null)"
   after="$(git -C "$work" status --porcelain --untracked-files=all)"
   [[ "$before" == "$after" ]]
-  python3 - "$out" "$BD_CALLS" <<'PY'
+  python3 - "$out" "$again" "$BD_CALLS" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1]); data = doc["data"]
+again = json.loads(sys.argv[2]); history = again["data"]["usage_history"]
 assert doc["api_version"] == 1
 assert set(data["work"]["ranges"]) == {"30d", "90d", "all"}
 assert data["work"]["ranges"]["all"]["by_change"]["rows"] == [{"change": "sample", "closed": 1}]
 assert "Must not escape" not in json.dumps(data)
-calls = open(sys.argv[2]).read().splitlines()
-assert len(calls) == 1 and "--readonly" in calls[0] and "--sandbox" in calls[0], calls
+assert history["commits"]["state"] == "fresh" and history["commits"]["counted"] == 2, history["commits"]
+assert any(row["beads"] == ["SPEC-ab12"] for row in history["commits"]["rows"])
+calls = open(sys.argv[3]).read().splitlines()
+assert len(calls) == 2 and all("--readonly" in call and "--sandbox" in call for call in calls), calls
 PY
   cache_file="$(find "$cache/nogging/console-insights" -type f -name root.json -print -quit)"
   [[ -n "$cache_file" ]]
   [[ "$(stat -c '%a' "$cache_file")" == 600 ]]
+  git_cache="$(find "$cache/nogging/console-insights" -type f -name git.json -print -quit)"
+  [[ -n "$git_cache" ]]
+  [[ "$(stat -c '%a' "$git_cache")" == 600 ]]
+  ! rg -q 'Tester|test@example.org|author' "$git_cache"
 )
-echo "ok   - nogg api insights: one allow-listed read, valid ranges and private-only cache write"
+echo "ok   - nogg api insights: two reads resume cached history, allow-listed facts, private-only cache writes"
 
 # `nogg api watch` end to end in a temporary repository: with no herdr server it
 # prints a herdr-down snapshot, starts no server, and exits 0 when stdin closes.

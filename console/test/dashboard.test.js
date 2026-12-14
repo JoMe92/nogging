@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { chartPanel, CHART_STATES } from '../web/chart.js';
 import { groupedSeries, dashboardHref, projectAgeText, statusHref } from '../web/dashboard-model.js';
 import { dashboardNodes } from '../web/views/dashboard.js';
+import { usageNodes, deliveryNodes } from '../web/views/cockpit.js';
 import { matches } from '../web/ticket-format.js';
 import { parseRoute, sectionOf } from '../web/router.js';
 import { createConsoleServer } from '../server/server.js';
@@ -46,6 +47,53 @@ test('weekly activity keeps UTC weeks and source gaps', () => {
     { day: '2026-10-26', value: null }, { day: '2026-11-02', value: 3 },
   ]);
   assert.match(projectAgeText({ basis: 'first_bead', age_days: 9 }), /first Bead; Git is not available/);
+  const work = dashboardNodes({ reply: { data: example.data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'work', group: 'week' });
+  assert.match(textOf(work), /Beads created per week/);
+  assert.match(textOf(work), /Sessions started per week/);
+  assert.match(textOf(work), /Test runs per week/);
+});
+
+test('Usage history shows partial commit counts and links back from current pages', () => {
+  const data = structuredClone(example.data);
+  data.usage_history = {
+    state: 'partial', sources: { sessions: { state: 'fresh', as_of: '2026-12-14T12:00:00Z' },
+      tests: { state: 'fresh', as_of: '2026-12-14T12:00:00Z' }, git: { state: 'partial', as_of: '2026-12-14T12:00:00Z' },
+      tokens: { state: 'fresh', as_of: '2026-12-14T12:00:00Z' } },
+    activity: { days: [{ day: '2026-12-14', created: 1, closed: 1, commits: 1, sessions: 1, tests: 1 }] },
+    sessions: { floor: '2026-12-14', running: 1, hours: 2, orchestrator_hours: 300, days: [{ day: '2026-12-14', hours: 2 }], agents: [] },
+    tokens: { floors: {}, days: [], partial_runtimes: [], pending_batches: 0, models: {} },
+    commits: { state: 'partial', counted: 1200, total: 3400, tokenless: 0, rows: [] },
+    tests: { floor: null, stages: [{ stage: 'full', runs: 0, failures: 0, total_seconds: null, median_seconds: null }],
+      periods: { '30d': { stages: [{ stage: 'full', runs: 0, failures: 0, total_seconds: null, median_seconds: null }] } }, days: [] },
+  };
+  const history = dashboardNodes({ reply: { data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'usage' });
+  assert.match(textOf(history), /counted 1,200 of 3,400 commits/);
+  assert.match(textOf(history), /No run/);
+  assert.ok(findAll(history, (node) => node.tag === 'a').some((node) => node.getAttribute('href') === '#/cockpit/usage'));
+  const usage = usageNodes({ reply: { data: { quota: {}, tokens: {} }, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, Date.now());
+  const delivery = deliveryNodes({ reply: { data: { sections: {} }, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, Date.now());
+  for (const nodes of [usage, delivery]) assert.ok(findAll(nodes, (node) => node.tag === 'a')
+    .some((node) => node.getAttribute('href') === '#/dashboard/usage?range=30d&group=day'));
+});
+
+test('a host without session records keeps the other history panels available', () => {
+  const data = structuredClone(example.data);
+  data.usage_history = {
+    state: 'fresh', sources: { sessions: { state: 'absent', as_of: null }, tests: { state: 'fresh', as_of: '2026-12-14T12:00:00Z' },
+      git: { state: 'fresh', as_of: '2026-12-14T12:00:00Z' }, tokens: { state: 'absent', as_of: null } },
+    activity: { floor: '2026-12-14', floors: { created: null, closed: null, commits: null, sessions: null, tests: '2026-12-14' },
+      days: [{ day: '2026-12-14', created: null, closed: null, commits: null, sessions: null, tests: 1 }] },
+    sessions: { floor: null, running: 0, hours: 0, orchestrator_hours: 0, days: [], agents: [] },
+    tokens: { floors: {}, days: [], partial_runtimes: [], pending_batches: 0, models: {} },
+    commits: { state: 'fresh', counted: 0, total: 0, tokenless: 0, rows: [] },
+    tests: { floor: '2026-12-14', stages: [{ stage: 'changed', runs: 1, failures: 0, total_seconds: 4, median_seconds: 4 }],
+      periods: { '30d': { stages: [{ stage: 'changed', runs: 1, failures: 0, total_seconds: 4, median_seconds: 4 }] } },
+      days: [{ day: '2026-12-14', seconds: 4, runs: 1, failures: 0 }] },
+  };
+  const nodes = dashboardNodes({ reply: { data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'usage' });
+  assert.match(textOf(nodes), /Not available here/);
+  assert.match(textOf(nodes), /Test time by stage/);
+  assert.match(textOf(nodes), /2026-12-144/);
 });
 
 test('the chart has five states, a gap band, and a table with the same values', () => {

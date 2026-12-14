@@ -222,7 +222,183 @@ class InsightsSources:
     beads: Callable[[], list[dict[str, Any]]]
     root_commit_at: Callable[[], str | None]
     clean: Callable[[str], str | None]
+    sessions: Callable[[], list[dict[str, Any]]] = lambda: []
+    tests: Callable[[], list[dict[str, Any]]] = lambda: []
+    commits: Callable[[], dict[str, Any]] = lambda: {"state": "absent", "rows": [], "counted": 0, "total": 0, "tokenless": 0}
+    tokens: Callable[[], tuple[dict[str, Any] | None, str | None]] = lambda: (None, "absent")
     now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
+
+
+def _series_floor(dates: list[date], start: date, end: date) -> list[dict[str, Any]]:
+    floor = min(dates) if dates else None
+    rows, day = [], start
+    while day <= end:
+        rows.append({"day": day.isoformat(), "value": None if floor is None or day < floor else 0})
+        day += timedelta(days=1)
+    return rows
+
+
+def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict[str, Any]], beads: list[dict[str, Any]] | None) -> dict[str, Any]:
+    history_states = {}
+    results: dict[str, Any] = {}
+    for name, reader in (("sessions", source.sessions), ("tests", source.tests), ("git", source.commits)):
+        try:
+            results[name] = reader()
+            state = results[name].get("state") if name == "git" and isinstance(results[name], dict) else "fresh"
+            if name in ("sessions", "tests") and not results[name]:
+                state = "absent"
+            history_states[name] = {"state": state if state in ("fresh", "partial") else "fresh", "as_of": stamp(now)}
+            if state == "absent": history_states[name] = {"state": "absent", "as_of": None}
+            elif state == "partial": history_states[name] = {"state": "partial", "as_of": stamp(now)}
+        except cache.Absent:
+            results[name] = None
+            history_states[name] = {"state": "absent", "as_of": None}
+        except Exception:
+            results[name] = None
+            history_states[name] = {"state": "unavailable", "as_of": stamp(now), "reason": "error"}
+    try:
+        token_snapshot, token_reason = source.tokens()
+    except Exception:
+        token_snapshot, token_reason = None, "unavailable"
+    token_state = ("stale" if token_snapshot else "unavailable") if token_reason in ("busy", "unavailable", "stale") else "absent" if token_reason == "absent" else "fresh"
+    history_states["tokens"] = {"state": token_state, "as_of": stamp(now) if token_snapshot or token_state == "fresh" else None,
+                              **({"reason": "busy" if token_reason == "busy" else "error"} if token_reason in ("busy", "unavailable", "stale") else {})}
+
+    bead_floor, created_floor, closed_floor, session_floor, test_floor, git_floor, token_floors = [], [], [], [], [], [], {}
+    sessions = results["sessions"] or []
+    tests = results["tests"] or []
+    git = results["git"] or {"rows": [], "state": "unavailable", "counted": 0, "total": 0, "tokenless": 0}
+    # Work facts are computed from the same Beads read used by the Work page.
+    for bead in beads or []:
+        for field_name, floor in (("created_at", created_floor), ("closed_at", closed_floor)):
+            moment = parse(bead.get(field_name))
+            if moment:
+                floor.append(day_of(moment))
+                bead_floor.append(day_of(moment))
+    for session in sessions:
+        if session.get("started_at"):
+            when = parse(session["started_at"])
+            if when:
+                session_floor.append(day_of(when))
+    for record in tests:
+        moment = parse(record.get("at"))
+        if moment:
+            test_floor.append(day_of(moment))
+    commits = [{key: value for key, value in item.items() if key != "identity"} for item in git.get("rows", [])]
+    for commit in commits:
+        moment = parse(commit.get("at"))
+        if moment:
+            git_floor.append(day_of(moment))
+    # A running source can be partial; unknown counters are not converted to zero.
+    token = token_snapshot or {}
+    for runtime, floor in (token.get("floors") or {}).items():
+        if parse(floor): token_floors[runtime] = day_of(parse(floor))
+    all_floors = bead_floor + session_floor + test_floor + git_floor + list(token_floors.values())
+    first_day = min(min(all_floors), now.date()) if all_floors else now.date()
+    days = [(first_day + timedelta(days=index)).isoformat() for index in range((now.date() - first_day).days + 1)]
+    floors = {"created": min(created_floor) if created_floor else None,
+              "closed": min(closed_floor) if closed_floor else None,
+              "commits": min(git_floor) if git_floor else None,
+              "sessions": min(session_floor) if session_floor else None,
+              "tests": min(test_floor) if test_floor else None}
+    activity = {name: {day: 0 for day in days} for name in floors}
+    for bead in beads or []:
+        for field_name, bucket_name in (("created_at", "created"), ("closed_at", "closed")):
+            moment = parse(bead.get(field_name))
+            key = day_of(moment).isoformat() if moment else None
+            if key in activity[bucket_name]: activity[bucket_name][key] += 1
+    for name, records, field_name in (("sessions", sessions, "started_at"), ("tests", tests, "at"), ("commits", commits, "at")):
+        for record in records:
+            moment = parse(record.get(field_name))
+            key = day_of(moment).isoformat() if moment else None
+            if key in activity[name]: activity[name][key] += 1
+    token_days = []
+    for key in days:
+        runtimes = []
+        for runtime, floor in token_floors.items():
+            if key < floor.isoformat():
+                continue
+            raw = (token.get("by_day") or {}).get(key, {}).get(runtime)
+            if raw is None:
+                runtimes.append({"runtime": runtime, "known": 0, "unknown": False, "partial": runtime in (token.get("partial") or [])})
+                continue
+            unknown = bool((raw.get("unknown_counters") or {}).get("input_tokens") or
+                           (raw.get("unknown_counters") or {}).get("output_tokens"))
+            counts = raw.get("tokens") or {}
+            runtimes.append({"runtime": runtime, "known": (counts.get("input_tokens") or 0) + (counts.get("output_tokens") or 0),
+                             "unknown": unknown, "partial": runtime in (token.get("partial") or [])})
+        token_days.append({"day": key, "runtimes": runtimes})
+    periods = {}
+    for period, span in (("30d", 30), ("90d", 90), ("all", None)):
+        scoped = [r for r in tests if parse(r.get("at")) and
+                  (span is None or day_of(parse(r.get("at"))) >= now.date() - timedelta(days=span - 1))]
+        stages = []
+        for stage in ("changed", "commit", "bead", "full"):
+            found = [r for r in scoped if r.get("stage") == stage]
+            values = [r["seconds"] for r in found if r.get("seconds") is not None and r.get("status") in ("passed", "failed")]
+            stages.append({"stage": stage, "runs": len(found),
+                           "failures": sum(r.get("status") == "failed" for r in found),
+                           "total_seconds": round(sum(values), 3) if values else None, "median_seconds": median(values)})
+        periods[period] = {"stages": stages}
+    stages = periods["90d"]["stages"]
+    day_tests = {day: {"seconds": 0.0, "runs": 0, "failures": 0} for day in days}
+    for record in tests:
+        moment = parse(record.get("at"))
+        key = day_of(moment).isoformat() if moment else None
+        if key in day_tests:
+            item = day_tests[key]
+            item["runs"] += 1
+            item["failures"] += record.get("status") == "failed"
+            if record.get("seconds") is not None and record.get("status") in ("passed", "failed"):
+                item["seconds"] += record["seconds"]
+    day_rows = [{"day": day, **day_tests[day]} for day in days]
+    activity_rows = [{"day": day, **{key: None if floors[key] is None or day < floors[key].isoformat() else values[day]
+                                      for key, values in activity.items()}} for day in days]
+    # Session duration: ended sessions only; orchestrator is reported separately.
+    agents: dict[str, dict[str, Any]] = {}
+    daily_hours = {day: 0.0 for day in days}
+    orchestrator_hours = 0.0
+    running = 0
+    for session in sessions:
+        agent = session.get("agent") or "unknown"
+        entry = agents.setdefault(agent, {"agent": agent, "sessions": 0, "running": 0, "hours": 0.0,
+                                          "requested_models": {}, "tiers": {}})
+        entry["sessions"] += 1
+        is_running = session.get("state") in ("running", "idle")
+        entry["running"] += is_running
+        running += is_running
+        requested = session.get("requested_model") or "Not recorded"
+        tier = session.get("selection_tier") or "Not recorded"
+        entry["requested_models"][requested] = entry["requested_models"].get(requested, 0) + 1
+        entry["tiers"][tier] = entry["tiers"].get(tier, 0) + 1
+        began, finished = parse(session.get("started_at")), parse(session.get("ended_at"))
+        if began and finished and finished >= began:
+            hours = (finished - began).total_seconds() / 3600
+            if session.get("role") == "orchestrator": orchestrator_hours += hours
+            else:
+                entry["hours"] += hours
+                key = day_of(finished).isoformat()
+                if key in daily_hours: daily_hours[key] += hours
+    for entry in agents.values():
+        entry["requested_models"] = [{"model": key, "sessions": value} for key, value in sorted(entry["requested_models"].items())]
+        entry["tiers"] = [{"tier": key, "sessions": value} for key, value in sorted(entry["tiers"].items())]
+        entry["hours"] = round(entry["hours"], 3)
+    all_absent = all(history_states.get(name, {}).get("state") == "absent" for name in ("sessions", "tests", "git", "tokens"))
+    usage_state = "partial" if git.get("state") == "partial" else "absent" if all_absent else "fresh"
+    return {"state": usage_state, "sources": history_states,
+            "activity": {"floor": min(all_floors).isoformat() if all_floors else None,
+                         "floors": {key: value.isoformat() if value else None for key, value in floors.items()},
+                         "days": activity_rows},
+            "sessions": {"floor": min(session_floor).isoformat() if session_floor else None, "running": running,
+                         "hours": round(sum(daily_hours.values()), 3), "orchestrator_hours": round(orchestrator_hours, 3),
+                         "days": [{"day": day, "hours": round(value, 3)} for day, value in daily_hours.items()],
+                         "agents": list(agents.values())},
+            "tokens": {"floors": {key: value.isoformat() for key, value in token_floors.items()}, "days": token_days,
+                       "partial_runtimes": token.get("partial", []), "pending_batches": token.get("pending_batches", 0),
+                       "models": token.get("by_model", {})},
+            "commits": {"state": git.get("state", "unavailable"), "counted": git.get("counted", len(commits)),
+                        "total": git.get("total", len(commits)), "tokenless": git.get("tokenless", 0), "rows": commits},
+            "tests": {"floor": min(test_floor).isoformat() if test_floor else None, "stages": stages, "periods": periods, "days": day_rows}}
 
 
 def insights_data(source: InsightsSources) -> dict[str, Any]:
@@ -242,8 +418,7 @@ def insights_data(source: InsightsSources) -> dict[str, Any]:
             states[name] = {"state": "unavailable", "as_of": stamp(now), "reason": "error"}
     work = work_view(snapshots["beads"], snapshots["git"], now, source.clean)
     work["sources"] = states
-    # TASK-CDB-002 fills this stable section while preserving the one-document API contract.
-    usage_history = {"state": "absent", "sources": {}}
+    usage_history = _history(source, now, states, snapshots["beads"])
     return {"work": work, "usage_history": usage_history}
 
 

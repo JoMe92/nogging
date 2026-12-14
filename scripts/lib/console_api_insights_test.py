@@ -63,6 +63,7 @@ class MetricTests(unittest.TestCase):
         self.assertEqual(calls, ["beads", "git"])
         self.assertEqual(set(data["work"]["ranges"]), {"30d", "90d", "all"})
         self.assertEqual(data["usage_history"]["state"], "absent")
+        self.assertEqual(set(data["usage_history"]), {"state", "sources", "activity", "sessions", "tokens", "commits", "tests"})
 
     def test_a_late_source_shows_a_gap(self):
         floor = datetime(2026, 11, 20, tzinfo=timezone.utc)
@@ -104,6 +105,33 @@ class MetricTests(unittest.TestCase):
         for forbidden in ("Owner Name", "Creator Name", "Assignee Name", '"owner"', '"created_by"', '"assignee"'):
             self.assertNotIn(forbidden, raw)
         self.assertIn("owned-by-person@<address>", raw)
+
+    def test_usage_keeps_orchestrator_hours_out_and_requested_models_separate(self):
+        source = insights.InsightsSources(
+            beads=lambda: [], root_commit_at=lambda: None, clean=lambda text: text, now=lambda: NOW,
+            sessions=lambda: [
+                {"name": "worker", "agent": "codex", "role": "lead", "state": "stopped", "started_at": at(1),
+                 "ended_at": at(1, hours=-2), "requested_model": "requested-model", "selection_tier": None},
+                {"name": "orchestrator", "agent": "claude", "role": "orchestrator", "state": "stopped", "started_at": at(300),
+                 "ended_at": at(300, hours=-300), "requested_model": "other-model", "selection_tier": "complex"}],
+            tests=lambda: [{"stage": "full", "at": at(), "seconds": 10.0, "status": "failed", "bead": "SPEC-ab12"}],
+            commits=lambda: {"state": "fresh", "rows": [], "counted": 0, "total": 0, "tokenless": 0},
+            tokens=lambda: ({"by_day": {NOW.date().isoformat(): {"codex": {"tokens": {"input_tokens": 9, "output_tokens": 0},
+                                                                       "unknown_counters": {"input_tokens": 0, "output_tokens": 1}}}},
+                             "by_model": {"observed-model": {"tokens": {"input_tokens": 9, "output_tokens": 0}}},
+                             "floors": {"codex": at()}, "partial": ["codex"], "pending_batches": 1}, None))
+        history = insights.insights_data(source)["usage_history"]
+        self.assertEqual(history["sessions"]["hours"], 2.0)
+        self.assertEqual(history["sessions"]["orchestrator_hours"], 300.0)
+        requested = {agent["requested_models"][0]["model"] for agent in history["sessions"]["agents"]}
+        self.assertEqual(requested, {"requested-model", "other-model"})
+        self.assertEqual(list(history["tokens"]["models"]), ["observed-model"])
+        self.assertTrue(history["tokens"]["days"][-1]["runtimes"][0]["unknown"])
+        self.assertEqual(history["tokens"]["pending_batches"], 1)
+        root = LIB.parents[1] / "schemas/console-api/v1"
+        schema = json.loads((root / "insights.schema.json").read_text())
+        self.assertTrue(api_helpers.validate_subset(history,
+            schema["properties"]["data"]["properties"]["usage_history"], schema))
 
 
 class ReaderTests(unittest.TestCase):

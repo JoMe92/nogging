@@ -12,6 +12,7 @@ and GitHub Releases for that history.
 ### Added
 
 - Add the Console Dashboard Work page with read-only Bead status, project age and delivery history, shared five-minute insights reads, and accessible charts with table views. (SPEC-2i44)
+- Add Dashboard Usage history with agent sessions, requested and observed models, known tokens, commits, test time and Work activity; budget and cache the slow Git and token sources. (SPEC-bqb8)
 
 ## [3.16.0] - 2026-12-14
 

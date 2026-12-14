@@ -9,5 +9,6 @@
 .dashboard-status-link { display: inline-flex; min-height: var(--target); align-items: center; }
 .dashboard-summary { margin: 0; color: var(--text-2); }
 .dashboard-panel { min-width: 0; }
+.dashboard-links { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .dashboard-table-visual[hidden] { display: none; }
 @media (max-width: 420px) { .dashboard-controls { grid-template-columns: 1fr; } }

@@ -9513,15 +9513,26 @@ def console_delivery_data(api, now_fn):
     return delivery.delivery_data(console_delivery_sources(api, now_fn))
 
 def console_insights_data(api, now_fn):
-    """`nogg api insights` (TASK-CDB-001): the independent Beads and root-date sources."""
+    """`nogg api insights`: Work, usage history and activity from local read-only sources."""
     import console_api_insights as insights
+    import console_api_insights_sources as readers
     import session_signals as signals
+    dashboard_modules()
+    import dashboard_model
     home = ORCHESTRATOR_HOME
     cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache"))
     source = insights.InsightsSources(
         beads=lambda: insights.read_beads(CFG["beads_command"], home),
         root_commit_at=lambda: insights.root_commit_reader(home, cache_home / "nogging"),
         clean=lambda text: api.clean(text, redact, signals.scrub_secrets),
+        sessions=lambda: [item for item in map(dashboard_model.allow_session,
+                                               (rec for _, rec in session_records(orchestrator_sessions_dir()))) if item],
+        tests=lambda: [item for item in map(dashboard_model.allow_test_record,
+                                            testing_modules()[1].read_records(TEST_STATE)) if item],
+        commits=lambda: readers.read_git(home, cache_home / "nogging",
+                                         lambda text: api.clean(text, redact, signals.scrub_secrets)),
+        tokens=lambda: readers.read_tokens(collect_store, usage_report_module, cache_home / "nogging",
+                                           now=now_fn),
         now=now_fn)
     return insights.insights_data(source)
 

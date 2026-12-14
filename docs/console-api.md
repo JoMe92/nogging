@@ -517,11 +517,14 @@ token in the answer.
 ## insights
 
 `nogg api insights` returns one stage-one document for the Dashboard. It reads Beads once with
-`bd --readonly --sandbox` and Dolt auto-start disabled, plus the Git root commit time. A private,
-0600 cache stores only the Git root timestamp; it is the only write. Beads and Git report their own
-state, `as_of` time and failure reason, so one unavailable source does not hide the other figures.
-The answer carries no owner, author, assignee or person fields, and free text is cleaned with the
-same rules as ticket text. Schema `schemas/console-api/v1/insights.schema.json`, example
+`bd --readonly --sandbox` and Dolt auto-start disabled, plus the Git root commit time, local session
+records, test-run records, Git commit facts and reduced token figures. Its private cache is under
+`$XDG_CACHE_HOME/nogging/console-insights/<checkout key>/` (or `~/.cache/nogging/...`): directory
+and file modes are `0700` and `0600`. The root timestamp, counted commit facts and reduced token
+figures are its only writes. Beads, sessions, tests, Git and tokens report independent source states
+and `as_of` times, so one unavailable source does not hide the others. The answer carries no owner,
+author, assignee or person fields; commit cache entries never store an author. Free text is cleaned
+with the same rules as ticket text. Schema `schemas/console-api/v1/insights.schema.json`, example
 `schemas/console-api/v1/examples/insights.json`.
 
 `data.work` contains status counts, project age and the `30d`, `90d` and `all` ranges. Ranges use UTC
@@ -529,8 +532,29 @@ days. Closed counts include a gap before the first recorded close; gaps are `nul
 with no closes are zero. `group=week` is a presentation choice in the Console. The by-change table
 keeps unlabelled closes under “No change” and groups overflow into “Other”. Cycle time runs from
 `started_at` to close; lead time runs from creation to close. Both report median, nearest-rank p90,
-histogram bins and excluded records. `data.usage_history` is `absent` until a later task adds usage
-history.
+histogram bins and excluded records.
+
+`data.work.activity` holds UTC daily counts of Beads created and closed, commits, sessions started and
+test runs. `floors` gives each series' first recorded date: before that date its value is `null`, and
+after it a day without a record is zero.
+
+`data.usage_history` carries `sources` plus `activity`, `sessions`, `tokens`, `commits` and `tests`.
+Sessions are local to this host. Ended non-orchestrator sessions contribute hours; running sessions
+are counted separately, and orchestrator hours stay outside the headline. Each agent lists requested
+launch models and selection tiers. Observed models are in the token figures, not the requested list.
+The token cache stores reduced totals per Bead, runtime and UTC day, model, floors, partial runtimes,
+pending batches and the collector's `last_success_at`; it is reread only when that timestamp moves.
+Every Dolt call holds the shared non-blocking read lease on `collector.lock`. If collection owns the
+lock, cached figures are returned stale with reason `busy`, and the store is untouched. A token read
+has a six-second cap.
+
+Git facts cover branches, remotes and tags, with rebased or cherry-picked copies counted once. The
+private cache holds each commit's SHA, cleaned subject, Bead token, production lines and test lines,
+never an author. It is refreshed when the `git for-each-ref` hash moves. A read counts new commits for
+at most six seconds; incomplete counts report `partial`, `counted` and `total`, then continue on the
+next read. A commit without a Bead token contributes to `tokenless`. Test runs report runs, failures,
+total and median seconds per stage for 30 days, 90 days and all history; absent stages say “No run”.
+Known token totals never convert unknown counters to zero, and this API contains no currency values.
 
 ## graph
 
