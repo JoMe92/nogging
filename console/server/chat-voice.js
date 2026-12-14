@@ -3,7 +3,8 @@
 //
 // Local first. The owner's phone captures one utterance only after an explicit Dictate action and
 // hands it, as 16 kHz mono 16-bit PCM inside the step-up-protected composer, to this Console. The
-// Console runs the operator's configured local German streaming recognizer once: the audio is
+// Console runs the operator's configured local German recognizer once per utterance (not a streaming
+// recognizer: the whole recorded utterance is recognized after Stop): the audio is
 // written to a private temporary directory (0700, the file 0600), the recognizer reads it, and the
 // directory is removed in every outcome (completion, failure, timeout). The recognized text goes
 // back to the browser as an editable draft; nothing here sends a message.
@@ -13,6 +14,8 @@
 // documented gate result on a representative German phrase set that meets VOICE_GATE: a word
 // error rate and a real-time factor no worse than the gate. A candidate without such a record —
 // Whisper small int8 among them, whose Pi 5 RTF was 1.27–3.06 — leaves voice `unavailable`.
+// The gate figures are attested by the operator, not measured here: the Console checks that they
+// meet VOICE_GATE and that the named report file exists, nothing more.
 //
 // Cloud. A cloud provider exists only when the Product Owner's enablement is recorded in the same
 // file. Even then it is a per-utterance fallback: a request names the provider and carries the
@@ -74,7 +77,7 @@ export function gatePassed(gate) {
   return Number.isFinite(wer) && wer >= 0 && wer <= VOICE_GATE.maxWer
     && Number.isFinite(rtf) && rtf > 0 && rtf <= VOICE_GATE.maxRtf
     && Number.isInteger(phrases) && phrases >= VOICE_GATE.minPhrases
-    && typeof report === 'string' && report.length > 0;
+    && typeof report === 'string' && isAbsolute(report) && existsSync(report);
 }
 
 /** A cloud fallback only with the Product Owner's recorded enablement, a named provider and HTTPS. */

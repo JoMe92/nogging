@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, voiceStatus,
 } from '../server/chat-voice.js';
@@ -28,7 +29,7 @@ const NOW = Date.parse('2026-12-14T12:00:00Z');
 const SECRET = Buffer.alloc(32, 9);
 const TARGET = 'nogg-orchestrator-demo';
 const SPOKEN = 'Bitte prüfe den Build';
-const GATE = { wer: 0.08, rtf: 0.4, phrases: 40, report: 'docs/console.md#dictation' };
+const GATE = { wer: 0.08, rtf: 0.4, phrases: 40, report: fileURLToPath(import.meta.url) };
 const cleanups = [];
 after(async () => { for (const fn of cleanups.splice(0).reverse()) await fn(); });
 
@@ -60,7 +61,8 @@ test('a local recognizer is offered only in German, with an existing model and a
   assert.equal(checkLocal({ ...local, command: 'recognize' }).reason, 'bad_config', 'an absolute command only');
   // The Pi 5 benchmark's Whisper small int8: too slow for live dictation, and no accuracy score.
   assert.equal(checkLocal({ ...local, name: 'Whisper small int8', gate: { ...GATE, rtf: 1.273 } }).reason, 'gate_not_passed');
-  for (const gate of [undefined, { ...GATE, wer: 0.3 }, { ...GATE, phrases: 5 }, { ...GATE, report: '' }, { rtf: 0.2 }]) {
+  for (const gate of [undefined, { ...GATE, wer: 0.3 }, { ...GATE, phrases: 5 }, { ...GATE, report: '' }, { ...GATE, report: 'docs/console.md' },
+    { ...GATE, report: join(tmpdir(), 'nogg-no-such-gate-report.md') }, { rtf: 0.2 }]) {
     assert.equal(gatePassed(gate), false, JSON.stringify(gate));
   }
   assert.equal(gatePassed(GATE), true);
