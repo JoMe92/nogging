@@ -1,0 +1,136 @@
+"""Pure cleanup and exposure diagnostics for the retired dashboard."""
+import io
+import json
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import dashboard_retired as retired
+
+
+class FakeHost:
+    def __init__(self, *, enabled="disabled", active="inactive", available=True, disable=0):
+        self.enabled, self.active, self.available, self.disable = enabled, active, available, disable
+        self.calls = []
+
+    def has_systemctl(self):
+        return self.available
+
+    def systemctl(self, *args):
+        self.calls.append(args)
+        if args[0] == "is-enabled":
+            value = self.enabled
+        elif args[0] == "is-active":
+            value = self.active
+        else:
+            value = ""
+        code = self.disable if args[0] == "disable" else (0 if value in ("enabled", "active") else 3)
+        return SimpleNamespace(stdout=value, stderr="fake failure" if code else "", returncode=code)
+
+
+class RetiredDashboardTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.paths = retired.Paths(root / "state", root / "units", "repo")
+        self.paths.state.mkdir()
+        self.paths.unit_dir.mkdir()
+        self.host = FakeHost()
+        self.operator = {"refusal": None, "session": None, "session_error": None}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def put(self, path, text="leftover"):
+        path.write_text(text)
+        return path
+
+    def disable(self, *, probe=lambda _path: False, caller=None):
+        out = io.StringIO()
+        result = retired.disable(self.paths, self.host, caller or self.operator,
+                                 out=out, probe=probe)
+        return result, out.getvalue()
+
+    def test_terminal_cleanup_deletes_secret_without_unit_and_is_idempotent(self):
+        self.put(self.paths.secret)
+        changed, output = self.disable()
+        self.assertTrue(changed)
+        self.assertFalse(self.paths.secret.exists())
+        self.assertIn("disabled", output)
+        trail = self.paths.audit.read_text()
+        self.assertEqual(json.loads(trail), {"at": json.loads(trail)["at"],
+                                             "event": "revoked", "caller": "operator"})
+        before = self.paths.audit.stat().st_mtime_ns, trail
+        changed, output = self.disable()
+        self.assertFalse(changed)
+        self.assertEqual((self.paths.audit.stat().st_mtime_ns, self.paths.audit.read_text()), before)
+        self.assertIn("nothing to change", output)
+
+    def test_orchestrator_is_allowed_and_lead_is_refused_before_changes(self):
+        self.put(self.paths.secret)
+        self.put(self.paths.consent)
+        caller = {"session": {"role": "lead", "name": "lead-1"}, "session_error": None}
+        with self.assertRaises(retired.Refused):
+            self.disable(caller=caller)
+        self.assertTrue(self.paths.secret.exists())
+        self.assertTrue(self.paths.consent.exists())
+        self.assertFalse(self.paths.audit.exists())
+        caller["session"] = {"role": "orchestrator", "name": "orch-1"}
+        self.assertTrue(self.disable(caller=caller)[0])
+        self.assertEqual(json.loads(self.paths.audit.read_text())['caller'], 'orchestrator:orch-1')
+
+    def test_unit_cleanup_stops_deletes_and_audits(self):
+        self.put(self.paths.unit_path)
+        self.put(self.paths.secret)
+        self.put(self.paths.consent)
+        control = self.paths.control
+        stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        stale.bind(str(control))
+        stale.close()
+        self.host.enabled = "enabled"
+        changed, _ = self.disable()
+        self.assertTrue(changed)
+        self.assertEqual(self.host.calls, [("is-enabled", self.paths.unit_name),
+                                          ("is-active", self.paths.unit_name),
+                                          ("disable", "--now", self.paths.unit_name),
+                                          ("daemon-reload",)])
+        for path in (self.paths.unit_path, self.paths.secret, self.paths.consent, control):
+            self.assertFalse(path.exists())
+        self.assertEqual(json.loads(self.paths.audit.read_text())['event'], 'revoked')
+
+    def test_unit_disable_failure_does_not_remove_credentials(self):
+        self.put(self.paths.unit_path)
+        self.put(self.paths.secret)
+        self.host.enabled = "enabled"
+        self.host.disable = 1
+        with self.assertRaisesRegex(retired.Refused, "fake failure"):
+            self.disable()
+        self.assertTrue(self.paths.unit_path.exists())
+        self.assertTrue(self.paths.secret.exists())
+        self.assertFalse(self.paths.audit.exists())
+
+    def test_doctor_warns_for_unit_or_answering_socket(self):
+        self.put(self.paths.unit_path)
+        warnings, notes = retired.doctor_lines(self.paths, self.host, probe=lambda _path: False)
+        self.assertIn("WARN", warnings[0])
+        self.assertIn("nogg dashboard service disable", warnings[0])
+        self.assertEqual(notes, [])
+        self.paths.unit_path.unlink()
+        warnings, notes = retired.doctor_lines(self.paths, self.host, probe=lambda _path: True)
+        self.assertIn("WARN", warnings[0])
+        self.assertEqual(notes, [])
+
+    def test_doctor_notes_credentials_but_ignores_audit_only(self):
+        self.put(self.paths.secret)
+        warnings, notes = retired.doctor_lines(self.paths, self.host, probe=lambda _path: False)
+        self.assertEqual(warnings, [])
+        self.assertIn("NOTE", notes[0])
+        self.assertIn("nogg dashboard service disable", notes[0])
+        self.paths.secret.unlink()
+        self.put(self.paths.audit, '{"event":"revoked"}\n')
+        self.assertEqual(retired.doctor_lines(self.paths, self.host, probe=lambda _path: False), ([], []))
+
+if __name__ == "__main__":
+    unittest.main()
