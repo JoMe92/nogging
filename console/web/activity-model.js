@@ -62,7 +62,7 @@ export function displayControl({ paused, active }) {
 }
 
 /** The sentence of the Refresh button, which is secondary: it reads the same evidence once, now. */
-export const refreshNote = 'Refresh reads the evidence once, now. It never changes a worker.';
+export const refreshNote = message('settings.refreshNote');
 
 /**
  * What a model cell of the table says about availability. `cell` is what `cellModel` returned,
@@ -70,13 +70,13 @@ export const refreshNote = 'Refresh reads the evidence once, now. It never chang
  */
 export function modelAvailability(cell) {
   if (cell === null || cell === undefined) {
-    return { listed: false, text: 'The model table lists no model here; the Console shows none.' };
+    return { listed: false, text: message('settings.modelUnavailable') };
   }
   return {
     listed: true,
     text: cell.source === 'project'
-      ? 'Set by this project only; the table value is shown beside it.'
-      : 'From the model table.',
+      ? message('settings.modelProjectOnly')
+      : message('settings.modelFromTable'),
   };
 }
 

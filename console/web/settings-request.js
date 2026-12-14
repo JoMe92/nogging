@@ -1,4 +1,4 @@
-import { message } from './messages.js';
+import { message as translate } from './messages.js';
 // The settings request on "Models per tier" (console-settings-and-polish Decision 3), as a pure
 // model: the form's choices for one harness and tier, the request its choices make, the exact key
 // and value the confirmation names, the result sentence, and the pending requests. No DOM and no
@@ -38,18 +38,18 @@ export function modelChoices(models, harness) {
   const cells = asObject(asObject(models)[harness]);
   const names = [...new Set(REQUEST_TIERS.map((tier) => tableModel(asObject(cells[tier]))).filter(Boolean))];
   return [
-    { value: KEEP, label: message('settings.keep') },
+    { value: KEEP, label: translate('settings.keep') },
     ...names.map((name) => ({ value: name, label: name })),
-    { value: TABLE, label: message('settings.tableDefault') },
-    { value: OTHER, label: message('settings.other') },
+    { value: TABLE, label: translate('settings.tableDefault') },
+    { value: OTHER, label: translate('settings.other') },
   ];
 }
 
 /** The effort choices of one harness: keep, the table default, and its effort set. */
 export function effortChoices(harness) {
   return [
-    { value: KEEP, label: message('settings.keep') },
-    { value: TABLE, label: message('settings.tableDefault') },
+    { value: KEEP, label: translate('settings.keep') },
+    { value: TABLE, label: translate('settings.tableDefault') },
     ...(EFFORTS[harness] ?? []).map((effort) => ({ value: effort, label: effort })),
   ];
 }
@@ -70,13 +70,13 @@ export function currentOverride(models, harness, tier) {
  */
 export function requestFields(form) {
   const harness = REQUEST_HARNESSES.find((entry) => entry.value === form.harness)?.value;
-  if (!harness) return { ok: false, field: 'harness', problem: 'Choose Claude or Codex.' };
-  if (!REQUEST_TIERS.includes(form.tier)) return { ok: false, field: 'tier', problem: 'Choose a tier.' };
+  if (!harness) return { ok: false, field: 'harness', problem: translate('settings.chooseHarness') };
+  if (!REQUEST_TIERS.includes(form.tier)) return { ok: false, field: 'tier', problem: translate('settings.chooseTier') };
   const fields = { tier: form.tier, agent: harness, start_lead: form.startLead === true };
   if (form.model === OTHER) {
     const name = String(form.other ?? '').trim();
     if (!MODEL.test(name)) {
-      return { ok: false, field: 'model', problem: 'A model name starts with a letter or digit and holds only letters, digits and . _ : / @ + - (at most 120 characters).' };
+      return { ok: false, field: 'model', problem: translate('settings.modelValidation') };
     }
     fields.model = name;
   } else if (form.model && form.model !== KEEP) {
@@ -84,12 +84,12 @@ export function requestFields(form) {
   }
   if (form.effort && form.effort !== KEEP) {
     if (form.effort !== TABLE && !(EFFORTS[harness] ?? []).includes(form.effort)) {
-      return { ok: false, field: 'effort', problem: 'Choose an effort of this harness.' };
+      return { ok: false, field: 'effort', problem: translate('settings.chooseEffort') };
     }
     fields.effort = form.effort;
   }
   if (!('model' in fields) && !('effort' in fields)) {
-    return { ok: false, field: 'model', problem: 'Choose a model, an effort or both to change.' };
+    return { ok: false, field: 'model', problem: translate('settings.chooseChange') };
   }
   return { ok: true, fields };
 }
@@ -109,7 +109,7 @@ export function requestedValue(current, fields) {
 /** The value as nogg writes it into the Bead: `{"model": "m", "effort": "e"}`, or the removal of the key. */
 export function valueText(entry) {
   const pairs = Object.entries(entry).map(([name, value]) => `${JSON.stringify(name)}: ${JSON.stringify(value)}`);
-  return pairs.length ? `{${pairs.join(', ')}}` : '(remove the key: the table\'s values apply again)';
+  return pairs.length ? `{${pairs.join(', ')}}` : translate('settings.removeKey');
 }
 
 /**
@@ -120,23 +120,22 @@ export function requestConfirmation(fields, models, board) {
   const key = `tier_overrides.${fields.tier}.${fields.agent}`;
   const value = requestedValue(currentOverride(models, fields.agent, fields.tier), fields);
   const lines = [
-    `Key: ${key}`,
-    `Value: ${valueText(value)}`,
-    'Nothing changes now: one settings Bead records the request, and the change lands only through a Lead\'s pull request '
-      + 'that edits this one key and passes nogg models check.',
+    translate('settings.key', { key }),
+    translate('settings.value', { value: valueText(value) }),
+    translate('settings.requestRecordedLine'),
   ];
   if (fields.start_lead) {
     const settings = asObject(asObject(board).settings);
     const cap = Number.isInteger(settings.max_leads) ? settings.max_leads : 5;
     const running = Number.isInteger(asObject(board).live_leads) ? board.live_leads : 0;
     lines.push(running < cap
-      ? `A Lead starts now. Lead cap: ${cap}, running now: ${running}, room: ${cap - running}.`
-      : `Lead cap: ${cap}, running now: ${running}, no room: the settings Bead is made, but no Lead starts.`);
+      ? translate('settings.leadStarts', { cap, running, room: cap - running })
+      : translate('settings.leadNoRoom', { cap, running }));
   } else {
-    lines.push('No Lead starts now; the Bead waits on the Board.');
+    lines.push(translate('settings.noLeadNow'));
   }
-  lines.push('This limits only this project. The provider\'s own quota is not checked here; Usage shows it.');
-  return { title: `Request a change of ${key}?`, lines, key, value };
+  lines.push(translate('settings.projectOnly'));
+  return { title: translate('settings.confirmTitle', { key }), lines, key, value };
 }
 
 /**
@@ -146,21 +145,21 @@ export function requestConfirmation(fields, models, board) {
  */
 export function requestPreview(form, models) {
   const request = requestFields(form);
-  if (!request.ok) return { ready: false, text: `Nothing to preview yet: ${request.problem}` };
+  if (!request.ok) return { ready: false, text: translate('settings.previewMissing', { problem: request.problem }) };
   const confirmation = requestConfirmation(request.fields, models, null);
-  return { ready: true, text: `Preview: ${confirmation.key} = ${valueText(confirmation.value)}. Nothing is sent until you confirm.` };
+  return { ready: true, text: translate('settings.preview', { key: confirmation.key, value: valueText(confirmation.value) }) };
 }
 
 /** The result of an ended request in words, with the notice kind it is shown in. */
 export function requestOutcome(action) {
   if (!action || action.state === 'cancelled') return null;
   const message = text(action.message);
-  if (action.state === 'done') return { kind: 'success', text: message ?? 'The settings request is recorded.' };
+  if (action.state === 'done') return { kind: 'success', text: message ?? translate('settings.requestSuccess') };
   if (action.state === 'refused') {
-    if (action.code === 'unchanged') return { kind: 'info', text: message ?? 'That value is already in force; nothing was requested.' };
-    return { kind: 'warning', text: message ?? `The request was refused (${action.code}).` };
+    if (action.code === 'unchanged') return { kind: 'info', text: message ?? translate('settings.unchanged') };
+    return { kind: 'warning', text: message ?? translate('settings.requestRefused', { code: action.code }) };
   }
-  return { kind: 'danger', text: message ?? 'The request did not finish; try again.' };
+  return { kind: 'danger', text: message ?? translate('settings.requestFailed') };
 }
 
 /** What the request asks for, in words: "model gpt-6-luna, effort table default". */
@@ -168,7 +167,7 @@ export function requestedText(item) {
   const parts = [];
   for (const name of ['model', 'effort']) {
     const value = text(item[name]);
-    if (value) parts.push(`${name} ${value === TABLE ? 'table default' : value}`);
+    if (value) parts.push(`${translate(name === 'model' ? 'settings.requestedModel' : 'settings.requestedEffort')} ${value === TABLE ? translate('settings.tableDefaultShort') : value}`);
   }
   return parts.join(', ') || '—';
 }

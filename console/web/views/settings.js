@@ -71,10 +71,10 @@ export function pendingSection(pending) {
     body = emptyState({ title: message('settings.noPending'),
       text: message('settings.pendingEmpty') });
   } else {
-    body = table(message('settings.pending'), ['Bead', 'Harness', 'Tier', 'Requested', 'Status', 'Lead'],
+    body = table(message('settings.pending'), [message('settings.bead'), message('settings.harnessHeader'), message('settings.tierHeader'), message('settings.requested'), message('settings.status'), message('settings.leadHeader')],
       rows.map((row) => [el('a', { href: ticketHref(row.id) }, row.id), badge(row.harness), row.tier, row.requested,
         chip({ kind: 'status', value: row.status, text: statusMessage(row.status) }),
-        row.lead ? el('a', { href: sessionHref(row.lead) }, row.lead) : 'no Lead']), true);
+        row.lead ? el('a', { href: sessionHref(row.lead) }, row.lead) : message('settings.noLead')]), true);
   }
   return section('settings-pending', message('settings.pending'), body);
 }
@@ -135,11 +135,11 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
   const form = card({ tag: 'form', class: 'settings-request', 'aria-label': message('settings.requestAria') },
     el('h3', { class: 'ds-panel-title' }, message('settings.requestTracked')),
     el('p', { class: 'ds-hint' }, message('settings.providerNote')),
-    field({ id: 'settings-harness', label: message('settings.harness'), control: harness, hint: 'Antigravity and Pi are not overridden here.' }),
+    field({ id: 'settings-harness', label: message('settings.harness'), control: harness, hint: message('settings.harnessHint') }),
     field({ id: 'settings-tier', label: message('settings.tier'), control: tier }),
     modelField, otherField, effortField,
     el('fieldset', { class: 'ds-field ds-choices' },
-      el('legend', { class: 'ds-label' }, 'Lead'),
+      el('legend', { class: 'ds-label' }, message('settings.leadForm')),
       el('label', { class: 'ds-choice' }, startLead, ' Start a Lead now (within the Lead cap)')),
     preview,
     toolbar(message('settings.requestAria'), submit),
@@ -179,11 +179,11 @@ function modelsPage(data) {
     el('p', { class: 'card-facts' }, message('settings.providerNote')),
     rows.length === 0
       ? emptyState({ title: message('settings.modelsUnavailable'), text: message('settings.modelTableMissing') })
-      : table('Model and effort by harness and tier', ['Harness', ...tiers],
+      : table(message('settings.modelsEffort'), [message('settings.harnessHeader'), ...tiers],
         rows.map((row) => [
           badge(row.harness),
           ...row.cells.map((cell) => (cell === null
-            ? el('span', { class: 'cell-none', title: modelAvailability(null).text }, 'Not listed')
+            ? el('span', { class: 'cell-none', title: modelAvailability(null).text }, message('settings.noModel'))
             : [
               el('span', { class: 'cell-model' }, cell.model ?? '—'),
               cell.effort ? el('span', { class: 'cell-effort' }, ` · ${cell.effort}`) : null,
@@ -198,7 +198,7 @@ function routingPage(data) {
   const summary = fileSummary(data);
   const body = [];
   if (summary.kind === 'invalid') {
-    body.push(notice({ kind: 'warning', class: 'routing-error' }, summary.error || 'The file could not be read.'));
+    body.push(notice({ kind: 'warning', class: 'routing-error' }, summary.error || message('settings.fileUnreadable')));
   }
   if (roles.length === 0) {
     body.push(emptyState({
@@ -209,7 +209,7 @@ function routingPage(data) {
     }));
   }
   for (const { role, entries } of roles) {
-    body.push(table(`Role ${role}: tried in this order`, ['#', 'Agent', 'Backend', 'Tiers', 'Models', 'Allowed', 'On unknown', 'Note'],
+    body.push(table(message('settings.roleTriedOrder', { role }), [message('settings.position'), message('settings.agent'), message('settings.backend'), message('settings.tiers'), message('settings.models'), message('settings.allowed'), message('settings.onUnknown'), message('settings.note')],
       entries.map((e) => [
         String(e.position), badge(e.agent), e.backend, e.tiers, e.models || '—', e.allow || '—', e.onUnknown || '—', e.note || '—',
       ])));
@@ -222,9 +222,9 @@ function routingPage(data) {
 
 function defaultsPage(data, board) {
   const rows = defaultsRows(data, board);
-  return section('settings-defaults', 'Defaults',
-    el('p', { class: 'card-facts' }, 'Read-only: what is in force and where it is set. A launch that is not routed uses the default harness and backend.'),
-    table(message('settings.defaultsWhere'), ['Setting', 'In force', 'Set in'],
+  return section('settings-defaults', message('settings.defaults'),
+    el('p', { class: 'card-facts' }, message('settings.readOnlyDefaults')),
+    table(message('settings.defaultsWhere'), [message('settings.setting'), message('settings.inForce'), message('settings.setIn')],
       rows.map((row) => [row.label, row.value, row.where]), true));
 }
 
@@ -249,7 +249,7 @@ export function settingsNodes(page, answer, nowMs, board = null) {
 let stopPolling = null;
 
 registerView('settings', {
-  title: 'Settings',
+  title: message('nav.settings'),
   render(container, params) {
     const page = SETTINGS_PAGES.some((entry) => entry.page === params.page) ? params.page : 'models';
     const body = el('div', { class: 'settings' });
@@ -309,7 +309,7 @@ registerView('settings', {
       paint();
     };
     refresh.addEventListener('click', async () => {
-      setBusy(refresh, true, 'Refreshing…');
+      setBusy(refresh, true, message('settings.refreshing'));
       await load();
       setBusy(refresh, false);
     });

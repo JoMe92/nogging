@@ -187,7 +187,7 @@ test('pausing is named as display-only and resuming sends nothing to the worker'
   assert.match(paused.note, /sends nothing to the worker/);
   const ended = displayControl({ paused: false, active: false });
   assert.equal(ended.disabled, true, 'an ended session has nothing to pause');
-  assert.match(refreshNote, /never changes a worker/);
+  assert.match(refreshNote, /Ein Agent wird dadurch nicht verändert/);
 });
 
 // ---- medium ----

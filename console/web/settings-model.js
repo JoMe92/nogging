@@ -23,11 +23,11 @@ const asArray = (value) => (Array.isArray(value) ? value : []);
 export function fileSummary(data) {
   const file = asObject(data?.routing_file);
   const fallback = data?.default_harness ?? 'claude';
-  if (file.status === 'present') return { kind: 'present', text: `Routing file ${file.path ?? ''}`.trim() };
+  if (file.status === 'present') return { kind: 'present', text: message('settings.routingFile', { path: file.path ?? '' }).trim() };
   if (file.status === 'invalid') {
-    return { kind: 'invalid', text: `The routing file ${file.path ?? '(unknown)'} is invalid and is not used`, error: file.error ?? '' };
+    return { kind: 'invalid', text: message('settings.routingFileInvalid', { path: file.path ?? '(unknown)' }), error: file.error ?? '' };
   }
-  return { kind: 'absent', text: `No routing file: every launch uses ${fallback}.` };
+  return { kind: 'absent', text: message('settings.noRoutingFile', { harness: fallback }) };
 }
 
 /** One routing entry as display text, never markup. */
@@ -77,7 +77,7 @@ export function cellModel(raw) {
     model: cell.model && cell.provider ? `${cell.provider}/${cell.model}` : cell.model ?? null,
     effort: cell.effort ?? null,
     source: project ? 'project' : 'table',
-    sourceText: project ? `project, table: ${overridden.join(' · ')}` : 'table',
+    sourceText: project ? message('settings.sourceBoth', { values: overridden.join(' · ') }) : message('settings.sourceTable'),
   };
 }
 
@@ -112,17 +112,17 @@ export function defaultsRows(routing, board) {
   const access = settings.lead_access === 'full-access' ? 'full-access' : 'default';
   const known = (value) => (value === undefined || value === null ? null : String(value));
   return [
-    { label: 'Default harness', value: known(r.default_harness) ?? 'not read', where: 'session_agent in the Nogging config file, or --agent on a launch; a routing file is tried first' },
-    { label: 'Default backend', value: known(r.default_backend) ?? 'not read', where: 'session_backend in the Nogging config file, or --backend on a launch' },
+    { label: message('settings.defaultHarness'), value: known(r.default_harness) ?? message('settings.notReadValue'), where: message('settings.defaultHarnessWhere') },
+    { label: message('settings.defaultBackend'), value: known(r.default_backend) ?? message('settings.notReadValue'), where: message('settings.defaultBackendWhere') },
     {
-      label: 'Lead cap',
-      value: capKnown ? String(cap) : `${cap} (the default; the Console did not read the setting)`,
-      where: 'console.max_leads in the Nogging config file, from 1 to 5: the most live Leads of this checkout',
+      label: message('settings.leadCap'),
+      value: capKnown ? String(cap) : message('settings.capUnknown', { cap }),
+      where: message('settings.leadCapWhere'),
     },
     {
-      label: 'Lead access',
-      value: access === 'full-access' ? 'full-access: a Lead may commit, push and open a pull request' : 'default: the restricted profile, which cannot push',
-      where: 'console.lead_access in the Nogging config file: default or full-access',
+      label: message('settings.leadAccess'),
+      value: access === 'full-access' ? message('settings.fullLeadAccess') : message('settings.defaultLeadAccess'),
+      where: message('settings.leadAccessWhere'),
     },
   ];
 }

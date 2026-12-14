@@ -20,26 +20,26 @@ test('the table model follows the example: a row per harness, a cell per tier', 
   assert.equal(rows[0].cells[0], null, 'a tier the table lacks is empty, not invented');
   assert.equal(rows[0].cells[2].model, 'claude-opus-5-5');
   assert.equal(rows[0].cells[2].source, 'project');
-  assert.match(rows[0].cells[2].sourceText, /^project, table: xhigh$/);
-  assert.equal(rows[0].cells[1].sourceText, 'table');
+  assert.match(rows[0].cells[2].sourceText, /^Projekt, Tabelle: xhigh$/);
+  assert.equal(rows[0].cells[1].sourceText, 'Tabelle');
   assert.equal(rows[1].cells[1].source, 'project', 'a model override is marked too');
-  assert.equal(rows[1].cells[1].sourceText, 'project, table: gpt-6-luna');
+  assert.equal(rows[1].cells[1].sourceText, 'Projekt, Tabelle: gpt-6-luna');
   assert.deepEqual(modelTable(null).rows, []);
 });
 
 test('The Console lists Pi: its cells name the provider and the thinking level', () => {
   const pi = modelTable(EXAMPLE.data.models).rows.find((row) => row.harness === 'pi');
   assert.equal(pi.cells[0], null);
-  assert.deepEqual([pi.cells[2].model, pi.cells[2].effort, pi.cells[2].sourceText], ['zai/glm-5.3', 'high', 'table']);
-  assert.deepEqual([pi.cells[1].model, pi.cells[1].sourceText], ['zai/glm-5.3-flash', 'project, table: medium']);
+  assert.deepEqual([pi.cells[2].model, pi.cells[2].effort, pi.cells[2].sourceText], ['zai/glm-5.3', 'high', 'Tabelle']);
+  assert.deepEqual([pi.cells[1].model, pi.cells[1].sourceText], ['zai/glm-5.3-flash', 'Projekt, Tabelle: medium']);
   assert.equal(modelTable({ claude: { routine: { model: 'm', effort: 'low' } } }).rows[0].cells[0].model, 'm');
 });
 
 test('A project override is marked', () => {
   const both = modelTable({ claude: { complex: { model: 'm-x', effort: 'high', model_source: 'project', table_model: 'm-t', effort_source: 'project', table_effort: 'xhigh' } } });
-  assert.deepEqual([both.rows[0].cells[2].source, both.rows[0].cells[2].sourceText], ['project', 'project, table: m-t · xhigh']);
+  assert.deepEqual([both.rows[0].cells[2].source, both.rows[0].cells[2].sourceText], ['project', 'Projekt, Tabelle: m-t · xhigh']);
   const model = modelTable({ codex: { standard: { model: 'm-x', effort: 'low', model_source: 'project', table_model: 'm-t', effort_source: 'table' } } });
-  assert.equal(model.rows[0].cells[1].sourceText, 'project, table: m-t');
+  assert.equal(model.rows[0].cells[1].sourceText, 'Projekt, Tabelle: m-t');
   assert.match(overrideSummary(EXAMPLE.data.models), /^3 Zellen werden durch eine Projektvorgabe/);
 });
 
@@ -47,21 +47,21 @@ test('No override is said in words', () => {
   const none = { claude: { standard: { model: 'm', effort: 'high', effort_source: 'table', table_effort: 'high' } } };
   assert.match(overrideSummary(none), /Keine Projektvorgabe aktiv.*tier_overrides in der Nogging-Konfigurationsdatei/);
   assert.match(overrideSummary(undefined), /Keine Projektvorgabe aktiv/);
-  assert.equal(modelTable(none).rows[0].cells[1].sourceText, 'table');
+  assert.equal(modelTable(none).rows[0].cells[1].sourceText, 'Tabelle');
 });
 
 test('the Defaults rows say what is in force and where it is set', () => {
   const rows = defaultsRows(EXAMPLE.data, { settings: { max_leads: 3, lead_access: 'full-access' } });
-  assert.deepEqual(rows.map((r) => r.label), ['Default harness', 'Default backend', 'Lead cap', 'Lead access']);
+  assert.deepEqual(rows.map((r) => r.label), ['Standard-Harness', 'Standard-Backend', 'Lead-Grenze', 'Lead-Zugriff']);
   assert.deepEqual([rows[0].value, rows[1].value, rows[2].value], ['claude', 'tmux', '3']);
-  assert.match(rows[3].value, /^full-access/);
+  assert.match(rows[3].value, /^Full Access:/);
   assert.ok(rows.every((r) => r.where.length > 0), 'every row names where it is set');
   assert.match(rows[2].where, /console\.max_leads/);
   assert.match(rows[3].where, /console\.lead_access/);
   const unread = defaultsRows(null, null);
-  assert.deepEqual([unread[0].value, unread[1].value], ['not read', 'not read']);
-  assert.match(unread[2].value, /^5 \(the default/);
-  assert.match(unread[3].value, /^default: the restricted profile/);
+  assert.deepEqual([unread[0].value, unread[1].value], ['nicht gelesen', 'nicht gelesen']);
+  assert.match(unread[2].value, /^5 \(Vorgabe/);
+  assert.match(unread[3].value, /^Standard: das eingeschränkte Profil/);
 });
 
 test('roles keep their written order, lead first', () => {
@@ -84,7 +84,7 @@ test('an entry with an allow list and a hostile note stays text', () => {
 });
 
 test('the file summary says no routing file, present, or invalid', () => {
-  assert.match(fileSummary({ routing_file: { status: 'absent' }, default_harness: 'codex' }).text, /No routing file: every launch uses codex/);
+  assert.match(fileSummary({ routing_file: { status: 'absent' }, default_harness: 'codex' }).text, /Keine Weiterleitungsdatei: Jeder Start verwendet codex/);
   assert.equal(fileSummary(EXAMPLE.data).kind, 'present');
   const invalid = fileSummary({ routing_file: { status: 'invalid', path: 'r.json', error: 'roles.lead: empty' } });
   assert.deepEqual([invalid.kind, invalid.error], ['invalid', 'roles.lead: empty']);
@@ -163,7 +163,7 @@ test('No routing file is shown', async () => {
   doc.data.roles = {};
   const { get } = await startWith({ routing: { stdout: JSON.stringify(doc) } });
   const body = JSON.parse((await get()).body);
-  assert.match(fileSummary(body.data).text, /No routing file: every launch uses claude/);
+  assert.match(fileSummary(body.data).text, /Keine Weiterleitungsdatei: Jeder Start verwendet claude/);
 });
 
 test('A failing nogg api routing is an error answer without its raw text', async () => {

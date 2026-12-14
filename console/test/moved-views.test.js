@@ -109,7 +109,7 @@ test('The Settings sub-pages use the shared submenu, table and chips', () => {
   const models = settingsNodes('models', answer(EXAMPLE.data), NOW);
   const modelClasses = classesOf(models);
   for (const name of ['ds-table-scroll', 'ds-table', 'ds-chip-agent-claude', 'ds-chip-neutral', 'ds-chip-status-in_progress']) assert.ok(modelClasses.has(name), name);
-  assert.ok(findAll(models.flat(Infinity), (n) => hasClass(n, 'ds-chip') && /^project, table: /.test(textOf(n))).length > 0, 'the source wording stays, as a chip');
+  assert.ok(findAll(models.flat(Infinity), (n) => hasClass(n, 'ds-chip') && /^Projekt, Tabelle: /.test(textOf(n))).length > 0, 'the source is shown as a chip');
   assert.ok(findAll(models.flat(Infinity), (n) => n.tag === 'th' && n.getAttribute('scope') === 'row').length > 0, 'a row heading per harness');
 
   const routing = settingsNodes('routing', answer(EXAMPLE.data), NOW);
