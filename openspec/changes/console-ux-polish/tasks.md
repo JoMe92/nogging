@@ -30,7 +30,7 @@
   Tests: small (Console, in-process): “Phone bar and drawer destinations share names and routes”; “Selecting from either control opens the same destination”.
   Check: scripts/console.test.sh.
 
-- [ ] TASK-CUX-007 [standard] [~160 loc: focused action confirmation slice] P2: Successful Inbox deferrals and session-question answers each show a clear completion result associated with the item or session.
+- [x] TASK-CUX-007 [standard] [~160 loc: focused action confirmation slice] P2: Successful Inbox deferrals and session-question answers each show a clear completion result associated with the item or session.
   Tests: small (Console, in-process): “A successful defer shows completion”; “A sent answer shows completion”.
   Check: scripts/console.test.sh.
 
