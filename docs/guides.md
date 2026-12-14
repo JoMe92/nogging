@@ -3,6 +3,8 @@
 New here? [Your first change](first-change.md) follows one example, an empty
 search result, from request to reviewed result, with the Console actions and their
 terminal equivalents; the guides below go deeper on each part.
+For a shorter look first, the [product tour](product-tour.md) follows the same change from request to
+review decision in plain text, without signing in.
 
 Follow practical guides for running Nogging with supported agents and session
 tools. Start with [Using Nogging with Claude Code](using-with-claude-code.md),

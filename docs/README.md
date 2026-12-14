@@ -43,6 +43,7 @@ empty search, followed from request to reviewed result in
 
 | Guide | Covers |
 | --- | --- |
+| [Product tour](product-tour.md) | One sample change from request to review decision on a tagged release, as plain text, with its image evidence gaps and a recapture recipe |
 | [Using Nogging with Claude Code](https://jome92.github.io/nogging/using-with-claude-code/) | Run Nogging workflows from Claude Code |
 | [Using Nogging with Codex](using-with-codex.md) | Run Nogging workflows from OpenAI Codex |
 | [Using Nogging with Pi](using-with-pi.md) | Run Nogging workflows from Pi |
