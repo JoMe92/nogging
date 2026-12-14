@@ -37,7 +37,7 @@ class FieldTests(unittest.TestCase):
         for doc, code in ((fields(long), "too_long"), (fields("   "), "bad_field"),
                           (fields("a\u202eb"), "bad_field"), (fields("a\u00adb"), "bad_field"), (fields("a\U000e0001b"), "bad_field"), (fields("a\x1bb"), "bad_field"),
                           ({**fields(), "digest": "0" * 64}, "bad_grant"), ({**fields(), "length": 3}, "bad_grant"),
-                          ({**fields(), "agent": "pi"}, "unsupported_agent"), ({**fields(), "key": "nope"}, "bad_field")):
+                          ({**fields(), "agent": "antigravity"}, "unsupported_agent"), ({**fields(), "key": "nope"}, "bad_field")):
             with self.assertRaises(cs.Refused) as caught:
                 cs.check_fields(doc)
             self.assertEqual(caught.exception.code, code)
@@ -79,7 +79,8 @@ class TargetTests(unittest.TestCase):
         self.check(RECORD)
 
     def test_refusals(self):
-        cases = ((None, "running", "unknown_session"), ({**RECORD, "role": "lead"}, "running", "not_orchestrator"),
+        cases = ((None, "running", "unknown_session"), ({**RECORD, "role": "researcher"}, "running", "unsupported_role"),
+                 ({**RECORD, "role": "specialist:backend-engineer"}, "running", "unsupported_role"),
                  ({**RECORD, "agent": "pi"}, "running", "unsupported_agent"),
                  ({**RECORD, "claude_session_id": "conv-2"}, "running", "stale_target"),
                  (RECORD, "stopped", "not_ready"), (RECORD, None, "not_ready"))
@@ -90,6 +91,45 @@ class TargetTests(unittest.TestCase):
         with self.assertRaises(cs.Refused) as caught:
             self.check(RECORD, name="nogg-orchestrator-other")
         self.assertEqual(caught.exception.code, "not_orchestrator")
+
+
+class RoleTargetTests(unittest.TestCase):
+    """TASK-CAG-002: a recorded Planner or Lead takes a message; no other role does."""
+
+    def check(self, record, *, state="running", **over):
+        sent = cs.check_fields(fields(session=record.get("name", "x"), **over))
+        cs.check_target(record, sent, orchestrator_name="nogg-orchestrator-demo", state=state)
+
+    def test_ready_planner_and_lead_of_every_runtime_pass(self):
+        for role in ("planning", "lead", None):
+            for agent, field in cs.IDENTITY_FIELD.items():
+                record = {"name": "sf-lead-x", "agent": agent, field: "conv-9", **({"role": role} if role else {})}
+                self.check(record, agent=agent, conversation="conv-9")
+
+    def test_planner_and_lead_refusals(self):
+        lead = {"name": "sf-lead-x", "role": "lead", "agent": "codex", "codex_thread_id": "conv-9"}
+        cases = (({**lead, "role": "researcher"}, "running", "unsupported_role"),
+                 ({**lead, "role": "specialist:test-runner"}, "running", "unsupported_role"),
+                 ({**lead, "agent": "antigravity"}, "running", "unsupported_agent"),
+                 ({**lead, "codex_thread_id": "conv-other"}, "running", "stale_target"),
+                 ({**lead, "codex_thread_id": None}, "running", "stale_target"),
+                 (lead, "stopped", "not_ready"), (lead, "starting", "not_ready"), (lead, None, "not_ready"))
+        for record, state, code in cases:
+            with self.subTest(code=code, state=state), self.assertRaises(cs.Refused) as caught:
+                self.check(record, state=state, agent="codex", conversation="conv-9")
+            self.assertEqual(caught.exception.code, code)
+
+    def test_pi_orchestrator_is_still_refused(self):
+        record = {**RECORD, "agent": "pi", "pi_session_id": "conv-1"}
+        with self.assertRaises(cs.Refused) as caught:
+            cs.check_target(record, cs.check_fields(fields(agent="pi")), orchestrator_name=RECORD["name"], state="running")
+        self.assertEqual(caught.exception.code, "unsupported_agent")
+
+    def test_command_markers_are_refused_for_a_lead(self):
+        for text in ("!ls", "/clear", "  /model", "\t!pwd"):
+            with self.subTest(text=text), self.assertRaises(cs.Refused) as caught:
+                cs.check_fields(fields(text=text, session="sf-lead-x"))
+            self.assertEqual(caught.exception.code, "command_prefix")
 
 
 class ReceiptTests(unittest.TestCase):

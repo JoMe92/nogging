@@ -1,5 +1,6 @@
 // Sending one confirmed message to the recorded Claude or Codex orchestrator
-// (console-chat-send-and-voice design Decision 2, TASK-CVS-002).
+// (console-chat-send-and-voice design Decision 2, TASK-CVS-002) or to a recorded Planner or Lead
+// session (console-agent-chat design Decision 2, TASK-CAG-002) through the same protected flow.
 //
 // Step-up. A send needs, besides the login session and the enrolled device's owner cookie, a fresh
 // step-up grant: the owner redeems a new one-time code from `nogg console login` through a dedicated
@@ -26,6 +27,12 @@ export const TEXT_MAX_BYTES = 4096;
 export const SEND_KEEP = 200;
 export const SEND_IDEMPOTENCY_MS = 10 * 60_000;
 export const AGENTS = Object.freeze(['claude', 'codex']);
+/**
+ * The runtimes a message may name (console-agent-chat Decision 2, TASK-CAG-002): an orchestrator is
+ * Claude or Codex, a recorded Planner or Lead may also be Pi. `nogg ticket chat-send` checks the
+ * recorded role and runtime last, before its single delivery attempt; any other role is refused there.
+ */
+export const SEND_AGENTS = Object.freeze(['claude', 'codex', 'pi']);
 export const OUTCOMES = Object.freeze(['started', 'queued', 'unverified']);
 const STEP_UP_ID = /^[0-9a-f]{64}$/;
 const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -129,7 +136,9 @@ export function parseSendBody(body) {
   if (Object.keys(doc).some((key) => !allowed.includes(key))) return bad(`a message takes only ${allowed.join(', ')}`);
   if (doc.confirmed !== true) return { ok: false, status: 400, code: 'confirmation_required', message: 'confirm this message before it is sent' };
   if (typeof doc.idempotency_key !== 'string' || !IDEMPOTENCY_KEY.test(doc.idempotency_key)) return bad('idempotency_key must be a lower-case UUID');
-  if (!AGENTS.includes(doc.agent)) return { ok: false, status: 400, code: 'unsupported_agent', message: 'only a Claude or Codex orchestrator takes a Console message' };
+  if (!SEND_AGENTS.includes(doc.agent)) {
+    return { ok: false, status: 400, code: 'unsupported_agent', message: 'only a Claude or Codex orchestrator or a Claude, Codex or Pi Planner or Lead takes a Console message' };
+  }
   if (typeof doc.conversation !== 'string' || !CONVERSATION.test(doc.conversation)) return bad('conversation must name the recorded conversation');
   const text = doc.text;
   if (typeof text !== 'string' || !text.trim()) return bad('the message is empty');
@@ -164,7 +173,7 @@ export function appendChatAudit(stateDir, entry, { now = Date.now } = {}) {
     session_hash: short(entry.sessionHash, /^[0-9a-f]{16}$/),
     device: short(entry.device, /^[0-9a-f]{16}$/),
     target: typeof entry.target === 'string' && SESSION_NAME.test(entry.target) ? entry.target : null,
-    agent: AGENTS.includes(entry.agent) ? entry.agent : null,
+    agent: SEND_AGENTS.includes(entry.agent) ? entry.agent : null,
     outcome: short(entry.outcome, /^[a-z_]{1,40}$/),
     length: Number.isInteger(entry.length) && entry.length >= 0 && entry.length <= TEXT_MAX_BYTES ? entry.length : null,
     digest: short(entry.digest, /^[0-9a-f]{64}$/),

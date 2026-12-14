@@ -9397,7 +9397,7 @@ def console_ticket_intervene(api, args, grant, now_fn):
 
 def console_ticket_chat_send(args, grant, now_fn):
     """`nogg ticket chat-send --grant <id>` (TASK-CVS-002): one confirmed Console message to the recorded
-    Claude or Codex orchestrator. Every field comes from the grant; the target and its readiness are
+    Claude or Codex orchestrator, or (TASK-CAG-002) to a recorded Planner or Lead. Every field comes from the grant; the target and its readiness are
     checked last, delivery is attempted once, and the receipt holds no text."""
     import console_chat_send as cs
     import console_receipts as store

@@ -341,6 +341,66 @@ test('only a Claude or Codex orchestrator chat offers Reply', async () => {
   }
 });
 
+test('TASK-CAG-002: a Planner or Lead chat offers Reply; a specialist or Researcher chat only reads', async () => {
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    addEventListener: document.addEventListener, removeEventListener: document.removeEventListener };
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.setInterval = () => ({ unref() {} });
+  const view = getView('chat');
+  try {
+    for (const [role, agent, offered] of [['planning', 'claude', 1], ['lead', 'codex', 1], ['lead', 'pi', 1],
+      ['specialist:test-runner', 'claude', 0], ['researcher', 'claude', 0]]) {
+      const identity = { session: 'sf-x', agent, role, conversation: 'c-1' };
+      globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: { identity, messages: [], cursor: 0, floor: 0 } }) });
+      const container = new FakeNode('div');
+      view.render(container, { name: 'sf-x' });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(findAll(container, hasCls('chat-reply')).length, offered, `${role} ${agent}`);
+      view.leave();
+    }
+  } finally {
+    globalThis.window = old.window;
+    globalThis.fetch = old.fetch;
+    globalThis.setInterval = old.setInterval;
+    document.addEventListener = old.addEventListener;
+    document.removeEventListener = old.removeEventListener;
+  }
+});
+
+test('TASK-CAG-002: a Lead reply starting with ! or / is refused before confirmation or any send', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let confirms = 0;
+  const flow = createReplyFlow({ target: 'sf-lead-x', identity: { agent: 'pi', role: 'lead', conversation: 'p-1' }, deps: {
+    confirm: () => { confirms += 1; return true; }, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+  } });
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  const send = findAll(flow.node, hasCls('chat-reply-send'))[0];
+  for (const value of ['!ls', '/clear', '  \n/compact', '\t!pwd']) {
+    text.value = value;
+    await click(send);
+  }
+  assert.equal(confirms, 0, 'a command marker never reaches the confirmation');
+  assert.equal(posts.length, 1, 'only the step-up was posted');
+  assert.match(textOf(findAll(flow.node, hasCls('ds-problem'))[0]), /[!/]/);
+  text.value = 'Bitte weiter mit Schritt 2.';
+  await click(send);
+  assert.equal(confirms, 1);
+  assert.deepEqual(posts[1], { path: '/api/v1/planner/chat-send/sf-lead-x', body: { step_up: 'f'.repeat(64),
+    idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: 'Bitte weiter mit Schritt 2.', confirmed: true, agent: 'pi', conversation: 'p-1' } });
+});
+
 test('the reply composer is typed-only when this page offers no microphone (TASK-CVS-003)', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const paths = [];
@@ -372,10 +432,15 @@ test('TASK-CAG-001: recorded supervised sessions of each runtime and role offer 
   assert.equal(chatEligible({ name: 'x', harness: 'pi', role: 'researcher' }), false);
   assert.equal(chatEligible({ harness: 'pi', role: 'lead' }), false);
   assert.equal(chatHref('a b/../c'), '#/chat/a%20b%2F..%2Fc');
-  // Reading a Planner, Lead, specialist or Pi conversation adds no sending.
+  // TASK-CAG-002: an Orchestrator, Planner or Lead takes a reply; a specialist or Researcher only reads.
   assert.equal(replyAllowed({ agent: 'claude', role: 'orchestrator', conversation: 'c' }), true);
   assert.equal(replyAllowed({ agent: 'codex', conversation: 'c' }), true);
-  for (const role of ['planning', 'lead', 'specialist:x']) assert.equal(replyAllowed({ agent: 'claude', role, conversation: 'c' }), false);
+  for (const role of ['planning', 'lead']) {
+    for (const agent of ['claude', 'codex', 'pi']) assert.equal(replyAllowed({ agent, role, conversation: 'c' }), true);
+    assert.equal(replyAllowed({ agent: 'agy', role, conversation: 'c' }), false);
+    assert.equal(replyAllowed({ agent: 'claude', role, conversation: '' }), false);
+  }
+  for (const role of ['specialist:x', 'researcher', 'loop']) assert.equal(replyAllowed({ agent: 'claude', role, conversation: 'c' }), false);
   assert.equal(replyAllowed({ agent: 'pi', role: 'orchestrator', conversation: 'c' }), false);
 });
 

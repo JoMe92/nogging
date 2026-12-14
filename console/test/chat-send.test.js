@@ -70,7 +70,8 @@ test('a message body is confirmed, bounded and free of hidden characters', () =>
   assert.equal(parseSendBody(body({ text: 'x'.repeat(TEXT_MAX_BYTES) })).ok, true);
   assert.equal(parseSendBody(body({ text: '  ' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ text: 'a\u202eb' })).code, 'bad_request');
-  assert.equal(parseSendBody(body({ agent: 'pi' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ agent: 'agy' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ agent: 'pi' })).ok, true, 'a Pi Planner or Lead may be named; nogg checks the role');
   assert.equal(parseSendBody(body({ idempotency_key: 'nope' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ extra: 1 })).code, 'bad_request');
   for (const text of ['!ls -la', '/clear', '  \n /compact', '\t!ls']) {
@@ -363,4 +364,67 @@ test('no refusal body contains the message text', async () => {
     assert.ok(answer.status >= 400);
     assert.ok(!JSON.stringify(answer.body).includes(SENTINEL));
   }
+});
+
+// --- TASK-CAG-002: Planner and Lead targets through the same protected flow ----------------------
+
+test('TASK-CAG-002: a confirmed Planner and Lead message is sent once; the sentinel is stored nowhere', async () => {
+  const where = await startConsole({ result: 'started' });
+  const b = browser(where.port);
+  const targets = [['sf-planning-demo', 'claude', 'conv-p'], ['sf-lead-demo', 'pi', 'pi-s-1']];
+  for (const [index, [target, agent, conversation]] of targets.entries()) {
+    const stepUp = index === 0 ? await enrolledWithStepUp(where, b)
+      : (await b.post('/api/v1/planner/chat-send/step-up', { code: createLoginCode(where.stateDir, { now: () => NOW }).code })).body.step_up;
+    const key = index === 0 ? KEY : KEY2;
+    const body = message(stepUp, { agent, conversation, idempotency_key: key });
+    const sent = await b.post(`/api/v1/planner/chat-send/${target}`, body);
+    assert.equal(sent.status, 200, target);
+    assert.deepEqual([sent.body.result, sent.body.target, sent.body.agent, sent.body.repeat], ['started', target, agent, false]);
+    const again = await b.post(`/api/v1/planner/chat-send/${target}`, body);
+    assert.equal(again.body.repeat, true, 'a duplicate returns the first result');
+    assert.ok(!JSON.stringify(sent.body).includes(SENTINEL) && !JSON.stringify(again.body).includes(SENTINEL));
+  }
+  assert.deepEqual(where.sends.map((s) => [s.verb, s.params.session, s.params.agent]),
+    [['chat-send', 'sf-planning-demo', 'claude'], ['chat-send', 'sf-lead-demo', 'pi']], 'each target was sent to exactly once');
+  const stored = [];
+  const walk = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) walk(path); else stored.push(readFileSync(path, 'utf8'));
+  } };
+  walk(where.stateDir);
+  for (const text of stored) assert.ok(!text.includes(SENTINEL), 'no audit, grant or state file keeps the text');
+  const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  for (const [target, agent] of targets) {
+    const line = audit.find((l) => l.act === 'chat-send' && l.target === target && l.outcome === 'started');
+    assert.equal(line.agent, agent);
+    assert.equal(line.length, Buffer.byteLength(`Bitte prüfe ${SENTINEL}`));
+    assert.equal(line.digest, textDigest(`Bitte prüfe ${SENTINEL}`));
+    assert.deepEqual(Object.keys(line).sort(), ['act', 'agent', 'at', 'class', 'device', 'digest', 'length', 'outcome', 'session_hash', 'target']);
+  }
+});
+
+test('TASK-CAG-002: unsupported roles, unready sessions and command markers send nothing to a Lead', async () => {
+  for (const [code, status] of [['unsupported_role', 409], ['not_ready', 409], ['unknown_session', 404], ['stale_target', 409]]) {
+    const where = await startConsole({ fail: { code, message: 'refused; nothing was sent' } });
+    const b = browser(where.port);
+    const stepUp = await enrolledWithStepUp(where, b);
+    const refused = await b.post('/api/v1/planner/chat-send/sf-researcher-x', message(stepUp, { agent: 'codex' }));
+    assert.equal(refused.status, status, code);
+    assert.equal(refused.body.error.code, code);
+    assert.ok(!JSON.stringify(refused.body).includes(SENTINEL));
+    const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8');
+    assert.ok(!audit.includes(SENTINEL));
+    assert.ok(audit.includes(`"outcome":"${code}"`), 'the refusal is audited without the text');
+  }
+  const where = await startConsole();
+  const b = browser(where.port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  for (const text of [`!${SENTINEL}`, `/${SENTINEL}`, ` \n!${SENTINEL}`]) {
+    const refused = await b.post('/api/v1/planner/chat-send/sf-lead-demo', message(stepUp, { text, agent: 'pi', conversation: 'p' }));
+    assert.equal(refused.body.error.code, 'command_prefix');
+  }
+  assert.equal(where.sends.length, 0, 'a command marker never reaches nogg');
+  const agy = await b.post('/api/v1/planner/chat-send/sf-lead-demo', message(stepUp, { agent: 'agy' }));
+  assert.equal(agy.body.error.code, 'unsupported_agent');
+  assert.equal(where.sends.length, 0);
 });
