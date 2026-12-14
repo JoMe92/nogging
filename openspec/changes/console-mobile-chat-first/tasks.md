@@ -10,7 +10,7 @@
   Tests: small (eligibility, duplicate grouping, stable row keys, short labels, dismissal revision and visible count). Medium (refresh with active and stopped-session fixtures, one Bead represented by several sources, dismissal persistence and proof that source reads remain unchanged).
   Check: console/test/cockpit.test.js; console/test/overview.test.js; console/test/cockpit-server.test.js.
 
-- [ ] TASK-CMF-003 [standard] [security] [~480 loc] Remove dead session controls and make phone session details compact.
+- [x] TASK-CMF-003 [standard] [security] [~480 loc] Remove dead session controls and make phone session details compact.
   Hide the intervention panel when no current authorized action exists. When an existing action does exist, retain its present authentication, owner verification, grant, confirmation, audit and refusal checks without adding or changing routes. Use a short purpose label instead of the full session ID in the phone heading, compact the header, and collapse secondary explanations so status and useful content appear above the fold at 360 × 800 CSS pixels. Keep 44 px touch targets, focus and reduced-motion behavior.
   Tests: small (panel visibility for absent and present actions, short label and plain status wording). Medium (phone session detail layout and keyboard access with both action states; existing action refusal remains unchanged).
   Check: console/test/session-intervention.test.js; console/test/session.test.js; console/test/touch-targets.test.js; scripts/console-intervention.test.sh.

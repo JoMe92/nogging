@@ -13,7 +13,7 @@ import sessionRoute from '../server/routes/session.js';
 import { parseRoute, getView } from '../web/router.js';
 import { FakeNode, find, hasClass, textOf } from './helpers/fake-dom.js';
 import { activityLine, displayControl, refreshNote, signalHeading } from '../web/activity-model.js';
-import { detailFields, outputBlock } from '../web/views/session.js';
+import { detailFields, outputBlock, sessionPurpose } from '../web/views/session.js';
 import { actionFields, checkGuidance, guidanceConfirmation, interventionModel, scopeHandoff, stopConfirmation } from '../web/session-intervention.js';
 import { atBottom, collapseLifecycle, describeTime, nextScrollTop, signalSummary, statusText } from '../web/format.js';
 import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.js';
@@ -52,6 +52,12 @@ test('the detail lists the fields it has and skips the rest', () => {
   assert.equal(fields.Work, 'SPEC-abc');
   assert.equal(fields.Started, '10:00:00 (2 h ago)');
   assert.ok(!('Ended' in fields) && !('Exit reason' in fields) && !('Specialist of' in fields));
+});
+
+test('the phone heading uses a short purpose and status stays in plain words', () => {
+  assert.equal(sessionPurpose({ task: 'TASK-CMF-003', role: 'lead', name: 'sf-lead-very-long-id' }), 'TASK-CMF-003');
+  assert.equal(sessionPurpose({ role: 'orchestrator' }), 'orchestrator');
+  assert.equal(statusText({ state: 'running', status: 'working' }), 'running · working');
 });
 
 test('Times are readable: local time, the date on another day, the age and the full value', () => {
