@@ -106,6 +106,7 @@
     "scripts/lib/dashboard_metrics.py",
     "scripts/lib/dashboard_model.py",
     "scripts/lib/dashboard_security.py",
+    "scripts/lib/operator_terminal.py",
     "scripts/lib/dashboard_server.py",
     "scripts/lib/dashboard_service.py",
     "scripts/lib/dashboard_slow_sources.py",
