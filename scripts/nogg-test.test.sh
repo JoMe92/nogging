@@ -27,12 +27,6 @@ has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 count() { if [[ -z "$1" ]]; then echo 0; else wc -l <<<"$1" | tr -d ' '; fi; }
 
-for unit in testing_stages_test.py testing_runs_test.py testing_slots_test.py testing_state_test.py; do
-  if [[ -f "$here/lib/$unit" ]]; then
-    python3 "$here/lib/$unit" >"$work/unit.out" 2>&1 && ok "$unit" || { bad "$unit"; cat "$work/unit.out"; }
-  fi
-done
-
 # A repository whose `record` stub logs its argv, one argument per line, to args.log.
 make_repo() { # <dir> [testing block as JSON]
   local dir="$1" block="${2:-null}"

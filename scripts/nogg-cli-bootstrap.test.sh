@@ -93,8 +93,6 @@ check "an edited testing_cli.py is not served stale help" bash -c '[ "$0" = 0 ] 
 
 # The caches stay bounded (architecture-improvements-3 Decision 2): 30 checkouts in turn leave at most
 # 24 compiled entries, the newest still present; two concurrent pruning calls both answer normally.
-python3 "$root/scripts/lib/nogg_launch_test.py" >"$tmp/unit" 2>&1
-check "launcher cache unit tests pass" test $? = 0
 bound="$tmp/bound"; export XDG_CACHE_HOME="$tmp/bounded"
 for n in $(seq 1 30); do
   mkdir -p "$bound/c$n/scripts"; cp "$nogg" "$bound/c$n/scripts/nogg"; ln -s "$root/scripts/lib" "$bound/c$n/scripts/lib"

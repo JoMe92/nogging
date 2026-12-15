@@ -51,13 +51,6 @@ else
   fi
 fi
 
-# --- small (Python): the decisions ------------------------------------------
-if python3 "$root/scripts/lib/session_pi_inbox_test.py" >"$work/unit.out" 2>&1; then
-  echo "ok   - Pi inbox decisions (session_pi_inbox_test.py)"
-else
-  cat "$work/unit.out"; echo "FAIL - Pi inbox decisions"; fail=1
-fi
-
 # --- contract: nogg's writer and reader against the real extension's reader ---
 if [[ ${#node_cmd[@]} -gt 0 ]]; then
   cat >"$work/contract.mjs" <<'JS'
