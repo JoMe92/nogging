@@ -1,0 +1,10 @@
+usage: nogg worktree rebase [-h] [--continue | --abort] [--allow-live-session] [record]
+
+positional arguments:
+  record                record filename (defaults to the caller's worktree)
+
+options:
+  -h, --help            show this help message and exit
+  --continue
+  --abort
+  --allow-live-session  operator-confirmed override for a parked session using the worktree

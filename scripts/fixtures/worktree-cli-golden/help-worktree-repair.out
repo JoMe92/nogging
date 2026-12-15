@@ -1,0 +1,8 @@
+usage: nogg worktree repair [-h] [--apply] record
+
+positional arguments:
+  record      implementation worktree record filename
+
+options:
+  -h, --help  show this help message and exit
+  --apply     snapshot and restore reproducible paths

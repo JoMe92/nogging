@@ -1,0 +1,7 @@
+usage: nogg worktree cleanup [-h] record
+
+positional arguments:
+  record      record filename under .nogging/state/worktrees/
+
+options:
+  -h, --help  show this help message and exit
