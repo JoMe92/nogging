@@ -102,3 +102,23 @@ test('Graph controls are 44 px', () => {
   assert.equal(at('.graph-text > summary', 'min-height'), 'var(--target)');
   assert.equal(at('.graph-roadmap-link[hidden]', 'display'), 'none', 'a hidden link stays hidden');
 });
+
+test('Board filters, reset, column picker, card actions and the new-ticket form are 44 px on a phone', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/board.css');
+  assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'reset, card actions, toggle, create and cancel are shared buttons');
+  assert.equal(at('.ds-control', 'min-height'), 'var(--target)', 'filter selects, search and form fields are shared controls');
+  assert.equal(at('.ds-tab', 'min-height'), 'var(--target)', 'the column picker tabs are 44 px');
+  assertTarget(at, '.ticket-id');
+  assert.equal(at('.board-notes summary', 'min-height'), 'var(--target)');
+  assert.equal(at('.board-tabs', 'display'), undefined, 'the column picker shows on a phone');
+  assert.equal(at('.board-column:not(.is-active)', 'display'), 'none', 'one column at a time on a phone');
+  assert.equal(at('.filter-reset', 'grid-column'), '1 / -1', 'reset spans the phone filter grid');
+  assert.equal(at('.new-ticket[hidden]', 'display'), 'none');
+  assert.equal(at('.card-priority', 'width'), 'auto');
+});
+
+test('Compact density keeps every Board target 44 px', () => {
+  const compact = /\[data-density="compact"\]\s*\{([^}]*)\}/.exec(css('css/tokens.css'))[1];
+  assert.doesNotMatch(compact, /--target|min-height/, 'compact density trims spacing only');
+  assert.doesNotMatch(css('views/board.css'), /data-density/, 'the Board never overrides targets by density');
+});
