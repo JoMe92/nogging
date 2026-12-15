@@ -98,11 +98,14 @@ registerView('chat', {
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CCL-001: one compact header (switcher, inline session status, details link); unread
     // controls stay with the divider while the transcript takes the remaining height above the dock.
+    // TASK-CCC-002: Zum Anfang joins this row once a transcript loads (panel.jumps).
+    const detailsLink = el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'));
+    const jumpSlot = el('div', { class: 'chat-jump-slot' });
+    const headerBottom = el('div', { class: 'chat-header-bottom' }, status, jumpSlot, detailsLink);
     const header = el('header', { class: 'chat-header' },
       el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
         switcher.node),
-      el('div', { class: 'chat-header-bottom' }, status,
-        el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))));
+      headerBottom);
     container.append(el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body));
     let closed = false;
     let timer = null;
@@ -196,6 +199,7 @@ registerView('chat', {
             return page.data;
           } });
         body.appendChild(panel.node);
+        jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void panel.recover();
