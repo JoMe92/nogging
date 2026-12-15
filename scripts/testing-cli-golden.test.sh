@@ -18,6 +18,8 @@ golden="$here/fixtures/testing-cli-golden"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100 TMPDIR="$work/tmp" NOGG_TEST_SLOT_ROOT="$work/slots"
 unset NOGGING_BYTECODE_DIR # cold and warm through this suite's own cache
+# Only the lowest trust level uses the persistent cache (nogg_launch.trust_level).
+export NOGG_SESSION_AUTHORITY=restricted
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 mkdir -p "$TMPDIR"
 unset PYTHONDONTWRITEBYTECODE
@@ -100,7 +102,7 @@ for round in cold warm; do
   done
 done
 check "the warm round was served from the help cache" \
-  bash -c 'compgen -G "$0/nogging/bytecode/operator/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
+  bash -c 'compgen -G "$0/nogging/bytecode/restricted/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
 record_fields >"$work/fields.txt"
 check "a nogg test changed run records the golden fields" cmp -s "$work/fields.txt" "$golden/record-fields.txt" \
   || diff "$golden/record-fields.txt" "$work/fields.txt"

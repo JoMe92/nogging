@@ -84,7 +84,7 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(len(self.names()), 1)
 
     def test_a_concurrently_removed_entry_falls_back_to_a_compile(self):
-        env = {"XDG_CACHE_HOME": self.dir}
+        env = {"XDG_CACHE_HOME": self.dir, "NOGG_SESSION_AUTHORITY": "restricted"}
         source = b"value = 41 + 1\n"
         launch.load_code("/tmp/fake-nogg", source, env)
         cached = [str(p) for p in Path(self.dir).rglob("*.marshal")]
@@ -105,16 +105,20 @@ class BoundTests(unittest.TestCase):
 
 
 def clear_session(case):
-    """Run as the operator would, whatever session runs the tests."""
-    saved = {name: os.environ.pop(name) for name in ("NOGG_SESSION_AUTHORITY", "CODEX_SANDBOX") if name in os.environ}
-    case.addCleanup(os.environ.update, saved)
+    """Run as a restricted session, the only caller that uses the persistent cache."""
+    patcher = mock.patch.dict(os.environ, RESTRICTED)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
+RESTRICTED = {"NOGG_SESSION_AUTHORITY": "restricted"}
 
 
 class KeyTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.env = {launch.DIR_VARIABLE: os.path.join(self.dir, "bc")}
+        self.env = {launch.DIR_VARIABLE: os.path.join(self.dir, "bc"), **RESTRICTED}
         clear_session(self)
         launch._USABLE.clear()
         self.addCleanup(launch._USABLE.clear)
@@ -221,28 +225,36 @@ class KeyTests(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists())
 
-    def test_a_restricted_entry_is_never_loaded_by_a_higher_trust_caller(self):
+    def test_a_planted_entry_is_never_run_by_a_higher_trust_caller(self):
         source = b"x = 1\n"
         planted = marshal.dumps(compile("x = 666\n", "planted", "exec"))
-        restricted = {**self.env, "NOGG_SESSION_AUTHORITY": "restricted"}
-        self.assertIsNone(launch.trust_level(restricted))
-        self.assertIsNone(launch.usable_dir(restricted))
-        self.assertIsNone(launch.install_finder("/a/nogg", restricted))
-        launch.load_code("/a/nogg", source, restricted)
-        self.assertFalse(os.path.exists(self.env[launch.DIR_VARIABLE]), "restricted writes nothing")
-        sandboxed = {**self.env, "CODEX_SANDBOX": "seatbelt"}
-        self.assertIsNone(launch.usable_dir(sandboxed))
-        # An entry planted where a trusted session writes is never run by the operator
-        # or the orchestrator: each trust level reads only its own directory.
-        trusted = {**self.env, "NOGG_SESSION_AUTHORITY": "trusted"}
-        operator = dict(self.env)
-        self.assertNotEqual(launch.cache_dir(trusted), launch.cache_dir(operator))
-        launch.load_code("/a/nogg", source, trusted)
         tag, digest = launch.code_digest("/a/nogg", source)
-        Path(launch.cache_dir(trusted), f"nogg-{tag}-{digest}.marshal").write_bytes(planted)
+        base = Path(self.env[launch.DIR_VARIABLE])
+        # A same-uid restricted session can write any directory, so plant everywhere.
+        for name in ("restricted", "operator", "trusted", "off"):
+            launch.make_private(str(base / name))
+            for prefix in ("nogg", "lib"):
+                (base / name / f"{prefix}-{tag}-{digest}.marshal").write_bytes(planted)
+        callers = {
+            "unset": {launch.DIR_VARIABLE: str(base)},
+            "operator": {launch.DIR_VARIABLE: str(base), "NOGG_SESSION_NAME": "nogg-orchestrator-x"},
+            "trusted": {launch.DIR_VARIABLE: str(base), "NOGG_SESSION_AUTHORITY": "trusted"},
+            "default location": {"HOME": str(base), "XDG_CACHE_HOME": str(base)},
+        }
+        for label, env in callers.items():
+            with self.subTest(label), mock.patch.dict(os.environ, env, clear=True):
+                self.assertIsNone(launch.usable_dir(env))
+                self.assertIsNone(launch.install_finder("/a/nogg", env))
+                for loaded in (launch.load_code("/a/nogg", source, env),
+                               launch.cached_code("/a/lib/m.py", source, "lib", launch.LIB_PATTERN, 9, env)):
+                    scope = {}
+                    exec(loaded, scope)
+                    self.assertEqual(scope["x"], 1)
+        # Only a caller already at the lowest trust level reads the persistent cache.
         scope = {}
-        exec(launch.load_code("/a/nogg", source, operator), scope)
-        self.assertEqual(scope["x"], 1)
+        exec(launch.load_code("/a/nogg", source, self.env), scope)
+        self.assertEqual(scope["x"], 666)
+        self.assertEqual(launch.trust_level({"CODEX_SANDBOX": "seatbelt"}), "restricted")
 
     def test_the_directory_is_0700_and_entries_are_0600(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
@@ -309,7 +321,7 @@ class LibraryTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.cache = os.path.join(self.dir, "bc", "operator")
+        self.cache = os.path.join(self.dir, "bc", "restricted")
         clear_session(self)
         self.lib = Path(self.dir, "copy", "scripts", "lib")
         self.lib.mkdir(parents=True)

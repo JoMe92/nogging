@@ -42,15 +42,18 @@ def help_only(argv):
 
 
 def trust_level(env=os.environ):
-    """The trust level a call runs at, which names its own cache directory, or None.
-    A restricted or sandboxed session neither reads nor writes compiled code: an entry
-    it wrote must never be run by a caller of higher trust. A trusted session and the
-    operator (no session, the orchestrator) keep separate directories, so the operator
-    never loads an entry a trusted session wrote."""
-    authority = env.get("NOGG_SESSION_AUTHORITY", "")
-    if authority == "restricted" or env.get("CODEX_SANDBOX"):
-        return None
-    return "trusted" if authority == "trusted" else "operator"
+    """"restricted" when the call positively runs at the lowest trust level, else None.
+
+    Fail-closed (PR #841 security review): sessions share one uid, so no cache
+    directory can be kept out of a restricted session's reach, and the environment
+    proves nothing a caller could not unset. Only a caller already at the lowest
+    trust level (a restricted or sandboxed session) uses the persistent cache, for
+    compiled code and rendered help alike. Every other caller, the operator, the
+    orchestrator, a trusted session and a caller with the variables unset, never
+    loads a cross-process entry and compiles from source."""
+    if env.get("NOGG_SESSION_AUTHORITY") == "restricted" or env.get("CODEX_SANDBOX"):
+        return "restricted"
+    return None
 
 
 def caching(env=os.environ):

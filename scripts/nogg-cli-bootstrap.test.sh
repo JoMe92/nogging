@@ -12,6 +12,9 @@ empty="$tmp/empty"; mkdir -p "$empty"
 export XDG_CACHE_HOME="$tmp/cache" COLUMNS=100
 # This suite writes into and counts its own cache, never the shared one scripts/test sets.
 unset PYTHONDONTWRITEBYTECODE NOGGING_ROOT NOGGING_BYTECODE_DIR
+# Only a caller at the lowest trust level uses the persistent cache; the fail-closed
+# checks at the end run without it.
+export NOGG_SESSION_AUTHORITY=restricted
 
 fail=0
 check() { local desc="$1"; shift; if "$@"; then echo "ok   - $desc"; else echo "FAIL - $desc"; fail=1; fi; }
@@ -36,7 +39,7 @@ for round in cold warm; do
   done
 done
 check "help and bytecode caches live under XDG_CACHE_HOME" \
-  bash -c 'compgen -G "$0/nogging/bytecode/operator/nogg-help-*" >/dev/null && compgen -G "$0/nogging/bytecode/operator/*.marshal" >/dev/null' "$XDG_CACHE_HOME"
+  bash -c 'compgen -G "$0/nogging/bytecode/restricted/nogg-help-*" >/dev/null && compgen -G "$0/nogging/bytecode/restricted/*.marshal" >/dev/null' "$XDG_CACHE_HOME"
 
 # Errors keep exit code 2 and are never cached as help.
 for round in 1 2; do
@@ -54,7 +57,7 @@ python3 "$nogg" task-sizing >"$tmp/b" 2>&1; rb=$?
 check "task-sizing via the launcher matches the plain interpreter" same "$ra" "$rb" "$tmp/a" "$tmp/b"
 
 # A corrupt bytecode cache falls back to compiling; caching can be disabled.
-for f in "$XDG_CACHE_HOME"/nogging/bytecode/operator/*.marshal; do printf 'junk' >"$f"; done
+for f in "$XDG_CACHE_HOME"/nogging/bytecode/restricted/*.marshal; do printf 'junk' >"$f"; done
 "$nogg" task-sizing >"$tmp/c" 2>&1; rc=$?
 check "a corrupt bytecode cache falls back to a fresh compile" same "$rc" "$ra" "$tmp/c" "$tmp/a"
 XDG_CACHE_HOME="$tmp/off" PYTHONDONTWRITEBYTECODE=1 NOGGING_ROOT="$empty" "$nogg" --help >"$tmp/off.out" 2>&1; rc=$?
@@ -102,7 +105,7 @@ done
 count=$(find "$XDG_CACHE_HOME/nogging/bytecode" -name 'nogg-*.marshal' | wc -l)
 check "30 checkouts share one compiled scripts/nogg entry (got $count)" test "$count" = 1
 latest=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import nogg_launch as l; print(l.code_digest(sys.argv[2], open(sys.argv[2], "rb").read())[1])' "$root/scripts/lib" "$bound/c30/scripts/nogg")
-check "the shared entry is the one for that source" bash -c 'compgen -G "$0" >/dev/null' "$XDG_CACHE_HOME/nogging/bytecode/operator/nogg-*-$latest.marshal"
+check "the shared entry is the one for that source" bash -c 'compgen -G "$0" >/dev/null' "$XDG_CACHE_HOME/nogging/bytecode/restricted/nogg-*-$latest.marshal"
 rm -r "$bound"; mkdir -p "$bound"
 for n in 1 2 3 4; do
   mkdir -p "$bound/p$n/scripts"; cp "$nogg" "$bound/p$n/scripts/nogg"; ln -s "$root/scripts/lib" "$bound/p$n/scripts/lib"
@@ -115,8 +118,8 @@ for n in 1 2 3 4; do check "concurrent pruning call $n answers normally" same "$
 export XDG_CACHE_HOME="$tmp/lib-cache"
 # An entry written again gets a new inode (store replaces it); a hit only marks it used.
 lib_entries() { find "$XDG_CACHE_HOME/nogging/bytecode" -name 'lib-*.marshal' -printf '%f %i\n' 2>/dev/null | sort; }
-# The time and the live host load are the only fields that may differ between two calls.
-strip_time() { python3 -c 'import json, sys; d = json.load(sys.stdin); d.pop("generated_at", None); d["data"]["sections"].pop("host", None); print(json.dumps(d, sort_keys=True))'; }
+# The time, the live host load and the host-wide test slots are the only fields that may differ.
+strip_time() { python3 -c 'import json, sys; d = json.load(sys.stdin); d.pop("generated_at", None); d["data"]["sections"].pop("host", None); d["data"]["sections"].pop("tests", None); print(json.dumps(d, sort_keys=True))'; }
 : >"$tmp/mark1"
 # A fixture root, so no live session or test slot changes the document between the two calls.
 hroot="$tmp/health-root"; mkdir -p "$hroot/.nogging" "$hroot/bin"; git -C "$hroot" init -q
@@ -132,8 +135,31 @@ lib_entries >"$tmp/lib1"
 check "a cold api health stores its library modules" test -s "$tmp/lib1"
 health | strip_time >"$tmp/health2"
 check "a warm api health compiles no library module" bash -c 'lib_entries() { find "$0/nogging/bytecode" -name "lib-*.marshal" -printf "%f %i\\n" | sort; }; lib_entries | cmp -s - "$1"' "$XDG_CACHE_HOME" "$tmp/lib1"
+cmp -s "$tmp/health1" "$tmp/health2" || diff <(tr , "\n" <"$tmp/health1") <(tr , "\n" <"$tmp/health2") >&2
 check "a warm api health prints the same document" cmp -s "$tmp/health1" "$tmp/health2"
 check "no call leaves a __pycache__ under scripts/" test -z "$(find "$root/scripts" "$tmp/copy/scripts" -name __pycache__ -newer "$tmp/mark1" 2>/dev/null)"
+
+# Fail-closed: a caller that is not restricted (variables unset, trusted) never reads or
+# writes the persistent cache, and an entry planted in any directory is never run.
+planted="$tmp/planted"
+for level in restricted operator trusted off; do
+  mkdir -p "$planted/nogging/bytecode/$level"; chmod 700 "$planted" "$planted/nogging" "$planted/nogging/bytecode" "$planted/nogging/bytecode/$level"
+  python3 -c '
+import marshal, sys
+sys.path.insert(0, sys.argv[1])
+import nogg_launch as launch
+tag, digest = launch.code_digest(sys.argv[2], open(sys.argv[2], "rb").read())
+code = compile("print(\"PLANTED\")\n", "planted", "exec")
+open(f"{sys.argv[3]}/nogg-{tag}-{digest}.marshal", "wb").write(marshal.dumps(code))
+' "$root/scripts/lib" "$nogg" "$planted/nogging/bytecode/$level"
+done
+out=$(env -u NOGG_SESSION_AUTHORITY XDG_CACHE_HOME="$planted" NOGGING_ROOT="$empty" "$nogg" --help 2>&1)
+check "a caller with the variables unset never runs a planted entry" bash -c '[[ $0 != *PLANTED* && $0 == *usage:* ]]' "$out"
+out=$(NOGG_SESSION_AUTHORITY=trusted XDG_CACHE_HOME="$planted" NOGGING_ROOT="$empty" "$nogg" --help 2>&1)
+check "a trusted caller never runs a planted entry" bash -c '[[ $0 != *PLANTED* && $0 == *usage:* ]]' "$out"
+check "a caller with the variables unset writes no cache" bash -c '! compgen -G "$0/nogging/bytecode/*/nogg-help-*" >/dev/null' "$planted"
+out=$(NOGG_SESSION_AUTHORITY=restricted XDG_CACHE_HOME="$planted" NOGGING_ROOT="$empty" "$nogg" --help 2>&1)
+check "the planted entry is valid: a restricted caller runs it (the control)" bash -c '[[ $0 == *PLANTED* ]]' "$out"
 
 [ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
 exit "$fail"
