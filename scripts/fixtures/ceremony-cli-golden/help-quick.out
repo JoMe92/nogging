@@ -1,0 +1,20 @@
+usage: nogg quick [-h] [--accept CRITERION] [--kind {bug,refactor,test,config,feature,pipeline}]
+                  [--files N] [--public-interface] [--security] [--unclear]
+                  title
+
+Run the triage on the title and the stated facts and, when the effective lane is fast, create one
+Bead labelled ceremony:fast with the acceptance criteria and the triage line. Refuses under
+ceremony.mode always-full, for another lane, and with fewer than 3 or more than 5 criteria. Prints
+the Bead ID.
+
+positional arguments:
+  title
+
+options:
+  -h, --help            show this help message and exit
+  --accept CRITERION    one acceptance criterion; give 3 to 5
+  --kind {bug,refactor,test,config,feature,pipeline}
+  --files N             estimated number of production files
+  --public-interface    a public interface changes
+  --security            the task touches security
+  --unclear             the task is highly ambiguous

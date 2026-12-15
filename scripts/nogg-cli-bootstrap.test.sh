@@ -60,10 +60,26 @@ XDG_CACHE_HOME="$tmp/off" PYTHONDONTWRITEBYTECODE=1 NOGGING_ROOT="$empty" "$nogg
 check "PYTHONDONTWRITEBYTECODE still prints help" same "$rc" 0 "$tmp/off.out" "$tmp/ref--help"
 check "PYTHONDONTWRITEBYTECODE writes no cache" test ! -e "$tmp/off/nogging"
 
-# A copy of scripts/nogg without the launcher still runs (shell fallback).
-mkdir -p "$tmp/bare/scripts"; cp "$nogg" "$tmp/bare/scripts/nogg"
+# A copy of scripts/nogg without the launcher still runs (shell fallback). The
+# command-family modules it registers help from (scripts/lib/*_cli.py) come along.
+mkdir -p "$tmp/bare/scripts/lib"; cp "$nogg" "$tmp/bare/scripts/nogg"
+cp "$root"/scripts/lib/*.py "$tmp/bare/scripts/lib/"; rm "$tmp/bare/scripts/lib/nogg_launch.py"
 NOGGING_ROOT="$empty" "$tmp/bare/scripts/nogg" --help >"$tmp/bare.out" 2>&1; rc=$?
 check "scripts/nogg without the launcher falls back to python3" same "$rc" 0 "$tmp/bare.out" "$tmp/ref--help"
+
+# A lone scripts/nogg with no scripts/lib still runs; only the module-defined families are absent.
+mkdir -p "$tmp/lone/scripts"; cp "$nogg" "$tmp/lone/scripts/nogg"
+NOGGING_ROOT="$empty" "$tmp/lone/scripts/nogg" bead --help >"$tmp/lone.out" 2>&1; rc=$?
+check "a lone scripts/nogg prints help without scripts/lib" same "$rc" 0 "$tmp/lone.out" "$tmp/refbead_--help"
+check "a lone scripts/nogg writes no __pycache__" test ! -e "$tmp/lone/scripts/lib/__pycache__"
+
+# The help cache is keyed on every help-defining module: an edit to one is never
+# answered with the help rendered before it.
+mkdir -p "$tmp/copy/scripts"; cp -r "$root/scripts/lib" "$tmp/copy/scripts/"; cp "$nogg" "$tmp/copy/scripts/nogg"
+NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h1" 2>&1
+sed -i 's/pick a lane (full, lite, fast)/PICK A LANE/; s/the task is highly ambiguous/HIGHLY AMBIGUOUS/' "$tmp/copy/scripts/lib/ceremony_cli.py"
+NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h2" 2>&1; rc=$?
+check "an edited help-defining module is not served stale help" bash -c '[ "$0" = 0 ] && grep -q "HIGHLY AMBIGUOUS" "$1" && ! cmp -s "$1" "$2"' "$rc" "$tmp/h2" "$tmp/h1"
 
 [ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
 exit "$fail"

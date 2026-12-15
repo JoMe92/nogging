@@ -1,0 +1,19 @@
+usage: nogg triage [-h] [--kind {bug,refactor,test,config,feature,pipeline}] [--files N]
+                   [--public-interface] [--security] [--unclear] [--bead BEAD_ID] [--json]
+                   description
+
+Pick the rules' lane from the description and the stated facts, map it through ceremony.mode to
+the effective lane, and print every rule that fired.
+
+positional arguments:
+  description
+
+options:
+  -h, --help            show this help message and exit
+  --kind {bug,refactor,test,config,feature,pipeline}
+  --files N             estimated number of production files
+  --public-interface    a public interface changes
+  --security            the task touches security
+  --unclear             the task is highly ambiguous
+  --bead BEAD_ID        append the triage line to this Bead's note
+  --json

@@ -181,10 +181,12 @@ with tempfile.TemporaryDirectory(prefix="nogg bead context ") as directory:
     assert bogus.returncode == 2 and [name.strip(" '") for name in offered.split(",")] == list(
         bead_context.SECTION_NAMES), bogus.stderr
 
-    # A checkout with scripts/nogg and no brief module still runs every other command.
+    # A checkout with scripts/nogg and no brief module still runs every other command
+    # (`task-sizing` is defined by scripts/lib/ceremony_cli.py, which comes along).
     bare = scratch / "bare"
-    (bare / "scripts").mkdir(parents=True)
+    (bare / "scripts/lib").mkdir(parents=True)
     (bare / "scripts/nogg").write_bytes(pathlib.Path(nogg).read_bytes())
+    (bare / "scripts/lib/ceremony_cli.py").write_bytes((source / "scripts/lib/ceremony_cli.py").read_bytes())
     sizing = subprocess.run([sys.executable, str(bare / "scripts/nogg"), "task-sizing"], text=True,
                             capture_output=True, env=dict(os.environ, NOGGING_ROOT=str(main)))
     assert sizing.returncode == 0 and "commit_lines" in sizing.stdout, sizing.stderr

@@ -1,0 +1,4 @@
+mode: adaptive (configured)
+rules' lane: fast
+effective lane: fast
+fired: rule 3 (fast): kind is bug, 1 file

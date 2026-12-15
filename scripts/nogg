@@ -3247,13 +3247,6 @@ def task_sizing(cfg=None):
                             f"integers with min <= max; using the default {list(TASK_SIZING_DEFAULTS[key])}")
     return sizing, configured, problems
 
-def task_sizing_cmd():
-    sizing, configured, problems = task_sizing()
-    for key, (low, high) in sizing.items():
-        print(f"{key}: {low}-{high} ({'configured' if key in configured else 'default'})")
-    for problem in problems:
-        print(f"WARN  {problem}", file=sys.stderr)
-
 # The ceremony switch (`ceremony` in .nogging/config.json, change
 # adaptive-ceremony). The block, the lanes and the triage rules live in the pure
 # scripts/lib/ceremony.py; `ceremony_settings` is the one accessor that reads the
@@ -3266,6 +3259,23 @@ def ceremony_module():
     import ceremony
     return ceremony
 
+def ceremony_module_cli():
+    """Import scripts/lib/ceremony_cli.py, the ceremony command family's parsers and handlers,
+    or None where it is not installed beside this script (a bare copy of `nogg`): the family
+    is then absent and every other command runs. Every call parses arguments with it, so it
+    writes no __pycache__ into the scripts/lib of the checkout it runs in."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        import ceremony_cli
+    except ImportError:
+        return None
+    finally:
+        sys.dont_write_bytecode = previous
+    return ceremony_cli
+
 def ceremony_settings(cfg=None):
     """Return (settings, configured keys, problems); a malformed key keeps its default.
 
@@ -3276,41 +3286,6 @@ def ceremony_settings(cfg=None):
 def ceremony_mode():
     """The ceremony mode in effect: `always-full`, `adaptive` or `always-fast`."""
     return ceremony_settings()[0]["mode"]
-
-def ceremony_cmd():
-    settings, configured, problems = ceremony_settings()
-    for key, value in settings.items():
-        print(f"{key}: {value} ({'configured' if key in configured else 'default'})")
-    for problem in problems:
-        print(f"WARN  {problem}", file=sys.stderr)
-
-def triage_cmd(args):
-    """`nogg triage`: the rules' lane from the stated facts, mapped through the mode."""
-    module = ceremony_module()
-    settings, configured, _problems = ceremony_settings()
-    description = " ".join(args.description.split())
-    if not description:
-        raise RuntimeError("triage needs a description")
-    bead = args.bead
-    if bead is not None and (not bead or bead.startswith("-") or any(c.isspace() for c in bead)):
-        raise RuntimeError(f"--bead {bead!r} is not a Bead ID")
-    result = module.triage(settings["mode"], description, kind=args.kind, files=args.files,
-                           public_interface=args.public_interface, security=args.security,
-                           unclear=args.unclear)
-    result["mode_source"] = "configured" if "mode" in configured else "default"
-    if bead:
-        run(CFG["beads_command"], "update", bead, "--append-notes", module.triage_line(result))
-        result["bead"] = bead
-    if args.json:
-        print(json.dumps(result, indent=2))
-        return
-    print(f"mode: {result['mode']} ({result['mode_source']})")
-    print(f"rules' lane: {result['rules_lane']}")
-    print(f"effective lane: {result['effective_lane']}")
-    for reason in result["reasons"]:
-        print(f"fired: {reason}")
-    if bead:
-        print(f"recorded on {bead}")
 
 # The fast lane (adaptive-ceremony, design Decision 3): a Bead with the label
 # `ceremony:fast` and no `openspec:` label, which the mapping layer already
@@ -3954,68 +3929,11 @@ def fast_lane_finding(bead_id, settings=None):
     return module.escalation(bead_id, paths, lines, settings["fast_lane.max_files"],
                              settings["fast_lane.max_lines"]), None
 
-def fast_lane_check_cmd(args):
-    """`nogg fast-lane-check <bead>`: exit 1 with the `needs-spec` refusal when `bead`
-    is a fast-lane Bead over a limit. Silent under `always-full` and for any other Bead;
-    where `bd` cannot be reached it warns and exits 0 (the commit hook's rule)."""
-    if ceremony_mode() == "always-full":
-        return
-    try:
-        issue = bead_record(args.bead_id)
-    except (OSError, subprocess.SubprocessError):
-        issue = None
-    if issue is None:
-        print(f"WARN  fast-lane check: cannot read Bead {args.bead_id} from the tracker; "
-              "the fast-lane limits were not checked", file=sys.stderr)
-        return
-    if not fast_lane_bead(issue):
-        return
-    finding, note = fast_lane_finding(args.bead_id)
-    if note:
-        print(f"WARN  fast-lane check: {note}", file=sys.stderr)
-    if finding:
-        print(finding, file=sys.stderr)
-        sys.exit(1)
-
-def quick_cmd(args):
-    """`nogg quick`: triage the title, then create one fast-lane Bead or refuse."""
-    module = ceremony_module()
-    settings, configured, _problems = ceremony_settings()
-    title = module.one_line(args.title)
-    if not title:
-        raise RuntimeError("quick needs a title")
-    criteria = [module.one_line(criterion) for criterion in args.accept or []]
-    if any(not criterion for criterion in criteria):
-        raise RuntimeError("quick: an --accept criterion is empty; no Bead was created")
-    result = module.triage(settings["mode"], title, kind=args.kind, files=args.files,
-                           public_interface=args.public_interface, security=args.security,
-                           unclear=args.unclear)
-    refusal = module.quick_refusal(result, criteria)
-    if refusal:
-        raise RuntimeError(f"quick: {refusal}")
-    created = run(CFG["beads_command"], "create", "--title", title,
-                  "--type", "bug" if args.kind == "bug" else "task",
-                  "--labels", module.FAST_LABEL,
-                  "--acceptance", module.acceptance_text(criteria),
-                  "--notes", module.triage_line(result), "--silent")
-    bead = created.stdout.strip().splitlines()[-1].strip() if created.stdout.strip() else ""
-    if not bead:
-        raise RuntimeError("quick: bd create printed no Bead ID; check `bd list --label "
-                           f"{module.FAST_LABEL}` before running quick again")
-    print(bead)
-    mode_source = "configured" if "mode" in configured else "default"
-    print(f"quick: created fast-lane Bead {bead} ({module.FAST_LABEL}; mode {result['mode']}, "
-          f"{mode_source}) with {len(criteria)} acceptance criteria", file=sys.stderr)
-    print(f"quick: next: bd update {bead} --claim, then ./scripts/nogg worktree implement {bead} "
-          f"<type>/{module.fast_branch_slug(bead)}", file=sys.stderr)
-
 # Lite specs (adaptive-ceremony, design Decision 5). A lite change carries
 # `x-nogging-ceremony: lite` in its `.openspec.yaml`; the recognition, the score
 # and the scaffold's text are the pure scripts/lib/ceremony_lite.py. Nothing here
 # runs unless a live change carries the key, so a full change is never scored
 # and `openspec` is never asked for its version on a repository without one.
-LITE_TEMPLATES = Path(__file__).resolve().parents[1] / "templates/lite"
-
 def ceremony_lite_module():
     """Import the pure lite-spec module, with the shipped scripts/lib importable."""
     ceremony_module()
@@ -4082,41 +4000,16 @@ def lite_spec_diagnostics(refuse):
         return [(refusal, False) for refusal in refusals], notes
     return [], [f"{refusal} (validate refuses it)" for refusal in refusals] + notes
 
-def lite_cmd(args):
-    """`nogg lite <change>`: write a lite change from the shipped template.
-
-    Only while a planning session holds the lock, only when `ceremony.mode` is
-    not `always-full`, and only on an OpenSpec that can validate the result.
-    """
-    module = ceremony_lite_module()
-    name = args.change
-    if ceremony_mode() == "always-full":
-        raise RuntimeError("lite: ceremony.mode is always-full, which takes full specs only; "
-                           "set ceremony.mode to adaptive in .nogging/config.json to write a lite spec")
-    if fresh_lock("planning", CFG["planning_lock_ttl_seconds"]) is None:
-        raise RuntimeError("lite: no planning session holds the lock; a lite change is written "
-                           "during a planning session only (./scripts/nogg plan-begin)")
-    problem = module.version_problem(openspec_version_text())
-    if problem:
-        raise RuntimeError(f"lite: {problem}")
-    if not module.valid_change_name(name):
-        raise RuntimeError(f"lite: {name!r} is not a change name; use lower-case words joined by hyphens")
-    target = ROOT / "openspec/changes" / name
-    if os.path.lexists(target):
-        raise RuntimeError(f"lite: openspec/changes/{name} already exists")
-    try:
-        texts = [(dest, module.render((LITE_TEMPLATES / source).read_text(), name, dt.date.today().isoformat()))
-                 for source, dest in module.TEMPLATE_FILES]
-    except OSError as exc:
-        raise RuntimeError(f"lite: the lite template is unreadable ({exc}); run the installer's update") from exc
-    target.mkdir(parents=True)
-    for dest, text in texts:
-        (target / dest).write_text(text)
-        print(f"wrote openspec/changes/{name}/{dest}")
-    minimum = ceremony_settings()[0]["lite.min_score"]
-    print(f"next: replace every {module.PLACEHOLDER} line (validate needs {minimum} of the "
-          f"{module.TOTAL} completeness sections), then run "
-          f"openspec validate {name} --strict --no-interactive and ./scripts/nogg validate")
+def ceremony_cli_host():
+    """The helpers scripts/lib/ceremony_cli.py dispatches with; `config` reads CFG on every call."""
+    from types import SimpleNamespace
+    return SimpleNamespace(config=lambda: CFG, root=ROOT, run=run, task_sizing=task_sizing,
+                           ceremony_module=ceremony_module, ceremony_lite_module=ceremony_lite_module,
+                           ceremony_settings=ceremony_settings, ceremony_mode=ceremony_mode,
+                           bead_record=bead_record, fast_lane_bead=fast_lane_bead,
+                           fast_lane_finding=fast_lane_finding, fresh_lock=fresh_lock,
+                           openspec_version_text=openspec_version_text,
+                           SubprocessError=subprocess.SubprocessError)
 
 def open_task_blocks(text):
     """Every unticked task of a tasks.md as (task ID, text): wrapped continuation
@@ -20889,49 +20782,8 @@ def main():
     sub.add_parser("writer-check",
         help="pre-commit: verify the live planning or sync authority behind a NOGGING_WRITER claim"
     ).add_argument("writer", choices=("planning", "sync"))
-    sub.add_parser("task-sizing",
-        help="print the configured Bead and commit line ranges (task_sizing)")
-    sub.add_parser("ceremony",
-        help="print the ceremony mode in effect and its limits (ceremony)")
-    flc = sub.add_parser("fast-lane-check",
-        help="refuse with needs-spec when a fast-lane Bead's branch outgrew its limits",
-        description="Exit 1 with the needs-spec refusal when the Bead carries ceremony:fast and the "
-                    "branch changes more production files or lines than ceremony.fast_lane allows. "
-                    "Used by the commit hook; silent under always-full.")
-    flc.add_argument("bead_id")
-    tr = sub.add_parser("triage",
-        help="pick a lane (full, lite, fast) for a description by fixed rules",
-        description="Pick the rules' lane from the description and the stated facts, map it "
-                    "through ceremony.mode to the effective lane, and print every rule that fired.")
-    tr.add_argument("description")
-    tr.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
-    tr.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
-    tr.add_argument("--public-interface", action="store_true", help="a public interface changes")
-    tr.add_argument("--security", action="store_true", help="the task touches security")
-    tr.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
-    tr.add_argument("--bead", metavar="BEAD_ID", help="append the triage line to this Bead's note")
-    tr.add_argument("--json", action="store_true")
-    qk = sub.add_parser("quick",
-        help="create one fast-lane Bead (ceremony:fast) without an OpenSpec change",
-        description="Run the triage on the title and the stated facts and, when the effective lane "
-                    "is fast, create one Bead labelled ceremony:fast with the acceptance criteria and "
-                    "the triage line. Refuses under ceremony.mode always-full, for another lane, and "
-                    "with fewer than 3 or more than 5 criteria. Prints the Bead ID.")
-    qk.add_argument("title")
-    qk.add_argument("--accept", action="append", metavar="CRITERION",
-                    help="one acceptance criterion; give 3 to 5")
-    qk.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
-    qk.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
-    qk.add_argument("--public-interface", action="store_true", help="a public interface changes")
-    qk.add_argument("--security", action="store_true", help="the task touches security")
-    qk.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
-
-    li = sub.add_parser("lite",
-        help="write a lite change from the shipped template (planning session only)",
-        description="Write openspec/changes/<change>/ with a lite proposal.md, .openspec.yaml and "
-                    "tasks.md. Refuses under ceremony.mode always-full, without the planning lock "
-                    "and on an OpenSpec that cannot validate a lite change.")
-    li.add_argument("change", help="the change name: lower-case words joined by hyphens")
+    ceremony_cli = ceremony_module_cli()
+    ceremony_parsers = ceremony_cli.register(sub) if ceremony_cli else {}
     rq = sub.add_parser("run-quiet", usage=RUN_QUIET_USAGE,
         help="run one long command blocking; print one summary line (plus the log tail on failure)",
         description="Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout "
@@ -21305,17 +21157,8 @@ def main():
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-tick-check": task_tick_check()
     elif args.command == "writer-check": writer_check(args.writer)
-    elif args.command == "task-sizing": task_sizing_cmd()
-    elif args.command == "ceremony": ceremony_cmd()
-    elif args.command == "fast-lane-check": fast_lane_check_cmd(args)
-    elif args.command == "triage":
-        try: triage_cmd(args)
-        except ValueError as exc: tr.error(str(exc))
-    elif args.command == "quick":
-        try: quick_cmd(args)
-        except ValueError as exc: qk.error(str(exc))
-
-    elif args.command == "lite": lite_cmd(args)
+    elif ceremony_cli and args.command in ceremony_cli.COMMANDS:
+        ceremony_cli.dispatch(args, ceremony_cli_host(), ceremony_parsers)
     elif args.command == "run-quiet":
         if args.stray or run_quiet_command is None:
             rq.error("separate the command with --, e.g. nogg run-quiet -- scripts/test")

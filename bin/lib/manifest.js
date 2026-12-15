@@ -65,6 +65,7 @@ module.exports = {
     'scripts/lib/console_ticket_settings.py',
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
+    'scripts/lib/ceremony_cli.py',
     'scripts/lib/bead_context.py',
     'scripts/lib/bead_writes.py',
     'scripts/lib/bead_checks.py',
