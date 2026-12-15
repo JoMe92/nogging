@@ -14,7 +14,10 @@ proposals wait for evidence that does not exist yet:
 - The slow shell suites wait for TASK-AIF-002.
 
 This round therefore looked at the commands that every planning and Lead
-session runs: `discoveries`, `validate`, `doctor` and `recover`. It measured on
+session runs: `discoveries`, `validate`, `doctor` and `recover`. A second
+pass the same day, on the Orchestration Agent's brief, looked at the
+Console's pages and actions outside the chat and at the new per-suite test
+timings (Evidence 4 and 5, Decisions 4 and 5). It measured on
 the delivery host (raspberrypi, 4 cores, load 1.5 to 4.9) on 2026-12-15 from
 develop `130ed4db`, with the live tracker and state. Process counts come from
 `strace -f -e trace=execve`, counting only successful starts. Profiles come
@@ -101,7 +104,52 @@ with each other.
      `git show` per change: 42 processes.
    - The two mapping audits differ only by the fallback reference that
      `recover` passes. Both read the same tracker list.
-4. **Seen, not acted on in this change.**
+4. **A Console action can stay busy until the page is reloaded.**
+   - `runAction` awaits `deps.fetch` for the CSRF token, the POST and each
+     status read with no `try` (`console/web/actions.js:44,48,59`). A failed
+     request makes it throw instead of returning an error.
+   - Callers set a busy state and clear it only after `runAction` returns:
+     - `console/web/views/ticket.js:550-563` (hand to planner), `:582-606`
+       (release), `:612-622` (accept and reject) and `:636` onward (reject and
+       send back);
+     - `console/web/views/board.js:228-246` (create) and `:280-291`, where the
+       card's busy entry is not removed;
+     - `console/web/views/settings.js:150-165` and
+       `console/web/views/reviews.js:131-140`.
+   - `queue-model.js:191`, `roadmap-order.js:273` and `worker-answer.js:148`
+     already handle a throw correctly.
+   - One status read that is not 200 ends the flow as `lost`
+     (`actions.js:60`), while the server keeps running the action.
+   - On a phone over Tailscale one dropped connection is enough: the button
+     stays disabled with no result, and after a reload the owner may press it
+     again with a new idempotency key.
+5. **Console pages show old data after the tab or the server was idle.**
+   - Seven views poll with their own `setInterval` and skip a read while the
+     tab is hidden: `board.js:315/344` (30 s), `settings.js:295/318` (30 s),
+     `agents.js:209-283` (15 s and two 60 s timers), and `graph.js:593/621`,
+     `roadmap.js:429/502`, `queue.js:138/199` and `automation.js:176/202`
+     (60 s each). The automation view is left to `console-product-workspace`,
+     whose blocked TASK-NCW-028 shows why automated work ran or waited.
+   - None of them reads again when the tab becomes visible; only the session
+     page does (`session.js:276-278`). After a phone is unlocked the page
+     shows the old data for up to one interval.
+   - None guards against overlapping reads. `board.js` reads again after an
+     action while its timer may also read, so an older answer can arrive last
+     and replace the newer board.
+   - `readJson` (`console/web/ticket-read.js:12-28`) has no time limit.
+   - The shared feed `createFeed` (`console/web/attention-feed.js:98`) already
+     reads one at a time; these views do not use it.
+   - On the server each refresher stops reading after five minutes without a
+     request (`IDLE_MS`, `console/server/tickets-source.js:23`,
+     `sessions-source.js:9`). The next `current()` starts a refresh but
+     returns the old snapshot at once; it waits only when nothing was ever
+     read (`tickets-source.js:97-102`, `sessions-source.js:85-90`). So the
+     first page after a pause shows data at least five minutes old until the
+     browser's next interval.
+   - The chat views (`chat.js`, `planner-chat-panel.js`) have their own
+     visibility handling and belong to the open chat changes; they are left
+     alone.
+6. **Seen, not acted on in this change.**
    - Every `bd` call starts `bd send-metrics`. `bd config list` shows
      `metrics.disabled = false` and an endpoint at
      `gastownhall-eventsapi.com`; `bd` reads `BD_DISABLE_METRICS`. Nogging's
@@ -120,6 +168,8 @@ Goals:
   about that change.
 - `doctor` and `recover` start fewer processes and read each source once,
   with the same output.
+- A Console action always ends visibly, and Console pages show current data
+  soon after the tab or the server was idle.
 
 Non-goals:
 
@@ -133,6 +183,9 @@ Non-goals:
 - No change to the worktree and pull request code that TASK-AIF-003 moves.
 - No wall-clock assertion in CI. Speed targets are host measurements in the
   Bead note.
+- No change to the chat views, to any Console route, to the server's action
+  endpoints or to how actions are authorised.
+- No change to the polling intervals.
 
 ## Decisions
 
@@ -242,7 +295,65 @@ Non-goals:
   - `recover`: at most 1.9 s, from 2.53 s, and at most 90 processes, from
     180.
 
+### 4. A Console action always ends visibly
+
+- `runAction` never throws. A failed request for the token or the POST ends
+  as `{state: 'error', code: 'network'}` with a message the view shows.
+- While an action runs, a failed or non-200 status read is retried with the
+  same action ID, up to three reads in a row, before the action is reported
+  as unknown. The message then says the action may still be running and
+  names the ticket, so the owner looks before pressing again.
+- A retry of a form whose POST failed reuses its idempotency key, as the
+  board's create form does today, so a request the server did receive is not
+  started twice.
+- Every caller listed in Evidence 4 clears its busy state in a `finally`, so
+  a throw anywhere in the flow re-enables the button.
+- Tests use a fake `fetch` and fake timers: a failed POST resolves to the
+  network error; one failed status read followed by a 200 ends `done`; three
+  failed reads end as unknown with the ticket named; each listed view's
+  button is enabled again after a network error.
+
+### 5. Pages read fresh data after the tab or the server was idle
+
+- Six polling views of Evidence 5, all but the automation view, use one
+  shared poller, built on the
+  shared feed:
+  - at most one read at a time;
+  - an immediate read when the tab becomes visible;
+  - an answer that started before a newer one is dropped;
+  - a read gives up after 25 s, a little longer than `nogg`'s own 20 s
+    limit, and shows the existing failure text.
+- Their intervals stay as they are.
+- On the server, when the last good read is older than the idle window,
+  `current()` waits for the refresh it starts, up to 5 s. Past that bound it
+  returns the old snapshot marked stale, as it does now. This covers the
+  ticket-family refreshers and the session list.
+- Tests with fake timers and a visibility switch: a hidden tab reads
+  nothing; becoming visible reads once at once; two overlapping loads cause
+  one fetch; a late older answer is ignored; a hung read ends after the
+  bound. On the server: after more than the idle window `current()` returns
+  the new data, and a slow `nogg` returns the stale snapshot after the bound.
+- `TASK-NCW-030` of `console-product-workspace` checks the workspace shell
+  (`console/test/workspace-layout.test.js`); it names none of these views.
+
 ## Proposals that need more evidence before becoming tasks
+
+- **Test-suite speed.** Per-suite timings exist only since 2026-12-15. In the
+  41 `changed` and `commit` runs that recorded them, the slowest suites were
+  `console-api.test.sh` (median 18 s, up to 117 s),
+  `nogg-cli-bootstrap.test.sh` (24 s), `console.test.sh` (32 s),
+  `session-guard.test.sh` (22 s) and the golden help suites (13 s each).
+  Nearly every one of those runs was a TASK-AIF-002 run on the launcher,
+  which changes exactly the compile cost these suites pay; standalone,
+  `token_usage_store_test.py` took 17.8 s, not the 46 to 69 s it took in
+  parallel stages. Rank the suites again with `nogg test report` seven days
+  after TASK-AIF-002 lands, before splitting or rewriting any.
+- **Repeated full Beads reads behind the Console.** The tickets, attention,
+  discoveries and graph verbs each run their own full `bd list`, 3.27 MB for
+  1,060 Beads. Time those verbs after TASK-AIF-002 before sharing one read.
+- **Expired login.** When a login ends, the views keep polling and show the
+  401 text while the attention feed stops. Decision 5 keeps today's text;
+  stopping on an ended login belongs with the Console login work.
 
 - **A resident reader for the Console.** Each Console refresh starts a
   `nogg api` process. After TASK-AIF-002 the fourth round expects 12.9 s of
