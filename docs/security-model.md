@@ -672,7 +672,8 @@ a command that injected content made it run) gets the class `orchestrator`. The 
 Owner accepted this because:
 
 - an orchestrator-made link opens a session, but sending a message also needs an enrolled
-  device and a fresh step-up (see Orchestrator messages below); phone access uses Tailscale
+  device with a valid Console login and an in-app confirmation of each message (see
+  Orchestrator messages below); phone access uses Tailscale
   Serve on the tailnet with no Funnel or public bind;
 - the orchestrator already runs as the operator's user without a command fence, so it could
   already read the secret or write a code file; the gate only closed Nogging's own path;
@@ -702,12 +703,15 @@ A Console message is an agent instruction, so it has its own gates (the
 flow is in [Console › Replying to the orchestrator, a Planner or a Lead](console.md#replying-to-the-orchestrator-a-planner-or-a-lead)):
 
 - **Who.** A login session alone is not enough: the request must carry the owner cookie of an
-  enrolled or paired device and a **step-up grant**. Step-up redeems a fresh one-time code from
-  `nogg console login`; the grant lives three minutes in the Console's memory only, is bound to
-  the session (by hash), the device and the Origin, authorizes one message and no other act, and
-  is consumed by the first send that presents it. A failed step-up counts against a per-session
-  limiter (five per ten minutes).
-- **What.** Each message is confirmed in the browser and sent with `confirmed: true`, a CSRF
+  enrolled or paired device. A chat send needs
+  **no per-message terminal-code step-up**: a valid, unexpired Console login on an enrolled,
+  unrevoked device plus the in-app confirmation suffice. Login expiry and device revocation stay
+  the controls. Every other privileged act keeps its step-up; dictation still redeems a fresh
+  one-time code from `nogg console login` for a grant that lives three minutes in the Console's
+  memory, bound to the session (by hash), the device and the Origin. A failed step-up counts
+  against a per-session limiter (five per ten minutes).
+- **What.** Each message is confirmed in the Console's own confirmation (recipient and exact text,
+  shown as text; cancelling sends nothing) and sent with `confirmed: true`, a CSRF
   token, a same-origin JSON request and a fresh idempotency key. Text is at most 4096 bytes,
   non-empty, without control or invisible format characters, and may not begin (after blanks)
   with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
@@ -729,8 +733,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   and in the agent's own conversation, which is its purpose. The
   browser keeps the draft only in page memory.
 - **Dictation.** The microphone opens only on an explicit Dictate inside the composer, which
-  exists only after Reply and a step-up; a dictation request needs the same CSRF token, Origin,
-  enrolled device and live step-up grant (checked, not spent) as a send. The utterance goes to a
+  is offered only after a step-up; a dictation request needs the CSRF token, Origin, enrolled
+  device and live step-up grant (checked, not spent). The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
@@ -739,7 +743,10 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   owner's consent naming that provider, per utterance; without both no audio leaves the host. See
   [Console › Dictating a message](console.md#dictating-a-message).
 
-Residual risk: the step-up code comes from the same login-code source as a login link. Create it
+Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
+in-app confirmation; the confirmation does not protect against a person holding that phone. Login
+expiry, device revocation (Devices, or `nogg console login --rotate`) and the text-free send audit
+are the mitigations. The dictation step-up code comes from the same login-code source as a login link. Create it
 at your own terminal; a code the Orchestration Agent prints passes through its transcript (see
 above), and an agent that already runs as your user could reach the agent directly anyway. The
 gate protects against a stolen or left-open browser session and against cross-site requests,
