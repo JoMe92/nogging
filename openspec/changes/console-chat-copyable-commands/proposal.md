@@ -2,30 +2,32 @@
 
 ## Why
 
-Agent conversations often include shell commands that the owner needs to run
-manually. The transcript currently shows every message as plain text, so
-copying a command means selecting it by hand and risks including surrounding
-explanation or missing part of a multi-line command.
+Commands from agents are difficult to select and copy on a phone. In particular,
+long shell commands can wrap across lines, and selecting a command can include
+nearby explanation or omit part of the command.
 
 ## What Changes
 
-- Recognize shell commands only inside explicitly language-labeled `bash`,
-  `sh`, or `shell` fenced blocks in transcript messages.
-- Display those blocks as inert, selectable text with a separate copy action
-  for each block.
-- Report copy success or failure accessibly and keep the command visible when
-  the browser denies clipboard access.
-- Keep transcript reads, session authority and the existing chat send flow
-  unchanged. Copying never runs or sends a command.
+- Render Markdown inline code and fenced code blocks as visually distinct,
+  monospace, horizontally scrollable text that does not wrap mid-command.
+- Add one-tap **Kopieren** controls to every fenced code block and to inline
+  code that looks like a shell command.
+- Use the clipboard API when it works; otherwise select only the code text so
+  it can be copied manually, including over plain HTTP. Show a short **Kopiert**
+  confirmation.
+- Keep all transcript content inert. Render with text nodes only; do not make
+  Markdown links, HTML, or runnable controls from transcript text.
+- Keep command copying separate from message sending and every session action.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `console-chat` — show explicitly fenced shell command blocks with a manual
-  clipboard action while retaining safe text rendering.
+- `console-chat` — format code in chat and make commands easy to copy without
+  interpreting transcript content.
 
 ## Impact
 
-Console chat rendering, its rendered UI tests and `docs/console.md`. No API,
-session, clipboard-permission, authentication or send endpoint changes.
+Console chat rendering and styles, rendered UI tests, and `docs/console.md`.
+No transcript API, authentication, send, session, dispatch, loop, session-wake,
+voice-output, or Researcher changes.

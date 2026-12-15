@@ -1,67 +1,83 @@
-# Design: copyable commands in Console chat
+# Design: copyable code in Console chat
 
 ## Context
 
 Chat transcripts contain untrusted text from supervised agents. The Console
-currently displays that text inertly and sends messages only through its
-separate protected Reply flow. A copy affordance should help with deliberate
-manual terminal use without turning transcript content into a control path.
+currently displays messages as plain text and offers a separate protected
+Reply flow. Owners need to copy shell commands on desktop and phone without
+turning transcript content into markup, links, messages, or session controls.
 
 ## Goals and non-goals
 
-**Goals:** make an explicitly marked shell block easy to copy, preserve its
-visible text and line breaks, provide clear success and failure feedback, and
-keep keyboard and screen-reader access.
+**Goals:** show Markdown inline code and fenced blocks clearly, make each
+command easy to copy, preserve exact displayed code text, and keep copying
+usable when the page is not in a secure context.
 
-**Non-goals:** execute commands, send copied text to an agent, copy arbitrary
-message selections through a new action, parse general Markdown, add clipboard
-permissions or browser storage, or change transcript, reply, session or phone
-access behavior.
+**Non-goals:** execute or submit commands; add message, authentication,
+clipboard-permission, transcript API, unread-cursor or session behavior; render
+Markdown links, HTML, images or other formatting; add speech output or a
+Researcher role; change dispatch, loops or session wake.
 
 ## Decisions
 
-### 1. Only explicit shell fences receive a copy action
+### 1. Parse only inline code and fenced code
 
-Recognize fenced blocks labeled `bash`, `sh` or `shell`, case-insensitively.
-Other fenced blocks, inline command text, and unmatched fences remain ordinary
-inert transcript text. Do not infer a command from a message prefix or from
-unlabeled code. Each recognized block gets its own **Copy command** control;
-messages with no recognized blocks keep their current text presentation.
+Recognize standard single-backtick inline spans and triple-backtick fenced
+blocks. Render the code in distinct monospace elements with horizontal
+overflow, preserved whitespace and no wrapping. Do not interpret other
+Markdown. In particular, link syntax and HTML-looking text stay ordinary
+transcript text. Use text nodes for every message part; never use an HTML sink.
 
-### 2. Render both message text and commands as inert text
+Give every fenced block a **Kopieren** button. Give inline spans a button when
+their trimmed text starts with `!`, `$`, `./`, `../` or `/`, or has a command
+word followed by whitespace and arguments. Other inline code remains formatted
+but has no copy control.
 
-Split only the supported fence delimiters and language label from the message.
-Render the surrounding text and command body through text nodes; never parse
-HTML or render general Markdown. The command body shown to the owner is the
-body offered to the clipboard, after the existing unsafe-control sanitization.
-Preserve internal spaces and line breaks and exclude the fence delimiters.
-The command remains selectable if copying is unavailable or refused.
+### 2. Keep the rendered and copied code identical
 
-### 3. Copy only on a deliberate button action
+Apply the existing transcript text bounds and unsafe-control sanitization
+before displaying code. Copy exactly the displayed body, excluding Markdown
+delimiters and any fence language label. Preserve spaces and line breaks. Put
+the button outside the code element so selecting or copying the element's text
+never includes the button label.
 
-Use the browser clipboard API only after the owner activates that block's
-button. Do not execute, submit, log, persist, or automatically copy the text.
-Announce success or failure through a nearby polite live status, keep focus on
-the button, and leave the visible command unchanged when access fails. Do not
-add a fallback that changes browser permissions or hides the command.
+### 3. Use clipboard access, then a selection fallback
 
-### 4. Keep current chat protections
+On a deliberate button activation, use `navigator.clipboard.writeText` when
+available. If the page is insecure, the API is absent, or the write fails,
+select only that code element's contents so the owner can copy it with the
+browser or phone's normal selection action. Show the short **Kopiert** status
+and keep focus and transcript position stable. Do not request new permissions,
+copy automatically, execute, submit, log or persist the code.
 
-Copy controls do not change transcript bounds, unread cursors, phone scrolling,
-authentication, enrolled-device checks, step-up, confirmation or message
-delivery. Copying a shell block is not a Console send action and does not
-change the existing refusal for messages beginning with command prefixes.
+### 4. Keep code usable on a phone
+
+Code elements scroll horizontally and never wrap mid-token. Copy controls
+remain reachable next to their code and have a minimum 44 px touch target at
+desktop and 360 × 760 phone sizes. A short rendered-browser acceptance checks
+both viewports and confirms that horizontal code scrolling does not move the
+transcript or its existing unread cursor.
+
+### 5. Preserve every existing chat boundary
+
+This is a display-only action. Do not change transcript selection, bounded
+reads, the CCU-004 read cursor, authentication, enrolled-device checks, step-up,
+send confirmation, send delivery, or session authority. A copied command is
+never sent to an agent by Chat.
 
 ## Risks and trade-offs
 
-- A malicious or mistaken command can still be copied → require a separate
-  owner action, keep the full command visible, and never run it from Chat.
-- Clipboard access can be unavailable outside a secure context or denied by
-  the browser → leave the text selectable and announce the failure.
-- Fence parsing can mistake malformed content for a command → recognize only
-  closed, explicitly labeled shell fences and leave unmatched text untouched.
+- An agent can include a dangerous shell command → keep it visibly inert and
+  require a separate owner action; Chat never runs it.
+- Command-like inline text is ambiguous → use the explicit prefixes and
+  command-with-arguments rule above, and leave other inline code without a
+  copy button.
+- Clipboard access can fail on plain HTTP → select only the code body and
+  leave it ready for the browser's manual copy action.
+- Adding controls beside inline code can crowd a narrow message → keep them
+  compact, meet the 44 px target and verify the phone viewport.
 
 ## Migration
 
-No persisted data or API changes. Existing transcripts remain readable; only
-messages containing supported shell fences gain copy controls.
+No persisted data or API change. Existing transcript messages continue to
+render; supported code spans and blocks gain formatting and copy controls.
