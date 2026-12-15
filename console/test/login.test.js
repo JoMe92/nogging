@@ -390,13 +390,14 @@ test('a login body that is not {"code": "<string>"} is a 400', async () => {
 // ---- the login screen itself (TASK-NCW-001): the view renders each outcome from the same tokens ----
 
 /** Render the login view against a stubbed window and fetch; `answer` is the HTTP status or 'down'. */
-async function renderLogin(hash, answer) {
+async function renderLogin(hash, answer, sessionStorage = undefined) {
   const { FakeNode } = await import('./helpers/fake-dom.js');
   const replaced = [];
   globalThis.window = {
     location: { hash, pathname: '/', search: '' },
     history: { replaceState: (...args) => replaced.push(args) },
     navigator: {},
+    sessionStorage,
   };
   globalThis.fetch = async () => {
     if (answer === 'down') throw new Error('refused');
@@ -457,4 +458,18 @@ test('the login screen: the copy button says whether it copied', async () => {
   await copy.listeners.click[0]();
   assert.match(textOf(status), /Could not copy/);
   assert.ok(!hasClass(status, 'ds-problem'));
+});
+
+test('TASK-CCU-009: after login the Console returns to the Chat route an ended login interrupted', async () => {
+  const values = new Map([['nogging-console-return:v1', '#/chat/nogg-orchestrator-claude']]);
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) };
+  await renderLogin(`#login=${'R'.repeat(21)}-_${'s'.repeat(20)}`, 200, storage);
+  assert.equal(globalThis.window.location.hash, '#/chat/nogg-orchestrator-claude');
+  assert.equal(values.size, 0, 'the return route is used once');
+  values.set('nogging-console-return:v1', '#/settings');
+  await renderLogin(`#login=${'T'.repeat(21)}-_${'u'.repeat(20)}`, 200, storage);
+  assert.equal(globalThis.window.location.hash, '#/', 'a non-Chat value is never followed');
+  values.set('nogging-console-return:v1', '#/chat/nogg-orchestrator-claude');
+  await renderLogin(`#login=${'V'.repeat(21)}-_${'w'.repeat(20)}`, 401, storage);
+  assert.notEqual(globalThis.window.location.hash, '#/chat/nogg-orchestrator-claude', 'a refused login goes nowhere');
 });

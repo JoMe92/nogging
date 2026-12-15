@@ -14,6 +14,7 @@ import { el, clear } from './dom.js';
 import { button, field, notice, textarea, input } from './components.js';
 import { message as msg } from './messages.js';
 import { createDictateControl } from './chat-voice.js';
+import { chatAccessState, chatStateNotice } from './chat-access.js';
 
 export const REPLY_MAX_BYTES = 4096;
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -71,6 +72,7 @@ export function createReplyFlow({ target, identity, deps }) {
     clear(node);
     const code = input({ autocomplete: 'one-time-code', spellcheck: 'false', class: 'chat-reply-code' });
     const problem = el('p', { class: 'ds-problem', role: 'alert' });
+    const access = el('div', { class: 'chat-reply-access' });
     const confirmButton = button({ label: msg('reply.stepUp'), variant: 'primary', class: 'chat-reply-step-up' });
     confirmButton.addEventListener('click', async () => {
       const value = stepUpCodeFrom(code.value);
@@ -80,7 +82,13 @@ export function createReplyFlow({ target, identity, deps }) {
         const answer = await post('/api/v1/planner/chat-send/step-up', { code: value });
         code.value = '';
         if (answer.status !== 200 || typeof answer.body.step_up !== 'string') {
-          problem.textContent = answer.body?.error?.message ?? msg('reply.stepUpFailed');
+          const state = chatAccessState({ status: answer.status, code: answer.body?.error?.code });
+          // An unenrolled device or an ended login needs the owner elsewhere, not another code.
+          if (state === 'enroll' || state === 'login') {
+            problem.textContent = '';
+            clear(access);
+            access.appendChild(chatStateNotice(state));
+          } else problem.textContent = answer.body?.error?.message ?? msg('reply.stepUpFailed');
           return;
         }
         stepUp = answer.body.step_up;
@@ -92,7 +100,7 @@ export function createReplyFlow({ target, identity, deps }) {
       }
     });
     node.append(el('h2', null, msg('reply.stepUpTitle')), el('p', { class: 'ds-hint' }, msg('reply.stepUpHint')),
-      field({ id: 'chat-reply-code', label: msg('reply.codeLabel'), control: code }), problem,
+      field({ id: 'chat-reply-code', label: msg('reply.codeLabel'), control: code }), problem, access,
       el('div', { class: 'chat-reply-actions' }, confirmButton, button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => idle() } })));
   }
 
