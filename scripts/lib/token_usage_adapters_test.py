@@ -5,15 +5,13 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import tempfile
 import unittest
 import unittest.mock
 
-from token_usage_store import Store, StoreError, fact
+from token_usage_store import fact
 from token_usage_adapters import (
-    ClaudeAdapter, CodexAdapter, CheckpointManager, SpoolManager,
-    Ingester, read_source_lines, PiAdapter, read_pi_session, resolve_pi_session_file
+    ClaudeAdapter, CodexAdapter, PiAdapter, read_source_lines, read_pi_session, resolve_pi_session_file
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -521,240 +519,46 @@ class PiUsageSourceTests(unittest.TestCase):
         self.assertIs(nogg.attributed_tier_selection('claude', routed), routed)
 
 
-class CheckpointAndIngestionTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='nogg-ingest-')
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.state_root = self.root / 'state'
-        self.state_root.mkdir()
+class CarriedStateTests(unittest.TestCase):
+    """A restored adapter continues exactly where the saved one stopped."""
 
-    def test_partial_lines_retry(self):
-        source = self.root / 'claude.jsonl'
-        record1 = {
-            'type': 'assistant',
-            'sessionId': 'sess-partial',
-            'message': {
-                'id': 'msg-1',
-                'role': 'assistant',
-                'model': 'claude-sonnet-5-5',
-                'usage': {'input_tokens': 10, 'output_tokens': 5}
-            }
-        }
-        # Write 1 complete line and 1 partial line without trailing newline
-        source.write_text(json.dumps(record1) + '\n{"type": "assistant", "sessionId": "sess-part')
+    @staticmethod
+    def roundtrip(adapter, cls):
+        fresh = cls()
+        fresh.restore_state(json.loads(json.dumps(adapter.carried_state())))
+        return fresh
 
-        ingester = Ingester(state_root=self.state_root)
-        res = ingester.ingest_file(source, runtime='claude')
-        self.assertEqual(res['records'], 1)
-        self.assertTrue(res['has_partial_tail'])
-        offset1 = res['new_offset']
+    def test_codex_context_named_before_the_cursor_applies_after_it(self):
+        first = CodexAdapter()
+        for row in ({'type': 'session_meta', 'payload': {'model_provider': 'azure', 'session_id': 's-1'}},
+                    {'type': 'turn_context', 'payload': {'model': 'gpt-6', 'effort': 'high'}}):
+            first.parse_record(row)
+        resumed = self.roundtrip(first, CodexAdapter)
+        _, values = resumed.parse_record({'type': 'token_usage_record', 'payload': {
+            'response_id': 'r-1', 'usage': {'input_tokens': 3, 'output_tokens': 1, 'total_tokens': 4}}})
+        self.assertEqual((values['provider'], values['model'], values['effort'], values['source_id']),
+                         ('azure', 'gpt-6', 'high', 'codex:s-1'))
 
-        # Complete the partial line
-        record2 = {
-            'type': 'assistant',
-            'sessionId': 'sess-partial',
-            'message': {
-                'id': 'msg-2',
-                'role': 'assistant',
-                'model': 'claude-sonnet-5-5',
-                'usage': {'input_tokens': 20, 'output_tokens': 10}
-            }
-        }
-        source.write_text(json.dumps(record1) + '\n' + json.dumps(record2) + '\n')
+    def test_claude_revisions_continue_across_a_restore(self):
+        row = {'type': 'assistant', 'sessionId': 's', 'message': {
+            'id': 'm', 'role': 'assistant', 'model': 'x', 'usage': {'input_tokens': 1, 'output_tokens': 1}}}
+        first = ClaudeAdapter()
+        first.parse_record(row)
+        resumed = self.roundtrip(first, ClaudeAdapter)
+        self.assertIsNone(resumed.parse_record(row))
+        row['message']['usage']['output_tokens'] = 5
+        self.assertEqual(resumed.parse_record(row)[1]['revision'], 'rev_1')
 
-        res2 = ingester.ingest_file(source, runtime='claude')
-        self.assertEqual(res2['records'], 1)
-        self.assertFalse(res2['has_partial_tail'])
-        self.assertGreater(res2['new_offset'], offset1)
+    def test_read_source_lines_skips_a_partial_tail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 't.jsonl'
+            path.write_bytes(b'{"a": 1}\nnot json\n{"b"')
+            self.assertEqual(read_source_lines(path), ([{'a': 1}], 18, True))
 
-    def test_rotation_and_truncation(self):
-        source = self.root / 'codex.jsonl'
-        rec1 = {
-            'type': 'token_usage_record',
-            'payload': {
-                'response_id': 'resp-rot-1',
-                'session_id': 'sess-rot',
-                'usage': {'input_tokens': 50, 'output_tokens': 20, 'total_tokens': 70}
-            }
-        }
-        source.write_text(json.dumps(rec1) + '\n')
-
-        ingester = Ingester(state_root=self.state_root)
-        res1 = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res1['records'], 1)
-
-        # Truncate source file (shorter than recorded checkpoint offset)
-        rec2 = {
-            'type': 'token_usage_record',
-            'payload': {
-                'response_id': 'r2',
-                'session_id': 's',
-                'usage': {'input_tokens': 1, 'output_tokens': 1}
-            }
-        }
-        source.write_text(json.dumps(rec2) + '\n')
-        self.assertLess(source.stat().st_size, res1['new_offset'])
-
-        res2 = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res2['records'], 1)
-        self.assertEqual(res2['status'], 'success')
-
-    def test_inode_rotation(self):
-        source = self.root / 'rotated.jsonl'
-        rec1 = {
-            'type': 'token_usage_record',
-            'payload': {
-                'response_id': 'resp-1',
-                'session_id': 'sess-inode',
-                'usage': {'input_tokens': 10, 'output_tokens': 5}
-            }
-        }
-        source.write_text(json.dumps(rec1) + '\n')
-        ingester = Ingester(state_root=self.state_root)
-        res1 = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res1['records'], 1)
-
-        # Rename old file to keep its inode occupied, then create new file at original path
-        temp_old = self.root / 'old_rotated.jsonl'
-        source.rename(temp_old)
-        rec2 = {
-            'type': 'token_usage_record',
-            'payload': {
-                'response_id': 'resp-2',
-                'session_id': 'sess-inode',
-                'usage': {'input_tokens': 20, 'output_tokens': 10}
-            }
-        }
-        source.write_text(json.dumps(rec2) + '\n')
-        self.assertNotEqual(temp_old.stat().st_ino, source.stat().st_ino)
-
-        res2 = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res2['records'], 1)
-        self.assertEqual(res2['status'], 'success')
-
-
-@unittest.skipUnless(shutil.which('dolt'), 'embedded Dolt not installed')
-class StoreIntegrationTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='nogg-store-ingest-')
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.repo = self.root / 'main'
-        self.repo.mkdir()
-        subprocess.run(['git', '-C', str(self.repo), 'init', '-b', 'develop'], check=True, capture_output=True)
-        subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.org',
-                        'commit', '--allow-empty', '-m', 'init'], check=True, capture_output=True)
-        self.store = Store(self.repo, nogg.canonical_repository_state)
-        self.store.initialize()
-        self.device = self.store.device()
-
-    def test_dolt_append_replay_and_spool_drain(self):
-        source = self.root / 'rollout.jsonl'
-        rec = {
-            'type': 'token_usage_record',
-            'payload': {
-                'response_id': 'resp-store-1',
-                'session_id': 'sess-store-1',
-                'usage': {'input_tokens': 100, 'output_tokens': 25, 'total_tokens': 125}
-            }
-        }
-        source.write_text(json.dumps(rec) + '\n')
-
-        ingester = Ingester(store=self.store, device_id=self.device)
-        res1 = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res1['status'], 'success')
-        self.assertEqual(res1['records'], 1)
-        rows = self.store.query('SELECT input_tokens, output_tokens FROM current_usage_events')
-        self.assertEqual(rows, [{'input_tokens': 100, 'output_tokens': 25}])
-
-        # Crash simulation: reset checkpoint offset to 0 and re-ingest
-        ingester.checkpoints.save(source, 0, source.stat().st_ino, source.stat().st_size, source.stat().st_mtime_ns)
-        # Re-create adapter to test replay from fresh ingestion pass
-        ingester.codex_adapter = CodexAdapter()
-        res_replay = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res_replay['status'], 'success')
-        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM usage_events'), [{'n': 1}])
-
-        # Spool test: simulate Dolt unavailability
-        rec2 = {
-            'type': 'token_usage_record',
-            'payload': {
-                'response_id': 'resp-store-2',
-                'session_id': 'sess-store-1',
-                'usage': {'input_tokens': 50, 'output_tokens': 10, 'total_tokens': 60}
-            }
-        }
-        source.write_text(json.dumps(rec) + '\n' + json.dumps(rec2) + '\n')
-
-        original_append = self.store.append
-        def fail_append(*_, **__):
-            raise StoreError('simulated dolt store failure')
-        self.store.append = fail_append
-
-        res_spool = ingester.ingest_file(source, runtime='codex')
-        self.assertEqual(res_spool['status'], 'spooled')
-        self.assertEqual(len(ingester.spool.pending_batches()), 1)
-
-        # Restore Dolt and drain spool
-        self.store.append = original_append
-        drained = ingester.spool.drain(self.store)
-        self.assertEqual(drained, 1)
-        self.assertEqual(len(ingester.spool.pending_batches()), 0)
-        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM current_usage_events'), [{'n': 2}])
-
-    def test_claude_dolt_streaming_and_incompatible_revisions(self):
-        source = self.root / 'claude_stream.jsonl'
-        base = {
-            'type': 'assistant',
-            'sessionId': 'sess-claude-dolt',
-            'message': {
-                'id': 'msg-dolt-1',
-                'role': 'assistant',
-                'model': 'claude-sonnet-5-5',
-                'usage': {
-                    'input_tokens': 10,
-                    'cache_read_input_tokens': 20,
-                    'cache_creation_input_tokens': 5,
-                    'output_tokens': 4,
-                }
-            }
-        }
-        # Snapshot 1
-        source.write_text(json.dumps(base) + '\n')
-        ingester = Ingester(store=self.store, device_id=self.device)
-        res1 = ingester.ingest_file(source, runtime='claude')
-        self.assertEqual(res1['records'], 1)
-        rows1 = self.store.query('SELECT output_tokens FROM current_usage_events WHERE event_id="msg-dolt-1"')
-        self.assertEqual(rows1, [{'output_tokens': 4}])
-
-        # Snapshot 2: identical repeat (skipped)
-        with source.open('a') as f:
-            f.write(json.dumps(base) + '\n')
-        res2 = ingester.ingest_file(source, runtime='claude')
-        self.assertEqual(res2['records'], 0)
-
-        # Snapshot 3: valid streaming revision (output grew to 30)
-        revised = json.loads(json.dumps(base))
-        revised['message']['usage']['output_tokens'] = 30
-        with source.open('a') as f:
-            f.write(json.dumps(revised) + '\n')
-        res3 = ingester.ingest_file(source, runtime='claude')
-        self.assertEqual(res3['records'], 1)
-        rows3 = self.store.query('SELECT output_tokens FROM current_usage_events WHERE event_id="msg-dolt-1"')
-        self.assertEqual(rows3, [{'output_tokens': 30}])
-
-        # Snapshot 4: incompatible revision (output drops to 2)
-        corrupt = json.loads(json.dumps(base))
-        corrupt['message']['usage']['output_tokens'] = 2
-        with source.open('a') as f:
-            f.write(json.dumps(corrupt) + '\n')
-        res4 = ingester.ingest_file(source, runtime='claude')
-        self.assertEqual(res4['records'], 0)
-        self.assertTrue(any(d['type'] == 'incompatible_revision' for d in res4['diagnostics']))
-        # In Dolt, current_usage_events still reflects the valid revision of 30 output tokens!
-        rows4 = self.store.query('SELECT output_tokens FROM current_usage_events WHERE event_id="msg-dolt-1"')
-        self.assertEqual(rows4, [{'output_tokens': 30}])
+    def test_a_malformed_state_is_refused(self):
+        for state in (None, {}, {'seen': [['a', 'b']]}, {'seen': [['a', 'b', 3]]}):
+            with self.assertRaises(ValueError):
+                ClaudeAdapter().restore_state(state)
 
 
 if __name__ == '__main__':

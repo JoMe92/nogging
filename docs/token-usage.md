@@ -175,6 +175,27 @@ the fewest tokens per line.
 ./scripts/nogg token-usage report --group-by bead --bead SPEC-abc --from 2026-10-01 --to 2026-11-01 --json
 ```
 
+## Reading transcripts: cursors
+
+A Claude or Codex transcript is read through a cursor, one file per transcript
+under `collector/cursors/` (owner-only, replaced atomically). A pass reads only
+the complete lines appended since the last one, one line at a time, and
+continues with what the adapter carried from earlier lines (Codex model,
+effort and provider; Claude streaming revisions), so the facts are exactly
+the ones a single full read of the file gives. A final line without a newline
+is left for a later pass.
+
+The cursor is saved only after the facts it covers are spooled and
+acknowledged in the ledger, so a crash in between only replays lines whose
+facts the ledger already holds. The file is read from the start when it was
+replaced (another device or inode), was shortened below the cursor, begins
+with different bytes, or when the segments sharing the transcript changed.
+
+Deleting a cursor (or the whole `cursors/` directory) is safe: the next pass
+reads the transcript once from the start, which for a very large transcript
+takes seconds, and the ledger keeps already-acknowledged facts from being
+spooled again. Pi and Antigravity sources are small and are still read whole.
+
 ## Update, remove and rollback
 
 `update` and `remove` touch only the helper and doc files above. They never

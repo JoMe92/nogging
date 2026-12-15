@@ -3,9 +3,13 @@
 Only the supervisor (nogg on the host) calls this; agent-invoked hooks never
 do, so restricted agents gain no store, spool or source authority.
 
-A pass re-parses each exact source from its start with fresh adapters, so
-adapter state (Codex turn context, Claude revision ordinals) is deterministic
-regardless of earlier passes. Segments are assigned by event completion time,
+A Claude or Codex transcript is read through a cursor in the collector's own
+state directory: only the complete lines appended since the last pass are
+parsed, one at a time, with the adapter state (Codex turn context, Claude
+revision ordinals) the cursor saved, so the facts are the ones a full read
+gives. A replaced or shortened file, other segments, or a missing or corrupt
+cursor read from the start; the cursor is saved only after the facts it
+covers are spooled and acknowledged. Other sources are read whole. Segments are assigned by event completion time,
 never by which pass saw the event, so replays reproduce identical facts.
 Facts absent from the local per-source ledger are spooled (fsync) before
 being acknowledged; a bounded drain then imports spooled batches. An outage
@@ -97,49 +101,113 @@ def legacy_attribution(rec):
     return [entry]
 
 
-def complete_lines(path):
-    """JSON objects from complete lines; a partial final line waits for a later pass."""
-    data = Path(path).read_bytes()
-    end = data.rfind(b'\n') + 1
-    rows, malformed = [], 0
-    for line in data[:end].splitlines():
-        if not line.strip():
-            continue
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            malformed += 1
-    return rows, malformed, end < len(data)
+CURSOR_VERSION = 1
+HEAD_BYTES = 4096   # the file prefix whose digest tells a replaced transcript from a grown one
 
 
-def source_facts(source, segments):
-    """(facts, diagnostics) for one exact runtime source."""
+def _head_digest(fd, length):
+    return hashlib.sha256(os.pread(fd, length, 0)).hexdigest()
+
+
+def _segments_digest(segments):
+    return hashlib.sha256(json.dumps([list(s) for s in segments], sort_keys=True).encode()).hexdigest()
+
+
+def _resumable(cursor, fd, st, path, runtime, segments):
+    """Whether `cursor` belongs to this very file as it was, only grown since:
+    same path, runtime and segments, same device and inode, not shorter, and
+    the same first bytes."""
+    try:
+        return (cursor.get('version') == CURSOR_VERSION and cursor['path'] == str(path)
+                and cursor['runtime'] == runtime and cursor['segments'] == _segments_digest(segments)
+                and cursor['device'] == st.st_dev and cursor['inode'] == st.st_ino
+                and 0 <= cursor['offset'] <= st.st_size
+                and _head_digest(fd, cursor['head_length']) == cursor['head'])
+    except (AttributeError, KeyError, TypeError, ValueError, OSError):
+        return False
+
+
+def read_transcript(path, runtime, segments, cursor=None):
+    """(facts, diagnostics, next_cursor) of a Claude or Codex transcript.
+
+    Streams complete lines one at a time from where `cursor` stopped, with the
+    adapter state it saved; a missing, corrupt or foreign cursor, or a file
+    that was replaced or shortened, reads from the start. A final line without
+    a newline waits for a later pass. The facts of all passes together are the
+    facts one full read of the final file gives."""
+    adapter = ClaudeAdapter() if runtime == 'claude' else CodexAdapter()
+    diagnostics, facts, malformed, partial = {}, [], 0, False
+    with open(path, 'rb') as handle:
+        fd = handle.fileno()
+        st = os.fstat(fd)
+        offset, latest = 0, None
+        if cursor and _resumable(cursor, fd, st, path, runtime, segments):
+            try:
+                adapter.restore_state(cursor.get('adapter'))
+                offset, latest = cursor['offset'], cursor.get('latest')
+            except ValueError:
+                adapter = ClaudeAdapter() if runtime == 'claude' else CodexAdapter()
+        handle.seek(offset)
+        for line in handle:
+            if not line.endswith(b'\n'):
+                partial = True
+                break
+            offset += len(line)
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                malformed += 1
+                continue
+            entry = adapter.parse_record(row)
+            if entry:
+                facts.append(entry)
+                stamp = parse_time(entry[1].get('source_timestamp'))
+                if stamp is not None and (latest is None or stamp > parse_time(latest)):
+                    latest = iso(stamp)
+        head_length = min(offset, HEAD_BYTES)
+        next_cursor = {'version': CURSOR_VERSION, 'path': str(path), 'runtime': runtime,
+                       'segments': _segments_digest(segments), 'device': st.st_dev, 'inode': st.st_ino,
+                       'offset': offset, 'head_length': head_length, 'head': _head_digest(fd, head_length),
+                       'latest': latest, 'adapter': adapter.carried_state()}
+    if malformed:
+        diagnostics['malformed_lines'] = malformed
+    if partial:
+        diagnostics['partial_final_line'] = 1
+    for item in adapter.diagnostics:
+        kind = item.get('type', 'adapter') if isinstance(item, dict) else 'adapter'
+        diagnostics[kind] = diagnostics.get(kind, 0) + 1
+    return facts, diagnostics, next_cursor
+
+
+def source_facts(source, segments, cursor=None):
+    """(facts, diagnostics) for one exact runtime source; see read_source."""
+    facts, diagnostics, _ = read_source(source, segments, cursor)
+    return facts, diagnostics
+
+
+def read_source(source, segments, cursor=None):
+    """(facts, diagnostics, next_cursor) for one exact runtime source. Only a
+    Claude or Codex transcript has a cursor; every other source is read whole
+    and returns None."""
     runtime, diagnostics = source['runtime'], {}
-    followed = []
+    followed, next_cursor = [], None
     if runtime == 'antigravity':
         result = agy.read_conversation(source['id'], root=source.get('root'))
         facts, diagnostics = list(result.records), dict(result.diagnostics)
     elif runtime in ('claude', 'codex'):
         path = source.get('path')
         if not path or not Path(path).is_file():
-            return [], {'source_missing': 1}
-        adapter = ClaudeAdapter() if runtime == 'claude' else CodexAdapter()
-        rows, malformed, partial = complete_lines(path)
-        facts = [entry for entry in (adapter.parse_record(row) for row in rows) if entry]
-        if malformed:
-            diagnostics['malformed_lines'] = malformed
-        if partial:
-            diagnostics['partial_final_line'] = 1
-        for item in adapter.diagnostics:
-            kind = item.get('type', 'adapter') if isinstance(item, dict) else 'adapter'
-            diagnostics[kind] = diagnostics.get(kind, 0) + 1
+            return [], {'source_missing': 1}, None
+        facts, diagnostics, next_cursor = read_transcript(path, runtime, segments, cursor)
     elif runtime == 'pi':
         # Only the file of the recorded Pi session ID; without an ID nothing is read.
         if not source.get('id'):
-            return [], {'unsupported_source': 1}
+            return [], {'unsupported_source': 1}, None
         path = source.get('path')
         if not path:
-            return [], {'source_missing': 1}
+            return [], {'source_missing': 1}, None
         facts, diagnostics = read_pi_session(path, source['id'])
         # A /fork or /clone the session reported (SPEC-p2qe): each file under
         # its own session ID, counting only the entries its parent lacks, and
@@ -150,7 +218,7 @@ def source_facts(source, segments):
             for kind, count in seen.items():
                 diagnostics[f'followed_{kind}'] = diagnostics.get(f'followed_{kind}', 0) + count
     else:
-        return [], {'unsupported_runtime': 1}
+        return [], {'unsupported_runtime': 1}, None
     out = []
     for group, owners in [(facts, segments)] + followed:
         for table, values in group:
@@ -158,7 +226,7 @@ def source_facts(source, segments):
             if values['segment_id'] is None:
                 diagnostics['segment_unattributed'] = diagnostics.get('segment_unattributed', 0) + 1
             out.append((table, values))
-    return out, diagnostics
+    return out, diagnostics, next_cursor
 
 
 class CollectorBusy(RuntimeError):
@@ -242,6 +310,10 @@ class Collector:
 
     def segment_state(self, seg):
         return self._read(self._dir('segments') / f'{seg}.json', {})
+
+    def cursor_path(self, source):
+        key = f"{source['runtime']}|{source.get('path')}"
+        return self._dir('cursors') / (hashlib.sha256(key.encode()).hexdigest() + '.json')
 
     def save_segment_state(self, seg, state):
         self._write(self._dir('segments') / f'{seg}.json', state)
@@ -514,15 +586,22 @@ class Collector:
             report = {'sessions': {}, 'spooled': 0}
             for target in targets:
                 rec = target['record']
-                usage, diagnostics = [], {}
+                usage, diagnostics, cursor, cursor_path, next_cursor = [], {}, None, None, None
                 if target.get('source'):
                     try:
-                        usage, diagnostics = source_facts(target['source'], target.get('segments') or [])
+                        if target['source'].get('runtime') in ('claude', 'codex'):
+                            cursor_path = self.cursor_path(target['source'])
+                            cursor = self._read(cursor_path, {})
+                        usage, diagnostics, next_cursor = read_source(
+                            target['source'], target.get('segments') or [], cursor)
                     except Exception as exc:  # one unreadable source never blocks others
                         diagnostics = {'source_error': 1, 'source_error_type': exc.__class__.__name__}
                 else:
                     diagnostics = {'no_exact_source': 1}
                 evidence = [values.get('source_timestamp') for _, values in usage]
+                if next_cursor:
+                    # Facts before the cursor still bound an unobserved exit.
+                    evidence.append(next_cursor.get('latest'))
                 seg, session_source, facts, state = self.session_facts(rec, target['live'], now, device, evidence)
                 # Liveness state first: a crash after this only makes a later
                 # exit bound later (still observed evidence), never earlier.
@@ -530,6 +609,9 @@ class Collector:
                 owners = {session_source: device}
                 owners.update({values['source_id']: device for _, values in usage})
                 report['spooled'] += self.persist(facts + usage, owners, diagnostics)
+                # The cursor moves only once its facts are spooled and acknowledged.
+                if cursor_path and next_cursor and next_cursor != cursor:
+                    self._write(cursor_path, next_cursor)
                 if target['record'].get('state') in ('starting', 'running', 'idle') and not target['live']:
                     diagnostics['liveness_unconfirmed'] = 1
                 report['sessions'][rec.get('name')] = {'segment_id': seg, 'diagnostics': diagnostics}
