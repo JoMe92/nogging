@@ -1076,16 +1076,19 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
   const source = fakeTranscript(150);
   const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
     loadPage: async (before) => source.page(before) });
-  const start = byText(panel.node, 'Zum Anfang');
-  const latest = byText(panel.node, 'Zur neuesten Nachricht');
+  const start = byText(panel.jumps, 'Zum Anfang');
+  const latest = findAll(panel.node, hasCls('chat-jump-latest'))[0];
+  assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht');
+  assert.equal(findAll(panel.node, hasCls('chat-jumps')).length, 0, 'no jump row inside the panel');
   assert.ok(start.hasAttribute('disabled') && latest.hasAttribute('disabled'), 'nothing to jump to before messages load');
   panel.apply(source.snapshot());
   assert.ok(!start.hasAttribute('disabled') && !latest.hasAttribute('disabled'));
-  const nav = findAll(panel.node, (n) => n.tag === 'nav')[0];
+  const nav = panel.jumps;
   assert.ok(nav.className.includes('chat-jumps') && nav.getAttribute('aria-label'));
   const paneWrap = findAll(panel.node, hasCls('chat-pane-wrap'))[0];
   assert.ok(latest.className.includes('chat-jump-latest') && paneWrap.children.includes(latest));
   for (const item of bubbles(panel.pane)) assert.equal(item.getAttribute('tabindex'), '-1', 'a jump target can take focus');
+  const readBefore = panel.cursor;
   const focused = [];
   for (const item of bubbles(panel.pane)) item.focus = () => focused.push(item.getAttribute('data-message-cursor'));
   const scrolls = [];
@@ -1098,21 +1101,24 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
   await click(start);
   assert.equal(panel.pane.scrollTop, 0);
   assert.equal(focused.at(-1), String(panel.messages[0].cursor));
-  assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /ältesten geladenen/);
+  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /ältesten geladenen/);
+  assert.ok(!latest.hasAttribute('hidden'), 'away from the bottom the latest control shows');
   await click(latest);
   assert.equal(panel.pane.scrollTop, 800, 'scrollTop is clamped to the actual scroll end');
   assert.equal(focused.at(-1), String(panel.messages.at(-1).cursor));
   assert.deepEqual(scrolls.map((s) => s.behavior), ['instant', 'instant']);
-  assert.equal(findAll(panel.node, hasCls('chat-jump-status'))[0].getAttribute('role'), 'status');
+  assert.ok(latest.hasAttribute('hidden'), 'at the latest message the control hides again');
+  assert.equal(panel.cursor, readBefore, 'jumping on desktop leaves the read cursor alone');
+  assert.equal(findAll(panel.jumps, hasCls('chat-jump-status'))[0].getAttribute('role'), 'status');
   maxTop = 500;
   actualTop = 30;
   await click(latest);
-  assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /neueste Nachricht wurde nicht erreicht/,
+  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /neueste Nachricht wurde nicht erreicht/,
     'a scroll that stops short never claims latest');
   while (panel.older !== null) await panel.loadOlder();
   for (const item of bubbles(panel.pane)) item.focus = () => {};
-  await click(byText(panel.node, 'Zum Anfang'));
-  assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /ersten Nachricht des Gesprächs/);
+  await click(byText(panel.jumps, 'Zum Anfang'));
+  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /ersten Nachricht des Gesprächs/);
 });
 
 test('TASK-CCU-005: older and newer pages keep the reading anchor, times and unread boundary', async () => {
@@ -1401,8 +1407,14 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       const panel = body.children[0];
       const paneWrap = panel.children.at(-1);
       assert.ok(paneWrap.className.includes('chat-pane-wrap') && paneWrap.children.includes(run.pane), 'the pane is the last, expanding region of the transcript');
-      assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 1);
+      // TASK-CCC-002: no jump row above the pane; Zum Anfang sits in the compact header.
+      assert.deepEqual(panel.children.map((n) => String(n.className)), ['chat-history-status', 'chat-pane-wrap'], 'no stray row above the transcript');
+      assert.equal(findAll(panel, hasCls('chat-jumps')).length, 0);
+      assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 0);
+      const headerRow = findAll(run.header, hasCls('chat-header-bottom'))[0];
+      assert.equal(findAll(headerRow, hasCls('chat-jump-start')).length, 1, 'Zum Anfang is in the compact header');
       assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
+      assert.ok(findAll(panel, hasCls('chat-jump-latest'))[0].hasAttribute('hidden'), 'at the bottom the latest control is hidden');
       assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
       assert.equal(run.pane.scrollTop + run.pane.clientHeight, run.pane.scrollHeight, 'opening reaches the actual scroll end and shows the newest loaded message');
       const dock = body.children[1];
