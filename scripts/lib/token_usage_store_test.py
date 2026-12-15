@@ -259,6 +259,46 @@ class DoltTests(unittest.TestCase):
     def git(self, *args):
         subprocess.run(['git', '-C', str(self.repo), *args], check=True, capture_output=True)
 
+    def test_windowed_load_keeps_every_revision_and_matches_the_full_scan(self):
+        """TASK-AIR-001: a report over facts loaded for its window equals one over a full scan."""
+        import datetime as dt
+        import token_usage_report as tr
+        from token_usage_report_test import Facts, at, NOW, UTC
+        from token_usage_store import FIELDS
+        facts = Facts().segment('s1', 'lead-a', start=at(0, day=2), end=at(23, day=11)) \
+            .boundary('s1', 0, at(0, day=2)) \
+            .usage('s1', 'old', at(9, day=1)).usage('s1', 'week', at(9, day=6), input=300) \
+            .usage('s1', 'today', at(9), input=200).usage('s1', 'untimed', None, input=7) \
+            .usage('s1', 'late', at(1, day=15))
+        # A fact whose first revision lies before the 7-day window and whose latest
+        # lies inside it, and one the other way round: both answer as a full scan.
+        moved_in = dict(facts.tables['usage_events'][0], event_id='moved-in', revision='v2', source_ordinal=1,
+                        source_timestamp=at(10), input_tokens=900)
+        moved_out = dict(facts.tables['usage_events'][2], event_id='moved-out')
+        facts.tables['usage_events'] += [dict(facts.tables['usage_events'][0], event_id='moved-in'), moved_in,
+                                         moved_out, dict(moved_out, revision='v2', source_ordinal=1,
+                                                         source_timestamp=at(9, day=1), input_tokens=50)]
+        records = [(table, {k: r[k] for k in FIELDS[table]}) for table, rows in facts.tables.items() for r in rows]
+        self.store.append(records)
+
+        week = (dt.datetime(2026, 10, 5, tzinfo=UTC), dt.datetime(2026, 10, 12, tzinfo=UTC))
+        meta, full = tr.load_facts(self.store)
+        _, windowed = tr.load_facts(self.store, span=week)
+        ids = sorted(f['event_id'] for f in windowed['usage_events'])
+        self.assertEqual(ids, ['moved-in', 'moved-out', 'today', 'untimed', 'week'])
+        latest = {f['event_id']: f['input_tokens'] for f in windowed['usage_events']}
+        self.assertEqual((latest['moved-in'], latest['moved-out']), (900, 50))
+        self.assertEqual(len(full['usage_events']), 7)
+        for table in ('session_segments', 'lifecycle_events', 'attribution_events'):
+            self.assertEqual(windowed[table], full[table])
+        day = (dt.datetime(2026, 10, 11, tzinfo=UTC), week[1])
+        for lo, hi in (day, week):
+            for group in tr.GROUPS:
+                self.assertEqual(tr.report(windowed, meta, lo, hi, group, {}, NOW),
+                                 tr.report(full, meta, lo, hi, group, {}, NOW))
+        totals = tr.report(windowed, meta, *week, 'bead', {}, NOW)['rows'][0]['tokens']['input_tokens']
+        self.assertEqual(totals, 300 + 200 + 900)
+
     def test_worktrees_revisions_collisions_and_transactions(self):
         linked = self.root / 'linked'
         self.git('worktree', 'add', '-b', 'linked', str(linked))
