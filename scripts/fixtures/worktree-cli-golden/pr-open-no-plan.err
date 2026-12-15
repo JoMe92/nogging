@@ -1,0 +1,3 @@
+usage: nogg pr open [-h] --plan PLAN [--task TASK] [--decision DECISION] [--validation VALIDATION]
+                    [--limitation LIMITATION]
+nogg pr open: error: the following arguments are required: --plan

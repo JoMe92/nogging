@@ -1,0 +1,9 @@
+usage: nogg worktree plan [-h] [--path PATH] planning_id description
+
+positional arguments:
+  planning_id
+  description
+
+options:
+  -h, --help   show this help message and exit
+  --path PATH  explicit empty destination path (defaults beside the shared checkout)

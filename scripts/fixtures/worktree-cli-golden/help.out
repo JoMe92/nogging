@@ -1,0 +1,49 @@
+usage: nogg [-h]
+            {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume} ...
+
+positional arguments:
+  {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume}
+    credential-helper   mint an in-memory GitHub App credential for Git
+    repo-state          print canonical repository state without writes
+    token-usage         local token consumption accounting (no cost or quota percent)
+    console             run the Nogging Console (console/bin/nogg-console.js); every argument is
+                        its own
+    dashboard           serve the read-only web dashboard in the foreground
+    api                 read-only, versioned JSON interface for the Nogging Console
+    bead                what a Lead needs about one Bead, for any runtime
+    evidence            a ticket Lead's summary and screenshots (its Lead or the operator)
+    planner             the Console's read-only planning chat with Pi or Claude Code (Console
+                        grant only)
+    roadmap             the order of work on the Roadmap: recorded conflicts between changes
+    ticket              Console ticket writes: the operator or a single-use Console grant
+    usage               inspect read-only local quota observations
+    task-done           tick the closed Bead's mapped tasks.md line (Lead close protocol)
+    task-tick-check     pre-commit: allow only the verified task-done checkbox among staged
+                        openspec/ changes
+    writer-check        pre-commit: verify the live planning or sync authority behind a
+                        NOGGING_WRITER claim
+    task-sizing         print the configured Bead and commit line ranges (task_sizing)
+    ceremony            print the ceremony mode in effect and its limits (ceremony)
+    fast-lane-check     refuse with needs-spec when a fast-lane Bead's branch outgrew its limits
+    triage              pick a lane (full, lite, fast) for a description by fixed rules
+    quick               create one fast-lane Bead (ceremony:fast) without an OpenSpec change
+    lite                write a lite change from the shipped template (planning session only)
+    run-quiet           run one long command blocking; print one summary line (plus the log tail
+                        on failure)
+    test                run one test stage under its budget and leave a run record
+    session-hooks       manage the user-level Codex Stop hook behind the stop guard
+    codex-prompts-link  symlink .codex/prompts/*.md into <CODEX_HOME>/prompts/ as
+                        nogging-<name>.md
+    pi-ext              list, install or remove a Nogging Pi extension through Pi's own package
+                        command
+    models              print or check the model-selection rule table (no live probe)
+    route               inspect the agent routing file (no live probe; the launch decides)
+    worktree            allocate and safely manage isolated agent worktrees
+    pr                  create or locate an implementation pull request
+    loop                manage approved recurring work loops
+    pause               hold automation for a few days: no digest, nudge or scheduled loop until
+                        it ends
+    resume              end a pause now; what it held goes out as one digest
+
+options:
+  -h, --help            show this help message and exit

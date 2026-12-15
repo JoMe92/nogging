@@ -1,0 +1,9 @@
+usage: nogg pr [-h] {open,ci} ...
+
+positional arguments:
+  {open,ci}
+    open      create or locate an open PR targeting develop
+    ci        inspect required PR checks after the durable initial wait
+
+options:
+  -h, --help  show this help message and exit

@@ -1,0 +1,12 @@
+usage: nogg worktree [-h] {plan,implement,cleanup,rebase,repair} ...
+
+positional arguments:
+  {plan,implement,cleanup,rebase,repair}
+    plan                allocate a planning worktree from updated origin/develop
+    implement           allocate an implementation worktree for an already claimed Bead
+    cleanup             retire one clean, develop-integrated recorded worktree
+    rebase              safely rebase an implementation worktree onto origin/develop
+    repair              dry-run or safely repair reproducible worktree paths
+
+options:
+  -h, --help            show this help message and exit

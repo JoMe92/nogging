@@ -1,0 +1,10 @@
+usage: nogg pr open [-h] --plan PLAN [--task TASK] [--decision DECISION] [--validation VALIDATION]
+                    [--limitation LIMITATION]
+
+options:
+  -h, --help            show this help message and exit
+  --plan PLAN
+  --task TASK
+  --decision DECISION
+  --validation VALIDATION
+  --limitation LIMITATION
