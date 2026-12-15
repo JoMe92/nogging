@@ -162,4 +162,46 @@ for key in ("tasks_done", "tasks_total", "tasks_unresolved"):
 assert [t["unresolved"] for t in plan["tasks"]] == [t["unresolved"] for t in change["tasks"]]
 PY
   echo "ok   - nogg api roadmap and ticket: one of three closed, two unresolved, same count, no write"
+
+  # architecture-improvements-2 Decision 5: one Roadmap call reads every change's planning time from
+  # one history process, with the answer `git log -1` gives per change (a merge and a change without
+  # history included).
+  for name in beta gamma delta; do
+    mkdir -p "$work/openspec/changes/$name"
+    printf '## Why\n\n%s.\n' "$name" >"$work/openspec/changes/$name/proposal.md"
+    printf -- '- [ ] TASK-%s-001 [standard] One.\n' "${name^^}" >"$work/openspec/changes/$name/tasks.md"
+  done
+  g() { git -C "$work" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+  g add openspec/changes/alpha openspec/changes/beta
+  GIT_COMMITTER_DATE="2026-12-01T10:00:00Z" g commit -q -m alpha-beta
+  g checkout -q -b side
+  printf 'side\n' >>"$work/openspec/changes/beta/proposal.md"
+  g add openspec/changes/beta
+  GIT_COMMITTER_DATE="2026-12-03T10:00:00Z" g commit -q -m side-beta
+  g checkout -q -
+  g add openspec/changes/gamma
+  GIT_COMMITTER_DATE="2026-12-02T10:00:00Z" g commit -q -m gamma
+  GIT_COMMITTER_DATE="2026-12-04T10:00:00Z" g merge -q --no-ff -m merge side
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$work/git.log" "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/git"
+  : >"$work/git.log"
+  roadmap_out="$(nogg api roadmap)"
+  rm "$work/bin/git"
+  python3 - "$roadmap_out" "$work" <<'PY'
+import json, subprocess, sys
+data, work = json.loads(sys.argv[1])["data"], sys.argv[2]
+calls = [row for row in open(work + "/git.log").read().splitlines() if " log " in f" {row} "]
+assert len(calls) == 1 and "openspec/changes" in calls[0], calls
+for change in data["changes"]:
+    one = subprocess.run(["git", "-C", work, "log", "-1", "--format=%cI", "--", f"openspec/changes/{change['name']}"],
+                         capture_output=True, text=True, check=True).stdout.strip() or None
+    assert (change["planned_at"] is None) == (one is None), (change["name"], change["planned_at"], one)
+    if one:
+        from datetime import datetime
+        assert datetime.fromisoformat(change["planned_at"].replace("Z", "+00:00")) == datetime.fromisoformat(one), (change, one)
+names = {c["name"]: c["planned_at"] for c in data["changes"]}
+assert names["delta"] is None and names["beta"] == "2026-12-03T10:00:00Z", names
+PY
+  echo "ok   - nogg api roadmap: one history process, the same planning time per change"
 )

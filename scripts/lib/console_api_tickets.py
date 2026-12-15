@@ -11,9 +11,11 @@ characters except line breaks, and has every email address replaced by `<address
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -103,6 +105,10 @@ class Sources:
     # The automation signing key and high-water mark (`{key, high_water}`, automation_key); None, or a reader
     # that fails, leaves the key out, so any stored automation state reads as unreadable.
     automation_key: Callable[[], dict] | None = None
+    # architecture-improvements-2 Decision 5: every change's newest planning commit time from one
+    # history pass, `{name: time}`; a change missing from it has no history. None, or a reader that
+    # fails, leaves the Roadmap on `planned_at` per change.
+    planned_times: Callable[[], dict] | None = None
 
 
 # --- text ---------------------------------------------------------------------------------
@@ -817,17 +823,53 @@ def flow_section(graph: Graph, src: Sources) -> dict[str, Any]:
             {"id": oldest[1], "age_hours": max(0, int((now - oldest[0]).total_seconds() // 3600))}}
 
 
+def remembered(read: Callable[[str], Any]) -> Callable[[str], Any]:
+    """`read` answered once per name for one call: a later ask gets the same value, or the same
+    exception again, so a caller's guard behaves as if it had asked the reader itself."""
+    answers: dict[str, tuple[bool, Any]] = {}
+
+    def call(name: str) -> Any:
+        if name not in answers:
+            try:
+                answers[name] = (True, read(name))
+            except Exception as exc:
+                answers[name] = (False, exc)
+        ok, value = answers[name]
+        if ok:
+            return value
+        raise value
+    return call
+
+
+def planned_reader(src: Sources) -> Callable[[str], Any]:
+    """The planning time per change for one Roadmap call: one history pass when the checkout offers
+    it (architecture-improvements-2 Decision 5), else the per-change reader."""
+    if src.planned_times is not None:
+        try:
+            times = src.planned_times()
+        except Exception:
+            times = None
+        if isinstance(times, dict):
+            return times.get
+    return src.planned_at
+
+
 def roadmap_data(src: Sources) -> dict[str, Any]:
-    """The `data` of `nogg api roadmap`."""
-    beads = src.beads()
-    graph = build_graph(beads, src.ready())
+    """The `data` of `nogg api roadmap`. One call asks `on_develop` and `plan_commit` once per change
+    and takes every planning time from one history pass, read while Beads answers."""
+    src = dataclasses.replace(src, on_develop=remembered(src.on_develop), plan_commit=remembered(src.plan_commit))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        history = pool.submit(planned_reader, src)
+        beads = src.beads()
+        graph = build_graph(beads, src.ready())
+        planned_at = history.result()
     entries = []
     for item in src.changes():
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not CHANGE_NAME.fullmatch(item["name"]):
             continue
         entry = change_entry(item, graph, src)
         try:
-            planned = _parse_time(src.planned_at(item["name"]))
+            planned = _parse_time(planned_at(item["name"]))
             entry["planned_at"] = _iso(planned)
         except Exception:
             entry["planned_at"] = None

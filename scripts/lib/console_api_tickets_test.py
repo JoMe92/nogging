@@ -1167,5 +1167,50 @@ class AutomationFactsTests(unittest.TestCase):
         self.assertTrue(view.roadmap_data(source)["changes"])
 
 
+
+class RoadmapHistoryTests(unittest.TestCase):
+    """architecture-improvements-2 Decision 5: one history pass and per-call answers reused."""
+
+    def setUp(self):
+        self.facts = Facts()
+
+    def test_planning_times_from_one_pass_equal_the_per_change_answers(self):
+        per_change = view.roadmap_data(self.facts.sources())
+        passes = []
+        src = self.facts.sources()
+        src.planned_at = lambda name: self.fail(f"planned_at asked for {name}")
+        src.planned_times = lambda: passes.append(1) or dict(self.facts.planned)
+        self.facts.changes.append({"name": "no-history", "proposal": "", "tasks": "- [ ] TASK-NH-001 [fast] x\n"})
+        one_pass = view.roadmap_data(src)
+        self.assertEqual(passes, [1])
+        got = {c["name"]: c["planned_at"] for c in one_pass["changes"]}
+        self.assertEqual({k: v for k, v in got.items() if k != "no-history"},
+                         {c["name"]: c["planned_at"] for c in per_change["changes"]})
+        self.assertIsNone(got["no-history"])
+
+    def test_a_failing_pass_falls_back_to_the_per_change_reader(self):
+        expected = view.roadmap_data(self.facts.sources())
+        src = self.facts.sources()
+        src.planned_times = lambda: (_ for _ in ()).throw(RuntimeError("git failed"))
+        self.assertEqual(view.roadmap_data(src), expected)
+
+    def test_on_develop_and_plan_commit_are_asked_once_per_change(self):
+        asked = {"develop": [], "commit": []}
+        src = self.facts.sources()
+        on_develop, src.plan_commit = src.on_develop, lambda name: asked["commit"].append(name) or "abc1234"
+        src.on_develop = lambda name: asked["develop"].append(name) or on_develop(name)
+        view.roadmap_data(src)
+        for key, names in asked.items():
+            self.assertEqual(len(names), len(set(names)), (key, names))
+
+    def test_a_failing_reader_fails_again_for_each_ask(self):
+        calls = []
+        read = view.remembered(lambda name: calls.append(name) or (_ for _ in ()).throw(OSError(name)))
+        for _ in range(2):
+            with self.assertRaises(OSError):
+                read("alpha")
+        self.assertEqual(calls, ["alpha"])
+
+
 if __name__ == "__main__":
     unittest.main()

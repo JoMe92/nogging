@@ -8562,6 +8562,14 @@ def console_ticket_sources(api, records, signals, now_fn):
         return out.strip() or None if out is not None else None
     def on_develop(name):
         return git_text("cat-file", "-t", f"develop:openspec/changes/{name}/tasks.md") is not None
+    def planned_times():
+        # One history pass for every change (architecture-improvements-2 Decision 5), with the
+        # answer `planned_at` gives per change.
+        import change_history
+        out = git_text(*change_history.ARGS)
+        if out is None:
+            raise RuntimeError("git log failed")
+        return change_history.planned_times(out, [item["name"] for item in changes()])
     def planning_lock():
         try:
             path = Path(canonical_repository_state(ROOT)["locks_dir"]) / "planning.lock"
@@ -8573,9 +8581,13 @@ def console_ticket_sources(api, records, signals, now_fn):
             return {"held": bool(held), "session": record.get("session_name") if held else None}
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             return {"held": False, "session": None}
+    live_names = []
     def classify_api(rec):
         try:
-            return classify_session_detail(rec)
+            # One backend query per answer, not one per record, as `nogg api sessions` does.
+            if not live_names:
+                live_names.append(tmux_sessions())
+            return classify_session_detail(rec, live_names[0])
         except Exception:
             return {"state": rec.get("state", "unknown"), "source": "record"}
     def signal_api(rec):
@@ -8583,6 +8595,12 @@ def console_ticket_sources(api, records, signals, now_fn):
             return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
         except Exception:
             return None
+    # The secret values are read once per answer; the environment does not change within it.
+    secrets = secret_values()
+    def redact_once(text):
+        for value in secrets:
+            text = text.replace(value, "***REDACTED***")
+        return redact_assignments(text, "***REDACTED***")
     console = CFG.get("console")
     import console_ticket_compare as compare
     # One comparer per answer: each pair of change trees is read once (Decision 2 of
@@ -8593,8 +8611,8 @@ def console_ticket_sources(api, records, signals, now_fn):
         ready=lambda: bd_json("ready", "--limit", "0", "--json"),
         records=lambda: records, classify=classify_api, latest_signal=signal_api,
         planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
-        changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
-        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
+        changes=changes, planned_at=planned_at, planned_times=planned_times, on_develop=on_develop, archived=archived,
+        redact=redact_once, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
         plan_commit=console_ticket_plan_commit, plan_compare=comparer.compare,
         worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
         ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
