@@ -257,7 +257,8 @@ resizes), clear of the safe area. Before a step-up the dock shows only **Reply**
 (a fresh step-up from your enrolled device, one message each), never an active composer. After a
 send it returns to that gated state with the result and a note that the step-up is spent. Focus
 moves to the code field, the composer and back to **Reply** with each step, so the flow works by
-keyboard alone. The dock changes placement only; every check below is unchanged. A specialist, a Researcher or any other session has no
+keyboard alone. The dock changes placement only; every check below is unchanged.
+A specialist, a Researcher or any other session has no
 composer, and no other page (a session detail, the planner chat) has one.
 
 1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
