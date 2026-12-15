@@ -143,10 +143,53 @@ def run(*args, check=True, env=None, timeout=None, input=None):
     run_kwargs = dict(cwd=ROOT, text=True, capture_output=True, env=env, timeout=timeout)
     if input is not None:
         run_kwargs["input"] = input
+    if _CALL_READS and args and args[0] == CFG.get("beads_command") and (len(args) < 2 or args[1] not in BD_READS):
+        forget_reads("beads", "bead_owners")
     result = subprocess.run(args, **run_kwargs)
     if check and result.returncode:
         raise ToolError(f"{' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
     return result
+# Values read once per `doctor`, `validate`, `audit` or `recover` call and shared by
+# every check that needs them (architecture-improvements-5 Decision 3): the tracker
+# list, Pi's login state, the orchestrator status and live session, the Bead owners.
+# They live only inside `call_reads()`; nothing is kept across calls. Each caller gets
+# its own copy, and a write of a source drops its value, so the next read reads again.
+_CALL_READS = []
+BD_READS = frozenset(("list", "show", "ready", "search", "count", "stats", "status", "blocked"))
+@contextlib.contextmanager
+def call_reads():
+    if _CALL_READS:
+        yield
+        return
+    _CALL_READS.append({})
+    try:
+        yield
+    finally:
+        _CALL_READS.pop()
+def json_copy(value):
+    """A caller's own copy of a JSON-shaped value (dicts, lists, tuples, scalars)."""
+    if isinstance(value, dict):
+        return {k: json_copy(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [json_copy(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(json_copy(v) for v in value)
+    return value
+def shared_read(key, read):
+    """`read()` once per call scope under `key` (a tuple whose first item names the
+    source), a copy for each caller; outside a scope it simply reads. A failed read
+    is not kept."""
+    if not _CALL_READS:
+        return read()
+    store = _CALL_READS[-1]
+    if key not in store:
+        store[key] = read()
+    return json_copy(store[key])
+def forget_reads(*sources):
+    """Drop the shared values of `sources` after a write, so the next read reads again."""
+    for store in _CALL_READS:
+        for key in [k for k in store if k[0] in sources]:
+            del store[key]
 # Startup progress (repair-operator-workflows decision 3, scripts/lib/startup_progress.py): the slow
 # human checks name their active phase on stderr before it blocks. Off for pipes and quiet runs.
 STARTUP_PROGRESS = None
@@ -1249,6 +1292,8 @@ def writer_check(writer):
         sys.exit(1)
     print(f"writer-check: the {writer} writer is verified for this checkout", file=sys.stderr)
 def beads():
+    return shared_read(("beads",), _read_beads)
+def _read_beads():
     out = run(CFG["beads_command"], "list", "--status", BEAD_STATUSES, "--limit", "0", "--json").stdout.strip()
     decoded = json.loads(out or "[]")
     issues = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
@@ -4619,8 +4664,9 @@ def session_records(directory=None):
         known.pop(name, None)
     return out
 # Parsed session records of one call, per directory and file name, kept with the file's
-# identity, so a record is read again only after it is written, created or removed
-# (architecture-improvements-3 Decision 3). Each caller gets its own freshly parsed copy.
+# identity, so a record is read and decoded again only after it is written, created or
+# removed (architecture-improvements-3 Decision 3; decoded once, architecture-improvements-5
+# Decision 3). Each caller gets its own copy, so its changes reach no other caller.
 _SESSION_RECORDS = {}
 RACY_RECORD_NS = 2_000_000_000
 # Bound at import: a test that swaps the `time` module for a fake clock keeps the racy check working.
@@ -4638,20 +4684,22 @@ def _session_record(path, known):
         except OSError:
             known.pop(path.name, None)
             return None
-        entry = (signature, text)
+        try: parsed = json.loads(text)
+        except ValueError: parsed = None
+        entry = (signature, parsed)
         # A "racy" record, changed within the clock step of this read, may change again
         # without a new signature: it is read afresh next time, as Git treats its index.
         if _record_clock_ns() - info.st_mtime_ns > RACY_RECORD_NS:
             known[path.name] = entry
         else:
             known.pop(path.name, None)
-    try: return json.loads(entry[1])
-    except ValueError: return None
+    return json_copy(entry[1])
 def load_session(name):
     p = session_store(name) / f"{name}.json"
     if not p.exists(): raise RuntimeError(f"no managed session named {name}")
     return p, json.loads(p.read_text())
 def write_session(path, rec):
+    forget_reads("orchestrator_live", "orchestrator_status", "bead_owners")
     rec["updated_at"] = now()
     # Hook capture and lifecycle polling run in separate processes. Replace the
     # complete record so readers never see a truncated or half-written JSON file.
@@ -6107,7 +6155,13 @@ def pi_auth_state(provider, refresh=True):
     else `unknown` (no `pi`, a timeout, or another answer). Bounded to 10 s and never
     run with `--credentials`; only the state word is read and nothing Pi prints is
     shown. A launch lets Pi refresh an expired sign-in as it would at start; doctor
-    passes `refresh=False` (`--no-refresh`)."""
+    passes `refresh=False` (`--no-refresh`), read once per call scope; a refreshing
+    check may sign in again, so it always asks Pi and drops the shared answers."""
+    if not refresh:
+        return shared_read(("pi_auth", provider), lambda: _pi_auth_state(provider, refresh))
+    forget_reads("pi_auth")
+    return _pi_auth_state(provider, refresh)
+def _pi_auth_state(provider, refresh):
     pi = shutil.which("pi")
     if pi is None:
         return "unknown"
@@ -17086,7 +17140,9 @@ def _linger_on():
 def orchestrator_live_session():
     """`(path, record)` of a live orchestrator session, or None. Live = the
     record's role is `orchestrator`, its tmux session exists, and its
-    reconciled state is active."""
+    reconciled state is active. Read once per call scope."""
+    return shared_read(("orchestrator_live",), _orchestrator_live_session)
+def _orchestrator_live_session():
     live = tmux_sessions()
     for path, rec in session_records(orchestrator_sessions_dir()):
         if (rec.get("role") == "orchestrator" and rec.get("name") in live
@@ -17894,6 +17950,8 @@ def orchestrator_status_document(live_detail=True):
     Claude/native without one, or Claude/native with the state named unusable), its
     exact-trust preflight, the lock, and the live record's authority, IDs and readiness.
     Read-only; with `live_detail` False the live Happier remote is not asked."""
+    return shared_read(("orchestrator_status", live_detail), lambda: _orchestrator_status_document(live_detail))
+def _orchestrator_status_document(live_detail):
     module, status = orchestrator_selection_module(), orchestrator_status_module()
     state, problem = module.read_state(orchestrator_state_path())
     saved = module.saved_selection(state)
@@ -18151,7 +18209,15 @@ def bead_owners(strict=False):
     Beads until it signals `done`; its launch Bead alone would not name the one it
     has moved on to. A caller's own Bead is left out and keeps its normal
     classification. A failed read keeps what was already established, and `strict`
-    raises it instead, for a caller that must not take silence as permission."""
+    raises it instead, for a caller that must not take silence as permission. Read once
+    per call scope; a failed read is never shared."""
+    try:
+        return shared_read(("bead_owners", os.environ.get("NOGG_SESSION_NAME")), lambda: _bead_owners(True))
+    except Exception:
+        if strict:
+            raise
+    return _bead_owners(False)
+def _bead_owners(strict):
     owners, changes_held = {}, {}
     try:
         store = canonical_sessions_dir()
@@ -18455,7 +18521,7 @@ def recover():
     materialized-but-uncommitted change, or crashed session record is present.
     A Lead launched for a Bead is told to stay on it: `bd ready` is not its next
     step, and what it sees about other work is for the operator."""
-    with startup_progress("recover"):
+    with startup_progress("recover"), call_reads():
         sections, attention = recover_scan()
     scope = launch_scope()
     for title, lines in sections:
@@ -20419,7 +20485,7 @@ def main():
     elif args.command == "validate" and args.change is not None:
         sys.exit(validate_change(args.change))
     else:
-        with startup_progress(args.command):
+        with startup_progress(args.command), call_reads():
             doctor(args.command == "audit", getattr(args, "recover", False), getattr(args, "sandbox", False),
                    refuse_task_format=args.command == "validate")
 def session_cmd(args):

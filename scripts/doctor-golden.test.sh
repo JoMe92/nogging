@@ -158,4 +158,15 @@ for cmd in doctor validate audit recover; do
     else bad "$cmd $s differs from the snapshot"; diff "$golden/$cmd.$s" "$work/$cmd.$s" | head -20 || true; fi
   done
 done
+
+# One read per source and call: the tracker list once per command, Pi's login
+# state once per provider per `doctor`.
+for cmd in doctor validate audit recover; do
+  n=$(grep -c '^bd list' "$work/$cmd.calls" || true)
+  [[ "$n" == 1 ]] && ok "$cmd lists the tracker once" || bad "$cmd lists the tracker $n times"
+done
+for provider in anthropic openai-codex zai; do
+  n=$(grep -c "^pi auth check --provider $provider " "$work/doctor.calls" || true)
+  [[ "$n" == 1 ]] && ok "doctor reads Pi's login state for $provider once" || bad "doctor reads $provider $n times"
+done
 exit "$fail"
