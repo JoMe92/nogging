@@ -90,6 +90,7 @@ registerView('chat', {
     // The selector reads only the session list; choosing changes the route, and the route's own
     // render does the existing bounded transcript read with that conversation's own unread cursor.
     const switcher = createChatSwitcher({ current: name,
+      compact: true,
       sessions: async () => {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         return response.ok ? (await response.json())?.data ?? null : null;
@@ -97,11 +98,11 @@ registerView('chat', {
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CCL-001: one compact header (switcher, concise read status, a small session-details link)
     // instead of the tall stack; the transcript below takes the remaining height above the dock.
-    const readSlot = el('div', { class: 'chat-header-read' });
     const header = el('header', { class: 'chat-header' },
       el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
-        el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
-      switcher.node, readSlot, status);
+        switcher.node),
+      el('div', { class: 'chat-header-bottom' }, status,
+        el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))));
     container.append(el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body));
     let closed = false;
     let timer = null;
@@ -195,7 +196,6 @@ registerView('chat', {
             return page.data;
           } });
         body.appendChild(panel.node);
-        readSlot.appendChild(panel.readStatus);
         panel.apply(result.data);
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void panel.recover();

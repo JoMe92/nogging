@@ -106,7 +106,11 @@ test('the component renders sender, first and latest text, with inert unread mar
   assert.match(content, /Claude/);
   assert.match(content, /first <img src=x>/);
   assert.match(content, /1 ungelesene Nachricht/);
-  assert.equal(findAll(panel.node, (node) => node.tag === 'li' && node.className.includes('chat-unread-marker')).length, 1);
+  const divider = findAll(panel.node, (node) => node.tag === 'li' && node.className.includes('chat-unread-marker'))[0];
+  assert.ok(divider, 'unread count and read action stay in the transcript divider');
+  assert.equal(findAll(divider, (node) => node.tag === 'button' && textOf(node) === 'Neueste Nachricht als gelesen markieren').length, 1);
+  assert.equal(findAll(panel.node, hasCls('chat-read-status')).length, 1, 'read status appears only once inside the divider');
+  assert.equal(findAll(panel.node, hasCls('chat-jump-latest')).length, 1, 'latest is a floating transcript action');
   assert.equal(findAll(panel.node, (node) => node.tag === 'img').length, 0);
   assert.equal(chatAtBottom({ scrollTop: 96, clientHeight: 100, scrollHeight: 200 }), false);
   assert.ok(panel.node instanceof FakeNode);
@@ -778,7 +782,7 @@ test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
   read.apply({ messages, cursor: 3 });
   const unread = createChatPanel({ identity: lead, readCursor: readChatCursor(storage, lead), onRead: (c) => writeChatCursor(storage, lead, c) });
   unread.apply({ messages, cursor: 3 });
-  assert.match(textOf(read.node), /Keine ungelesenen Nachrichten/);
+  assert.equal(findAll(read.node, hasCls('chat-unread-marker')).length, 0, 'a fully read conversation has no unread divider');
   assert.match(textOf(unread.node), /2 ungelesene Nachrichten/);
   unread.markRead(3);
   assert.equal(readChatCursor(storage, lead), 3);
@@ -1053,11 +1057,12 @@ test('TASK-CCU-005: the unread divider precedes the first unread message and is 
   const marker = items.findIndex((n) => n.className.includes('chat-unread-marker'));
   assert.equal(items[marker + 1].getAttribute('data-message-cursor'), '30');
   assert.equal(items[marker - 1].getAttribute('data-message-cursor'), '20');
-  assert.equal(items[marker].getAttribute('role'), 'separator');
-  assert.equal(items[marker].getAttribute('aria-label'), 'Ungelesene Nachrichten beginnen hier');
+  const divider = findAll(items[marker], hasCls('chat-unread-divider'))[0];
+  assert.equal(divider.getAttribute('role'), 'separator');
+  assert.equal(divider.getAttribute('aria-label'), 'Ungelesene Nachrichten beginnen hier');
 });
 
-test('TASK-CCU-005: sticky jump controls move focus to the start or latest message and announce it', async () => {
+test('TASK-CCU-005: jump controls move focus to the start or latest message and announce it', async () => {
   const source = fakeTranscript(150);
   const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
     loadPage: async (before) => source.page(before) });
@@ -1068,6 +1073,8 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
   assert.ok(!start.hasAttribute('disabled') && !latest.hasAttribute('disabled'));
   const nav = findAll(panel.node, (n) => n.tag === 'nav')[0];
   assert.ok(nav.className.includes('chat-jumps') && nav.getAttribute('aria-label'));
+  const paneWrap = findAll(panel.node, hasCls('chat-pane-wrap'))[0];
+  assert.ok(latest.className.includes('chat-jump-latest') && paneWrap.children.includes(latest));
   for (const item of bubbles(panel.pane)) assert.equal(item.getAttribute('tabindex'), '-1', 'a jump target can take focus');
   const focused = [];
   for (const item of bubbles(panel.pane)) item.focus = () => focused.push(item.getAttribute('data-message-cursor'));
@@ -1274,17 +1281,21 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.equal(run.container.children.length, 1, 'one chat-first column');
       assert.equal(view.children[0], run.header, 'the header comes first');
       assert.equal(findAll(run.header, hasCls('chat-switcher-select')).length, 1, 'the switcher is in the header');
-      assert.match(textOf(findAll(run.header, hasCls('chat-read-status'))[0]), /Keine ungelesenen Nachrichten/);
       assert.equal(findAll(run.header, (n) => n.tag === 'h1').length, 1);
+      assert.equal(findAll(run.header, hasCls('chat-switcher-selected')).length, 0, 'the selected-session summary is omitted');
+      assert.equal(findAll(run.header, (n) => n.tag === 'label' && textOf(n) === 'Gespräch').length, 0, 'the compact selector has no separate label');
+      assert.equal(findAll(run.header, hasCls('chat-status')).length, 1, 'the load status remains as an inline hint');
       assert.equal(findAll(run.header, hasCls('chat-details-link'))[0].getAttribute('href'), '#/session/nogg-orchestrator-x');
       assert.equal(findAll(run.container, hasCls('chat-boundary')).length, 0, 'no first/latest summary card');
       assert.doesNotMatch(textOf(run.container), /Erste Nachricht|Nur lesbares Transkript/);
       const body = findAll(view, hasCls('chat-body'))[0];
       assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-dock'], 'transcript, then the docked composer');
       const panel = body.children[0];
-      assert.ok(panel.children.at(-1) === run.pane, 'the pane is the last, expanding region of the transcript');
+      const paneWrap = panel.children.at(-1);
+      assert.ok(paneWrap.className.includes('chat-pane-wrap') && paneWrap.children.includes(run.pane), 'the pane is the last, expanding region of the transcript');
       assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 1);
       assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
+      assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
       assert.equal(run.pane.scrollTop, 800, 'opening shows the newest loaded message');
       const dock = body.children[1];
       assert.equal(findAll(dock, hasCls('chat-reply-open')).length, 1, 'the gated Reply stays in the dock');
@@ -1303,14 +1314,14 @@ test('TASK-CCL-001: a phone at the latest message follows smoothly; reading olde
     await run.tick();
     await run.settle();
     assert.deepEqual(run.scrolls.at(-1), { top: 800, behavior: 'smooth' }, 'already at latest: follow smoothly');
-    assert.match(textOf(run.header), /Keine ungelesenen Nachrichten/, 'the followed message is read');
+    assert.equal(findAll(run.container, hasCls('chat-unread-marker')).length, 0, 'the followed message is read');
     const seen = run.scrolls.length;
     run.pane.scrollTop = 120;
     await run.tick();
     await run.settle();
     assert.equal(run.scrolls.length, seen, 'no follow while reading older history');
     assert.equal(run.pane.scrollTop, 120, 'the reading anchor is preserved');
-    assert.match(textOf(run.header), /1 ungelesene Nachricht/);
+    assert.match(textOf(run.container), /1 ungelesene Nachricht/);
     const items = run.pane.children[0].children;
     const marker = items.findIndex((n) => n.className.includes('chat-unread-marker'));
     assert.equal(items[marker + 1].getAttribute('data-message-cursor'), '5', 'the inline divider precedes the unread message');
@@ -1326,7 +1337,7 @@ test('TASK-CCL-001: on desktop a new message never moves the reader and stays un
     await run.settle();
     assert.equal(run.scrolls.length, 0);
     assert.equal(run.pane.scrollTop, 700);
-    assert.match(textOf(run.header), /1 ungelesene Nachricht/);
+    assert.match(textOf(run.container), /1 ungelesene Nachricht/);
   } finally { run.restore(); }
 });
 

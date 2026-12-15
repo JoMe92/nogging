@@ -148,10 +148,12 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const jumpStatus = el('p', { class: 'chat-jump-status', role: 'status', 'aria-live': 'polite' });
   const jumpStart = button({ label: msg('chat.jumpStart'), variant: 'quiet', disabled: true, class: 'chat-jump-start', on: { click: () => jump('start') } });
   const jumpLatest = button({ label: msg('chat.jumpLatest'), variant: 'quiet', disabled: true, class: 'chat-jump-latest', on: { click: () => jump('latest') } });
-  const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpLatest, jumpStatus);
+  const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpStatus);
   pane.appendChild(list);
-  // No first/latest summary card: the transcript itself is the panel, with compact jumps above it.
-  const node = el('div', { class: 'chat-panel' }, el('div', { class: 'chat-toolbar' }, jumps, readStatus), historyStatus, pane);
+  const paneWrap = el('div', { class: 'chat-pane-wrap' }, pane, jumpLatest);
+  // The transcript is the panel. Latest floats over its lower edge; unread controls live at the
+  // unread divider inside the messages instead of taking another row above the pane.
+  const node = el('div', { class: 'chat-panel' }, jumps, historyStatus, paneWrap);
 
   function jump(where) {
     const messages = history.messages;
@@ -210,7 +212,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) list.appendChild(gapNode(gaps[gapIndex++]));
       const isUnread = message.cursor > (cursor ?? 0);
       if (isUnread && !marked) {
-        list.appendChild(el('li', { class: 'chat-unread-marker', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')));
+        list.appendChild(el('li', { class: 'chat-unread-marker' },
+          el('span', { class: 'chat-unread-divider', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')),
+          readStatus));
         marked = true;
       }
       list.appendChild(messageNode(message, identity.agent, isUnread, clock));
