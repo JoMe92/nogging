@@ -159,6 +159,9 @@ test('the transcript route is authenticated and read-only', () => {
   assert.deepEqual(chatRoute.match('/api/v1/chat/nogg-orchestrator-codex/events'), {
     name: 'nogg-orchestrator-codex', events: true,
   });
+  assert.deepEqual(chatRoute.match('/api/v1/chat/nogg-orchestrator-codex/history'), {
+    name: 'nogg-orchestrator-codex', events: false, history: true,
+  });
   for (const path of ['/api/v1/chat/../x', '/api/v1/chat/a/b/c', '/api/v1/chat/-bad', '/api/v1/chat/x/send']) {
     assert.equal(chatRoute.match(path), null, path);
   }
@@ -209,6 +212,22 @@ test('unrecorded sessions and invalid cursors return bounded errors', async () =
   assert.equal(badCursor.status, 400);
   const duplicateCursor = await send({ ...endpoint, path: '/api/v1/chat/not-recorded/events?cursor=1&cursor=2' });
   assert.equal(duplicateCursor.status, 400);
+});
+
+test('TASK-CCU-004: history pages call only nogg api chat --before and refuse invalid boundaries', async () => {
+  const calls = [];
+  const page = { page: true, identity: { session: 'nogg-orchestrator-claude', agent: 'claude', conversation: 'c' },
+    before: 500, older: 120, messages: [{ cursor: 300, sender: 'owner', text: 'older' }] };
+  const endpoint = await serverFor({ authorized: true, call: async (verb, args) => { calls.push([verb, args]); return page; } });
+  const ok = await send({ ...endpoint, path: '/api/v1/chat/nogg-orchestrator-claude/history?before=500' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.body).data, page);
+  for (const query of ['', '?before=-1', '?before=01', '?before=1&before=2', '?before=99999999999999999']) {
+    const refused = await send({ ...endpoint, path: '/api/v1/chat/nogg-orchestrator-claude/history' + query });
+    assert.equal(refused.status, 400, query);
+    assert.equal(JSON.parse(refused.body).error.code, 'bad_cursor');
+  }
+  assert.deepEqual(calls, [['chat', ['nogg-orchestrator-claude', '--before', '500']]]);
 });
 
 test('chat polling pauses while hidden and refreshes when the document becomes visible', async () => {
