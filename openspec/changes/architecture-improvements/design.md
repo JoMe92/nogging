@@ -1,65 +1,90 @@
 # Design
 
-## Context
+## Evidence and priority
 
-`scripts/install-hooks` currently copies Nogging's hooks to `.git/hooks`.
-Beads' normal initialization sets `core.hooksPath` to `.beads/hooks`, whose
-`pre-commit` hook invokes `bd hooks run pre-commit`. Git therefore bypasses the
-Nogging copies. A closed discovery on SPEC-7ec reproduced a Bead-less commit
-passing under that configuration; `docs/architecture.md` and
-`docs/installation.md` describe the limitation. The active Beads hook directory
-also contains other Beads-managed hooks, so replacing it would break behavior.
+1. **Local safety — close the documented hook gap.** `docs/architecture.md:537-542`
+   says Git may ignore Nogging's local hooks when Beads configures
+   `core.hooksPath`. The closed discovery on SPEC-7ec reproduced one
+   non-conforming, Bead-less commit succeeding under `.beads/hooks`.
+2. **Speed — shorten CLI cold start.** `scripts/nogg:77-87` reads repository
+   configuration and performs canonical Git work before the CLI parses help.
+   Twelve local `./scripts/nogg --help` invocations measured a 474.1 ms median.
+   The same command should reach at most 250 ms median on the same host after
+   the change.
+3. **Phone usability — include the Board in touch checks.**
+   `console/test/touch-targets.test.js:1-3` describes coverage for five Console
+   surfaces; its seven tests contain no Board assertions. The Board has its own
+   phone column strip and one-column layout in `console/web/views/board.js:148-173`
+   and `console/web/views/board.css:14-18`.
+   Its new-ticket form focuses the title when opened
+   (`console/web/views/board.js:212-219`) but does not restore focus to the
+   toggle when canceled.
 
 ## Goals and non-goals
 
-Make the standard Beads-enabled checkout run both Beads and Nogging hooks on
-every relevant Git operation. Keep hook installation repeatable, preserve
-existing behavior, and refuse ambiguous ownership rather than overwriting
-unmanaged hooks.
+Close the reproduced Beads hook gap, make help-only calls faster without
+changing their output, and cover the Board's phone interaction contract.
 
-This change does not alter Beads, rewrite arbitrary custom hook directories,
-change CI enforcement, or claim that local hooks are a security boundary
-against deliberate bypasses such as `git -c core.hooksPath=/dev/null`.
+Do not modify Console chat, add dispatch/loop/session-wake features, add TTS,
+change Beads, rewrite arbitrary custom hook paths, or weaken CI checks. The
+hook improvement does not claim to stop a deliberate Git hook bypass.
 
 ## Decisions
 
-### 1. Compose only the supported Beads hook path
+### 1. Compose only the known Beads hook path
 
-When `core.hooksPath` resolves to this checkout's `.beads/hooks`, install a
-small, owned dispatcher for Nogging's `pre-commit`, `commit-msg`, `pre-push`
-and `pre-rebase` checks in that active directory. For an existing Beads hook,
-preserve and invoke the Beads behavior exactly once before the corresponding
-Nogging check. A nonzero result from either hook stops the operation and is
-returned to Git. Hooks with no existing Beads behavior invoke only Nogging.
+When `core.hooksPath` resolves to this checkout's `.beads/hooks`, install an
+owned dispatcher for Nogging's `pre-commit`, `commit-msg`, `pre-push` and
+`pre-rebase` checks. Preserve and invoke existing Beads behavior exactly once
+before the corresponding Nogging check. A nonzero result from either hook
+stops the Git operation. Reinstallation updates only Nogging-owned files and
+never nests dispatchers or overwrites an unrecognized hook.
 
-Mark the dispatcher and any saved original hook with an explicit ownership
-format. Reinstallation updates only Nogging-owned files, never nests another
-dispatcher, and never replaces an unrecognized file. If an existing hook cannot
-be safely identified or preserved, stop with an actionable diagnostic and
-leave the active hook files and Git configuration unchanged.
+For a different configured hook path, do not write there or change
+`core.hooksPath`; retain an actionable warning. If a Beads hook cannot be
+identified or preserved safely, refuse before changing files or configuration.
 
-### 2. Keep custom hook paths untouched
+### 2. Defer repository setup for help-only CLI calls
 
-For a different configured hook path, do not write to that directory or change
-`core.hooksPath`. Preserve the existing warning and state that Nogging's local
-Git hooks are not active there. The documented CI and tool-level checks remain
-the available safeguards. This bounds writes to a path Nogging can identify
-and prevents an installer from modifying arbitrary user configuration.
+Parse top-level and command-group help before loading repository configuration
+or resolving Git worktree state. Commands that need project state keep the
+current validation and refusal behavior. Keep the help text and exit status
+stable. Measure the 12-run median of `./scripts/nogg --help` on the same host
+and require at most 250 ms; CI tests assert behavior and do not enforce a
+wall-clock threshold.
 
-### 3. Verify behavior through Git
+### 3. Cover the Board's phone interactions
 
-Use temporary repositories with `core.hooksPath` set to `.beads/hooks` and a
-stub `bd` executable at the process boundary. Exercise actual commits and
-push-hook input so the tests prove which hooks Git runs. Cover preservation,
-execution order, refusal propagation, idempotent reinstallation, unsupported
-custom paths and an ambiguous existing hook. Do not start Dolt or contact a
-remote.
+At 360 CSS px, keep the Board's filters, reset, column picker, card controls
+and new-ticket form reachable. Every interactive target is at least 44 CSS px
+high, including compact density. Selecting a column shows that column, filters
+still narrow the displayed cards, and keyboard focus enters the new-ticket
+form and returns to its toggle when it closes. Fix any selector or flow that
+fails these checks.
+
+## Proposals that need more evidence before becoming tasks
+
+- **Test-stage speed.** `./scripts/nogg test report` currently lists
+  `scripts/cli.test.sh` at 220.1 seconds, `scripts/session.test.sh` at 190.3
+  seconds and `scripts/packed-usage-gate.test.sh` at 112.1 seconds. Stage
+  medians also vary from under a second to over 20 seconds across dates. The
+  report does not separate suite cost from host contention, so profile the
+  slow cases on a quiet host before choosing a test optimization.
+- **CLI maintainability.** `scripts/nogg` is 21,454 lines; its command setup
+  and dispatch span 824 lines (`scripts/nogg:20568-21390`), and the session
+  launch path spans 649 lines. A command-family extraction is measurable, but
+  this review has not established the smallest boundary that avoids changing
+  shared parser behavior. Map those boundaries and their existing coverage
+  before planning the refactor.
+- **Ticket read-model decomposition.** `scripts/lib/console_api_tickets.py`
+  is 1,339 lines and its direct test module is 1,170 lines. The functions
+  currently share graph, stage and ticket projections. Identify a cohesive
+  consumer boundary before making a split task.
 
 ## Rollout and recovery
 
-`scripts/install-hooks` remains the repair command. A safe install can be
-repeated after Beads initialization or after updating Nogging. On refusal, the
-diagnostic names the active hook and asks the operator to inspect it; the
-installer does not delete files, rewrite `core.hooksPath` or attempt recovery
-automatically. Documentation describes how to inspect the configured path and
-rerun installation after resolving the conflict.
+`scripts/install-hooks` remains the repair command. It never removes an
+unrecognized hook or silently changes `core.hooksPath`. CLI behavior tests
+compare help and refusal output; the startup measurement is recorded separately
+to avoid a flaky timing assertion. Board phone checks use the existing shared
+44 px design token and a 360 CSS px fixture.

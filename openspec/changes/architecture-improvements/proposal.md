@@ -1,38 +1,37 @@
-# Reconcile Git hooks with Beads
+# Improve CLI responsiveness and Console Board usability
 
 ## Why
 
-Nogging installs its local commit, push and rebase checks in `.git/hooks`, but
-Beads configures Git to read `.beads/hooks`. Git runs only the configured hook
-directory, so a normal Beads-enabled checkout can silently skip Nogging's local
-checks. CI catches some violations after a pull request opens, but it does not
-provide the local planning-writer and OpenSpec checks. The architecture guide
-records this as an open boundary gap.
+The architecture review found one reproduced local safety bypass, a measurable
+CLI cold-start cost, and a phone-sized Console surface missing from the touch
+target checks. These are bounded improvements with direct evidence in the
+current implementation and test layout.
 
 ## What Changes
 
-- Compose Nogging checks with the Beads-managed hooks when `.beads/hooks` is
-  Git's active hook directory.
-- Preserve Beads and user hook behavior, fail closed when composition cannot be
-  made safely, and keep repeated installation idempotent.
-- Retain the existing warning for unsupported custom hook paths and explain
-  which checks remain active there.
-- Add real-Git regression coverage and update installer, branch-discipline and
-  architecture guidance.
+- Run Nogging's local Git checks alongside Beads hooks in the standard
+  Beads-enabled checkout, without overwriting user hooks.
+- Let help-only CLI calls avoid repository-state setup, cutting the measured
+  `./scripts/nogg --help` median from 474 ms to at most 250 ms on the same host.
+- Cover the Board's phone filters, column switching and card actions, with a
+  minimum 44 CSS px target for every interactive control.
 
 ## Capabilities
 
+### New Capabilities
+
+- `cli-bootstrap` defines a fast, repository-independent path for help-only
+  CLI calls.
+- `console-board-usability` defines the Board's phone-sized interaction and
+  touch-target behavior.
+
 ### Modified Capabilities
 
-- `installer`: installs the supported Beads hook composition and diagnoses
-  unsupported hook paths.
-- `branch-discipline`: local Nogging hooks run from the active Beads hook path
-  and preserve existing hooks.
-- `write-boundary`: the planning-writer checks remain effective when Beads
-  configures `core.hooksPath`.
+- `installer`, `branch-discipline` and `write-boundary` compose local Nogging
+  checks with Beads hooks and preserve unsupported custom paths.
 
 ## Impact
 
-The installer hook setup, hook scripts, focused Git integration tests and
-operator documentation. No change to Beads itself, CI policy, task ownership,
-or the OpenSpec write permissions.
+The Git hook installer and its tests, CLI startup and command tests, and
+Console Board styling and phone checks. The Console chat, dispatch, loops,
+session wake and TTS are outside this change.
