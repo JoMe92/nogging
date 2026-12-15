@@ -591,7 +591,7 @@ test('TASK-CCU-009: only a Chat route is remembered across login, and it is read
 });
 
 /** Render a named Chat with scripted answers: `answers(path, n)` returns {status, body} or throws. */
-async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name } } = {}) {
+async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name }, phone = false } = {}) {
   const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
     add: document.addEventListener, remove: document.removeEventListener };
   document.addEventListener = () => {};
@@ -599,7 +599,7 @@ async function renderChat(name, answers, { location = { protocol: 'http:', hostn
   const values = new Map();
   const calls = [];
   let tick = null;
-  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }),
+  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: phone }),
     sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) } };
   globalThis.fetch = async (path) => {
     calls.push(String(path));
@@ -1116,3 +1116,130 @@ test('TASK-CCU-005: older and newer pages keep the reading anchor, times and unr
   assert.equal(Number(items[marker + 1].getAttribute('data-message-cursor')), source.all[121].cursor);
   assert.ok(panel.messages.every((m) => m.time === STAMP_FOR(m.cursor)));
 });
+
+// TASK-CCU-006: the Reply flow in a sticky chat dock, gated by the existing step-up.
+const replyStates = (node) => node.getAttribute('data-reply-state');
+function ccu6Deps(answer = { result: 'started' }) {
+  const posts = [];
+  const confirms = [];
+  const deps = {
+    confirm: (text) => { confirms.push(text); return true; },
+    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
+      return { status: 200, json: async () => answer };
+    },
+  };
+  return { posts, confirms, deps };
+}
+
+test('TASK-CCU-006: gated, step-up, ready and consumed composer states; no active composer before step-up', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const { posts, deps } = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+  assert.equal(replyStates(flow.node), 'gated');
+  assert.equal(flow.state, 'gated');
+  const { message: m } = await import('../web/messages.js');
+  assert.equal(textOf(findAll(flow.node, hasCls('chat-reply-reason'))[0]), m('reply.gatedReason'));
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0);
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(flow.state, 'step-up');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, 'the step-up page has no composer');
+  assert.equal(posts.length, 0, 'opening Reply sends nothing');
+  findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  assert.equal(flow.state, 'ready');
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Weiter.';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[1].body, { step_up: 'f'.repeat(64), idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
+    text: 'Weiter.', confirmed: true, agent: 'claude', conversation: 'c' });
+  assert.equal(flow.state, 'consumed', 'a send spends the grant');
+  assert.equal(flow.stepUp, null);
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, 'back behind Reply until the next step-up');
+  assert.equal(textOf(findAll(flow.node, hasCls('chat-reply-reason'))[0]), m('reply.consumedReason'));
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'the single-attempt result stays visible');
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(flow.state, 'step-up', 'the next message needs a fresh step-up');
+});
+
+test('TASK-CCU-006: every step is reachable by keyboard: native buttons, labelled fields and moved focus', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const { deps } = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+  const scrolled = [];
+  assert.ok(findAll(flow.node, hasCls('chat-reply-open'))[0].tag === 'button');
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  const code = findAll(flow.node, hasCls('chat-reply-code'))[0];
+  assert.equal(code.tag, 'input');
+  assert.ok(findAll(flow.node, (n) => n.tag === 'label' && n.getAttribute('for') === 'chat-reply-code').length, 'the code field has a label');
+  code.value = 'A'.repeat(43);
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  assert.ok(findAll(flow.node, (n) => n.tag === 'label' && n.getAttribute('for') === 'chat-reply-text').length, 'the composer has a label');
+  text.scrollIntoView = () => scrolled.push(text);
+  for (const listener of text.listeners.focus ?? []) listener({});
+  assert.deepEqual(scrolled, [text], 'a focused composer is brought into view above the keyboard');
+});
+
+test('TASK-CCU-006: the rendered view puts Reply in the chat dock after the transcript, and sends nothing on its own', async () => {
+  const run = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot));
+  try {
+    const docks = findAll(run.container, hasCls('chat-dock'));
+    assert.equal(docks.length, 1);
+    assert.equal(findAll(docks[0], hasCls('chat-reply-open')).length, 1, 'Reply sits in the dock');
+    assert.equal(findAll(docks[0], (n) => n.tag === 'textarea').length, 0, 'no composer before step-up');
+    assert.ok(run.calls.every((path) => !path.includes('chat-send')), 'no send request without step-up and confirmation');
+    const body = findAll(run.container, hasCls('chat-body'))[0];
+    const order = body.children.map((n) => String(n.className));
+    assert.ok(order.indexOf('chat-dock') > order.findIndex((c) => c.includes('chat-panel')), 'the dock follows the transcript');
+  } finally { run.restore(); }
+});
+
+for (const [viewport, phone] of [['desktop', false], ['narrow phone', true]]) {
+  test(`TASK-CCU-006: at a ${viewport} viewport with the keyboard open the docked composer stays reachable and focused`, async () => {
+    const focused = [];
+    const revealed = [];
+    FakeNode.prototype.focus = function focus() { focused.push(this); };
+    FakeNode.prototype.scrollIntoView = function scrollIntoView() { revealed.push(this); };
+    const sent = [];
+    const oldConfirm = globalThis.confirm;
+    globalThis.confirm = () => false;
+    const run = await renderChat('nogg-orchestrator-x', (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, body: { token: 't' } };
+      if (path.endsWith('/step-up')) { sent.push(path); return { status: 200, body: { step_up: 'f'.repeat(64) } }; }
+      if (path.includes('chat-send')) { sent.push(path); return { status: 200, body: { result: 'started' } }; }
+      return chatOk(chatSnapshot);
+    }, { phone });
+    try {
+      // The shell marks an open keyboard while a text field has the focus (shell.js).
+      const shell = new FakeNode('div');
+      shell.setAttribute('class', 'app-shell');
+      shell.setAttribute('data-keyboard', 'open');
+      shell.appendChild(run.container);
+      const dock = findAll(run.container, hasCls('chat-dock'))[0];
+      assert.ok(dock, 'the dock is rendered');
+      await click(findAll(dock, hasCls('chat-reply-open'))[0]);
+      const code = findAll(dock, hasCls('chat-reply-code'))[0];
+      assert.equal(focused.at(-1), code, 'the code field takes the focus inside the dock');
+      code.value = 'A'.repeat(43);
+      await click(findAll(dock, hasCls('chat-reply-step-up'))[0]);
+      const text = findAll(dock, (n) => n.tag === 'textarea')[0];
+      assert.ok(text, 'after step-up the composer is in the dock');
+      assert.equal(focused.at(-1), text, 'the composer has the focus with the keyboard open');
+      for (const listener of text.listeners.focus ?? []) listener({});
+      assert.equal(revealed.at(-1), text, 'the focused composer is brought into view above the keyboard');
+      assert.equal(findAll(dock, hasCls('chat-reply-send')).length, 1, 'Send stays in the dock');
+      text.value = 'Weiter.';
+      await click(findAll(dock, hasCls('chat-reply-send'))[0]);
+      assert.deepEqual(sent, ['/api/v1/planner/chat-send/step-up'], 'a declined confirmation sends nothing');
+    } finally {
+      run.restore();
+      globalThis.confirm = oldConfirm;
+      delete FakeNode.prototype.focus;
+      delete FakeNode.prototype.scrollIntoView;
+    }
+  });
+}

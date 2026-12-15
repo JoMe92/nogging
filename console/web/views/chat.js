@@ -1,3 +1,7 @@
+// TASK-CCU-006: the Reply flow sits in a sticky chat dock at the bottom edge of the view, above the
+// safe area and the phone bar; with the keyboard open (the shell's `interactive-widget=resizes-content`
+// viewport and its data-keyboard state) the dock sits on the keyboard. It changes placement only;
+// every send check stays as it was.
 // A read-only view over the selected recorded Claude, Codex or exactly matched Pi session transcript
 // (Orchestrator, Planning, Lead or specialist). Below it, the
 // separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
@@ -190,7 +194,9 @@ registerView('chat', {
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void panel.recover();
         if (replyAllowed(identity)) {
-          body.appendChild(createReplyFlow({ target: name, identity, deps: {
+          const dock = el('div', { class: 'chat-dock' });
+          body.appendChild(dock);
+          dock.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(),
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
