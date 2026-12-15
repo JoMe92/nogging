@@ -5,10 +5,18 @@ large enough that compiling it dominated every call (a help call included).
 This launcher compiles it once per source digest and interpreter, keeps the
 marshalled code under the user cache directory, and runs it as __main__ with
 the same argv and __file__. Any cache problem falls back to a plain compile.
+
+The cache is bounded (architecture-improvements-3 Decision 2): at most
+CODE_LIMIT compiled and HELP_LIMIT rendered-help entries. A hit marks its entry
+used (its mtime), and a write prunes the least recently used beyond the bound.
 """
-import glob, hashlib, io, marshal, os, shutil, sys, tempfile, types
+import glob, hashlib, io, marshal, os, shutil, sys, tempfile, time, types
 
 HELP_FLAGS = ("-h", "--help")
+CODE_LIMIT = 24
+HELP_LIMIT = 256
+CODE_PATTERN = "nogg-*.marshal"
+HELP_PATTERN = "nogg-help-*.txt"
 
 
 def help_only(argv):
@@ -38,6 +46,39 @@ def store(target, data):
         pass
 
 
+def touch(target, clock=time.time):
+    """Mark a cache entry as used; an entry another call removed meanwhile is ignored."""
+    try:
+        moment = clock()
+        os.utime(target, (moment, moment))
+    except OSError:
+        pass
+
+
+def prune(directory, pattern, limit):
+    """Keep the `limit` most recently used entries matching `pattern`; remove the rest.
+    An entry another call removed or is reading meanwhile is harmless and ignored."""
+    entries = []
+    for path in glob.glob(os.path.join(glob.escape(directory), pattern)):
+        try:
+            entries.append((os.stat(path).st_mtime, path))
+        except OSError:
+            continue
+    entries.sort(reverse=True)
+    for _, path in entries[limit:]:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def keep(target, data, pattern, limit, clock=time.time):
+    """Store a fresh entry, mark it used and prune its kind back to the bound."""
+    store(target, data)
+    touch(target, clock)
+    prune(os.path.dirname(target), pattern, limit)
+
+
 def cache_dir(env=os.environ):
     base = env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
     return os.path.join(base, "nogging", "bytecode")
@@ -54,12 +95,14 @@ def load_code(path, source, env=os.environ):
     if caching(env):
         try:
             with open(cached, "rb") as handle:
-                return marshal.load(handle)
+                code = marshal.load(handle)
+            touch(cached)
+            return code
         except (OSError, EOFError, ValueError, TypeError):
             pass
     code = compile(source, path, "exec", dont_inherit=True)
     if caching(env):
-        store(cached, marshal.dumps(code))
+        keep(cached, marshal.dumps(code), CODE_PATTERN, CODE_LIMIT)
     return code
 
 
@@ -108,6 +151,7 @@ def run_help(path, source, argv):
         with open(cached, "rb") as handle:
             sys.stdout.buffer.write(handle.read())
         sys.stdout.flush()
+        touch(cached)
         return 0
     except OSError:
         pass
@@ -124,7 +168,7 @@ def run_help(path, source, argv):
     real.write(output)
     real.flush()
     if status in (0, None) and output:
-        store(cached, output.encode())
+        keep(cached, output.encode(), HELP_PATTERN, HELP_LIMIT)
     return status
 
 

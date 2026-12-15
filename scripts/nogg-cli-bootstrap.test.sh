@@ -81,5 +81,25 @@ sed -i 's/pick a lane (full, lite, fast)/PICK A LANE/; s/the task is highly ambi
 NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h2" 2>&1; rc=$?
 check "an edited help-defining module is not served stale help" bash -c '[ "$0" = 0 ] && grep -q "HIGHLY AMBIGUOUS" "$1" && ! cmp -s "$1" "$2"' "$rc" "$tmp/h2" "$tmp/h1"
 
+# The caches stay bounded (architecture-improvements-3 Decision 2): 30 checkouts in turn leave at most
+# 24 compiled entries, the newest still present; two concurrent pruning calls both answer normally.
+python3 "$root/scripts/lib/nogg_launch_test.py" >"$tmp/unit" 2>&1
+check "launcher cache unit tests pass" test $? = 0
+bound="$tmp/bound"; export XDG_CACHE_HOME="$tmp/bounded"
+for n in $(seq 1 30); do
+  mkdir -p "$bound/c$n/scripts"; cp "$nogg" "$bound/c$n/scripts/nogg"; ln -s "$root/scripts/lib" "$bound/c$n/scripts/lib"
+  NOGGING_ROOT="$empty" "$bound/c$n/scripts/nogg" task-sizing >/dev/null 2>&1
+done
+count=$(find "$XDG_CACHE_HOME/nogging/bytecode" -name '*.marshal' | wc -l)
+check "30 checkouts leave at most 24 compiled entries (got $count)" test "$count" -le 24
+latest=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import nogg_launch as l; print(l.code_digest(sys.argv[2], open(sys.argv[2], "rb").read())[1])' "$root/scripts/lib" "$bound/c30/scripts/nogg")
+check "the most recently used checkout keeps its entry" bash -c 'compgen -G "$0" >/dev/null' "$XDG_CACHE_HOME/nogging/bytecode/nogg-*-$latest.marshal"
+rm -r "$bound"; mkdir -p "$bound"
+for n in 1 2 3 4; do
+  mkdir -p "$bound/p$n/scripts"; cp "$nogg" "$bound/p$n/scripts/nogg"; ln -s "$root/scripts/lib" "$bound/p$n/scripts/lib"
+done
+for n in 1 2 3 4; do (NOGGING_ROOT="$root" "$bound/p$n/scripts/nogg" task-sizing >"$tmp/par$n" 2>&1; echo $? >"$tmp/par$n.rc") & done; wait
+for n in 1 2 3 4; do check "concurrent pruning call $n answers normally" same "$(cat "$tmp/par$n.rc")" "$ra" "$tmp/par$n" "$tmp/a"; done
+
 [ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
 exit "$fail"
