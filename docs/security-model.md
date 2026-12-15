@@ -604,7 +604,13 @@ write no compiled file:
 - every load in the session launcher (`scripts/session-launch`);
 - the Antigravity guard (`scripts/hooks/agy-guard`).
 
-Each load costs one compile, about 1 s on the delivery host.
+Each load of `scripts/nogg` costs one compile, about 1 s on the delivery
+host. The two tool guards therefore never load `scripts/nogg` or the launcher:
+they compile only `scripts/lib/openspec_guard.py`, the boundary decision, from
+the path beside the hook, and write no compiled file. The CLI imports the same
+functions, so both take one decision. When the module is missing or fails to
+load, the Claude guard blocks with its boundary message and the Antigravity
+guard denies.
 
 **Residual.** A restricted session can still plant an entry, but only another
 restricted caller runs it, and that caller is already at the lowest trust
