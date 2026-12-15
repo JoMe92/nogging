@@ -58,7 +58,7 @@
 
 ## 9. Record screenshot-based acceptance
 
-- [ ] TASK-CCU-007 [complex] [security] [~180 loc: screenshot acceptance report, deliberately small] An unsigned screenshot-based review records the chat-first experience on desktop and phone-sized layouts.
+- [x] TASK-CCU-007 [complex] [security] [~180 loc: screenshot acceptance report, deliberately small] An unsigned screenshot-based review records the chat-first experience on desktop and phone-sized layouts.
   Capture and review desktop and narrow phone layouts using synthetic or redacted conversation content. Show the desktop Chat destination, selected Orchestrator and session switcher, sender/time bubbles, first/latest boundaries, unread divider, jump controls, loading/empty/error states and the step-up-gated composer. Record whether the actual delivery-host phone path was reachable; if Tailscale Serve or enrolled-device access is unavailable, name that prerequisite and leave its row unverified. Do not change service or device settings. Store the report in docs/acceptance/<date>-console-chat-ux.md, keep Signed-off-by blank and include no real conversation text, login code, device identifier or network address.
   Tests: none (manual screenshot review and unsigned acceptance report).
   Check: scripts/docs-site.test.sh.
