@@ -30,7 +30,7 @@
 
 ## 5. Switch among existing recorded conversations
 
-- [ ] TASK-CCU-003 [standard] [~600 loc] The Chat view lets the owner select a recorded Orchestrator, Planner or Lead conversation without leaving the chat-first workspace.
+- [x] TASK-CCU-003 [standard] [~600 loc] The Chat view lets the owner select a recorded Orchestrator, Planner or Lead conversation without leaving the chat-first workspace.
   Default to the latest available recorded Orchestrator conversation. Show only supported recorded Orchestrator, Planner and Lead sessions in the selector, identify the selected agent and role, preserve each conversation's separate unread cursor, and keep the selected chat in the route. Switching performs only the existing authenticated read; it never starts, resumes, sends to or controls a session. Update docs/console.md.
   Tests: small (rendered selector options, selected state, no-session state, and independent unread state); medium (authenticated switching among recorded Orchestrator, Planner and Lead transcripts uses the existing bounded read path and does not call a session action).
   Check: console/test/chat.test.js; console/test/session.test.js; scripts/console-chat.test.sh.
