@@ -1,0 +1,49 @@
+OK  git
+OK  python3
+OK  bd
+FAIL  dolt
+FAIL  session helper <ROOT>/scripts/session-launch is missing or not executable; run Nogging update from the same pinned distribution
+FAIL  session helper <ROOT>/scripts/session-log-writer is missing or not executable; run Nogging update from the same pinned distribution
+FAIL  session helper <ROOT>/scripts/openspec-sandbox is missing or not executable; run Nogging update from the same pinned distribution
+FAIL  SPEC-z1 maps missing task TASK-NONE-001
+OK  loop definitions: none (<ROOT>/.nogging/state/loops.json; loops_file)
+WARN  agent_state_roots antigravity: invalid directory ~/.gemini/antigravity-cli
+NOTE  openspec write boundary: LOCKED
+NOTE  compatibility baseline: Node 18/20/22, Python 3.9-3.13, Git 2.30+, Bash 4.4+, OpenSpec 1.11.x, Beads 1.2.x, Dolt 2.3.x (docs/nogging/compatibility.md)
+NOTE  dispatcher: no orchestrator session, so 0 item(s) are held; start one with `nogg orchestrator run`; `session_dispatch.enabled: false` switches dispatch off
+NOTE  dispatcher: nothing fires a pass automatically, because nogg-loops-repo.timer is unavailable; enable it (docs/nogging/scheduled-loops.md) or run `nogg session dispatch --once` meanwhile; `session_dispatch.enabled: false` switches dispatch off
+NOTE  last complete sync: none recorded
+NOTE  CI: none is configured, so nothing tests develop but you; enable the nightly fallback (docs/test-control.md)
+NOTE  nightly: no run is recorded; enable the timer: `systemctl --user link "$PWD/systemd/nogg-nightly-repo.service" && systemctl --user enable --now "$PWD/systemd/nogg-nightly-repo.timer"`
+NOTE  task sizing: alpha: TASK-ALP-001 (~100 loc) below the configured 400-line Bead minimum without a reason ([~N loc: <reason>])
+NOTE  task sizing: beta: TASK-BET-001 (~100 loc) below the configured 400-line Bead minimum without a reason ([~N loc: <reason>])
+NOTE  task sizing: gamma: TASK-GAM-001 (~100 loc) below the configured 400-line Bead minimum without a reason ([~N loc: <reason>])
+NOTE  task format: alpha: TASK-ALP-001 carry no Tests: field naming a size (small, medium or large); name the scenarios, or say Tests: none (<reason>)
+NOTE  task format: beta: TASK-BET-001 carry no Tests: field naming a size (small, medium or large); name the scenarios, or say Tests: none (<reason>)
+NOTE  task format: gamma: TASK-GAM-001 carry no Tests: field naming a size (small, medium or large); name the scenarios, or say Tests: none (<reason>)
+NOTE  codex not installed; only needed for the Codex agent path
+NOTE  codex sandbox diagnosis skipped: codex not installed
+NOTE  test capacity: max_parallel_heavy=2 (tracked config), slot_wait_seconds=3600 (built-in default); host-local file <ROOT>/.nogging/state/testing/host-capacity.json (optional, per host, untracked)
+NOTE  agy not installed; only needed for the Antigravity agent path
+NOTE  Antigravity: no validated filesystem/network sandbox; sandbox requests refuse; quota gating uses the runtime /usage model-group buckets (unknown model mapping is unknown usage)
+NOTE  pi available
+NOTE  Pi: no OS isolation under any profile, by decision (no network or filesystem sandbox, none planned); restricted enforces the command floor, the openspec/ boundary, the mount fence and the guard's restricted denies, which are guard rules on Pi's tools, not an OS boundary; for OS isolation use Codex's restricted level or a VM or container around the whole host
+NOTE  Pi guard missing: <ROOT>/.pi/extensions/nogging-guard.ts; supervised wrapper refuses launch; restore the installed payload
+NOTE  canonical planning boundary: <ROOT>/.nogging/locks
+NOTE  canonical discovery acknowledgements: <ROOT>/.nogging/state/acknowledged-discoveries.json
+NOTE  orchestrator lock: free (<ROOT>/.nogging/locks/orchestrator.lock); no lock file
+NOTE  systemctl not available; orchestrator service state not checked
+NOTE  orchestrator diagnostics could not run: [Errno 2] No such file or directory: 'systemctl'
+NOTE  recover: 4 item(s) need attention — session-owned SPEC-b1, materialized-but-uncommitted gamma, orphan Bead, crashed session
+NOTE  external Claude parent lacks scoped supervised-launch rules in .claude/settings.json: Bash(./scripts/nogg session launch:*), Bash(./scripts/nogg session send:*), Bash(./scripts/nogg session kickoff:*), Bash(./scripts/nogg session stop:*), Bash(./scripts/nogg session list:*), Bash(./scripts/nogg session log:*), Bash(./scripts/nogg session watch:*); use a Nogging-supervised Lead/orchestrator (effective settings add these), or deliberately add the exact rules for a manual parent; no global mode change is needed
+NOTE  model-selection: codex drift not checked: the local Codex model catalog unavailable (<WORK>/home/.codex/models_cache.json is absent)
+NOTE  model-selection: antigravity drift not checked: `agy models` unavailable (agy is not installed)
+NOTE  pi provider anthropic is not_ready: tier routine falls back to zai meanwhile; tier standard falls back to zai meanwhile; tier complex falls back to openai-codex, zai meanwhile; to register it, run /login anthropic in Pi, or set ANTHROPIC_API_KEY
+NOTE  pi provider openai-codex is not_ready: tier routine falls back to anthropic, zai meanwhile; tier standard falls back to anthropic, zai meanwhile; tier complex falls back to zai meanwhile; to register it, run /login openai-codex in Pi (a ChatGPT subscription sign-in)
+NOTE  pi provider zai is not_ready: tiers routine, standard, complex have no other provider to fall back to; to register it, run /login zai in Pi, or set ZAI_API_KEY
+NOTE  model-selection: the installed table was researched on <DATE>, <N> days ago (review after 42); review it in a planning session against the vendors' current model lists (docs/nogging/model-selection.md). doctor changes nothing
+NOTE  quota observation (claude): missing statusline cache — opt in with nogg usage install-statusline (installs a capture wrapper as the statusLine in ~/.claude/settings.json; --dry-run previews it) — see https://jome92.github.io/nogging/usage-limits/#claude-usage-is-unknown-by-default
+NOTE  quota observation (pi): no Z.ai snapshot — run nogg usage --agent pi (or open Pi with the glm-usage extension) to refresh it
+NOTE  quota observation (codex): missing usage source (no rollout session metadata)
+NOTE  usage gate: claude usage is unknown — launches are admitted without known headroom (usage_gate.on_unknown=warn); set "deny" to block
+NOTE  usage gate: codex usage is unknown — launches are admitted without known headroom (usage_gate.on_unknown=warn); set "deny" to block
