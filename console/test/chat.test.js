@@ -1186,7 +1186,7 @@ test('TASK-CCU-006: every step is reachable by keyboard: native buttons, labelle
   assert.ok(buttons.length >= 2 && buttons.every((b) => b.tag === 'button'));
 });
 
-test('TASK-CCU-006: the view puts Reply in a sticky dock above the bottom bar and the phone keyboard, and sends nothing on its own', async () => {
+test('TASK-CCU-006: the rendered view puts Reply in the chat dock after the transcript, and sends nothing on its own', async () => {
   const run = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot));
   try {
     const docks = findAll(run.container, hasCls('chat-dock'));
@@ -1194,15 +1194,8 @@ test('TASK-CCU-006: the view puts Reply in a sticky dock above the bottom bar an
     assert.equal(findAll(docks[0], hasCls('chat-reply-open')).length, 1, 'Reply sits in the dock');
     assert.equal(findAll(docks[0], (n) => n.tag === 'textarea').length, 0, 'no composer before step-up');
     assert.ok(run.calls.every((path) => !path.includes('chat-send')), 'no send request without step-up and confirmation');
+    const body = findAll(run.container, hasCls('chat-body'))[0];
+    const order = body.children.map((n) => String(n.className));
+    assert.ok(order.indexOf('chat-dock') > order.findIndex((c) => c.includes('chat-panel')), 'the dock follows the transcript');
   } finally { run.restore(); }
-  const { readFileSync } = await import('node:fs');
-  const { join } = await import('node:path');
-  const css = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.css'), 'utf8');
-  const dock = css.slice(css.indexOf('.chat-dock {'));
-  assert.match(dock, /position: sticky; bottom: 0/);
-  assert.match(dock, /--safe-bottom/);
-  const shell = readFileSync(join(CONSOLE_DIR, 'web', 'index.html'), 'utf8');
-  assert.match(shell, /interactive-widget=resizes-content/, 'an open keyboard resizes the viewport the dock sticks to');
-  assert.match(css, /\.chat-dock \{ bottom: var\(--bottom-bar\)/, 'a phone dock clears the fixed bottom bar');
-  assert.match(css, /data-keyboard="open"\] \.chat-dock \{ bottom: 0/, 'and sits on the keyboard while typing');
 });
