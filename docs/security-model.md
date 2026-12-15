@@ -18,6 +18,15 @@ Existing configuration is merged where documented, and Nogging's hooks
 are composed into an active `.beads/hooks`, but any other `core.hooksPath` can
 prevent them from running.
 
+The composed `.beads/hooks` files call `scripts/hooks/<name>` from the live
+working tree, so the hook that runs is whatever the checked-out branch holds: a
+branch that edits `scripts/hooks/` changes the local guard for every commit and
+push made from that checkout. Local hooks are a convenience check, not a trust
+boundary; review a diff that touches `scripts/hooks/` like any other security
+change, and rely on CI for enforcement. `scripts/install-hooks` refuses a
+symlinked `.beads` or `.beads/hooks` directory and an unrecognized or
+symlinked hook file, and removes its temporary file when a write fails.
+
 The optional sync timer periodically reads OpenSpec and Beads state and can
 create local Git commits that mirror execution evidence. The optional
 orchestrator service keeps a Claude Code or Codex process alive (the operator selects which),
