@@ -2328,38 +2328,75 @@ class ChangeCompletion:
     blocking_ids: tuple[str, ...] = ()
     reason: str = ""
 
-def change_completion(change, tasks, issues, scope_tasks=None):
+@dataclass(frozen=True)
+class CompletionIndex:
+    """Each Bead classified once for every completion check of one call
+    (architecture-improvements-8 Decision 4): the first unusable Bead identity,
+    the invalid mappings, the mapped Beads by change and by task, all with their
+    position so a check still reports the reason the issue-order walk would."""
+    first_bad_id: int | None
+    by_id: dict
+    invalid: tuple
+    by_change: dict
+    by_task: dict
+
+def completion_index(issues):
+    by_id, invalid, by_change, by_task, first_bad = {}, [], {}, {}, None
+    for position, issue in enumerate(issues):
+        bid = str(issue_id(issue) or "")
+        if not bid or bid in by_id:
+            first_bad = position
+            break
+        by_id[bid] = issue
+        classified = classify_mapping(issue)
+        if classified.kind == "invalid":
+            invalid.append((position, classified))
+        elif classified.kind == "mapped":
+            entry = (position, classified, issue)
+            by_change.setdefault(classified.change, []).append(entry)
+            by_task.setdefault(classified.task, []).append(entry)
+    return CompletionIndex(first_bad, by_id, tuple(invalid), by_change, by_task)
+
+def change_completion(change, tasks, issues, scope_tasks=None, index=None):
     """Approved mapped tasks plus their explicit blocking dependency closure.
 
     Non-task follow-ups have no effect unless reachable through a blocking
-    edge. Unknown tracker/edge state cannot establish completion.
+    edge. Unknown tracker/edge state cannot establish completion. `index`
+    (from `completion_index(issues)`) lets a caller checking many changes
+    classify each Bead once.
     """
     approved = {task for task, info in tasks.items()
                 if info["change"] == change and (scope_tasks is not None or not info.get("archived"))
                 and (scope_tasks is None or task in scope_tasks)}
     if not approved:
         return ChangeCompletion(False, reason="no approved live tasks")
-    by_id, mapped = {}, {}
-    for issue in issues:
-        bid = str(issue_id(issue) or "")
-        if not bid or bid in by_id:
-            return ChangeCompletion(False, reason="ambiguous Bead identity")
-        by_id[bid] = issue
-        classified = classify_mapping(issue)
-        if classified.kind == "invalid":
-            if any(d.repository_wide or change in d.changes or approved.intersection(d.task_ids)
-                   for d in classified.diagnostics):
-                return ChangeCompletion(False, reason="invalid mapping affects change")
-        if classified.kind != "mapped":
+    if index is None:
+        index = completion_index(issues)
+    # The earliest failing Bead in issue order decides the reason, as one walk would.
+    failures = []
+    if index.first_bad_id is not None:
+        failures.append((index.first_bad_id, "ambiguous Bead identity"))
+    for position, classified in index.invalid:
+        if any(d.repository_wide or change in d.changes or approved.intersection(d.task_ids)
+               for d in classified.diagnostics):
+            failures.append((position, "invalid mapping affects change"))
+            break
+    for task in approved:
+        for position, classified, _issue in index.by_task.get(task, ()):
+            if classified.change != change:
+                failures.append((position, "task owner mismatch"))
+                break
+    mapped = {}
+    for position, classified, issue in index.by_change.get(change, ()):
+        if scope_tasks is not None and classified.task not in approved:
             continue
-        if classified.task in approved and classified.change != change:
-            return ChangeCompletion(False, reason="task owner mismatch")
-        if classified.change == change:
-            if scope_tasks is not None and classified.task not in approved:
-                continue
-            if classified.task not in approved or classified.task in mapped:
-                return ChangeCompletion(False, reason="missing or duplicate approved mapping")
-            mapped[classified.task] = issue
+        if classified.task not in approved or classified.task in mapped:
+            failures.append((position, "missing or duplicate approved mapping"))
+            break
+        mapped[classified.task] = issue
+    if failures:
+        return ChangeCompletion(False, reason=min(failures)[1])
+    by_id = index.by_id
     if set(mapped) != approved:
         return ChangeCompletion(False, reason="approved task not materialized")
     blocked = {str(issue_id(issue)) for issue in mapped.values() if issue.get("status") == "blocked"}
@@ -2400,7 +2437,9 @@ def change_completion(change, tasks, issues, scope_tasks=None):
 
 def archive_ready_changes(tasks, issues):
     changes = {info["change"] for info in tasks.values() if not info.get("archived")}
-    return sorted(change for change in changes if change_completion(change, tasks, issues).complete)
+    index = completion_index(issues)
+    return sorted(change for change in changes
+                  if change_completion(change, tasks, issues, index=index).complete)
 def materialize(change):
     tasks, issues, diagnostics, _warnings = mapping_audit()
     scoped_mapping_gate(diagnostics, target=change)
@@ -18340,8 +18379,17 @@ def materialized_change_state(names):
             if i < len(status):
                 dirty.add(status[i])     # a rename's source path follows its entry
             i += 1
+    # A change whose directory `HEAD` holds was committed: one `ls-tree` answers
+    # for all of them, and only the rest walk the history (architecture-improvements-8).
+    listed = run("git", "-c", "core.quotePath=false", "ls-tree", "-d", "--name-only", "HEAD",
+                 "openspec/changes/", check=False)
+    in_head = {line.rsplit("/", 1)[-1] for line in listed.stdout.splitlines()} if listed.returncode == 0 else set()
+    logged = set(names) & in_head
+    wanted = set(names) - logged
+    if not wanted:
+        return dirty, logged
+    rels = [f"openspec/changes/{name}" for name in sorted(wanted)]
     # Newest first: the walk stops as soon as every change is found.
-    logged, wanted = set(), set(names)
     with subprocess.Popen(["git", "-c", "core.quotePath=false", "log", "--format=", "--name-only", "--no-renames", "--full-history", "--cc",
                            "--", *rels], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           text=True, errors="replace") as walk:
