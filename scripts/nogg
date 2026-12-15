@@ -5144,6 +5144,8 @@ def session_records(directory=None):
 # (architecture-improvements-3 Decision 3). Each caller gets its own freshly parsed copy.
 _SESSION_RECORDS = {}
 RACY_RECORD_NS = 2_000_000_000
+# Bound at import: a test that swaps the `time` module for a fake clock keeps the racy check working.
+from time import time_ns as _record_clock_ns
 def _session_record(path, known):
     try:
         info = path.stat()
@@ -5160,7 +5162,7 @@ def _session_record(path, known):
         entry = (signature, text)
         # A "racy" record, changed within the clock step of this read, may change again
         # without a new signature: it is read afresh next time, as Git treats its index.
-        if time.time_ns() - info.st_mtime_ns > RACY_RECORD_NS:
+        if _record_clock_ns() - info.st_mtime_ns > RACY_RECORD_NS:
             known[path.name] = entry
         else:
             known.pop(path.name, None)
