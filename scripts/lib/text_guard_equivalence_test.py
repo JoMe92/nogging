@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+# Key-block markers are assembled at run time, so no literal here looks like a key.
+BEGIN = "-----" + "BEGIN "
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
@@ -16,7 +18,7 @@ import console_api_tickets as tickets  # noqa: E402
 import session_signals as signals  # noqa: E402
 
 # --- frozen before the change -------------------------------------------------------------
-OLD_PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+OLD_PRIVATE_KEY_RE = re.compile(BEGIN + r"[A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
 OLD_SECRET_PAIR_RE = re.compile(
     r"""(["']?[\w.-]{0,64}(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization)["']?"""
     r"""\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:basic|bearer|token)\s+\S+|\S+)""", re.I)
@@ -52,14 +54,14 @@ KNOWN = [
     "Authorization: Bearer abc.def", "bearer xyz", "https://user:pa55@example.org/x", "ssh://a:b@h",
     "api_key=letmein", "API-KEY: x", "password: 'quoted value'", 'TOKEN="double"', "passwd=hunter2",
     "private_key = basic abc", "my.credential:token zz", "Secret=", "x_token:", "client_secret= v",
-    "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----",
-    "-----BEGIN OPENSSH PRIVATE KEY-----\nunterminated", "-----BEGIN PRIVATE KEY----- end",
+    BEGIN + "RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----",
+    BEGIN + "OPENSSH PRIVATE KEY-----\nunterminated", BEGIN + "PRIVATE KEY----- end",
     "to\u212aen=kelvin pa\u017f\u017fword=longs", "someone.person@example.org", "TOKENS are fine", "The secretary", "tokenizer", "pass word",
     "\u200bzero\u202ewidth\tTab\r\nCRLF\x7fDEL\u2028sep\u0085nel", "ümlaut ✓ 日本語",
 ]
 ALPHABET = ("abcAZ019_-.:=@/ \n\t'\"\r\x00\u200b\u202e\u2029é" +
             "TOKEN secret Password api_key API-KEY private-key credential Authorization bearer basic "
-            "ghp_ sk- AKIA eyJ ://u:p@ -----BEGIN RSA PRIVATE KEY----- -----END RSA PRIVATE KEY-----")
+            "ghp_ sk- AKIA eyJ ://u:p@ " + BEGIN + "RSA PRIVATE KEY----- -----END RSA PRIVATE KEY-----")
 
 
 def generated(count=3000, seed=20261215):
