@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Medium checks for the nogg CLI bootstrap (scripts/lib/nogg_launch.py and the
+# help-only path of scripts/nogg): help prints the same usage with no project
+# state, the bytecode and help caches never change output or exit codes, and
+# commands that need project state behave as before. No wall-clock threshold.
+set -uo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+nogg="$root/scripts/nogg"
+tmp=$(mktemp -d); trap 'rm -r "$tmp"' EXIT
+empty="$tmp/empty"; mkdir -p "$empty"
+export XDG_CACHE_HOME="$tmp/cache" COLUMNS=100
+unset PYTHONDONTWRITEBYTECODE NOGGING_ROOT
+
+fail=0
+check() { local desc="$1"; shift; if "$@"; then echo "ok   - $desc"; else echo "FAIL - $desc"; fail=1; fi; }
+same() { [ "$1" = "$2" ] && cmp -s "$3" "$4"; } # <rc> <want-rc> <file> <want-file>
+
+groups=("--help" "session --help" "worktree -h" "bead --help")
+# Reference output: the plain interpreter, no launcher and no cache.
+for args in "${groups[@]}"; do
+  name=${args// /_}
+  # shellcheck disable=SC2086
+  NOGGING_ROOT="$empty" python3 "$nogg" $args >"$tmp/ref$name" 2>&1
+  check "reference '$args' exits 0 from an empty project root" test $? = 0
+done
+check "top-level usage lists the command groups" grep -q 'worktree' "$tmp/ref--help"
+
+for round in cold warm; do
+  for args in "${groups[@]}"; do
+    name=${args// /_}
+    # shellcheck disable=SC2086
+    (cd "$empty" && NOGGING_ROOT="$empty" "$nogg" $args) >"$tmp/out" 2>&1; rc=$?
+    check "$round: '$args' exits 0 with the reference usage" same "$rc" 0 "$tmp/out" "$tmp/ref$name"
+  done
+done
+check "help and bytecode caches live under XDG_CACHE_HOME" \
+  bash -c 'compgen -G "$0/nogging/bytecode/nogg-help-*" >/dev/null && compgen -G "$0/nogging/bytecode/*.marshal" >/dev/null' "$XDG_CACHE_HOME"
+
+# Errors keep exit code 2 and are never cached as help.
+for round in 1 2; do
+  NOGGING_ROOT="$empty" "$nogg" no-such-command --help >"$tmp/err" 2>&1; rc=$?
+  check "unknown command with --help exits 2 (run $round)" test "$rc" = 2
+  check "unknown command reports invalid choice (run $round)" grep -q 'invalid choice' "$tmp/err"
+done
+
+# A command that needs project state still reads it.
+NOGGING_ROOT="$empty" "$nogg" task-sizing >"$tmp/state" 2>&1; rc=$?
+check "task-sizing in an empty root still fails on the missing config" test "$rc" != 0
+check "task-sizing names the missing config" grep -q 'config.json' "$tmp/state"
+"$nogg" task-sizing >"$tmp/a" 2>&1; ra=$?
+python3 "$nogg" task-sizing >"$tmp/b" 2>&1; rb=$?
+check "task-sizing via the launcher matches the plain interpreter" same "$ra" "$rb" "$tmp/a" "$tmp/b"
+
+# A corrupt bytecode cache falls back to compiling; caching can be disabled.
+for f in "$XDG_CACHE_HOME"/nogging/bytecode/*.marshal; do printf 'junk' >"$f"; done
+"$nogg" task-sizing >"$tmp/c" 2>&1; rc=$?
+check "a corrupt bytecode cache falls back to a fresh compile" same "$rc" "$ra" "$tmp/c" "$tmp/a"
+XDG_CACHE_HOME="$tmp/off" PYTHONDONTWRITEBYTECODE=1 NOGGING_ROOT="$empty" "$nogg" --help >"$tmp/off.out" 2>&1; rc=$?
+check "PYTHONDONTWRITEBYTECODE still prints help" same "$rc" 0 "$tmp/off.out" "$tmp/ref--help"
+check "PYTHONDONTWRITEBYTECODE writes no cache" test ! -e "$tmp/off/nogging"
+
+# A copy of scripts/nogg without the launcher still runs (shell fallback).
+mkdir -p "$tmp/bare/scripts"; cp "$nogg" "$tmp/bare/scripts/nogg"
+NOGGING_ROOT="$empty" "$tmp/bare/scripts/nogg" --help >"$tmp/bare.out" 2>&1; rc=$?
+check "scripts/nogg without the launcher falls back to python3" same "$rc" 0 "$tmp/bare.out" "$tmp/ref--help"
+
+[ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
+exit "$fail"
