@@ -64,16 +64,17 @@ discovery.
 ### The CLI launcher
 
 `scripts/nogg` is a shell/Python polyglot that execs
-`scripts/lib/nogg_launch.py`. The launcher runs the CLI as `__main__` from a
-code object compiled once per source and interpreter and kept, with the
-`scripts/lib` modules and rendered help, in `<git-common-dir>/nogging/bytecode/`
-of the repository that holds the running copy, for every caller (a test run
-uses its private `NOGGING_BYTECODE_DIR`). It reads or writes no `__pycache__`
-under `scripts/`. Entry points that load `scripts/nogg` as a module do so with
-`nogg_launch.load_module`, which loads the launcher itself from source: the
-Claude write guard from the cache, and the boundary entry points (sandbox
-broker, session launcher, Antigravity guard, and `nogg task-tick-check`) from
-source with the cache off. The trust argument is in
+`scripts/lib/nogg_launch.py`. The launcher runs the CLI as `__main__`. For a
+caller at the lowest trust level only, it reuses a code object compiled once
+per source and interpreter. That code object is kept, with the `scripts/lib`
+modules and rendered help, in `<git-common-dir>/nogging/bytecode/` of the
+repository that holds the running copy, and each entry is authenticated with
+an HMAC under a per-user key. Every other caller compiles from source. The
+launcher reads or writes no `__pycache__` under `scripts/`. Entry points that
+load `scripts/nogg` as a module use `nogg_launch.load_module`, which compiles
+from source with the cache off: the Claude write guard, the sandbox broker,
+the session launcher and the Antigravity guard. `nogg task-tick-check` does
+the same. The trust argument is in
 [security-model.md](security-model.md#where-compiled-code-lives).
 
 ### Closed-Bead reconciliation

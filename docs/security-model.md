@@ -554,60 +554,66 @@ for `openspec/` and the commit hooks remain the boundaries for that metadata.
 ### Where compiled code lives
 
 `scripts/nogg` and its `scripts/lib` modules run through a launcher
-(`scripts/lib/nogg_launch.py`) that keeps compiled code and rendered help in
-`<git-common-dir>/nogging/bytecode/`, the Git common directory of the
-repository that holds the running copy. The repository is read from the
-running file's resolved path (`.git`, its `gitdir:` line and `commondir`),
-never from `GIT_DIR`, `GIT_COMMON_DIR` or the working directory, and no
-process starts. Every caller uses it: the operator, the Console service, the
-orchestrator and trusted, restricted and read-only sessions. A test run uses
-its own private directory instead (`NOGGING_BYTECODE_DIR`, only when it exists,
-is the user's and is mode 0700). `~/.cache/nogging/bytecode`, used before, is
-no longer read or written and may be deleted by hand.
+(`scripts/lib/nogg_launch.py`). The launcher can keep compiled code and
+rendered help in `<git-common-dir>/nogging/bytecode/`, the Git common
+directory of the repository that holds the running copy. It finds the
+repository by reading the running file's `.git`, its `gitdir:` line and
+`commondir`. It never uses `GIT_DIR`, `GIT_COMMON_DIR` or the working
+directory, and it starts no process. A test run uses its own private directory
+(`NOGGING_BYTECODE_DIR`), but only when that directory exists, belongs to the
+user and is mode 0700.
 
-Nothing is read from or written to a `__pycache__` under `scripts/`: library
-modules always load through the launcher, and compiled files already in the
-working tree are ignored. Entries are keyed on the source's SHA-256 and the
-interpreter; one loads only from a user-owned directory no one else can write
-(parents checked), and only as a regular, singly linked, user-owned file. Any
-cache problem, a missing or read-only Git directory included, compiles from
-source; `PYTHONDONTWRITEBYTECODE` turns the cache off.
+**Who loads an entry.** Only a caller already at the lowest trust level
+(`NOGG_SESSION_AUTHORITY=restricted` or `CODEX_SANDBOX`) reads or writes the
+cache. Every other caller compiles from source on every call and never loads
+an entry another process wrote: the operator, the orchestrator, the Console
+service, a trusted session and an operator test run. Setting a variable only
+affects the setter's own child processes, so a session cannot make a
+higher-trust caller use the cache.
 
-**Trust argument.** Whoever can write the Git common directory can plant an
-entry; that is every session that commits, at every trust level. The same
-writer can already put code into `.git/config` (`core.fsmonitor`) or a hook,
-which runs with the rights of whoever next runs Git there, and `nogg` itself
-runs `git status`. So an entry reaches no caller that Git's configuration does
-not already reach. For a restricted Codex session the reach shrinks: it can
-write the Git directory but not `~/.cache`, where entries used to live.
+Why not everyone: a restricted Codex session working in a linked worktree can
+write the Git common directory but not the main checkout's `scripts/`. Codex's
+`workspace-write` sandbox lets it read every file. A shared cache would let it
+plant code under the digest of the main checkout's `scripts/nogg`, and the
+Console or a trusted Lead would then run that code. An HMAC does not close
+this gap: a session that can read the key can forge an entry.
 
-A same-uid session without OS isolation (Pi `restricted`, a Claude shell) can
-write the cache directory: the design does not claim otherwise. It holds
-because such a session can equally write what the cache only mirrors: the
-`scripts/nogg` and `scripts/lib` sources every caller runs, `.git/config` and
-the hooks. A planted entry therefore grants it nothing it lacks. The
-environment decides no trust: the only variable read is `NOGGING_BYTECODE_DIR`,
-which reaches only the setter's own children and is used only when the
-directory is the user's and mode 0700; no variable can turn a boundary entry
-point's cache back on. Every doubt (no Git directory, a foreign owner, group
-or other write, a link, a non-regular file, a read error) fails closed to a
-compile from source.
+**Authenticated entries.** Every entry carries an HMAC-SHA256 over its name
+(kind, interpreter tag, source digest) and its bytes, under a per-user key in
+`~/.local/state/nogging/bytecode.key`. That key is a mode 0600 file outside
+every Git directory and every Codex writable root. The restricted Claude
+profile denies `Read`, `Edit` and `Write` on it. An unauthenticated or forged
+entry is never run, nor is a genuine entry moved to another source's name. If
+the key is missing, has the wrong length, is a link, is readable or writable by
+anyone but the user, or cannot be created, the cache is off.
 
-**Boundary entry points compile from source.** Where that equivalence does not
-hold, the paths that run Git with hooks and `core.fsmonitor` turned off, no
-compiled file is read or written: the OpenSpec sandbox broker
-(`scripts/openspec-sandbox`), the commit hook's `nogg task-tick-check`, every
-load in the session launcher (`scripts/session-launch`: the Codex sandbox
-policy, the floor and the Antigravity launch) and the Antigravity guard
-(`scripts/hooks/agy-guard`). Each such load costs one compile (about 1 s on the
-delivery host). The Claude write guard uses the cache: it is an early signal,
-and the OpenSpec mount fence is the wall for supervised sessions.
+**Fail closed.** Any problem means a compile from source. That covers a
+missing or read-only Git directory, a directory that someone other than the
+user owns or that group or others can write, a link, a non-regular file and a
+read error. `PYTHONDONTWRITEBYTECODE` turns the cache off. Nothing is read
+from or written to a `__pycache__` under `scripts/`: library modules always
+load through the launcher, and compiled files already in the working tree are
+ignored.
 
-**Residual.** A session that can write the Git directory can change what a
-later `nogg` call runs, as it can with Git's own configuration, and a planted
-entry cannot be told from a real one by looking at it. OS isolation (Codex
-`restricted`, or a VM or container) is what limits that write. The cache is therefore a
-trust boundary of its own, not one that adds nothing.
+**Write guard and boundary entry points compile from source.** These read and
+write no compiled file:
+
+- the Claude write guard (`scripts/hooks/pre-tool-use-openspec-guard`);
+- the OpenSpec sandbox broker (`scripts/openspec-sandbox`);
+- the commit hook's `nogg task-tick-check`;
+- every load in the session launcher (`scripts/session-launch`);
+- the Antigravity guard (`scripts/hooks/agy-guard`).
+
+Each load costs one compile, about 1 s on the delivery host.
+
+**Residual.** A restricted session can still plant an entry, but only another
+restricted caller runs it, and that caller is already at the lowest trust
+level. Pi has no OS isolation, by documented decision (see the table of
+profiles). Its shell, like a restricted Claude session's shell, can read the
+key and write the Git directory, the sources and Git's own configuration.
+Against such a session the cache adds nothing the session could not already
+do. OS isolation (Codex `restricted`, or a VM or container) is what limits
+those writes.
 
 ## The retired dashboard
 
