@@ -87,6 +87,12 @@ record sf-trusted trusted $$
 NOGG_SESSION_NAME=sf-trusted "$nogg" token-usage sync >"$out" 2>&1 && bad "sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "trusted session (ancestry) passes authority" || bad "trusted text"; }
 rm "$root/.nogging/state/sessions/sf-trusted.json"
+# Decision 3: an unproven caller outside the recorded host PID namespace is no operator.
+mkdir -p "$root/.nogging/locks"
+echo '{"pid": 1, "pid_ns": "pid:[1]"}' >"$root/.nogging/locks/orchestrator.lock"
+refused "unproven caller in another PID namespace" "not the host's" -u NOGG_SESSION_NAME
+[[ ! -e "$root/.nogging/state/sync-status.json" ]] && ok "foreign-namespace refusal writes no sync status" || bad "sync status written"
+rm "$root/.nogging/locks/orchestrator.lock"
 "$nogg" token-usage sync >"$out" 2>&1 && bad "operator sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "operator passes authority" || bad "operator text"; }
 
