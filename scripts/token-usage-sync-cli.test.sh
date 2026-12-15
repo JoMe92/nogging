@@ -88,12 +88,27 @@ NOGG_SESSION_NAME=sf-trusted "$nogg" token-usage sync >"$out" 2>&1 && bad "sync 
   || { grep -qF "no local usage store yet" "$out" && ok "trusted session (ancestry) passes authority" || bad "trusted text"; }
 rm "$root/.nogging/state/sessions/sf-trusted.json"
 # Decision 3: an unproven caller outside the recorded host PID namespace is no operator.
-mkdir -p "$root/.nogging/locks"
-# a live holder (this shell) whose recorded namespace is not ours
-python3 -c 'import json,os,sys; p=os.getppid(); s=open(f"/proc/{p}/stat").read().rsplit(")",1)[1].split()[19]; print(json.dumps({"pid": p, "pid_start": s, "pid_ns": "pid:[1]"}))' >"$root/.nogging/locks/orchestrator.lock"
-refused "unproven caller in another PID namespace" "not the host's" -u NOGG_SESSION_NAME
-[[ ! -e "$root/.nogging/state/sync-status.json" ]] && ok "foreign-namespace refusal writes no sync status" || bad "sync status written"
-rm "$root/.nogging/locks/orchestrator.lock"
+# A live host launch (a keeper process its record verifies) vouches for this namespace, so the
+# operator below passes even when the suite itself runs fenced.
+sleep 600 & keeper=$!
+trap 'kill "$keeper" 2>/dev/null; chmod -R u+rwx "$work" 2>/dev/null || true; rm -f "$out" "$err"; rm -r "$work"' EXIT
+python3 - "$root/.nogging/state/sessions/sf-host.json" "$keeper" <<'PY'
+import json, os, sys
+path, pid = sys.argv[1:3]
+start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+ns = os.readlink("/proc/self/ns/pid")
+json.dump({"name": "sf-host", "role": "lead", "agent": "claude", "state": "running", "profile": "restricted",
+           "session_pid": int(pid), "session_pid_start": start, "session_pid_ns": ns, "launcher_pid_ns": ns,
+           "started_at": "2026-10-11T10:00:00+00:00", "working_dir": "/nonexistent"}, open(path, "w"))
+PY
+if unshare --user --map-current-user --pid --fork true 2>/dev/null; then
+  if env -u NOGG_SESSION_NAME unshare --user --map-current-user --pid --fork "$nogg" token-usage sync >"$out" 2>&1; then
+    bad "unproven caller in another PID namespace should be refused"
+  else grep -qF "not the host's" "$out" && ok "unproven caller in another PID namespace refused" || bad "namespace refusal text"; fi
+  [[ ! -e "$root/.nogging/state/sync-status.json" ]] && ok "foreign-namespace refusal writes no sync status" || bad "sync status written"
+else
+  ok "foreign-namespace case skipped: this host allows no unprivileged PID namespace"
+fi
 "$nogg" token-usage sync >"$out" 2>&1 && bad "operator sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "operator passes authority" || bad "operator text"; }
 
