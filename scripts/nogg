@@ -1,8 +1,14 @@
-#!/usr/bin/env python3
-"""Small deterministic bridge between OpenSpec and Beads.
-
-It intentionally contains no LLM call and makes no semantic product decision.
-"""
+#!/bin/sh
+""":"
+# Shell half of a sh/Python polyglot: run through the cached-bytecode launcher
+# (scripts/lib/nogg_launch.py) so a call skips compiling this large file again.
+# `python3 scripts/nogg` and imports read the lines below as a string literal.
+here=$(dirname -- "$0")
+if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 "$here/lib/nogg_launch.py" "$0" "$@"; fi
+exec python3 "$0" "$@"
+":"""
+# Small deterministic bridge between OpenSpec and Beads.
+# It intentionally contains no LLM call and makes no semantic product decision.
 from __future__ import annotations
 
 import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
@@ -74,11 +80,21 @@ def canonical_repository_state(cwd):
             "locks_dir": str(main / ".nogging/locks"),
             "config_path": str(main / ".nogging/config.json")}
 
-CFG = json.loads((ROOT / ".nogging/config.json").read_text())
+def help_only_argv(argv):
+    """True when argv only asks for usage (`nogg [group ...] -h|--help`): no state is needed."""
+    if "--" in argv or not any(arg in ("-h", "--help") for arg in argv):
+        return False
+    return all(arg in ("-h", "--help") or not arg.startswith("-") for arg in argv)
+# A help-only call prints the same usage without reading repository state, so it
+# also works from an empty project root and skips the Git probes below.
+HELP_ONLY = __name__ == "__main__" and help_only_argv(sys.argv[1:])
+CFG = {} if HELP_ONLY else json.loads((ROOT / ".nogging/config.json").read_text())
 LOCKS, STATE, REPORTS = (ROOT / ".nogging/locks", ROOT / ".nogging/state", ROOT / ".nogging/reports")
 # Planning and orchestrator singleton state belongs to the main checkout.
 # Other session, sync, report and allocation state remains checkout-local.
 try:
+    if HELP_ONLY:
+        raise RuntimeError("help-only call reads no repository state")
     ORCHESTRATOR_HOME = Path(canonical_repository_state(ROOT)["main_checkout"])
 except RuntimeError:
     # Pure helper tests can import this module without a Git checkout. The
