@@ -100,6 +100,21 @@ class ScheduleTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, rf"^{key}:"):
                 parse_schedule(spec)
 
+    def test_short_horizons_answer_as_the_broad_scan(self):
+        import loop_schedule
+        from datetime import timedelta
+        specs = [schedule(every="5h", start="02:07"), schedule(every="15m", start="00:00", windows=["22:00-02:00"]),
+                 {"timezone": "Europe/Berlin", "at": ["02:30"], "days": ["sun"]},
+                 schedule(every="3d", start="2026-01-01T06:00"), schedule(every="2w", start="2026-01-05T09:00"),
+                 {"timezone": "America/New_York", "every": "1h", "start": "00:30", "days": ["mon", "fri"]}]
+        for spec in specs:
+            for after in ("2026-03-29T00:59:00Z", "2026-10-31T23:00:00Z", "2026-12-31T23:59:59Z"):
+                parsed, start = parse_schedule(spec), instant(after)
+                broad = loop_schedule._slots_between(parsed, start, start + timedelta(days=370))
+                for count in (1, 3, 5):
+                    with self.subTest(spec=spec, after=after, count=count):
+                        self.assertEqual(next_slots(spec, start, count), broad[:count])
+
 
 if __name__ == "__main__":
     unittest.main()
