@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.28.0] - 2026-12-15
+
+### Added
+
+- Open a ticket in the Console on a **Nächster Schritt** card that holds the next action with the section's own control; Board cards of human tickets show task progress, a running Lead and CI badges, and Chat shows a read-only **Läuft gerade** strip. (CAX-003, PR #866)
+- Add **Ideen** to the Console phone bar (Chat · Wartet auf dich · Arbeit · Ideen · Mehr) and a **Neue Idee** form that takes an idea to a planner draft or a prefilled New ticket form; `#/planner/new?q=` prefills the idea as text and never acts. (CAX-002, PR #868)
+
+### Changed
+
+- Make **Wartet auf dich** the one Console list for decisions, reviews and failures; old Inbox and Reviews addresses open it with the matching row expanded, and dismissals and deferrals are held per enrolled owner across devices. (CAX-001, PR #867)
+- Run `writer-check`, `task-tick-check` and `fast-lane-check` from small `scripts/lib` modules without compiling `scripts/nogg`; every `nogg` command starts as `python3 -I -B`. (AIE-002, PR #865)
+
 ## [3.27.0] - 2026-12-15
 
 ### Added
