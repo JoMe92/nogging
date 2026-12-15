@@ -26,7 +26,7 @@ After kickoff:
    `Tests: none (<reason>)` for documentation, and a `Check:` that names the
    suites it affects, never the full suite (`validate` and `materialize`
    refuse it on a new task); see `docs/testing-policy.md`.
-4. Validate the planning artifacts with `./scripts/nogg validate` and
+4. Validate the planning artifacts with `./scripts/nogg validate <change>` and
    `openspec validate <change> --strict --no-interactive`, naming the change;
    never a bare `openspec validate`. Commit as the planning writer with the
    `Nogging-Writer: planning` trailer **before** materialization.

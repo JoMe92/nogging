@@ -19,6 +19,15 @@ other = D('missing-task', 'SPEC-b maps missing task TASK-B-9', ('SPEC-b',), ('be
 blocking, left_out = m.scoped_mapping_selection([wide, mine, other], target='alpha')
 assert blocking == [wide, mine] and left_out == [other], (blocking, left_out)
 
+# --- the planning prompts name the change (the wording is the contract) -------
+for prompt in ('.claude/commands/plan.md', '.codex/prompts/plan.md', '.pi/prompts/plan.md',
+               'templates/antigravity/skills/nogging-plan/SKILL.md', '.nogging/launch-prompts/planning.md'):
+    text = (source/prompt).read_text()
+    assert './scripts/nogg validate <change>`' in text, prompt
+for prompt in ('.claude/commands/plan.md', '.codex/prompts/plan.md', 'templates/antigravity/skills/nogging-plan/SKILL.md'):
+    # The archive step keeps the bare validate: it checks the merged specs of the repository.
+    assert 'run `scripts/nogg validate` and resolve' in (source/prompt).read_text(), prompt
+
 # --- medium: a temporary repository with two changes and a stub bd -------------
 def bead(bid, change, task=None, status='open'):
     labels = ['openspec:change:'+change] if change else []

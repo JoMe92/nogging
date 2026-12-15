@@ -121,7 +121,7 @@ The manual sequence is the same flow, with both ids in kebab-case:
 cd <printed planning worktree path>
 ./scripts/nogg plan-begin
 # Author the OpenSpec change: stable TASK-... IDs in tasks.md, each task a vertical slice tagged [~N loc].
-./scripts/nogg validate
+./scripts/nogg validate <change-name>
 NOGGING_WRITER=planning git commit -m "docs(openspec): <summary>"  # commit as the planning writer before materialize
 ./scripts/nogg materialize <change-name>
 bd dep add <blocked-id> <blocker-id>   # wire the dependencies explicitly

@@ -77,7 +77,7 @@ clean, integrated worktree with `./scripts/nogg worktree cleanup <record>` from
 the surviving canonical checkout. If cleanup refuses, it does not retry, force
 it or delete files: it reports the hand-off, `./scripts/nogg session stop
 <name>`, then `./scripts/nogg worktree cleanup <record>` from the canonical
-checkout, and stops. Validation names the change: `./scripts/nogg validate`
+checkout, and stops. Validation names the change: `./scripts/nogg validate <change>`
 plus `openspec validate <change> --strict --no-interactive`, never a bare
 `openspec validate`. The commit precedes `materialize` so a crash between them never leaves Beads
 without a committed spec. Stop, cleanup and recovery never release another
