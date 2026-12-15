@@ -320,6 +320,31 @@ class CompactionTests(unittest.TestCase):
         self.assertEqual(seen, ['busy'])
 
 
+class DrainAuthorityTests(unittest.TestCase):
+    """TASK-AIT-001: `collect --drain` is the operator's or the orchestrator's."""
+
+    def run_drain(self, rec):
+        import argparse
+        args = argparse.Namespace(usage_command='collect', drain=True, json=False, session=None)
+        with mock.patch.object(nogg, 'calling_session_record', return_value=rec), \
+                mock.patch.object(nogg, 'session_records', return_value=[]), \
+                mock.patch.object(nogg, 'collect_store', side_effect=AssertionError('store accessed')) as store:
+            try:
+                nogg.token_usage_command(args)
+            except AssertionError:
+                pass
+        return store.called
+
+    def test_a_lead_is_refused_before_store_access(self):
+        rec = {'name': 'sf-lead-x', 'role': 'lead', 'profile': 'trusted'}
+        with self.assertRaisesRegex(RuntimeError, 'operator or the orchestrator'):
+            self.run_drain(rec)
+
+    def test_the_operator_and_the_orchestrator_reach_the_store(self):
+        self.assertTrue(self.run_drain(None))
+        self.assertTrue(self.run_drain({'name': 'nogg-orchestrator-x', 'role': 'orchestrator'}))
+
+
 @unittest.skipUnless(shutil.which('dolt'), 'embedded Dolt not installed')
 class DoltTests(unittest.TestCase):
     def setUp(self):
