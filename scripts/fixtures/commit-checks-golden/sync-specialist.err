@@ -1,0 +1,1 @@
+writer-check: refused: the sync writer is claimed by a specialist, which never commits; nothing was committed and the index is untouched

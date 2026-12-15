@@ -1,0 +1,1 @@
+writer-check: refused: the sync writer has no running sync operation for this checkout (only `nogg sync` commits as the sync writer); nothing was committed and the index is untouched

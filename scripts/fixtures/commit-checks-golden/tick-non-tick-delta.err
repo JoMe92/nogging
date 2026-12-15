@@ -1,0 +1,1 @@
+task-tick-check: refused: the staged OpenSpec change is more than one modified file: M openspec/changes/fix/design.md, M openspec/changes/fix/tasks.md; nothing was committed and the index is untouched
