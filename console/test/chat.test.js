@@ -1241,3 +1241,91 @@ for (const [viewport, phone] of [['desktop', false], ['narrow phone', true]]) {
     }
   });
 }
+
+// TASK-CCL-001: the rendered Chat is chat-first on desktop and phone. A pane reports a fixed
+// scroll geometry so the opening position and the phone follow rule are observable.
+const ccl = (cursor, text) => ({ cursor, sender: cursor % 2 ? 'agent' : 'owner', text, time: STAMP });
+const cclSnapshot = { identity: chatIdentity, first: ccl(1, 'hello'), latest: ccl(3, 'third'),
+  messages: [ccl(1, 'hello'), ccl(2, 'second'), ccl(3, 'third')], cursor: 3, floor: 1, truncated: false };
+
+async function renderChatFirst(phone, events) {
+  Object.defineProperty(FakeNode.prototype, 'scrollHeight', { configurable: true, get() { return 800; } });
+  FakeNode.prototype.clientHeight = 100;
+  const scrolls = [];
+  FakeNode.prototype.scrollTo = function scrollTo(value) { scrolls.push(value); };
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path.includes('/events?') ? chatOk(events.shift())
+    : path === '/api/v1/sessions' ? chatOk({ groups: { orchestrator: [] } }) : chatOk(cclSnapshot)), { phone });
+  const restore = run.restore;
+  run.restore = () => {
+    restore();
+    delete FakeNode.prototype.scrollHeight;
+    delete FakeNode.prototype.clientHeight;
+    delete FakeNode.prototype.scrollTo;
+  };
+  return { ...run, scrolls, pane: findAll(run.container, hasCls('chat-pane'))[0],
+    header: findAll(run.container, hasCls('chat-header'))[0] };
+}
+
+for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
+  test(`TASK-CCL-001: ${viewport} Chat has a compact header and the transcript, not a summary stack, before the dock`, async () => {
+    const run = await renderChatFirst(phone, []);
+    try {
+      const view = findAll(run.container, hasCls('chat-view'))[0];
+      assert.equal(run.container.children.length, 1, 'one chat-first column');
+      assert.equal(view.children[0], run.header, 'the header comes first');
+      assert.equal(findAll(run.header, hasCls('chat-switcher-select')).length, 1, 'the switcher is in the header');
+      assert.match(textOf(findAll(run.header, hasCls('chat-read-status'))[0]), /Keine ungelesenen Nachrichten/);
+      assert.equal(findAll(run.header, (n) => n.tag === 'h1').length, 1);
+      assert.equal(findAll(run.header, hasCls('chat-details-link'))[0].getAttribute('href'), '#/session/nogg-orchestrator-x');
+      assert.equal(findAll(run.container, hasCls('chat-boundary')).length, 0, 'no first/latest summary card');
+      assert.doesNotMatch(textOf(run.container), /Erste Nachricht|Nur lesbares Transkript/);
+      const body = findAll(view, hasCls('chat-body'))[0];
+      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-dock'], 'transcript, then the docked composer');
+      const panel = body.children[0];
+      assert.ok(panel.children.at(-1) === run.pane, 'the pane is the last, expanding region of the transcript');
+      assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 1);
+      assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
+      assert.equal(run.pane.scrollTop, 800, 'opening shows the newest loaded message');
+      const dock = body.children[1];
+      assert.equal(findAll(dock, hasCls('chat-reply-open')).length, 1, 'the gated Reply stays in the dock');
+      assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 0, 'no composer before step-up');
+    } finally { run.restore(); }
+  });
+}
+
+test('TASK-CCL-001: a phone at the latest message follows smoothly; reading older history keeps the anchor', async () => {
+  const run = await renderChatFirst(true, [
+    { messages: [ccl(4, 'fourth')], cursor: 4 },
+    { messages: [ccl(5, 'fifth')], cursor: 5 },
+  ]);
+  try {
+    run.pane.scrollTop = 700;
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.scrolls.at(-1), { top: 800, behavior: 'smooth' }, 'already at latest: follow smoothly');
+    assert.match(textOf(run.header), /Keine ungelesenen Nachrichten/, 'the followed message is read');
+    const seen = run.scrolls.length;
+    run.pane.scrollTop = 120;
+    await run.tick();
+    await run.settle();
+    assert.equal(run.scrolls.length, seen, 'no follow while reading older history');
+    assert.equal(run.pane.scrollTop, 120, 'the reading anchor is preserved');
+    assert.match(textOf(run.header), /1 ungelesene Nachricht/);
+    const items = run.pane.children[0].children;
+    const marker = items.findIndex((n) => n.className.includes('chat-unread-marker'));
+    assert.equal(items[marker + 1].getAttribute('data-message-cursor'), '5', 'the inline divider precedes the unread message');
+    assert.ok(!findAll(run.container, hasCls('chat-jump-latest'))[0].hasAttribute('disabled'));
+  } finally { run.restore(); }
+});
+
+test('TASK-CCL-001: on desktop a new message never moves the reader and stays unread', async () => {
+  const run = await renderChatFirst(false, [{ messages: [ccl(4, 'fourth')], cursor: 4 }]);
+  try {
+    run.pane.scrollTop = 700;
+    await run.tick();
+    await run.settle();
+    assert.equal(run.scrolls.length, 0);
+    assert.equal(run.pane.scrollTop, 700);
+    assert.match(textOf(run.header), /1 ungelesene Nachricht/);
+  } finally { run.restore(); }
+});
