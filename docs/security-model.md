@@ -600,7 +600,8 @@ write no compiled file:
 
 - the Claude write guard (`scripts/hooks/pre-tool-use-openspec-guard`);
 - the OpenSpec sandbox broker (`scripts/openspec-sandbox`);
-- the commit hook's `nogg task-tick-check`;
+- the commit hooks' `nogg writer-check`, `nogg task-tick-check` and `nogg
+  fast-lane-check`;
 - every load in the session launcher (`scripts/session-launch`);
 - the Antigravity guard (`scripts/hooks/agy-guard`).
 
@@ -611,6 +612,19 @@ the path beside the hook, and write no compiled file. The CLI imports the same
 functions, so both take one decision. When the module is missing or fails to
 load, the Claude guard blocks with its boundary message and the Antigravity
 guard denies.
+
+The three commit checks do not compile `scripts/nogg` either. For their plain
+form (`writer-check planning|sync`, `task-tick-check`, `fast-lane-check
+<bead>`), the launcher runs the check from its own module beside it:
+`scripts/lib/writer_check.py`, `task_tick.py` or `fast_lane.py`, with
+`plan_records.py`, `openspec_guard.py`, `ceremony.py` and `writer_authority.py`
+as siblings. Each is compiled from source with no cache entry read or written,
+whoever calls, and a compiled file in `scripts/lib/__pycache__` is never run.
+Help, a usage error, a copy without the module and a configuration that cannot
+be read still go to `scripts/nogg`. The installed hooks keep calling `"$nogg"
+<command>`, so hooks installed before this change gain too. `task-done`, `sync`
+and the tick writer import the same functions, so writer and check share one
+record format.
 
 **Residual.** A restricted session can still plant an entry, but only another
 restricted caller runs it, and that caller is already at the lowest trust

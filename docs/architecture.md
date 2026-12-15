@@ -463,7 +463,10 @@ string alone confers no authority: `NOGGING_WRITER` only names which check
   to it, so a stray claim grants nothing.
 
 Every refusal leaves the index as it was. The check is local only, not run in
-CI, and `git commit --no-verify` skips it.
+CI, and `git commit --no-verify` skips it. `writer-check` and `task-tick-check`
+decide in `scripts/lib/writer_check.py` and `scripts/lib/task_tick.py`, which
+the launcher runs compiled from source without compiling `scripts/nogg`;
+`sync`, `task-done` and the tick writer import the same record formats.
 
 **3. `commit-msg` (result invariant, Git).**
 `scripts/hooks/commit-msg` checks the subject line: Conventional Commit shape
@@ -480,7 +483,11 @@ update is also exempt from the Beads-ID token: its subject starts with
 `chore(deps` and its body carries Dependabot's own
 `Signed-off-by` trailer naming `dependabot[bot]` (nothing else
 qualifies). The rejection names the rule
-and both exemption forms. This is proof at the result: execution work that
+and both exemption forms. For a commit that names a Bead and stages something,
+the hook also runs `nogg fast-lane-check <bead>`, which the launcher serves from
+`scripts/lib/fast_lane.py` without compiling `scripts/nogg`; under the default
+`always-full` mode it decides from the configuration alone and starts no `bd`.
+This is proof at the result: execution work that
 touched `openspec/` cannot land without either a Beads ID that ties it to
 claimed work or the writer exemption the boundary governs. The token is checked
 for shape only — the hook does not confirm the ID exists or is claimed — and
@@ -490,7 +497,8 @@ exemption; the `twb-guard` section of `scripts/nogg.test.sh` covers the `PreTool
 (openspec/ block, the sentinel, a stale planning lock, a path outside
 `openspec/`); `scripts/hooks/pre-commit.test.sh` covers the task-done tick and
 `scripts/hooks/pre-commit-writer.test.sh` the planning and sync writers through
-installed hooks.
+installed hooks; `scripts/hooks/commit-checks-poisoned.test.sh` shows the
+installed hooks deciding the same commits when `scripts/nogg` itself cannot run.
 
 The two hooks answer different questions. `pre-commit` decides at commit time,
 from live state, whether *this* writer may change the plan now. `commit-msg`
