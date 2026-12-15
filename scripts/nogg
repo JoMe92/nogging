@@ -8050,15 +8050,22 @@ def calling_session_record(records=None, purpose="remote usage operations"):
         raise RuntimeError(f"session {name} is {'not running this process' if known else 'not a known supervised session'}"
                            f"; cannot prove its authority, refusing {purpose}")
     return None
-def require_host_operator(records, purpose):
+def _host_owned_file(path):
+    """A regular file of this user that nobody else may write: only such a file may vouch."""
+    try:
+        st = Path(path).lstat()
+    except OSError:
+        return False
+    return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+def require_host_operator(sessions_dir, purpose):
     """An unproven caller is the operator only in the host's PID namespace (design Decision 3
-    of architecture-improvements-2); otherwise this raises naming the remedy."""
+    of architecture-improvements-2); otherwise this raises naming the remedy. `sessions_dir`
+    is the session store to read (None: this checkout's)."""
+    records = [rec for path, rec in session_records(sessions_dir) if _host_owned_file(path)]
     lock_path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
     lock = None
     try:
-        st = lock_path.lstat()
-        # Only a regular file of this user that nobody else may write can vouch.
-        if stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022:
+        if _host_owned_file(lock_path):
             lock = json.loads(lock_path.read_text())
     except (OSError, ValueError):
         lock = None
@@ -8091,7 +8098,7 @@ def require_usage_sync_authority():
     records = [r for _, r in session_records()]
     rec = calling_session_record(records)
     if rec is None:
-        return require_host_operator(records, "remote usage operations")
+        return require_host_operator(None, "remote usage operations")
     if rec.get("role") == "orchestrator" or rec.get("floor_lifted") or rec.get("profile") == "trusted":
         return rec.get("name")
     raise RuntimeError(f"token-usage sync/import needs trusted operator or orchestrator authority; session "
@@ -17378,7 +17385,7 @@ def _pause_authority(command):
                            f"({record.get('role')}); only the Orchestration Agent may {command} automation")
     if ROOT.resolve() != ORCHESTRATOR_HOME.resolve():
         raise RuntimeError(f"nogg {command} runs only in the main checkout: {ORCHESTRATOR_HOME}")
-    return record.get("name") if record else require_host_operator(records, f"nogg {command}")
+    return record.get("name") if record else require_host_operator(orchestrator_sessions_dir(), f"nogg {command}")
 def _known_loops():
     dispatch_module()
     import loop_config
@@ -21305,7 +21312,7 @@ def main():
                 # The systemd timer's tick keeps its behaviour (feature freeze); it already
                 # refuses every supervised session below.
                 if record is None and args.loop_command != "tick":
-                    require_host_operator(canonical_sessions, "loop management")
+                    require_host_operator(orchestrator_sessions_dir(), "loop management")
             if args.loop_command == "tick":
                 if record is not None:
                     raise RuntimeError("nogg loop tick is refused inside every supervised session")
