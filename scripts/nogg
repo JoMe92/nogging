@@ -19238,6 +19238,94 @@ def validate_change(change):
         print(f"OK  {change}: nothing about this change fails")
     return 1 if fails else 0
 
+GIT_HOOK_NAMES = ("pre-commit", "commit-msg", "pre-push", "pre-rebase")
+NOGG_HOOK_BLOCK_BEGIN = "# --- BEGIN NOGGING HOOK v1 ---"
+
+
+def classify_git_hooks(layout, hooks_dir, installed, reference, committed=None):
+    """(warnings, notes) about Nogging's Git hooks where Git reads them. Pure.
+
+    `layout` is one of the three `scripts/install-hooks` distinguishes: "default"
+    (the repository's own hooks directory, holding copies of scripts/hooks/),
+    "beads" (core.hooksPath is this checkout's .beads/hooks, composed with a
+    Nogging block) or "other" (any other core.hooksPath). `installed`,
+    `reference` and `committed` map a hook name to its text, or None when the
+    file is missing (committed: untracked). Current hooks give nothing."""
+    committed = committed or {}
+    absent, differing, drifted = [], [], []
+    for name in GIT_HOOK_NAMES:
+        text = installed.get(name)
+        if layout == "default":
+            if text is None:
+                absent.append(name)
+            elif reference.get(name) is not None and text != reference[name]:
+                differing.append(name)
+            continue
+        if text is None or NOGG_HOOK_BLOCK_BEGIN not in text:
+            absent.append(name)
+        if layout == "beads" and committed.get(name) is not None and text != committed[name]:
+            drifted.append(name)
+    warnings, notes = [], []
+    if absent:
+        what = ", ".join(absent)
+        if layout == "other":
+            warnings.append(f"git hooks: Git reads hooks from core.hooksPath {hooks_dir}, where {what} "
+                            "lacks the Nogging block, so Nogging's commit-time checks do not run; "
+                            "call scripts/hooks/ from there or clear core.hooksPath, "
+                            "see docs/installation.md (core.hooksPath)")
+        else:
+            warnings.append(f"git hooks: Git does not run Nogging's {what} hook from {hooks_dir} "
+                            "(missing or without the Nogging block); run ./scripts/install-hooks")
+    if differing:
+        notes.append(f"git hooks: installed {', '.join(differing)} in {hooks_dir} differs from this "
+                     "checkout's scripts/hooks/; rerun ./scripts/install-hooks to update it")
+    if drifted:
+        notes.append(f"git hooks: tracked .beads/hooks/{', .beads/hooks/'.join(drifted)} differs from its "
+                     "committed version; a checkout, reset or new worktree restores the hook without the "
+                     "Nogging block, so commit the composed hooks (docs/installation.md)")
+    return warnings, notes
+
+
+def git_hooks_diagnostics(root=None):
+    """Read-only doctor check of where Git reads hooks (honouring core.hooksPath):
+    at most two `git` processes, no file changed. Returns (warnings, notes)."""
+    root = Path(root or ROOT)
+    out = run("git", "rev-parse", "--path-format=absolute", "--git-path", "hooks",
+              "--git-common-dir", check=False)
+    lines = out.stdout.splitlines()
+    if out.returncode or len(lines) < 2:
+        return [], [f"git hooks: cannot tell where Git reads hooks: {out.stderr.strip()}"]
+    hooks_dir, common = Path(lines[0]), Path(lines[1])
+    canon = os.path.realpath
+    if canon(hooks_dir) == canon(common / "hooks"):
+        layout = "default"
+    elif canon(hooks_dir) == canon(root / ".beads" / "hooks"):
+        layout = "beads"
+    else:
+        layout = "other"
+
+    def read(path):
+        try:
+            return path.read_bytes().decode("utf-8", "replace") if path.is_file() else None
+        except OSError:
+            return None
+    installed = {n: read(hooks_dir / n) for n in GIT_HOOK_NAMES}
+    reference = {n: read(root / "scripts" / "hooks" / n) for n in GIT_HOOK_NAMES}
+    committed = {}
+    if layout == "beads":
+        batch = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
+                               input="".join(f"HEAD:.beads/hooks/{n}\n" for n in GIT_HOOK_NAMES).encode())
+        data = batch.stdout
+        for n in GIT_HOOK_NAMES:
+            header, _, data = data.partition(b"\n")
+            parts = header.split()
+            if len(parts) == 3 and parts[1] == b"blob":
+                size = int(parts[2])
+                committed[n] = data[:size].decode("utf-8", "replace")
+                data = data[size + 1:]
+    return classify_git_hooks(layout, str(hooks_dir), installed, reference, committed)
+
+
 def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
@@ -19336,6 +19424,11 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     nightly_warnings, nightly_notes = test_nightly_diagnostics()
     warnings.extend(nightly_warnings)
     warnings.extend(usage_collection_warnings())
+    try:
+        hook_warnings, hook_notes = git_hooks_diagnostics()
+    except Exception as exc:
+        hook_warnings, hook_notes = [], [f"git hooks: check unavailable: {exc}"]
+    warnings.extend(hook_warnings)
     for name, ok in checks: print(f"{'OK' if ok else 'FAIL'}  {name}")
     # Warnings are advisory (a committed-but-open Bead and the like): shown
     # distinctly from FAIL, and they never change doctor's exit code.
@@ -19360,6 +19453,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     except Exception as exc:
         notes.append(f"worktree integrity check unavailable: {exc}")
     notes.extend(artifact_notes)
+    notes.extend(hook_notes)
     if ci_line and ci_line[0] == "NOTE":
         notes.append(ci_line[1])
     notes.extend(nightly_notes)
