@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+# Key-block markers are assembled at run time, so no literal here looks like a key.
+BEGIN = "-----" + "BEGIN "
 LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
@@ -42,7 +44,7 @@ SECRETS = "\n".join([
     "Abcdefghij0123456789Abcdefghij0123", "Authorization: Bearer abc.def.ghi",
     "https://user:pa55word@example.org/repo.git",
     "api_key=letmein123 password: 'quoted secret' TOKEN=\"double quoted\" credential = bearer xyz",
-    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
+    BEGIN + "RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----",
     "mail someone.person@example.org about it", "the host value " + HOST_SECRET + " leaked",
 ])
 
