@@ -73,17 +73,39 @@ line length on desktop and phone.
   readable
 - **AND** long message content stays within the conversation width
 
-### Requirement: Step-up code entry is distinct from message composition
+### Requirement: Chat sends use enrolled-device login and in-app confirmation
 
-The existing step-up flow SHALL present a compact, clearly labeled field for
-the Console confirmation code or pasted login link. The message composer SHALL
-remain in its separate chat-dock area and visibly locked until the existing
-step-up succeeds. Presentation changes SHALL NOT change authentication,
-verification, confirmation or message delivery behavior.
+The Console SHALL allow a chat send only from a valid Console login on an
+enrolled device and after explicit in-app confirmation for each message. It
+SHALL preserve login expiry, device revocation, CSRF, same-origin, message-size,
+target eligibility and readiness, idempotency, and an audit record without
+message text. Message text SHALL pass through standard input only. Chat sends
+SHALL NOT require terminal-code step-up; other privileged actions SHALL retain
+their existing step-up.
 
-#### Scenario: An owner opens the existing step-up flow
+#### Scenario: An owner confirms or cancels a chat message
 
-- **WHEN** the owner opens step-up before replying
-- **THEN** the short field is clearly labeled as the Console confirmation code
-- **AND** the separate composer is visible but marked as locked
-- **AND** the existing step-up and send actions retain their current outcomes
+- **WHEN** an owner with a valid enrolled-device login confirms a message to an
+  eligible, ready conversation in the Console
+- **THEN** the Console sends one message and reports its delivery status
+- **WHEN** the owner cancels the in-app confirmation
+- **THEN** no message is sent
+
+#### Scenario: Login, device or request checks fail
+
+- **WHEN** login has expired, the device is revoked, CSRF or origin is invalid,
+  the message exceeds its limit, or the target is ineligible or unready
+- **THEN** the Console refuses without sending a message
+
+#### Scenario: A send is repeated or cannot be verified
+
+- **WHEN** a request is repeated with the same idempotency key or delivery is
+  unverified
+- **THEN** the Console does not send a duplicate or retry the unverified send
+- **AND** the audit contains no message text
+- **AND** text is passed to the agent through standard input only
+
+#### Scenario: Another privileged action requires step-up
+
+- **WHEN** an owner uses a privileged action outside chat sending
+- **THEN** its current step-up requirement remains in force

@@ -2,24 +2,25 @@
 
 ## Context
 
-The 2026-12-15 phone review at 432 CSS px over HTTPS found four presentation
+The 2026-12-15 phone review at 432 CSS px over HTTPS found presentation
 problems: Markdown is shown literally, jump controls cover or displace chat
-content, both senders use heavy bordered cards, and the step-up code field
-looks like the message composer. Transcript messages are untrusted agent text;
-the existing Reply flow and its authentication and delivery checks are
-separate from transcript display.
+content, and both senders use heavy bordered cards. The owner also wants to
+reply from an enrolled, logged-in phone without opening a terminal for each
+message. Transcript messages remain untrusted agent text; chat display,
+message confirmation and delivery checks must stay distinct.
 
 ## Goals and non-goals
 
-**Goals:** make the transcript read like a calm chat on desktop and phone,
-render useful Markdown safely, make commands easy to copy, keep navigation out
-of message text, and make code entry unmistakably different from message
-composition.
+**Goals:** let an enrolled owner reply from a valid Console login after an
+in-app confirmation, make the transcript read like a calm chat on desktop and
+phone, render useful Markdown safely, make commands easy to copy, and keep
+navigation out of message text.
 
-**Non-goals:** execute or send a copied command; change transcript reads,
-unread state, the read cursor, authentication, step-up, confirmation or
-delivery; add Markdown links, images or HTML; add speech output or a Researcher
-role; change dispatch, loops or session wake.
+**Non-goals:** execute or send a copied command; change Console-login expiry,
+device enrolment or revocation; change step-up for privileged actions other
+than chat sending; change transcript reads, unread state, the read cursor or
+chat target eligibility; add Markdown links, images or HTML; add speech output
+or a Researcher role; change dispatch, loops or session wake.
 
 ## Decisions
 
@@ -66,43 +67,57 @@ remain visible in small subdued text. Use comfortable line length and spacing
 that work at desktop and 360 CSS px phone widths. Preserve the existing
 content order, source times, unread marker and selection behavior.
 
-### 5. Make the step-up entry compact and unmistakable
+### 5. Send chat messages from the enrolled, logged-in device
 
-Keep the existing step-up mechanism exactly as it is. Use a short input sized
-for the current one-time code or pasted link, with a clear label identifying
-it as the Console confirmation code. Do not style it like a multiline chat
-composer. Keep a separate, visible message-composer area in the chat dock; it
-remains locked until the current step-up succeeds. Keep the current cancel,
-submit, verification and confirmation outcomes unchanged.
+A valid Console login on an enrolled device is sufficient to prepare a chat
+send. Remove the terminal-code step-up from the chat-send path only; the owner
+still reviews the recipient and exact message in a Console confirmation and
+must explicitly confirm each send. Keep the message composer and confirmation
+separate. A cancelled confirmation sends nothing.
 
-### 6. Verify screenshots with synthetic conversation data
+Keep the existing login expiry and device-revocation behavior. Immediately
+before delivery, retain the CSRF and same-origin checks, bounded message size,
+recorded-target eligibility and readiness checks, idempotency, and audit
+record. Pass message text through standard input only, never command-line
+arguments, environment variables, files or logs. Do not retain message text in
+the audit. An unverified delivery is not retried. Other privileged actions
+continue to require their existing step-up.
+
+This supersedes only the per-message terminal-code step-up in the prior chat
+send plan; it does not weaken the user's Console login or enrolled-device
+checks.
+
+### 6. Treat a stolen unlocked phone as able to send
+
+A stolen phone that is unlocked and still has a valid enrolled-device login
+can send messages after the in-app confirmation. The existing login expiry,
+device-revocation path and send audit are the mitigations. The design does not
+add a per-message terminal-code gate or claim that confirmation prevents a
+person holding the unlocked phone from sending.
+
+### 7. Verify screenshots with synthetic conversation data
 
 Recheck desktop and phone renderings at 432 × 900 and 360 × 760. Include long
 inline and fenced commands, bold and italic text, lists, multiple senders,
-unread messages and the open step-up state. Use synthetic text only; do not
+unread messages and the in-app send-confirmation state. Use synthetic text only; do not
 capture a real transcript, login code, device identifier or network address.
-Keep the acceptance report unsigned.
+Show the in-app message confirmation, not a terminal-code prompt. Keep the
+acceptance report unsigned.
 
 ## Task sequence and explicit dependencies
 
+- `TASK-CCC-004` changes chat sending to enrolled-device login plus in-app
+  confirmation and precedes the presentation tasks.
 - `TASK-CCC-001` adds the safe Markdown and copyable-code rendering.
 - `TASK-CCC-002` relocates the jump controls after the renderer is stable.
 - `TASK-CCC-003` restyles the message bubbles after the transcript layout is
   settled.
-- `TASK-CCC-004` makes the step-up presentation clear without changing its
-  mechanism.
 - `TASK-CCC-005` records screenshot re-acceptance after all four UI slices.
 
-Each UI task shares the chat rendering or style surface with its predecessor,
-so the implementation tasks are explicitly serialized. Screenshot acceptance
-depends on each of them.
-
-## Open Product Proposal
-
-The Product Owner may consider whether a phone can confirm a message without
-opening a terminal. This is only a proposal for a separate decision; this
-change keeps the current step-up mechanism and requires no new phone-confirm
-path.
+The send task blocks the Markdown and layout tasks so the owner can use the
+phone workflow first. The presentation tasks are serialized where they share
+the chat surface. Screenshot acceptance depends on the send and all three
+presentation tasks.
 
 ## Risks and trade-offs
 
@@ -113,10 +128,12 @@ path.
   separate owner action; Chat never runs it.
 - Inline copy buttons add controls to narrow lines → keep buttons compact and
   confirm their target size and reachability in both phone screenshots.
-- A visible but locked composer could be mistaken as ready → label its gated
-  state clearly and keep it separate from the code field.
+- An unlocked enrolled phone can be stolen and used to send → retain login
+  expiry, device revocation and an auditable send record; confirmation is not
+  treated as protection from a person holding the unlocked phone.
 
 ## Migration
 
-No persisted data or API change. Existing transcripts retain their order,
-message bounds, sender, source time and read state.
+No persisted data or transcript-read API change. Existing transcripts retain
+their order, message bounds, sender, source time and read state. Chat sends
+rely on the existing Console login and enrolled-device records.
