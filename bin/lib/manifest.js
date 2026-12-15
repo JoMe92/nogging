@@ -68,6 +68,7 @@ module.exports = {
     'scripts/lib/ceremony.py',
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/ceremony_cli.py',
+    'scripts/lib/testing_cli.py',
     'scripts/lib/bead_context.py',
     'scripts/lib/bead_writes.py',
     'scripts/lib/bead_checks.py',

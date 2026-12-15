@@ -36,8 +36,7 @@ import sys
 from importlib.machinery import SourceFileLoader
 sys.dont_write_bytecode = True
 m = SourceFileLoader("nogg_nightly", sys.argv[1]).load_module()
-m.test_nightly_host = lambda: (float(sys.argv[2]), 4, int(sys.argv[3]))
-m.test_nightly()
+m.testing_module_cli().test_nightly(m.testing_cli_host(), facts=lambda: (float(sys.argv[2]), 4, int(sys.argv[3])))
 PY
 fire() { # <load> <hour>: sets rc and out
   rc=0
