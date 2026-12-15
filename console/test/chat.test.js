@@ -522,3 +522,49 @@ test('TASK-CAG-001: two session panels keep separate unread state and marking on
 function hasClassName(node, name) {
   return typeof node?.getAttribute === 'function' && (node.getAttribute('class') ?? '').split(/\s+/).includes(name);
 }
+
+test('TASK-CCU-009: access and read states stay distinct, each with its own safe next step', async () => {
+  const { CHAT_STATES, chatAccessState, chatRetryable, chatStateNotice, isLoopbackHost, needsHttps } = await import('../web/chat-access.js');
+  assert.equal(chatAccessState({ status: 401, code: 'login_required' }), 'login');
+  assert.equal(chatAccessState({ status: 401 }), 'login');
+  assert.equal(chatAccessState({ status: 403, code: 'owner_required' }), 'enroll');
+  assert.equal(chatAccessState({ status: 401, code: 'step_up_required' }), 'step-up');
+  assert.equal(chatAccessState({ status: 404, code: 'unknown_session' }), 'none');
+  assert.equal(chatAccessState({ status: 503, code: 'transcript_missing' }), 'none');
+  assert.equal(chatAccessState({ status: 400, code: 'bad_cursor' }), 'stale');
+  assert.equal(chatAccessState({ offline: true }), 'offline');
+  assert.equal(chatAccessState({ status: 503, code: 'source_error' }), 'unavailable');
+  assert.ok(needsHttps({ protocol: 'http:', hostname: '100.64.0.7' }));
+  assert.ok(!needsHttps({ protocol: 'https:', hostname: 'host.tailnet.ts.net' }));
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.ok(isLoopbackHost(host), host);
+  assert.ok(!isLoopbackHost('127.example.com'));
+  const seen = new Map();
+  for (const state of CHAT_STATES) {
+    let retried = 0;
+    const node = chatStateNotice(state, { onRetry: () => { retried += 1; } });
+    assert.equal(node.getAttribute('data-chat-state'), state);
+    const text = textOf(node);
+    assert.ok(!seen.has(text), `${state} reads differently from ${seen.get(text)}`);
+    seen.set(text, state);
+    const buttons = findAll(node, (n) => n.tag === 'button');
+    assert.equal(buttons.length, chatRetryable(state) ? 1 : 0, `${state}: Retry only where safe`);
+    if (buttons.length) { buttons[0].listeners.click[0](); assert.equal(retried, 1); }
+    const links = findAll(node, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
+    assert.deepEqual(links, state === 'login' ? ['#/login'] : state === 'enroll' ? ['#/devices'] : []);
+  }
+});
+
+test('TASK-CCU-009: only a Chat route is remembered across login, and it is read once', async () => {
+  const { rememberChatReturn, safeChatReturn, takeChatReturn } = await import('../web/chat-access.js');
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) };
+  for (const bad of ['#/settings', 'https://evil.example/#/chat', '#/chat/%2e%2e', '#/chat/a/b', '#/login', null]) {
+    assert.equal(safeChatReturn(bad), null, String(bad));
+    assert.equal(rememberChatReturn(storage, bad), false);
+  }
+  assert.equal(rememberChatReturn(storage, '#/chat/nogg-lead-x'), true);
+  assert.equal(takeChatReturn(storage), '#/chat/nogg-lead-x');
+  assert.equal(takeChatReturn(storage), null, 'used once');
+  values.set('nogging-console-return:v1', '#/settings');
+  assert.equal(takeChatReturn(storage), null, 'a tampered value is ignored');
+});
