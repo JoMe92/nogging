@@ -243,6 +243,83 @@ class ReadLeaseTests(unittest.TestCase):
         self.assertEqual(seen, [45.0, 12.5])
 
 
+class CompactionTests(unittest.TestCase):
+    """TASK-AIT-001: compaction past token_usage_compact_mb, without Dolt."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='nogg-compact-')
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+        self.store = Store(self.state, lambda _: {'state_dir': str(self.state)})
+        self.store.database.mkdir(parents=True)
+        (self.store.database / 'journal').write_bytes(b'x' * 1000)
+        self.store.compact_bytes = 500
+        self.calls = []
+
+    def gc(self, fail=False):
+        def run(*args, **kwargs):
+            self.calls.append((args, kwargs.get('timeout')))
+            if fail:
+                return subprocess.CompletedProcess(args, 1, '', 'boom')
+            (self.store.database / 'journal').write_bytes(b'x' * 100)
+            return subprocess.CompletedProcess(args, 0, '', '')
+        return mock.patch.object(token_usage_store.subprocess, 'run', run)
+
+    def test_threshold_arithmetic_from_the_recorded_size(self):
+        due = token_usage_store.compaction_due
+        self.assertTrue(due(1000, {}, 500))
+        self.assertFalse(due(1000, {'size_after': 500}, 500))
+        self.assertTrue(due(1001, {'size_after': 500}, 500))
+        self.assertFalse(due(10 ** 12, {}, None))
+
+    def test_growth_past_the_threshold_compacts_and_records_the_size(self):
+        with self.gc():
+            result = self.store._maybe_compact()
+        self.assertEqual((result['state'], result['size_before'], result['size_after']), ('compacted', 1000, 100))
+        self.assertEqual(self.calls[0][0][0][:2], ['dolt', 'gc'])
+        self.assertEqual(self.store.compaction_state()['size_after'], 100)
+        with self.gc():
+            self.assertIsNone(self.store._maybe_compact())   # 100 is not 500 above 100
+
+    def test_a_pass_with_too_little_budget_leaves_it_for_later(self):
+        import time
+        (self.store.root / 'compaction.json').write_text('{"size_after": 0, "seconds": 30}')
+        with self.gc(), self.store.bounded(time.monotonic() + 10):
+            self.assertEqual(self.store._maybe_compact()['state'], 'deferred')
+        self.assertEqual(self.calls, [])
+        with self.gc(), self.store.bounded(time.monotonic() + 40):   # covers 30 s: runs, uncapped
+            self.assertEqual(self.store._maybe_compact()['state'], 'compacted')
+        self.assertEqual(self.calls[0][1], Store.GC_TIMEOUT)
+
+    def test_without_a_record_a_short_pass_assumes_sixty_seconds(self):
+        import time
+        with self.gc(), self.store.bounded(time.monotonic() + 50):
+            self.assertEqual(self.store._maybe_compact()['state'], 'deferred')
+
+    def test_a_failed_compaction_keeps_the_recorded_size_and_reports(self):
+        (self.store.root / 'compaction.json').write_text('{"size_after": 200, "seconds": 1}')
+        with self.gc(fail=True):
+            result = self.store._maybe_compact()
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('failed', result['error'])
+        self.assertEqual(self.store.compaction_state()['size_after'], 200)
+
+    def test_a_reader_during_a_compaction_is_told_busy(self):
+        (self.store.root / 'collector.lock').touch()
+        seen = []
+        def run(*args, **kwargs):
+            try:
+                with self.store.read_lease():
+                    seen.append('read')
+            except LeaseBusy:
+                seen.append('busy')
+            return subprocess.CompletedProcess(args, 0, '', '')
+        (self.store.database / '.dolt').mkdir()
+        with mock.patch.object(token_usage_store.subprocess, 'run', run):
+            self.store.compact()
+        self.assertEqual(seen, ['busy'])
+
+
 @unittest.skipUnless(shutil.which('dolt'), 'embedded Dolt not installed')
 class DoltTests(unittest.TestCase):
     def setUp(self):
@@ -324,6 +401,18 @@ class DoltTests(unittest.TestCase):
         self.assertEqual(self.store.query("SELECT * FROM devices WHERE device_id='rollback'"), [])
         self.assertEqual(os.stat(self.store.root).st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(self.store.root / 'device-id').st_mode & 0o777, 0o600)
+
+    def test_an_append_past_the_threshold_compacts_and_keeps_every_fact_and_commit(self):
+        self.store.compact_bytes = 1
+        self.store.append([('usage_events', event())])
+        self.assertEqual(self.store.last_compaction['state'], 'compacted')
+        commits = self.store.query('SELECT COUNT(*) AS n FROM dolt_log')
+        self.store.append([('usage_events', event() | {'event_id': 'second'})])
+        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM usage_events'), [{'n': 2}])
+        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM dolt_log'), [{'n': commits[0]['n'] + 1}])
+        result = self.store.compact()
+        self.assertEqual(self.store.compaction_state()['size_after'], result['size_after'])
+        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM usage_events'), [{'n': 2}])
 
     def test_the_recorded_author_is_the_neutral_usage_address(self):
         authors = self.store.query('SELECT DISTINCT committer, email FROM dolt_log')
