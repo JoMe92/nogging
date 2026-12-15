@@ -160,14 +160,25 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!messages.length) { jumpStatus.textContent = msg('chat.noMessages'); return; }
     const target = where === 'start' ? messages[0] : messages.at(-1);
     const item = findMessage(target.cursor);
-    if (where === 'start') pane.scrollTo?.({ top: 0, behavior: 'smooth' });
-    else pane.scrollTo?.({ top: pane.scrollHeight, behavior: 'smooth' });
-    pane.scrollTop = where === 'start' ? 0 : pane.scrollHeight;
+    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const destination = where === 'start' ? 0 : end;
+    pane.scrollTo?.({ top: destination, behavior: 'instant' });
+    pane.scrollTop = destination;
     item?.focus?.({ preventScroll: true });
-    jumpStatus.textContent = where === 'start'
-      ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart')
-      : msg('chat.jumpedLatest');
-    if (where === 'latest' && isPhone()) advanceRead(target.cursor);
+    const reached = where === 'start' ? pane.scrollTop <= 3 : chatAtBottom(pane);
+    jumpStatus.textContent = reached
+      ? (where === 'start' ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
+      : msg('chat.jumpLatestFailed');
+    if (where === 'latest' && reached && isPhone()) advanceRead(target.cursor);
+  }
+
+  function alignLatest() {
+    pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+  }
+
+  function alignAfterLayout() {
+    if (typeof globalThis.requestAnimationFrame !== 'function') return;
+    globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(alignLatest));
   }
 
   function findMessage(at) {
@@ -244,7 +255,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
     paint();
     if (!loaded) {
-      pane.scrollTop = pane.scrollHeight;
+      alignLatest();
+      alignAfterLayout();
       loaded = true;
       onRead(cursor);
     } else if (messages.length !== known && wasAtBottom && isPhone()) {

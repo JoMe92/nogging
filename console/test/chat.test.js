@@ -1062,7 +1062,7 @@ test('TASK-CCU-005: the unread divider precedes the first unread message and is 
   assert.equal(divider.getAttribute('aria-label'), 'Ungelesene Nachrichten beginnen hier');
 });
 
-test('TASK-CCU-005: jump controls move focus to the start or latest message and announce it', async () => {
+test('TASK-CCU-005: jump controls report latest only after reaching the scroll end', async () => {
   const source = fakeTranscript(150);
   const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
     loadPage: async (before) => source.page(before) });
@@ -1081,15 +1081,24 @@ test('TASK-CCU-005: jump controls move focus to the start or latest message and 
   const scrolls = [];
   panel.pane.scrollHeight = 900; panel.pane.clientHeight = 100;
   panel.pane.scrollTo = (value) => scrolls.push(value);
+  let actualTop = 0;
+  let maxTop = 800;
+  Object.defineProperty(panel.pane, 'scrollTop', { configurable: true, get: () => actualTop,
+    set: (value) => { actualTop = Math.min(value, maxTop); } });
   await click(start);
   assert.equal(panel.pane.scrollTop, 0);
   assert.equal(focused.at(-1), String(panel.messages[0].cursor));
   assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /ältesten geladenen/);
   await click(latest);
-  assert.equal(panel.pane.scrollTop, 900);
+  assert.equal(panel.pane.scrollTop, 800, 'scrollTop is clamped to the actual scroll end');
   assert.equal(focused.at(-1), String(panel.messages.at(-1).cursor));
-  assert.deepEqual(scrolls.map((s) => s.behavior), ['smooth', 'smooth']);
+  assert.deepEqual(scrolls.map((s) => s.behavior), ['instant', 'instant']);
   assert.equal(findAll(panel.node, hasCls('chat-jump-status'))[0].getAttribute('role'), 'status');
+  maxTop = 500;
+  actualTop = 30;
+  await click(latest);
+  assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /neueste Nachricht wurde nicht erreicht/,
+    'a scroll that stops short never claims latest');
   while (panel.older !== null) await panel.loadOlder();
   for (const item of bubbles(panel.pane)) item.focus = () => {};
   await click(byText(panel.node, 'Zum Anfang'));
@@ -1139,6 +1148,25 @@ function ccu6Deps(answer = { result: 'started' }) {
   };
   return { posts, confirms, deps };
 }
+
+test('TASK-CCL-002: opening re-aligns to the newest message after the layout settles', async () => {
+  const savedFrame = globalThis.requestAnimationFrame;
+  const frames = [];
+  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  const run = await renderChatFirst(true, []);
+  try {
+    assert.equal(run.pane.scrollTop, 700, 'the first pass uses the current scroll end');
+    Object.defineProperty(run.pane, 'scrollHeight', { configurable: true, value: 1200 });
+    frames.shift()();
+    assert.equal(run.pane.scrollTop, 700, 'the second frame is still pending');
+    frames.shift()();
+    assert.equal(run.pane.scrollTop, 1100, 'the settled pane is at its newest-message boundary');
+  } finally {
+    run.restore();
+    if (savedFrame === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = savedFrame;
+  }
+});
 
 test('TASK-CCU-006: gated, step-up, ready and consumed composer states; no active composer before step-up', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
@@ -1296,7 +1324,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 1);
       assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
       assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
-      assert.equal(run.pane.scrollTop, 800, 'opening shows the newest loaded message');
+      assert.equal(run.pane.scrollTop, 700, 'opening shows the newest loaded message');
       const dock = body.children[1];
       assert.equal(findAll(dock, hasCls('chat-reply-open')).length, 1, 'the gated Reply stays in the dock');
       assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 0, 'no composer before step-up');
