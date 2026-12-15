@@ -42,6 +42,20 @@ nogg.CFG = dict(cfg, beads_command="bd")
 nogg.STATE, nogg.LOCKS, nogg.REPORTS = (linked / ".nogging/state", linked / ".nogging/locks",
                                         linked / ".nogging/reports")
 
+# Pre-flight: abort before any mutation unless the planning locks and the
+# sentinel resolve inside the fixture and away from the real checkout.
+def real_main():
+    out = subprocess.run(["git", "-C", str(source_root), "rev-parse", "--path-format=absolute",
+                          "--git-common-dir"], capture_output=True, text=True, check=True).stdout.strip()
+    return pathlib.Path(out).parent.resolve()
+for resolved in (nogg.planning_locks(), nogg.sentinel_path()):
+    resolved = pathlib.Path(os.path.realpath(resolved))
+    if not str(resolved).startswith(str(base) + os.sep):
+        sys.exit(f"abort: {resolved} is not under the fixture {base}")
+    for real in (real_main(), source_root):
+        if resolved == real / ".nogging/locks" or str(resolved).startswith(str(real / ".nogging") + os.sep):
+            sys.exit(f"abort: {resolved} is the real checkout's state")
+
 # Every path opened for writing, created, renamed or removed.
 written = []
 def audit(event, args):
