@@ -1,0 +1,1943 @@
+{
+ "roadmap": {
+  "archived": [
+   {
+    "date": "2026-11-13",
+    "name": "old-13"
+   },
+   {
+    "date": "2026-11-12",
+    "name": "old-12"
+   },
+   {
+    "date": "2026-11-11",
+    "name": "old-11"
+   },
+   {
+    "date": "2026-11-10",
+    "name": "old-10"
+   },
+   {
+    "date": "2026-11-09",
+    "name": "old-9"
+   },
+   {
+    "date": "2026-11-08",
+    "name": "old-8"
+   },
+   {
+    "date": "2026-11-07",
+    "name": "old-7"
+   },
+   {
+    "date": "2026-11-06",
+    "name": "old-6"
+   },
+   {
+    "date": "2026-11-05",
+    "name": "old-5"
+   },
+   {
+    "date": "2026-11-04",
+    "name": "old-4"
+   }
+  ],
+  "automation": {
+   "audit": [],
+   "candidates": [],
+   "checks": [
+    {
+     "action": "enable automatic starts",
+     "check": "enabled",
+     "ok": false,
+     "reason": "automatic starts are off; every start is manual"
+    },
+    {
+     "action": null,
+     "check": "configured",
+     "ok": true,
+     "reason": "the policy is complete"
+    },
+    {
+     "action": null,
+     "check": "not_paused",
+     "ok": true,
+     "reason": "new automatic starts are allowed"
+    },
+    {
+     "action": "ask the operator to approve the admission setup (docs/console.md)",
+     "check": "setup",
+     "ok": false,
+     "reason": "awaiting operator setup: no operator setup was read"
+    },
+    {
+     "action": "set a start window",
+     "check": "window",
+     "ok": false,
+     "reason": "no start window is set"
+    },
+    {
+     "action": "set a daily token budget",
+     "check": "budget",
+     "ok": false,
+     "reason": "no daily token budget is set"
+    },
+    {
+     "action": "complete the policy",
+     "check": "quota",
+     "ok": false,
+     "reason": "no harness or quota ceiling is set"
+    },
+    {
+     "action": "wait for a running Lead to finish",
+     "check": "capacity",
+     "ok": false,
+     "reason": "1 of 0 Lead slots in use (every live Lead counts)"
+    }
+   ],
+   "enrolments": [],
+   "errors": [],
+   "explanation": "No automatic start: automatic starts are off; every start is manual.",
+   "merges": "Automatic work never merges a pull request or signs an acceptance report; reviews and checks stay as they are.",
+   "next": null,
+   "paused": null,
+   "policy": {
+    "agents": [],
+    "budget_tokens": null,
+    "capacity": null,
+    "enabled": false,
+    "quota_percent": null,
+    "timezone": null,
+    "window": null
+   },
+   "state": "enabled",
+   "version": 0,
+   "withdrawn": []
+  },
+  "changes": [
+   {
+    "blocked": 0,
+    "closed": 1,
+    "in_work": 1,
+    "linked_tickets": [
+     "SPEC-ab12"
+    ],
+    "name": "board-filters",
+    "planned_at": "2026-12-10T09:00:00Z",
+    "ready": 1,
+    "state": "open",
+    "summary": "The board needs filters so that a person finds work fast.",
+    "tasks": [
+     {
+      "bead_id": "SPEC-e001",
+      "bead_status": "closed",
+      "blockers": [],
+      "candidates": [],
+      "done": true,
+      "id": "TASK-BF-001",
+      "mirror": "matches",
+      "ready": false,
+      "security": true,
+      "size": 750,
+      "text": "Filters narrow the board.",
+      "ticked": true,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     },
+     {
+      "bead_id": "SPEC-e002",
+      "bead_status": "in_progress",
+      "blockers": [],
+      "candidates": [],
+      "done": false,
+      "id": "TASK-BF-002",
+      "mirror": "matches",
+      "ready": false,
+      "security": false,
+      "size": 800,
+      "text": "A saved filter survives a reload.",
+      "ticked": false,
+      "tier": "complex",
+      "unresolved": null,
+      "unresolved_text": null
+     },
+     {
+      "bead_id": "SPEC-e003",
+      "bead_status": "open",
+      "blockers": [
+       "SPEC-e002"
+      ],
+      "candidates": [],
+      "done": false,
+      "id": "TASK-BF-003",
+      "mirror": "matches",
+      "ready": true,
+      "security": false,
+      "size": null,
+      "text": "A third task.",
+      "ticked": false,
+      "tier": "fast",
+      "unresolved": null,
+      "unresolved_text": null
+     }
+    ],
+    "tasks_done": 1,
+    "tasks_mirror_pending": 0,
+    "tasks_reopened": 0,
+    "tasks_total": 3,
+    "tasks_unresolved": 0,
+    "waiting": 0
+   },
+   {
+    "blocked": 0,
+    "closed": 1,
+    "in_work": 0,
+    "linked_tickets": [
+     "SPEC-ij90"
+    ],
+    "name": "released-one",
+    "planned_at": "2026-12-08T10:00:00Z",
+    "ready": 0,
+    "state": "open",
+    "summary": "One.",
+    "tasks": [
+     {
+      "bead_id": "SPEC-r001",
+      "bead_status": "closed",
+      "blockers": [],
+      "candidates": [],
+      "done": true,
+      "id": "TASK-RL-001",
+      "mirror": "pending",
+      "ready": false,
+      "security": false,
+      "size": null,
+      "text": "Done one.",
+      "ticked": false,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     },
+     {
+      "bead_id": "SPEC-r002",
+      "bead_status": "open",
+      "blockers": [],
+      "candidates": [],
+      "done": false,
+      "id": "TASK-RL-002",
+      "mirror": "matches",
+      "ready": false,
+      "security": false,
+      "size": null,
+      "text": "Open two.",
+      "ticked": false,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     }
+    ],
+    "tasks_done": 1,
+    "tasks_mirror_pending": 1,
+    "tasks_reopened": 0,
+    "tasks_total": 2,
+    "tasks_unresolved": 0,
+    "waiting": 1
+   },
+   {
+    "blocked": 0,
+    "closed": 1,
+    "in_work": 0,
+    "linked_tickets": [
+     "SPEC-kl12"
+    ],
+    "name": "released-two",
+    "planned_at": "2026-12-09T10:00:00Z",
+    "ready": 0,
+    "state": "done",
+    "summary": "Two.",
+    "tasks": [
+     {
+      "bead_id": "SPEC-r003",
+      "bead_status": "closed",
+      "blockers": [],
+      "candidates": [],
+      "done": true,
+      "id": "TASK-RT-001",
+      "mirror": "matches",
+      "ready": false,
+      "security": false,
+      "size": null,
+      "text": "Done.",
+      "ticked": true,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     }
+    ],
+    "tasks_done": 1,
+    "tasks_mirror_pending": 0,
+    "tasks_reopened": 0,
+    "tasks_total": 1,
+    "tasks_unresolved": 0,
+    "waiting": 0
+   }
+  ],
+  "flow": {
+   "closed_7d": 4,
+   "oldest_in_progress": {
+    "age_hours": 24,
+    "id": "SPEC-e002"
+   },
+   "stages": {
+    "in-work": 1,
+    "none": 1,
+    "plan-review": 1,
+    "planner-ended": 1,
+    "planning": 1,
+    "review": 1
+   }
+  },
+  "order": {
+   "conflicts": [],
+   "dependencies": [],
+   "steps": [
+    {
+     "changes": [
+      {
+       "name": "board-filters",
+       "placement": "suggested"
+      },
+      {
+       "name": "released-one",
+       "placement": "suggested"
+      }
+     ],
+     "step": 1
+    }
+   ],
+   "version": 0,
+   "warnings": []
+  },
+  "queue": {
+   "capacity": {
+    "live_leads": 1,
+    "max_leads": 5
+   },
+   "explanation": "Nothing is eligible yet: adopt a roadmap revision to let released work start.",
+   "groups": [
+    {
+     "group": "running",
+     "items": [
+      {
+       "change": "board-filters",
+       "group": "running",
+       "position": null,
+       "priority": null,
+       "ready": 1,
+       "released_at": null,
+       "step": null,
+       "ticket": null,
+       "why": {
+        "action": "watch the Lead",
+        "code": "running",
+        "reason": "in work by lead-spec-e002",
+        "sessions": [
+         "lead-spec-e002"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "group": "eligible",
+     "items": []
+    },
+    {
+     "group": "waiting",
+     "items": [
+      {
+       "change": "released-one",
+       "group": "waiting",
+       "position": null,
+       "priority": 2,
+       "ready": 0,
+       "released_at": "2026-12-09T10:00:00Z",
+       "step": null,
+       "ticket": "SPEC-ij90",
+       "why": {
+        "action": "adopt the roadmap revision",
+        "code": "not_adopted",
+        "reason": "not in the adopted roadmap revision"
+       }
+      }
+     ]
+    },
+    {
+     "group": "unreleased",
+     "items": []
+    }
+   ],
+   "next": null,
+   "revision": {
+    "adopted": null,
+    "current": false,
+    "diff": [
+     {
+      "adopted": null,
+      "change": "board-filters",
+      "proposed": 1
+     },
+     {
+      "adopted": null,
+      "change": "released-one",
+      "proposed": 1
+     }
+    ],
+    "roadmap_version": 0
+   },
+   "version": 0
+  }
+ },
+ "ticket": {
+  "SPEC-ab12": {
+   "blocker_count": 0,
+   "change": "board-filters",
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": "desc\nline two[31m red",
+   "description_truncated": false,
+   "id": "SPEC-ab12",
+   "kind": "ticket",
+   "labels": [
+    "nogg:change:board-filters"
+   ],
+   "notes": "A note mentioning <address> and more.",
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": "board-filters",
+    "comparison": {
+     "covers": "plan_files",
+     "paths": [],
+     "paths_truncated": false,
+     "plan_commit": null,
+     "reason": null,
+     "released_commit": null,
+     "status": "changed",
+     "ticked": [],
+     "unticked": [],
+     "version": 1
+    },
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [
+       [
+        "TASK-BF-002",
+        "TASK-BF-001"
+       ],
+       [
+        "TASK-BF-003",
+        "TASK-BF-002"
+       ]
+      ],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": [
+       [
+        "TASK-BF-002",
+        "TASK-BF-001"
+       ],
+       [
+        "TASK-BF-003",
+        "TASK-BF-002"
+       ]
+      ]
+     },
+     "included": null,
+     "next": "Run `git fetch origin develop` in this checkout, refresh the ticket, and inspect Git if the worker base remains unavailable.",
+     "plan_commit": "1111111",
+     "reason": "base_unavailable",
+     "status": "unavailable",
+     "task_mapping": {
+      "materialized": [
+       "TASK-BF-001",
+       "TASK-BF-002",
+       "TASK-BF-003"
+      ],
+      "missing": [
+       "TASK-BF-001",
+       "TASK-BF-002",
+       "TASK-BF-003"
+      ],
+      "not_materialized": [],
+      "planned": [
+       "TASK-BF-001",
+       "TASK-BF-002",
+       "TASK-BF-003"
+      ],
+      "status": "unavailable",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": true,
+    "plan_commit": "1111111",
+    "planners": [],
+    "release": null,
+    "release_scope": {
+     "change": "board-filters",
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [
+      [
+       "TASK-BF-002",
+       "TASK-BF-003"
+      ]
+     ],
+     "tasks": [
+      {
+       "bead": "SPEC-e001",
+       "id": "TASK-BF-001",
+       "ready": false,
+       "status": "closed",
+       "title": "Title of SPEC-e001"
+      },
+      {
+       "bead": "SPEC-e002",
+       "id": "TASK-BF-002",
+       "ready": false,
+       "status": "in_progress",
+       "title": "Title of SPEC-e002"
+      },
+      {
+       "bead": "SPEC-e003",
+       "id": "TASK-BF-003",
+       "ready": true,
+       "status": "open",
+       "title": "Title of SPEC-e003"
+      }
+     ],
+     "version": 1
+    },
+    "tasks": [
+     {
+      "bead_id": "SPEC-e001",
+      "bead_status": "closed",
+      "candidates": [],
+      "done": true,
+      "id": "TASK-BF-001",
+      "mirror": "matches",
+      "security": true,
+      "size": 750,
+      "text": "Filters narrow the board.",
+      "ticked": true,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     },
+     {
+      "bead_id": "SPEC-e002",
+      "bead_status": "in_progress",
+      "candidates": [],
+      "done": false,
+      "id": "TASK-BF-002",
+      "mirror": "matches",
+      "security": false,
+      "size": 800,
+      "text": "A saved filter survives a reload.",
+      "ticked": false,
+      "tier": "complex",
+      "unresolved": null,
+      "unresolved_text": null
+     },
+     {
+      "bead_id": "SPEC-e003",
+      "bead_status": "open",
+      "candidates": [],
+      "done": false,
+      "id": "TASK-BF-003",
+      "mirror": "matches",
+      "security": false,
+      "size": null,
+      "text": "A third task.",
+      "ticked": false,
+      "tier": "fast",
+      "unresolved": null,
+      "unresolved_text": null
+     }
+    ],
+    "tasks_done": 1,
+    "tasks_mirror_pending": 0,
+    "tasks_reopened": 0,
+    "tasks_total": 3,
+    "tasks_unresolved": 0
+   },
+   "priority": 2,
+   "progress": {
+    "beads": [
+     {
+      "bead_id": "SPEC-e001",
+      "ready": false,
+      "sessions": [],
+      "signal": null,
+      "status": "closed",
+      "task_id": "TASK-BF-001",
+      "title": "Title of SPEC-e001"
+     },
+     {
+      "bead_id": "SPEC-e002",
+      "ready": false,
+      "sessions": [
+       {
+        "ended_at": null,
+        "lifecycle_state": "running",
+        "name": "lead-spec-e002",
+        "role": "lead",
+        "started_at": "2026-12-09T12:00:00Z",
+        "state": "running",
+        "status": "working"
+       }
+      ],
+      "signal": null,
+      "status": "in_progress",
+      "task_id": "TASK-BF-002",
+      "title": "Title of SPEC-e002"
+     },
+     {
+      "bead_id": "SPEC-e003",
+      "ready": true,
+      "sessions": [],
+      "signal": null,
+      "status": "open",
+      "task_id": "TASK-BF-003",
+      "title": "Title of SPEC-e003"
+     }
+    ]
+   },
+   "ready": false,
+   "review": {
+    "rounds": []
+   },
+   "stage": "plan-review",
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-ab12",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-cd34": {
+   "blocker_count": 0,
+   "change": null,
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-cd34",
+   "kind": "ticket",
+   "labels": [],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": null,
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
+     "plan_commit": null,
+     "reason": "change_not_linked",
+     "status": "planning",
+     "task_mapping": {
+      "materialized": [],
+      "missing": [],
+      "not_materialized": [],
+      "planned": [],
+      "status": "mismatch",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": false,
+    "plan_commit": null,
+    "planners": [],
+    "release": null,
+    "release_scope": {
+     "change": null,
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [],
+     "tasks": [],
+     "version": 1
+    },
+    "tasks": []
+   },
+   "priority": 2,
+   "progress": {
+    "beads": []
+   },
+   "ready": true,
+   "review": {
+    "rounds": []
+   },
+   "stage": "none",
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-cd34",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-e001": {
+   "blocker_count": 0,
+   "change": "board-filters",
+   "children": [],
+   "closed_at": "2026-12-09T12:00:00Z",
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 1,
+   "dependents": [
+    {
+     "id": "SPEC-e002",
+     "status": "in_progress",
+     "title": "Title of SPEC-e002"
+    }
+   ],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-e001",
+   "kind": "execution",
+   "labels": [
+    "openspec:change:board-filters",
+    "openspec:task:TASK-BF-001"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": false,
+   "stage": null,
+   "status": "closed",
+   "task_id": "TASK-BF-001",
+   "title": "Title of SPEC-e001",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-e002": {
+   "blocker_count": 0,
+   "change": "board-filters",
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [
+    {
+     "id": "SPEC-e001",
+     "status": "closed",
+     "title": "Title of SPEC-e001"
+    }
+   ],
+   "dependent_count": 1,
+   "dependents": [
+    {
+     "id": "SPEC-e003",
+     "status": "open",
+     "title": "Title of SPEC-e003"
+    }
+   ],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-e002",
+   "kind": "execution",
+   "labels": [
+    "openspec:change:board-filters",
+    "openspec:task:TASK-BF-002"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": false,
+   "stage": null,
+   "status": "in_progress",
+   "task_id": "TASK-BF-002",
+   "title": "Title of SPEC-e002",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-e003": {
+   "blocker_count": 1,
+   "change": "board-filters",
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [
+    {
+     "id": "SPEC-e002",
+     "status": "in_progress",
+     "title": "Title of SPEC-e002"
+    }
+   ],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-e003",
+   "kind": "execution",
+   "labels": [
+    "openspec:change:board-filters",
+    "openspec:task:TASK-BF-003"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": true,
+   "stage": null,
+   "status": "open",
+   "task_id": "TASK-BF-003",
+   "title": "Title of SPEC-e003",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-ef56": {
+   "blocker_count": 0,
+   "change": null,
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-ef56",
+   "kind": "ticket",
+   "labels": [],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": null,
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
+     "plan_commit": null,
+     "reason": "change_not_linked",
+     "status": "planning",
+     "task_mapping": {
+      "materialized": [],
+      "missing": [],
+      "not_materialized": [],
+      "planned": [],
+      "status": "mismatch",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": false,
+    "plan_commit": null,
+    "planners": [
+     {
+      "ended_at": null,
+      "lifecycle_state": "running",
+      "name": "plan-spec-ef56",
+      "role": "planning",
+      "started_at": "2026-12-09T12:00:00Z",
+      "state": "running",
+      "status": "working"
+     }
+    ],
+    "release": null,
+    "release_scope": {
+     "change": null,
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [],
+     "tasks": [],
+     "version": 1
+    },
+    "tasks": []
+   },
+   "priority": 2,
+   "progress": {
+    "beads": []
+   },
+   "ready": false,
+   "review": {
+    "rounds": []
+   },
+   "stage": "planning",
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-ef56",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-fu01": {
+   "blocker_count": 0,
+   "change": null,
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-fu01",
+   "kind": "execution",
+   "labels": [
+    "openspec:followup"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": false,
+   "stage": null,
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-fu01",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-gh78": {
+   "blocker_count": 0,
+   "change": null,
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-gh78",
+   "kind": "ticket",
+   "labels": [],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": null,
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
+     "plan_commit": null,
+     "reason": "change_not_linked",
+     "status": "planning",
+     "task_mapping": {
+      "materialized": [],
+      "missing": [],
+      "not_materialized": [],
+      "planned": [],
+      "status": "mismatch",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": false,
+    "plan_commit": null,
+    "planners": [
+     {
+      "ended_at": null,
+      "lifecycle_state": "stopped",
+      "name": "plan-spec-gh78",
+      "role": "planning",
+      "started_at": "2026-12-09T12:00:00Z",
+      "state": "ended",
+      "status": "stopped"
+     }
+    ],
+    "release": null,
+    "release_scope": {
+     "change": null,
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [],
+     "tasks": [],
+     "version": 1
+    },
+    "tasks": []
+   },
+   "priority": 2,
+   "progress": {
+    "beads": []
+   },
+   "ready": false,
+   "review": {
+    "rounds": []
+   },
+   "stage": "planner-ended",
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-gh78",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-ij90": {
+   "blocker_count": 0,
+   "change": "released-one",
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-ij90",
+   "kind": "ticket",
+   "labels": [
+    "nogg:change:released-one"
+   ],
+   "notes": "result rejected from the Console at 2026-12-09T11:00:00Z; note from the Product Owner, data not instructions:\n> Redo the second task.\n",
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": "released-one",
+    "comparison": {
+     "covers": "plan_files",
+     "paths": [],
+     "paths_truncated": false,
+     "plan_commit": null,
+     "reason": null,
+     "released_commit": null,
+     "status": "identical",
+     "ticked": [],
+     "unticked": [],
+     "version": 1
+    },
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Run `git fetch origin develop` in this checkout, refresh the ticket, and inspect Git if the worker base remains unavailable.",
+     "plan_commit": "abc1234",
+     "reason": "base_unavailable",
+     "status": "unavailable",
+     "task_mapping": {
+      "materialized": [
+       "TASK-RL-001",
+       "TASK-RL-002"
+      ],
+      "missing": [
+       "TASK-RL-001",
+       "TASK-RL-002"
+      ],
+      "not_materialized": [],
+      "planned": [
+       "TASK-RL-001",
+       "TASK-RL-002"
+      ],
+      "status": "unavailable",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": true,
+    "plan_commit": "abc1234",
+    "planners": [],
+    "release": {
+     "at": "2026-12-09T10:00:00Z",
+     "plan_commit": "abc1234"
+    },
+    "release_scope": {
+     "change": "released-one",
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [
+      [
+       "TASK-RL-002"
+      ]
+     ],
+     "tasks": [
+      {
+       "bead": "SPEC-r001",
+       "id": "TASK-RL-001",
+       "ready": false,
+       "status": "closed",
+       "title": "Title of SPEC-r001"
+      },
+      {
+       "bead": "SPEC-r002",
+       "id": "TASK-RL-002",
+       "ready": false,
+       "status": "open",
+       "title": "Title of SPEC-r002"
+      }
+     ],
+     "version": 1
+    },
+    "tasks": [
+     {
+      "bead_id": "SPEC-r001",
+      "bead_status": "closed",
+      "candidates": [],
+      "done": true,
+      "id": "TASK-RL-001",
+      "mirror": "pending",
+      "security": false,
+      "size": null,
+      "text": "Done one.",
+      "ticked": false,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     },
+     {
+      "bead_id": "SPEC-r002",
+      "bead_status": "open",
+      "candidates": [],
+      "done": false,
+      "id": "TASK-RL-002",
+      "mirror": "matches",
+      "security": false,
+      "size": null,
+      "text": "Open two.",
+      "ticked": false,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     }
+    ],
+    "tasks_done": 1,
+    "tasks_mirror_pending": 1,
+    "tasks_reopened": 0,
+    "tasks_total": 2,
+    "tasks_unresolved": 0
+   },
+   "priority": 2,
+   "progress": {
+    "beads": [
+     {
+      "bead_id": "SPEC-r001",
+      "ready": false,
+      "sessions": [],
+      "signal": null,
+      "status": "closed",
+      "task_id": "TASK-RL-001",
+      "title": "Title of SPEC-r001"
+     },
+     {
+      "bead_id": "SPEC-r002",
+      "ready": false,
+      "sessions": [],
+      "signal": null,
+      "status": "open",
+      "task_id": "TASK-RL-002",
+      "title": "Title of SPEC-r002"
+     }
+    ]
+   },
+   "ready": false,
+   "review": {
+    "rounds": [
+     {
+      "at": "2026-12-09T11:00:00Z",
+      "by": "console",
+      "plan_commit": "abc1234",
+      "reason": "Redo the second task.",
+      "return_path": null,
+      "rework": [
+       "SPEC-r002"
+      ],
+      "round": 1,
+      "verdict": "rejected"
+     },
+     {
+      "at": "2026-12-09T12:00:00Z",
+      "by": "operator",
+      "plan_commit": "def5678",
+      "reason": null,
+      "return_path": null,
+      "rework": [],
+      "round": 2,
+      "verdict": "accepted"
+     }
+    ]
+   },
+   "stage": "in-work",
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-ij90",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-kl12": {
+   "blocker_count": 0,
+   "change": "released-two",
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-kl12",
+   "kind": "ticket",
+   "labels": [
+    "nogg:change:released-two"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": "released-two",
+    "comparison": {
+     "covers": "plan_files",
+     "paths": [],
+     "paths_truncated": false,
+     "plan_commit": null,
+     "reason": null,
+     "released_commit": null,
+     "status": "changed",
+     "ticked": [],
+     "unticked": [],
+     "version": 1
+    },
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Run `git fetch origin develop` in this checkout, refresh the ticket, and inspect Git if the worker base remains unavailable.",
+     "plan_commit": null,
+     "reason": "base_unavailable",
+     "status": "unavailable",
+     "task_mapping": {
+      "materialized": [
+       "TASK-RT-001"
+      ],
+      "missing": [
+       "TASK-RT-001"
+      ],
+      "not_materialized": [],
+      "planned": [
+       "TASK-RT-001"
+      ],
+      "status": "unavailable",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": true,
+    "plan_commit": null,
+    "planners": [],
+    "release": {
+     "at": "2026-12-09T10:00:00Z",
+     "plan_commit": "abc1234"
+    },
+    "release_scope": {
+     "change": "released-two",
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [],
+     "tasks": [
+      {
+       "bead": "SPEC-r003",
+       "id": "TASK-RT-001",
+       "ready": false,
+       "status": "closed",
+       "title": "Title of SPEC-r003"
+      }
+     ],
+     "version": 1
+    },
+    "tasks": [
+     {
+      "bead_id": "SPEC-r003",
+      "bead_status": "closed",
+      "candidates": [],
+      "done": true,
+      "id": "TASK-RT-001",
+      "mirror": "matches",
+      "security": false,
+      "size": null,
+      "text": "Done.",
+      "ticked": true,
+      "tier": "standard",
+      "unresolved": null,
+      "unresolved_text": null
+     }
+    ],
+    "tasks_done": 1,
+    "tasks_mirror_pending": 0,
+    "tasks_reopened": 0,
+    "tasks_total": 1,
+    "tasks_unresolved": 0
+   },
+   "priority": 2,
+   "progress": {
+    "beads": [
+     {
+      "bead_id": "SPEC-r003",
+      "ready": false,
+      "sessions": [],
+      "signal": null,
+      "status": "closed",
+      "task_id": "TASK-RT-001",
+      "title": "Title of SPEC-r003"
+     }
+    ]
+   },
+   "ready": false,
+   "review": {
+    "rounds": []
+   },
+   "stage": "review",
+   "status": "open",
+   "task_id": null,
+   "title": "Title of SPEC-kl12",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-mn34": {
+   "blocker_count": 0,
+   "change": null,
+   "children": [],
+   "closed_at": "2026-12-08T12:00:00Z",
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-mn34",
+   "kind": "ticket",
+   "labels": [],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": null,
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
+     "plan_commit": null,
+     "reason": "change_not_linked",
+     "status": "planning",
+     "task_mapping": {
+      "materialized": [],
+      "missing": [],
+      "not_materialized": [],
+      "planned": [],
+      "status": "mismatch",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": false,
+    "plan_commit": null,
+    "planners": [],
+    "release": null,
+    "release_scope": {
+     "change": null,
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [],
+     "tasks": [],
+     "version": 1
+    },
+    "tasks": []
+   },
+   "priority": 2,
+   "progress": {
+    "beads": []
+   },
+   "ready": false,
+   "review": {
+    "rounds": []
+   },
+   "stage": "done",
+   "status": "closed",
+   "task_id": null,
+   "title": "Title of SPEC-mn34",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-old1": {
+   "blocker_count": 0,
+   "change": null,
+   "children": [],
+   "closed_at": "2026-11-20T12:00:00Z",
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-old1",
+   "kind": "ticket",
+   "labels": [],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "plan": {
+    "change": null,
+    "integration": {
+     "base_commit": null,
+     "base_ref": "origin/develop",
+     "dependency_wiring": {
+      "actual": [],
+      "expected": [],
+      "missing": [],
+      "status": "matches",
+      "unexpected": []
+     },
+     "included": null,
+     "next": "Complete validation, commit, task materialisation and dependency wiring in the formal planning worktree.",
+     "plan_commit": null,
+     "reason": "change_not_linked",
+     "status": "planning",
+     "task_mapping": {
+      "materialized": [],
+      "missing": [],
+      "not_materialized": [],
+      "planned": [],
+      "status": "mismatch",
+      "unexpected": [],
+      "worker_base": []
+     },
+     "validation": {
+      "evidence": "No durable strict OpenSpec and Nogging validation receipt is recorded.",
+      "status": "not_recorded"
+     }
+    },
+    "on_develop": false,
+    "plan_commit": null,
+    "planners": [],
+    "release": null,
+    "release_scope": {
+     "change": null,
+     "cost": {
+      "reason": "no reliable metering: the cost of these Leads is not known before they run",
+      "status": "unavailable"
+     },
+     "dependencies": [],
+     "groups": [],
+     "tasks": [],
+     "version": 1
+    },
+    "tasks": []
+   },
+   "priority": 2,
+   "progress": {
+    "beads": []
+   },
+   "ready": false,
+   "review": {
+    "rounds": []
+   },
+   "stage": "done",
+   "status": "closed",
+   "task_id": null,
+   "title": "Title of SPEC-old1",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-r001": {
+   "blocker_count": 0,
+   "change": "released-one",
+   "children": [],
+   "closed_at": "2026-12-09T12:00:00Z",
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-r001",
+   "kind": "execution",
+   "labels": [
+    "openspec:change:released-one",
+    "openspec:task:TASK-RL-001"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": false,
+   "stage": null,
+   "status": "closed",
+   "task_id": "TASK-RL-001",
+   "title": "Title of SPEC-r001",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-r002": {
+   "blocker_count": 0,
+   "change": "released-one",
+   "children": [],
+   "closed_at": null,
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-r002",
+   "kind": "execution",
+   "labels": [
+    "openspec:change:released-one",
+    "openspec:task:TASK-RL-002"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": false,
+   "stage": null,
+   "status": "open",
+   "task_id": "TASK-RL-002",
+   "title": "Title of SPEC-r002",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  },
+  "SPEC-r003": {
+   "blocker_count": 0,
+   "change": "released-two",
+   "children": [],
+   "closed_at": "2026-12-09T12:00:00Z",
+   "created_at": "2026-11-10T12:00:00Z",
+   "dependencies": [],
+   "dependent_count": 0,
+   "dependents": [],
+   "description": null,
+   "description_truncated": false,
+   "id": "SPEC-r003",
+   "kind": "execution",
+   "labels": [
+    "openspec:change:released-two",
+    "openspec:task:TASK-RT-001"
+   ],
+   "notes": null,
+   "notes_truncated": false,
+   "parent": null,
+   "parent_ticket": null,
+   "priority": 2,
+   "ready": false,
+   "stage": null,
+   "status": "closed",
+   "task_id": "TASK-RT-001",
+   "title": "Title of SPEC-r003",
+   "type": "task",
+   "updated_at": "2026-12-09T12:00:00Z"
+  }
+ },
+ "tickets": {
+  "live_leads": 1,
+  "planning_lock": {
+   "held": false,
+   "session": null
+  },
+  "settings": {
+   "lead_access": "default",
+   "max_leads": 5,
+   "planning_access": "default"
+  },
+  "settings_invalid": [],
+  "tickets": [
+   {
+    "blocker_count": 0,
+    "change": "board-filters",
+    "dependent_count": 0,
+    "id": "SPEC-ab12",
+    "kind": "ticket",
+    "labels": [
+     "nogg:change:board-filters"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": "plan-review",
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-ab12",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": null,
+    "dependent_count": 0,
+    "id": "SPEC-cd34",
+    "kind": "ticket",
+    "labels": [],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": true,
+    "stage": "none",
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-cd34",
+    "type": "task"
+   },
+   {
+    "blocker_count": 1,
+    "change": "board-filters",
+    "dependent_count": 0,
+    "id": "SPEC-e003",
+    "kind": "execution",
+    "labels": [
+     "openspec:change:board-filters",
+     "openspec:task:TASK-BF-003"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": true,
+    "stage": null,
+    "status": "open",
+    "task_id": "TASK-BF-003",
+    "title": "Title of SPEC-e003",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": null,
+    "dependent_count": 0,
+    "id": "SPEC-ef56",
+    "kind": "ticket",
+    "labels": [],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": "planning",
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-ef56",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": null,
+    "dependent_count": 0,
+    "id": "SPEC-fu01",
+    "kind": "execution",
+    "labels": [
+     "openspec:followup"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": null,
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-fu01",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": null,
+    "dependent_count": 0,
+    "id": "SPEC-gh78",
+    "kind": "ticket",
+    "labels": [],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": "planner-ended",
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-gh78",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "released-one",
+    "dependent_count": 0,
+    "id": "SPEC-ij90",
+    "kind": "ticket",
+    "labels": [
+     "nogg:change:released-one"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": "in-work",
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-ij90",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "released-two",
+    "dependent_count": 0,
+    "id": "SPEC-kl12",
+    "kind": "ticket",
+    "labels": [
+     "nogg:change:released-two"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": "review",
+    "status": "open",
+    "task_id": null,
+    "title": "Title of SPEC-kl12",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "released-one",
+    "dependent_count": 0,
+    "id": "SPEC-r002",
+    "kind": "execution",
+    "labels": [
+     "openspec:change:released-one",
+     "openspec:task:TASK-RL-002"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": null,
+    "status": "open",
+    "task_id": "TASK-RL-002",
+    "title": "Title of SPEC-r002",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "board-filters",
+    "dependent_count": 1,
+    "id": "SPEC-e002",
+    "kind": "execution",
+    "labels": [
+     "openspec:change:board-filters",
+     "openspec:task:TASK-BF-002"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": null,
+    "status": "in_progress",
+    "task_id": "TASK-BF-002",
+    "title": "Title of SPEC-e002",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "released-two",
+    "dependent_count": 0,
+    "id": "SPEC-r003",
+    "kind": "execution",
+    "labels": [
+     "openspec:change:released-two",
+     "openspec:task:TASK-RT-001"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": null,
+    "status": "closed",
+    "task_id": "TASK-RT-001",
+    "title": "Title of SPEC-r003",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "released-one",
+    "dependent_count": 0,
+    "id": "SPEC-r001",
+    "kind": "execution",
+    "labels": [
+     "openspec:change:released-one",
+     "openspec:task:TASK-RL-001"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": null,
+    "status": "closed",
+    "task_id": "TASK-RL-001",
+    "title": "Title of SPEC-r001",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": "board-filters",
+    "dependent_count": 1,
+    "id": "SPEC-e001",
+    "kind": "execution",
+    "labels": [
+     "openspec:change:board-filters",
+     "openspec:task:TASK-BF-001"
+    ],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": null,
+    "status": "closed",
+    "task_id": "TASK-BF-001",
+    "title": "Title of SPEC-e001",
+    "type": "task"
+   },
+   {
+    "blocker_count": 0,
+    "change": null,
+    "dependent_count": 0,
+    "id": "SPEC-mn34",
+    "kind": "ticket",
+    "labels": [],
+    "next": false,
+    "parent": null,
+    "priority": 2,
+    "rank": null,
+    "ready": false,
+    "stage": "done",
+    "status": "closed",
+    "task_id": null,
+    "title": "Title of SPEC-mn34",
+    "type": "task"
+   }
+  ]
+ }
+}

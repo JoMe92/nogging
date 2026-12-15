@@ -27,6 +27,8 @@ module.exports = {
     'scripts/lib/console_api_routing.py',
     'scripts/lib/console_api_capabilities.py',
     'scripts/lib/console_api_tickets.py',
+    'scripts/lib/console_api_ticket_detail.py',
+    'scripts/lib/change_history.py',
     'scripts/lib/console_intervention.py',
     'scripts/lib/console_ticket_grants.py',
     'scripts/lib/console_ticket.py',

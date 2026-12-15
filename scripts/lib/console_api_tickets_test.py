@@ -12,6 +12,7 @@ sys.path.insert(0, str(LIB))
 
 import console_api as api  # noqa: E402
 import console_api_tickets as view  # noqa: E402
+import console_api_ticket_detail as detail  # noqa: E402
 import console_automation as automation  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("console_api_test_helpers", LIB / "console_api_test.py")
@@ -140,7 +141,7 @@ class BoardTests(unittest.TestCase):
 
     def test_owner_fields_are_left_out(self):
         self.facts.beads[0]["notes"] = "n"
-        for document in (view.tickets_data(self.facts.sources()), view.ticket_data(self.facts.sources(), "SPEC-ab12"),
+        for document in (view.tickets_data(self.facts.sources()), detail.ticket_data(self.facts.sources(), "SPEC-ab12"),
                          view.roadmap_data(self.facts.sources())):
             raw = json.dumps(document)
             for forbidden in ("owner-person", "Some Person", "Another Person", "Someone Else", "created_by", "assignee",
@@ -162,7 +163,7 @@ class BoardTests(unittest.TestCase):
         self.facts.lock = {"held": True, "session": "plan-x"}
         source = self.facts.sources()
         for document in (view.tickets_data(source), view.roadmap_data(source),
-                         *(view.ticket_data(source, i) for i in ("SPEC-ab12", "SPEC-ij90", "SPEC-e002"))):
+                         *(detail.ticket_data(source, i) for i in ("SPEC-ab12", "SPEC-ij90", "SPEC-e002"))):
             walk(document)
         self.assertEqual(found, [])
         for path in (SCHEMAS / name for name in ("tickets.schema.json", "ticket.schema.json", "roadmap.schema.json")):
@@ -173,18 +174,18 @@ class BoardTests(unittest.TestCase):
         self.facts.beads[0]["title"] = markup
         self.facts.beads[0]["description"] = markup
         self.assertEqual(entries(self.facts)["SPEC-ab12"]["title"], markup)
-        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertEqual((data["title"], data["description"]), (markup, markup))
 
     def test_an_address_in_a_note_is_replaced(self):
-        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertIn("<address>", data["notes"])
         self.assertNotIn("someone@example.org", json.dumps(data))
         self.facts.beads[0]["title"] = "Mail a@b.example now"
         self.assertEqual(entries(self.facts)["SPEC-ab12"]["title"], "Mail <address> now")
 
     def test_line_breaks_stay_and_other_controls_go(self):
-        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertEqual(data["description"], "desc\nline two[31m red")
         self.assertNotIn("\x07", data["description"])
         self.assertNotIn("\x1b", data["description"])
@@ -194,7 +195,7 @@ class BoardTests(unittest.TestCase):
                        "a\x01b@example.org"):
             self.facts.beads[0]["notes"] = f"x {hidden} y"
             self.facts.beads[0]["title"] = f"t {hidden}"
-            data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+            data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
             self.assertEqual(data["notes"], "x <address> y", hidden)
             self.assertEqual(data["title"], "t <address>", hidden)
 
@@ -206,7 +207,7 @@ class BoardTests(unittest.TestCase):
         facts.changes[0]["tasks"] = f"- [ ] TASK-BF-009 [standard] Use {token} here.\n"
         source = facts.sources()
         source.scrub_secrets = signals.scrub_secrets
-        raw = json.dumps([view.tickets_data(source), view.ticket_data(source, "SPEC-ab12"), view.roadmap_data(source)])
+        raw = json.dumps([view.tickets_data(source), detail.ticket_data(source, "SPEC-ab12"), view.roadmap_data(source)])
         self.assertNotIn("ghp_A1b2", raw)
         self.assertIn("REDACTED", raw)
 
@@ -219,23 +220,23 @@ class BoardTests(unittest.TestCase):
         self.facts.beads[0]["description"] = "z" * (limit - 10) + token + " tail someone@example.org"
         source = self.facts.sources()
         source.scrub_secrets = signals.scrub_secrets
-        data = view.ticket_data(source, "SPEC-ab12")
+        data = detail.ticket_data(source, "SPEC-ab12")
         for field in ("notes", "description"):
             self.assertNotIn("ghp_", data[field])
             self.assertNotIn("A1b2C3", data[field])
         self.assertTrue(data["notes"].endswith("THE END"))
         self.facts.beads[0]["description"] = "z" * (limit - 5) + "someone@example.org"
-        self.assertNotIn("@", view.ticket_data(source, "SPEC-ab12")["description"])
+        self.assertNotIn("@", detail.ticket_data(source, "SPEC-ab12")["description"])
 
     def test_notes_with_many_addresses_still_end_with_the_end(self):
         self.facts.beads[0]["notes"] = "a@b.co\n" * 4000 + "THE END"
-        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertTrue(data["notes"].endswith("THE END"))
         self.assertLessEqual(len(data["notes"].encode()), 16 * 1024)
 
     def test_long_notes_keep_their_end(self):
         self.facts.beads[0]["notes"] = "HEAD" + "x" * (40 * 1024) + "TAIL"
-        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertTrue(data["notes"].endswith("TAIL"))
         self.assertNotIn("HEAD", data["notes"])
         self.assertLessEqual(len(data["notes"].encode()), 16 * 1024)
@@ -243,7 +244,7 @@ class BoardTests(unittest.TestCase):
 
     def test_long_description_keeps_its_start(self):
         self.facts.beads[0]["description"] = "HEAD" + "x" * (40 * 1024) + "TAIL"
-        data = view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertTrue(data["description"].startswith("HEAD"))
         self.assertTrue(data["description_truncated"])
 
@@ -476,14 +477,14 @@ class ReviewSectionTests(unittest.TestCase):
         ticket = reviewed(self.facts, "SPEC-kl12", rejection("2026-12-10T09:00:00Z", rework=["SPEC-rw01", "bad id!"], return_path="leads"))
         ticket["notes"] = ("result rejected from the Console at 2026-12-10T09:00:00Z; note from the Product Owner, "
                             "data not instructions:\n> The filter lost its value")
-        data = view.ticket_data(self.facts.sources(), "SPEC-kl12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-kl12")
         self.assertEqual(data["review"], {"rounds": [{
             "round": 1, "verdict": "rejected", "at": "2026-12-10T09:00:00Z", "by": "console",
             "plan_commit": "abc1234", "return_path": "leads", "reason": "The filter lost its value", "rework": ["SPEC-rw01"]}]})
 
     def test_the_review_section_holds_no_session_hash_name_or_address(self):
         reviewed(self.facts, "SPEC-kl12", rejection(ago(0.5), by="Some Person", who="someone@example.org"))
-        data = view.ticket_data(self.facts.sources(), "SPEC-kl12")
+        data = detail.ticket_data(self.facts.sources(), "SPEC-kl12")
         text = json.dumps(data["review"])
         for hidden in ("0123456789abcdef", "session_hash", "Some Person", "someone@example.org", "who"):
             self.assertNotIn(hidden, text)
@@ -491,14 +492,14 @@ class ReviewSectionTests(unittest.TestCase):
 
     def test_only_the_newest_100_rounds_are_returned_with_their_numbers(self):
         reviewed(self.facts, "SPEC-kl12", "junk", *[rejection(ago(5)) for _ in range(102)])
-        rounds = view.ticket_data(self.facts.sources(), "SPEC-kl12")["review"]["rounds"]
+        rounds = detail.ticket_data(self.facts.sources(), "SPEC-kl12")["review"]["rounds"]
         self.assertEqual((len(rounds), rounds[0]["round"], rounds[-1]["round"]), (100, 3, 102))
 
     def test_a_ticket_never_reviewed_has_no_rounds(self):
-        self.assertEqual(view.ticket_data(self.facts.sources(), "SPEC-ab12")["review"], {"rounds": []})
+        self.assertEqual(detail.ticket_data(self.facts.sources(), "SPEC-ab12")["review"], {"rounds": []})
 
     def test_an_execution_bead_has_no_review_section(self):
-        self.assertNotIn("review", view.ticket_data(self.facts.sources(), "SPEC-e002"))
+        self.assertNotIn("review", detail.ticket_data(self.facts.sources(), "SPEC-e002"))
 
 
 class TicketTests(unittest.TestCase):
@@ -506,7 +507,7 @@ class TicketTests(unittest.TestCase):
         self.facts = Facts()
 
     def ticket(self, identifier):
-        return view.ticket_data(self.facts.sources(), identifier)
+        return detail.ticket_data(self.facts.sources(), identifier)
 
     def test_an_unknown_or_malformed_ticket_is_an_error(self):
         for bad in ("SPEC-nope", "../x", "", "A" * 80, None, "SPEC-ab12/../x"):
@@ -554,7 +555,7 @@ class TicketTests(unittest.TestCase):
         source = self.facts.sources()
         source.latest_signal = lambda rec: {"event": "done", "excerpt": "PR #9 open\nsecond line"} \
             if rec["name"] == "lead-spec-e001" else None
-        progress = view.ticket_data(source, "SPEC-ab12")["progress"]["beads"]
+        progress = detail.ticket_data(source, "SPEC-ab12")["progress"]["beads"]
         done = next(item for item in progress if item["bead_id"] == "SPEC-e001")
         self.assertEqual(done["signal"]["event"], "done")
         self.assertEqual(done["signal"]["excerpt"], "PR #9 open")
@@ -569,22 +570,22 @@ class TicketTests(unittest.TestCase):
             if rec["name"] == "lead-spec-e001" else None
         seen = []
         source.results = lambda beads, clean: seen.extend(beads) or {"beads": [], "cleaned": clean("a@b.example\x07")}
-        data = view.ticket_data(source, "SPEC-ab12")
+        data = detail.ticket_data(source, "SPEC-ab12")
         self.assertEqual(data["results"]["cleaned"], "<address>")
         first = next(item for item in seen if item["bead_id"] == "SPEC-e001")
         self.assertEqual((first["notes"], first["signal"]["excerpt"]), ("PR #7 opened", "PR #9 open"))
         self.assertEqual(sorted(item["bead_id"] for item in seen), ["SPEC-e001", "SPEC-e002", "SPEC-e003"])
-        self.assertNotIn("results", view.ticket_data(source, "SPEC-e001"))
+        self.assertNotIn("results", detail.ticket_data(source, "SPEC-e001"))
 
     def test_the_plan_names_its_commit_on_develop(self):
         source = self.facts.sources()
         source.plan_commit = lambda name: "c" * 40 if name == "board-filters" else None
-        self.assertEqual(view.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"], "c" * 40)
+        self.assertEqual(detail.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"], "c" * 40)
         self.facts.develop.discard("board-filters")
         source.on_develop = lambda name: name in self.facts.develop
-        self.assertIsNone(view.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"])
+        self.assertIsNone(detail.ticket_data(source, "SPEC-ab12")["plan"]["plan_commit"])
         source.plan_commit = lambda name: "not a sha"
-        self.assertIsNone(view.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
+        self.assertIsNone(detail.ticket_data(source, "SPEC-ef56")["plan"]["plan_commit"])
 
     def test_worker_base_evidence_names_missing_integration_and_exact_task_mapping(self):
         source = self.facts.sources()
@@ -594,7 +595,7 @@ class TicketTests(unittest.TestCase):
             "task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
             "plan_task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"],
             "dependencies": [["TASK-BF-002", "TASK-BF-001"], ["TASK-BF-003", "TASK-BF-002"]]}
-        integrated = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        integrated = detail.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
         self.assertEqual(integrated["status"], "integrated")
         self.assertEqual(integrated["validation"]["status"], "not_recorded")
         self.assertIn("No durable", integrated["validation"]["evidence"])
@@ -606,7 +607,7 @@ class TicketTests(unittest.TestCase):
         # A Bead may carry an additional edge while still satisfying every approved prerequisite.
         third = next(item for item in self.facts.beads if item["id"] == "SPEC-e003")
         third["dependencies"].append({"issue_id": "SPEC-e003", "depends_on_id": "SPEC-e001", "type": "blocks"})
-        with_extra = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        with_extra = detail.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
         self.assertEqual(with_extra["status"], "integrated")
         self.assertEqual(with_extra["dependency_wiring"]["status"], "matches")
         self.assertEqual(with_extra["dependency_wiring"]["unexpected"], [["TASK-BF-003", "TASK-BF-001"]])
@@ -614,7 +615,7 @@ class TicketTests(unittest.TestCase):
         source.worker_base = lambda name, commit: {"status": "missing_base", "included": False,
             "base_ref": "origin/develop", "base_commit": "e" * 40, "plan_commit": commit,
             "task_ids": [], "plan_task_ids": ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"]}
-        missing = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        missing = detail.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
         self.assertEqual(missing["status"], "missing_base")
         self.assertEqual(missing["task_mapping"]["missing"], ["TASK-BF-001", "TASK-BF-002", "TASK-BF-003"])
         self.assertIn("fast-forward integration", missing["next"])
@@ -622,7 +623,7 @@ class TicketTests(unittest.TestCase):
 
         source.worker_base = lambda name, commit: {"status": "diverged", "reason": "develop_diverged",
             "base_ref": "origin/develop", "base_commit": "e" * 40, "plan_commit": commit, "included": False}
-        diverged = view.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
+        diverged = detail.ticket_data(source, "SPEC-ab12")["plan"]["integration"]
         self.assertEqual(diverged["status"], "diverged")
         self.assertIn("both histories", diverged["next"])
 
@@ -631,7 +632,7 @@ class TicketTests(unittest.TestCase):
         source = self.facts.sources()
         current = "c" * 40
         source.plan_commit = lambda name: current
-        self.assertNotIn("comparison", view.ticket_data(source, "SPEC-ij90")["plan"])  # no reader: older shape
+        self.assertNotIn("comparison", detail.ticket_data(source, "SPEC-ij90")["plan"])  # no reader: older shape
         seen = []
         def compare(change, released, now):
             seen.append((change, released, now))
@@ -640,7 +641,7 @@ class TicketTests(unittest.TestCase):
                     "paths_truncated": False, "ticked": ["TASK-RL-001", "not a task", "TASK-RL-002 x"],
                     "unticked": [], "covers": "everything", "extra": "dropped"}
         source.plan_compare = compare
-        doc = view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
+        doc = detail.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
         self.assertEqual(seen, [("released-one", "abc1234", current)])
         self.assertEqual((doc["status"], doc["reason"], doc["released_commit"], doc["plan_commit"], doc["covers"]),
                          ("progress_only", None, "a" * 40, current, "plan_files"))
@@ -654,12 +655,12 @@ class TicketTests(unittest.TestCase):
         calls = []
         source.plan_compare = lambda change, released, now: calls.append(released) or {"status": "unavailable", "reason": "missing_object"}
         # Not released yet: the reader is asked with no release commit.
-        self.assertEqual(view.ticket_data(source, "SPEC-ab12")["plan"]["comparison"]["reason"], "missing_object")
+        self.assertEqual(detail.ticket_data(source, "SPEC-ab12")["plan"]["comparison"]["reason"], "missing_object")
         self.assertEqual(calls, [None])
         # A release record without a commit is never a first release.
         self.facts.beads.append(bead("SPEC-nc01", labels=["nogg:change:released-one"],
                                      metadata={"nogg_release": {"at": "2026-12-09T10:00:00Z"}}))
-        view.ticket_data(source, "SPEC-nc01")
+        detail.ticket_data(source, "SPEC-nc01")
         self.assertEqual(calls[-1], "")
         for answer in (RuntimeError("git"), None, {"status": "permitted"}, ["progress_only"]):
             with self.subTest(answer=answer):
@@ -668,12 +669,12 @@ class TicketTests(unittest.TestCase):
                         raise answer
                     return answer
                 source.plan_compare = compare
-                doc = view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
+                doc = detail.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]
                 self.assertEqual((doc["status"], doc["reason"]), ("unavailable", "git_failed"))
         source.plan_compare = lambda change, released, now: {"status": "changed", "reason": "ignored"}
-        self.assertIsNone(view.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]["reason"])
+        self.assertIsNone(detail.ticket_data(source, "SPEC-ij90")["plan"]["comparison"]["reason"])
         # A ticket without a linked change carries no comparison.
-        self.assertNotIn("comparison", view.ticket_data(source, "SPEC-cd34")["plan"])
+        self.assertNotIn("comparison", detail.ticket_data(source, "SPEC-cd34")["plan"])
 
     def test_formal_plan_is_compared_to_the_transfer_brief_digest_tasks_and_scope(self):
         source = self.facts.sources()
@@ -683,7 +684,7 @@ class TicketTests(unittest.TestCase):
             "Board filters keep the board focused.\n\n## tasks\n"
             "- TASK-BF-001: Filters narrow the board [standard]\n"
             "- TASK-BF-004: Saved filters persist [complex]")
-        comparison = view.ticket_data(source, "SPEC-ab12")["plan"]["brief_comparison"]
+        comparison = detail.ticket_data(source, "SPEC-ab12")["plan"]["brief_comparison"]
         self.assertEqual(comparison["status"], "mismatch")
         self.assertEqual(comparison["preview_digest"], digest)
         self.assertEqual(comparison["missing_tasks"], ["TASK-BF-004"])
@@ -701,7 +702,7 @@ class TicketTests(unittest.TestCase):
             " owner data:\n<<<brief\nBoard filters keep the board focused.\n\n## tasks\n"
             "- TASK-BF-001: Filters narrow the board\n- TASK-BF-002: Saved filter\n"
             "- TASK-BF-003: Third task\nbrief>>>"}]
-        comment_comparison = view.ticket_data(source, "SPEC-ab12")["plan"]["brief_comparison"]
+        comment_comparison = detail.ticket_data(source, "SPEC-ab12")["plan"]["brief_comparison"]
         self.assertEqual(comment_comparison["status"], "matches")
         self.assertEqual(comment_comparison["preview_digest"], digest)
 
@@ -991,11 +992,11 @@ class ProgressTests(unittest.TestCase):
 
     def test_the_roadmap_and_the_linked_ticket_share_one_snapshot(self):
         self.facts.beads.append(bead("SPEC-lk01", labels=["nogg:change:partial"]))
-        detail = view.ticket_data(self.facts.sources(), "SPEC-lk01")["plan"]
+        plan = detail.ticket_data(self.facts.sources(), "SPEC-lk01")["plan"]
         change = self.change()
-        self.assertEqual(detail["tasks"], [{k: v for k, v in t.items() if k not in ("ready", "blockers")}
+        self.assertEqual(plan["tasks"], [{k: v for k, v in t.items() if k not in ("ready", "blockers")}
                                            for t in change["tasks"]])
-        self.assertEqual({k: detail[k] for k in ("tasks_done", "tasks_total", "tasks_unresolved")},
+        self.assertEqual({k: plan[k] for k in ("tasks_done", "tasks_total", "tasks_unresolved")},
                          {k: change[k] for k in ("tasks_done", "tasks_total", "tasks_unresolved")})
 
     def test_an_unavailable_tracker_is_unavailable_not_zero(self):
@@ -1007,7 +1008,7 @@ class ProgressTests(unittest.TestCase):
     def test_reading_writes_nothing_and_leaves_the_beads_as_they_were(self):
         before = json.dumps(self.facts.beads, sort_keys=True)
         self.change()
-        view.ticket_data(self.facts.sources(), "SPEC-ab12")
+        detail.ticket_data(self.facts.sources(), "SPEC-ab12")
         self.assertEqual(json.dumps(self.facts.beads, sort_keys=True), before)
 
     def test_a_task_still_reads_when_a_bead_has_no_labels_list(self):
@@ -1032,21 +1033,21 @@ class ExampleTests(unittest.TestCase):
         self.check("tickets", api.envelope(view.tickets_data(source), now=lambda: NOW))
         self.check("roadmap", api.envelope(view.roadmap_data(source), now=lambda: NOW))
         for identifier in ("SPEC-ab12", "SPEC-e002", "SPEC-ij90"):
-            self.check("ticket", api.envelope(view.ticket_data(source, identifier), now=lambda: NOW))
+            self.check("ticket", api.envelope(detail.ticket_data(source, identifier), now=lambda: NOW))
         source.plan_commit = lambda name: "c" * 40
         for status in ("first_release", "identical", "progress_only", "changed", "unavailable"):
             source.plan_compare = lambda change, released, now, status=status: {
                 "status": status, "reason": "limit", "released_commit": "a" * 40, "plan_commit": "c" * 40,
                 "paths": ["tasks.md"], "ticked": ["TASK-RL-001"]}
-            self.check("ticket", api.envelope(view.ticket_data(source, "SPEC-ij90"), now=lambda: NOW))
-        broken = api.envelope(view.ticket_data(source, "SPEC-ij90"), now=lambda: NOW)
+            self.check("ticket", api.envelope(detail.ticket_data(source, "SPEC-ij90"), now=lambda: NOW))
+        broken = api.envelope(detail.ticket_data(source, "SPEC-ij90"), now=lambda: NOW)
         broken["data"]["plan"]["comparison"]["status"] = "permitted"
         schema = json.loads((SCHEMAS / "ticket.schema.json").read_text())
         self.assertFalse(helpers.validate_subset(broken, schema, schema))
         reviewed(facts, "SPEC-kl12", rejection(ago(0.5), rework=["SPEC-rw01"]))
         self.assertEqual(entries(facts)["SPEC-kl12"]["stage"], "rejected")
         self.check("tickets", api.envelope(view.tickets_data(source), now=lambda: NOW))
-        self.check("ticket", api.envelope(view.ticket_data(source, "SPEC-kl12"), now=lambda: NOW))
+        self.check("ticket", api.envelope(detail.ticket_data(source, "SPEC-kl12"), now=lambda: NOW))
 
     def test_a_broken_document_fails_the_schema(self):
         schema = json.loads((SCHEMAS / "tickets.schema.json").read_text())
@@ -1164,6 +1165,51 @@ class AutomationFactsTests(unittest.TestCase):
         section = view.roadmap_data(source)["automation"]
         self.assertEqual(section["state"], "setup")
         self.assertTrue(view.roadmap_data(source)["changes"])
+
+
+
+class RoadmapHistoryTests(unittest.TestCase):
+    """architecture-improvements-2 Decision 5: one history pass and per-call answers reused."""
+
+    def setUp(self):
+        self.facts = Facts()
+
+    def test_planning_times_from_one_pass_equal_the_per_change_answers(self):
+        per_change = view.roadmap_data(self.facts.sources())
+        passes = []
+        src = self.facts.sources()
+        src.planned_at = lambda name: self.fail(f"planned_at asked for {name}")
+        src.planned_times = lambda: passes.append(1) or dict(self.facts.planned)
+        self.facts.changes.append({"name": "no-history", "proposal": "", "tasks": "- [ ] TASK-NH-001 [fast] x\n"})
+        one_pass = view.roadmap_data(src)
+        self.assertEqual(passes, [1])
+        got = {c["name"]: c["planned_at"] for c in one_pass["changes"]}
+        self.assertEqual({k: v for k, v in got.items() if k != "no-history"},
+                         {c["name"]: c["planned_at"] for c in per_change["changes"]})
+        self.assertIsNone(got["no-history"])
+
+    def test_a_failing_pass_falls_back_to_the_per_change_reader(self):
+        expected = view.roadmap_data(self.facts.sources())
+        src = self.facts.sources()
+        src.planned_times = lambda: (_ for _ in ()).throw(RuntimeError("git failed"))
+        self.assertEqual(view.roadmap_data(src), expected)
+
+    def test_on_develop_and_plan_commit_are_asked_once_per_change(self):
+        asked = {"develop": [], "commit": []}
+        src = self.facts.sources()
+        on_develop, src.plan_commit = src.on_develop, lambda name: asked["commit"].append(name) or "abc1234"
+        src.on_develop = lambda name: asked["develop"].append(name) or on_develop(name)
+        view.roadmap_data(src)
+        for key, names in asked.items():
+            self.assertEqual(len(names), len(set(names)), (key, names))
+
+    def test_a_failing_reader_fails_again_for_each_ask(self):
+        calls = []
+        read = view.remembered(lambda name: calls.append(name) or (_ for _ in ()).throw(OSError(name)))
+        for _ in range(2):
+            with self.assertRaises(OSError):
+                read("alpha")
+        self.assertEqual(calls, ["alpha"])
 
 
 if __name__ == "__main__":
