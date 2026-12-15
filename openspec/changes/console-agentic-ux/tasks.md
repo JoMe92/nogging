@@ -44,7 +44,7 @@
 
 ## 7. An installable Console
 
-- [ ] TASK-CAX-007 [standard] [security] [~450 loc: a manifest, a shell-only service worker and two policy lines; kept small so the policy change is reviewed on its own] The Console installs as an app with a German name and a shell-only offline cache that never holds an API answer.
+- [x] TASK-CAX-007 [standard] [security] [~450 loc: a manifest, a shell-only service worker and two policy lines; kept small so the policy change is reviewed on its own] The Console installs as an app with a German name and a shell-only offline cache that never holds an API answer.
   Scope: `/manifest.webmanifest` (German name, `start_url` `/#/`, standalone, theme colours, icons from the existing brand) and `/sw.js` served from the fixed static map with the right types; the worker caches only the static shell files of the current build keyed by the build id, never `/api/` or the login, and replaces the cache on a new build; offline the shell says the Console cannot be reached; the policy adds only `manifest-src 'self'` and `worker-src 'self'`; Mehr explains adding the Console to the home screen. Docs: `docs/console.md` (*Installing the Console*, *Security* policy line).
   Tests: "the cache list holds shell files only and no `/api/` or login path" (small), "a new build id drops the old cache" (small); "the server serves the manifest and worker with their types and the policy carries exactly the two added sources" (medium), "an offline start shows the unreachable message and no earlier answer" (medium).
   Check: console/test/server.test.js, console/test/web.test.js, console/test/policy.test.js, console/test/shell.test.js
