@@ -708,13 +708,22 @@ instead of retrying.
 
 ## discoveries
 
-**Purpose.** List the discoveries Leads recorded on Beads, blocking ones first.
-`--ack` records that a planning session has seen them.
+**Purpose.** List the discoveries Leads recorded on Beads, blocking ones first,
+from one `bd list`. The default output is an index: the count lines, then one
+line per discovery with its status, ID, title (cut at 100 characters) and the
+line count of its note. `--show` prints the whole notes of the named
+discoveries, acknowledged ones too, and exits 1 when an ID is not a discovery.
+`--full` prints every note, the output before the index. `--change <name>`
+keeps one change's discoveries. `--ack` records that a planning session has
+seen them and combines with no other option.
 
 **Common forms.**
 
 ```bash
 ./scripts/nogg discoveries
+./scripts/nogg discoveries --show <bead-id> [<bead-id>...]
+./scripts/nogg discoveries --full
+./scripts/nogg discoveries --change <name>
 ./scripts/nogg discoveries --ack <bead-id>
 ```
 

@@ -1,0 +1,223 @@
+50 pending discoveries (8 blocking)
+  (14 already closed, still awaiting planning review)
+
+[blocked] SPEC-d00  Finding number 0
+    note 0 line 0
+
+[blocked] SPEC-d07  Finding number 7
+    note 7 line 0
+    note 7 line 1
+    note 7 line 2
+    note 7 line 3
+
+[blocked] SPEC-d14  Finding number 14
+    note 14 line 0
+    note 14 line 1
+    note 14 line 2
+
+[blocked] SPEC-d21  Finding number 21
+    note 21 line 0
+    note 21 line 1
+
+[blocked] SPEC-d28  Finding number 28
+    note 28 line 0
+
+[blocked] SPEC-d35  Finding number 35
+    note 35 line 0
+    note 35 line 1
+    note 35 line 2
+    note 35 line 3
+
+[blocked] SPEC-d42  Finding number 42
+    note 42 line 0
+    note 42 line 1
+    note 42 line 2
+
+[blocked] SPEC-d49  Finding number 49
+    note 49 line 0
+    note 49 line 1
+
+[open] SPEC-d01  Finding number 1
+    note 1 line 0
+    note 1 line 1
+
+[open] SPEC-d02  Finding number 2
+    note 2 line 0
+    note 2 line 1
+    note 2 line 2
+
+[open] SPEC-d04  Finding number 4
+    note 4 line 0
+
+[in_progress] SPEC-d05  Long xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+    note 5 line 0
+    note 5 line 1
+
+[open] SPEC-d08  Finding number 8
+    note 8 line 0
+
+[in_progress] SPEC-d10  Finding number 10
+    (no human-readable note recorded)
+
+[open] SPEC-d11  Finding number 11
+    note 11 line 0
+    note 11 line 1
+    note 11 line 2
+    note 11 line 3
+
+[open] SPEC-d13  Finding number 13
+    note 13 line 0
+    note 13 line 1
+
+[open] SPEC-d16  Finding number 16
+    note 16 line 0
+
+[open] SPEC-d17  Finding number 17
+    note 17 line 0
+    note 17 line 1
+
+[open] SPEC-d19  Finding number 19
+    note 19 line 0
+    note 19 line 1
+    note 19 line 2
+    note 19 line 3
+
+[in_progress] SPEC-d20  Finding number 20
+    note 20 line 0
+
+[open] SPEC-d22  Finding number 22
+    note 22 line 0
+    note 22 line 1
+    note 22 line 2
+
+[open] SPEC-d23  Finding number 23
+    note 23 line 0
+    note 23 line 1
+    note 23 line 2
+    note 23 line 3
+
+[in_progress] SPEC-d25  Finding number 25
+    note 25 line 0
+    note 25 line 1
+
+[open] SPEC-d26  Finding number 26
+    note 26 line 0
+    note 26 line 1
+    note 26 line 2
+
+[open] SPEC-d29  Finding number 29
+    note 29 line 0
+    note 29 line 1
+
+[open] SPEC-d31  Finding number 31
+    note 31 line 0
+    note 31 line 1
+    note 31 line 2
+    note 31 line 3
+
+[open] SPEC-d32  Finding number 32
+    note 32 line 0
+
+[open] SPEC-d34  Finding number 34
+    note 34 line 0
+    note 34 line 1
+    note 34 line 2
+
+[open] SPEC-d37  Finding number 37
+    note 37 line 0
+    note 37 line 1
+
+[open] SPEC-d38  Finding number 38
+    note 38 line 0
+    note 38 line 1
+    note 38 line 2
+
+[in_progress] SPEC-d40  Finding number 40
+    note 40 line 0
+
+[open] SPEC-d41  Finding number 41
+    note 41 line 0
+    note 41 line 1
+
+[open] SPEC-d43  Finding number 43
+    note 43 line 0
+    note 43 line 1
+    note 43 line 2
+    note 43 line 3
+
+[open] SPEC-d44  Finding number 44
+    note 44 line 0
+
+[open] SPEC-d46  Finding number 46
+    note 46 line 0
+    note 46 line 1
+    note 46 line 2
+
+[open] SPEC-d47  Finding number 47
+    note 47 line 0
+    note 47 line 1
+    note 47 line 2
+    note 47 line 3
+
+[closed] SPEC-d03  Finding number 3  (closed — awaiting review)
+    note 3 line 0
+    note 3 line 1
+    note 3 line 2
+    note 3 line 3
+
+[closed] SPEC-d06  Finding number 6  (closed — awaiting review)
+    note 6 line 0
+    note 6 line 1
+    note 6 line 2
+
+[closed] SPEC-d09  Finding number 9  (closed — awaiting review)
+    note 9 line 0
+    note 9 line 1
+
+[closed] SPEC-d12  Finding number 12  (closed — awaiting review)
+    note 12 line 0
+
+[closed] SPEC-d15  Finding number 15  (closed — awaiting review)
+    note 15 line 0
+    note 15 line 1
+    note 15 line 2
+    note 15 line 3
+
+[closed] SPEC-d18  Finding number 18  (closed — awaiting review)
+    note 18 line 0
+    note 18 line 1
+    note 18 line 2
+
+[closed] SPEC-d24  Finding number 24  (closed — awaiting review)
+    note 24 line 0
+
+[closed] SPEC-d27  Finding number 27  (closed — awaiting review)
+    note 27 line 0
+    note 27 line 1
+    note 27 line 2
+    note 27 line 3
+
+[closed] SPEC-d30  Finding number 30  (closed — awaiting review)
+    note 30 line 0
+    note 30 line 1
+    note 30 line 2
+
+[closed] SPEC-d33  Finding number 33  (closed — awaiting review)
+    note 33 line 0
+    note 33 line 1
+
+[closed] SPEC-d36  Finding number 36  (closed — awaiting review)
+    note 36 line 0
+
+[closed] SPEC-d39  Finding number 39  (closed — awaiting review)
+    note 39 line 0
+    note 39 line 1
+    note 39 line 2
+    note 39 line 3
+
+[closed] SPEC-d45  Finding number 45  (closed — awaiting review)
+    note 45 line 0
+    note 45 line 1
+
+[closed] SPEC-d48  Finding number 48  (closed — awaiting review)
+    note 48 line 0

@@ -33,8 +33,12 @@ human-readable note
 discovery additionally sets the Bead status to `blocked`. The mechanical sync
 finds pending discoveries by the `discovery` label alone and never parses the
 note. It reads the full Bead status set, not the non-closed default, so a
-discovery closed before a planning session reviews it still surfaces. A
-planning session records a review with `scripts/nogg discoveries --ack <id>`;
+discovery closed before a planning session reviews it still surfaces. Each
+note comes from that one `bd list` (an entry without `notes` is an empty
+note); only a list in which no entry carries the field costs one `bd show` per
+Bead. `nogg discoveries` prints a one-line index per discovery; `--show <id>...`
+and `--full` print the notes, `--change <name>` filters by
+`openspec:change:<name>`. A planning session records a review with `scripts/nogg discoveries --ack <id>`;
 the acknowledgement ledger
 (`.nogging/state/acknowledged-discoveries.json`) then hides that Bead, open or
 closed. The ledger lives in the main checkout and is shared across linked

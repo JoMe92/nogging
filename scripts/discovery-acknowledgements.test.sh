@@ -112,7 +112,7 @@ else:
     # Removing the acknowledging worktree leaves the durable review state intact.
     subprocess.run(["git", "-C", str(main), "worktree", "remove", str(first)], check=True)
     for path in (main, second):
-        output = call(path).stdout
+        output = call(path, "--full").stdout
         for bid in ("SPEC-main", "SPEC-first", "SPEC-second", "SPEC-duplicate"):
             assert bid not in output
         assert output.index("SPEC-unreviewed-blocked") < output.index("SPEC-unreviewed-open")

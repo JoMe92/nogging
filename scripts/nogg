@@ -1964,22 +1964,27 @@ def ack_discoveries(ids):
     acknowledgement_transaction(ids)
     print(f"acknowledged {len(ids)} discovery Bead(s): {', '.join(ids)}")
 def discovery_is_closed(issue): return issue.get("status") == "closed"
-def pending_discoveries():
-    """Beads carrying the native `discovery` label, regardless of status.
+def discovery_list():
+    """Every Bead carrying the native `discovery` label, in any status, from one `bd list`."""
+    out = run(CFG["beads_command"], "list", "--label", DISCOVERY_LABEL,
+              "--status", BEAD_STATUSES, "--limit", "0", "--json").stdout.strip()
+    decoded = json.loads(out or "[]")
+    issues = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
+    return [i for i in issues if DISCOVERY_LABEL in labels(i)]
+def pending_discoveries(change=None):
+    """Discovery Beads not yet acknowledged, regardless of status.
 
     The label alone marks a discovery; the note is human-readable prose and is
     never parsed here. A discovery closed before a planning session reviews it
     (exactly what happened to SPEC-1cu) must still surface, so this reads the
     full status set rather than the non-closed default. Ordering: blocked
-    first, then open discoveries, then closed-but-unreviewed ones.
+    first, then open discoveries, then closed-but-unreviewed ones. `change`
+    keeps the discoveries labelled `openspec:change:<change>`.
     """
-    out = run(CFG["beads_command"], "list", "--label", DISCOVERY_LABEL,
-              "--status", BEAD_STATUSES, "--limit", "0", "--json").stdout.strip()
-    decoded = json.loads(out or "[]")
-    issues = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
+    issues = discovery_list()
     acknowledged = load_ack()
-    issues = [i for i in issues
-              if DISCOVERY_LABEL in labels(i) and issue_id(i) not in acknowledged]
+    issues = [i for i in issues if issue_id(i) not in acknowledged
+              and (change is None or f"openspec:change:{change}" in labels(i))]
     return sorted(issues, key=lambda i: (i.get("status") != "blocked",
                                          discovery_is_closed(i),
                                          str(issue_id(i) or "")))
@@ -1989,24 +1994,68 @@ def issue_note(identifier):
     records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
     if isinstance(records, dict): records = [records]
     return (records[0].get("notes") or "").strip() if records else ""
-def discoveries():
-    issues = pending_discoveries()
+def discovery_notes(issues):
+    """Each note from the list itself: `bd` omits `notes` when a note is empty. Only a list in
+    which no entry carries the field (an older `bd`) costs one `bd show` per Bead."""
+    if issues and not any("notes" in i for i in issues):
+        return {issue_id(i): issue_note(issue_id(i)) for i in issues}
+    return {issue_id(i): (i.get("notes") or "").strip() for i in issues}
+DISCOVERY_TITLE_LIMIT = 100
+def discovery_heading(issue):
+    marker = "  (closed — awaiting review)" if discovery_is_closed(issue) else ""
+    return f"[{issue.get('status') or 'unknown'}] {issue_id(issue)}  {(issue.get('title') or '').strip()}{marker}".rstrip()
+def discovery_index_line(issue, note):
+    title = (issue.get("title") or "").strip()
+    if len(title) > DISCOVERY_TITLE_LIMIT:
+        title = title[:DISCOVERY_TITLE_LIMIT - 1].rstrip() + "…"
+    marker = "  (closed — awaiting review)" if discovery_is_closed(issue) else ""
+    count = len(note.splitlines()) if note else 0
+    return (f"[{issue.get('status') or 'unknown'}] {issue_id(issue)}  {title}{marker}"
+            f"  ({count} note line{'' if count == 1 else 's'})")
+def print_discovery_block(issue, note):
+    print(discovery_heading(issue))
+    for line in (note.splitlines() if note else ["(no human-readable note recorded)"]):
+        print(f"    {line}")
+def discoveries(full=False, change=None):
+    """`nogg discoveries`: the count lines, then one index line per pending discovery (`--full`:
+    every whole note, the output before TASK-AIV-001), from one `bd list`."""
+    issues = pending_discoveries(change)
     if not issues:
-        print("no pending discoveries")
+        print("no pending discoveries" + (f" in change {change}" if change else ""))
         return
     blocking = sum(1 for i in issues if i.get("status") == "blocked")
     closed = sum(1 for i in issues if discovery_is_closed(i))
     noun = "discovery" if len(issues) == 1 else "discoveries"
-    print(f"{len(issues)} pending {noun} ({blocking} blocking)")
+    print(f"{len(issues)} pending {noun} ({blocking} blocking)" + (f" in change {change}" if change else ""))
     if closed:
         print(f"  ({closed} already closed, still awaiting planning review)")
+    notes = discovery_notes(issues)
+    if full:
+        for issue in issues:
+            print()
+            print_discovery_block(issue, notes[issue_id(issue)])
+        return
+    print()
     for issue in issues:
-        print()
-        marker = "  (closed — awaiting review)" if discovery_is_closed(issue) else ""
-        print(f"[{issue.get('status') or 'unknown'}] {issue_id(issue)}  {(issue.get('title') or '').strip()}{marker}".rstrip())
-        note = issue_note(issue_id(issue))
-        for line in (note.splitlines() if note else ["(no human-readable note recorded)"]):
-            print(f"    {line}")
+        print(discovery_index_line(issue, notes[issue_id(issue)]))
+    print()
+    print("whole notes: nogg discoveries --show <id> [<id>...]; everything: nogg discoveries --full")
+def show_discoveries(ids):
+    """`nogg discoveries --show`: each named discovery's whole block in the given order, an
+    acknowledged one too. An ID without the label is named on stderr; the exit code is then 1."""
+    known = {issue_id(i): i for i in discovery_list()}
+    found = [known[i] for i in ids if i in known]
+    notes = discovery_notes(found)
+    missing = 0
+    for position, identifier in enumerate(ids):
+        if identifier not in known:
+            print(f"nogg discoveries: {identifier} is not a discovery-labelled Bead", file=sys.stderr)
+            missing += 1
+            continue
+        if position:
+            print()
+        print_discovery_block(known[identifier], notes[identifier])
+    return 1 if missing else 0
 @dataclass(frozen=True)
 class MappingDiagnostic:
     """A mapping defect with explicit Bead and identifiable change scope."""
@@ -20532,6 +20581,9 @@ def main():
         help="on-demand: signal a running sync daemon, else run one pass; report sync-lock contention without retrying")
     d = sub.add_parser("discoveries"); d.add_argument("--ack", nargs="+", metavar="BEAD_ID",
         help="record a planning-session acknowledgement for the given discovery Beads")
+    d.add_argument("--show", nargs="+", metavar="BEAD_ID", help="print the whole note of each named discovery")
+    d.add_argument("--full", action="store_true", help="print every pending discovery's whole note")
+    d.add_argument("--change", metavar="NAME", help="only the discoveries labelled openspec:change:NAME")
     b = sub.add_parser("plan-begin"); b.add_argument("--force", action="store_true")
     e = sub.add_parser("plan-end"); e.add_argument("--force", action="store_true")
     m = sub.add_parser("materialize"); m.add_argument("change")
@@ -20946,7 +20998,14 @@ def main():
         elif args.pr_command == "ci": pull_request_ci()
     elif args.command == "recover": recover()
     elif args.command == "sync": sync_now() if args.now else sync()
-    elif args.command == "discoveries": ack_discoveries(args.ack) if args.ack else discoveries()
+    elif args.command == "discoveries":
+        if args.ack and (args.show or args.full or args.change):
+            d.error("--ack cannot be combined with --show, --full or --change")
+        if args.show and (args.full or args.change):
+            d.error("--show cannot be combined with --full or --change")
+        if args.ack: ack_discoveries(args.ack)
+        elif args.show: sys.exit(show_discoveries(args.show))
+        else: discoveries(full=args.full, change=args.change)
     elif args.command == "session": session_cmd(args)
     elif args.command == "orchestrator": orchestrator_cmd(args)
     elif args.command == "pause": pause_cmd(args)

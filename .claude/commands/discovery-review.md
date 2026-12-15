@@ -12,14 +12,18 @@ each one. This is the standalone triage view; it is **not** a planning session.
 1. Run `scripts/nogg discoveries`.
 2. Render its output **unchanged**. The command already sorts blocking
    discoveries first, then open ones, then closed-but-unreviewed ones, and
-   prints each discovery's id, status, title, and human-readable note. Do not
-   re-sort, summarise, truncate, or reformat it — present it as-is.
+   prints one index line per discovery: its status, id, title and the line
+   count of its note. Do not re-sort, summarise, truncate, or reformat it —
+   present it as-is.
 3. If it prints `no pending discoveries`, say so and stop.
 
 ## Per-discovery prompt
 
 After rendering the list, walk the operator through the discoveries one at a
-time (blocking ones first). For each, offer exactly three outcomes:
+time (blocking ones first). Show the notes of the discoveries under review
+first with `scripts/nogg discoveries --show <bead-id> [<bead-id>...]`, at most
+ten IDs per call, blocking ones first, and render that output unchanged. For
+each, offer exactly three outcomes:
 
 1. **Carry into a `/plan` session** — the discovery needs an OpenSpec change.
    Note which discovery the operator wants carried; it is picked up in step 2
