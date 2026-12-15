@@ -75,6 +75,8 @@ export function createReplyFlow({ target, identity, deps }) {
   const who = () => (identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude');
 
   function idle(note = null, { sent = false, refocus = false } = {}) {
+    // A dictation grant covers one message, as before: any send or cancel drops it.
+    stepUp = null;
     clear(node);
     node.setAttribute('data-reply-state', sent ? 'sent' : 'gated');
     const open = button({ label: msg('reply.open'), variant: 'primary', class: 'chat-reply-open', on: { click: () => openComposer() } });

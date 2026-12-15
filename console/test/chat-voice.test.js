@@ -413,7 +413,7 @@ test('stale voice temporary directories are swept at startup; fresh and foreign 
   assert.equal(sweepVoiceTemp({ tmp: join(tmp, 'missing') }), 0);
 });
 
-test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send route; the grant stays for dictation', async () => {
+test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send route; the dictation grant ends with the message', async () => {
   const fx = fixture();
   const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [] });
   const confirms = [];
@@ -434,7 +434,10 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   assert.deepEqual(confirms, [], 'no browser dialog for a send');
   assert.equal(flow.state, 'sent');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0);
-  assert.ok(flow.stepUp, 'a send does not spend the dictation grant');
+  assert.equal(flow.stepUp, null, 'a dictation grant covers one message: the next dictation needs a fresh code');
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone after a send without a new step-up');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 1);
   // A repeated request with the same key returns the first result and sends nothing again.
   const body = JSON.stringify({ idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: SPOKEN, confirmed: true, agent: 'claude', conversation: 'conv-1' });
   const repeat = await where.fetchAs('/api/v1/planner/chat-send/' + TARGET, { method: 'POST', body });

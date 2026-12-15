@@ -307,7 +307,8 @@ Wake, dispatch, loops and the Inbox are unchanged.
 Inside the composer, and only there, dictation still needs a step-up: **Dictate with a code…** asks
 you to run `./scripts/nogg console login` at your own terminal and paste the fresh code or link.
 The Console redeems it through `POST /api/v1/planner/chat-send/step-up` for a grant that lives three
-minutes in its memory, bound to this browser session, enrolled device and origin. Then **Dictate** records one
+minutes in its memory, bound to this browser session, enrolled device and origin, and ends with
+the message: after a send or cancel the next dictation needs a fresh code. Then **Dictate** records one
 German utterance. Nothing listens before you press it: the browser asks for microphone permission,
 **Stop and recognize** ends the utterance and **Cancel dictation** discards it. The recognized
 text is appended to the draft; edit it, then send it with **Send…** and its ordinary
