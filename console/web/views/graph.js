@@ -13,6 +13,7 @@ import { message } from '../messages.js';
 import { el, svg, clear } from '../dom.js';
 import { button, card, chip, emptyState, field, input, notice, pageHeading, select as selectNode, table, time } from '../components.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { createViewPoller } from '../view-poller.js';
 import { changeClusterId, changeOfCluster, selectChange, selectedChange } from '../workspace-selection.js';
 import {
   DRAG_SLOP, FILTER_ALL, POLL_MS, ZOOM_STEP, centreOn, clampDay, clusterOf, dayText, defaultFilter, emptyText, filterChoices,
@@ -589,9 +590,7 @@ registerView('graph', {
     container.append(pageHeading(message('work.graph')), status, notes, page.root);
     let closed = false;
     let good = null;
-    const load = async () => {
-      if (closed || document.hidden) return;
-      const result = await readJson('/api/v1/graph');
+    const show = (result) => {
       if (closed) return;
       const reply = result.body;
       if (result.failure || !reply.data) {
@@ -617,11 +616,11 @@ registerView('graph', {
       page.root.removeAttribute('hidden');
       page.show(reply.data);
     };
-    load();
-    const timer = setInterval(load, POLL_MS);
+    const poller = createViewPoller({ read: () => readJson('/api/v1/graph'), apply: show, intervalMs: POLL_MS });
+    poller.start();
     stopPolling = () => {
       closed = true;
-      clearInterval(timer);
+      poller.stop();
     };
   },
   leave() {

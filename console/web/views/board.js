@@ -21,6 +21,7 @@ import {
 } from '../ticket-format.js';
 import { TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { createViewPoller } from '../view-poller.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
 import {
@@ -300,7 +301,7 @@ registerView('board', {
       const text = controlProgress(ended);
       acted.textContent = text ? `${ticket.id}: ${text}` : '';
       paintColumns();
-      if (ended.state !== 'cancelled') await load();
+      if (ended.state !== 'cancelled') await poller.load({ fresh: true });
     };
 
     const paintColumns = () => {
@@ -323,9 +324,7 @@ registerView('board', {
       }
       paintColumns();
     };
-    const load = async () => {
-      if (closed || document.hidden) return;
-      const result = await readJson('/api/v1/tickets');
+    const show = (result) => {
       if (closed) return;
       if (result.failure) {
         answer = answer?.data ? { ...answer, stale: true } : { failure: result.failure, data: null };
@@ -352,11 +351,11 @@ registerView('board', {
       status.className = answer.stale ? 'freshness freshness-stale' : 'freshness';
       paint(first || changed || !bar.contains(document.activeElement));
     };
-    load();
-    timer = setInterval(load, POLL_MS);
+    const poller = createViewPoller({ read: () => readJson('/api/v1/tickets'), apply: show, intervalMs: POLL_MS });
+    poller.start();
     stopPolling = () => {
       closed = true;
-      clearInterval(timer);
+      poller.stop();
     };
   },
   leave() {

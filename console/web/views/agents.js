@@ -8,6 +8,8 @@
 import { registerView } from '../router.js';
 import { DEFAULT_LOCALE, message, relativeAgeText, statusMessage } from '../messages.js';
 import { createLiveClient } from '../live.js';
+import { readJson } from '../ticket-read.js';
+import { createViewPoller } from '../view-poller.js';
 import { el, clear } from '../dom.js';
 import { chatEligible, chatHref } from '../chat.js';
 import {
@@ -189,7 +191,6 @@ registerView('agents', {
       el('p', { id: 'agents-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} The list follows the live stream on its own; there is nothing to pause here.`),
       banner, body);
     let answer = null;
-    let timer = null;
     let closed = false;
     let flowing = false;
     let shown = { groups: null, unmanaged: null }; // what the page last drew from the stream
@@ -205,46 +206,41 @@ registerView('agents', {
       }
       body.append(...agentsNodes({ ...answer, loops, capabilities }, Date.now()));
     };
-    const load = async ({ force = false } = {}) => {
-      if (closed || (!force && (document.hidden || flowing))) return;
-      try {
-        const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
-        if (response.status === 401) {
+    // Three pollers, one per route; each reads at most once at a time and at once on a visible tab.
+    const sessions = createViewPoller({
+      read: () => readJson('/api/v1/sessions'),
+      apply(result) {
+        if (closed || flowing) return; // the live stream feeds the page while it flows
+        if (result.status === 401) {
           answer = { fetched_at: null, stale: false, data: null, error: { code: 'login', message: message('agents.loginEnded') } };
-        } else if (response.ok) {
-          answer = await response.json();
+        } else if (result.failure) {
+          answer = answer
+            ? { ...answer, stale: true }
+            : { fetched_at: null, stale: false, data: null, error: { code: 'network', message: message('agents.noAnswer') } };
         } else {
-          throw new Error(String(response.status));
+          answer = result.body;
         }
-      } catch {
-        answer = answer
-          ? { ...answer, stale: true }
-          : { fetched_at: null, stale: false, data: null, error: { code: 'network', message: message('agents.noAnswer') } };
-      }
-      paint();
-    };
-    const loadLoops = async () => {
-      if (closed || document.hidden) return;
-      try {
-        const response = await fetch('/api/v1/loops', { headers: { Accept: 'application/json' } });
-        const reply = response.ok ? await response.json() : null;
-        loops = reply?.data ?? loops; // a failed read keeps the last good list
-      } catch {
-        // the definitions keep what they showed; the sessions list is unaffected
-      }
-      paint();
-    };
-    const loadCapabilities = async () => {
-      if (closed || document.hidden) return;
-      try {
-        const response = await fetch('/api/v1/capabilities', { headers: { Accept: 'application/json' } });
-        const reply = response.ok ? await response.json() : null;
-        capabilities = reply?.data ?? capabilities ?? null; // a failed read keeps the last good answer
-      } catch {
-        capabilities = capabilities ?? null;
-      }
-      paint();
-    };
+        paint();
+      },
+      intervalMs: POLL_MS,
+      skip: () => flowing,
+    });
+    const loopsPoller = createViewPoller({
+      read: () => readJson('/api/v1/loops'),
+      apply(result) {
+        loops = result.body?.data ?? loops; // a failed read keeps the last good list
+        paint();
+      },
+      intervalMs: LOOPS_POLL_MS,
+    });
+    const capabilitiesPoller = createViewPoller({
+      read: () => readJson('/api/v1/capabilities'),
+      apply(result) {
+        capabilities = result.body?.data ?? capabilities ?? null; // a failed read keeps the last good answer
+        paint();
+      },
+      intervalMs: CAPABILITIES_POLL_MS,
+    });
     const live = createLiveClient({
       onUpdate(update) {
         if (closed) return;
@@ -252,7 +248,7 @@ registerView('agents', {
         const wasFlowing = flowing;
         flowing = update.flowing;
         if (!update.flowing) {
-          if (wasFlowing) load(); // the stream went quiet: read the list once now, then every 15 s
+          if (wasFlowing) sessions.load(); // the stream went quiet: read the list once now, then every 15 s
           return;
         }
         // Repaint when the data changed (a snapshot or a change); every tick only moves the age text.
@@ -270,22 +266,19 @@ registerView('agents', {
     });
     refresh.addEventListener('click', async () => {
       setBusy(refresh, true, message('agents.refreshing'));
-      await Promise.all([load({ force: true }), loadLoops(), loadCapabilities()]);
+      await Promise.all([sessions.load({ fresh: true }), loopsPoller.load({ fresh: true }), capabilitiesPoller.load({ fresh: true })]);
       setBusy(refresh, false);
     });
     paint();
-    load();
-    loadLoops();
-    loadCapabilities();
+    sessions.start();
+    loopsPoller.start();
+    capabilitiesPoller.start();
     live.start();
-    timer = setInterval(() => (document.hidden ? null : load()), POLL_MS);
-    const loopsTimer = setInterval(loadLoops, LOOPS_POLL_MS);
-    const capabilitiesTimer = setInterval(loadCapabilities, CAPABILITIES_POLL_MS);
     stopPolling = () => {
       closed = true;
-      clearInterval(timer);
-      clearInterval(loopsTimer);
-      clearInterval(capabilitiesTimer);
+      sessions.stop();
+      loopsPoller.stop();
+      capabilitiesPoller.stop();
       live.stop();
     };
   },
