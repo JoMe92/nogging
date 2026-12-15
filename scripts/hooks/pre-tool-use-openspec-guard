@@ -2,15 +2,17 @@
 set -euo pipefail
 # Early Claude tool signal; supervised execution also has an OS mount fence.
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
-helper="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/nogg"
-python3 -c '
+helper="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/openspec_guard.py"
+python3 -B -c '
 import json, sys
 try:
     payload=json.load(sys.stdin)
     target=payload.get("tool_input",{}).get("file_path")
     if not target: sys.exit(0)
-    import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(sys.argv[1]), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
-    bridge=_L.load_module("nogg_tool_guard",sys.argv[1],)
+    # Only the boundary module, compiled from source: never scripts/nogg, the launcher or a cache.
+    import types
+    bridge=types.ModuleType("openspec_guard"); bridge.__file__=sys.argv[1]
+    with open(sys.argv[1],"rb") as source: exec(compile(source.read(),sys.argv[1],"exec"),bridge.__dict__)
     protected,allowed=bridge.openspec_tool_decision(sys.argv[2],target)
     if not protected or allowed: sys.exit(0)
 except Exception:
