@@ -481,6 +481,58 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
         self.assertEqual(self.pending_quarantine(), 0)
 
+    def test_drain_all_empties_the_spool_and_records_success(self):
+        self.spool_three()
+        report = self.collector.drain_all()
+        self.assertEqual((report['imported'], report['spooled_batches'], report['error'], report['interrupted']),
+                         (len(self.store.rows['data']), 0, None, False))
+        self.assertEqual(len(self.store.facts('usage_events')), 120)
+        status = json.loads((self.collector.root / 'status.json').read_text())
+        self.assertIsNotNone(status['last_success_at'])
+        self.assertEqual(self.collector.drain_all()['imported'], 0)   # an empty spool stops at once
+
+    def test_drain_all_stops_on_an_outage_keeping_every_batch(self):
+        batches = self.spool_three()
+        self.store.unavailable = True
+        report = self.collector.drain_all()
+        self.assertIn('unavailable', report['error'])
+        self.assertEqual(sorted((self.collector.root / 'spool').glob('*.json')), batches)
+        self.assertEqual(self.pending_quarantine(), 0)
+
+    def test_drain_all_stops_on_an_interrupt_and_resumes_without_duplicates(self):
+        self.spool_three()
+        real, calls = self.store.append, []
+        def append(records, owners=None):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(records, owners)
+        self.store.append = append
+        report = self.collector.drain_all()
+        self.assertTrue(report['interrupted'])
+        self.assertEqual(report['spooled_batches'], 2)
+        self.store.append = real
+        self.assertEqual(self.collector.drain_all()['spooled_batches'], 0)
+        self.assertEqual(len(self.store.facts('usage_events')), 120)
+
+    def test_drain_all_prints_progress_at_most_every_ten_seconds(self):
+        self.spool_three()
+        ticks = iter(range(0, 1000, 6))   # every clock read advances 6 s
+        seen = []
+        self.collector.drain_all(progress=lambda *a: seen.append(a), clock=lambda: next(ticks))
+        stamps = [a[2] for a in seen]
+        self.assertTrue(seen)
+        self.assertTrue(all(b - a >= 10 for a, b in zip([0] + stamps, stamps)), stamps)
+
+    def test_a_compaction_result_reaches_the_report(self):
+        self.spool_three()
+        real = self.store.append
+        def append(records, owners=None):
+            self.store.last_compaction = {'state': 'compacted', 'size_before': 9, 'size_after': 1}
+            return real(records, owners)
+        self.store.append = append
+        self.assertEqual(len(self.collector.drain_all()['compactions']), 3)
+
     def test_the_budget_bounds_the_first_batch(self):
         batches = self.spool_three()
         seen = []
@@ -571,6 +623,40 @@ class DoltCollectionTests(unittest.TestCase):
         self.assertEqual(rows(), 120)
         collector.collect([target], now=NOW, budget_seconds=20)  # a re-run adds no rows
         self.assertEqual(rows(), 120)
+
+
+    def test_a_drain_compacts_at_a_small_threshold_and_reports_the_same(self):
+        import token_usage_report as tr
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        transcript = tmp / 'conv.jsonl'
+        transcript.write_text(''.join(claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') + '\n'
+                                      for i in range(150)))
+        store = Store(tmp, lambda _: {'state_dir': str(tmp / 'state')})
+        collector = tc.Collector(store)
+        target = {'record': record('a', T0, state='stopped', ended_at=T1), 'live': False,
+                  'segments': [('seg-a', T0)], 'source': {'runtime': 'claude', 'id': 'conv', 'path': str(transcript)}}
+        self.assertEqual(collector.collect([target], now=NOW, budget_seconds=0)['spooled_batches'], 4)
+        real, calls = store.append, []
+        def interrupted(records, owners=None):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(records, owners)
+        store.append = interrupted
+        self.assertTrue(collector.drain_all()['interrupted'])
+        store.append = real
+        span = (NOW - dt.timedelta(days=1), NOW)
+        store.compact_bytes = 1
+        report = collector.drain_all()
+        self.assertEqual((report['spooled_batches'], report['error']), (0, None))
+        self.assertTrue(any(c['state'] == 'compacted' for c in report['compactions']))
+        self.assertEqual(int(store.query('SELECT COUNT(*) AS n FROM usage_events')[0]['n']), 150)
+        meta, facts = tr.load_facts(store, span=span)
+        before = tr.report(facts, meta, *span, 'day', {}, NOW)
+        self.assertTrue(before['rows'])
+        self.assertEqual(store.compact()['state'], 'compacted')
+        self.assertEqual(tr.report(tr.load_facts(store, span=span)[1], meta, *span, 'day', {}, NOW), before)
 
 
 if __name__ == '__main__':
