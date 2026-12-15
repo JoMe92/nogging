@@ -23,7 +23,7 @@
 
 ## 4. Explain access and transcript states
 
-- [ ] TASK-CCU-009 [standard] [security] [~240 loc: focused access-state fix] The Chat view identifies the reason the owner cannot read or reply and gives a safe next step.
+- [x] TASK-CCU-009 [standard] [security] [~240 loc: focused access-state fix] The Chat view identifies the reason the owner cannot read or reply and gives a safe next step.
   Keep the selected Chat route through login and return to it after authentication. Distinguish login-required, non-loopback HTTP that needs the operator's Tailscale HTTPS Serve setup, device enrollment and step-up requirements for Reply, no recorded conversation, a stale cursor, offline refresh and server read failure. Offer Retry or cursor recovery only where safe. Preserve local loopback use. Do not enable or change the service, cookies, login, step-up or any send authorization check.
   Tests: small (rendered login-required, HTTPS-required, enrollment-required, no-conversation, stale-cursor, unavailable and retry states remain distinct); medium (temporary Console server: unauthenticated chat returns to login and returns to the selected route after login; transcript failure is not shown as empty; local loopback behavior and existing send refusals remain intact).
   Check: console/test/login.test.js; console/test/chat.test.js; scripts/console-chat.test.sh.
