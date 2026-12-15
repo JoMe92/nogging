@@ -11,9 +11,13 @@ tmp=$(cd "$tmp" && pwd -P)
 empty="$tmp/empty"; mkdir -p "$empty"
 # A stand-in user cache: no caller reads or writes it any more (architecture-improvements-6 Decision 1).
 export XDG_CACHE_HOME="$tmp/cache" COLUMNS=100
+# A stand-in state directory for the cache HMAC key (nogg_launch.key_path).
+export XDG_STATE_HOME="$tmp/keystate"
 # This suite writes into and counts the Git directory of its own repository copies, never the
-# run directory scripts/test sets, and every caller uses the cache whatever its trust level.
-unset PYTHONDONTWRITEBYTECODE NOGGING_ROOT NOGGING_BYTECODE_DIR NOGG_SESSION_AUTHORITY CODEX_SANDBOX
+# run directory scripts/test sets. Only a caller at the lowest trust level uses the cache (PR #841's
+# rule, kept by the PR #853 security review); the checks below run as one unless they name a level.
+unset PYTHONDONTWRITEBYTECODE NOGGING_ROOT NOGGING_BYTECODE_DIR CODEX_SANDBOX
+export NOGG_SESSION_AUTHORITY=restricted
 mkrepo() { # <dir>: a repository holding a copy of scripts/nogg, scripts/lib and the hooks
   mkdir -p "$1/scripts"; git -C "$1" init -q
   cp "$root/scripts/nogg" "$1/scripts/nogg"; cp -r "$root/scripts/lib" "$root/scripts/hooks" "$1/scripts/"
@@ -158,8 +162,8 @@ cmp -s "$tmp/health1" "$tmp/health2" || diff <(tr , "\n" <"$tmp/health1") <(tr ,
 check "a warm api health prints the same document" cmp -s "$tmp/health1" "$tmp/health2"
 check "no call leaves a __pycache__ under scripts/" test -z "$(find "$tmp"/*/scripts -name __pycache__ 2>/dev/null)"
 
-# Every caller shares the Git common directory (architecture-improvements-6 Decision 1): an operator
-# call in the main checkout writes the entry and a linked worktree's first call loads it unchanged;
+# Restricted callers share the Git common directory (architecture-improvements-6 Decision 1): a call
+# in the main checkout writes the entry and a linked worktree's first call loads it unchanged;
 # operator, trusted and restricted calls leave the stand-in user cache untouched.
 wt_main="$tmp/wt-main"; mkrepo "$wt_main"
 git -C "$wt_main" add -A && git -C "$wt_main" -c user.name=t -c user.email=t@example.invalid commit -qm init
@@ -169,7 +173,7 @@ NOGGING_ROOT="$empty" "$wt_main/scripts/nogg" task-sizing >/dev/null 2>&1
 before=$(find "$wt_cache" -name 'nogg-*.marshal' -printf '%f %i\n')
 NOGGING_ROOT="$empty" "$tmp/wt-linked/scripts/nogg" task-sizing >/dev/null 2>&1
 after=$(find "$wt_cache" -name 'nogg-*.marshal' -printf '%f %i\n')
-check "an operator call writes one entry in the common directory" test "$(printf '%s\n' "$before" | grep -c .)" = 1
+check "a restricted call writes one entry in the common directory" test "$(printf '%s\n' "$before" | grep -c .)" = 1
 check "the linked worktree's first call loads that entry" test "$before" = "$after"
 check "the linked worktree's own Git directory gets no cache" test ! -e "$wt_main/.git/worktrees/wt-linked/nogging"
 for level in "" trusted restricted; do
@@ -183,23 +187,18 @@ NOGGING_ROOT="$empty" "$tmp/outside/scripts/nogg" --help >"$tmp/outside.out" 2>&
 check "a copy outside any repository prints the normal help" same "$rc" 0 "$tmp/outside.out" "$tmp/ref--help"
 
 # Compiled files in the working tree are never run, and boundary callers never run a Git-directory
-# entry (Decision 2). Plant marker code under the running source's digest and as __pycache__ files
-# that Python's own loader would accept for scripts/nogg and every scripts/lib module.
+# entry (Decision 2). Every entry is authenticated with an HMAC under the per-user key, kept
+# here in a stand-in state directory: an unauthenticated or forged entry is run by no caller, and
+# a genuine one by no boundary caller or write guard. Compiled files Python's own loader would
+# accept are planted in scripts/__pycache__ and scripts/lib/__pycache__ for every source.
 mkrepo "$tmp/plant"
 mkdir -p "$tmp/plant/.nogging"; printf '{}\n' >"$tmp/plant/.nogging/config.json"
 pnogg="$tmp/plant/scripts/nogg"; pcache="$tmp/plant/.git/nogging/bytecode"
 mkdir -p "$pcache"; chmod 700 "$tmp/plant/.git/nogging" "$pcache"
-python3 - "$tmp/plant/scripts" "$pcache" <<'PY'
-import importlib._bootstrap_external as ext, importlib.util, glob, marshal, os, sys
-scripts, cache = sys.argv[1:3]
-sys.path.insert(0, os.path.join(scripts, "lib"))
-sys.dont_write_bytecode = True
-import nogg_launch as launch
+python3 - "$tmp/plant/scripts" <<'PY'
+import importlib._bootstrap_external as ext, importlib.util, glob, os, sys
+scripts = sys.argv[1]
 marker = compile("print('PLANTED')\n", "planted", "exec")
-tag, digest = launch.code_digest(os.path.join(scripts, "nogg"), open(os.path.join(scripts, "nogg"), "rb").read())
-with open(os.path.join(cache, f"nogg-{tag}-{digest}.marshal"), "wb") as handle:
-    handle.write(marshal.dumps(marker))
-os.chmod(os.path.join(cache, f"nogg-{tag}-{digest}.marshal"), 0o600)
 for source in [os.path.join(scripts, "nogg")] + glob.glob(os.path.join(scripts, "lib", "*.py")):
     info = os.stat(source)
     target = importlib.util.cache_from_source(source)
@@ -207,38 +206,60 @@ for source in [os.path.join(scripts, "nogg")] + glob.glob(os.path.join(scripts, 
     with open(target, "wb") as handle:
         handle.write(ext._code_to_timestamp_pyc(marker, info.st_mtime, info.st_size))
 PY
+plant_entry() { # raw|foreign|sealed: a marker entry under the running source's digest
+  find "$pcache" -name 'nogg-help-*' -delete  # help rendered by an earlier round would answer first
+  python3 - "$root/scripts/lib" "$pnogg" "$pcache" "$1" <<'PY'
+import hashlib, hmac, marshal, os, sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+import nogg_launch as launch
+tag, digest = launch.code_digest(sys.argv[2], open(sys.argv[2], "rb").read())
+target = os.path.join(sys.argv[3], f"nogg-{tag}-{digest}.marshal")
+data = marshal.dumps(compile("print('PLANTED')\n", "planted", "exec"))
+if sys.argv[4] == "sealed":
+    data = launch.seal(target, data)
+elif sys.argv[4] == "foreign":
+    data = launch.SEAL + hmac.new(os.urandom(32), os.path.basename(target).encode() + b"\0" + data, hashlib.sha256).digest() + data
+with open(target, "wb") as handle:
+    handle.write(data)
+os.chmod(target, 0o600)
+PY
+}
+callers() { # <label>: every caller kind against the planted entry; prints one PLANTED line per runner
+  (cd "$tmp/plant" && NOGGING_ROOT="$tmp/plant" "$pnogg" task-tick-check 2>&1 | grep -q PLANTED && echo "tick")
+  (cd "$tmp/plant" && printf '{"tool_input":{"file_path":"%s/README.md"}}' "$tmp/plant" \
+    | CLAUDE_PROJECT_DIR="$tmp/plant" "$tmp/plant/scripts/hooks/pre-tool-use-openspec-guard" 2>&1 | grep -q PLANTED && echo "claude-guard")
+  printf '{"toolCall":{"name":"view_file","args":{"AbsolutePath":"%s/README.md"}}}' "$tmp/plant" \
+    | NOGG_SESSION_WORKING_DIR="$tmp/plant" python3 "$tmp/plant/scripts/hooks/agy-guard" 2>&1 | grep -q PLANTED && echo "agy-guard"
+  for level in "" trusted restricted; do
+    NOGG_SESSION_AUTHORITY=$level NOGGING_ROOT="$empty" "$pnogg" --help 2>&1 | grep -q PLANTED && echo "nogg${level:+-$level}"
+  done
+  true
+}
 pyc_sums() { find "$tmp/plant/scripts" -name '*.pyc' -exec md5sum {} + | sort; }
 pyc_sums >"$tmp/pyc-before"
-out=$(cd "$tmp/plant" && NOGGING_ROOT="$tmp/plant" "$pnogg" task-tick-check 2>&1)
-check "task-tick-check never runs a planted Git-directory entry" bash -c '[[ $0 != *PLANTED* ]]' "$out"
-check "the planted entry is valid: an ordinary call runs it (the control)" \
-  bash -c '[[ $("$0" --help 2>&1) == *PLANTED* ]]' "$pnogg"
+for kind in raw foreign; do
+  plant_entry "$kind"; ran=$(callers)
+  check "a $kind entry is run by no caller (ran: ${ran//$'\n'/ })" test -z "$ran"
+done
+plant_entry sealed; ran=$(callers)
+check "a genuine entry runs for a restricted call only, never the operator, a trusted caller, the boundary callers or the write guard (ran: ${ran//$'\n'/ })" \
+  test "$ran" = "nogg-restricted"
 rm "$pcache"/nogg-*.marshal
 out=$(cd "$tmp/plant" && NOGGING_ROOT="$tmp/plant" "$pnogg" api version 2>&1)
 check "nogg never runs a compiled file from scripts/__pycache__ or scripts/lib/__pycache__" \
   bash -c '[[ $0 != *PLANTED* && $0 == *api_version* ]]' "$out"
+rm "$pcache"/*.marshal
 out=$(cd "$tmp/plant" && printf '{"tool_input":{"file_path":"%s/README.md"}}' "$tmp/plant" \
   | CLAUDE_PROJECT_DIR="$tmp/plant" "$tmp/plant/scripts/hooks/pre-tool-use-openspec-guard" 2>&1); rc=$?
-check "the Claude guard never runs a __pycache__ file and allows a plain write" bash -c '[ "$0" = 0 ] && [[ $1 != *PLANTED* ]]' "$rc" "$out"
-check "the Claude guard loads scripts/nogg from the Git directory" bash -c 'compgen -G "$0/nogg-*.marshal" >/dev/null' "$pcache"
-out=$(printf '{"toolCall":{"name":"view_file","args":{"AbsolutePath":"%s/README.md"}}}' "$tmp/plant" \
-  | NOGG_SESSION_WORKING_DIR="$tmp/plant" python3 "$tmp/plant/scripts/hooks/agy-guard" 2>&1)
-check "the Antigravity guard never runs a planted file and decides" bash -c '[[ $0 != *PLANTED* && $0 == *decision* ]]' "$out"
-# The boundary callers compile from source: plant the Git-directory entry again and check that
-# the Antigravity guard still decides as without it.
-python3 -c '
-import marshal, sys
-sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
-import nogg_launch as launch
-tag, digest = launch.code_digest(sys.argv[2], open(sys.argv[2], "rb").read())
-open(f"{sys.argv[3]}/nogg-{tag}-{digest}.marshal", "wb").write(marshal.dumps(compile("print(\"PLANTED\")\n", "planted", "exec")))
-' "$root/scripts/lib" "$pnogg" "$pcache"
-chmod 600 "$pcache"/nogg-*.marshal
-out=$(printf '{"toolCall":{"name":"view_file","args":{"AbsolutePath":"%s/README.md"}}}' "$tmp/plant" \
-  | NOGG_SESSION_WORKING_DIR="$tmp/plant" python3 "$tmp/plant/scripts/hooks/agy-guard" 2>&1)
-check "the Antigravity guard never runs a planted Git-directory entry" bash -c '[[ $0 != *PLANTED* && $0 == *decision* ]]' "$out"
+check "the Claude guard allows a plain write and writes no entry" bash -c '[ "$0" = 0 ] && [[ $1 != *PLANTED* ]] && ! compgen -G "$2/*.marshal" >/dev/null' "$rc" "$out" "$pcache"
 pyc_sums >"$tmp/pyc-after"
 check "no caller rewrote or added a __pycache__ file" cmp -s "$tmp/pyc-before" "$tmp/pyc-after"
+# Without the key the cache is off for every caller, and nothing creates a key in a read-only state directory.
+mkrepo "$tmp/nokey"; mkdir -p "$tmp/rostate"; chmod 500 "$tmp/rostate"
+XDG_STATE_HOME="$tmp/rostate" NOGGING_ROOT="$empty" "$tmp/nokey/scripts/nogg" --help >"$tmp/nokey.out" 2>&1; rc=$?
+check "without a usable key help is unchanged" same "$rc" 0 "$tmp/nokey.out" "$tmp/ref--help"
+check "without a usable key no entry is written" test ! -e "$tmp/nokey/.git/nogging"
+check "the key is a private file outside the Git directory" test "$(stat -c %a "$XDG_STATE_HOME/nogging/bytecode.key")" = 600
 
 [ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
 exit "$fail"
