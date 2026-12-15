@@ -90,12 +90,16 @@ registerView('chat', {
     const notices = el('div', { class: 'chat-notices' });
     // The selector reads only the session list; choosing changes the route, and the route's own
     // render does the existing bounded transcript read with that conversation's own unread cursor.
+    // One session-list read serves the selector and the "Läuft gerade" strip.
+    let sessionsRead = null;
+    const readSessions = () => {
+      sessionsRead ??= fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
+        .then(async (response) => (response.ok ? (await response.json())?.data ?? null : null));
+      return sessionsRead;
+    };
     const switcher = createChatSwitcher({ current: name,
       compact: true,
-      sessions: async () => {
-        const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
-        return response.ok ? (await response.json())?.data ?? null : null;
-      },
+      sessions: () => readSessions(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CCL-001: one compact header (switcher, inline session status, details link); unread
     // controls stay with the divider while the transcript takes the remaining height above the dock.
@@ -239,9 +243,8 @@ registerView('chat', {
     };
     void load();
     // After the transcript read has started, so the conversation never waits for the strip.
-    fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((answer) => { if (!closed && answer?.data) stripSlot.appendChild(runningStrip(answer.data)); })
+    readSessions()
+      .then((data) => { if (!closed && data) stripSlot.appendChild(runningStrip(data)); })
       .catch(() => { /* without the read the strip is left out */ });
   },
   leave() {
