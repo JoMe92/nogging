@@ -234,6 +234,18 @@ authenticated and read-only; the page renders transcript content as text, retain
 message window, and pauses polling when the page is hidden. The named chat route remains available
 for links from sessions and external bookmarks.
 
+Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
+sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
+Orchestrators first, then Planners, then Leads, newest first within each role, an ended session
+marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
+direct link that is not in the list stays shown as the selected entry. A line below the selector
+names the selected role, agent and session. Choosing an entry changes only the route to
+`#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
+existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
+agent and conversation, so reading one never marks another read. Switching never starts, resumes,
+sends to or controls a session. If the session list cannot be read, the selector shows only the
+current conversation.
+
 ### Replying to the orchestrator, a Planner or a Lead
 
 Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex
