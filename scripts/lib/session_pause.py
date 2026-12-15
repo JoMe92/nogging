@@ -292,4 +292,5 @@ def unproven_caller_refusal(own_ns: str | None, recorded: list[str | None], init
     named = f" (session environment names {session_name})" if session_name else ""
     return (f"this process runs in PID namespace {own_ns}, not the host's{named}, and no supervised "
             f"session is proven for it; refusing {purpose}. Run it from a login shell on the host, "
-            "outside any supervised session")
+            "outside any supervised session; a host that has recorded no namespace yet records one when the "
+            "orchestrator starts")

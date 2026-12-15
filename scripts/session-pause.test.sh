@@ -22,7 +22,8 @@ copy_host_config "$here/../.nogging/config.json" "$root/.nogging/config.json"
 git init -q -b develop "$root"
 git -C "$root" -c user.name=Test -c user.email=test@example.org commit -q --allow-empty -m init
 marker="$root/.nogging/locks/orchestrator.lock"  # the fake host-namespace record
-echo '{"pid": 1, "pid_ns": "pid:[1]"}' >"$marker"
+# a live holder (this shell) whose recorded namespace is not ours
+python3 -c 'import json,os,sys; p=os.getppid(); s=open(f"/proc/{p}/stat").read().rsplit(")",1)[1].split()[19]; print(json.dumps({"pid": p, "pid_start": s, "pid_ns": "pid:[1]"}))' >"$marker"
 unset NOGG_SESSION_NAME NOGG_SESSION_ROLE NOGG_SESSION_AGENT NOGG_SESSION_ROOT NOGG_OPENSPEC_FENCED
 export NOGGING_ROOT="$root"
 fail=0

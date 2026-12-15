@@ -89,7 +89,8 @@ NOGG_SESSION_NAME=sf-trusted "$nogg" token-usage sync >"$out" 2>&1 && bad "sync 
 rm "$root/.nogging/state/sessions/sf-trusted.json"
 # Decision 3: an unproven caller outside the recorded host PID namespace is no operator.
 mkdir -p "$root/.nogging/locks"
-echo '{"pid": 1, "pid_ns": "pid:[1]"}' >"$root/.nogging/locks/orchestrator.lock"
+# a live holder (this shell) whose recorded namespace is not ours
+python3 -c 'import json,os,sys; p=os.getppid(); s=open(f"/proc/{p}/stat").read().rsplit(")",1)[1].split()[19]; print(json.dumps({"pid": p, "pid_start": s, "pid_ns": "pid:[1]"}))' >"$root/.nogging/locks/orchestrator.lock"
 refused "unproven caller in another PID namespace" "not the host's" -u NOGG_SESSION_NAME
 [[ ! -e "$root/.nogging/state/sync-status.json" ]] && ok "foreign-namespace refusal writes no sync status" || bad "sync status written"
 rm "$root/.nogging/locks/orchestrator.lock"

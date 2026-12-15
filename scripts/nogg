@@ -8053,9 +8053,17 @@ def calling_session_record(records=None, purpose="remote usage operations"):
 def require_host_operator(records, purpose):
     """An unproven caller is the operator only in the host's PID namespace (design Decision 3
     of architecture-improvements-2); otherwise this raises naming the remedy."""
-    recorded = [rec.get("session_pid_ns") for rec in records]
+    # Only namespaces the host-side launcher read itself: a wrapper receipt or a herdr
+    # backend reference reports where the session ran, which may be a sandbox.
+    recorded = [rec.get("session_pid_ns") for rec in records
+                if rec.get("session_pid_identity_source") != "wrapper"
+                and record_backend_name(rec) != "herdr"]
     try:
-        recorded.append(json.loads((ORCHESTRATOR_LOCKS / "orchestrator.lock").read_text()).get("pid_ns"))
+        lock = json.loads((ORCHESTRATOR_LOCKS / "orchestrator.lock").read_text())
+        # A stale or planted lock proves nothing: its holder must be alive, start time matching.
+        if (type(lock.get("pid")) is int and lock.get("pid_start")
+                and process_start(lock["pid"]) == lock["pid_start"]):
+            recorded.append(lock.get("pid_ns"))
     except (OSError, ValueError, AttributeError):
         pass
     reason = pause_module().unproven_caller_refusal(
