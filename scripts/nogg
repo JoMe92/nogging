@@ -9767,7 +9767,8 @@ def console_ticket_data(api, verb, name, records, signals, now_fn):
     if verb == "tickets":
         return tickets.tickets_data(src)
     if verb == "ticket":
-        return tickets.ticket_data(src, name)
+        import console_api_ticket_detail as detail
+        return detail.ticket_data(src, name)
     return tickets.roadmap_data(src)
 def installed_nogging_version():
     """Nogging's version: its own package.json in Nogging's checkout, else the version the
