@@ -263,8 +263,9 @@ function testingDefaultNotice(ctx) {
     'test runners (docs/nogging/test-control.md).';
 }
 
-// Install the two git hooks, unless core.hooksPath diverts Git away from
-// .git/hooks (the known Beads collision) — in that case warn instead.
+// Install the git hooks. scripts/install-hooks composes them with the Beads
+// hooks when core.hooksPath is .beads/hooks; any other configured path is left
+// unchanged and only warned about.
 function installGitHooks(ctx) {
   ctx.log.setClass('tracker');
   if (ctx.noHooks) {
@@ -277,11 +278,17 @@ function installGitHooks(ctx) {
     encoding: 'utf8',
   });
   const configured = (hp.stdout || '').trim();
-  if (configured && path.resolve(ctx.targetRoot, configured) !== path.join(ctx.targetRoot, '.git', 'hooks')) {
+  const gitPath = (args) => (spawnSync('git', ['rev-parse', '--path-format=absolute', ...args], {
+    cwd: ctx.targetRoot, encoding: 'utf8' }).stdout || '').trim();
+  const resolved = configured ? path.resolve(ctx.targetRoot, configured) : '';
+  const commonHooks = path.join(gitPath(['--git-common-dir']), 'hooks');
+  const supported = !configured || resolved === commonHooks ||
+    resolved === path.join(ctx.targetRoot, '.beads', 'hooks');
+  if (!supported) {
     ctx.warnings.push(
-      `core.hooksPath is set to "${configured}", so Git will not run the Nogging\n` +
-        '  pre-commit and commit-msg boundary hooks from .git/hooks. Install them into\n' +
-        `  that directory yourself, or clear core.hooksPath. (scripts/hooks/ hold the sources.)`,
+      `core.hooksPath is set to "${configured}", so Nogging's local Git hooks are not active;\n` +
+        '  that path was left unchanged. Wire scripts/hooks/ into it yourself or clear\n' +
+        '  core.hooksPath — see Nogging\'s docs/installation.md, "Caveat: core.hooksPath".',
     );
     return;
   }
@@ -289,10 +296,11 @@ function installGitHooks(ctx) {
     ctx.log.add('run', 'scripts/install-hooks', 'dry-run');
     return;
   }
-  const r = spawnSync('scripts/install-hooks', [], { cwd: ctx.targetRoot, stdio: 'ignore' });
+  const r = spawnSync('scripts/install-hooks', [], { cwd: ctx.targetRoot, encoding: 'utf8' });
   ctx.log.add(r.status === 0 ? 'run' : 'warn', 'scripts/install-hooks', r.status === 0 ? undefined : 'failed');
   if (r.status !== 0) {
-    ctx.warnings.push('scripts/install-hooks failed — install the git hooks manually.');
+    const why = (r.stderr || '').trim();
+    ctx.warnings.push(`scripts/install-hooks failed — install the git hooks manually.${why ? `\n  ${why}` : ''}`);
   }
 }
 

@@ -1,0 +1,162 @@
+// TASK-CCC-002: render the real Chat panel with the real Console stylesheets in a headless Chromium,
+// over the DevTools protocol, at each given phone size. It checks that no jump row sits above the
+// transcript, that Zum Anfang is in the compact header, and that the small round latest control is
+// hidden at the bottom, shown away from it inside the pane and the viewport, never over a bubble,
+// and that it reaches the latest message without moving the read cursor. A PNG of each size, taken
+// while the reader is away from the bottom, is written to the shots directory.
+//
+// Usage: node console-chat-layout.mjs <chrome> <web-dir> <index.html> <shots-dir> <WxH>...
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile, cp } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import assert from 'node:assert/strict';
+
+const [chrome, webDir, indexHtml, shotsDir, ...sizes] = process.argv.slice(2);
+
+const FIXTURE = `
+const say = (t) => { document.getElementById('result').textContent = t; };
+try {
+  const { el } = await import('/dom.js');
+  const { createChatPanel } = await import('/chat.js');
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const long = 'Eine längere Nachricht, die über mehrere Zeilen umbricht und bis an den rechten Rand der Blase reicht. ';
+  const messages = Array.from({ length: 40 }, (_, i) => ({ cursor: i + 1, sender: i % 2 ? 'owner' : 'agent',
+    text: i % 3 ? long.repeat(2) : 'kurz ' + i, time: '2026-12-14T20:01:00Z' }));
+  await Promise.all([400, 700].map((weight) => document.fonts.load(weight + ' 16px Poppins')));
+  await document.fonts.ready;
+  const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
+  const header = el('header', { class: 'chat-header' },
+    el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, 'Chat')),
+    el('div', { class: 'chat-header-bottom' }, el('p', { class: 'chat-status' }, 'Aktiv'),
+      el('div', { class: 'chat-jump-slot' }, panel.jumps), el('a', { class: 'chat-details-link', href: '#' }, 'Details')));
+  const body = el('div', { class: 'chat-body' }, panel.node,
+    el('div', { class: 'chat-dock' }, el('button', { class: 'ds-btn' }, 'Antworten')));
+  const main = el('main', { class: 'app-main' }, el('div', { class: 'chat-view' }, header, body));
+  document.body.prepend(el('div', { class: 'app-shell' }, el('div', { class: 'app-frame' }, main)));
+  panel.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: 40, floor: 1 });
+  // Layout reads are synchronous; a short timer lets scroll handlers run (frames can pause headless).
+  const frame = () => new Promise((resolve) => setTimeout(resolve, 50));
+  await frame(); await frame(); await frame();
+  const pane = panel.pane;
+  const latest = document.querySelector('.chat-jump-latest');
+  const shown = () => !latest.hidden && latest.getBoundingClientRect().width > 0;
+  const out = { atBottomHidden: !shown() };
+  pane.scrollTop = Math.floor((pane.scrollHeight - pane.clientHeight) / 2);
+  pane.dispatchEvent(new Event('scroll'));
+  await frame();
+  const b = latest.getBoundingClientRect();
+  const p = pane.getBoundingClientRect();
+  const bubbles = [...document.querySelectorAll('.chat-message')];
+  const hit = (r) => {
+    const top = Math.max(r.top, p.top), bottom = Math.min(r.bottom, p.bottom);
+    return bottom > top && r.left < b.right && r.right > b.left && top < b.bottom && bottom > b.top;
+  };
+  Object.assign(out, { awayShown: shown(), size: [Math.round(b.width), Math.round(b.height)],
+    round: getComputedStyle(latest).borderRadius,
+    inPane: b.left >= p.left && b.right <= p.right && b.top >= p.top && b.bottom <= p.bottom,
+    inViewport: b.right <= innerWidth && b.bottom <= innerHeight,
+    widest: Math.max(...bubbles.map((m) => m.getBoundingClientRect().width)) / p.width,
+    covered: bubbles.filter((m) => hit(m.getBoundingClientRect())).length,
+    rowInPanel: panel.node.querySelectorAll('.chat-jumps').length,
+    startInHeader: header.querySelectorAll('.chat-jump-start').length });
+  await new Promise((resolve) => { window.__shot = resolve; });
+  latest.click();
+  await frame();
+  Object.assign(out, { reached: pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 3,
+    hiddenAfter: !shown(), cursor: panel.cursor });
+  say(JSON.stringify(out));
+} catch (error) { say(JSON.stringify({ error: String(error?.stack ?? error) })); }
+`;
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+
+async function main() {
+  const site = await mkdtemp(join(tmpdir(), 'chat-layout-'));
+  const profile = await mkdtemp(join(tmpdir(), 'chat-layout-profile-'));
+  await cp(webDir, site, { recursive: true });
+  const links = (await readFile(indexHtml, 'utf8')).split('\n').filter((l) => l.includes('rel="stylesheet"')).join('\n');
+  await writeFile(join(site, 'chat-layout.html'), `<!doctype html><html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">\n${links}\n</head>
+<body><pre id="result"></pre><script type="module">${FIXTURE}</script></body></html>`);
+  const server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    try {
+      const body = await readFile(join(site, path));
+      res.writeHead(200, { 'content-type': TYPES[extname(path)] ?? 'application/octet-stream' }).end(body);
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = spawn(chrome, ['--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
+    '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  try {
+    const endpoint = await new Promise((resolve, reject) => {
+      let log = '';
+      const timer = setTimeout(() => reject(new Error('Chromium did not start: ' + log.slice(-400))), 20000);
+      browser.stderr.on('data', (chunk) => {
+        log += chunk;
+        const found = /DevTools listening on (ws:\/\/\S+)/.exec(log);
+        if (found) { clearTimeout(timer); resolve(found[1]); }
+      });
+      browser.on('exit', () => reject(new Error('Chromium exited: ' + log.slice(-400))));
+    });
+    const port = new URL(endpoint).port;
+    const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+    const ws = new WebSocket(targets.find((t) => t.type === 'page').webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
+    let id = 0;
+    const pending = new Map();
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      if (data.id && pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id); }
+    };
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      const n = ++id;
+      pending.set(n, (data) => (data.error ? reject(new Error(method + ': ' + data.error.message)) : resolve(data.result)));
+      ws.send(JSON.stringify({ id: n, method, params }));
+    });
+    const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.value;
+    const until = async (expression, what) => {
+      for (let i = 0; i < 200; i += 1) {
+        if (await evaluate(expression)) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('timed out waiting for ' + what + ': ' + await evaluate("document.getElementById('result')?.textContent"));
+    };
+    for (const size of sizes) {
+      const [width, height] = size.split('x').map(Number);
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+      await send('Page.navigate', { url: `${origin}/chat-layout.html?${size}` });
+      await until("typeof window.__shot === 'function' || /^[{]/.test(document.getElementById('result')?.textContent ?? '')", 'the away-from-bottom state');
+      const shot = await send('Page.captureScreenshot', { format: 'png' });
+      const png = Buffer.from(shot.data, 'base64');
+      await writeFile(join(shotsDir, `chat-${size}.png`), png);
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height], 'the screenshot has the viewport size');
+      await evaluate('window.__shot?.()');
+      await until("/^[{]/.test(document.getElementById('result')?.textContent ?? '')", 'the fixture result');
+      const r = JSON.parse(await evaluate("document.getElementById('result').textContent"));
+      assert.equal(r.error, undefined, r.error);
+      assert.equal(r.rowInPanel, 0, 'no jump row above the transcript');
+      assert.equal(r.startInHeader, 1, 'Zum Anfang is in the compact header');
+      assert.ok(r.atBottomHidden, 'at the bottom the latest control is hidden');
+      assert.ok(r.awayShown && r.inPane && r.inViewport, `away from the bottom it shows, reachable, in the pane: ${JSON.stringify(r)}`);
+      assert.ok(r.size[0] === r.size[1] && r.size[0] >= 32 && r.size[0] <= 48 && r.round === '50%', `small and round: ${JSON.stringify(r)}`);
+      assert.ok(r.widest > 0.6, `bubbles carry rendered text, so the overlap check means something: ${JSON.stringify(r)}`);
+      assert.equal(r.covered, 0, 'the control covers no bubble');
+      assert.ok(r.reached && r.hiddenAfter, `it reaches the latest message and hides again: ${JSON.stringify(r)}`);
+      assert.equal(r.cursor, 40, 'jumping does not change the read cursor');
+      console.log(`ok   - chat layout render at ${size} (screenshot ${join(shotsDir, `chat-${size}.png`)})`);
+    }
+    ws.close();
+  } finally {
+    browser.kill();
+    server.close();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await rm(site, { recursive: true, force: true });
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+await main();

@@ -1,8 +1,9 @@
-// Reusable, text-only transcript component. Runtime adapters use the same sender/text/cursor shape;
+// Reusable transcript component; message text renders as safe Markdown DOM (chat-markdown.js). Runtime adapters use the same sender/text/cursor shape;
 // the reader owns its unread cursor in this Console's local storage and never writes to the agent.
 import { el, clear } from './dom.js';
 import { button } from './components.js';
 import { message as msg } from './messages.js';
+import { renderChatMarkdown } from './chat-markdown.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
@@ -120,7 +121,7 @@ function messageNode(message, agent, unread, clock) {
   return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : ''),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   byline(message, agent, clock),
-  el('p', { class: 'chat-message-text' }, safeChatText(message.text)));
+  renderChatMarkdown(safeChatText(message.text)));
 }
 
 /**
@@ -149,17 +150,26 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const readStatus = el('div', { class: 'chat-read-status' }, unread, markRead);
   const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': msg('chat.paneLabel') });
   const list = el('ol', { class: 'chat-messages' });
-  // TASK-CCU-005: sticky jump controls stay above the scrolling messages; each jump moves focus to
-  // the message it reached and says so in a polite status.
+  // TASK-CCU-005 / TASK-CCC-002: each jump moves focus to the message it reached and says so in a
+  // polite status. Zum Anfang and that status form `jumps`, which the view mounts in its compact
+  // conversation header; there is no separate row above the transcript. Zur neuesten Nachricht is
+  // a small round button in a corner the pane reserves for it, shown only away from the bottom.
   const jumpStatus = el('p', { class: 'chat-jump-status', role: 'status', 'aria-live': 'polite' });
   const jumpStart = button({ label: msg('chat.jumpStart'), variant: 'quiet', disabled: true, class: 'chat-jump-start', on: { click: () => jump('start') } });
-  const jumpLatest = button({ label: msg('chat.jumpLatest'), variant: 'quiet', disabled: true, class: 'chat-jump-latest', on: { click: () => jump('latest') } });
+  const jumpLatest = button({ label: el('span', { 'aria-hidden': 'true' }, '\u2193'), variant: 'quiet', disabled: true,
+    class: 'chat-jump-latest', 'aria-label': msg('chat.jumpLatest'), title: msg('chat.jumpLatest'), hidden: true,
+    on: { click: () => jump('latest') } });
   const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpStatus);
   pane.appendChild(list);
   const paneWrap = el('div', { class: 'chat-pane-wrap' }, pane, jumpLatest);
-  // The transcript is the panel. Latest floats over its lower edge; unread controls live at the
-  // unread divider inside the messages instead of taking another row above the pane.
-  const node = el('div', { class: 'chat-panel' }, jumps, historyStatus, paneWrap);
+  // The transcript is the panel; unread controls live at the unread divider inside the messages.
+  const node = el('div', { class: 'chat-panel' }, historyStatus, paneWrap);
+
+  /** Show the floating latest control only while there are messages and the reader is above the end. */
+  function syncLatest() {
+    if (!history.messages.length || chatAtBottom(pane)) jumpLatest.setAttribute('hidden', '');
+    else jumpLatest.removeAttribute('hidden');
+  }
 
   function jump(where) {
     const messages = history.messages;
@@ -175,6 +185,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     jumpStatus.textContent = reached
       ? (where === 'start' ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
       : msg('chat.jumpLatestFailed');
+    syncLatest();
     if (where === 'latest' && reached && isPhone()) advanceRead(target.cursor);
   }
 
@@ -328,6 +339,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     } else {
       pane.scrollTop = before;
     }
+    syncLatest();
   }
 
   /** Read one page for `range` (null: the older end); the reading position stays where it was. */
@@ -351,6 +363,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       paging = false;
       paint();
       if (range === null) pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - fromBottom);
+      syncLatest();
     }
   }
 
@@ -370,6 +383,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const onPaneScroll = () => {
     if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
     scrollIntent = false;
+    syncLatest();
     if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
   };
   const onScrollIntent = () => { if (alignmentPending) scrollIntent = true; };
@@ -396,7 +410,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }

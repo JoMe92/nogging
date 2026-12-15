@@ -1,4 +1,5 @@
-// TASK-CVS-002: one confirmed message to the recorded orchestrator after an enrolled-device step-up.
+// TASK-CVS-002: one confirmed message to the recorded orchestrator from an enrolled device; since
+// TASK-CCC-004 the send needs no terminal-code step-up, while the step-up grant itself stays for dictation.
 // Small: the step-up grant (expiry, one use, session/device/origin binding), the body bounds, the
 // audit's allow-list. Medium: the routes on a real server on 127.0.0.1 port 0 with a fake nogg; the
 // sentinel text never reaches a stored record. Nothing sleeps: the clock is injected.
@@ -63,7 +64,7 @@ test('a step-up grant expires, works once and is bound to its session, device an
 });
 
 test('a message body is confirmed, bounded and free of hidden characters', () => {
-  const body = (over) => Buffer.from(JSON.stringify({ step_up: 'x', idempotency_key: KEY, text: 'Hallo', confirmed: true,
+  const body = (over) => Buffer.from(JSON.stringify({ idempotency_key: KEY, text: 'Hallo', confirmed: true,
     agent: 'claude', conversation: 'conv-1', ...over }));
   assert.equal(parseSendBody(body({})).ok, true);
   assert.equal(parseSendBody(body({ confirmed: false })).code, 'confirmation_required');
@@ -75,6 +76,7 @@ test('a message body is confirmed, bounded and free of hidden characters', () =>
   assert.equal(parseSendBody(body({ agent: 'pi' })).ok, true, 'a Pi Planner or Lead may be named; nogg checks the role');
   assert.equal(parseSendBody(body({ idempotency_key: 'nope' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ extra: 1 })).code, 'bad_request');
+  assert.equal(parseSendBody(body({ step_up: 'x' })).code, 'bad_request', 'a chat send carries no step-up');
   for (const text of ['!ls -la', '/clear', '  \n /compact', '\t!ls']) {
     const refused = parseSendBody(body({ text }));
     assert.equal(refused.code, 'command_prefix', JSON.stringify(text));
@@ -162,7 +164,7 @@ function browser(port, session = 'sess-1') {
   return { post, get cookie() { return cookie; }, set cookie(v) { cookie = v; } };
 }
 
-const message = (stepUp, over = {}) => ({ step_up: stepUp, idempotency_key: KEY, text: `Bitte prüfe ${SENTINEL}`, confirmed: true,
+const message = (_unused, over = {}) => ({ idempotency_key: KEY, text: `Bitte prüfe ${SENTINEL}`, confirmed: true,
   agent: 'claude', conversation: 'conv-1', ...over });
 
 async function enrolledWithStepUp(where, b) {
@@ -174,7 +176,7 @@ async function enrolledWithStepUp(where, b) {
   return up.body.step_up;
 }
 
-test('a typed, confirmed message is sent once after step-up; a duplicate request returns the same result', async () => {
+test('a typed, confirmed message is sent once without step-up; a duplicate request returns the same result', async () => {
   const where = await startConsole({ result: 'queued' });
   const b = browser(where.port);
   const stepUp = await enrolledWithStepUp(where, b);
@@ -202,10 +204,7 @@ test('a typed, confirmed message is sent once after step-up; a duplicate request
   assert.deepEqual(Object.keys(where.sends[0].params).sort(), ['agent', 'conversation', 'digest', 'key', 'length', 'session']);
   const conflict = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { text: 'other' }));
   assert.equal(conflict.body.error.code, 'idempotency_conflict');
-  const replay = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { idempotency_key: KEY2 }));
-  assert.equal(replay.status, 401);
-  assert.equal(replay.body.error.code, 'step_up_required', 'a used grant does not send a second message');
-  assert.equal(where.sends.length, 1);
+  assert.equal(where.sends.length, 1, 'neither a repeat nor a conflict sends');
   // The sentinel is in no stored record: audit, grants, any file of the state directory.
   const stored = [];
   const walk = (dir) => { for (const name of readdirSync(dir, { withFileTypes: true })) {
@@ -222,10 +221,12 @@ test('a typed, confirmed message is sent once after step-up; a duplicate request
   assert.equal(queued.length, Buffer.byteLength(`Bitte prüfe ${SENTINEL}`));
 });
 
-test('expired, replayed, foreign-device and invalid-origin sends are refused before nogg is called', async () => {
+test('expired, revoked, foreign-device and invalid-origin sends are refused before nogg is called', async () => {
   const where = await startConsole();
   const b = browser(where.port);
   const stepUp = await enrolledWithStepUp(where, b);
+  const withStepUp = await b.post(`/api/v1/planner/chat-send/${TARGET}`, { ...message(), step_up: stepUp });
+  assert.equal(withStepUp.body.error.code, 'bad_request', 'a send takes no step-up field');
   const noCsrf = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp), { 'x-nogg-csrf': null });
   assert.equal(noCsrf.body.error.code, 'csrf_required');
   const foreign = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp), { origin: 'http://evil.example' });
@@ -233,23 +234,29 @@ test('expired, replayed, foreign-device and invalid-origin sends are refused bef
   assert.equal(foreign.body.error.code, 'wrong_origin');
   const unconfirmed = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { confirmed: false }));
   assert.equal(unconfirmed.body.error.code, 'confirmation_required');
-  const noGrant = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message('0'.repeat(64)));
-  assert.equal(noGrant.body.error.code, 'step_up_required');
-  // Another login session with the same device cookie cannot use this session's grant.
-  const other = browser(where.port, 'sess-2');
-  other.cookie = b.cookie;
-  const wrongSession = await other.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { idempotency_key: KEY2 }));
-  assert.equal(wrongSession.body.error.code, 'step_up_required');
+  const oversized = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(null, { text: 'x'.repeat(TEXT_MAX_BYTES + 1) }));
+  assert.equal(oversized.body.error.code, 'too_long');
+  // An expired login is refused by the server's session check before the route runs.
+  const expired = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(), { 'x-test-session': null });
+  assert.equal(expired.status, 401);
   // An unenrolled browser gets nothing.
   const stranger = browser(where.port, 'sess-3');
   assert.equal((await stranger.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp))).body.error.code, 'owner_required');
   assert.equal((await stranger.post('/api/v1/planner/chat-send/step-up', { code: 'x' })).body.error.code, 'owner_required');
   const badCode = await b.post('/api/v1/planner/chat-send/step-up', { code: 'A'.repeat(43) });
   assert.equal(badCode.body.error.code, 'bad_code');
+  // A revoked device sends nothing, even with its old cookie.
+  const devices = await fetch(`http://127.0.0.1:${where.port}/api/v1/planner/owner/devices`,
+    { headers: { 'x-test-session': 'sess-1', cookie: b.cookie } });
+  const [device] = (await devices.json()).devices;
+  const kept = b.cookie;
+  assert.equal((await b.post(`/api/v1/planner/owner/devices/${device.id}/revoke`, {})).status, 200);
+  b.cookie = kept;
+  assert.equal((await b.post(`/api/v1/planner/chat-send/${TARGET}`, message())).body.error.code, 'owner_required');
   assert.equal(where.sends.length, 0);
 });
 
-test('a stale grant past its lifetime is refused', async () => {
+test('a send needs no step-up grant at all, however long after the last one', async () => {
   let now = NOW;
   const where = project();
   const ups = createStepUps({ now: () => now });
@@ -263,11 +270,15 @@ test('a stale grant past its lifetime is refused', async () => {
   const { port } = await server.listen();
   cleanups.push(() => server.close());
   const b = browser(port);
-  const stepUp = await enrolledWithStepUp(where, b);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
   now += STEP_UP_TTL_MS + 1;
-  assert.equal((await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp))).body.error.code, 'step_up_required');
-  assert.equal(sends.length, 0);
-  assert.ok(!existsSync(join(where.stateDir, GRANTS_DIR)) || readdirSync(join(where.stateDir, GRANTS_DIR)).length === 0);
+  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message());
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.result, 'started');
+  assert.equal(sends.length, 1);
+  const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8');
+  assert.ok(!audit.includes(SENTINEL), 'the audit holds no message text');
+  assert.ok(!audit.includes('chat-step-up'), 'no step-up was asked for');
 });
 
 test('an unverified delivery is reported as such and never retried', async () => {
@@ -320,7 +331,7 @@ test('a multi-line message reaches nogg literally and as one message', async () 
   assert.equal(where.sends[0].params.length, Buffer.byteLength(text));
 });
 
-test('refusals are not cached: a retry after an expired step-up or a not-ready target sends with a new grant', async () => {
+test('refusals are not cached: a retry after a not-ready target sends anew', async () => {
   let now = NOW;
   const where = project();
   const ups = createStepUps({ now: () => now });
@@ -339,21 +350,13 @@ test('refusals are not cached: a retry after an expired step-up or a not-ready t
   const { port } = await server.listen();
   cleanups.push(() => server.close());
   const b = browser(port);
-  const expired = await enrolledWithStepUp(where, b);
-  now += STEP_UP_TTL_MS + 1;
-  const late = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(expired));
-  assert.equal(late.body.error.code, 'step_up_required');
-  const { code } = createLoginCode(where.stateDir, { now: () => now });
-  const fresh = (await b.post('/api/v1/planner/chat-send/step-up', { code })).body.step_up;
-  const notReady = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(fresh));
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const notReady = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message());
   assert.equal(notReady.status, 409);
   assert.equal(notReady.body.error.code, 'not_ready');
   assert.ok(!JSON.stringify(notReady.body).includes(SENTINEL), 'a refusal body never echoes the text');
-  assert.ok(!JSON.stringify(late.body).includes(SENTINEL));
   ready = true;
-  const { code: again } = createLoginCode(where.stateDir, { now: () => now });
-  const third = (await b.post('/api/v1/planner/chat-send/step-up', { code: again })).body.step_up;
-  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(third));
+  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message());
   assert.equal(sent.status, 200);
   assert.equal(sent.body.result, 'started');
   assert.equal(sent.body.repeat, false, 'the refused attempt was not cached under the key');
@@ -373,7 +376,7 @@ test('no refusal body contains the message text', async () => {
     await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp), { origin: 'http://evil.example' }),
   ];
   assert.deepEqual(bodies.map((a) => a.body.error?.code),
-    ['stale_target', 'step_up_required', 'confirmation_required', 'too_long', 'command_prefix', 'wrong_origin']);
+    ['stale_target', 'stale_target', 'confirmation_required', 'too_long', 'command_prefix', 'wrong_origin']);
   for (const answer of bodies) {
     assert.ok(answer.status >= 400);
     assert.ok(!JSON.stringify(answer.body).includes(SENTINEL));

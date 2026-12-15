@@ -32,7 +32,7 @@ In addition to the usual target-repo prerequisites (`bd`/Beads, `python3`,
 
 ## What the installer places under `.claude/`
 
-`npx github:JoMe92/nogging#v3.23.0 init` (or `update`) installs:
+`npx github:JoMe92/nogging#v3.24.0 init` (or `update`) installs:
 
 | Path | Behaviour |
 | --- | --- |
@@ -71,8 +71,8 @@ by it. The boundary for those is held by the layers beneath it:
 3. the Git hooks: `pre-commit` refuses an `openspec/` change from a writer that
    is not the planning writer, and `commit-msg` requires the Bead ID token.
 
-The Git hooks only run when Git reads them from `.git/hooks`. If
-`core.hooksPath` points elsewhere, `init` warns you; see the
+The Git hooks run from `.git/hooks`, or composed with the Beads hooks when
+`core.hooksPath` is `.beads/hooks`. If it points anywhere else, `init` warns you; see the
 [installation guide](installation.md).
 
 ## The slash commands

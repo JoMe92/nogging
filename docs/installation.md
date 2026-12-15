@@ -12,7 +12,7 @@ branch and an `origin` remote: worktrees are allocated from a freshly fetched
 
 ```bash
 cd /path/to/your-repo
-npx github:JoMe92/nogging#v3.23.0 init --no-systemd
+npx github:JoMe92/nogging#v3.24.0 init --no-systemd
 ```
 
 `--no-systemd` skips the systemd units; leave it off only after reviewing the
@@ -28,7 +28,7 @@ provisions the whole stack — pinned to the versions in the
 [compatibility matrix](compatibility.md) — and then runs `init` for you:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.23.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.24.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`, for the same
@@ -44,7 +44,7 @@ Download the script first, then run it, to get a guided, Nogging-styled
 terminal wizard instead:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.23.0/scripts/bootstrap -o bootstrap
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.24.0/scripts/bootstrap -o bootstrap
 bash bootstrap
 ```
 
@@ -412,11 +412,23 @@ The complete support classification and evidence links are in the
 
 ## Caveat: `core.hooksPath`
 
-The four Git hooks (`pre-commit`, `commit-msg`, `pre-push`, and `pre-rebase`) only run from `.git/hooks`. If
-`core.hooksPath` is set elsewhere — the Beads integration points it at
-`.beads/hooks` — Git ignores `.git/hooks` and those Nogging hooks do not
-fire. `init` detects this and prints a warning; the hook sources stay in
-`scripts/hooks/` for you to wire into the active hooks directory. The
+`scripts/install-hooks` puts the four Git hooks (`pre-commit`, `commit-msg`,
+`pre-push`, and `pre-rebase`) where Git runs them:
+
+- With no `core.hooksPath`, it copies them into `.git/hooks`.
+- When `core.hooksPath` is the repository's `.beads/hooks` (the Beads
+  integration), it composes: each hook keeps its Beads-managed block, which
+  runs first, and gains one `BEGIN/END NOGGING HOOK` block that calls
+  `scripts/hooks/<name>`. A refusal from either stops the Git operation.
+  Rerunning it rewrites only the Nogging block. A hook file holding anything
+  else is refused, naming the file, before any file changes: move that custom
+  logic out and rerun `scripts/install-hooks`.
+- Any other `core.hooksPath` is left unchanged, and `init` and
+  `scripts/install-hooks` warn that Nogging's local Git hooks are not active.
+  Wire `scripts/hooks/` into that directory yourself, or clear
+  `core.hooksPath` and rerun `scripts/install-hooks`.
+
+`core.hooksPath` itself is never changed. The
 `PreToolUse` OpenSpec guard in `.claude/settings.json` is unaffected.
 
 ## Cloud sessions

@@ -372,12 +372,22 @@ check "--no-systemd still installs the loop prompt" test -f "$nos/.nogging/launc
 check "--no-systemd still installs the loop modules" test -f "$nos/scripts/lib/loop_runner.py"
 check "--no-systemd still installs the loop guide" test -f "$nos/docs/nogging/scheduled-loops.md"
 
-# --- core.hooksPath warning ------------------------------------------
+# --- core.hooksPath: .beads/hooks composes, a custom path warns -------
 hp="$work/hookspath"
 mkdir -p "$hp/.beads/hooks"; git -C "$hp" init -q
 git -C "$hp" config core.hooksPath .beads/hooks
 out=$( cd "$hp" && node "$cli" init --no-beads 2>&1 )
-check "warns when core.hooksPath diverts git" bash -c "grep -q 'core.hooksPath' <<< \"\$0\"" "$out"
+check ".beads/hooks: init installs the Nogging pre-commit there" grep -q 'BEGIN NOGGING HOOK' "$hp/.beads/hooks/pre-commit"
+check ".beads/hooks: init installs the Nogging pre-push there" test -x "$hp/.beads/hooks/pre-push"
+check ".beads/hooks: core.hooksPath unchanged" test "$(git -C "$hp" config --get core.hooksPath)" = .beads/hooks
+check ".beads/hooks: no diverted-hooks warning" bash -c "! grep -q 'hooks are not active' <<< \"\$0\"" "$out"
+chp="$work/customhookspath"
+mkdir -p "$chp/myhooks"; git -C "$chp" init -q
+git -C "$chp" config core.hooksPath myhooks
+out=$( cd "$chp" && node "$cli" init --no-beads 2>&1 )
+check "custom core.hooksPath: warns hooks are not active" bash -c "grep -q 'hooks are not active' <<< \"\$0\"" "$out"
+check "custom core.hooksPath: config unchanged" test "$(git -C "$chp" config --get core.hooksPath)" = myhooks
+check "custom core.hooksPath: nothing written there" test -z "$(ls -A "$chp/myhooks")"
 
 # --- update preserves target-owned state -------------------------------
 upd="$work/update"

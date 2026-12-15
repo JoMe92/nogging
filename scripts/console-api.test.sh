@@ -811,7 +811,7 @@ echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest
   done
   git init -q "$work"
   export STUB_LOG="$work/probe.log" PATH="$work/bin:$PATH"
-  before="$(cd "$work" && find . -path ./.git -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)"
+  before="$(cd "$work" && find . \( -path ./.git -o -path ./cache/nogging/bytecode \) -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)"
   out="$(cd "$work" && HOME="$work/home" XDG_CACHE_HOME="$work/cache" CODEX_HOME="$work/codex" NOGGING_ROOT="$work" ./scripts/nogg api usage)"
   python3 - "$here" "$out" <<'PY'
 import importlib.util, json, sys
@@ -832,7 +832,7 @@ for h in doc["data"]["quota"]["harnesses"]:
 assert doc["data"]["tokens"]["state"] == "unavailable", doc["data"]["tokens"]
 PY
   [[ ! -e "$work/probe.log" ]]
-  [[ "$(cd "$work" && find . -path ./.git -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)" == "$before" ]]
+  [[ "$(cd "$work" && find . \( -path ./.git -o -path ./cache/nogging/bytecode \) -prune -o -type f ! -name probe.log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api usage: schema, unknown is not zero, nothing probed, repository unchanged"
 # `nogg api graph` in a temporary repository with a stub `bd` (TASK-CFG-004): one valid document,

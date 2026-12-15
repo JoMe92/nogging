@@ -99,6 +99,16 @@ refute() { # refute <description> <substring-that-must-be-absent>
     echo "ok   - $1"; fi
 }
 
+# Help-only calls read no repository state: they work from an empty project root
+# and exit 0, while a state command in the same root still fails on the config.
+mkdir -p "$work/help-root"
+if NOGGING_ROOT="$work/help-root" XDG_CACHE_HOME="$work/help-cache" "$nogg" worktree --help >"$out" 2>&1; then
+  check "help-only: worktree --help from an empty root" "usage: nogg worktree"
+else echo "FAIL - help-only: worktree --help exited non-zero"; cat "$out"; fail=1; fi
+if NOGGING_ROOT="$work/help-root" "$nogg" task-sizing >"$out" 2>&1; then
+  echo "FAIL - help-only: task-sizing succeeded without a config"; fail=1
+else check "help-only: a state command still needs the config" "config.json"; fi
+
 if ((all)); then  # skipped by --boundary-only
 # --- Scenario: no pending discoveries ---------------------------------------
 export BD_STUB_DIR="$work/none"; mkdir -p "$BD_STUB_DIR"

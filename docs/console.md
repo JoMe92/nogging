@@ -230,9 +230,25 @@ empty transcript. A direct `#/session/<name>` link remains a session detail page
 current in the desktop navigation and Arbeit current in the phone bar.
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
-authenticated and read-only; the page renders transcript content as text, retains its bounded
-message window, and pauses polling when the page is hidden. The named chat route remains available
-for links from sessions and external bookmarks.
+authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
+its bounded message window, and pauses polling when the page is hidden. The named chat route remains
+available for links from sessions and external bookmarks.
+
+### Markdown and copying code
+
+Message text renders a small Markdown subset: paragraphs, line breaks, inline code, fenced code
+blocks, **bold** and *italic* text, and ordered or unordered lists. The Console builds only these
+elements and text nodes after the usual length and control-character limits. HTML-looking text, link
+syntax and image syntax stay visible as plain, inert text; nothing becomes a link, an image or a
+control.
+
+Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. Every fenced
+block, and every inline code span that looks runnable (it starts with `!`, `$`, `./`, `../` or `/`,
+or is a command word followed by arguments), has a **Kopieren** button of at least 44 px. Pressing it
+copies exactly the displayed code, without backticks or the fence label, using the browser
+clipboard. On plain HTTP, when the clipboard API is missing, or when writing is refused, the button
+selects only that code so you can copy it with the browser's or phone's own copy action. Either way
+the button briefly shows **Kopiert**. Copying never runs, sends or stores the code.
 
 Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
 sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
@@ -253,42 +269,39 @@ or Pi** Planning or Lead session's transcript, the Chat view offers one action: 
 landing itself stays transcript-only. The Reply area sits in a **chat dock** at the bottom edge of
 the Chat view, so it stays reachable while the transcript scrolls; on a phone it rests above the
 bottom bar and, while you type, on the on-screen keyboard (the bar steps aside and the viewport
-resizes), clear of the safe area. Before a step-up the dock shows only **Reply** and the reason
-(a fresh step-up from your enrolled device, one message each), never an active composer. After a
-send it returns to that gated state with the result and a note that the step-up is spent. Focus
-moves to the code field, the composer and back to **Reply** with each step, so the flow works by
-keyboard alone. The dock changes placement only; every check below is unchanged.
+resizes), clear of the safe area. Until you press **Reply** the dock shows only **Reply** and the
+reason (you reply from this enrolled, logged-in device and confirm each message here), never an
+active composer. After a send it returns to that state with the result. Focus moves to the
+composer, the confirmation and back to **Reply** with each step, so the flow works by keyboard
+alone. The dock changes placement only; every check below is unchanged.
 A specialist, a Researcher or any other session has no
 composer, and no other page (a session detail, the planner chat) has one.
 
-1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
-   terminal and paste the fresh code or the whole link. The Console redeems it through
-   `POST /api/v1/planner/chat-send/step-up` and answers with a step-up grant. The grant is not a
-   new login: it lives three minutes in the Console's memory, is bound to this browser session,
-   this enrolled device and this origin, and authorizes **one** message and nothing else (no
-   device administration, no other action). Only an enrolled or paired device (see Devices) can
-   step up.
+1. **Reply** opens the composer straight away when this browser has a valid Console login on an
+   enrolled or paired device (see Devices). A chat send needs **no terminal code**: the per-message
+   step-up was removed for chat sends only. Dictation and every other privileged action keep their
+   step-up.
 2. The separate **message composer** appears: plain text, at most 4096 bytes, with a byte counter.
    A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
    slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
    message, however many lines it has.
    The draft lives only in the page's memory; it is never written to browser storage.
-3. **Send…** shows the target and the whole message and asks once more. Only after that
-   confirmation does the browser post `POST /api/v1/planner/chat-send/<session>` with the step-up
-   grant, a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
+3. **Send…** opens the in-app confirmation: the recipient (agent and session), the byte count and
+   the exact message, shown as text. **Back to editing** sends nothing and keeps the draft. Only
+   **Send now** posts `POST /api/v1/planner/chat-send/<session>` with a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
    conversation.
 4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
    (`queued`: Codex took it into its queue) or **Unverified** (`unverified`: the transport could
    not confirm it). An unverified message is **never retried**; read the transcript before you
-   write again. Any answer spends the grant, so the next message needs a new step-up.
+   write again. A refusal is shown once and not retried; the next message is confirmed again.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
 repeated key of the same session returns the first result of an attempt that may have reached
 the agent and sends nothing; a refused attempt is not kept, and the browser mints a new key for
-every confirmed attempt; the same key with another text is refused), the confirmation and bounds of the body, then the step-up grant (an
-expired, replayed, foreign-session, foreign-device or foreign-origin grant is refused with
-`step_up_required`). `nogg ticket chat-send` then checks, last, that the target is still the
+every confirmed attempt; the same key with another text is refused), then the confirmation and bounds of the body.
+An expired login or a revoked device is refused (`login_required`, `owner_required`) and sends
+nothing. `nogg ticket chat-send` then checks, last, that the target is still the
 selected canonical Claude or Codex orchestrator or a recorded Claude, Codex or Pi Planning or
 Lead session, that its agent and conversation are those you
 read, and that it is running, and delivers once through the serialized `session send` path. It
@@ -300,14 +313,18 @@ Console's single-use grant file (mode 0600, removed after the call) holds the ta
 length, the SHA-256 and the idempotency key, never the text, and `nogg` refuses a grant that holds
 it. Input that is missing (`text_required`), larger than 4096 bytes (`too_long`), not UTF-8 or
 different from the confirmed length and SHA-256 (`bad_grant`) is refused before delivery. The text
-is never put in a command argument, an environment variable, a Console log or a session event. The audit (`audit.jsonl`) records each step-up and each send with the time, a session
+is never put in a command argument, an environment variable, a Console log or a session event. The audit (`audit.jsonl`) records each dictation step-up and each send with the time, a session
 hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
 ### Dictating a message
 
-Inside the composer, and only there (after **Reply** and the step-up), **Dictate** records one
+Inside the composer, and only there, dictation still needs a step-up: **Dictate with a code…** asks
+you to run `./scripts/nogg console login` at your own terminal and paste the fresh code or link.
+The Console redeems it through `POST /api/v1/planner/chat-send/step-up` for a grant that lives three
+minutes in its memory, bound to this browser session, enrolled device and origin, and ends with
+the message: after a send or cancel the next dictation needs a fresh code. Then **Dictate** records one
 German utterance. Nothing listens before you press it: the browser asks for microphone permission,
 **Stop and recognize** ends the utterance and **Cancel dictation** discards it. The recognized
 text is appended to the draft; edit it, then send it with **Send…** and its ordinary
@@ -316,8 +333,9 @@ failed recognition leaves the draft exactly as it was and tells you to dictate a
 
 The audio is captured as 16 kHz mono 16-bit PCM, kept only in page memory (at most 30 s) and
 posted once to `POST /api/v1/planner/chat-voice/dictate` with the CSRF token, the same-origin
-request, the enrolled device's cookie and the live step-up grant, which the dictation checks but
-does not spend. The Console writes it to a private temporary directory, runs the local recognizer
+request, the enrolled device's cookie and the live step-up grant, which a successful transcription
+spends (one step-up, one utterance; a failed recognition leaves it for a retry within its three
+minutes). The Console writes it to a private temporary directory, runs the local recognizer
 on it once (20 s limit, argument vector only, no shell), and removes the directory in every
 outcome. Neither audio nor recognized text is logged, audited or stored; the browser zeroes its
 copy afterwards.
@@ -803,7 +821,7 @@ followed smoothly only when you are already at the latest message; while you
 read older history the position is kept and the unread count, divider and Jump
 to latest stay available. Desktop never moves the reader. The layout changes no
 read cursor, paging, reconnect recovery or text rendering, and the composer
-keeps its gated Reply, step-up and confirmation exactly as described in
+keeps its Reply and in-app confirmation exactly as described in
 [Replying](#replying-to-the-orchestrator-a-planner-or-a-lead).
 
 ## Settings
