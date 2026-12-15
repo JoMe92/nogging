@@ -2,7 +2,7 @@
 
 ## 1. Keep confirmed text out of persisted send inputs
 
-- [ ] TASK-CCU-001 [standard] [security] [~300 loc: focused privacy fix] A confirmed chat message reaches the existing protected send command through standard input and is never persisted as plaintext.
+- [x] TASK-CCU-001 [standard] [security] [~300 loc: focused privacy fix] A confirmed chat message reaches the existing protected send command through standard input and is never persisted as plaintext.
   Keep the existing step-up, confirmation, same-origin, CSRF, size, idempotency, recorded-target, readiness and single-attempt checks. Do not put message text in a grant file, command arguments, environment variables, receipts, audit records, Console logs or session events. Keep only the existing non-text delivery facts in receipts and audits. Update docs/console.md and docs/security-model.md with the transport and retention boundary.
   Tests: small (in-process: bounded input parsing; missing, oversized and reused input is refused; receipts and audit records contain no text); medium (temporary Console and command stub: a confirmed Orchestrator, Planner or Lead send delivers the exact standard-input text once; a unique sentinel is absent from files, arguments, environment, logs, receipts, audit and session events; delivery failure is unverified and is not retried).
   Check: console/test/chat-send.test.js; console/test/chat.test.js; scripts/console-chat.test.sh.

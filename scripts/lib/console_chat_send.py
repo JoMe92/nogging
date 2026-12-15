@@ -2,8 +2,9 @@
 design Decision 2, TASK-CVS-002).
 
 `nogg ticket chat-send --grant <id>` takes every field from the Console's single-use grant: the
-target session, its agent and conversation, the message, its length and SHA-256, and the Console's
-idempotency key. This module holds the pure checks; scripts/nogg delivers once through the
+target session, its agent and conversation, the length and SHA-256 of the message, and the Console's
+idempotency key. The message itself arrives only on standard input (console-chat-ux TASK-CCU-001):
+never in the grant file, an argument or the environment. This module holds the pure checks; scripts/nogg delivers once through the
 serialized `session send` path. A receipt is kept per idempotency key and holds the target, the
 outcome, the length and the digest, never the text, so a repeated key reports the first outcome and
 never sends twice. An uncertain delivery is `unverified` and is never retried.
@@ -45,6 +46,22 @@ class Refused(Exception):
 
 def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_text(stream) -> str:
+    """The message from standard input: raw UTF-8, at most TEXT_MAX_BYTES. A missing, oversized or
+    undecodable input is refused before anything else happens."""
+    if stream is None:
+        raise Refused("text_required", "the message must arrive on standard input; nothing was sent")
+    raw = stream.read(TEXT_MAX_BYTES + 1)
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise Refused("text_required", "the message must arrive on standard input; nothing was sent")
+    if len(raw) > TEXT_MAX_BYTES:
+        raise Refused("too_long", f"a message holds at most {TEXT_MAX_BYTES} bytes")
+    try:
+        return bytes(raw).decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused("bad_field", "the message is not UTF-8 text") from None
 
 
 def check_fields(fields: dict[str, Any]) -> dict[str, Any]:

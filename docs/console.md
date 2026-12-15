@@ -275,8 +275,12 @@ read, and that it is running, and delivers once through the serialized `session 
 refuses `unknown_session`, `not_orchestrator`, `unsupported_role`, `unsupported_agent`,
 `stale_target` or `not_ready` without sending.
 
-The text reaches `nogg` only inside the Console's single-use grant file (mode 0600, removed after
-the call). The audit (`audit.jsonl`) records each step-up and each send with the time, a session
+The text reaches `nogg` only on the standard input of the one `nogg ticket chat-send` call. The
+Console's single-use grant file (mode 0600, removed after the call) holds the target, the byte
+length, the SHA-256 and the idempotency key, never the text, and `nogg` refuses a grant that holds
+it. Input that is missing (`text_required`), larger than 4096 bytes (`too_long`), not UTF-8 or
+different from the confirmed length and SHA-256 (`bad_grant`) is refused before delivery. The text
+is never put in a command argument, an environment variable, a Console log or a session event. The audit (`audit.jsonl`) records each step-up and each send with the time, a session
 hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
