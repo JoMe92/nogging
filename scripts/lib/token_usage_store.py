@@ -6,6 +6,7 @@ All writers (including future sync) must hold Store.locked().
 A periodic reader holds Store.read_lease() for its whole read instead.
 """
 from contextlib import contextmanager
+import datetime as dt
 import fcntl
 import hashlib
 import json
@@ -122,6 +123,33 @@ def latest_revisions(rows):
             or row['source_ordinal'] >= best[key(row)]]
 
 
+WINDOW_MARGIN = dt.timedelta(days=2)   # wider than any UTC offset an ISO stamp may carry
+
+
+def window_sql(table, start, end):
+    """SQL for the rows of `table` that may fall in the half-open UTC window
+    [start, end).
+
+    Every revision of a fact with any revision near the window is read, so
+    the latest-revision selection is the full scan's for every such fact;
+    callers still apply the exact window to the parsed timestamps.
+
+    source_timestamp is stored as text, so the prefilter compares its date
+    prefix with dates two days outside the window: an ISO stamp of any offset
+    inside the window passes; a stamp that does not start with an ISO date is
+    always kept, as is a row whose key is NULL (latest_revisions keeps it).
+    Rows come in fact_id order, the base table's scan order."""
+    floor = dt.datetime.min.replace(tzinfo=start.tzinfo) + WINDOW_MARGIN
+    ceiling = dt.datetime.max.replace(tzinfo=end.tzinfo) - WINDOW_MARGIN
+    lo = literal((max(start, floor) - WINDOW_MARGIN).date().isoformat())
+    hi = literal((min(end, ceiling) + WINDOW_MARGIN).date().isoformat())
+    near = (f"source_timestamp IS NULL OR source_timestamp NOT REGEXP '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}' "
+            f'OR (source_timestamp >= {lo} AND source_timestamp < {hi})')
+    return (f'SELECT f.* FROM {table} f JOIN (SELECT DISTINCT source_id, event_id FROM {table} '
+            f'WHERE {near}) k ON f.source_id = k.source_id AND f.event_id = k.event_id '
+            f'UNION ALL SELECT * FROM {table} WHERE source_id IS NULL OR event_id IS NULL ORDER BY fact_id')
+
+
 def literal(value):
     if value is None:
         return 'NULL'
@@ -211,6 +239,32 @@ class Store:
             raise StoreError('unsupported fact table')
         return latest_revisions(self.query(f'SELECT * FROM {table}', timeout=timeout))
 
+    def query_many(self, statements, timeout=None):
+        """Rows of each SELECT, in order, from one Dolt call (Dolt's start-up
+        dominates a small query, so a reader batches its statements)."""
+        out = self._dolt('sql', '-r', 'json', '-q', ';\n'.join(statements) + ';', timeout=timeout)
+        decoder, docs, at = json.JSONDecoder(), [], 0
+        while True:
+            while at < len(out) and out[at].isspace():
+                at += 1
+            if at >= len(out):
+                break
+            doc, at = decoder.raw_decode(out, at)
+            docs.append(doc.get('rows', []) if isinstance(doc, dict) else [])
+        if len(docs) != len(statements):
+            raise StoreUnavailable('local Dolt returned an unexpected result; usage evidence must remain pending')
+        return docs
+
+    def snapshot(self, windowed=(), span=None, timeout=None):
+        """(store_meta row, latest-revision rows by table) from one Dolt call:
+        the tables in `windowed` read only near the half-open UTC `span`
+        (window_sql), the others whole (as current)."""
+        tables = list(FIELDS)
+        statements = ['SELECT * FROM store_meta'] + [
+            window_sql(t, *span) if span is not None and t in windowed else f'SELECT * FROM {t}' for t in tables]
+        docs = self.query_many(statements, timeout=timeout)
+        return self.valid_meta(docs[0]), {t: latest_revisions(rows) for t, rows in zip(tables, docs[1:])}
+
     def current_counts(self, timeout=None):
         """Latest-revision fact count per table from one Dolt call over the
         identity columns only (cheap enough for `status`)."""
@@ -223,7 +277,10 @@ class Store:
         return {table: len(latest_revisions(items)) for table, items in by_table.items()}
 
     def check_schema(self, timeout=None):
-        rows = self.query('SELECT * FROM store_meta', timeout=timeout)
+        return self.valid_meta(self.query('SELECT * FROM store_meta', timeout=timeout))
+
+    @staticmethod
+    def valid_meta(rows):
         if len(rows) != 1 or rows[0]['schema_version'] != SCHEMA_VERSION or rows[0]['identity_version'] != IDENTITY_VERSION:
             raise StoreError('unsupported usage schema/identity version; owner-controlled migration required')
         try:

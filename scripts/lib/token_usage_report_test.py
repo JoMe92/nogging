@@ -209,3 +209,55 @@ class UsageViewTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which('dolt') and shutil.which('git'), 'embedded Dolt or git not installed')
+class WindowedLoadTests(unittest.TestCase):
+    """TASK-AIR-001: a report over facts loaded for its window equals one over a full scan."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from token_usage_store import Store
+        temp = tempfile.TemporaryDirectory(prefix='nogg-usage-window-')
+        self.addCleanup(temp.cleanup)
+        repo = Path(temp.name)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        state = repo / 'state'
+        self.store = Store(repo, lambda _: {'state_dir': str(state)})
+        self.store.initialize()
+        facts = Facts().segment('s1', 'lead-a', start=at(0, day=2), end=at(23, day=11)) \
+            .boundary('s1', 0, at(0, day=2)) \
+            .usage('s1', 'old', at(9, day=1)).usage('s1', 'week', at(9, day=6), input=300) \
+            .usage('s1', 'today', at(9), input=200).usage('s1', 'untimed', None, input=7) \
+            .usage('s1', 'late', at(1, day=15))
+        # A fact whose first revision lies before the 7-day window and whose latest
+        # lies inside it, and one the other way round: both answer as a full scan.
+        moved_in = dict(facts.tables['usage_events'][0], event_id='moved-in', revision='v2', source_ordinal=1,
+                        source_timestamp=at(10), input_tokens=900)
+        moved_out = dict(facts.tables['usage_events'][2], event_id='moved-out')
+        facts.tables['usage_events'] += [dict(facts.tables['usage_events'][0], event_id='moved-in'), moved_in,
+                                         moved_out, dict(moved_out, revision='v2', source_ordinal=1,
+                                                         source_timestamp=at(9, day=1), input_tokens=50)]
+        records = [(table, {k: r[k] for k in FIELDS[table]}) for table, rows in facts.tables.items() for r in rows]
+        self.store.append(records)
+
+    def test_window_keeps_every_revision_and_matches_the_full_scan(self):
+        week = (dt.datetime(2026, 10, 5, tzinfo=UTC), dt.datetime(2026, 10, 12, tzinfo=UTC))
+        meta, full = tr.load_facts(self.store)
+        _, windowed = tr.load_facts(self.store, span=week)
+        ids = sorted(f['event_id'] for f in windowed['usage_events'])
+        self.assertEqual(ids, ['moved-in', 'moved-out', 'today', 'untimed', 'week'])
+        latest = {f['event_id']: f['input_tokens'] for f in windowed['usage_events']}
+        self.assertEqual((latest['moved-in'], latest['moved-out']), (900, 50))
+        self.assertEqual(len(full['usage_events']), 7)
+        for table in ('session_segments', 'lifecycle_events', 'attribution_events'):
+            self.assertEqual(windowed[table], full[table])
+        day = (dt.datetime(2026, 10, 11, tzinfo=UTC), week[1])
+        for lo, hi in (day, week):
+            for group in tr.GROUPS:
+                self.assertEqual(tr.report(windowed, meta, lo, hi, group, {}, NOW),
+                                 tr.report(full, meta, lo, hi, group, {}, NOW))
+        totals = tr.report(windowed, meta, *week, 'bead', {}, NOW)['rows'][0]['tokens']['input_tokens']
+        self.assertEqual(totals, 300 + 200 + 900)
