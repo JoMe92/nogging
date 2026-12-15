@@ -27,6 +27,11 @@ MAX_GAP_BYTES = 256 * 1024
 MAX_MESSAGE_BYTES = 12 * 1024
 MAX_LINE_BYTES = 256 * 1024
 MAX_CODEX_FILES = 2000
+# History pages toward older messages (``before``): at most this many messages per page, read
+# backwards in bounded chunks with a total scan budget per request; ``older`` names where to resume.
+MAX_PAGE_MESSAGES = 50
+PAGE_CHUNK_BYTES = 512 * 1024
+MAX_PAGE_SCAN_BYTES = 8 * 1024 * 1024
 PI_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CHAT_ROLES = frozenset({"orchestrator", "planning", "lead"})
 IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
@@ -285,16 +290,69 @@ def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] =
     return path, codex_message
 
 
-def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
+def _page_before(path: Path, before: int, adapter: Callable) -> tuple[list[dict], int | None]:
+    """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
+    boundary ``older`` below which messages remain (``None`` at the start of the transcript).
+
+    Reads backwards in ``PAGE_CHUNK_BYTES`` chunks and stops after ``MAX_PAGE_SCAN_BYTES``; a page
+    that ran out of budget returns what it found and an ``older`` boundary to continue from, so no
+    message is ever skipped, only deferred to the next page."""
+    end, scanned = before, 0
+    collected: list[dict] = []
+    while end > 0 and len(collected) <= MAX_PAGE_MESSAGES and scanned < MAX_PAGE_SCAN_BYTES:
+        start = max(0, end - PAGE_CHUNK_BYTES)
+        raw = _read_at(path, start, end - start)
+        scanned += end - start
+        if start > 0:
+            newline = raw.find(b"\n")
+            if newline < 0:
+                # One line longer than a chunk exceeds MAX_LINE_BYTES and is skipped anyway.
+                end = start
+                continue
+            start += newline + 1
+            raw = raw[newline + 1:]
+        collected = [m for m in _lines(raw, start, adapter) if m["cursor"] <= before] + collected
+        end = start
+    if len(collected) > MAX_PAGE_MESSAGES:
+        return collected[-MAX_PAGE_MESSAGES:], collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
+    return collected, (end if end > 0 else None)
+
+
+def _whole_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ChatUnavailable("bad_cursor")
+    return value
+
+
+def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any = None, home: Path,
               codex_home: Path, redact: Callable[[str], str],
               scrub_secrets: Callable[[str], str]) -> dict:
+    """The bounded snapshot; with ``cursor``, what follows it; with ``before``, one older page.
+
+    A snapshot carries ``older``: the boundary at or below which messages were left out (``None``
+    when it reaches the first message). A resume whose cursor lies below that boundary answers
+    ``gap: true`` with the snapshot, so the reader pages the missing range back with ``before``
+    before it treats anything as read; a cursor ahead of the transcript answers ``reset: true``."""
     if not isinstance(name, str) or not SESSION_NAME.fullmatch(name):
         raise ChatUnavailable("unknown_session")
     record = next((item for item in records if isinstance(item, dict) and item.get("name") == name), None)
     if not eligible(record):
         raise ChatUnavailable("unknown_session")
+    if cursor is not None and before is not None:
+        raise ChatUnavailable("bad_cursor")
+    if cursor is not None:
+        cursor = _whole_int(cursor)
+    if before is not None:
+        before = _whole_int(before)
     path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
     size = _size(path)
+    agent = record.get("agent") or "claude"
+    identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
+                "conversation": record.get(IDENTITY_FIELD[agent])}
+    if before is not None and before <= size:
+        page, older = _page_before(path, before, adapter)
+        return {"page": True, "identity": identity, "before": before, "older": older,
+                "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
     head = _sanitize_messages(
         _lines(_read_at(path, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
         redact=redact, scrub_secrets=scrub_secrets,
@@ -306,25 +364,28 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, home: Path,
         if newline >= 0:
             tail_start += newline + 1
             tail = tail[newline + 1:]
-    tail_messages = _lines(tail, tail_start, adapter)[-MAX_SNAPSHOT_MESSAGES:]
+    parsed = _lines(tail, tail_start, adapter)
+    tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
+    older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
+             else tail_start if tail_start > 0 else None)
     messages = _sanitize_messages(tail_messages, redact=redact, scrub_secrets=scrub_secrets)
     first = head[0] if head else None
     latest = messages[-1] if messages else first
     current = latest["cursor"] if latest else 0
     floor = messages[0]["cursor"] if messages else 0
-    agent = record.get("agent") or "claude"
-    snapshot = {"identity": {"session": name, "agent": agent, "role": record.get("role") or "lead",
-                              "conversation": record.get(IDENTITY_FIELD[agent])},
-                "first": first, "messages": messages, "latest": latest, "cursor": current,
-                "floor": floor, "truncated": size > MAX_SNAPSHOT_BYTES or len(messages) >= MAX_SNAPSHOT_MESSAGES}
+    snapshot = {"identity": identity, "first": first, "messages": messages, "latest": latest, "cursor": current,
+                "floor": floor, "older": older,
+                "truncated": size > MAX_SNAPSHOT_BYTES or len(messages) >= MAX_SNAPSHOT_MESSAGES}
+    if before is not None:
+        # The transcript shrank below the page boundary: its cursors no longer hold.
+        return {"reset": True, **snapshot}
     if cursor is None:
         return snapshot
-    if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:
-        raise ChatUnavailable("bad_cursor")
-    if cursor > current or (floor > 0 and cursor < floor):
-        return {"reset": True, **snapshot}
+    if cursor > current:
+        return {"reset": True, "gap": False, **snapshot}
     gap = [message for message in messages if message["cursor"] > cursor]
-    if len(gap) > MAX_SNAPSHOT_MESSAGES or sum(len(message["text"].encode("utf-8")) for message in gap) > MAX_GAP_BYTES:
-        return {"reset": True, **snapshot}
-    return {"reset": False, "identity": snapshot["identity"], "messages": gap,
+    if ((older is not None and cursor < older) or len(gap) > MAX_SNAPSHOT_MESSAGES
+            or sum(len(message["text"].encode("utf-8")) for message in gap) > MAX_GAP_BYTES):
+        return {"reset": False, "gap": True, **snapshot}
+    return {"reset": False, "gap": False, "identity": identity, "messages": gap,
             "cursor": current, "floor": floor}
