@@ -231,7 +231,7 @@ print(json.dumps([{'id': bid, 'status': 'open' if bid == 'SPEC-open' else 'close
     # before; with the switch on the broker ticks nothing and reports success.
     fast_request = {'bead_id': 'SPEC-fast', 'checkout': str(checkout)}
     ticked = (checkout / 'openspec/changes/proof/tasks.md').read_text()
-    assert bridge.ceremony_mode() == 'always-full'
+    assert bridge.ceremony_mode(bridge.CFG) == 'always-full'
     refused(fast_request, 'carries no openspec:task: label')
     bridge.CFG['ceremony'] = {'mode': 'adaptive'}
     try:
