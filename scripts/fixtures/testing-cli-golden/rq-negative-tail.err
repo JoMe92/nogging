@@ -1,0 +1,2 @@
+usage: nogg run-quiet [-h] [--log PATH] [--tail N] -- <command> [args...]
+nogg run-quiet: error: argument --tail: must be a non-negative integer, got '-1'

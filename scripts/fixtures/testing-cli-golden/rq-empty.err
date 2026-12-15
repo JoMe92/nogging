@@ -1,0 +1,2 @@
+usage: nogg run-quiet [-h] [--log PATH] [--tail N] -- <command> [args...]
+nogg run-quiet: error: a command is required after --

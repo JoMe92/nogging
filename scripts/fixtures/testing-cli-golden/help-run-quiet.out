@@ -1,0 +1,11 @@
+usage: nogg run-quiet [-h] [--log PATH] [--tail N] -- <command> [args...]
+
+Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout and stderr merged
+into a log file. Prints one summary line, plus the last N log lines on failure, and exits with the
+command's exit code.
+
+options:
+  -h, --help  show this help message and exit
+  --log PATH  log file for the command's merged output (default: a new nogg-run-quiet.*.log in
+              $TMPDIR)
+  --tail N    log lines printed on failure (default 40)

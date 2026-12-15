@@ -1,0 +1,2 @@
+usage: nogg run-quiet [-h] [--log PATH] [--tail N] -- <command> [args...]
+nogg run-quiet: error: refusing: the wrapped command could run Bash(sudo:*), which this session's deny rules or the command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it

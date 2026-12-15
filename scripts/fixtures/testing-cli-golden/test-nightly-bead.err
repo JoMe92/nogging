@@ -1,0 +1,4 @@
+usage: nogg test [-h] [--bead ID] [--base REF] [--days N] [--json] [--candidates] [--ratio R]
+                 [--release] [--nightly] [--allow-full REASON]
+                 {changed,commit,bead,full,report,integrity,nightly}
+nogg test: error: --bead does not apply to the nightly run
