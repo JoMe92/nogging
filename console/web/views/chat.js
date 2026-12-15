@@ -141,8 +141,18 @@ registerView('chat', {
         if (result.data.reset) {
           await recover();
         } else {
+          // A gap answer records the missed range; it is read back page by page before the unread
+          // cursor may pass it, and an incomplete recovery stays visible with its own Retry.
           panel.apply(result.data);
-          show(null);
+          if (result.data.gap && !(await panel.recover())) {
+            if (closed) return;
+            show(chatStateNotice('unavailable', { onRetry: () => { void panel.recover().then((done) => { if (done && !closed) show(null); }); },
+              detail: message('chat.recoveryIncomplete') }));
+            say(message('chat.polling'));
+            return;
+          }
+          if (closed) return;
+          if (!panel.gaps.length) show(null);
           say(message('chat.polling'));
         }
       } catch {
@@ -169,7 +179,12 @@ registerView('chat', {
         const stored = readChatCursor(storage, identity);
         panel = createChatPanel({ identity, readCursor: stored,
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
-          onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
+          onRead: (cursor) => writeChatCursor(storage, identity, cursor),
+          loadPage: async (before) => {
+            const page = await getJson('/api/v1/chat/' + encodeURIComponent(name) + '/history?before=' + encodeURIComponent(String(before)));
+            if (page.error) throw new Error(page.error);
+            return page.data;
+          } });
         body.appendChild(panel.node);
         panel.apply(result.data);
         if (replyAllowed(identity)) {
