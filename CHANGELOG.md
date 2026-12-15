@@ -9,6 +9,25 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.27.0] - 2026-12-15
+
+### Added
+
+- Warn in `nogg doctor` when Git does not run Nogging's pre-commit, commit-msg, pre-push or pre-rebase hook; never a failure, exit code unchanged. (AIW-002, PR #856)
+
+### Changed
+
+- Read each source once per call in `doctor`, `validate`, `audit` and `recover`, with output unchanged; `doctor` and `recover` start far fewer processes. (AIV-003, PR #851)
+- Keep compiled launcher code in the Git common directory for every caller; the sandbox broker, task-tick check, session launch and the Antigravity guard compile from source. (AIS-001, PR #853)
+- Read Claude and Codex transcripts for usage collection through a per-transcript cursor that streams only newly appended lines. (AIW-003, PR #857)
+- Classify each Bead once per call in archive readiness and the completion check; the commit check walks history only for changes missing from HEAD. This repository's CI job pattern is `^checks$`. (AIE-003, PR #860)
+- Decide the OpenSpec write boundary in the Claude and Antigravity guards from the small `scripts/lib/openspec_guard.py` module instead of all of `scripts/nogg`. (AIE-001, PR #861)
+
+### Fixed
+
+- Find the planning lock, OpenSpec sentinel and Console ticket locks from the current root, so tests cannot lift a live planning lock. (AIW-001, PR #855)
+- Stop and name processes a test leaves running, and give each test its own tmux directory. (AIS-002, PR #858)
+
 ## [3.26.0] - 2026-12-15
 
 ### Added
