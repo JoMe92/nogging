@@ -86,4 +86,5 @@ session's planning lock.
 A held planning lock never makes `openspec/` writable for an execution role.
 If an active Bead loses its task mapping, stop and resolve the orphan
 explicitly; do not delete it. Pending discoveries are reviewed at the start of
-the session: `./scripts/nogg discoveries` lists them, `--ack` acknowledges.
+the session: `./scripts/nogg discoveries` lists them as an index,
+`./scripts/nogg discoveries --show <id>...` prints their notes, `--ack` acknowledges.

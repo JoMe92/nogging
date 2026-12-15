@@ -43,9 +43,11 @@ by lane as *Ceremony lanes* below says, before anything else.
    supervised session as its owner. If the lock is already held by another
    session, stop — see *Lock already held* below.
 
-3. **Review pending discoveries.** Run `scripts/nogg discoveries` and work
-   through the output exactly as `/discovery-review` does (blocking discoveries
-   first, each with its human-readable note). Fold every acknowledged or
+3. **Review pending discoveries.** Run `scripts/nogg discoveries` (add
+   `--change <name>` when revising an existing change) and work through the
+   index exactly as `/discovery-review` does: blocking discoveries first, each
+   note shown with `scripts/nogg discoveries --show <bead-id>...`, at most ten
+   IDs per call. Fold every acknowledged or
    actionable discovery into the design dialogue that follows. Acknowledge the
    ones that need no spec change with
    `scripts/nogg discoveries --ack <bead-id>...` so they stop resurfacing.
