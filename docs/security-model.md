@@ -66,7 +66,7 @@ can write `scripts/nogg`, `.nogging/state` (session records, `pause.json`, the
 orchestrator lock) and the loops file directly, so it needs no forged answer
 from this check to change what the operator's commands do. The check only
 closes the cheap path of planting a 0644 session record that names the caller
-itself (SPEC-u2xgj). Making that state unwritable from a fence, by a read-only
+itself. Making that state unwritable from a fence, by a read-only
 mount or a broker, is open planning work. The timer's `loop tick` does not run
 this check.
 
