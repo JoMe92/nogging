@@ -2,7 +2,7 @@
 
 ## 1. Bounded usage reads
 
-- [ ] TASK-AIR-001 [standard] [~260 loc: measured read-path fix that must land before the backlog import] `nogg api usage` and `nogg token-usage report` load only their window's facts with results identical to a full scan; on the delivery host the median of five `nogg api usage` calls falls from 3.18 s to at most 1.6 s, and a timed-out read still degrades only the tokens section.
+- [x] TASK-AIR-001 [standard] [~260 loc: measured read-path fix that must land before the backlog import] `nogg api usage` and `nogg token-usage report` load only their window's facts with results identical to a full scan; on the delivery host the median of five `nogg api usage` calls falls from 3.18 s to at most 1.6 s, and a timed-out read still degrades only the tokens section.
   Evidence: `scripts/lib/token_usage_report.py:145-160` scans every fact table; `scripts/nogg:9700-9718` bounds the read at 6 s; profile shows 3.4 s of 4.3 s in loading facts; the pending backlog would make the store about 3.6 times larger (design Decision 1).
   Tests: small (window selection keeps every revision of an in-window fact and drops older facts; day and 7-day totals equal the full-scan report on the same fixture facts); medium (temporary Dolt store: `nogg api usage` and `nogg token-usage report --from/--to` answer exactly as before, and a forced timeout marks only the tokens section unavailable). Host measurement in the Bead note, no wall-clock assertion. Check: scripts/lib/token_usage_report_test.py, scripts/lib/token_usage_store_test.py, scripts/lib/console_api_usage_test.py, scripts/token-usage-cli.test.sh, scripts/console-api.test.sh
 

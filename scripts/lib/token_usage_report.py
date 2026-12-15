@@ -142,18 +142,26 @@ def load_meta(store, timeout=None):
     return store.check_schema(timeout=timeout)
 
 
-def load_facts(store, timeout=None):
+# The one table a window narrows; the facts usage joins to (segments,
+# lifecycle, attribution) are read whole, so runtime clipping and session rows
+# stay exactly the full scan's.
+WINDOWED_TABLES = ('usage_events',)
+
+
+def load_facts(store, timeout=None, span=None):
     """Current (latest-revision) facts by table; empty when no store exists.
 
-    One base-table scan per table, the latest revision selected in Python
-    (Store.current): the current_<table> views are quadratic in Dolt. Each
-    Dolt call is bounded by `timeout` seconds (StoreTimeout past it)."""
-    meta = load_meta(store, timeout)
-    if meta is None:
+    One Dolt call scans every base table, the latest revision selected in
+    Python (Store.snapshot): the current_<table> views are quadratic in Dolt. With a
+    half-open UTC `span` (start, end), usage facts are read only near it
+    (token_usage_store.window_sql); report() over any window inside the span answers
+    exactly as over a full scan. Each Dolt call is bounded by `timeout`
+    seconds (StoreTimeout past it)."""
+    if not (store.database / '.dolt').exists():
         return None, {t: [] for t in FIELDS}
+    meta, current = store.snapshot(WINDOWED_TABLES, span, timeout=timeout)
     facts = {}
-    for table in FIELDS:
-        rows = store.current(table, timeout=timeout)
+    for table, rows in current.items():
         facts[table] = [dict(decode_row(table, r), fact_id=r['fact_id'], content_hash=r['content_hash'])
                         for r in rows]
     return meta, facts

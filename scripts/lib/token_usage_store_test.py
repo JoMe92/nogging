@@ -59,6 +59,55 @@ class CurrentRevisionTests(unittest.TestCase):
         self.assertEqual(latest_revisions([]), [])
 
 
+class WindowReadTests(unittest.TestCase):
+    """TASK-AIR-001: the windowed read's SQL and the batched Dolt result."""
+
+    def test_window_sql_widens_by_two_days_and_keeps_untimed_and_keyless_rows(self):
+        import datetime as dt
+        utc = dt.timezone.utc
+        sql = token_usage_store.window_sql('usage_events', dt.datetime(2026, 10, 5, tzinfo=utc),
+                                           dt.datetime(2026, 10, 12, tzinfo=utc))
+        hexed = lambda day: "X'%s'" % day.encode().hex()
+        self.assertIn(f'source_timestamp >= CONVERT({hexed("2026-10-03")}', sql)
+        self.assertIn(f'source_timestamp < CONVERT({hexed("2026-10-14")}', sql)
+        self.assertIn('source_timestamp IS NULL', sql)
+        self.assertIn('NOT REGEXP', sql)
+        self.assertIn('source_id IS NULL OR event_id IS NULL', sql)
+        # The whole-history window never overflows a datetime.
+        token_usage_store.window_sql('usage_events', dt.datetime.min.replace(tzinfo=utc),
+                                     dt.datetime.max.replace(tzinfo=utc))
+
+    def test_query_many_reads_one_document_per_statement(self):
+        store = Store(ROOT, nogg.canonical_repository_state)
+        with mock.patch.object(store, '_dolt', return_value='{"rows": [{"a":1}]}\n{}\n\n{"rows": [{"b":2}]}\n'):
+            self.assertEqual(store.query_many(['a', 'b', 'c']), [[{'a': 1}], [], [{'b': 2}]])
+        with mock.patch.object(store, '_dolt', return_value='{}\n'):
+            with self.assertRaises(StoreUnavailable):
+                store.query_many(['a', 'b'])
+
+
+class ConsoleUsageTimeoutTests(unittest.TestCase):
+    def test_a_timed_out_token_read_degrades_only_the_tokens_section(self):
+        import datetime as dt
+        import console_api_usage
+        rep = nogg.usage_report_module()
+        seen = []
+        def timed_out(store, timeout=None, span=None):
+            seen.append((timeout, span))
+            raise StoreTimeout('local Dolt timed out after 6s', 6)
+        now = dt.datetime(2026, 12, 15, 10, tzinfo=dt.timezone.utc)
+        quota = {'state': 'ok', 'harnesses': []}
+        with mock.patch.object(rep, 'load_facts', timed_out), \
+                mock.patch.object(console_api_usage, 'quota_section', return_value=quota):
+            data = nogg.console_usage_data(lambda: now)
+        self.assertEqual(data, {'quota': quota, 'tokens': {'state': 'unavailable', 'error': 'source_error'}})
+        # One bounded read, near the 7-day window that holds the day's.
+        self.assertEqual(len(seen), 1)
+        self.assertLessEqual(seen[0][0], 6.0)
+        self.assertEqual(seen[0][1], (dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc),
+                                      dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)))
+
+
 class DoltBoundTests(unittest.TestCase):
     """Timeouts and missing Dolt are distinguished; SQL is never echoed."""
 
@@ -209,6 +258,46 @@ class DoltTests(unittest.TestCase):
 
     def git(self, *args):
         subprocess.run(['git', '-C', str(self.repo), *args], check=True, capture_output=True)
+
+    def test_windowed_load_keeps_every_revision_and_matches_the_full_scan(self):
+        """TASK-AIR-001: a report over facts loaded for its window equals one over a full scan."""
+        import datetime as dt
+        import token_usage_report as tr
+        from token_usage_report_test import Facts, at, NOW, UTC
+        from token_usage_store import FIELDS
+        facts = Facts().segment('s1', 'lead-a', start=at(0, day=2), end=at(23, day=11)) \
+            .boundary('s1', 0, at(0, day=2)) \
+            .usage('s1', 'old', at(9, day=1)).usage('s1', 'week', at(9, day=6), input=300) \
+            .usage('s1', 'today', at(9), input=200).usage('s1', 'untimed', None, input=7) \
+            .usage('s1', 'late', at(1, day=15))
+        # A fact whose first revision lies before the 7-day window and whose latest
+        # lies inside it, and one the other way round: both answer as a full scan.
+        moved_in = dict(facts.tables['usage_events'][0], event_id='moved-in', revision='v2', source_ordinal=1,
+                        source_timestamp=at(10), input_tokens=900)
+        moved_out = dict(facts.tables['usage_events'][2], event_id='moved-out')
+        facts.tables['usage_events'] += [dict(facts.tables['usage_events'][0], event_id='moved-in'), moved_in,
+                                         moved_out, dict(moved_out, revision='v2', source_ordinal=1,
+                                                         source_timestamp=at(9, day=1), input_tokens=50)]
+        records = [(table, {k: r[k] for k in FIELDS[table]}) for table, rows in facts.tables.items() for r in rows]
+        self.store.append(records)
+
+        week = (dt.datetime(2026, 10, 5, tzinfo=UTC), dt.datetime(2026, 10, 12, tzinfo=UTC))
+        meta, full = tr.load_facts(self.store)
+        _, windowed = tr.load_facts(self.store, span=week)
+        ids = sorted(f['event_id'] for f in windowed['usage_events'])
+        self.assertEqual(ids, ['moved-in', 'moved-out', 'today', 'untimed', 'week'])
+        latest = {f['event_id']: f['input_tokens'] for f in windowed['usage_events']}
+        self.assertEqual((latest['moved-in'], latest['moved-out']), (900, 50))
+        self.assertEqual(len(full['usage_events']), 7)
+        for table in ('session_segments', 'lifecycle_events', 'attribution_events'):
+            self.assertEqual(windowed[table], full[table])
+        day = (dt.datetime(2026, 10, 11, tzinfo=UTC), week[1])
+        for lo, hi in (day, week):
+            for group in tr.GROUPS:
+                self.assertEqual(tr.report(windowed, meta, lo, hi, group, {}, NOW),
+                                 tr.report(full, meta, lo, hi, group, {}, NOW))
+        totals = tr.report(windowed, meta, *week, 'bead', {}, NOW)['rows'][0]['tokens']['input_tokens']
+        self.assertEqual(totals, 300 + 200 + 900)
 
     def test_worktrees_revisions_collisions_and_transactions(self):
         linked = self.root / 'linked'
