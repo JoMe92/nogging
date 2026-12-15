@@ -591,3 +591,13 @@ test('a device that is not enrolled keeps dismissals in its browser and shows th
   assert.deepEqual(enrolled.posts.map((post) => [post.url, post.csrf]), [['/api/v1/planner/owner/waiting/restore', 'tok']]);
   assert.equal(waitingCount(data, null, held.current(), NOW), 1);
 });
+
+test('a dismissal made before the device is known to be enrolled still reaches the owner record', async () => {
+  const enrolled = ownerConsole(200);
+  const store = createDismissals({ storage: memoryStorage(), fetch: enrolled.fetch });
+  const data = { items: [owner({})] };
+  await store.dismiss(waitingRows(data, null, NOW)[0]);
+  assert.equal(store.mode(), 'owner');
+  assert.deepEqual(enrolled.posts.map((post) => post.url), ['/api/v1/planner/owner/waiting/dismiss']);
+  assert.equal(waitingCount(data, null, store.current(), NOW), 0);
+});

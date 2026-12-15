@@ -75,18 +75,26 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
     }
     tell();
   };
+  let sent = 0;
   const send = async (path, body, optimistic) => {
+    const mine = ++sent;
     owner = optimistic;
     failure = null;
     tell();
     try {
-      owner = ownerMap((await ownerRequest(fetchFn, path, body)).entries);
+      const entries = (await ownerRequest(fetchFn, path, body)).entries;
+      // A reply to an older request must not undo a newer click.
+      if (mine === sent) owner = ownerMap(entries);
     } catch (error) {
       failure = error.message;
       await store.sync();
       return;
     }
     tell();
+  };
+  // Before the Console said whether this device is enrolled, a click waits for that answer.
+  const known = async () => {
+    if (mode === 'unknown') await store.sync();
   };
   const store = {
     current: () => owner ?? local,
@@ -112,7 +120,11 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
       tell();
     },
     /** Hide a row at its current revision; with `until` (an ISO time) only until then. */
-    dismiss(row, until = null) {
+    async dismiss(row, until = null) {
+      if (mode === 'unknown') {
+        await known();
+        if (mode === 'unknown') mode = 'local';
+      }
       const entry = until ? { revision: row.revision, until } : row.revision;
       if (mode === 'owner') {
         const next = new Map(owner);
@@ -124,10 +136,13 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
       local.set(row.key, entry);
       while (local.size > MAX_ENTRIES) local.delete(local.keys().next().value);
       saveLocal();
-      return Promise.resolve();
     },
     /** Show a row again. */
-    restore(key) {
+    async restore(key) {
+      if (mode === 'unknown') {
+        await known();
+        if (mode === 'unknown') mode = 'local';
+      }
       if (mode === 'owner') {
         const next = new Map(owner);
         next.delete(key);
@@ -135,7 +150,6 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
       }
       local.delete(key);
       saveLocal();
-      return Promise.resolve();
     },
     /** Forget this browser's entries whose row is gone or changed, so storage does not grow without bound. */
     prune(rows) {
