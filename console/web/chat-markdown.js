@@ -11,7 +11,7 @@ const ORDERED = /^ {0,3}(\d{1,9})[.)][ \t]+(.*)$/;
 
 /** Parse text into blocks: paragraph (lines), code (text), list (ordered, start, items). */
 export function parseChatMarkdown(text) {
-  const lines = String(text ?? '').split('\n');
+  const lines = String(text ?? '').split(/\r?\n/);
   const blocks = [];
   let paragraph = null;
   let list = null;
@@ -55,8 +55,31 @@ export function parseChatMarkdown(text) {
   return blocks;
 }
 
+/** Where a backtick run starting at an index closes: the next run of the same length (binary search). */
+function codeSpans(source) {
+  const byLength = new Map();
+  for (let i = 0; i < source.length;) {
+    if (source[i] !== '`') { i += 1; continue; }
+    let run = 1;
+    while (source[i + run] === '`') run += 1;
+    if (!byLength.has(run)) byLength.set(run, []);
+    byLength.get(run).push(i);
+    i += run;
+  }
+  return { get(i) {
+    let run = 1;
+    while (source[i + run] === '`') run += 1;
+    const list = byLength.get(run) ?? [];
+    let lo = 0; let hi = list.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[mid] <= i) lo = mid + 1; else hi = mid; }
+    return lo < list.length ? list[lo] : undefined;
+  } };
+}
+
 /** Parse one line into inline nodes: text, code, strong, em. Unmatched delimiters stay text. */
 export function parseInline(source) {
+  const spans = codeSpans(source);
+  const failedFrom = new Map();
   const nodes = [];
   let text = '';
   const flush = () => { if (text) nodes.push({ type: 'text', text }); text = ''; };
@@ -67,23 +90,23 @@ export function parseInline(source) {
     if (ch === '`') {
       let run = 1;
       while (source[i + run] === '`') run += 1;
-      const ticks = '`'.repeat(run);
-      let close = source.indexOf(ticks, i + run);
-      while (close !== -1 && source[close + run] === '`') close = source.indexOf(ticks, close + run + 1);
-      if (close !== -1) {
+      const close = spans.get(i);
+      if (close !== undefined) {
         let code = source.slice(i + run, close);
         if (/^ .*\S.* $/.test(code)) code = code.slice(1, -1);
         flush(); nodes.push({ type: 'code', text: code }); i = close + run; continue;
       }
-      text += ticks; i += run; continue;
+      text += '`'.repeat(run); i += run; continue;
     }
     if (ch === '*' || ch === '_') {
       const double = source[i + 1] === ch;
       const marker = double ? ch + ch : ch;
-      const close = findClose(source, marker, i + marker.length);
+      const from = i + marker.length;
+      const close = from >= (failedFrom.get(marker) ?? Infinity) ? -1 : findClose(source, marker, from, spans);
+      if (close === -1) failedFrom.set(marker, Math.min(from, failedFrom.get(marker) ?? Infinity));
       if (close !== -1) {
         flush();
-        nodes.push({ type: double ? 'strong' : 'em', children: parseInline(source.slice(i + marker.length, close)) });
+        nodes.push({ type: double ? 'strong' : 'em', children: parseInline(source.slice(from, close)) });
         i = close + marker.length; continue;
       }
       text += marker; i += marker.length; continue;
@@ -94,15 +117,16 @@ export function parseInline(source) {
   return nodes;
 }
 
-function findClose(source, marker, from) {
+function findClose(source, marker, from, spans) {
   if (from >= source.length || /\s/.test(source[from])) return -1;
   for (let i = from; i < source.length; i += 1) {
     if (source[i] === '\\') { i += 1; continue; }
     if (source[i] === '`') {
       let run = 1;
       while (source[i + run] === '`') run += 1;
-      const close = source.indexOf('`'.repeat(run), i + run);
-      if (close !== -1) { i = close + run - 1; continue; }
+      const close = spans.get(i);
+      i = (close === undefined ? i : close) + run - 1;
+      continue;
     }
     if (source.startsWith(marker, i) && i > from && !/\s/.test(source[i - 1])) {
       if (marker.length === 1 && source[i + 1] === marker) { i += 1; continue; }

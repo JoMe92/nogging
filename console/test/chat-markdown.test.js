@@ -73,3 +73,14 @@ test('selection fallback selects only the code on HTTP, without the API, or on a
   assert.equal(selected.at(-1).textContent, 'ls -la');
   assert.equal(copy.textContent, 'Kopiert');
 });
+
+test('a hostile 12 KiB line parses quickly and CRLF fences close', () => {
+  const runs = Array.from({ length: 100 }, (_, k) => '`'.repeat(100 - k)).join(' ');
+  const hostile = (runs + ' ' + '*a _b '.repeat(2000)).slice(0, 12 * 1024);
+  const started = performance.now();
+  renderChatMarkdown(hostile);
+  renderChatMarkdown('**'.repeat(6000));
+  assert.ok(performance.now() - started < 500, 'parse stays near-linear');
+  assert.deepEqual(parseChatMarkdown('```\r\nls\r\n```\r\nafter'), [{ type: 'code', text: 'ls' }, { type: 'paragraph', lines: ['after'] }]);
+  assert.equal(textOf(renderChatMarkdown('a `` 1` `` b')), 'a 1` b');
+});
