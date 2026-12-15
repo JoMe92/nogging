@@ -55,3 +55,8 @@
   padding-block: var(--space-2); background: var(--bg);
 }
 .chat-jump-status { flex-basis: 100%; margin: 0; min-height: 1.5em; color: var(--text-2); }
+/* Phone-app feel: rounded bubbles with a squared corner on the sender's side, wider on a phone. */
+.chat-message { border-radius: calc(var(--radius) * 3); line-height: var(--leading-body); }
+.chat-message-agent { border-end-start-radius: var(--radius); }
+.chat-message-owner { border-end-end-radius: var(--radius); }
+@media (max-width: 767px) { .chat-message { max-width: 92%; } .chat-pane { height: min(70dvh, 40rem); } }
