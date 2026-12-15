@@ -426,6 +426,10 @@ to an execution agent of any tool. Three parts:
   edits). It is the fast in-model signal a Claude session sees before the
   sandbox would surface an `EACCES`; it does nothing for other tools, for `Bash`
   writes (`sed -i`, redirection, `git apply`), or when `jq` is missing.
+  The guard and the Antigravity guard (`scripts/hooks/agy-guard`) take this
+  decision from `scripts/lib/openspec_guard.py`, compiled from source beside
+  the hook on each call, never from `scripts/nogg`; the CLI imports the same
+  functions. A missing or broken module blocks the call.
 
 `scripts/nogg doctor` reports the boundary: `openspec write boundary: OPEN
 (planning session active, lock age Ns)` / `LOCKED` / `LOCKED (stale planning

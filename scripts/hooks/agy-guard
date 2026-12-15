@@ -100,9 +100,14 @@ class GuardDenied(ValueError):
 
 
 def decide(payload):
-    nogg = str(Path(__file__).resolve().parents[1] / 'nogg')
-    import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(nogg), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
-    bridge = _L.load_module('nogg_agy_guard', nogg)
+    # Only the boundary module beside this hook, compiled from source: never scripts/nogg,
+    # the launcher or a cache (architecture-improvements-8 Decision 1).
+    import types
+    module = str(Path(__file__).resolve().parents[1] / 'lib' / 'openspec_guard.py')
+    bridge = types.ModuleType('openspec_guard')
+    bridge.__file__ = module
+    with open(module, 'rb') as source:
+        exec(compile(source.read(), module, 'exec'), bridge.__dict__)
     bridge.canonical_repository_state = lru_cache(maxsize=16)(bridge.canonical_repository_state)
     cwd = Path(os.environ.get('NOGG_SESSION_WORKING_DIR') or Path(__file__).resolve().parents[2]).resolve()
     state = bridge.canonical_repository_state(cwd)
