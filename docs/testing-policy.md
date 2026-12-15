@@ -78,6 +78,9 @@ validator.
 A test never waits for a wall-clock delay. Inject the clock and advance it, or
 wait on the event itself with a bounded timeout. A fixed sleep is either too
 short, and the test is flaky, or too long, and the suite is slow.
+A test waits for an event with a generous deadline (seconds, enough for a
+cold start on a loaded host) and continues as soon as it appears, never a
+fixed short sleep.
 
 ## Keep the suite honest
 
