@@ -105,6 +105,21 @@ assert got["rows"] == want["rows"] and got["coverage"]["events_in_window"] == 2,
 assert got["coverage"]["untimed_events"] == 1 and got["rows"][0]["tokens"]["input_tokens"] == 1010, got
 PY
   else bad "windowed report ran"; fi
+
+  # --- a stalled import shows its age; doctor WARNs past 24 hours (TASK-AIR-002) ---
+  spool="$root/.nogging/state/token-usage/collector/spool"; mkdir -p "$spool"
+  spool_at() { python3 -c 'import sys,time; print(f"{int((time.time()-float(sys.argv[1]))*1e9):020d}")' "$1"; }
+  echo '{"records": [], "owners": {}}' >"$spool/$(spool_at 7200)-a.json"
+  "$nogg" token-usage status --json >"$out" 2>"$err" || true
+  expect "status reports the oldest pending age" "$(j 'd["pending"]["oldest_pending_age_seconds"] // 3600')" 2
+  "$nogg" doctor >"$out" 2>&1 || true
+  grep -q '^NOTE .*spooled batch(es) pending import.*oldest waiting 2h' "$out" && ! grep -q '^WARN .*usage import stalled' "$out" \
+    && ok "doctor: only a NOTE below 24 hours" || bad "doctor: only a NOTE below 24 hours"
+  echo '{"records": [], "owners": {}}' >"$spool/$(spool_at 90000)-b.json"
+  "$nogg" doctor >"$out" 2>&1 || true
+  grep -q '^WARN .*usage import stalled: the oldest of 2 spooled batch(es) has waited 1d 1h' "$out" \
+    && ok "doctor WARNs for a batch older than 24 hours" || bad "doctor WARNs for a batch older than 24 hours"
+  rm -rf "$spool"
 fi
 
 exit "$fail"
