@@ -134,12 +134,18 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let latest = null;
   let loaded = false;
   let paging = false;
+  let disposed = false;
+  let alignmentPending = false;
+  let scrollIntent = false;
+  let alignmentGeneration = 0;
+  const alignmentFrames = new Set();
+  let fontWait = null;
   const history = createChatHistory({ safeText: safeChatText });
   const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
   const historyStatus = el('p', { class: 'chat-history-status', role: 'status', 'aria-live': 'polite' });
   const markRead = button({ label: msg('chat.markRead'), variant: 'quiet', on: { click: () => advanceRead() } });
-  // TASK-CCL-001: the concise read status (count + Mark read) is one compact node; the view moves
-  // it into its conversation header, a bare panel keeps it in its own transcript toolbar.
+  // TASK-CCL-002: keep the no-unread state in the panel model, and mount the read status in the
+  // transcript divider only while there are unread messages.
   const readStatus = el('div', { class: 'chat-read-status' }, unread, markRead);
   const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': msg('chat.paneLabel') });
   const list = el('ol', { class: 'chat-messages' });
@@ -176,13 +182,62 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
   }
 
+  function cancelAlignment() {
+    alignmentGeneration += 1;
+    alignmentPending = false;
+    scrollIntent = false;
+    for (const frame of alignmentFrames) globalThis.cancelAnimationFrame?.(frame);
+    alignmentFrames.clear();
+    if (fontWait) fontWait.cancelled = true;
+    fontWait = null;
+  }
+
+  function scheduleAlignmentFrame(generation, callback) {
+    const frame = globalThis.requestAnimationFrame(() => {
+      alignmentFrames.delete(frame);
+      if (!disposed && alignmentPending && generation === alignmentGeneration) callback();
+    });
+    alignmentFrames.add(frame);
+  }
+
+  function scheduleAlignmentPair(generation, done) {
+    scheduleAlignmentFrame(generation, () => scheduleAlignmentFrame(generation, () => {
+      if (disposed || generation !== alignmentGeneration || !alignmentPending) return;
+      alignLatest();
+      done();
+    }));
+  }
+
   function alignAfterLayout() {
-    if (typeof globalThis.requestAnimationFrame !== 'function') return;
-    const alignNextFrame = () => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(alignLatest));
-    alignNextFrame();
+    if (typeof globalThis.requestAnimationFrame !== 'function' || disposed) return;
+    const generation = ++alignmentGeneration;
+    alignmentPending = true;
     // The pane can acquire its final scroll height when the web font finishes loading, after the
-    // first pair of frames. Re-align once more then; later polling never overrides the reader.
-    globalThis.document?.fonts?.ready?.then?.(alignNextFrame);
+    // first pair of frames. A generation token cancels its effect on teardown or reader movement.
+    const ready = globalThis.document?.fonts?.ready;
+    const waitsForFonts = Boolean(ready && typeof ready.then === 'function');
+    let firstPairDone = false;
+    let fontsSettled = !waitsForFonts;
+    const validWait = (wait) => !disposed && !wait.cancelled && fontWait === wait && generation === alignmentGeneration;
+    if (waitsForFonts) {
+      const wait = { cancelled: false };
+      fontWait = wait;
+      Promise.resolve(ready).then(() => {
+        if (!validWait(wait)) return;
+        fontWait = null;
+        fontsSettled = true;
+        if (firstPairDone) scheduleAlignmentPair(generation, () => { alignmentPending = false; });
+      }, () => {
+        if (!validWait(wait)) return;
+        fontWait = null;
+        fontsSettled = true;
+        if (firstPairDone) alignmentPending = false;
+      });
+    }
+    scheduleAlignmentPair(generation, () => {
+      firstPairDone = true;
+      if (fontsSettled) alignmentPending = false;
+    });
   }
 
   function findMessage(at) {
@@ -312,10 +367,36 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     return !history.gaps.some((gap) => gap.before > (cursor ?? 0));
   }
 
-  pane.addEventListener('scroll', () => {
+  const onPaneScroll = () => {
+    if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
+    scrollIntent = false;
     if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
-  });
-  return { node, pane, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, get cursor() { return cursor; },
+  };
+  const onScrollIntent = () => { if (alignmentPending) scrollIntent = true; };
+  const onPaneKeyDown = (event) => {
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) onScrollIntent();
+  };
+  const onPanePointerDown = (event) => {
+    const rect = pane.getBoundingClientRect?.();
+    const scrollbar = (pane.offsetWidth ?? 0) - (pane.clientWidth ?? 0);
+    if (alignmentPending && rect && scrollbar > 0 && event.clientX >= rect.right - scrollbar) onScrollIntent();
+  };
+  pane.addEventListener('scroll', onPaneScroll);
+  pane.addEventListener('wheel', onScrollIntent);
+  pane.addEventListener('touchmove', onScrollIntent);
+  pane.addEventListener('keydown', onPaneKeyDown);
+  pane.addEventListener('pointerdown', onPanePointerDown);
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    cancelAlignment();
+    pane.removeEventListener?.('scroll', onPaneScroll);
+    pane.removeEventListener?.('wheel', onScrollIntent);
+    pane.removeEventListener?.('touchmove', onScrollIntent);
+    pane.removeEventListener?.('keydown', onPaneKeyDown);
+    pane.removeEventListener?.('pointerdown', onPanePointerDown);
+  }
+  return { node, pane, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }

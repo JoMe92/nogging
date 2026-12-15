@@ -782,6 +782,8 @@ test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
   read.apply({ messages, cursor: 3 });
   const unread = createChatPanel({ identity: lead, readCursor: readChatCursor(storage, lead), onRead: (c) => writeChatCursor(storage, lead, c) });
   unread.apply({ messages, cursor: 3 });
+  assert.match(textOf(read.readStatus), /Keine ungelesenen Nachrichten/, 'the fully read state remains represented by the panel model');
+  assert.equal(findAll(read.readStatus, (node) => node.tag === 'button')[0].hidden, true, 'mark-read is unavailable when all messages are read');
   assert.equal(findAll(read.node, hasCls('chat-unread-marker')).length, 0, 'a fully read conversation has no unread divider');
   assert.match(textOf(unread.node), /2 ungelesene Nachrichten/);
   unread.markRead(3);
@@ -1151,20 +1153,83 @@ function ccu6Deps(answer = { result: 'started' }) {
 
 test('TASK-CCL-002: opening re-aligns to the newest message after the layout settles', async () => {
   const savedFrame = globalThis.requestAnimationFrame;
-  const frames = [];
-  globalThis.requestAnimationFrame = (callback) => frames.push(callback);
+  const savedCancel = globalThis.cancelAnimationFrame;
+  const savedFonts = document.fonts;
+  const frames = new Map();
+  let nextFrame = 0;
+  let finishFonts;
+  document.fonts = { ready: new Promise((resolve) => { finishFonts = resolve; }) };
+  globalThis.requestAnimationFrame = (callback) => { const id = ++nextFrame; frames.set(id, callback); return id; };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  const flushFrame = () => { const [id, callback] = frames.entries().next().value; frames.delete(id); callback(); };
   const run = await renderChatFirst(true, []);
   try {
     assert.equal(run.pane.scrollTop, 700, 'the first pass uses the current scroll end');
     Object.defineProperty(run.pane, 'scrollHeight', { configurable: true, value: 1200 });
-    frames.shift()();
+    flushFrame();
     assert.equal(run.pane.scrollTop, 700, 'the second frame is still pending');
-    frames.shift()();
+    flushFrame();
     assert.equal(run.pane.scrollTop, 1100, 'the settled pane is at its newest-message boundary');
+    Object.defineProperty(run.pane, 'scrollHeight', { configurable: true, value: 1300 });
+    finishFonts();
+    await run.settle();
+    flushFrame();
+    flushFrame();
+    assert.equal(run.pane.scrollTop, 1200, 'font readiness triggers a final alignment to the resized content');
   } finally {
     run.restore();
     if (savedFrame === undefined) delete globalThis.requestAnimationFrame;
     else globalThis.requestAnimationFrame = savedFrame;
+    if (savedCancel === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = savedCancel;
+    if (savedFonts === undefined) delete document.fonts;
+    else document.fonts = savedFonts;
+  }
+});
+
+test('TASK-CCL-002: scrolling away cancels alignment and leaving Chat cancels queued frames and font completion', async () => {
+  const savedFrame = globalThis.requestAnimationFrame;
+  const savedCancel = globalThis.cancelAnimationFrame;
+  const savedFonts = document.fonts;
+  const frames = new Map();
+  let nextFrame = 0;
+  let finishFonts;
+  document.fonts = { ready: new Promise((resolve) => { finishFonts = resolve; }) };
+  globalThis.requestAnimationFrame = (callback) => { const id = ++nextFrame; frames.set(id, callback); return id; };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
+  const settleGlobals = () => {
+    if (savedFrame === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = savedFrame;
+    if (savedCancel === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = savedCancel;
+    if (savedFonts === undefined) delete document.fonts;
+    else document.fonts = savedFonts;
+  };
+  const moved = await renderChatFirst(true, []);
+  try {
+    moved.pane.scrollTop = 120;
+    for (const listener of moved.pane.listeners.wheel ?? []) listener({});
+    for (const listener of moved.pane.listeners.scroll ?? []) listener({});
+    assert.equal(frames.size, 0, 'a reader who moves away cancels queued animation frames');
+    finishFonts();
+    await moved.settle();
+    assert.equal(frames.size, 0, 'late font readiness cannot pull the reader back to latest');
+    assert.equal(moved.pane.scrollTop, 120);
+  } finally { moved.restore(); }
+
+  let finishTeardownFonts;
+  document.fonts = { ready: new Promise((resolve) => { finishTeardownFonts = resolve; }) };
+  const leaving = await renderChatFirst(true, []);
+  try {
+    assert.ok(frames.size > 0, 'layout alignment is queued before the view leaves');
+    leaving.restore();
+    assert.equal(frames.size, 0, 'view teardown cancels queued animation frames');
+    finishTeardownFonts();
+    await leaving.settle();
+    assert.equal(frames.size, 0, 'view teardown invalidates the pending font completion');
+  } finally {
+    leaving.restore();
+    settleGlobals();
   }
 });
 
@@ -1324,7 +1389,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 1);
       assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
       assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
-      assert.equal(run.pane.scrollTop, 700, 'opening shows the newest loaded message');
+      assert.equal(run.pane.scrollTop + run.pane.clientHeight, run.pane.scrollHeight, 'opening reaches the actual scroll end and shows the newest loaded message');
       const dock = body.children[1];
       assert.equal(findAll(dock, hasCls('chat-reply-open')).length, 1, 'the gated Reply stays in the dock');
       assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 0, 'no composer before step-up');
@@ -1344,6 +1409,9 @@ test('TASK-CCL-001: a phone at the latest message follows smoothly; reading olde
     assert.deepEqual(run.scrolls.at(-1), { top: 800, behavior: 'smooth' }, 'already at latest: follow smoothly');
     assert.equal(run.pane.scrollTop, 700, 'reading the new message preserves the pane bottom after repaint');
     assert.equal(findAll(run.container, hasCls('chat-unread-marker')).length, 0, 'the followed message is read');
+    assert.equal(findAll(run.container, (node) => node.tag === 'button' && textOf(node) === 'Neueste Nachricht als gelesen markieren').length, 0,
+      'the mark-read action is absent after the last unread message is followed');
+    assert.doesNotMatch(textOf(run.container), /Keine ungelesenen Nachrichten/, 'the no-unread copy is not duplicated outside the transcript');
     const seen = run.scrolls.length;
     run.pane.scrollTop = 120;
     await run.tick();
