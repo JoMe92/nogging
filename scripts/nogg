@@ -8066,8 +8066,15 @@ def require_host_operator(records, purpose):
             recorded.append(lock.get("pid_ns"))
     except (OSError, ValueError, AttributeError):
         pass
+    # PID 1 is unreadable to an unprivileged user on most hosts; the outermost ancestor this
+    # user can read then stands for the tree's root (a fence with the host's /proc still has
+    # its host-side parents there, in the host namespace).
+    init_ns = pid_namespace("1")
+    if init_ns is None:
+        readable = [ns for ns in (pid_namespace(pid) for pid, _ in process_ancestors()) if ns]
+        init_ns = readable[-1] if readable else None
     reason = pause_module().unproven_caller_refusal(
-        pid_namespace(), recorded, pid_namespace("1"), purpose, os.environ.get("NOGG_SESSION_NAME"))
+        pid_namespace(), recorded, init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"))
     if reason:
         raise RuntimeError(reason)
     return "operator"
