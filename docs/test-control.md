@@ -230,6 +230,11 @@ pull-request runs, and looks at up to three of them for a job whose name matches
 `testing.ci.job_pattern`, ignoring case. A job that was skipped or cancelled does not
 count; a job that failed does, because it proves the tests ran.
 
+Name the job that runs the tests, not a word you hope appears in it. The default
+`test` matches a job called `test` or `unit-tests`; this repository runs
+`scripts/test` in a job called `checks`, so its `.nogging/config.json` sets
+`"ci": {"job_pattern": "^checks$"}`. The shipped default stays `test`.
+
 | Result | `doctor` prints |
 | --- | --- |
 | tests ran | nothing |

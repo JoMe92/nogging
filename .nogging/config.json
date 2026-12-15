@@ -50,6 +50,7 @@
     "integrity": "enforce",
     "heavy_stages": ["changed", "commit", "bead", "full"],
     "max_parallel_heavy": 2,
+    "ci": {"job_pattern": "^checks$"},
     "stages": {
       "changed": "scripts/test --only {test_files} --timings {timings}",
       "commit": "scripts/test --only {test_files} --timings {timings}",
