@@ -37,7 +37,7 @@
 
 ## 6. Retrieve older messages and recover reconnect gaps
 
-- [ ] TASK-CCU-004 [complex] [~800 loc] Every message in a supported recorded transcript remains reachable in order, even when the browser reconnects or the initial snapshot exceeds the visible page.
+- [x] TASK-CCU-004 [complex] [~800 loc] Every message in a supported recorded transcript remains reachable in order, even when the browser reconnects or the initial snapshot exceeds the visible page.
   Add bounded cursor-based history pages toward older messages while retaining resumable reads for new messages. Merge pages and live updates by cursor without duplicates. When a cursor reset or gap is reported, recover the missing range before advancing the browser's unread cursor. Keep memory and response sizes bounded, and show an explicit source error if recovery cannot complete; never silently skip the gap.
   Tests: small (cursor page boundaries, ordering, duplicate suppression and refusal of invalid cursors); medium (temporary transcript with more than one page: read the history, reconnect across a gap and a reset, receive concurrent newer messages once, and verify no cursor advances past an unread missing page).
   Check: scripts/lib/console_api_chat_test.py; console/test/chat.test.js; scripts/console-chat.test.sh.
