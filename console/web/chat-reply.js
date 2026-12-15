@@ -7,6 +7,11 @@
 //   compose  the separate message composer: bounded text, a byte counter, Send
 //   result   started / queued / unverified, or the refusal; the grant is used up either way
 //
+// TASK-CCU-006: the flow lives in the chat dock, which stays at the edge of the chat view while the
+// transcript scrolls. `data-reply-state` names the step: `gated` (Reply and the reason, no composer),
+// `step-up`, `ready` (the composer) and `consumed` (a send spent the grant: gated again until the
+// next step-up). Focus follows the step, and the composer stays above an open phone keyboard.
+//
 // Send asks for an explicit confirmation of this one message first. The draft lives only in this
 // page's memory: it is never written to storage, and it is cleared after a send. Every browser
 // facility is passed in, so the flow is testable without a browser.
@@ -62,14 +67,23 @@ export function createReplyFlow({ target, identity, deps }) {
     return { status: answer.status, body: parsed ?? {} };
   }
 
-  function idle(note = null) {
+  const focus = (control) => { try { control?.focus?.({ preventScroll: true }); } catch { /* focus is a courtesy */ } };
+  /** Keep a focused control in view above the keyboard; the dock itself is sticky. */
+  const reveal = (control) => { try { control?.scrollIntoView?.({ block: 'nearest' }); } catch { /* best effort */ } };
+
+  function idle(note = null, { consumed = false, refocus = false } = {}) {
     stepUp = null;
     clear(node);
-    node.append(...(note ? [note] : []), button({ label: msg('reply.open'), variant: 'primary', class: 'chat-reply-open', on: { click: showStepUp } }));
+    node.setAttribute('data-reply-state', consumed ? 'consumed' : 'gated');
+    const open = button({ label: msg('reply.open'), variant: 'primary', class: 'chat-reply-open', on: { click: showStepUp } });
+    node.append(...(note ? [note] : []),
+      el('p', { class: 'ds-hint chat-reply-reason' }, msg(consumed ? 'reply.consumedReason' : 'reply.gatedReason')), open);
+    if (refocus) focus(open);
   }
 
   function showStepUp() {
     clear(node);
+    node.setAttribute('data-reply-state', 'step-up');
     const code = input({ autocomplete: 'one-time-code', spellcheck: 'false', class: 'chat-reply-code' });
     const problem = el('p', { class: 'ds-problem', role: 'alert' });
     const access = el('div', { class: 'chat-reply-access' });
@@ -101,7 +115,10 @@ export function createReplyFlow({ target, identity, deps }) {
     });
     node.append(el('h2', null, msg('reply.stepUpTitle')), el('p', { class: 'ds-hint' }, msg('reply.stepUpHint')),
       field({ id: 'chat-reply-code', label: msg('reply.codeLabel'), control: code }), problem, access,
-      el('div', { class: 'chat-reply-actions' }, confirmButton, button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => idle() } })));
+      el('div', { class: 'chat-reply-actions' }, confirmButton,
+        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => idle(null, { refocus: true }) } })));
+    code.addEventListener('focus', () => reveal(code));
+    focus(code);
   }
 
   /** What dictation offers, or null: then the composer is typed-only. */
@@ -117,6 +134,7 @@ export function createReplyFlow({ target, identity, deps }) {
 
   function showComposer(voice = null) {
     clear(node);
+    node.setAttribute('data-reply-state', 'ready');
     const text = textarea({ rows: 5, value: draft, class: 'chat-reply-text', maxlength: String(REPLY_MAX_BYTES) });
     const counter = el('p', { class: 'ds-counter' });
     const problem = el('p', { class: 'ds-problem', role: 'alert' });
@@ -126,6 +144,7 @@ export function createReplyFlow({ target, identity, deps }) {
       counter.textContent = `${byteLength(draft)} / ${REPLY_MAX_BYTES}`;
     };
     text.addEventListener('input', count);
+    text.addEventListener('focus', () => reveal(text));
     count();
     const dictate = voice ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status: voice,
       setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } }) : null;
@@ -151,15 +170,16 @@ export function createReplyFlow({ target, identity, deps }) {
       // The grant is used up by any answer; a new message needs a new step-up.
       const shown = resultText(answer);
       if (answer?.result) draft = '';
-      idle(notice({ kind: shown.kind, class: 'chat-reply-result' }, el('p', null, shown.text)));
+      idle(notice({ kind: shown.kind, class: 'chat-reply-result' }, el('p', null, shown.text)), { consumed: true, refocus: true });
     });
     node.append(el('h2', null, msg('reply.composeTitle', { target })),
       field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
       ...(dictate ? [dictate.node] : []), problem,
       el('div', { class: 'chat-reply-actions' }, sendButton,
-        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(); } } })));
+        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } })));
+    focus(text);
   }
 
   idle();
-  return { node, get draft() { return draft; }, get stepUp() { return stepUp; } };
+  return { node, get draft() { return draft; }, get stepUp() { return stepUp; }, get state() { return node.getAttribute('data-reply-state'); } };
 }

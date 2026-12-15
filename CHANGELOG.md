@@ -9,6 +9,14 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.22.0] - 2026-12-15
+
+### Added
+
+- Browse long Console chat histories across pages and reconnects without losing messages. (CCU-004, PR #790)
+- Show chat messages as readable bubbles with sender and source time. (CCU-005, PR #793)
+- Keep the chat reply area docked and reachable on desktop and phone, with the existing step-up and confirmation protections. (CCU-006, PR #794)
+
 ## [3.21.0] - 2026-12-15
 
 ### Added

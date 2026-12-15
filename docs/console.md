@@ -250,7 +250,15 @@ current conversation.
 
 Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex
 or Pi** Planning or Lead session's transcript, the Chat view offers one action: **Reply**. The
-landing itself stays transcript-only. A specialist, a Researcher or any other session has no
+landing itself stays transcript-only. The Reply area sits in a **chat dock** at the bottom edge of
+the Chat view, so it stays reachable while the transcript scrolls; on a phone it rests above the
+bottom bar and, while you type, on the on-screen keyboard (the bar steps aside and the viewport
+resizes), clear of the safe area. Before a step-up the dock shows only **Reply** and the reason
+(a fresh step-up from your enrolled device, one message each), never an active composer. After a
+send it returns to that gated state with the result and a note that the step-up is spent. Focus
+moves to the code field, the composer and back to **Reply** with each step, so the flow works by
+keyboard alone. The dock changes placement only; every check below is unchanged.
+A specialist, a Researcher or any other session has no
 composer, and no other page (a session detail, the planner chat) has one.
 
 1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
@@ -756,6 +764,30 @@ its transcript matches the recorded session exactly (console-api.md#chat).
 The server reads Claude JSONL, Codex rollout or Pi session records only through
 the read-only nogg api chat boundary; it never scrapes a terminal pane or
 reads another session's transcript. See the Console API, console-api.md#chat.
+
+Every message of a supported transcript stays reachable: Load
+older messages at the top of the conversation pages back to its first message,
+50 at a time, keeping the reading position. When the browser reconnects after
+more messages than one snapshot holds, the missed range is shown as a gap and
+read back page by page; Mark latest as read and phone follow stop at the start
+of a gap, so a missing page is never marked read. If recovery cannot complete,
+the gap stays visible with Load missing messages and an unavailable notice
+with Retry. The browser keeps at most 1000 messages; older or newer ones that
+leave it stay loadable from the same controls.
+
+Each message is a text-only bubble: your messages sit on one side, the agent's
+on the other, and each bubble names its sender and the time the transcript
+recorded it, shown in this browser's locale and time zone. A message whose
+transcript row carries no usable time says **Time unavailable**; the Console
+never derives a time from file position or the clock. The First message and
+Latest message summaries carry the same sender and time. A labelled **Unread
+messages** divider sits before the first unread message. Above the transcript,
+sticky **Jump to start** and **Jump to latest** controls scroll to the oldest
+loaded or the newest message, move keyboard focus to it and announce where the
+reader is in a polite status; when older history is still unloaded, the
+announcement says so. Loading older or newer messages keeps the message in
+view where it was and never moves the unread divider. Controls keep the design
+system's visible focus ring and token colours on desktop and phone.
 
 ## Settings
 

@@ -1,3 +1,7 @@
+// TASK-CCU-006: the Reply flow sits in a sticky chat dock at the bottom edge of the view, above the
+// safe area and the phone bar; with the keyboard open (the shell's `interactive-widget=resizes-content`
+// viewport and its data-keyboard state) the dock sits on the keyboard. It changes placement only;
+// every send check stays as it was.
 // A read-only view over the selected recorded Claude, Codex or exactly matched Pi session transcript
 // (Orchestrator, Planning, Lead or specialist). Below it, the
 // separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
@@ -141,8 +145,18 @@ registerView('chat', {
         if (result.data.reset) {
           await recover();
         } else {
+          // A gap answer records the missed range; it is read back page by page before the unread
+          // cursor may pass it, and an incomplete recovery stays visible with its own Retry.
           panel.apply(result.data);
-          show(null);
+          if (result.data.gap && !(await panel.recover())) {
+            if (closed) return;
+            show(chatStateNotice('unavailable', { onRetry: () => { void panel.recover().then((done) => { if (done && !closed) show(null); }); },
+              detail: message('chat.recoveryIncomplete') }));
+            say(message('chat.polling'));
+            return;
+          }
+          if (closed) return;
+          if (!panel.gaps.length) show(null);
           say(message('chat.polling'));
         }
       } catch {
@@ -169,11 +183,20 @@ registerView('chat', {
         const stored = readChatCursor(storage, identity);
         panel = createChatPanel({ identity, readCursor: stored,
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
-          onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
+          onRead: (cursor) => writeChatCursor(storage, identity, cursor),
+          loadPage: async (before) => {
+            const page = await getJson('/api/v1/chat/' + encodeURIComponent(name) + '/history?before=' + encodeURIComponent(String(before)));
+            if (page.error) throw new Error(page.error);
+            return page.data;
+          } });
         body.appendChild(panel.node);
         panel.apply(result.data);
+        // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
+        if (panel.gaps.length) void panel.recover();
         if (replyAllowed(identity)) {
-          body.appendChild(createReplyFlow({ target: name, identity, deps: {
+          const dock = el('div', { class: 'chat-dock' });
+          body.appendChild(dock);
+          dock.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(),
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,

@@ -266,10 +266,13 @@ class ChatApiTests(unittest.TestCase):
                              scrub_secrets=lambda value: value)
         self.assertFalse(gap["reset"])
         self.assertEqual([m["text"] for m in gap["messages"]], ["message-2", "message-3", "message-4"])
-        for cursor in (full["cursor"] + 1, 1):
-            answer = chat.chat_data(self.records, self.session["name"], cursor=cursor, home=self.home,
-                                    codex_home=self.codex, redact=lambda value: value, scrub_secrets=lambda value: value)
-            self.assertTrue(answer["reset"])
+        ahead = self.read(self.records, self.session["name"], cursor=full["cursor"] + 1)
+        self.assertTrue(ahead["reset"])
+        # A cursor below the first message of a complete snapshot misses nothing: no gap, no reset.
+        early = self.read(self.records, self.session["name"], cursor=1)
+        self.assertFalse(early["reset"] or early["gap"])
+        self.assertEqual(len(early["messages"]), 5)
+        self.assertIsNone(full["older"])
         for cursor in (-1, True, "nope"):
             with self.assertRaises(chat.ChatUnavailable) as caught:
                 chat.chat_data(self.records, self.session["name"], cursor=cursor, home=self.home,
@@ -283,6 +286,165 @@ class ChatApiTests(unittest.TestCase):
         self.assertEqual(len(data["messages"]), chat.MAX_SNAPSHOT_MESSAGES)
         self.assertTrue(data["truncated"])
         self.assertLessEqual(max(len(m["text"].encode()) for m in data["messages"]), chat.MAX_MESSAGE_BYTES)
+
+
+class ChatSourceTimeTests(unittest.TestCase):
+    """TASK-CCU-005: each supported adapter carries the recorded source time, or none."""
+
+    def test_source_time_normalizes_recorded_values_and_refuses_guesses(self):
+        self.assertEqual(chat.source_time("2026-12-14T20:01:02.345Z"), "2026-12-14T20:01:02.345Z")
+        self.assertEqual(chat.source_time("2026-12-14T21:01:02+01:00"), "2026-12-14T20:01:02.000Z")
+        self.assertEqual(chat.source_time(1797278462345), "2026-12-14T20:01:02.345Z")
+        for value in (None, "", "yesterday", "2026-12-14T20:01:02", True, -1, 10 ** 15, "x" * 80, [], {}):
+            self.assertIsNone(chat.source_time(value), value)
+        self.assertEqual(chat.source_time(None, "bad", "2026-01-01T00:00:00Z"), "2026-01-01T00:00:00.000Z")
+
+    def test_each_adapter_keeps_its_row_time(self):
+        stamp = "2026-12-14T20:01:02.345Z"
+        self.assertEqual(chat.claude_message({**claude("user", "hi"), "timestamp": stamp})["time"], stamp)
+        self.assertIsNone(chat.claude_message(claude("assistant", "hi"))["time"])
+        self.assertEqual(chat.codex_message({**codex_user("q"), "timestamp": stamp})["time"], stamp)
+        self.assertEqual(chat.codex_message({**codex_assistant("a"), "timestamp": stamp})["time"], stamp)
+        self.assertIsNone(chat.codex_message(codex_user("q"))["time"])
+        self.assertEqual(chat.pi_message({**pi_msg("user", "p"), "timestamp": stamp})["time"], stamp)
+        nested = pi_msg("assistant", "p")
+        nested["message"]["timestamp"] = 1797278462345
+        self.assertEqual(chat.pi_message(nested)["time"], stamp)
+        self.assertIsNone(chat.pi_message(pi_msg("user", "p"))["time"])
+
+    def test_times_survive_snapshot_resume_and_pages_for_every_runtime(self):
+        with tempfile.TemporaryDirectory(prefix="nogg-chat-time-") as temp:
+            home = Path(temp)
+            stamps = [f"2026-12-14T20:00:{index:02d}.000Z" for index in range(3)]
+            claude_path = home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            claude_path.parent.mkdir(parents=True)
+            claude_path.write_bytes(row({**claude("user", "c0"), "timestamp": stamps[0]})
+                                    + row({**claude("assistant", "c1"), "timestamp": stamps[1]})
+                                    + row(claude("user", "c2")))
+            rollout = home / ".codex" / "sessions" / "2026" / "12" / "14" / f"rollout-{CODEX_ID}.jsonl"
+            rollout.parent.mkdir(parents=True)
+            rollout.write_bytes(row(codex_meta(CODEX_ID)) + row({**codex_user("x0"), "timestamp": stamps[0]})
+                                + row({**codex_assistant("x1"), "timestamp": stamps[1]}) + row(codex_user("x2")))
+            pi_dir = home / ".pi" / "agent" / "sessions" / "--tmp-project--"
+            pi_dir.mkdir(parents=True)
+            pi_path = pi_dir / f"2026-12-14T20-00-00-000Z_{PI_ID}.jsonl"
+            pi_path.write_bytes(row({"type": "session", "id": PI_ID, "cwd": "/tmp/project"})
+                                + row({**pi_msg("user", "p0"), "timestamp": stamps[0]})
+                                + row({**pi_msg("assistant", "p1"), "timestamp": stamps[1]}) + row(pi_msg("user", "p2")))
+            records = [
+                {"name": "o-claude", "role": "orchestrator", "agent": "claude", "working_dir": "/tmp/project",
+                 "claude_session_id": CLAUDE_ID},
+                {"name": "o-codex", "role": "orchestrator", "agent": "codex", "working_dir": "/tmp/project",
+                 "codex_thread_id": CODEX_ID},
+                {"name": "l-pi", "role": "lead", "agent": "pi", "working_dir": "/tmp/project",
+                 "pi_session_id": PI_ID, "pi_session_file": str(pi_path)},
+            ]
+            expected = [stamps[0], stamps[1], None]
+            for record in records:
+                def read(**kw):
+                    return chat.chat_data(records, record["name"], home=home, codex_home=home / ".codex",
+                                          redact=lambda value: value, scrub_secrets=lambda value: value, **kw)
+                snapshot = read()
+                self.assertEqual([m["time"] for m in snapshot["messages"]], expected, record["agent"])
+                self.assertEqual(snapshot["first"]["time"], stamps[0])
+                self.assertIsNone(snapshot["latest"]["time"])
+                first_cursor = snapshot["messages"][0]["cursor"]
+                resumed = read(cursor=first_cursor)
+                self.assertEqual([m["time"] for m in resumed["messages"]], expected[1:], record["agent"])
+                page = read(before=snapshot["cursor"])
+                self.assertEqual([m["time"] for m in page["messages"]], expected, record["agent"])
+                self.assertEqual(json.loads(json.dumps(page))["messages"][0]["time"], stamps[0])
+
+
+class ChatHistoryPageTests(unittest.TestCase):
+    """TASK-CCU-004: bounded pages toward older messages, gap answers and cursor refusals."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-page-")
+        self.home = Path(self.temp.name)
+        self.records = [{"name": "nogg-orchestrator-claude", "role": "orchestrator", "agent": "claude",
+                         "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}]
+        self.path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        self.path.parent.mkdir(parents=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, count: int, start: int = 0, mode: str = "wb") -> None:
+        noise = row({"type": "progress", "message": {"content": "tool"}})
+        with self.path.open(mode) as handle:
+            for index in range(start, start + count):
+                handle.write(row(claude("user" if index % 2 else "assistant", f"m{index}")) + noise)
+
+    def read(self, **kw):
+        return chat.chat_data(self.records, self.records[0]["name"], home=self.home, codex_home=self.home,
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kw)
+
+    def all_pages(self, older):
+        texts, pages = [], 0
+        while older is not None:
+            page = self.read(before=older)
+            self.assertTrue(page["page"])
+            self.assertLessEqual(len(page["messages"]), chat.MAX_PAGE_MESSAGES)
+            self.assertTrue(all(m["cursor"] <= older for m in page["messages"]))
+            cursors = [m["cursor"] for m in page["messages"]]
+            self.assertEqual(cursors, sorted(set(cursors)))
+            if page["older"] is not None:
+                self.assertLess(page["older"], min(cursors) if cursors else older)
+            texts = [m["text"] for m in page["messages"]] + texts
+            older, pages = page["older"], pages + 1
+        return texts, pages
+
+    def test_pages_reach_every_message_once_and_in_order(self):
+        self.write(237)
+        snap = self.read()
+        self.assertEqual(len(snap["messages"]), chat.MAX_SNAPSHOT_MESSAGES)
+        self.assertLess(snap["older"], snap["floor"])
+        older, pages = self.all_pages(snap["older"])
+        self.assertEqual(pages, 3)
+        self.assertEqual(older + [m["text"] for m in snap["messages"]], [f"m{i}" for i in range(237)])
+
+    def test_page_boundary_is_exact_and_small_transcripts_end(self):
+        self.write(3)
+        snap = self.read()
+        self.assertIsNone(snap["older"])
+        last = snap["messages"][-1]["cursor"]
+        self.assertEqual([m["text"] for m in self.read(before=last)["messages"]], ["m0", "m1", "m2"])
+        self.assertEqual([m["text"] for m in self.read(before=last - 1)["messages"]], ["m0", "m1"])
+        self.assertEqual(self.read(before=0), {"page": True, "identity": snap["identity"], "before": 0,
+                                                 "older": None, "messages": []})
+
+    def test_scan_budget_defers_instead_of_skipping(self):
+        self.write(1)
+        with self.path.open("ab") as handle:
+            for _ in range(40):
+                handle.write(row({"type": "progress", "content": "x" * 100_000}))
+        self.write(1, start=1, mode="ab")
+        snap = self.read()
+        with patch.object(chat, "MAX_PAGE_SCAN_BYTES", 1024 * 1024), patch.object(chat, "PAGE_CHUNK_BYTES", 256 * 1024):
+            page = self.read(before=snap["messages"][-1]["cursor"] - 1)
+            self.assertEqual(page["messages"], [])
+            self.assertIsNotNone(page["older"])
+            texts, _ = self.all_pages(page["older"])
+        self.assertEqual(texts, ["m0"])
+
+    def test_resume_below_the_snapshot_is_a_gap_and_bad_cursors_are_refused(self):
+        self.write(30)
+        cursor = self.read()["cursor"]
+        self.write(150, start=30, mode="ab")
+        gap = self.read(cursor=cursor)
+        self.assertTrue(gap["gap"])
+        self.assertFalse(gap["reset"])
+        self.assertGreater(gap["older"], cursor)
+        missing, _ = self.all_pages(gap["older"])
+        recovered = [t for t in missing if int(t[1:]) >= 30]
+        self.assertEqual(recovered + [m["text"] for m in gap["messages"]], [f"m{i}" for i in range(30, 180)])
+        shrunk = self.read(before=self.path.stat().st_size + 1)
+        self.assertTrue(shrunk["reset"])
+        for kw in ({"before": -1}, {"before": True}, {"before": "5"}, {"cursor": 1, "before": 1}):
+            with self.subTest(kw=kw), self.assertRaises(chat.ChatUnavailable) as caught:
+                self.read(**kw)
+            self.assertEqual(caught.exception.code, "bad_cursor")
 
 
 if __name__ == "__main__":

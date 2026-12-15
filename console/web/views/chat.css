@@ -19,7 +19,7 @@
   border-radius: var(--radius);
 }
 .chat-messages { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
-.chat-message { min-width: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--surface-1); }
+.chat-message { min-width: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--surface); }
 .chat-message-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-message.is-unread { border-inline-start: var(--space-1) solid var(--accent); }
 .chat-unread-marker { padding: var(--space-2); text-align: center; color: var(--text-2); border-block: 1px solid var(--border); }
@@ -37,3 +37,49 @@
 .chat-switcher { display: grid; gap: var(--space-2); margin-block: var(--space-3); max-width: 40rem; }
 .chat-switcher-select { width: 100%; }
 .chat-switcher-selected { margin: 0; color: var(--text-2); }
+
+/* TASK-CCU-005: sender-aligned text bubbles with sender and source time, sticky jump controls. */
+.chat-message { max-width: min(42rem, 88%); border: 1px solid var(--border); color: var(--text); }
+.chat-message-agent { justify-self: start; }
+.chat-message-owner { justify-self: end; background: var(--emphasis-bg); border-color: var(--emphasis-border); color: var(--emphasis-text); }
+.chat-message:focus-visible { outline: var(--focus-ring, 2px solid var(--focus)); outline-offset: var(--focus-offset, 2px); }
+.chat-message-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin: 0 0 var(--space-1); }
+.chat-message-meta .chat-message-sender { margin: 0; }
+.chat-message-time { font-size: var(--type-2); color: var(--text-2); }
+.chat-message-owner .chat-message-time { color: inherit; }
+.chat-message-time.is-unavailable { font-style: italic; }
+.chat-unread-marker { font-weight: var(--weight-bold); color: var(--text); border-block-color: var(--accent); }
+.chat-jumps {
+  position: sticky; top: 0; z-index: var(--z-bar);
+  display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center;
+  padding-block: var(--space-2); background: var(--bg);
+}
+.chat-jump-status { flex-basis: 100%; margin: 0; min-height: 1.5em; color: var(--text-2); }
+/* Phone-app feel: rounded bubbles with a squared corner on the sender's side, wider on a phone. */
+.chat-message { border-radius: calc(var(--radius) * 3); line-height: var(--leading-body); }
+.chat-message-agent { border-end-start-radius: var(--radius); }
+.chat-message-owner { border-end-end-radius: var(--radius); }
+@media (max-width: 767px) { .chat-message { max-width: 92%; } .chat-pane { height: min(70dvh, 40rem); } }
+
+/* TASK-CCU-006: the chat dock keeps Reply (and, after step-up, the composer) at the bottom edge while
+   the transcript scrolls, above the phone's safe area; the viewport resizes for an open on-screen keyboard. */
+.chat-dock {
+  position: sticky; bottom: 0; z-index: var(--z-bar);
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-3) calc(var(--space-3) + var(--safe-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  max-height: 85dvh; overflow: auto; overscroll-behavior: contain;
+}
+.chat-dock .chat-reply { margin-top: 0; }
+.chat-reply-reason { margin: 0; }
+.chat-reply :is(button, input, textarea):focus-visible { outline: var(--focus-ring, 2px solid var(--focus)); outline-offset: var(--focus-offset, 2px); }
+@media (max-width: 767px) {
+  /* Above the fixed bottom bar (which already pads the safe area); while a field has the focus the
+     bar steps aside (shell.js) and the dock sits on the keyboard instead. */
+  .chat-dock { bottom: var(--bottom-bar); margin-inline: calc(-1 * var(--space-3));
+    padding-bottom: calc(var(--space-3)); }
+  .app-shell[data-keyboard="open"] .chat-dock { bottom: 0; padding-bottom: calc(var(--space-3) + var(--safe-bottom)); }
+  .chat-pane { height: min(55dvh, 36rem); }
+  .chat-reply-text { min-height: 4.5rem; }
+}

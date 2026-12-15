@@ -407,3 +407,34 @@ test('stale voice temporary directories are swept at startup; fresh and foreign 
   assert.deepEqual(readdirSync(tmp).sort(), ['nogg-voice-new', 'something-else']);
   assert.equal(sweepVoiceTemp({ tmp: join(tmp, 'missing') }), 0);
 });
+
+test('TASK-CCU-006: a dictated draft goes only through the confirmed send route, and a spent grant is refused as before', async () => {
+  const fx = fixture();
+  const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [] });
+  const confirms = [];
+  let accept = false;
+  const { flow, text } = await composer(where, stubMedia(), (shown) => { confirms.push(shown); return accept; });
+  assert.equal(flow.state, 'ready');
+  await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(text.value, SPOKEN, 'the dictated text is the draft');
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(where.sends.length, 0, 'no request before the explicit confirmation');
+  assert.ok(confirms[0].includes(SPOKEN), 'the confirmation shows the dictated message');
+  accept = true;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(where.sends, ['chat-send'], 'the dictated draft is sent once, by the confirmed route');
+  assert.equal(flow.state, 'consumed', 'the grant is spent; the composer is gated again');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0);
+
+  // Refusals are unchanged: a grant spent behind the composer's back is refused with step_up_required.
+  const again = await composer(where, stubMedia(), () => true);
+  const grant = again.flow.stepUp;
+  const body = (key) => JSON.stringify({ step_up: grant, idempotency_key: key, text: 'x', confirmed: true, agent: 'claude', conversation: 'conv-1' });
+  assert.equal((await where.fetchAs('/api/v1/planner/chat-send/' + TARGET, { method: 'POST', body: body('2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d') })).status, 200);
+  again.text.value = 'Zweite Nachricht';
+  await click(findAll(again.flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(where.sends.length, 2, 'the replayed grant reaches no agent');
+  assert.equal(again.flow.state, 'consumed');
+  assert.equal(findAll(again.flow.node, hasCls('chat-reply-result')).length, 1, 'the refusal is shown once, not retried');
+});

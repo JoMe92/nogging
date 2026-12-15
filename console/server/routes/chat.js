@@ -2,7 +2,7 @@
 // Planning, Lead or specialist; Claude, Codex, or Pi with an exactly matched transcript). The versioned
 // nogg API owns session and file access; no request reaches an agent runtime or changes its record.
 
-const PATH = /^\/api\/v1\/chat\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(\/events)?$/;
+const PATH = /^\/api\/v1\/chat\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(\/events|\/history)?$/;
 const ERROR_TEXT = Object.freeze({
   unknown_session: 'no recorded supervised Claude, Codex or Pi session has that name',
   pi_identity_unverified: 'the Pi conversation cannot be matched exactly to this session',
@@ -14,11 +14,11 @@ const ERROR_TEXT = Object.freeze({
 let inFlight = 0;
 const MAX_IN_FLIGHT = 4;
 
-function cursorFrom(url) {
-  const values = new URL(url, 'http://console.invalid').searchParams.getAll('cursor');
+function cursorFrom(url, key = 'cursor', fallback = 0) {
+  const values = new URL(url, 'http://console.invalid').searchParams.getAll(key);
   if (values.length > 1) return null;
   const raw = values[0] ?? null;
-  if (raw === null) return 0;
+  if (raw === null) return fallback;
   if (!/^(0|[1-9][0-9]{0,15})$/.test(raw)) return null;
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : null;
@@ -30,7 +30,7 @@ export default {
   methods: ['GET'],
   match(pathname) {
     const found = PATH.exec(pathname);
-    return found ? { name: found[1], events: Boolean(found[2]) } : null;
+    return found ? { name: found[1], events: found[2] === '/events', ...(found[2] === '/history' ? { history: true } : {}) } : null;
   },
   handle(ctx) {
     if (!ctx.deps.nogg) {
@@ -43,12 +43,16 @@ export default {
     }
     let cursor = null;
     try {
-      cursor = ctx.params.events ? cursorFrom(ctx.req.url ?? '') : null;
-      if (ctx.params.events && cursor === null) {
+      // `/events?cursor=n` resumes after n; `/history?before=n` is one older page (TASK-CCU-004).
+      const paged = ctx.params.events || ctx.params.history;
+      cursor = ctx.params.events ? cursorFrom(ctx.req.url ?? '')
+        : ctx.params.history ? cursorFrom(ctx.req.url ?? '', 'before', null) : null;
+      if (paged && cursor === null) {
         ctx.sendJson(400, { error: { code: 'bad_cursor', message: 'the chat cursor must be a non-negative integer' } });
         return;
       }
-      const args = [ctx.params.name, ...(cursor === null ? [] : ['--cursor', String(cursor)])];
+      const flag = ctx.params.history ? '--before' : '--cursor';
+      const args = [ctx.params.name, ...(cursor === null ? [] : [flag, String(cursor)])];
       const read = ctx.deps.nogg.call('chat', args);
       inFlight += 1;
       return Promise.resolve(read).then((data) => {
