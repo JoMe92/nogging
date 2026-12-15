@@ -229,6 +229,12 @@ session list cannot be read, it shows a safe empty state rather than treating th
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.
 
+Above the conversation a one-line **Läuft gerade** strip counts the Leads and planners that run
+now, from one read of the session list, with a short label per session that links to its ticket
+(when it works a Bead) or to its session page. It is collapsed when nothing runs. The strip is
+read-only: it holds no control and cannot wake, nudge or steer a session; without the session read
+it is left out.
+
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
 its bounded message window, and pauses polling when the page is hidden. The named chat route remains
@@ -959,6 +965,12 @@ at most once every 30 seconds, from one refresher, and only while a browser look
 fails the page keeps the last good board and says so; with no good board yet it shows the error
 and the command to try. Every Bead string is shown as text.
 
+A human ticket's card also shows its progress at a glance, from reads the Console already makes:
+**tasks done of total** for its linked change (the roadmap read), a **Lead läuft** mark when a Lead
+of that change runs now (the sessions read) and the **CI state** of the open pull requests of the
+change's Beads, the worst one first (the delivery read). These reads never hold the cards back, and
+a read that is missing or failed leaves only its own badge out; nothing is guessed.
+
 **When a page reads.** The Board, Settings, Agents, Graph, Roadmap and Queue pages read on their
 own interval (Board and Settings every 30 s, Agents' session list every 15 s, the rest every
 60 s), never while the tab is hidden, and once at once when the tab becomes visible again, so an
@@ -1238,6 +1250,15 @@ and the release control (see [Releasing a plan](#releasing-a-plan)), each runnin
 [action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only. The page and all its
 forms use the shared components of the [design system](console-design-system.md): a button whose
 action runs says what runs and waits, and the reject note explains its problem in its field.
+
+A human ticket opens on a **Nächster Schritt** card directly below its title: the stage, one
+sentence of what happens next and, when you can act, the primary control of the stage (Hand to
+planner, Release, Accept with a link to Reject in the Review section, or Back to Leads). The card's
+control is the section's own: built from the same action and bound to the same handler, so its
+confirmation, single-use grant, idempotency key and refusal texts are exactly those of the
+section. When the agents work (a planner plans, the Leads build) the card says who and links to
+the progress, with no control. Below the card, the section navigation stays; every section is a
+collapsed disclosure except the one holding the next step, and a section link opens its section.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a

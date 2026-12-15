@@ -21,6 +21,7 @@ import {
 } from '../ticket-format.js';
 import { TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { boardProgress } from '../board-progress.js';
 import { createViewPoller } from '../view-poller.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
@@ -83,8 +84,9 @@ export function cardControlsNode(ticket, column, onAct, running = busy.get(ticke
 
 /** One card: the id links to the detail view; everything else is text. With `onAct`, a human
  * ticket's card carries its board controls. */
-export function card(ticket, { column = [], onAct = null } = {}) {
+export function card(ticket, { column = [], onAct = null, progress = null } = {}) {
   const facts = cardFacts(ticket);
+  const badges = progressBadges(progress);
   const stage = ownerStage(ticket);
   const next = cardNext(ticket);
   return cardBox({ tag: 'article', nested: facts.execution, class: 'ticket-card' },
@@ -100,9 +102,26 @@ export function card(ticket, { column = [], onAct = null } = {}) {
         facts.change ? chip(`change ${facts.change}`, 'change') : null)
       : null,
     next ? el('p', { class: 'ticket-next' }, next) : null,
+    badges.length ? el('p', { class: 'ticket-progress', 'data-progress': '' }, badges) : null,
     facts.labels.length ? el('p', { class: 'ticket-labels' }, facts.labels.map((label) => chip(plainText(label, 80), 'label'))) : null,
     facts.counts.length ? el('p', { class: 'ticket-counts' }, facts.counts.join(' · ')) : null,
     onAct ? cardControlsNode(ticket, column, onAct) : null);
+}
+
+/**
+ * The progress badges of a human ticket's card (console-agentic-ux Decision 5): tasks done of
+ * total, a running Lead and the CI state of open pull requests. A null fact leaves its badge out.
+ */
+export function progressBadges(progress) {
+  if (!progress) return [];
+  const out = [];
+  if (progress.tasks) {
+    out.push(chipNode({ kind: 'status', value: progress.tasks.done >= progress.tasks.total ? 'closed' : 'open',
+      text: message('board.tasksDone', { done: progress.tasks.done, total: progress.tasks.total }) }));
+  }
+  if (progress.leadRunning) out.push(chipNode({ kind: 'live', value: 'live', text: message('board.leadRunning') }));
+  if (progress.ci) out.push(chipNode({ kind: 'ci', value: progress.ci, text: message(`board.ci.${progress.ci}`) }));
+  return out;
 }
 
 function select(name, label, options, value, onChange) {
@@ -147,7 +166,7 @@ export function boardNotes() {
 }
 
 /** The columns and, on a phone, the strip that picks the one shown. */
-export function columnsNodes(tickets, onPick, onAct = null) {
+export function columnsNodes(tickets, onPick, onAct = null, progress = null) {
   const columns = boardColumns(tickets, filters);
   if (!columns.some((column) => column.status === activeColumn)) activeColumn = 'open';
   const strip = el('div', { class: 'board-tabs' }, tabs(message('board.column'), columns.map((column) => tab({
@@ -169,7 +188,7 @@ export function columnsNodes(tickets, onPick, onAct = null) {
       badge(column.tickets.length)),
     column.tickets.length === 0
       ? el('p', { class: 'group-empty' }, message('work.none'))
-      : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct }))))));
+      : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct, progress: progress?.get(ticket.id) ?? null }))))));
   const scrollHint = el('p', { class: 'board-scroll-hint' }, message('board.scroll'));
   return [strip, scrollHint, grid];
 }
@@ -270,6 +289,8 @@ registerView('board', {
     const bar = el('div', { class: 'board-filters' });
     const body = el('div', { class: 'board' });
     let answer = null;
+    // The roadmap, sessions and delivery reads behind the progress badges; a failed one is null.
+    let extras = { roadmap: null, sessions: null, delivery: null };
     let closed = false;
     const creator = newTicketForm({
       isClosed: () => closed,
@@ -307,7 +328,8 @@ registerView('board', {
     const paintColumns = () => {
       if (closed || !answer?.data) return;
       clear(body);
-      body.append(...columnsNodes(answer.data.tickets, paintColumns, act));
+      const progress = boardProgress({ tickets: answer.data.tickets, ...extras });
+      body.append(...columnsNodes(answer.data.tickets, paintColumns, act, progress));
     };
     const paint = (rebuildBar = true) => {
       if (closed) return;
@@ -351,7 +373,21 @@ registerView('board', {
       status.className = answer.stale ? 'freshness freshness-stale' : 'freshness';
       paint(first || changed || !bar.contains(document.activeElement));
     };
-    const poller = createViewPoller({ read: () => readJson('/api/v1/tickets'), apply: show, intervalMs: POLL_MS });
+    // The badge reads never hold the cards back: they repaint the columns when they arrive.
+    function readExtras() {
+      const dataOf = (result) => (result && !result.failure ? result.body?.data ?? null : null);
+      Promise.all(['/api/v1/roadmap', '/api/v1/sessions', '/api/v1/delivery'].map((path) => readJson(path).catch(() => null)))
+        .then(([roadmap, sessions, delivery]) => {
+          if (closed) return;
+          extras = { roadmap: dataOf(roadmap), sessions: dataOf(sessions), delivery: dataOf(delivery) };
+          paintColumns();
+        });
+    }
+    function readAll() {
+      readExtras();
+      return readJson('/api/v1/tickets');
+    }
+    const poller = createViewPoller({ read: readAll, apply: show, intervalMs: POLL_MS });
     poller.start();
     stopPolling = () => {
       closed = true;
