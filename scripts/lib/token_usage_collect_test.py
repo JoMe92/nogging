@@ -583,6 +583,199 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(start['source_timestamp'], '2026-10-11T10:30:00.500000Z')
 
 
+def codex_lines(count, start=0):
+    rows = [] if start else [{'type': 'session_meta', 'payload': {'session_id': 'thread'}}]
+    for i in range(start, start + count):
+        if i % 7 == 0:
+            rows.append({'type': 'turn_context', 'payload': {'model': f'gpt-{i // 7}', 'effort': 'high'}})
+        rows.append({'type': 'token_usage_record', 'timestamp': f'2026-10-11T10:{i % 60:02d}:00Z',
+                     'payload': {'response_id': f'r{i}', 'usage': {'input_tokens': i, 'output_tokens': 1}}})
+    return [json.dumps(row) for row in rows]
+
+
+def claude_lines(count, start=0):
+    # Every third message streams a revision, so ordinals cross pass boundaries.
+    out = []
+    for i in range(start, start + count):
+        out.append(claude_line(f'm{i // 3}', 'claude-a', '2026-10-11T10:30:00.000Z', output=i))
+    return out
+
+
+class CursorTests(unittest.TestCase):
+    """Incremental passes give exactly the facts of one full read (TASK-AIW-003)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.path = self.tmp / 't.jsonl'
+        self.segments = [('seg-a', T0)]
+
+    def full(self, runtime):
+        facts, _, _ = tc.read_transcript(self.path, runtime, self.segments)
+        return facts
+
+    def passes(self, runtime, chunks):
+        """Facts over passes, appending each chunk (raw text) before a pass."""
+        facts, cursor = [], None
+        for chunk in chunks:
+            with self.path.open('a') as out:
+                out.write(chunk)
+            more, _, cursor = tc.read_transcript(self.path, runtime, self.segments, cursor)
+            facts += more
+            cursor = json.loads(json.dumps(cursor))   # as saved on disk
+        return facts, cursor
+
+    def test_two_and_three_passes_equal_one_full_read(self):
+        for runtime, lines in (('claude', claude_lines(30)), ('codex', codex_lines(30))):
+            text = ''.join(line + '\n' for line in lines)
+            for cuts in ((len(text) // 2,), (len(text) // 3, 2 * len(text) // 3)):
+                with self.subTest(runtime=runtime, cuts=cuts):
+                    self.path.unlink(missing_ok=True)
+                    bounds = (0, *cuts, len(text))
+                    facts, _ = self.passes(runtime, [text[a:b] for a, b in zip(bounds, bounds[1:])])
+                    self.assertEqual(facts, self.full(runtime))
+                    self.assertTrue(facts)
+
+    def test_a_final_line_without_newline_is_consumed_once_complete(self):
+        line = claude_line('m1', 'claude-a', '2026-10-11T10:30:00.000Z')
+        facts, cursor = self.passes('claude', [line[:30]])
+        self.assertEqual((facts, cursor['offset']), ([], 0))
+        _, diagnostics, _ = tc.read_transcript(self.path, 'claude', self.segments, cursor)
+        self.assertEqual(diagnostics, {'partial_final_line': 1})
+        self.path.unlink()
+        facts, cursor = self.passes('claude', [line[:30], line[30:], '\n', ''])
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(cursor['offset'], len(line) + 1)
+
+    def test_a_replaced_or_shortened_file_is_read_from_the_start(self):
+        lines = claude_lines(6)
+        self.path.write_text(''.join(l + '\n' for l in lines))
+        _, _, cursor = tc.read_transcript(self.path, 'claude', self.segments)
+        replaced = self.tmp / 'new.jsonl'
+        cases = {
+            'new inode': lambda: (replaced.write_text(''.join(l + '\n' for l in lines + claude_lines(3, 6))),
+                                  os.replace(replaced, self.path)),
+            'other first bytes': lambda: self.path.write_text(
+                ''.join(l + '\n' for l in claude_lines(6, 100) + claude_lines(3, 6))),
+            'shorter than the cursor': lambda: self.path.write_text(lines[0] + '\n'),
+        }
+        for name, change in cases.items():
+            with self.subTest(name):
+                self.path.write_text(''.join(l + '\n' for l in lines))
+                _, _, cursor = tc.read_transcript(self.path, 'claude', self.segments)
+                change()
+                facts, _, _ = tc.read_transcript(self.path, 'claude', self.segments, cursor)
+                self.assertEqual(facts, self.full('claude'))
+
+    def test_codex_context_before_the_cursor_applies_after_it(self):
+        facts, _ = self.passes('codex', [json.dumps({'type': 'session_meta', 'payload': {
+            'session_id': 'thread', 'model_provider': 'azure'}}) + '\n' + '\n'.join(codex_lines(1)[1:]) + '\n',
+            codex_lines(1, 3)[0] + '\n'])
+        self.assertEqual([(v['event_id'], v['provider'], v['model'], v['source_id']) for _, v in facts],
+                         [('r0', 'azure', 'gpt-0', 'codex:thread'), ('r3', 'azure', 'gpt-0', 'codex:thread')])
+
+    def test_other_segments_or_a_foreign_cursor_read_from_the_start(self):
+        self.path.write_text(''.join(l + '\n' for l in claude_lines(4)))
+        _, _, cursor = tc.read_transcript(self.path, 'claude', self.segments)
+        for changed in (dict(cursor, adapter={'seen': 'x'}), dict(cursor, version=0), {'offset': 'x'}):
+            self.assertEqual(tc.read_transcript(self.path, 'claude', self.segments, changed)[0], self.full('claude'))
+        self.segments = [('seg-a', T0), ('seg-b', T1)]
+        self.assertEqual(tc.read_transcript(self.path, 'claude', self.segments, cursor)[0], self.full('claude'))
+
+
+class CollectorCursorTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.transcript = self.tmp / 'conv.jsonl'
+        self.source = {'runtime': 'claude', 'id': 'conv', 'path': str(self.transcript)}
+
+    def collector(self, name):
+        store = FakeStore(self.tmp / name)
+        return store, tc.Collector(store)
+
+    def pass_(self, collector, now=NOW):
+        return collector.collect([{'record': record('a', T0), 'live': True, 'source': self.source,
+                                   'segments': [('seg-a', T0)]}], now=now)
+
+    def append(self, lines):
+        with self.transcript.open('a') as out:
+            out.write(''.join(line + '\n' for line in lines))
+
+    def test_a_crash_before_the_cursor_save_replays_with_nothing_new(self):
+        store, collector = self.collector('usage')
+        self.append(claude_lines(5))
+        real = tc.Collector._write
+        def crash(path, value):
+            if path.parent.name == 'cursors':
+                raise OSError('crash before the cursor save')
+            return real(path, value)
+        with mock.patch.object(tc.Collector, '_write', staticmethod(crash)):
+            with self.assertRaises(OSError):
+                self.pass_(collector)
+        self.assertEqual(self.pass_(collector)['spooled'], 0)
+        self.assertEqual(len(store.facts('usage_events')), 5)
+
+    def test_a_missing_or_corrupt_cursor_reads_from_the_start(self):
+        store, collector = self.collector('usage')
+        self.append(claude_lines(5))
+        self.pass_(collector)
+        cursor = collector.cursor_path(self.source)
+        for damage in (lambda: cursor.write_text('{not json'), cursor.unlink):
+            damage()
+            self.assertEqual(self.pass_(collector)['spooled'], 0)
+            self.assertTrue(json.loads(cursor.read_text())['offset'])
+        self.assertEqual(len(store.facts('usage_events')), 5)
+
+    def test_an_unobserved_exit_is_still_bounded_by_facts_before_the_cursor(self):
+        store, collector = self.collector('usage')
+        self.append([claude_line('m1', 'claude-a', '2026-10-11T11:30:00.000Z')])
+        target = {'record': record('a', T0, state='running'), 'live': False, 'source': self.source,
+                  'segments': [('seg-a', T0)]}
+        collector.collect([target], now=NOW)
+        target['record'] = record('a', T0, state='failed', exit_reason='tmux session vanished')
+        collector.collect([target], now=NOW)
+        exits = [d for d in store.facts('lifecycle_events') if d['kind'] == 'exit_unobserved']
+        self.assertEqual(exits[0]['source_timestamp'], '2026-10-11T11:30:00.000000Z')
+
+    def test_a_large_transcript_parses_only_the_appended_lines(self):
+        """Medium: several megabytes, then 100 appended lines; the stored facts,
+        spool and ledger equal a fresh collector's full read."""
+        filler = {'type': 'user', 'message': {'role': 'user', 'content': 'x' * 2000}}
+        self.append([json.dumps(filler) if i % 4 else line for i, line in enumerate(claude_lines(4000))])
+        self.assertGreater(self.transcript.stat().st_size, 3_000_000)
+        store, collector = self.collector('incremental')
+        self.pass_(collector)
+        self.append(claude_lines(100, 4000))
+        calls = []
+        real = tc.ClaudeAdapter.parse_record
+        def counted(adapter, data, segment_id=None):
+            calls.append(1)
+            return real(adapter, data, segment_id)
+        with mock.patch.object(tc.ClaudeAdapter, 'parse_record', counted):
+            self.pass_(collector)
+        self.assertEqual(len(calls), 100)
+        fresh_store, fresh = self.collector('fresh')
+        fresh_store.root.mkdir()
+        shutil.copy(store.root / 'device-id', fresh_store.root / 'device-id')   # the same host
+        self.pass_(fresh)
+        key = lambda d: (d['event_id'], d['source_ordinal'])
+        self.assertEqual(sorted(store.facts('usage_events'), key=key),
+                         sorted(fresh_store.facts('usage_events'), key=key))
+        ledgers = lambda c: {p.name: p.read_bytes() for p in (c.root / 'ledger').glob('*.json')}
+        self.assertEqual(ledgers(collector), ledgers(fresh))
+
+    def test_spool_batches_keep_their_format(self):
+        store, collector = self.collector('usage')
+        store.unavailable = True
+        self.append(claude_lines(2))
+        self.pass_(collector)
+        batch = json.loads(next((collector.root / 'spool').glob('*.json')).read_text())
+        self.assertEqual(sorted(batch), ['owners', 'records'])
+        self.assertEqual(sorted({table for table, _ in batch['records']}),
+                         ['attribution_events', 'lifecycle_events', 'session_segments', 'usage_events'])
+
+
 @unittest.skipUnless(shutil.which('dolt'), 'dolt not installed')
 class DoltCollectionTests(unittest.TestCase):
     def test_real_store_pass_and_replay(self):
