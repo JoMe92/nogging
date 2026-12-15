@@ -10,8 +10,6 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$here/lib/test-fixture-config.sh"
 source "$here/lib/test-agents.sh"
-(cd "$here/lib" && python3 agent_routing_test.py)
-(cd "$here/lib" && python3 tier_overrides_test.py)
 
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"

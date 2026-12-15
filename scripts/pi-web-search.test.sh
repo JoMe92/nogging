@@ -31,8 +31,6 @@ fail=0
 ok() { echo "ok   - $1"; }
 bad() { echo "FAIL - $1"; fail=1; }
 
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/pi_planner_research_test.py"
-
 KEY=synthetic-pi-search-key-7f3a9c
 mkdir -m 700 -p "$work/home/.config/nogging" "$work/snapshot" "$work/bin" "$work/repository/.pi/nogging/extensions"
 printf '%s\n' "$KEY" >"$work/home/.config/nogging/pi-search.key"

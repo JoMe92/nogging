@@ -11,8 +11,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 source "$here/lib/test-env.sh"
 
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/planner_claude_test.py"
-echo "ok   - Claude planning client unit tests"
 
 while IFS='=' read -r name _; do
   case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT|CLAUDE*) unset "$name" ;; esac

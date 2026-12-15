@@ -19,26 +19,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/test-env.sh
 source "$here/lib/test-env.sh"
-# The pure selection, state and trust decisions (source-only; an installed consumer skips).
-if [[ -f "$here/lib/orchestrator_selection_test.py" ]]; then
-  python3 "$here/lib/orchestrator_selection_test.py"
-fi
-# The pure recovery decisions: resume, adoption and legacy reading (TASK-DRO-004; likewise).
-if [[ -f "$here/lib/orchestrator_recovery_test.py" ]]; then
-  python3 "$here/lib/orchestrator_recovery_test.py"
-fi
-# The pure Happier adapter: environment, attribution, readiness, stop verdict (TASK-DRO-005).
-if [[ -f "$here/lib/orchestrator_happier_test.py" ]]; then
-  python3 "$here/lib/orchestrator_happier_test.py"
-fi
-# The pure status document, its schema and example (TASK-DRO-006; source-only likewise).
-if [[ -f "$here/lib/orchestrator_status_test.py" ]]; then
-  python3 "$here/lib/orchestrator_status_test.py"
-fi
-# The pure authority per runtime and role (TASK-DRO-003; source-only likewise).
-if [[ -f "$here/lib/orchestrator_authority_test.py" ]]; then
-  python3 "$here/lib/orchestrator_authority_test.py"
-fi
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)

@@ -20,8 +20,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-agents.sh"; use_agent_stubs
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
-python3 "$here/lib/bead_handoff_test.py" >/dev/null 2>&1 \
-  || { python3 "$here/lib/bead_handoff_test.py"; exit 1; }
 work=$(mktemp -d)
 out="$work/out"
 trap 'rm -rf "$work"' EXIT

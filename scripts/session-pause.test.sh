@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
 # TASK-SWK-009: the user pause (feature frozen).
-# Runs the in-process unit file only (source-only; an installed consumer skips).
+# The in-process unit file, lib/session_pause_test.py, runs directly under scripts/test.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ -f "$here/lib/session_pause_test.py" ]]; then
-  python3 "$here/lib/session_pause_test.py"
-else
-  echo "ok   - session_pause_test.py skipped (installed consumer copy)"
-fi
-
 # Decision 3 (architecture-improvements-2) through the real CLI, in a temporary main checkout.
 # A live host launch (a keeper process its record verifies) vouches for this namespace: the
 # operator passes pause, resume and loop add; the orchestrator caller class passes and is

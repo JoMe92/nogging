@@ -40,8 +40,14 @@ repository's [ISC license](LICENSE).
 ## Tests and CI
 
 ```bash
-scripts/test   # runs every scripts/**/*.test.sh; also `npm test`
+scripts/test   # runs every scripts/**/*.test.sh and *_test.py; also `npm test`
 ```
+
+In this repository, which its `package.json` names `nogg`, the full run runs
+every `scripts/**/*.test.sh` with bash and every `scripts/**/*_test.py` with
+`python3 -B`, each once and as its own suite, so a shell suite never runs a
+Python test file itself. A repository Nogging is installed into collects only
+its `*.test.sh`, as before.
 
 The runner is language-neutral and offline: bash and coreutils only, no Node,
 no network, and no running Beads/Dolt server (tests that need `bd` stub it). It
