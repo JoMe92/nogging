@@ -135,7 +135,9 @@ test('index.html lists every script and stylesheet, and nothing else', () => {
   const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
   const web = join(CONSOLE_DIR, 'web');
   const onDisk = (ext) => files(web, (f) => extname(f) === ext).map((f) => `/${relative(web, f)}`).sort();
-  assert.deepEqual([...scripts].sort(), onDisk('.js'));
+  // The service worker runs in its own context and is registered by offline.js, never loaded as a page script.
+  assert.deepEqual([...scripts].sort(), onDisk('.js').filter((url) => url !== '/sw.js'));
+  assert.ok(!scripts.includes('/sw.js'), 'the worker is not a page script');
   assert.deepEqual([...styles].sort(), onDisk('.css'));
   assert.equal(scripts.at(-1), '/app.js', 'the shell starts the router after every view registered');
   for (const ref of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) {
