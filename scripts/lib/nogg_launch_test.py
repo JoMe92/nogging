@@ -581,5 +581,78 @@ class CatalogTests(unittest.TestCase):
         self.assertIs(module._, translate)
 
 
+class CommitCheckTests(unittest.TestCase):
+    """The three commit checks run from their module; anything else goes to scripts/nogg."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.addCleanup(launch._STATE.update, {"boundary": False})
+        (self.dir / "scripts/lib").mkdir(parents=True)
+        (self.dir / ".nogging").mkdir()
+        (self.dir / ".nogging/config.json").write_text('{"beads_command": "bd"}')
+        self.nogg = str(self.dir / "scripts/nogg")
+        Path(self.nogg).write_text("raise SystemExit(99)\n")
+        self.module = self.dir / "scripts/lib/task_tick.py"
+        self.module.write_text("CALLS = []\ndef task_tick_check(root, cfg):\n    CALLS.append((root, cfg))\n")
+        saved_path, saved_meta = sys.path[:], sys.meta_path[:]
+        def restore():
+            sys.path[:], sys.meta_path[:] = saved_path, saved_meta
+            sys.modules.pop("task_tick", None)
+        self.addCleanup(restore)
+        sys.modules.pop("task_tick", None)
+
+    def check(self, *args, env=None):
+        return launch.commit_check(self.nogg, list(args), {"NOGGING_ROOT": str(self.dir), **(env or {})})
+
+    def test_the_plain_form_runs_the_module_with_the_root_and_configuration(self):
+        self.assertTrue(self.check("task-tick-check"))
+        self.assertEqual(sys.modules["task_tick"].CALLS, [(self.dir.resolve(), {"beads_command": "bd"})])
+        self.assertTrue(launch._STATE["boundary"], "a commit check reads and writes no cache entry")
+
+    def test_help_a_usage_error_or_another_command_goes_to_the_full_cli(self):
+        for args in (("task-tick-check", "--help"), ("task-tick-check", "extra"), ("writer-check",),
+                     ("writer-check", "other"), ("fast-lane-check", "-h"), ("fast-lane-check", "a", "b"),
+                     ("ceremony",), ()):
+            with self.subTest(args=args):
+                self.assertFalse(self.check(*args))
+
+    def test_a_missing_module_or_unreadable_configuration_goes_to_the_full_cli(self):
+        self.assertFalse(self.check("writer-check", "planning"), "no writer_check module beside this copy")
+        (self.dir / "scripts/lib/writer_check.py").write_text("import missing_sibling_of_this_copy\n")
+        self.assertFalse(self.check("writer-check", "planning"), "a sibling missing beside this copy")
+        sys.modules.pop("writer_check", None)
+        (self.dir / ".nogging/config.json").write_text("[]")
+        self.assertFalse(self.check("task-tick-check"))
+        (self.dir / ".nogging/config.json").unlink()
+        self.assertFalse(self.check("task-tick-check"))
+
+    def test_an_error_is_reported_as_scripts_nogg_reports_it(self):
+        self.module.write_text("def task_tick_check(root, cfg):\n    raise RuntimeError('boom')\n")
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err), self.assertRaises(SystemExit) as raised:
+            self.check("task-tick-check")
+        self.assertEqual((raised.exception.code, err.getvalue()), (1, "nogg: boom\n"))
+
+    def test_a_read_only_file_system_is_explained_as_scripts_nogg_explains_it(self):
+        shutil.copy(Path(launch.__file__).parent / "read_only.py", self.dir / "scripts/lib/read_only.py")
+        self.module.write_text("import errno\ndef task_tick_check(root, cfg):\n"
+                               "    raise OSError(errno.EROFS, 'ro', '/x/openspec/a')\n")
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err), self.assertRaises(SystemExit):
+            self.check("task-tick-check")
+        self.assertIn("cannot write /x/openspec/a: the file system is read-only here", err.getvalue())
+
+    def test_a_planted_compiled_file_is_never_run(self):
+        compiled = Path(importlib.util.cache_from_source(str(self.module)))
+        compiled.parent.mkdir()
+        info = self.module.stat()
+        from importlib import _bootstrap_external
+        compiled.write_bytes(_bootstrap_external._code_to_timestamp_pyc(
+            compile("raise SystemExit(95)\n", str(self.module), "exec"), int(info.st_mtime), info.st_size))
+        self.assertTrue(self.check("task-tick-check"))
+        self.assertEqual(len(sys.modules["task_tick"].CALLS), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

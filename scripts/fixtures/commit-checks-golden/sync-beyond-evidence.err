@@ -1,0 +1,1 @@
+writer-check: refused: the sync writer stages more than its generated evidence (staged beyond the generated evidence: code.py); nothing was committed and the index is untouched

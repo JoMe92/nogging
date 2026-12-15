@@ -136,27 +136,9 @@ def triage_cmd(args, host):
 
 
 def fast_lane_check_cmd(args, host):
-    """`nogg fast-lane-check <bead>`: exit 1 with the `needs-spec` refusal when `bead`
-    is a fast-lane Bead over a limit. Silent under `always-full` and for any other Bead;
-    where `bd` cannot be reached it warns and exits 0 (the commit hook's rule)."""
-    if host.ceremony_mode() == "always-full":
-        return
-    try:
-        issue = host.bead_record(args.bead_id)
-    except (OSError, host.SubprocessError):
-        issue = None
-    if issue is None:
-        print(f"WARN  fast-lane check: cannot read Bead {args.bead_id} from the tracker; "
-              "the fast-lane limits were not checked", file=sys.stderr)
-        return
-    if not host.fast_lane_bead(issue):
-        return
-    finding, note = host.fast_lane_finding(args.bead_id)
-    if note:
-        print(f"WARN  fast-lane check: {note}", file=sys.stderr)
-    if finding:
-        print(finding, file=sys.stderr)
-        sys.exit(1)
+    """`nogg fast-lane-check <bead>`: the decision lives in scripts/lib/fast_lane.py, which the
+    launcher also runs without compiling scripts/nogg (architecture-improvements-8 Decision 2)."""
+    host.fast_lane_check(args.bead_id)
 
 
 def quick_cmd(args, host):

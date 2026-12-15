@@ -1,0 +1,1 @@
+task-tick-check: refused: the Bead cannot be confirmed: [Errno 2] No such file or directory: '<work>/no-such-bd'; nothing was committed and the index is untouched

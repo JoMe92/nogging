@@ -1,0 +1,1 @@
+writer-check: refused: the planning writer has no open planning boundary (the read-only sentinel is present; run plan-begin first); nothing was committed and the index is untouched
