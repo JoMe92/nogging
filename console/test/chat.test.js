@@ -568,3 +568,127 @@ test('TASK-CCU-009: only a Chat route is remembered across login, and it is read
   values.set('nogging-console-return:v1', '#/settings');
   assert.equal(takeChatReturn(storage), null, 'a tampered value is ignored');
 });
+
+/** Render a named Chat with scripted answers: `answers(path, n)` returns {status, body} or throws. */
+async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name } } = {}) {
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    add: document.addEventListener, remove: document.removeEventListener };
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  const values = new Map();
+  const calls = [];
+  let tick = null;
+  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }),
+    sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) } };
+  globalThis.fetch = async (path) => {
+    calls.push(String(path));
+    const { status, body } = await answers(String(path), calls.length);
+    return { ok: status === 200, status, json: async () => body };
+  };
+  globalThis.setInterval = (callback) => { tick = callback; return { unref() {} }; };
+  globalThis.clearInterval = () => {};
+  const view = getView('chat');
+  const container = new FakeNode('main');
+  view.render(container, name ? { name } : { default: '1' });
+  for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const settle = async () => { for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const restore = () => {
+    view.leave();
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
+  };
+  return { container, calls, values, settle, restore, tick: () => tick?.(),
+    states: () => findAll(container, (n) => n.getAttribute?.('data-chat-state')).map((n) => n.getAttribute('data-chat-state')) };
+}
+
+const chatError = (status, code) => ({ status, body: { error: { code, message: 'bounded ' + code } } });
+const chatOk = (data) => ({ status: 200, body: { data } });
+const chatIdentity = { session: 'nogg-orchestrator-x', agent: 'claude', conversation: 'c-1' };
+const chatSnapshot = { identity: chatIdentity, first: null, latest: null, messages: [], cursor: 5, floor: 0, truncated: false };
+
+test('TASK-CCU-009: an ended login keeps the selected Chat route and opens login', async () => {
+  const run = await renderChat('nogg-orchestrator-x', () => chatError(401, 'login_required'));
+  try {
+    assert.deepEqual(run.states(), ['login']);
+    assert.equal(globalThis.window.location.hash, '#/login');
+    assert.equal(run.values.get('nogging-console-return:v1'), '#/chat/nogg-orchestrator-x');
+  } finally { run.restore(); }
+  const root = await renderChat(null, () => chatError(401, 'login_required'), { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' } });
+  try {
+    assert.deepEqual(root.states(), ['login']);
+    assert.deepEqual(root.calls, ['/api/v1/sessions'], 'the landing does not probe guessed names after a login refusal');
+    assert.equal(root.values.get('nogging-console-return:v1'), '#/chat');
+  } finally { root.restore(); }
+});
+
+test('TASK-CCU-009: a transcript failure is never shown as an empty conversation, and Retry re-reads', async () => {
+  const run = await renderChat('nogg-orchestrator-x', (path, n) => (n === 1 ? chatError(503, 'source_error') : chatOk(chatSnapshot)));
+  try {
+    assert.deepEqual(run.states(), ['unavailable']);
+    assert.doesNotMatch(textOf(run.container), /Keine Nachrichten aufgezeichnet|Kein aufgezeichnetes Gespräch/);
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    assert.deepEqual(run.states(), [], 'a successful retry clears the notice');
+    assert.equal(run.calls.length, 2);
+  } finally { run.restore(); }
+  const none = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
+  try {
+    assert.deepEqual(none.states(), ['none']);
+    assert.equal(findAll(none.container, (n) => n.tag === 'button').length, 0, 'nothing to retry, nothing is started');
+  } finally { none.restore(); }
+});
+
+test('TASK-CCU-009: a stale cursor offers recovery from the latest snapshot; offline refresh offers Retry', async () => {
+  let mode = 'stale';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.includes('/events?')) return chatOk(chatSnapshot);
+    if (mode === 'offline') throw new Error('offline');
+    return chatError(400, 'bad_cursor');
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['stale']);
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    assert.deepEqual(run.states(), []);
+    assert.ok(!run.calls.at(-1).includes('/events?'), 'recovery re-reads the bounded snapshot');
+    mode = 'offline';
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['offline']);
+    assert.match(textOf(run.container), /Erneut versuchen/);
+  } finally { run.restore(); }
+});
+
+test('TASK-CCU-009: plain HTTP on a network address explains HTTPS Serve; loopback stays quiet', async () => {
+  const remote = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot), { location: { protocol: 'http:', hostname: '100.70.1.2', hash: '#/chat/nogg-orchestrator-x' } });
+  try { assert.deepEqual(remote.states(), ['https-required']); } finally { remote.restore(); }
+  const local = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot));
+  try {
+    assert.deepEqual(local.states(), []);
+    assert.equal(findAll(local.container, hasCls('chat-reply-open')).length, 1, 'loopback Reply still offered');
+  } finally { local.restore(); }
+});
+
+test('TASK-CCU-009: a step-up from an unenrolled device points to Devices; a bad code stays a code problem', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  for (const [status, code, state] of [[403, 'owner_required', 'enroll'], [401, 'bad_code', null]]) {
+    const posts = [];
+    const deps = { confirm: () => true, randomUUID: () => 'x', fetch: async (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push(path);
+      return { status, json: async () => ({ error: { code, message: 'server ' + code } }) };
+    } };
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+    findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+    await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+    const states = findAll(flow.node, (n) => n.getAttribute?.('data-chat-state')).map((n) => n.getAttribute('data-chat-state'));
+    assert.deepEqual(states, state ? [state] : [], code);
+    assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, `${code}: no composer without a grant`);
+    assert.deepEqual(posts, ['/api/v1/planner/chat-send/step-up'], `${code}: nothing is sent`);
+  }
+});
