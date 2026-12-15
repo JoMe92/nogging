@@ -22,13 +22,15 @@ export function choiceLabel(choice) {
  * @param {{current: string, sessions: () => Promise<{groups?: object}|null>, navigate: (hash: string) => void}} options
  * `sessions` resolves to the session-list `data` (or null on a failed read); `navigate` sets the route.
  */
-export function createChatSwitcher({ current, sessions, navigate }) {
+export function createChatSwitcher({ current, sessions, navigate, compact = false }) {
   let choices = [];
   let identity = null;
-  const control = select({ options: [{ value: current, label: current }], value: current, class: 'chat-switcher-select' });
+  const control = select({ options: [{ value: current, label: current }], value: current, class: 'chat-switcher-select',
+    'aria-label': message('chat.switcherLabel') });
   const selected = el('p', { class: 'chat-switcher-selected', role: 'status', 'aria-live': 'polite' });
-  const node = el('nav', { class: 'chat-switcher', 'aria-label': message('chat.switcherLabel') },
-    field({ id: 'chat-switcher', label: message('chat.switcherLabel'), control }), selected);
+  const node = el('nav', { class: 'chat-switcher' + (compact ? ' chat-switcher-compact' : ''),
+    'aria-label': message('chat.switcherLabel') }, compact ? control
+      : [field({ id: 'chat-switcher', label: message('chat.switcherLabel'), control }), selected]);
 
   function paint() {
     const options = choices.map((choice) => ({ value: choice.name, label: choiceLabel(choice) }));
@@ -42,7 +44,7 @@ export function createChatSwitcher({ current, sessions, navigate }) {
     const choice = choices.find((item) => item.name === current);
     const role = choice?.role ?? identity?.role;
     const agent = choice?.agent ?? identity?.agent;
-    selected.textContent = role || agent ? message('chat.selected', {
+    selected.textContent = !compact && (role || agent) ? message('chat.selected', {
       role: role ? roleLabel(role) : message('chat.roleOther'), agent: agentName(agent), name: current }) : '';
   }
 

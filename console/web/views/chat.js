@@ -90,14 +90,20 @@ registerView('chat', {
     // The selector reads only the session list; choosing changes the route, and the route's own
     // render does the existing bounded transcript read with that conversation's own unread cursor.
     const switcher = createChatSwitcher({ current: name,
+      compact: true,
       sessions: async () => {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         return response.ok ? (await response.json())?.data ?? null : null;
       },
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
-    container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
-      pageHeading(message('chat.title')), switcher.node, el('p', { class: 'chat-read-only-note' }, message('chat.readOnly')),
-      status, ...[transportNotice()].filter(Boolean), notices, body);
+    // TASK-CCL-001: one compact header (switcher, inline session status, details link); unread
+    // controls stay with the divider while the transcript takes the remaining height above the dock.
+    const header = el('header', { class: 'chat-header' },
+      el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
+        switcher.node),
+      el('div', { class: 'chat-header-bottom' }, status,
+        el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))));
+    container.append(el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body));
     let closed = false;
     let timer = null;
     let onVisibilityChange = null;
@@ -222,6 +228,7 @@ registerView('chat', {
       closed = true;
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
+      panel?.dispose();
     };
     void load();
   },

@@ -1,13 +1,8 @@
 /* The conversation view: bounded messages scroll inside their own pane, even on a phone. */
-.chat-read-only-note { color: var(--text-2); }
-.chat-status { min-height: 1.5em; color: var(--text-2); }
-.chat-panel { display: grid; gap: var(--space-4); }
-.chat-summary { margin: 0; }
-.chat-boundaries { display: grid; gap: var(--space-3); }
-.chat-boundary h3 { margin: 0 0 var(--space-1); font-size: var(--type-2); color: var(--text-2); }
-.chat-boundary-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-status { margin: 0; min-height: 1.5em; color: var(--text-2); font-size: var(--type-2); }
+.chat-panel { display: grid; gap: var(--space-2); }
 .chat-message-sender { margin: 0 0 var(--space-1); font-weight: var(--weight-bold); }
-.chat-unread { margin: var(--space-3) 0 0; font-weight: var(--weight-bold); }
+.chat-unread { margin: 0; font-weight: var(--weight-bold); }
 .chat-pane {
   height: min(60vh, 32rem);
   box-sizing: border-box;
@@ -34,7 +29,7 @@
 .chat-voice-status { flex-basis: 100%; margin: 0; }
 
 /* TASK-CCU-003: the conversation selector sits above the transcript and keeps the selected role visible. */
-.chat-switcher { display: grid; gap: var(--space-2); margin-block: var(--space-3); max-width: 40rem; }
+.chat-switcher { display: grid; gap: var(--space-1); max-width: 40rem; }
 .chat-switcher-select { width: 100%; }
 .chat-switcher-selected { margin: 0; color: var(--text-2); }
 
@@ -49,6 +44,11 @@
 .chat-message-owner .chat-message-time { color: inherit; }
 .chat-message-time.is-unavailable { font-style: italic; }
 .chat-unread-marker { font-weight: var(--weight-bold); color: var(--text); border-block-color: var(--accent); }
+.chat-unread-marker { display: grid; justify-items: center; gap: var(--space-1); }
+.chat-unread-divider { display: block; width: 100%; padding-block: var(--space-1); border-block: 1px solid var(--accent); text-align: center; }
+.chat-unread-marker .chat-read-status { justify-content: center; font-size: var(--type-2); }
+.chat-unread-marker .chat-unread { font-size: var(--type-2); }
+.chat-unread-marker .chat-read-status .ds-btn { min-height: 2rem; padding: var(--space-1) var(--space-2); }
 .chat-jumps {
   position: sticky; top: 0; z-index: var(--z-bar);
   display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center;
@@ -82,4 +82,39 @@
   .app-shell[data-keyboard="open"] .chat-dock { bottom: 0; padding-bottom: calc(var(--space-3) + var(--safe-bottom)); }
   .chat-pane { height: min(55dvh, 36rem); }
   .chat-reply-text { min-height: 4.5rem; }
+}
+
+/* TASK-CCL-001: chat first. While Chat is shown, the shell is exactly one viewport tall and every
+   level down to the transcript is a flex column: the header, notices and dock take their natural
+   height (however they wrap) and the transcript pane takes the rest and scrolls on its own. */
+.app-shell:has(.chat-view) { height: 100vh; height: 100dvh; min-height: 0; }
+.app-shell:has(.chat-view) .app-frame { min-height: 0; align-items: stretch; }
+.app-main:has(> .chat-view) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.chat-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.chat-header { display: grid; gap: var(--space-1); flex: 0 0 auto; }
+.chat-header-top { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); }
+.chat-header-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 1.5rem; }
+.chat-heading { margin: 0; font-size: var(--type-3); }
+.chat-details-link { display: inline-flex; align-items: center; min-height: 1.5rem; font-size: var(--type-1); }
+.chat-view .chat-status { min-height: 0; margin: 0; font-size: var(--type-1); line-height: 1.2; }
+.chat-switcher-compact { min-width: 0; max-width: none; display: block; }
+.chat-switcher-compact .chat-switcher-select { width: 100%; min-width: 0; min-height: 2.5rem; padding-block: var(--space-1); font-size: var(--type-2); }
+.chat-notices { flex: 0 0 auto; }
+.chat-notices:empty { display: none; }
+.chat-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.chat-view .chat-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.chat-view .chat-pane { flex: 1 1 auto; min-height: 0; height: auto; overflow: auto; }
+.chat-jumps { flex: 0 0 auto; gap: var(--space-2); align-items: center; padding: 0; }
+.chat-view .chat-jump-status { flex-basis: auto; min-height: 0; font-size: var(--type-1); }
+.chat-pane-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
+.chat-view .chat-jumps { padding-block: 0; }
+.chat-view .chat-pane { width: 100%; height: 100%; }
+.chat-pane-wrap .chat-jump-latest { position: absolute; right: var(--space-3); bottom: var(--space-3); z-index: var(--z-bar);
+  max-width: calc(100% - 2 * var(--space-3)); }
+.chat-history-status:empty { display: none; }
+.chat-view .chat-dock { position: static; flex: 0 0 auto; margin-top: 0; }
+.chat-empty { padding: var(--space-3); text-align: center; color: var(--text-2); }
+@media (max-width: 767px) {
+  .chat-header-top { gap: var(--space-1) var(--space-2); }
+  .chat-view .chat-pane { height: 100%; }
 }
