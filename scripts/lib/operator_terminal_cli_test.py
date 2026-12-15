@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,14 @@ def no_call():
 
 class NoggingCallers(unittest.TestCase):
     """The CLI routes its caller proof, cgroup reader and doctor check here."""
+
+    def setUp(self):
+        # The caller proof reads the caller's supervised session; a test run from one
+        # must judge these facts alone, as the clean environment of scripts/test does.
+        clean = {key: value for key, value in os.environ.items() if not key.startswith("NOGG_SESSION_")}
+        patcher = mock.patch.dict(os.environ, clean, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_operator_terminal_refusal_preserves_the_stdin_reason(self):
         app = nogg()
@@ -66,9 +75,10 @@ class NoggingCallers(unittest.TestCase):
             paths = app.dashboard_retired_module().Paths(state, Path(temp) / "units", "repo")
             with mock.patch.object(app, "dashboard_retired_paths", return_value=paths):
                 warnings, notes = app.dashboard_diagnostics()
-            self.assertEqual(warnings, [])
-            self.assertEqual(len(notes), 1)
-            self.assertIn("nogg dashboard service disable", notes[0])
+            # A leftover secret is a WARN since the reviewed security fix 5333e56f (SPEC-96jf).
+            self.assertEqual(notes, [])
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("nogg dashboard service disable", warnings[0])
             self.assertTrue(secret.exists())
 
 

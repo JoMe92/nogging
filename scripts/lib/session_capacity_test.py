@@ -122,7 +122,7 @@ class LedgerLifecycle(unittest.TestCase):
         script = (f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); "
                   f"import session_capacity as sc; "
                   f"sc.Ledger({str(self.root)!r}).admit('claude', 'lead', 1, lambda: (set(), set()))")
-        subprocess.run([sys.executable, "-c", script], check=True)
+        subprocess.run([sys.executable, "-B", "-c", script], check=True)
         # The child exited holding a reservation; its owner lock died with it.
         self.assertEqual(len(json.loads((self.root / "ledger.json").read_text())), 1)
         sc.Ledger(self.root).admit("claude", "lead", 1, self.counter)

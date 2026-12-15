@@ -49,6 +49,13 @@ start. Do not replace your own modules to make a test pass: a test that mocks
 the code under test proves the mock. If a unit is hard to test without mocking
 its neighbours, the seam is in the wrong place.
 
+## Secret-shaped fixtures are built at run time
+
+A fixture that looks like a token, a key or a password is assembled when the
+test runs, for example `"ghp_" + "x" * 36`, and never written literally into a
+test source. GitHub push protection refuses a push that carries a literal fake
+token (SPEC-gsm1m), and a secret scanner cannot tell it from a real one.
+
 ## Expensive setup once per run
 
 Build an expensive fixture once and share it, instead of once per test. The

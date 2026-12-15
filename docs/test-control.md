@@ -36,7 +36,9 @@ With no configuration, `changed` and `commit` use `scripts/test-changed {files}`
 that file is executable, and otherwise `scripts/test --only {test_files} --timings
 {timings}`. `bead` does the same where CI is configured, and runs the whole
 `scripts/test --timings {timings}` where it is not. `full` runs `scripts/test
---timings {timings}`. Every `scripts/test` default writes `{timings}`, so each run
+--timings {timings}`, which in the Nogging repository (its `package.json` names
+`nogg`) collects every `scripts/**/*.test.sh` and every `scripts/**/*_test.py`,
+and elsewhere only the `*.test.sh`. Every `scripts/test` default writes `{timings}`, so each run
 record names its failed suites. Set `testing.stages` for
 anything else:
 
@@ -65,7 +67,8 @@ because the configuration is a file an agent can edit.
 `{files}` and `{test_files}` must stand alone as a word, and each path is written
 `./<path>`, so a file named `-rf.test.sh` cannot become an option. When either has
 nothing to hold, that command is skipped. `scripts/test --only` receives only what
-it can run: a `*.test.sh` with bash and a `*_test.py` with python3.
+it can run: a `*.test.sh` with bash and a `*_test.py` with `python3 -B`, which writes no
+`__pycache__` into the checkout.
 
 ## Budgets
 

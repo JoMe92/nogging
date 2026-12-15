@@ -213,7 +213,7 @@ n._send_serialized = send
 sys.argv = [script, "ticket", "chat-send", "--grant", "a" * 32]
 n.main()
 '''
-        completed = subprocess.run([sys.executable, "-c", harness, str(HERE.parent / "nogg"),
+        completed = subprocess.run([sys.executable, "-B", "-c", harness, str(HERE.parent / "nogg"),
                                      str(self.home), str(sent_path)], input=text.encode(),
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
         failure = completed.stderr.decode(errors="replace") + completed.stdout.decode(errors="replace")
