@@ -15,10 +15,12 @@ nogg="$here/nogg"
 golden="$here/fixtures/ceremony-cli-golden"
 work=$(mktemp -d); trap 'rm -r "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100
-unset NOGGING_BYTECODE_DIR # cold and warm through this suite's own cache
-# Only the lowest trust level uses the persistent cache (nogg_launch.trust_level).
 export NOGG_SESSION_AUTHORITY=restricted
 unset PYTHONDONTWRITEBYTECODE
+# Cold and warm through this suite's own private bytecode directory (nogg_launch.run_dir),
+# never the Git directory of the checkout under test.
+export NOGGING_BYTECODE_DIR="$XDG_CACHE_HOME/nogging/bytecode/restricted"
+(umask 077 && mkdir -p "$NOGGING_BYTECODE_DIR")
 
 fail=0
 check() { local desc="$1"; shift; if "$@"; then echo "ok   - $desc"; else echo "FAIL - $desc"; fail=1; fi; }

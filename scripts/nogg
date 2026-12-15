@@ -7369,10 +7369,10 @@ def usage_module():
     path = Path(__file__).resolve().parent / "nogg_usage.py"
     if not path.is_file():
         raise RuntimeError(f"{path} is missing; the usage gate cannot run; run Nogging update")
-    sys.dont_write_bytecode = True
+    # Compiled from source: a __pycache__ file in the working tree is never read or written.
     spec = importlib.util.spec_from_file_location("nogg_usage", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), module.__dict__)
     return module
 
 

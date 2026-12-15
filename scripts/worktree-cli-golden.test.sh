@@ -18,11 +18,15 @@ golden="$here/fixtures/worktree-cli-golden"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100 TMPDIR="$work/tmp"
-unset NOGGING_BYTECODE_DIR NOGG_SESSION_NAME NOGG_OPENSPEC_FENCED NOGG_TASK_DONE_SOCKET
+unset NOGG_SESSION_NAME NOGG_OPENSPEC_FENCED NOGG_TASK_DONE_SOCKET
 export NOGG_SESSION_AUTHORITY=restricted
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 mkdir -p "$TMPDIR" "$work/bin"
 unset PYTHONDONTWRITEBYTECODE
+# Cold and warm through this suite's own private bytecode directory (nogg_launch.run_dir),
+# never the Git directory of the checkout under test.
+export NOGGING_BYTECODE_DIR="$XDG_CACHE_HOME/nogging/bytecode/restricted"
+(umask 077 && mkdir -p "$NOGGING_BYTECODE_DIR")
 
 fail=0
 check() { local desc="$1"; shift; if "$@"; then echo "ok   - $desc"; else echo "FAIL - $desc"; fail=1; fi; }

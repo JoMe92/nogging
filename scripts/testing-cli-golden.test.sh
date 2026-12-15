@@ -17,12 +17,14 @@ nogg="$here/nogg"
 golden="$here/fixtures/testing-cli-golden"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100 TMPDIR="$work/tmp" NOGG_TEST_SLOT_ROOT="$work/slots"
-unset NOGGING_BYTECODE_DIR # cold and warm through this suite's own cache
-# Only the lowest trust level uses the persistent cache (nogg_launch.trust_level).
 export NOGG_SESSION_AUTHORITY=restricted
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 mkdir -p "$TMPDIR"
 unset PYTHONDONTWRITEBYTECODE
+# Cold and warm through this suite's own private bytecode directory (nogg_launch.run_dir),
+# never the Git directory of the checkout under test.
+export NOGGING_BYTECODE_DIR="$XDG_CACHE_HOME/nogging/bytecode/restricted"
+(umask 077 && mkdir -p "$NOGGING_BYTECODE_DIR")
 
 fail=0
 check() { local desc="$1"; shift; if "$@"; then echo "ok   - $desc"; else echo "FAIL - $desc"; fail=1; fi; }

@@ -4,13 +4,13 @@ set -euo pipefail
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 helper="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/nogg"
 python3 -c '
-from importlib.machinery import SourceFileLoader
 import json, sys
 try:
     payload=json.load(sys.stdin)
     target=payload.get("tool_input",{}).get("file_path")
     if not target: sys.exit(0)
-    bridge=SourceFileLoader("nogg_tool_guard",sys.argv[1]).load_module()
+    import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(sys.argv[1]), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+    bridge=_L.load_module("nogg_tool_guard",sys.argv[1],)
     protected,allowed=bridge.openspec_tool_decision(sys.argv[2],target)
     if not protected or allowed: sys.exit(0)
 except Exception:

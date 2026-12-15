@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 root="$work/repo with \"quotes\""
 mkdir -p "$root/scripts" "$work/bin" "$work/home with spaces/.ssh"
 cp "$here/nogg" "$here/session-launch" "$root/scripts/"
+cp -r "$here/lib" "$root/scripts/"  # session-launch loads scripts/nogg through lib/nogg_launch.py
 mkdir -p "$root/.nogging"
 printf '{}\n' > "$root/.nogging/config.json"
 git init -q "$root"

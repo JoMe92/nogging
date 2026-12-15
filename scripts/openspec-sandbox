@@ -12,7 +12,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-from importlib.machinery import SourceFileLoader
 
 
 def enter(boundary, argv):
@@ -162,7 +161,8 @@ def supervise(argv):
     original_root = os.environ.get('NOGGING_ROOT')
     try:
         os.environ['NOGGING_ROOT'] = os.getcwd()
-        bridge = SourceFileLoader('nogg_boundary_broker', str(helper)).load_module()
+        import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(str(helper)), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+        bridge = _L.load_module('nogg_boundary_broker', str(helper))
     finally:
         if original_root is None:
             os.environ.pop('NOGGING_ROOT', None)

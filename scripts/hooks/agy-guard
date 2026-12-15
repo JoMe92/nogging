@@ -10,7 +10,6 @@ from pathlib import Path
 import re
 import shlex
 import sys
-from importlib.machinery import SourceFileLoader
 from functools import lru_cache
 
 
@@ -101,7 +100,9 @@ class GuardDenied(ValueError):
 
 
 def decide(payload):
-    bridge = SourceFileLoader('nogg_agy_guard', str(Path(__file__).resolve().parents[1] / 'nogg')).load_module()
+    nogg = str(Path(__file__).resolve().parents[1] / 'nogg')
+    import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(nogg), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+    bridge = _L.load_module('nogg_agy_guard', nogg)
     bridge.canonical_repository_state = lru_cache(maxsize=16)(bridge.canonical_repository_state)
     cwd = Path(os.environ.get('NOGG_SESSION_WORKING_DIR') or Path(__file__).resolve().parents[2]).resolve()
     state = bridge.canonical_repository_state(cwd)
