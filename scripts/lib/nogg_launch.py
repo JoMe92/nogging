@@ -16,8 +16,11 @@ authenticated with an HMAC under a per-user key kept outside the Git directory
 (`key_path`); a missing or unsafe key turns the cache off, and an entry whose HMAC
 does not match is never used. Any cache problem falls
 back to a plain compile. Entry points that decide a boundary (the sandbox broker,
-`task-tick-check`, the session launcher, the Antigravity guard) compile from source and
-read or write no entry at all (Decision 2): `boundary()` / `load_module(cached=False)`. A cache directory not owned by the user, or writable by group or
+the three commit checks, the session launcher, the Antigravity guard) compile from source and
+read or write no entry at all (Decision 2): `boundary()` / `load_module(cached=False)`. The
+commit checks `writer-check`, `task-tick-check` and `fast-lane-check` run from their own
+small module without compiling scripts/nogg at all (architecture-improvements-8 Decision 2):
+`commit_check()`. A cache directory not owned by the user, or writable by group or
 others, is not used.
 
 The cache is bounded (architecture-improvements-3 Decision 2): at most
@@ -25,7 +28,7 @@ CODE_LIMIT compiled, LIB_LIMIT library-module and HELP_LIMIT rendered-help
 entries. A hit marks its entry used (its mtime), and a write prunes the least
 recently used beyond the bound.
 """
-import glob, hashlib, hmac, importlib.machinery, importlib.util, io, marshal, os, shutil, stat, sys, tempfile, time, types
+import glob, hashlib, hmac, importlib, importlib.machinery, importlib.util, io, marshal, os, shutil, stat, sys, tempfile, time, types
 
 HELP_FLAGS = ("-h", "--help")
 CODE_LIMIT = 24
@@ -50,7 +53,14 @@ def help_only(argv):
 
 
 # Commands that decide a boundary compile from source (architecture-improvements-6 Decision 2).
-BOUNDARY_COMMANDS = ("task-tick-check",)
+BOUNDARY_COMMANDS = ("task-tick-check", "writer-check", "fast-lane-check")
+# The commit checks run from their own small module, compiled from source, without compiling
+# scripts/nogg (architecture-improvements-8 Decision 2): command -> (module, function, argv shape).
+COMMIT_CHECKS = {
+    "writer-check": ("writer_check", "writer_check", lambda rest: len(rest) == 1 and rest[0] in ("planning", "sync")),
+    "task-tick-check": ("task_tick", "task_tick_check", lambda rest: not rest),
+    "fast-lane-check": ("fast_lane", "fast_lane_check", lambda rest: len(rest) == 1 and not rest[0].startswith("-")),
+}
 _STATE = {"boundary": False}
 # Directories a write failed in: not retried for the rest of the process.
 _FAILED = set()
@@ -569,10 +579,51 @@ def load_module(name, path, cached=False):
     return module
 
 
+def commit_check(path, args, env=os.environ):
+    """Run a commit check from its module, or return False for the full CLI to run it.
+
+    Only a call of the command's plain form is served here; help, a usage error, a copy
+    without the module or a configuration that cannot be read goes to scripts/nogg, which
+    prints what it always printed. The root and the configuration are read as scripts/nogg
+    reads them, and an error is reported as its main reports one."""
+    spec = COMMIT_CHECKS.get(args[0]) if args else None
+    if spec is None or not spec[2](args[1:]):
+        return False
+    lib = os.path.join(os.path.dirname(os.path.abspath(path)), "lib")
+    required = [spec[0]] + (["ceremony_cli"] if args[0] == "fast-lane-check" else [])
+    if not all(os.path.isfile(os.path.join(lib, f"{name}.py")) for name in required):
+        return False
+    import json, pathlib
+    root = pathlib.Path(env.get("NOGGING_ROOT") or pathlib.Path(path).resolve().parents[1]).resolve()
+    try:
+        cfg = json.loads((root / ".nogging/config.json").read_text())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(cfg, dict):
+        return False
+    boundary()
+    sys.dont_write_bytecode = True
+    install_finder(path)
+    for directory in (lib, os.path.realpath(lib)):
+        if directory not in sys.path:
+            sys.path.insert(0, directory)
+    try:
+        module = importlib.import_module(spec[0])
+        getattr(module, spec[1])(root, cfg, *args[1:])
+    except SystemExit:
+        raise
+    except Exception as exc:
+        print(f"nogg: {exc}", file=sys.stderr)
+        sys.exit(1)
+    return True
+
+
 def main(argv):
     path = argv[1]
     if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]):
         boundary()
+        if commit_check(path, argv[2:]):
+            sys.exit(0)
     with open(path, "rb") as handle:
         source = handle.read()
     if help_only(argv[2:]) and usable_dir(path=path):
