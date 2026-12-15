@@ -812,7 +812,8 @@ previous tip (`git reset --hard <sha>` from an unfenced shell, deliberately).
 fenced or `openspec/` is not writable and the upstream diff touches
 `openspec/`; it catches `git rebase` and `git pull --rebase`. It cannot catch
 `git merge` or `git pull` (git runs no hook before that checkout), and it does
-not run where `core.hooksPath` diverts git away from `.git/hooks`. There the
+not run where a custom `core.hooksPath` (other than `.beads/hooks`, which
+`scripts/install-hooks` composes with) diverts git away from `.git/hooks`. There the
 launch-prompt rule and the detection above are the defence.
 
 **Host recipe: a real read-only mount.** CI cannot exercise the mount. Once per

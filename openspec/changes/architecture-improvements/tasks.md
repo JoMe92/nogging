@@ -2,7 +2,7 @@
 
 ## 1. Compose Nogging checks with Beads hooks
 
-- [ ] TASK-AIM-001 [standard] [security] [~260 loc: security boundary fix] Git runs Beads and Nogging hooks when `.beads/hooks` is active. Installation preserves unknown hooks and leaves custom hook paths unchanged.
+- [x] TASK-AIM-001 [standard] [security] [~260 loc: security boundary fix] Git runs Beads and Nogging hooks when `.beads/hooks` is active. Installation preserves unknown hooks and leaves custom hook paths unchanged.
   Evidence: `docs/architecture.md:537-542`; the SPEC-7ec discovery reproduced one Bead-less, non-conforming commit succeeding with `.beads/hooks` active.
   Tests: medium (temporary Git repositories: actual commit and push hook order, refusal propagation, idempotent install, unsupported custom path and ambiguous-hook refusal without mutation). Check: scripts/install-hooks.test.sh, scripts/cli.test.sh, scripts/hooks/pre-commit.test.sh, scripts/hooks/pre-commit-writer.test.sh, scripts/hooks/commit-msg.test.sh, scripts/pre-rebase-guard.test.sh
 

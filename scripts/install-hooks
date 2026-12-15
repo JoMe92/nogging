@@ -1,13 +1,123 @@
 #!/usr/bin/env bash
+# Install Nogging's Git hooks where Git actually runs them.
+#
+# - Default hook directory (no core.hooksPath, or one that resolves to the
+#   repository's own hooks directory): copy the four hooks there.
+# - core.hooksPath resolves to this checkout's .beads/hooks: compose. Each of
+#   pre-commit, commit-msg, pre-push and pre-rebase keeps its Beads-managed
+#   block (run first, exactly once) and gains one marker-delimited Nogging
+#   block that calls scripts/hooks/<name>. Reinstalling rewrites only that
+#   block. A hook file holding anything else is ambiguous: refuse before any
+#   file or configuration changes.
+# - Any other core.hooksPath: leave it and its files alone, warn.
+# core.hooksPath itself is never changed.
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
-hooks="$root/.git/hooks"
+names=(commit-msg pre-commit pre-push pre-rebase)
 
-install -m 0755 "$root/scripts/hooks/commit-msg" "$hooks/commit-msg"
-install -m 0755 "$root/scripts/hooks/pre-commit" "$hooks/pre-commit"
-install -m 0755 "$root/scripts/hooks/pre-push" "$hooks/pre-push"
-install -m 0755 "$root/scripts/hooks/pre-rebase" "$hooks/pre-rebase"
-echo "Nogging hooks installed."
+nogg_begin='# --- BEGIN NOGGING HOOK v1 ---'
+nogg_end='# --- END NOGGING HOOK ---'
+
+nogg_block() { # nogg_block <name>
+  cat <<EOF
+$nogg_begin
+# Managed by scripts/install-hooks: runs Nogging's $1 check after any Beads
+# hook above. Rerun scripts/install-hooks to update; do not edit this block.
+_nogg_top=\$(git rev-parse --show-toplevel 2>/dev/null) || _nogg_top=
+_nogg_hook="\$_nogg_top/scripts/hooks/$1"
+if [ -z "\$_nogg_top" ] || [ ! -x "\$_nogg_hook" ]; then
+  echo >&2 "Nogging: \$_nogg_hook not found; restore scripts/hooks/ and rerun scripts/install-hooks."
+  exit 1
+fi
+"\$_nogg_hook" "\$@" || exit \$?
+$nogg_end
+EOF
+}
+
+# compose <file> <name>: print the composed hook on stdout, or return 2 when
+# the file holds anything but a shebang, one Beads block and one Nogging block.
+compose() {
+  local file=$1 name=$2 shebang='#!/usr/bin/env sh' beads=''
+  if [[ -e "$file" ]]; then
+    [[ -f "$file" && ! -L "$file" ]] || return 2
+    local parsed
+    parsed=$(awk '
+      function bad() { ok = 0; exit }
+      BEGIN { ok = 1; state = "top"; nb = 0; nn = 0 }
+      NR == 1 && /^#!/ { print "S" $0; next }
+      state == "top" && $0 == "(" && !nb { state = "open"; next }
+      state == "open" && !/^# --- BEGIN BEADS INTEGRATION v[0-9.]+ ---$/ { bad() }
+      state ~ /^(top|open)$/ && /^# --- BEGIN BEADS INTEGRATION v[0-9.]+ ---$/ {
+        if (nb++) bad(); state = "beads"; print "B" $0; next }
+      state == "beads" && /^# --- BEGIN / { bad() }
+      state == "beads" { print "B" $0; if ($0 ~ /^# --- END BEADS INTEGRATION v[0-9.]+ ---$/) state = "close"; next }
+      state == "close" && $0 == ") || exit $?" { state = "top"; next }
+      state == "close" { state = "top" }
+      state == "top" && $0 == "# --- BEGIN NOGGING HOOK v1 ---" { if (nn++) bad(); state = "nogg"; next }
+      state == "nogg" { if ($0 == "# --- END NOGGING HOOK ---") state = "top"; next }
+      state == "top" && /^[ \t]*$/ { next }
+      { bad() }
+      END { if (!ok || (state != "top" && state != "close")) print "X" }
+    ' "$file") || return 2
+    [[ "$parsed" != *$'\n'X && "$parsed" != X ]] || return 2
+    local line
+    while IFS= read -r line; do
+      case $line in
+        S*) shebang=${line#S} ;;
+        B*) beads+="${line#B}"$'\n' ;;
+      esac
+    done <<<"$parsed"
+    case $shebang in
+      '#!/usr/bin/env sh'|'#!/bin/sh'|'#!/usr/bin/env bash'|'#!/bin/bash') ;;
+      *) return 2 ;;
+    esac
+  fi
+  printf '%s\n' "$shebang"
+  # The Beads block runs in a subshell: its own exit cannot skip Nogging's
+  # check, and only a nonzero result stops the hook.
+  [[ -z "$beads" ]] || printf '(\n%s) || exit $?\n' "$beads"
+  nogg_block "$name"
+}
+
+hooks_dir=$(git rev-parse --path-format=absolute --git-path hooks)
+common_hooks="$(git rev-parse --path-format=absolute --git-common-dir)/hooks"
+canon() { realpath -m -- "$1"; }
+
+if [[ "$(canon "$hooks_dir")" == "$(canon "$common_hooks")" ]]; then
+  mkdir -p "$hooks_dir"
+  for n in "${names[@]}"; do
+    install -m 0755 "$root/scripts/hooks/$n" "$hooks_dir/$n"
+  done
+  echo "Nogging hooks installed."
+elif [[ "$(canon "$hooks_dir")" == "$(canon "$root/.beads/hooks")" ]]; then
+  declare -A composed=()
+  refused=0
+  for n in "${names[@]}"; do
+    if out=$(compose "$hooks_dir/$n" "$n"); then
+      composed[$n]=$out
+    else
+      echo "install-hooks: refusing: $hooks_dir/$n is not a recognized Beads or Nogging hook." >&2
+      refused=1
+    fi
+  done
+  if (( refused )); then
+    echo "install-hooks: nothing was changed. Move the custom hook logic out of that file (or remove it) and rerun scripts/install-hooks; see docs/installation.md (core.hooksPath)." >&2
+    exit 1
+  fi
+  mkdir -p "$hooks_dir"
+  for n in "${names[@]}"; do
+    f="$hooks_dir/$n"
+    if [[ ! -f "$f" ]] || [[ "$(cat "$f")" != "${composed[$n]}" ]]; then
+      printf '%s\n' "${composed[$n]}" >"$f.nogg-tmp"
+      chmod 0755 "$f.nogg-tmp"
+      mv -f "$f.nogg-tmp" "$f"
+    fi
+    chmod 0755 "$f"
+  done
+  echo "Nogging hooks installed into .beads/hooks (composed with Beads)."
+else
+  echo "install-hooks: warning: core.hooksPath is $(git config --get core.hooksPath), so Git does not run Nogging's local Git hooks; that path was left unchanged. See docs/installation.md (core.hooksPath) for recovery." >&2
+fi
 
 # A fresh install starts with the OpenSpec write boundary closed: openspec/ is
 # read-only to an execution agent until the first `plan-begin`. Only create the
