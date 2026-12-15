@@ -49,6 +49,16 @@ class Aggregation(unittest.TestCase):
         top = t.slowest_tests(records, NOW, 14, limit=2)
         self.assertEqual([(x["name"], x["seconds"]) for x in top], [("a::x", 9.0), ("b::y", 5.0)])
 
+    def test_failing_suites_rank_by_count_with_the_last_failure(self):
+        bad = lambda *names: {"detail": {"failed_names": list(names)}}
+        records = [rec(3, status="failed", **bad("a.test.sh", "b.test.sh")), rec(1, status="failed", **bad("b.test.sh")),
+                   rec(2, status="failed", **bad("c.test.sh")), rec(0, status="failed", **bad("b.test.sh")),
+                   rec(30, status="failed", **bad("a.test.sh")), rec(0, **bad("a.test.sh"))]
+        rows = t.failing_suites(records, NOW, 14)
+        self.assertEqual([(r["name"], r["failures"]) for r in rows], [("b.test.sh", 3), ("c.test.sh", 1), ("a.test.sh", 1)])
+        self.assertEqual(rows[0]["last_failed_at"], records[3]["at"])
+        self.assertEqual(t.failing_suites(records, NOW, 14, limit=1)[0]["name"], "b.test.sh")
+
     def test_full_runs_list_trigger_and_reason(self):
         records = [rec(1, "full", 500, trigger="allow-full", reason="migration", session="s1", role="lead"),
                    rec(1, "bead", 50), rec(1, "full", 0, status="refused", trigger="none")]
@@ -143,7 +153,11 @@ class Rendering(unittest.TestCase):
         records = [rec(0, "bead", 100, over_budget=True), rec(9, "bead", 50)]
         doc = t.build_report(records, NOW, 14, beads=[{"message": "Bead X: 3000 test lines, above"}])
         text = "\n".join(t.render_report(doc))
-        for needle in ("2026-10-31", "bead", "week over week", "Bead X: 3000 test lines"):
+        records.append(rec(0, "commit", 5, status="failed", detail={"failed_names": ["scripts/x.test.sh"]}))
+        doc = t.build_report(records, NOW, 14, beads=[{"message": "Bead X: 3000 test lines, above"}])
+        text = "\n".join(t.render_report(doc))
+        for needle in ("2026-10-31", "bead", "week over week", "Bead X: 3000 test lines",
+                       "most often failing suites", "1 failure   last 2026-10-31", "scripts/x.test.sh"):
             self.assertIn(needle, text)
 
     def test_stage_seconds_sum_runs_per_bead_and_stage(self):

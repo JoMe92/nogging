@@ -24,6 +24,7 @@ DEFAULT_DAYS = 14
 TREND_DAYS = 7
 MIN_TREND_RUNS = 3
 SLOWEST_LISTED = 10
+FAILING_LISTED = 10
 EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 
 
@@ -98,6 +99,25 @@ def slowest_tests(records, now, days, limit=SLOWEST_LISTED):
                 best[test["name"]] = {"name": test["name"], "seconds": test["seconds"],
                                       "stage": record.get("stage"), "at": record.get("at")}
     return sorted(best.values(), key=lambda t: (-t["seconds"], t["name"]))[:limit]
+
+
+def failing_suites(records, now, days, limit=FAILING_LISTED):
+    """The most often failing suites of the window: each failed run's named
+    suites, counted per name, with the time of its last failure."""
+    start, end = window_start(now, days), now + dt.timedelta(microseconds=1)
+    seen = {}
+    for record in runs_between(records, start, end):
+        if record.get("status") != "failed":
+            continue
+        for name in dict.fromkeys(record.get("failed_names") or []):
+            row = seen.setdefault(name, {"name": name, "failures": 0, "last_failed_at": None})
+            row["failures"] += 1
+            if row["last_failed_at"] is None or when(record) > when({"at": row["last_failed_at"]}):
+                row["last_failed_at"] = record.get("at")
+    rows = sorted(seen.values(), key=lambda r: r["name"])
+    rows.sort(key=lambda r: when({"at": r["last_failed_at"]}), reverse=True)
+    rows.sort(key=lambda r: r["failures"], reverse=True)
+    return rows[:limit]
 
 
 def full_runs(records, now, days):
@@ -360,6 +380,7 @@ def build_report(records, now, days, beads=(), current=None):
     return {"baseline": comparable_full(records, current, now),"schema": SCHEMA, "as_of": now.astimezone(dt.timezone.utc).replace(microsecond=0).isoformat(),
             "days": days, "window_from": start.date().isoformat(), "records": len(records),
             "daily": daily_rows(records, now, days), "slowest": slowest_tests(records, now, days),
+            "failing": failing_suites(records, now, days),
             "full_runs": full_runs(records, now, days), "week_over_week": week_over_week(records, now),
             "beads": list(beads)}
 
@@ -387,6 +408,10 @@ def render_report(doc):
     if doc["slowest"]:
         lines.append("slowest tests")
         lines.extend(f"  {t['seconds']:>7.1f} s  {t['name']}  ({t['stage']})" for t in doc["slowest"])
+    if doc.get("failing"):
+        lines.append("most often failing suites")
+        lines.extend(f"  {f['failures']:>4} failure{'s' if f['failures'] != 1 else ' '}  last {f['last_failed_at']}  "
+                     f"{f['name']}" for f in doc["failing"])
     if doc["full_runs"]:
         lines.append("full runs")
         for run in doc["full_runs"]:

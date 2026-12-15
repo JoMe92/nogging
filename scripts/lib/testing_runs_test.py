@@ -94,8 +94,29 @@ class Timings(Base):
                                   "slowest": [{"name": "b.test.sh", "seconds": 2.0},
                                               {"name": "a.test.sh", "seconds": 1.5}]})
 
+    def test_outcomes_name_the_failed_suites(self):
+        detail = r.parse_timings(self.write("t.tsv", "1.5\ta.test.sh\tfail\n2\tb.test.sh\tpass\n"))
+        self.assertEqual(detail, {"tests": 2, "failed_tests": 1, "skipped_tests": None,
+                                  "slowest": [{"name": "b.test.sh", "seconds": 2.0},
+                                              {"name": "a.test.sh", "seconds": 1.5}],
+                                  "failed_names": ["a.test.sh"]})
+
+    def test_an_outcome_on_only_some_lines_counts_no_failures(self):
+        detail = r.parse_timings(self.write("t.tsv", "1\ta\tfail\n2\tb\n"))
+        self.assertIsNone(detail["failed_tests"])
+        self.assertNotIn("failed_names", detail)
+
+    def test_a_truncated_file_is_no_detail_and_the_status_stands(self):
+        for text in ("1\ta\tpass\n2\tb\tfa", "1\ta\tpass\n2\tb\tfail"):
+            with self.subTest(text=text):
+                self.assertIsNone(r.parse_timings(self.write("t.tsv", text)))
+        step = {"junit": str(self.dir / "none.xml"), "timings": self.write("t.tsv", "1\ta\tfail\n2")}
+        record = r.build_record(stage="changed", trigger="agent", status="failed", exit_code=1,
+                                detail=r.read_detail([step]))
+        self.assertEqual((record["status"], record["exit"], record["failed_names"]), ("failed", 1, []))
+
     def test_a_broken_result_file_is_no_detail(self):
-        for text in ("1.5 a.test.sh\n", "x\ta\n", "1\t\n", "nan\ta\n", "-1\ta\n", "1\ta\nbroken\n", ""):
+        for text in ("1\ta\tmaybe\n", "1\ta\tpass\textra\n", "1.5 a.test.sh\n", "x\ta\n", "1\t\n", "nan\ta\n", "-1\ta\n", "1\ta\nbroken\n", ""):
             with self.subTest(text=text):
                 self.assertIsNone(r.parse_timings(self.write("t.tsv", text)))
 
