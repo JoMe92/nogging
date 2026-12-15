@@ -55,9 +55,9 @@ fi
 if [ -n "${NOGG_STARTUP_LOG:-}" ]; then
   exec python3 -c '
 import os, pathlib, subprocess, sys
-from importlib.machinery import SourceFileLoader
 wrapper = pathlib.Path(sys.argv[1]).resolve()
-m = SourceFileLoader("nogg_startup", str(wrapper.parent / "nogg")).load_module()
+import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(str(wrapper.parent / "nogg")), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+m = _L.load_module("nogg_startup", str(wrapper.parent / "nogg"))
 log = pathlib.Path(os.environ["NOGG_STARTUP_LOG"])
 env = os.environ.copy()
 env.pop("NOGG_STARTUP_LOG", None)
@@ -367,8 +367,8 @@ CODEX_ID
     }
     policy=$(python3 - "$repo_root/scripts/nogg" "$(pwd)" "$network" <<'POLICY'
 import json, sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("nogg_policy", sys.argv[1]).load_module()
+import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(sys.argv[1]), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+m = _L.load_module("nogg_policy", sys.argv[1])
 print(json.dumps(m.codex_sandbox_policy(sys.argv[2], network=sys.argv[3] == "on")))
 POLICY
     ) || exit 2
@@ -416,8 +416,8 @@ POLICY
     if [ "$no_commands" -eq 1 ]; then
       command_features=$(python3 - "$repo_root/scripts/nogg" "$(pwd)" "$model" <<'NO_COMMANDS'
 import sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("nogg_no_commands", sys.argv[1]).load_module()
+import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(sys.argv[1]), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+m = _L.load_module("nogg_no_commands", sys.argv[1])
 try:
     print("\n".join(m.verify_codex_no_commands(sys.argv[2], sys.argv[3])))
 except RuntimeError as exc:
@@ -475,8 +475,8 @@ AGY_ID
     # Repeat the preflight at dispatch so direct wrapper calls also fail closed.
     python3 - "$repo_root/scripts/nogg" "$(pwd)" "$approval" <<'AGY_CHECK'
 import sys
-from importlib.machinery import SourceFileLoader
-m = SourceFileLoader("nogg_agy_launch", sys.argv[1]).load_module()
+import types as _t; _p = __import__("os").path.join(__import__("os").path.dirname(sys.argv[1]), "lib", "nogg_launch.py"); _L = _t.ModuleType("nogg_launch"); _L.__file__ = _p; exec(compile(open(_p, "rb").read(), _p, "exec"), _L.__dict__)
+m = _L.load_module("nogg_agy_launch", sys.argv[1])
 try:
     m.prepare_antigravity_trust(sys.argv[2], sys.argv[3])
 except RuntimeError as exc:
