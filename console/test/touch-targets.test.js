@@ -102,3 +102,15 @@ test('Graph controls are 44 px', () => {
   assert.equal(at('.graph-text > summary', 'min-height'), 'var(--target)');
   assert.equal(at('.graph-roadmap-link[hidden]', 'display'), 'none', 'a hidden link stays hidden');
 });
+
+test('Chat Kopieren controls stay 44 px and code scrolls without wrapping at 432 px, 360 px and desktop', () => {
+  for (const width of [360, 432, 1280]) {
+    const at = rulesAt(width, ...SHARED, 'views/chat.css');
+    assert.equal(at('.chat-copy', 'min-height'), 'var(--target)', `${width} px: copy is 44 px high`);
+    assert.equal(at('.chat-copy', 'min-width'), 'var(--target)', `${width} px: copy is 44 px wide`);
+    assert.equal(at('.chat-code', 'white-space'), 'pre', `${width} px: block code does not wrap`);
+    assert.equal(at('.chat-code', 'overflow-x'), 'auto', `${width} px: block code scrolls sideways`);
+    assert.equal(at('.chat-code-command > .chat-code-inline', 'overflow-x'), 'auto', `${width} px: inline command scrolls`);
+    assert.equal(at('.chat-code', 'min-width'), '0', `${width} px: block code may shrink beside its button`);
+  }
+});
