@@ -1,10 +1,11 @@
 // The login view. A login link is `http://<addr>:<port>/#login=<code>`: the code rides in the
 // fragment, so it never reaches a server log or a Referer. This view reads it, removes it
 // from the address with history.replaceState before anything else happens, posts it once to
-// /api/v1/login, and opens the Cockpit when the Console answers with a session cookie.
+// /api/v1/login, and opens the remembered Chat route (or home) when the Console answers with a session cookie.
 import { registerView } from './router.js';
 import { clear, el } from './dom.js';
 import { actionable, button } from './components.js';
+import { takeChatReturn } from './chat-access.js';
 
 /** A code as `nogg console login` prints it: 43 characters of unpadded base64url. */
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -127,7 +128,10 @@ registerView('login', {
     redeem(code).then((status) => {
       const outcome = loginOutcome(status);
       if (!outcome) {
-        if (active === token) window.location.hash = '#/';
+        // Back to the Chat route an ended login interrupted, if any; otherwise the home page.
+        let back = null;
+        try { back = takeChatReturn(window.sessionStorage); } catch { /* no session storage */ }
+        if (active === token) window.location.hash = back ?? '#/';
         return;
       }
       if (active === token) {

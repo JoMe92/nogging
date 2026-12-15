@@ -3,12 +3,13 @@
 // separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
 // session page has a composer.
 import { registerView } from '../router.js';
-import { el } from '../dom.js';
+import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
 import { createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { createReplyFlow } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
+import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
 let leaveChat = null;
@@ -17,8 +18,23 @@ async function getJson(path) {
   const response = await fetch(path, { headers: { Accept: 'application/json' } });
   let body = null;
   try { body = await response.json(); } catch { /* a bad source answer becomes a readable error */ }
-  if (!response.ok || !body?.data) return { error: body?.error?.message ?? 'the Console answered ' + response.status };
+  if (!response.ok || !body?.data) {
+    return { status: response.status, code: body?.error?.code, error: body?.error?.message ?? 'the Console answered ' + response.status };
+  }
   return { data: body.data };
+}
+
+/** An ended login: keep the selected Chat route for after login, then open the login page. */
+function toLogin() {
+  try {
+    rememberChatReturn(globalThis.window?.sessionStorage, globalThis.window?.location?.hash);
+    globalThis.window.location.hash = '#/login';
+  } catch { /* the notice below still links to login */ }
+}
+
+/** A notice that a non-loopback plain-HTTP page cannot carry phone access; loopback stays as is. */
+function transportNotice() {
+  return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
 }
 
 registerView('chat', {
@@ -28,9 +44,20 @@ registerView('chat', {
       const status = el('p', { role: 'status' }, message('chat.finding'));
       container.append(pageHeading(message('chat.heading')), status);
       let closed = false;
-      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => response.ok ? response.json() : null)
+      const loginRequired = () => {
+        status.textContent = message('chat.loginNeeded');
+        container.append(chatStateNotice('login'));
+        toLogin();
+      };
+      const insecure = transportNotice();
+      if (insecure) container.append(insecure);
+      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => {
+        if (response.status === 401) return 'login';
+        return response.ok ? response.json() : null;
+      })
         .then(async (answer) => {
           if (closed) return;
+          if (answer === 'login') { loginRequired(); return; }
           const candidates = [...(answer?.data?.groups?.orchestrator ?? [])]
             .filter((session) => typeof session?.name === 'string')
             .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''));
@@ -38,6 +65,7 @@ registerView('chat', {
             try {
               const response = await fetch('/api/v1/chat/' + encodeURIComponent(session.name), { headers: { Accept: 'application/json' } });
               if (response.ok && !closed) { window.location.hash = '#/chat/' + encodeURIComponent(session.name); return; }
+              if (response.status === 401 && !closed) { loginRequired(); return; }
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
@@ -53,9 +81,10 @@ registerView('chat', {
     const name = params.name;
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
     const body = el('div', { class: 'chat-body' });
+    const notices = el('div', { class: 'chat-notices' });
     container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
       pageHeading(message('chat.title')), el('p', { class: 'chat-read-only-note' }, message('chat.readOnly')),
-      status, body);
+      status, ...[transportNotice()].filter(Boolean), notices, body);
     let closed = false;
     let timer = null;
     let onVisibilityChange = null;
@@ -63,6 +92,26 @@ registerView('chat', {
     let identity = null;
     let reading = false;
     const say = (text) => { status.textContent = text; };
+    /** One current notice; a later read replaces or clears it. */
+    const show = (node) => { clear(notices); if (node) notices.appendChild(node); };
+    const stopPolling = () => { if (timer !== null) clearInterval(timer); timer = null; };
+    const failed = (result, onRetry) => {
+      const state = chatAccessState(result);
+      if (state === 'login') { stopPolling(); say(message('chat.loginNeeded')); show(chatStateNotice('login')); toLogin(); return state; }
+      show(chatStateNotice(state, { onRetry, detail: state === 'unavailable' ? result.error : undefined }));
+      return state;
+    };
+    /** Cursor recovery: re-read the bounded snapshot; read state only moves once it arrives. */
+    const recover = async () => {
+      try {
+        const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+        if (closed) return;
+        if (snapshot.error) { failed(snapshot, recover); return; }
+        panel.apply({ ...snapshot.data, reset: true });
+        show(null);
+        say(message('chat.connected'));
+      } catch { if (!closed) failed({ offline: true }, recover); }
+    };
     const persist = (cursor) => {
       if (!identity) return;
       try { writeChatCursor(window.localStorage, identity, cursor); } catch { /* unread state is optional */ }
@@ -75,19 +124,20 @@ registerView('chat', {
         const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
         const result = await getJson(path);
         if (closed) return;
-        if (result.error) { say(message('chat.refreshError', { error: result.error })); return; }
+        if (result.error) {
+          const state = failed(result, chatAccessState(result) === 'stale' ? recover : poll);
+          if (state !== 'login') say(message('chat.refreshError', { error: result.error }));
+          return;
+        }
         if (result.data.reset) {
-          const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
-          if (closed) return;
-          if (snapshot.error) { say(message('chat.refreshError', { error: snapshot.error })); return; }
-          panel.apply({ ...snapshot.data, reset: true });
-          say(message('chat.connected'));
+          await recover();
         } else {
           panel.apply(result.data);
+          show(null);
           say(message('chat.polling'));
         }
       } catch {
-        if (!closed) say(message('chat.refreshOffline'));
+        if (!closed) { say(message('chat.refreshOffline')); failed({ offline: true }, poll); }
       } finally { reading = false; }
     };
 
@@ -97,10 +147,12 @@ registerView('chat', {
         if (closed) return;
         if (result.error) {
           say('');
-          body.appendChild(errorState({ title: message('chat.unavailable'), text: result.error,
-            hint: message('chat.hint') }));
+          if (failed(result, retryLoad) === 'unavailable') {
+            body.appendChild(errorState({ title: message('chat.unavailable'), text: result.error, hint: message('chat.hint') }));
+          }
           return;
         }
+        show(null);
         identity = result.data.identity;
         let storage = null;
         try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
@@ -126,10 +178,12 @@ registerView('chat', {
       } catch {
         if (!closed) {
           say('');
-          body.appendChild(errorState({ title: message('chat.unavailable'), text: message('chat.readFailure') }));
+          failed({ offline: true }, retryLoad);
         }
       }
     };
+    /** Retry of a first read that failed: nothing was shown, so it starts over. */
+    const retryLoad = () => { if (closed) return; show(null); say(message('chat.loading')); void load(); };
     leaveChat?.();
     leaveChat = () => {
       closed = true;
