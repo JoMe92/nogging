@@ -1,33 +1,32 @@
-# Copy commands from Console chat
+# Console chat that feels like Claude
 
 ## Why
 
-Commands from agents are difficult to select and copy on a phone. In particular,
-long shell commands can wrap across lines, and selecting a command can include
-nearby explanation or omit part of the command.
+A real phone review at 432 CSS px over HTTPS found that Console chat does not
+yet feel like a usable conversation. Markdown syntax appears literally,
+floating navigation covers message text, message bubbles feel heavy, and the
+step-up code field can be mistaken for the message composer.
 
 ## What Changes
 
-- Render Markdown inline code and fenced code blocks as visually distinct,
-  monospace, horizontally scrollable text that does not wrap mid-command.
-- Add one-tap **Kopieren** controls to every fenced code block and to inline
-  code that looks like a shell command.
-- Use the clipboard API when it works; otherwise select only the code text so
-  it can be copied manually, including over plain HTTP. Show a short **Kopiert**
-  confirmation.
-- Keep all transcript content inert. Render with text nodes only; do not make
-  Markdown links, HTML, or runnable controls from transcript text.
-- Keep command copying separate from message sending and every session action.
+- Render a safe Markdown subset for paragraphs, line breaks, inline code,
+  fenced code blocks, bold and italic text, and ordered or unordered lists.
+- Make code easy to copy, keep jump controls out of message text, and give
+  owner and agent messages a calm, readable visual hierarchy.
+- Make the step-up code entry visually distinct and compact while keeping the
+  message composer visible in its separate, gated area.
+- Recheck screenshots using synthetic data at 432 × 900 and 360 × 760.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `console-chat` — format code in chat and make commands easy to copy without
-  interpreting transcript content.
+- `console-chat` — render safe Markdown, improve message and navigation
+  presentation, and distinguish code entry from the message composer.
 
 ## Impact
 
-Console chat rendering and styles, rendered UI tests, and `docs/console.md`.
-No transcript API, authentication, send, session, dispatch, loop, session-wake,
-voice-output, or Researcher changes.
+Console chat and Reply presentation, rendered UI tests, `docs/console.md`, and
+an unsigned screenshot re-acceptance report. No send, authentication,
+transcript API, session authority, unread cursor, dispatch, loops, session wake,
+speech output or Researcher changes.

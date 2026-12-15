@@ -1,83 +1,122 @@
-# Design: copyable code in Console chat
+# Design: calm, copyable Console chat
 
 ## Context
 
-Chat transcripts contain untrusted text from supervised agents. The Console
-currently displays messages as plain text and offers a separate protected
-Reply flow. Owners need to copy shell commands on desktop and phone without
-turning transcript content into markup, links, messages, or session controls.
+The 2026-12-15 phone review at 432 CSS px over HTTPS found four presentation
+problems: Markdown is shown literally, jump controls cover or displace chat
+content, both senders use heavy bordered cards, and the step-up code field
+looks like the message composer. Transcript messages are untrusted agent text;
+the existing Reply flow and its authentication and delivery checks are
+separate from transcript display.
 
 ## Goals and non-goals
 
-**Goals:** show Markdown inline code and fenced blocks clearly, make each
-command easy to copy, preserve exact displayed code text, and keep copying
-usable when the page is not in a secure context.
+**Goals:** make the transcript read like a calm chat on desktop and phone,
+render useful Markdown safely, make commands easy to copy, keep navigation out
+of message text, and make code entry unmistakably different from message
+composition.
 
-**Non-goals:** execute or submit commands; add message, authentication,
-clipboard-permission, transcript API, unread-cursor or session behavior; render
-Markdown links, HTML, images or other formatting; add speech output or a
-Researcher role; change dispatch, loops or session wake.
+**Non-goals:** execute or send a copied command; change transcript reads,
+unread state, the read cursor, authentication, step-up, confirmation or
+delivery; add Markdown links, images or HTML; add speech output or a Researcher
+role; change dispatch, loops or session wake.
 
 ## Decisions
 
-### 1. Parse only inline code and fenced code
+### 1. Render a small Markdown subset as safe DOM
 
-Recognize standard single-backtick inline spans and triple-backtick fenced
-blocks. Render the code in distinct monospace elements with horizontal
-overflow, preserved whitespace and no wrapping. Do not interpret other
-Markdown. In particular, link syntax and HTML-looking text stay ordinary
-transcript text. Use text nodes for every message part; never use an HTML sink.
+Render paragraphs, explicit line breaks, inline code, fenced code blocks, bold
+and italic emphasis, and ordered or unordered lists. Build elements and text
+nodes from parsed source; use `textContent` for all transcript text. Never use
+`innerHTML`, render HTML passthrough, create links or images, or turn transcript
+text into controls. Unsupported Markdown syntax, including link syntax, stays
+visible as inert text. Apply the existing transcript bounds and unsafe-control
+sanitization before rendering.
 
-Give every fenced block a **Kopieren** button. Give inline spans a button when
-their trimmed text starts with `!`, `$`, `./`, `../` or `/`, or has a command
-word followed by whitespace and arguments. Other inline code remains formatted
-but has no copy control.
+Render code in visually distinct monospace elements with preserved spaces,
+horizontal scrolling and no wrapping. Every fenced block gets a **Kopieren**
+button. Inline code gets one if its trimmed text starts with `!`, `$`, `./`,
+`../` or `/`, or has a command word followed by arguments. Other inline code
+remains formatted without a copy action. Buttons stay outside code text.
 
-### 2. Keep the rendered and copied code identical
+### 2. Copy by clipboard or exact text selection
 
-Apply the existing transcript text bounds and unsafe-control sanitization
-before displaying code. Copy exactly the displayed body, excluding Markdown
-delimiters and any fence language label. Preserve spaces and line breaks. Put
-the button outside the code element so selecting or copying the element's text
-never includes the button label.
+After a deliberate button action, use `navigator.clipboard.writeText` when it
+is available. On plain HTTP, when the API is unavailable, or when writing is
+denied, select only that code element's contents so the owner can use the
+browser or phone's normal copy action. Copy only the displayed code text,
+excluding Markdown delimiters and fence labels; preserve its spaces and line
+breaks. Both paths show a short **Kopiert** confirmation, keep focus stable,
+and do not move the transcript. Do not request new permissions, copy
+automatically, execute, submit, log or persist the code.
 
-### 3. Use clipboard access, then a selection fallback
+### 3. Put jump controls outside the reading surface
 
-On a deliberate button activation, use `navigator.clipboard.writeText` when
-available. If the page is insecure, the API is absent, or the write fails,
-select only that code element's contents so the owner can copy it with the
-browser or phone's normal selection action. Show the short **Kopiert** status
-and keep focus and transcript position stable. Do not request new permissions,
-copy automatically, execute, submit, log or persist the code.
+Remove the separate row that pushes the transcript down. Keep **Zum Anfang**
+in the compact conversation header. Place **Zur neuesten Nachricht** in a
+reserved lower corner of the transcript as a small round floating button. Show
+it only when the reader is not at the bottom. The reserved corner and adequate
+inset keep it clear of every bubble. Preserve the existing cursor behavior.
 
-### 4. Keep code usable on a phone
+### 4. Give agent and owner messages different weight
 
-Code elements scroll horizontally and never wrap mid-token. Copy controls
-remain reachable next to their code and have a minimum 44 px touch target at
-desktop and 360 × 760 phone sizes. A short rendered-browser acceptance checks
-both viewports and confirms that horizontal code scrolling does not move the
-transcript or its existing unread cursor.
+Agent messages use the full available message width without heavy borders or a
+side bar. Owner messages use a compact, right-aligned bubble. Sender and time
+remain visible in small subdued text. Use comfortable line length and spacing
+that work at desktop and 360 CSS px phone widths. Preserve the existing
+content order, source times, unread marker and selection behavior.
 
-### 5. Preserve every existing chat boundary
+### 5. Make the step-up entry compact and unmistakable
 
-This is a display-only action. Do not change transcript selection, bounded
-reads, the CCU-004 read cursor, authentication, enrolled-device checks, step-up,
-send confirmation, send delivery, or session authority. A copied command is
-never sent to an agent by Chat.
+Keep the existing step-up mechanism exactly as it is. Use a short input sized
+for the current one-time code or pasted link, with a clear label identifying
+it as the Console confirmation code. Do not style it like a multiline chat
+composer. Keep a separate, visible message-composer area in the chat dock; it
+remains locked until the current step-up succeeds. Keep the current cancel,
+submit, verification and confirmation outcomes unchanged.
+
+### 6. Verify screenshots with synthetic conversation data
+
+Recheck desktop and phone renderings at 432 × 900 and 360 × 760. Include long
+inline and fenced commands, bold and italic text, lists, multiple senders,
+unread messages and the open step-up state. Use synthetic text only; do not
+capture a real transcript, login code, device identifier or network address.
+Keep the acceptance report unsigned.
+
+## Task sequence and explicit dependencies
+
+- `TASK-CCC-001` adds the safe Markdown and copyable-code rendering.
+- `TASK-CCC-002` relocates the jump controls after the renderer is stable.
+- `TASK-CCC-003` restyles the message bubbles after the transcript layout is
+  settled.
+- `TASK-CCC-004` makes the step-up presentation clear without changing its
+  mechanism.
+- `TASK-CCC-005` records screenshot re-acceptance after all four UI slices.
+
+Each UI task shares the chat rendering or style surface with its predecessor,
+so the implementation tasks are explicitly serialized. Screenshot acceptance
+depends on each of them.
+
+## Open Product Proposal
+
+The Product Owner may consider whether a phone can confirm a message without
+opening a terminal. This is only a proposal for a separate decision; this
+change keeps the current step-up mechanism and requires no new phone-confirm
+path.
 
 ## Risks and trade-offs
 
-- An agent can include a dangerous shell command → keep it visibly inert and
-  require a separate owner action; Chat never runs it.
-- Command-like inline text is ambiguous → use the explicit prefixes and
-  command-with-arguments rule above, and leave other inline code without a
-  copy button.
-- Clipboard access can fail on plain HTTP → select only the code body and
-  leave it ready for the browser's manual copy action.
-- Adding controls beside inline code can crowd a narrow message → keep them
-  compact, meet the 44 px target and verify the phone viewport.
+- Markdown parsing can expose hostile content if treated as HTML → create only
+  allow-listed elements and text nodes; hostile tags and link syntax stay
+  literal.
+- A copied command can be unsafe → keep it visible and inert, and require a
+  separate owner action; Chat never runs it.
+- Inline copy buttons add controls to narrow lines → keep buttons compact and
+  confirm their target size and reachability in both phone screenshots.
+- A visible but locked composer could be mistaken as ready → label its gated
+  state clearly and keep it separate from the code field.
 
 ## Migration
 
-No persisted data or API change. Existing transcript messages continue to
-render; supported code spans and blocks gain formatting and copy controls.
+No persisted data or API change. Existing transcripts retain their order,
+message bounds, sender, source time and read state.
