@@ -1,12 +1,15 @@
-// "Wartet auf dich" (console-mobile-chat-first TASK-CMF-002, design 2): what in the attention read
-// still needs the Product Owner, one row per Bead. This is a presentation rule only: it reads the
-// `data` of /api/v1/attention (and, when the page has it, of /api/v1/delivery), writes nothing and
-// changes no producer. Owner decisions, reviews and failures that need an owner stay; internal
-// restart steps, resolved work, watch-only items and blocked signals of a session that a newer
-// session of the same Bead replaced are left out. A dismissal is kept in this browser only and
-// holds until the row's source revision changes.
+// "Wartet auf dich" (console-mobile-chat-first TASK-CMF-002, design 2; console-agentic-ux
+// TASK-CAX-001): the one list of what still needs the Product Owner, one row per Bead or ticket.
+// This is a presentation rule only: it reads the `data` of /api/v1/attention, of /api/v1/delivery
+// and of /api/v1/tickets (the review-stage tickets the Reviews page read), writes nothing and
+// changes no producer. Owner decisions, results to review and failures that need an owner stay;
+// internal restart steps, resolved work, watch-only items and blocked signals of a session that a
+// newer session of the same Bead replaced are left out. A dismissal holds until the row's source
+// revision changes, a deferral until its return time (waiting-dismiss.js keeps them).
 import { attentionRows } from './cockpit-model.js';
-import { message } from './messages.js';
+import { message, relativeAgeText } from './messages.js';
+import { reviewCandidates } from './workspace-review.js';
+import { formatAge } from './format.js';
 
 /** The attention groups that ask something of the owner; `watch` items only inform. */
 export const OWNER_GROUPS = Object.freeze(['decision', 'review', 'problem']);
@@ -90,8 +93,10 @@ export function isOwnerAction(item, facts) {
  * @param {{items?: unknown[]} | null | undefined} attention the `data` of `attention`
  * @param {{sections?: object} | null | undefined} delivery the `data` of `delivery`, when read
  * @param {number} nowMs
+ * @param {{tickets?: unknown[]} | null | undefined} [board] the `data` of `tickets`, when read:
+ *   its open tickets at stage review become "result to review" actions of their row
  */
-export function waitingRows(attention, delivery, nowMs) {
+export function waitingRows(attention, delivery, nowMs, board = null) {
   const items = asArray(attention?.items).filter((item) => item && typeof item === 'object');
   const newest = new Map();
   for (const item of items) {
@@ -123,6 +128,19 @@ export function waitingRows(attention, delivery, nowMs) {
     if (!row.actions.some((known) => known.key === action.key && known.text === action.text)) row.actions.push(action);
     rows.set(key, row);
   });
+  for (const ticket of reviewCandidates(board?.tickets, 50)) {
+    const key = `bead:${ticket.id}`;
+    const age = formatAge(ticket.updatedAt, nowMs);
+    const action = {
+      key: `ticket-review:${ticket.id}`, kind: 'ticket-review', label: message('waiting.review'),
+      text: ticket.title ? `${message('waiting.ticketReview')}: ${ticket.title}` : message('waiting.ticketReview'),
+      detail: null, href: `#/ticket/${encodeURIComponent(ticket.id)}`, level: 'act', since: ticket.updatedAt || null,
+      ageText: age ? relativeAgeText(age) : '', revision: ['ticket-review', ticket.id, ticket.updatedAt].join('|'),
+    };
+    const row = rows.get(key) ?? { key, bead: ticket.id, href: action.href, actions: [] };
+    row.actions.push(action);
+    rows.set(key, row);
+  }
   return [...rows.values()].map((row) => {
     const labels = [...new Set(row.actions.map((action) => action.label))];
     return {
@@ -130,18 +148,48 @@ export function waitingRows(attention, delivery, nowMs) {
       label: labels.join(' · '),
       title: row.bead ?? row.actions[0].text,
       level: row.actions.some((action) => action.level === 'act') ? 'act' : 'watch',
-      revision: row.actions.map((action) => action.revision).sort().join('\n'),
+      revision: row.actions.map((action) => action.revision).sort().join(' ; '),
     };
   });
 }
 
-/** The rows the owner has not dismissed at their current revision. */
-export function visibleRows(rows, dismissed) {
-  const map = dismissed instanceof Map ? dismissed : new Map();
-  return rows.filter((row) => map.get(row.key) !== row.revision);
+/**
+ * Whether one stored entry hides a row now. An entry is the revision string of a dismissal (the
+ * form a browser kept before TASK-CAX-001) or `{revision, until}`: it hides the row while the
+ * row's revision is unchanged and, for a deferral, until its return time.
+ */
+export function hides(entry, row, nowMs = Date.now()) {
+  if (typeof entry === 'string') return entry === row.revision;
+  if (!entry || typeof entry !== 'object' || entry.revision !== row.revision) return false;
+  if (entry.until === null || entry.until === undefined) return true;
+  const until = Date.parse(entry.until);
+  return Number.isFinite(until) && until > nowMs;
 }
 
-/** The phone count: the visible, non-dismissed rows of one attention read. */
-export function waitingCount(attention, delivery, dismissed, nowMs) {
-  return visibleRows(waitingRows(attention, delivery, nowMs), dismissed).length;
+/** The rows the owner has not dismissed at their current revision nor deferred past now. */
+export function visibleRows(rows, dismissed, nowMs = Date.now()) {
+  const map = dismissed instanceof Map ? dismissed : new Map();
+  return rows.filter((row) => !hides(map.get(row.key), row, nowMs));
+}
+
+/** The phone count: the visible rows of one reading. */
+export function waitingCount(attention, delivery, dismissed, nowMs, board = null) {
+  return visibleRows(waitingRows(attention, delivery, nowMs, board), dismissed, nowMs).length;
+}
+
+const REVIEW_KINDS = new Set(['ticket-review', 'result-awaits-review']);
+
+/**
+ * The key of the row an old address opens expanded (#/inbox/<kind>/<ref>, #/reviews), or null:
+ * the row with that report's action, else that Bead's row; for Reviews the first row to review.
+ * @param {object[]} rows @param {{kind?: string, ref?: string, focus?: string}} params
+ */
+export function expandedKey(rows, params) {
+  if (params?.kind && params?.ref) {
+    const wanted = `${params.kind}:${params.ref}`;
+    const row = rows.find((entry) => entry.actions.some((action) => action.key === wanted)) ?? rows.find((entry) => entry.key === `bead:${params.ref}`);
+    return row?.key ?? null;
+  }
+  if (params?.focus === 'reviews') return rows.find((entry) => entry.actions.some((action) => REVIEW_KINDS.has(action.kind)))?.key ?? null;
+  return null;
 }

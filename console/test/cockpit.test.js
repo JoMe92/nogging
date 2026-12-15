@@ -15,7 +15,7 @@ globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
 const { needsYouNodes, cockpitMenu } = await import('../web/views/cockpit.js');
 const { developmentNodes, eligibleNodes, resultNodes, deepLinkNodes } = await import('../web/views/cockpit-overview.js');
-const { attentionFeed, deliveryFeed, healthFeed, roadmapFeed } = await import('../web/attention-feed.js');
+const { attentionFeed, deliveryFeed, healthFeed, roadmapFeed, ticketsFeed } = await import('../web/attention-feed.js');
 const overviewModel = await import('../web/overview-model.js');
 await import('../web/views/agents.js');
 
@@ -336,14 +336,17 @@ test('Today reads each source once, keeps working when health fails and links a 
     assert.match(text, /Systemzustand ist nicht verfügbar/, 'the failing source is said in words');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');
-    assert.deepEqual(['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/roadmap'], [...new Set(calls)].sort(), 'one read per source');
-    assert.equal(calls.length, 4, 'one read each, shared by every section');
+    // TASK-CAX-001: the review-stage tickets, the Pi search approvals and the owner's dismissals join the list.
+    const sources = ['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/pi-search', '/api/v1/planner/owner/waiting', '/api/v1/roadmap', '/api/v1/tickets'];
+    assert.deepEqual(sources, [...new Set(calls)].sort(), 'one read per source');
+    assert.equal(calls.length, sources.length, 'one read each, shared by every section');
     const decision = findAll(container.children, (n) => n.tag === 'a').map((a) => a.getAttribute('href')).find((href) => href === '#/ticket/SPEC-cd34');
     assert.equal(parseRoute(decision).view, 'ticket', 'a decision opens its ticket');
     assert.deepEqual(parseRoute(decision).params, { id: 'SPEC-cd34' });
   } finally {
     view.leave();
     attentionFeed.stop();
+    ticketsFeed.stop();
     for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) assert.ok(feed.state().loaded, 'the feed finished its read');
     globalThis.fetch = realFetch;
   }
@@ -489,4 +492,102 @@ test('A refresh with active and stopped sessions keeps one row per Bead, the cou
   stop();
   attention.stop();
   delivery.stop();
+});
+
+// ---- Wartet auf dich as the one list (TASK-CAX-001) ---------------------------------------------
+
+const reviewTicket = (id, fields = {}) => ({ id, kind: 'ticket', status: 'open', stage: 'review', title: `Feature ${id}`, updated_at: '2026-12-11T08:00:00Z', ...fields });
+
+test('repeated attention records, a review-stage ticket and a worker question make one row each', () => {
+  const question = owner({ kind: 'session-needs-input', ref: 'sf-lead-spec-q-20261211t090000-dd44', title: 'waits for input (SPEC-q)', affected: [{ label: 'SPEC-q' }] });
+  const items = [owner({}), owner({}), owner({ kind: 'discovery-blocking', ref: 'SPEC-a', instance: null }), question,
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-r', instance: null, affected: [{ label: 'SPEC-r' }] })];
+  const board = { tickets: [reviewTicket('SPEC-r'), reviewTicket('SPEC-t'), reviewTicket('SPEC-x', { stage: 'in-work' }), reviewTicket('SPEC-c', { status: 'closed' })] };
+  const rows = waitingRows({ items }, null, NOW, board);
+  assert.deepEqual(rows.map((row) => row.key), ['bead:SPEC-a', 'bead:SPEC-q', 'bead:SPEC-r', 'bead:SPEC-t']);
+  assert.deepEqual(rows.find((row) => row.key === 'bead:SPEC-r').actions.map((action) => action.kind), ['result-awaits-review', 'ticket-review'],
+    'the attention record and the review-stage ticket of one Bead are one row');
+  assert.equal(rows.find((row) => row.key === 'bead:SPEC-t').label, 'Prüfung');
+  assert.ok(rows.every((row) => !/[\x00-\x1f]/.test(row.revision)), 'a revision the host may store has no control character');
+  assert.equal(waitingCount({ items }, null, new Map(), NOW, board), 4, 'the count equals the rows');
+});
+
+test('a dismissal hides a row until its source revision changes and a deferral until its time', () => {
+  const storage = memoryStorage();
+  const store = createDismissals({ storage });
+  const board = { tickets: [reviewTicket('SPEC-t')] };
+  const data = { items: [owner({})] };
+  const [rowA, rowT] = waitingRows(data, null, NOW, board);
+  store.dismiss(rowA);
+  store.dismiss(rowT, new Date(NOW + 3_600_000).toISOString());
+  assert.equal(waitingCount(data, null, store.current(), NOW, board), 0);
+  assert.equal(waitingCount(data, null, store.current(), NOW + 3_600_001, board), 1, 'the deferred row returns at its time');
+  const moved = { tickets: [reviewTicket('SPEC-t', { updated_at: '2026-12-11T09:00:00Z' })] };
+  assert.equal(waitingCount(data, null, store.current(), NOW, moved), 1, 'a deferred row returns early when its source changes');
+  const newer = { items: [owner({ observation: '2026-12-11T11:00:00Z' })] };
+  assert.equal(waitingCount(newer, null, store.current(), NOW, board), 1, 'the dismissed row returns when its source changes');
+  store.restore(rowT.key);
+  assert.equal(waitingCount(data, null, store.current(), NOW, board), 1, 'a restore shows the row again');
+});
+
+test('an old Inbox or Reviews address selects the matching row', async () => {
+  const { expandedKey } = await import('../web/waiting-model.js');
+  const items = [owner({}), owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-7', instance: null, affected: [] })];
+  const rows = waitingRows({ items }, null, NOW, { tickets: [reviewTicket('SPEC-t')] });
+  const open = (hash) => expandedKey(rows, parseRoute(hash).params);
+  assert.equal(open('#/inbox/ci-failing/pr-7'), 'ci-failing:pr-7');
+  assert.equal(open('#/inbox/session-blocked/sf-lead-spec-a-20261211t090000-aa11'), 'bead:SPEC-a');
+  assert.equal(open('#/reviews'), 'bead:SPEC-t');
+  assert.equal(open('#/inbox'), null, 'the plain Inbox address opens the list without a row expanded');
+  assert.equal(open('#/inbox/ci-failing/pr-99'), null, 'a row that is gone opens nothing');
+  for (const hash of ['#/inbox', '#/reviews', '#/inbox/ci-failing/pr-7']) {
+    assert.equal(parseRoute(hash).view, 'cockpit', hash);
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['overview'], `${hash} marks Wartet auf dich`);
+  }
+});
+
+/** A fake Console for the dismissal store: the owner read answers `status`, a POST is recorded. */
+function ownerConsole(status, entries = []) {
+  const posts = [];
+  const fetch = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') return { ok: true, status: 200, json: async () => ({ token: 'tok' }) };
+    if (init.method === 'POST') {
+      const body = JSON.parse(init.body);
+      posts.push({ url, body, csrf: init.headers['X-Nogg-Csrf'] });
+      entries = url.endsWith('/restore') ? entries.filter((e) => e.key !== body.key)
+        : [...entries.filter((e) => e.key !== body.key), { key: body.key, revision: body.revision, until: body.until ?? null, at: 'now' }];
+      return { ok: true, status: 200, json: async () => ({ entries }) };
+    }
+    return status === 200 ? { ok: true, status, json: async () => ({ entries }) }
+      : { ok: false, status, json: async () => ({ error: { code: 'owner_required', message: 'enrol first' } }) };
+  };
+  return { fetch, posts };
+}
+
+test('a device that is not enrolled keeps dismissals in its browser and shows the enrol hint', async () => {
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  const consoleSide = ownerConsole(403);
+  const storage = memoryStorage();
+  const store = createDismissals({ storage, fetch: consoleSide.fetch });
+  await store.sync();
+  assert.equal(store.mode(), 'local');
+  const data = { items: [owner({})] };
+  const nodes = () => waitingNodes(state(data), null, store, NOW);
+  const link = find(nodes(), (node) => node.tag === 'a' && node.getAttribute('href') === '#/devices');
+  assert.ok(link, 'an enrol link');
+  assert.match(textOf(nodes()), /nur in diesem Browser/);
+  await find(nodes(), (node) => hasClass(node, 'waiting-done')).listeners.click[0]();
+  assert.equal(consoleSide.posts.length, 0, 'nothing is sent to the Console');
+  assert.ok(storage.data.get(STORAGE_KEY).includes('bead:SPEC-a'), 'kept in this browser');
+  assert.match(textOf(nodes()), /1 in diesem Browser ausgeblendet/);
+
+  const enrolled = ownerConsole(200, [{ key: 'bead:SPEC-a', revision: waitingRows(data, null, NOW)[0].revision, until: null, at: 'x' }]);
+  const held = createDismissals({ storage: memoryStorage(), fetch: enrolled.fetch });
+  await held.sync();
+  assert.equal(held.mode(), 'owner');
+  assert.equal(waitingCount(data, null, held.current(), NOW), 0, 'a paired device sees the owner\'s dismissal');
+  assert.match(textOf(waitingNodes(state(data), null, held, NOW)), /jedem gekoppelten Gerät/);
+  await held.restore('bead:SPEC-a');
+  assert.deepEqual(enrolled.posts.map((post) => [post.url, post.csrf]), [['/api/v1/planner/owner/waiting/restore', 'tok']]);
+  assert.equal(waitingCount(data, null, held.current(), NOW), 1);
 });

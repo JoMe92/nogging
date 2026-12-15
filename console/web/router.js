@@ -5,7 +5,8 @@
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/chat/<n>      chat {name}
 //   #/login, #login=<code>   login
-//   #/inbox         inbox           #/inbox/<kind>/<ref>  inbox {kind, ref} (one report, a phone deep link)
+//   #/inbox, #/reviews, #/inbox/<kind>/<ref>  cockpit {page: today, focus | kind, ref}: "Wartet auf dich"
+//                   with the matching row expanded (the old Inbox and Reviews addresses, TASK-CAX-001)
 //   #/board         board           #/roadmap       roadmap
 //   #/queue         queue (the landing page of Queue and Roadmap)
 //   #/automation    automation (which releases may start automatically; under Queue and Roadmap)
@@ -25,8 +26,6 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
 export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },
   { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'more' },
-  { id: 'inbox', view: 'inbox', label: 'Inbox', href: '#/inbox', group: 'more' },
-  { id: 'reviews', view: 'reviews', label: 'Reviews', href: '#/reviews', group: 'more' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
@@ -57,7 +56,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  inbox: 'inbox', reviews: 'reviews', board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
+  board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', chat: 'chat', devices: 'devices', settings: 'settings', planner: 'planner', design: 'design', dashboard: 'dashboard',
 });
 
@@ -146,12 +145,12 @@ export function parseRoute(hash) {
   if (path === '/devices') return { view: 'devices', params: {} };
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
   if (settings && SETTINGS_PAGE_NAMES.includes(settings[1])) return { view: 'settings', params: { page: settings[1] } };
-  if (path === '/inbox') return { view: 'inbox', params: {} };
-  if (path === '/reviews') return { view: 'reviews', params: {} };
+  if (path === '/inbox') return { view: 'cockpit', params: { page: 'today', focus: 'inbox' } };
+  if (path === '/reviews') return { view: 'cockpit', params: { page: 'today', focus: 'reviews' } };
   const report = /^\/inbox\/([a-z-]{1,40})\/([^/]+)$/.exec(path);
   if (report) {
     const ref = decoded(report[2]);
-    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ref)) return { view: 'inbox', params: { kind: report[1], ref } };
+    if (/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(ref)) return { view: 'cockpit', params: { page: 'today', focus: 'inbox', kind: report[1], ref } };
   }
   if (path === '/board') {
     const query = new URLSearchParams(fragment.slice(path.length));

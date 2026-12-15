@@ -12,9 +12,9 @@
 import { registerView, COCKPIT_PAGES } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
-  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, setBusy, statusRow, table, tab, tabs, time, toolbar,
+  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, select, setBusy, statusRow, table, tab, tabs, time, toolbar,
 } from '../components.js';
-import { attentionFeed, deliveryFeed, healthFeed, roadmapFeed } from '../attention-feed.js';
+import { attentionFeed, deliveryFeed, healthFeed, roadmapFeed, ticketsFeed } from '../attention-feed.js';
 import { deepLinkNodes, developmentNodes, eligibleNodes, resultNodes } from './cockpit-overview.js';
 import { usageFeed } from '../usage-feed.js';
 import { discoveriesFeed } from '../discoveries-feed.js';
@@ -29,8 +29,16 @@ import {
 import { USAGE_POLL_MS, harnessViews, tokenRows, topBeadRows, tokensUnavailableText } from '../usage-model.js';
 import { formatAge } from '../format.js';
 import { healthLines, healthSummary } from '../health-model.js';
-import { visibleRows, waitingRows } from '../waiting-model.js';
+import { expandedKey, visibleRows, waitingRows } from '../waiting-model.js';
 import { dismissals } from '../waiting-dismiss.js';
+import { DEFER_CHOICES, buildInbox, emptyStore } from '../workspace-inbox.js';
+import { reportFacts } from './inbox.js';
+import { evidenceCard } from './reviews.js';
+import { reviewEvidence } from '../workspace-review.js';
+import { readJson } from '../ticket-read.js';
+import { browserDeps, runAction } from '../actions.js';
+import { createAnswerSlots, readQuestion } from '../worker-answer.js';
+import { createApprovalPanel } from '../pi-search-approvals.js';
 import { message, relativeAgeText } from '../messages.js';
 
 /** The submenu: one entry per landed sub-page, the open one current. */
@@ -77,13 +85,16 @@ export function needsYouNodes(state, nowMs) {
 }
 
 /**
- * "Wartet auf dich" (TASK-CMF-002): the owner's current decisions, reviews and failures, one row
- * per Bead, each with its distinct actions, a short role or purpose label and a Dismiss button that
- * hides the row in this browser until its source changes. `delivery` is the delivery feed's state,
- * used only to leave out work that is resolved there.
- * @param {{current: () => Map<string, string>, dismiss: (row: object) => void}} store
+ * "Wartet auf dich" (TASK-CMF-002, TASK-CAX-001): the one list of the owner's current decisions,
+ * results to review and failures, one row per Bead or ticket, each with its distinct actions, a
+ * short role or purpose label, "Erledigt für mich" (hidden until its source changes), "Später"
+ * (hidden until a chosen time) and its detail in place. `delivery` and `tickets` are feed states,
+ * used to leave out resolved work and to add the review-stage tickets.
+ * @param {{current: () => Map<string, unknown>, dismiss: (row: object, until?: string | null) => unknown, mode?: () => string}} store
+ * @param {{tickets?: object, expanded?: Set<string>, onToggle?: (key: string, open: boolean) => void,
+ *   detailFor?: (row: object) => unknown}} [view]
  */
-export function waitingNodes(state, delivery, store, nowMs) {
+export function waitingNodes(state, delivery, store, nowMs, view = {}) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('cockpit.loading'), hint: 'nogg api attention' })];
@@ -96,16 +107,27 @@ export function waitingNodes(state, delivery, store, nowMs) {
   const age = formatAge(reply.fetched_at, nowMs);
   const freshness = [age ? message('cockpit.updated', { age: relativeAgeText(age) }) : message('cockpit.notRead')];
   if (reply.stale || state.failure) freshness.push(message('cockpit.stale'));
-  const all = waitingRows(reply.data, delivery?.reply?.data ?? null, nowMs);
-  const rows = visibleRows(all, store.current());
+  const all = waitingRows(reply.data, delivery?.reply?.data ?? null, nowMs, view.tickets?.reply?.data ?? null);
+  const rows = visibleRows(all, store.current(), nowMs);
   const hidden = all.length - rows.length;
+  const mode = store.mode?.() ?? 'local';
   const missing = unavailableText(reply.data);
   const summary = rows.length === 0
     ? message('cockpit.noItems')
     : rows.length === 1 ? message('cockpit.oneItemWaits') : message('cockpit.itemWaits', { count: rows.length, items: message('cockpit.items') }) + ' auf dich.';
   const rowNode = (row) => {
-    const dismiss = button({ label: message('waiting.dismiss'), variant: 'secondary', 'aria-label': message('waiting.dismissLabel', { title: row.title }) });
+    const dismiss = button({ label: message('waiting.done'), variant: 'secondary', class: 'waiting-done', 'aria-label': message('waiting.dismissLabel', { title: row.title }) });
     dismiss.addEventListener('click', () => store.dismiss(row));
+    const picker = select({ options: DEFER_CHOICES.map((choice) => ({ value: choice.id, label: choice.label })), 'aria-label': message('waiting.deferFor', { title: row.title }) });
+    const later = button({ label: message('waiting.later'), variant: 'quiet', class: 'waiting-later' });
+    later.addEventListener('click', () => {
+      const choice = DEFER_CHOICES.find((entry) => entry.id === picker.value) ?? DEFER_CHOICES[0];
+      store.dismiss(row, new Date(nowMs + choice.ms).toISOString());
+    });
+    const open = Boolean(view.expanded?.has(row.key));
+    const details = el('details', { class: 'waiting-detail', open },
+      el('summary', null, message('waiting.details')), open ? view.detailFor?.(row) ?? null : null);
+    details.addEventListener('toggle', () => view.onToggle?.(row.key, details.open));
     return el('li', { class: 'waiting-row', 'data-key': row.key },
       el('div', { class: 'waiting-head' },
         chip({ kind: 'status', value: row.level === 'act' ? 'blocked' : 'in_progress', text: row.label }),
@@ -114,17 +136,50 @@ export function waitingNodes(state, delivery, store, nowMs) {
         action.href ? el('a', { href: action.href }, action.text) : action.text,
         action.detail ? el('span', { class: 'cockpit-detail' }, ` ${action.detail}`) : null,
         ' · ', action.since ? time(action.since, { nowMs, text: action.ageText }) : action.ageText))),
-      dismiss);
+      el('div', { class: 'waiting-controls' }, dismiss, picker, later),
+      details);
   };
+  const where = mode === 'owner'
+    ? el('p', { class: 'ds-hint waiting-where' }, message('waiting.ownerHeld'))
+    : mode === 'local'
+      ? el('p', { class: 'ds-hint waiting-where' }, message('waiting.localOnly'), ' ', el('a', { href: '#/devices' }, message('waiting.enrol')))
+      : null;
+  const failed = store.failure?.();
   return [
     el('p', { class: reply.stale || state.failure ? 'freshness freshness-stale' : 'freshness', role: 'status' }, freshness.join(' · ')),
     missing ? notice({ kind: 'warning' }, missing) : null,
+    failed ? notice({ kind: 'warning' }, message('waiting.saveFailed', { reason: failed })) : null,
     panel({ title: message('nav.attention'), id: 'cockpit-needs-you' },
-      el('p', { class: 'cockpit-summary' }, summary, hidden > 0 ? ` ${message('waiting.dismissed', { count: hidden })}` : ''),
+      el('p', { class: 'cockpit-summary' }, summary,
+        hidden > 0 ? ` ${message(mode === 'owner' ? 'waiting.hidden' : 'waiting.dismissed', { count: hidden })}` : ''),
+      where,
       rows.length === 0
         ? emptyState({ title: message('cockpit.noItems'), text: message('cockpit.noItems') })
         : el('ul', { class: 'waiting-list', 'aria-label': message('cockpit.needs') }, ...rows.map(rowNode))),
   ].filter(Boolean);
+}
+
+/**
+ * The detail of one row, in place: for each attention action the Inbox report's facts and, for a
+ * blocked Lead, the existing answer panel; for a review-stage ticket its evidence and a link to the
+ * ticket's actions. `report(key)` gives the Inbox row of `<kind>/<ref>`, `answerFor(row)` the panel,
+ * `evidence(id)` `{state, ticket?, evidence?}` of the review read.
+ */
+export function waitingDetail(row, { nowMs, report, answerFor, evidence }) {
+  return el('div', { class: 'waiting-detail-body' }, ...row.actions.map((action) => {
+    if (action.kind === 'ticket-review') {
+      const id = action.key.slice('ticket-review:'.length);
+      const read = evidence(id);
+      const link = el('p', null, el('a', { class: 'ds-btn ds-btn-primary', href: `#/ticket/${encodeURIComponent(id)}` }, message('waiting.ticketActions')));
+      if (read.state === 'ok') return el('section', { class: 'waiting-evidence', 'aria-label': message('waiting.evidence') }, link, evidenceCard(read.ticket, read.evidence, null, false));
+      return el('section', { class: 'waiting-evidence' }, link,
+        el('p', { class: 'detail-none' }, message(read.state === 'failed' ? 'waiting.evidenceFailed' : 'waiting.evidenceLoading')));
+    }
+    const at = action.key.indexOf(':');
+    const found = report(`${action.key.slice(0, at)}/${action.key.slice(at + 1)}`);
+    if (!found) return null;
+    return el('section', { class: 'waiting-report' }, reportFacts(found, nowMs), answerFor?.(found) ?? null);
+  }).filter(Boolean));
 }
 
 /**
@@ -373,15 +428,68 @@ registerView('cockpit', {
     // The shell keeps the attention feed running for its count; the others run only while open.
     const boxes = ['cockpit-needs', 'cockpit-development', 'cockpit-next', 'cockpit-results', 'cockpit-health'].map((name) => el('div', { class: name }));
     const [needs, development, next, results, health] = boxes;
-    body.append(...boxes, ...deepLinkNodes());
+    const approvals = createApprovalPanel({ fetch: (url, init) => globalThis.fetch(url, init) });
+    body.append(approvals.node, ...boxes, ...deepLinkNodes());
     const paint = (box, build) => {
       clear(box);
       box.append(...build());
     };
     const paintResults = () => paint(results, () => resultNodes(deliveryFeed.state(), roadmapFeed.state(), Date.now()));
-    const paintNeeds = () => paint(needs, () => waitingNodes(attentionFeed.state(), deliveryFeed.state(), dismissals, Date.now()));
+    // "Wartet auf dich" (TASK-CAX-001): the Pi search approvals and the list, a row's detail in
+    // place; an old Inbox or Reviews address opens its row expanded once it is read.
+    approvals.start();
+    const expanded = new Set();
+    let pending = params.focus ? params : null;
+    const answers = createAnswerSlots({
+      read: (name) => readQuestion(name, (url, init) => globalThis.fetch(url, init)),
+      run: (request) => runAction(request, browserDeps()),
+      randomUUID: () => globalThis.crypto.randomUUID(),
+    });
+    const evidence = new Map();
+    const evidenceOf = (id) => {
+      if (!evidence.has(id)) {
+        evidence.set(id, { state: 'loading' });
+        readJson(`/api/v1/tickets/${encodeURIComponent(id)}`).then((read) => {
+          const ticket = read.body?.data;
+          evidence.set(id, ticket ? { state: 'ok', ticket, evidence: reviewEvidence(ticket) } : { state: 'failed' });
+          paintNeeds();
+        });
+      }
+      return evidence.get(id);
+    };
+    const paintNeeds = () => {
+      const nowMs = Date.now();
+      const attention = attentionFeed.state();
+      if (pending && attention.reply?.data && (!pending.focus || pending.focus !== 'reviews' || ticketsFeed.state().loaded)) {
+        const rows = visibleRows(waitingRows(attention.reply.data, deliveryFeed.state().reply?.data ?? null, nowMs, ticketsFeed.state().reply?.data ?? null), dismissals.current(), nowMs);
+        const key = expandedKey(rows, pending);
+        if (key) expanded.add(key);
+        pending = null;
+      }
+      const inbox = buildInbox(attention.reply, emptyStore(), nowMs);
+      const typing = globalThis.document?.activeElement;
+      const caret = typing?.closest?.('.waiting-detail') ? [typing.selectionStart, typing.selectionEnd] : null;
+      paint(needs, () => waitingNodes(attention, deliveryFeed.state(), dismissals, nowMs, {
+        tickets: ticketsFeed.state(), expanded,
+        onToggle: (key, open) => {
+          if (open === expanded.has(key)) return;
+          if (open) expanded.add(key); else expanded.delete(key);
+          paintNeeds();
+        },
+        detailFor: (row) => waitingDetail(row, {
+          nowMs, report: (key) => inbox.rows.find((entry) => entry.key === key) ?? null,
+          answerFor: (found) => answers.nodeFor(found), evidence: evidenceOf,
+        }),
+      }));
+      if (caret && typing.isConnected) {
+        typing.focus({ preventScroll: true });
+        typing.setSelectionRange?.(caret[0], caret[1]);
+      }
+    };
     const stops = [
+      () => approvals.stop(),
       attentionFeed.subscribe(paintNeeds),
+      ticketsFeed.subscribe(paintNeeds),
       dismissals.subscribe(paintNeeds),
       roadmapFeed.subscribe((state) => {
         paint(development, () => developmentNodes(state, Date.now()));
@@ -395,7 +503,8 @@ registerView('cockpit', {
       healthFeed.subscribe((state) => paint(health, () => healthNodes(state, Date.now()))),
     ];
     unsubscribe = () => stops.forEach((stop) => stop());
-    for (const feed of [attentionFeed, roadmapFeed, deliveryFeed, healthFeed]) feed.start();
+    for (const feed of [attentionFeed, ticketsFeed, roadmapFeed, deliveryFeed, healthFeed]) feed.start();
+    dismissals.sync();
     leaveFeed = () => {
       for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) feed.stop();
     };
