@@ -3,13 +3,17 @@
 Python never caches bytecode for a script run as __main__, and scripts/nogg is
 large enough that compiling it dominated every call (a help call included).
 This launcher compiles it once per source and interpreter (architecture-improvements-4
-Decision 2), keeps the marshalled code under a private user cache directory, and
+Decision 2), keeps the marshalled code in a private directory inside the Git common
+directory of the repository that holds the running copy (architecture-improvements-6
+Decision 1: `<git-common-dir>/nogging/bytecode`, for every caller at every trust level), and
 runs it as __main__ with the same argv and __file__. The entry is not keyed on the
 path, so copies of one source share it; a loaded entry is retargeted to the running
 path so tracebacks and __file__ name the copy that runs. The modules of the running
 copy's scripts/lib load the same way; standard-library modules keep Python's own
-handling and nothing is written into the checkout. Any cache problem falls back to
-a plain compile. A cache directory not owned by the user, or writable by group or
+handling and nothing is read from or written into the checkout. Any cache problem falls
+back to a plain compile. Entry points that decide a boundary (the sandbox broker,
+`task-tick-check`, the session launcher, the Antigravity guard) compile from source and
+read or write no entry at all (Decision 2): `boundary()` / `load_module(cached=False)`. A cache directory not owned by the user, or writable by group or
 others, is not used.
 
 The cache is bounded (architecture-improvements-3 Decision 2): at most
@@ -41,27 +45,60 @@ def help_only(argv):
     return all(arg in HELP_FLAGS or not arg.startswith("-") for arg in argv)
 
 
-def trust_level(env=os.environ):
-    """"restricted" when the call positively runs at the lowest trust level, else None.
+# Commands that decide a boundary compile from source (architecture-improvements-6 Decision 2).
+BOUNDARY_COMMANDS = ("task-tick-check",)
+_STATE = {"boundary": False}
+# Directories a write failed in: not retried for the rest of the process.
+_FAILED = set()
 
-    Fail-closed (PR #841 security review): sessions share one uid, so no cache
-    directory can be kept out of a restricted session's reach, and the environment
-    proves nothing a caller could not unset. Only a caller already at the lowest
-    trust level (a restricted or sandboxed session) uses the persistent cache, for
-    compiled code and rendered help alike. Every other caller, the operator, the
-    orchestrator, a trusted session and a caller with the variables unset, never
-    loads a cross-process entry and compiles from source."""
-    if env.get("NOGG_SESSION_AUTHORITY") == "restricted" or env.get("CODEX_SANDBOX"):
-        return "restricted"
-    return None
+
+def boundary():
+    """From now on this process reads and writes no cache entry."""
+    _STATE["boundary"] = True
 
 
 def caching(env=os.environ):
-    return not env.get("PYTHONDONTWRITEBYTECODE") and trust_level(env) is not None
+    return not env.get("PYTHONDONTWRITEBYTECODE") and not _STATE["boundary"]
+
+
+def git_common_dir(path):
+    """The Git common directory of the repository holding `path`, found by reading
+    `.git`, its `gitdir:` line and `commondir` upward from the resolved path, never
+    from GIT_DIR, GIT_COMMON_DIR or the working directory, and without a process.
+    None when there is none or it cannot be read."""
+    current = os.path.dirname(os.path.realpath(path))
+    while True:
+        dotgit = os.path.join(current, ".git")
+        try:
+            if os.path.isdir(dotgit):
+                gitdir = dotgit
+            elif os.path.isfile(dotgit):
+                with open(dotgit, encoding="utf-8") as handle:
+                    line = handle.readline().strip()
+                if not line.startswith("gitdir:"):
+                    return None
+                gitdir = os.path.join(current, line[len("gitdir:"):].strip())
+            else:
+                parent = os.path.dirname(current)
+                if parent == current:
+                    return None
+                current = parent
+                continue
+            common = os.path.join(gitdir, "commondir")
+            if os.path.isfile(common):
+                with open(common, encoding="utf-8") as handle:
+                    gitdir = os.path.join(gitdir, handle.readline().strip())
+            gitdir = os.path.realpath(gitdir)
+            return gitdir if os.path.isdir(gitdir) else None
+        except (OSError, UnicodeDecodeError):
+            return None
 
 
 def store(target, data):
-    """Atomically write `data` to `target`; a cache write failure is ignored."""
+    """Atomically write `data` to `target`; a failure is ignored and remembered, so
+    the same directory is not tried again in this process."""
+    if os.path.dirname(target) in _FAILED:
+        return False
     try:
         os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".nogg-")
@@ -72,8 +109,10 @@ def store(target, data):
         except BaseException:
             os.unlink(tmp)
             raise
+        return True
     except OSError:
-        pass
+        _FAILED.add(os.path.dirname(target))
+        return False
 
 
 def touch(target, clock=time.time):
@@ -111,18 +150,35 @@ def prune(directory, pattern, limit):
 
 def keep(target, data, pattern, limit, clock=time.time):
     """Store a fresh entry, mark it used and prune its kind back to the bound."""
-    store(target, data)
+    if not store(target, data):
+        return
     touch(target, clock)
     prune(os.path.dirname(target), pattern, limit)
 
 
-def cache_dir(env=os.environ):
-    if env.get(DIR_VARIABLE):
-        base = env[DIR_VARIABLE]
-    else:
-        base = os.path.join(env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
-                            "nogging", "bytecode")
-    return os.path.join(base, trust_level(env) or "off")
+def run_dir(env=os.environ):
+    """The test run's directory (scripts/test), only when it exists, the user owns it
+    and nobody else can read or write it."""
+    directory = env.get(DIR_VARIABLE)
+    if not directory:
+        return None
+    try:
+        info = os.stat(directory)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077 or not trusted(directory):
+        return None
+    return directory
+
+
+def cache_dir(env=os.environ, path=None):
+    """The run's directory, else `nogging/bytecode` in the Git common directory of the
+    repository holding `path` (default: this launcher), else None."""
+    directory = run_dir(env)
+    if directory:
+        return directory
+    common = git_common_dir(path or __file__)
+    return os.path.join(common, "nogging", "bytecode") if common else None
 
 
 def private_group(gid):
@@ -201,12 +257,14 @@ def make_private(directory):
         pass
 
 
-def usable_dir(env=os.environ):
+def usable_dir(env=os.environ, path=None):
     """The cache directory to read and write, created private on first use, or None:
-    caching is off, it cannot be created, or it is not trusted."""
+    caching is off, there is no Git directory, it cannot be created, or it is not trusted."""
     if not caching(env):
         return None
-    directory = cache_dir(env)
+    directory = cache_dir(env, path)
+    if directory is None:
+        return None
     if directory not in _USABLE:
         try:
             make_private(directory)
@@ -239,7 +297,7 @@ def retarget(code, path):
 
 def cached_code(path, source, prefix, pattern, limit, env=os.environ):
     """Load the compiled `source` for `path` from the cache, or compile and store it."""
-    directory = usable_dir(env)
+    directory = usable_dir(env, path)
     tag, digest = code_digest(path, source)
     cached = os.path.join(directory, f"{prefix}-{tag}-{digest}.marshal") if directory else None
     if cached:
@@ -290,10 +348,13 @@ class LibFinder:
 
 
 def install_finder(path, env=os.environ):
-    """Serve the running copy's scripts/lib from the cache, ahead of the path finder."""
-    if usable_dir(env) is None:
-        return None
+    """Serve the running copy's scripts/lib through the launcher, ahead of the path finder,
+    for every caller: from the cache when there is one, else compiled from source, and
+    never from or into a __pycache__ in the working tree."""
     finder = LibFinder(os.path.join(os.path.dirname(os.path.abspath(path)), "lib"))
+    for entry in sys.meta_path:
+        if isinstance(entry, LibFinder) and entry.roots == finder.roots:
+            return entry
     index = next((i for i, entry in enumerate(sys.meta_path)
                   if entry is importlib.machinery.PathFinder), len(sys.meta_path))
     sys.meta_path.insert(index, finder)
@@ -350,7 +411,8 @@ def help_cache_path(path, source, argv, env=os.environ):
     tag, digest = help_digest(path, source)
     columns = shutil.get_terminal_size().columns
     key = hashlib.sha256("\0".join([digest, str(columns), env.get("NOGGING_ROOT", ""), *argv]).encode()).hexdigest()
-    return os.path.join(cache_dir(env), f"nogg-help-{tag}-{key}.txt")
+    directory = usable_dir(env, path)
+    return os.path.join(directory, f"nogg-help-{tag}-{key}.txt") if directory else None
 
 
 def run_code(code, path, argv):
@@ -366,6 +428,9 @@ def run_code(code, path, argv):
 def run_help(path, source, argv):
     """Serve a help-only call from the rendered-help cache, filling it on a miss."""
     cached = help_cache_path(path, source, argv[1:])
+    if cached is None:
+        run_code(load_code(path, source), path, argv)
+        return 0
     try:
         with open_entry(cached) as handle:
             sys.stdout.buffer.write(handle.read())
@@ -393,11 +458,30 @@ def run_help(path, source, argv):
     return status
 
 
-def main(argv):
-    path = argv[1]
+def load_module(name, path, cached=False):
+    """Load `path` (scripts/nogg) as module `name`, as SourceFileLoader would, but
+    without reading or writing a __pycache__ file: from the cache when `cached`,
+    else compiled from source with the cache turned off for this process (an entry
+    point that decides a boundary)."""
+    if not cached:
+        boundary()
     with open(path, "rb") as handle:
         source = handle.read()
-    if help_only(argv[2:]) and usable_dir():
+    install_finder(path)
+    module = types.ModuleType(name)
+    module.__file__ = path
+    sys.modules[name] = module
+    exec(load_code(path, source), module.__dict__)
+    return module
+
+
+def main(argv):
+    path = argv[1]
+    if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]):
+        boundary()
+    with open(path, "rb") as handle:
+        source = handle.read()
+    if help_only(argv[2:]) and usable_dir(path=path):
         sys.exit(run_help(path, source, argv[1:]))
     install_finder(path)
     skip_absent_catalogs()

@@ -92,6 +92,7 @@ trap 'rm -rf "$usage_home"' EXIT
 # interpreter, so every test of this run shares it and `scripts/nogg` compiles once per
 # source instead of once per test. It goes with the run's temporary root.
 export NOGGING_BYTECODE_DIR="$usage_home/bytecode"
+mkdir -m 700 "$NOGGING_BYTECODE_DIR"
 # Antigravity quota comes from a runtime `/usage` probe; tests must never run the
 # developer's real agy. Fixtures that exercise the probe stub `agy` and opt in.
 export AGY_NOGG_USAGE_PROBE=0

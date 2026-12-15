@@ -1,5 +1,6 @@
 """Small tests for the launcher's bounded caches (architecture-improvements-3 Decision 2) and its
-path-free keys, library-module loader, trust check and catalog skip (architecture-improvements-4 Decision 2)."""
+path-free keys, library-module loader, trust check and catalog skip (architecture-improvements-4 Decision 2), and
+the Git-directory location, run directory and boundary callers (architecture-improvements-6 Decisions 1 and 2)."""
 import importlib.util
 import io
 import marshal
@@ -84,7 +85,8 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(len(self.names()), 1)
 
     def test_a_concurrently_removed_entry_falls_back_to_a_compile(self):
-        env = {"XDG_CACHE_HOME": self.dir, "NOGG_SESSION_AUTHORITY": "restricted"}
+        isolate(self)
+        env = {launch.DIR_VARIABLE: self.dir}
         source = b"value = 41 + 1\n"
         launch.load_code("/tmp/fake-nogg", source, env)
         cached = [str(p) for p in Path(self.dir).rglob("*.marshal")]
@@ -104,27 +106,33 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(marshal.loads(Path(cached[0]).read_bytes()).co_filename, "/tmp/fake-nogg")
 
 
-def clear_session(case):
-    """Run as a restricted session, the only caller that uses the persistent cache."""
-    patcher = mock.patch.dict(os.environ, RESTRICTED)
+def isolate(case, common=None):
+    """No Git directory fallback (unless `common`), a fresh process state, and every caller
+    alike: the trust level no longer decides whether the cache is used."""
+    patcher = mock.patch.object(launch, "git_common_dir", lambda path: common)
     patcher.start()
     case.addCleanup(patcher.stop)
+    for state in (launch._USABLE, launch._FAILED):
+        state.clear()
+        case.addCleanup(state.clear)
+    case.addCleanup(launch._STATE.update, {"boundary": False})
 
 
-RESTRICTED = {"NOGG_SESSION_AUTHORITY": "restricted"}
+def run_directory(base):
+    os.mkdir(base, 0o700)
+    os.chmod(base, 0o700)
+    return base
 
 
 class KeyTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.env = {launch.DIR_VARIABLE: os.path.join(self.dir, "bc"), **RESTRICTED}
-        clear_session(self)
-        launch._USABLE.clear()
-        self.addCleanup(launch._USABLE.clear)
+        self.env = {launch.DIR_VARIABLE: run_directory(os.path.join(self.dir, "bc"))}
+        isolate(self)
 
     def entries(self, prefix="nogg-"):
-        return sorted(p.name for p in Path(launch.cache_dir(self.env)).glob(prefix + "*.marshal"))
+        return sorted(p.name for p in Path(self.env[launch.DIR_VARIABLE]).glob(prefix + "*.marshal"))
 
     def test_the_key_comes_from_source_and_interpreter_only(self):
         self.assertEqual(launch.code_digest("/a/nogg", b"x = 1\n"), launch.code_digest("/b/other", b"x = 1\n"))
@@ -184,13 +192,17 @@ class KeyTests(unittest.TestCase):
         self.assertTrue(launch.trusted(str(directory)), "a sticky parent cannot swap the directory")
 
     def test_created_parents_are_private_whatever_the_umask(self):
+        common = run_directory(os.path.join(self.dir, "git"))
+        isolate(self, common)
         old = os.umask(0o002)
         try:
-            launch.load_code("/a/nogg", b"x = 1\n", self.env)
+            launch.load_code("/a/nogg", b"x = 1\n", {})
         finally:
             os.umask(old)
-        for path in (self.env[launch.DIR_VARIABLE], launch.cache_dir(self.env)):
+        self.assertEqual(launch.cache_dir({}), os.path.join(common, "nogging", "bytecode"))
+        for path in (os.path.join(common, "nogging"), launch.cache_dir({})):
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+        self.assertEqual(len(list(Path(launch.cache_dir({})).glob("nogg-*.marshal"))), 1)
 
     def test_unsafe_entries_are_never_loaded(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
@@ -225,36 +237,63 @@ class KeyTests(unittest.TestCase):
         self.assertFalse(stale.exists())
         self.assertTrue(fresh.exists())
 
-    def test_a_planted_entry_is_never_run_by_a_higher_trust_caller(self):
+    def test_a_boundary_caller_never_reads_or_writes_an_entry(self):
         source = b"x = 1\n"
         planted = marshal.dumps(compile("x = 666\n", "planted", "exec"))
         tag, digest = launch.code_digest("/a/nogg", source)
         base = Path(self.env[launch.DIR_VARIABLE])
-        # A same-uid restricted session can write any directory, so plant everywhere.
-        for name in ("restricted", "operator", "trusted", "off"):
-            launch.make_private(str(base / name))
-            for prefix in ("nogg", "lib"):
-                (base / name / f"{prefix}-{tag}-{digest}.marshal").write_bytes(planted)
-        callers = {
-            "unset": {launch.DIR_VARIABLE: str(base)},
-            "operator": {launch.DIR_VARIABLE: str(base), "NOGG_SESSION_NAME": "nogg-orchestrator-x"},
-            "trusted": {launch.DIR_VARIABLE: str(base), "NOGG_SESSION_AUTHORITY": "trusted"},
-            "default location": {"HOME": str(base), "XDG_CACHE_HOME": str(base)},
-        }
-        for label, env in callers.items():
-            with self.subTest(label), mock.patch.dict(os.environ, env, clear=True):
-                self.assertIsNone(launch.usable_dir(env))
-                self.assertIsNone(launch.install_finder("/a/nogg", env))
-                for loaded in (launch.load_code("/a/nogg", source, env),
-                               launch.cached_code("/a/lib/m.py", source, "lib", launch.LIB_PATTERN, 9, env)):
-                    scope = {}
-                    exec(loaded, scope)
-                    self.assertEqual(scope["x"], 1)
-        # Only a caller already at the lowest trust level reads the persistent cache.
-        scope = {}
-        exec(launch.load_code("/a/nogg", source, self.env), scope)
-        self.assertEqual(scope["x"], 666)
-        self.assertEqual(launch.trust_level({"CODEX_SANDBOX": "seatbelt"}), "restricted")
+        for prefix in ("nogg", "lib"):
+            (base / f"{prefix}-{tag}-{digest}.marshal").write_bytes(planted)
+        os.chmod(base / f"nogg-{tag}-{digest}.marshal", 0o600)
+        os.chmod(base / f"lib-{tag}-{digest}.marshal", 0o600)
+        # Every other caller at every trust level shares the entry (Decision 1's residual).
+        for env in ({}, {"NOGG_SESSION_AUTHORITY": "trusted"}, {"NOGG_SESSION_AUTHORITY": "restricted"}):
+            scope = {}
+            exec(launch.load_code("/a/nogg", source, {**self.env, **env}), scope)
+            self.assertEqual(scope["x"], 666)
+        launch.boundary()
+        for loaded in (launch.load_code("/a/nogg", source, self.env),
+                       launch.cached_code("/a/lib/m.py", source, "lib", launch.LIB_PATTERN, 9, self.env),
+                       launch.load_code("/a/nogg", b"y = 2\n", self.env)):
+            scope = {}
+            exec(loaded, scope)
+            self.assertNotEqual(scope.get("x"), 666)
+        self.assertEqual(len(self.entries()), 1, "a boundary caller writes no entry")
+
+    def test_task_tick_check_turns_the_cache_off(self):
+        script = Path(self.dir, "tool")
+        script.write_text("import sys\n")
+        saved = sys.argv[:], sys.path[0], sys.modules["__main__"]
+        try:
+            with mock.patch.dict(os.environ, self.env):
+                launch.main(["launcher", str(script), "task-tick-check"])
+        finally:
+            sys.argv[:], sys.path[0], sys.modules["__main__"] = saved
+            sys.meta_path[:] = [f for f in sys.meta_path if not isinstance(f, launch.LibFinder)]
+        self.assertTrue(launch._STATE["boundary"])
+        self.assertEqual(self.entries(), [])
+
+    def test_a_failed_write_is_not_retried(self):
+        calls = []
+
+        def failing(*args, **kwargs):
+            calls.append(args)
+            raise PermissionError("read-only")
+        with mock.patch.object(launch.tempfile, "mkstemp", failing):
+            for source in (b"x = 1\n", b"x = 2\n"):
+                scope = {}
+                exec(launch.cached_code("/a/lib/m.py", source, "lib", launch.LIB_PATTERN, 9, self.env), scope)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(scope["x"], 2)
+
+    def test_the_run_directory_is_used_only_when_private(self):
+        common = run_directory(os.path.join(self.dir, "git"))
+        isolate(self, common)
+        fallback = os.path.join(common, "nogging", "bytecode")
+        self.assertEqual(launch.cache_dir(self.env), self.env[launch.DIR_VARIABLE])
+        self.assertEqual(launch.cache_dir({launch.DIR_VARIABLE: os.path.join(self.dir, "missing")}), fallback)
+        os.chmod(self.env[launch.DIR_VARIABLE], 0o770)
+        self.assertEqual(launch.cache_dir(self.env), fallback)
 
     def test_the_directory_is_0700_and_entries_are_0600(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
@@ -292,15 +331,15 @@ class KeyTests(unittest.TestCase):
 
     def test_an_untrusted_directory_serves_no_planted_help(self):
         directory = Path(launch.cache_dir(self.env))
-        directory.mkdir(mode=0o700, parents=True)
-        os.chmod(directory, 0o777)
-        self.addCleanup(os.chmod, directory, 0o700)
         script = Path(self.dir, "tool")
         script.write_text("print('real help')\n")
         with mock.patch.dict(os.environ, self.env):
-            self.assertIsNone(launch.usable_dir())
             planted = launch.help_cache_path(str(script), script.read_bytes(), ["--help"])
             Path(planted).write_text("planted help\n")
+            os.chmod(directory, 0o777)
+            self.addCleanup(os.chmod, directory, 0o700)
+            launch._USABLE.clear()
+            self.assertIsNone(launch.usable_dir())
             out = io.StringIO()
             saved = sys.argv[:], sys.path[0], sys.modules["__main__"]
             try:
@@ -313,21 +352,62 @@ class KeyTests(unittest.TestCase):
     def test_dont_write_bytecode_creates_nothing(self):
         env = {**self.env, "PYTHONDONTWRITEBYTECODE": "1"}
         launch.load_code("/a/nogg", b"x = 1\n", env)
-        self.assertIsNone(launch.install_finder("/a/nogg", env))
-        self.assertFalse(os.path.exists(self.env[launch.DIR_VARIABLE]))
+        self.assertIsNone(launch.usable_dir(env))
+        self.assertEqual(os.listdir(self.env[launch.DIR_VARIABLE]), [])
+
+
+class CommonDirTests(unittest.TestCase):
+    """The repository is read from the running file's path, never from GIT_DIR, and no process starts."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for name, value in {"GIT_DIR": "/elsewhere/.git", "GIT_COMMON_DIR": "/elsewhere/.git"}.items():
+            patcher = mock.patch.dict(os.environ, {name: value})
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch("subprocess.Popen", side_effect=AssertionError("no process"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def make(self, *parts):
+        path = Path(self.dir, *parts)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def test_a_git_directory(self):
+        self.make("main", ".git")
+        self.make("main", "scripts")
+        self.assertEqual(launch.git_common_dir(f"{self.dir}/main/scripts/nogg"), f"{self.dir}/main/.git")
+
+    def test_a_git_file_with_a_relative_gitdir_and_a_commondir(self):
+        self.make("main", ".git", "worktrees", "wt")
+        Path(self.dir, "main/.git/worktrees/wt/commondir").write_text("../..\n")
+        self.make("wt", "scripts")
+        Path(self.dir, "wt/.git").write_text("gitdir: ../main/.git/worktrees/wt\n")
+        self.assertEqual(launch.git_common_dir(f"{self.dir}/wt/scripts/nogg"), f"{self.dir}/main/.git")
+
+    def test_a_git_directory_without_commondir_is_the_common_directory(self):
+        self.make("sub", "gitdir")
+        self.make("wt", "scripts")
+        Path(self.dir, "wt/.git").write_text(f"gitdir: {self.dir}/sub/gitdir\n")
+        self.assertEqual(launch.git_common_dir(f"{self.dir}/wt/scripts/nogg"), f"{self.dir}/sub/gitdir")
+
+    def test_outside_any_repository(self):
+        self.make("plain", "scripts")
+        Path(self.dir, "plain/.git").write_text("not a gitdir line\n")
+        self.assertIsNone(launch.git_common_dir(f"{self.dir}/plain/scripts/nogg"))
 
 
 class LibraryTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.cache = os.path.join(self.dir, "bc", "restricted")
-        clear_session(self)
+        self.cache = run_directory(os.path.join(self.dir, "bc"))
+        isolate(self)
         self.lib = Path(self.dir, "copy", "scripts", "lib")
         self.lib.mkdir(parents=True)
-        launch._USABLE.clear()
-        self.addCleanup(launch._USABLE.clear)
-        patcher = mock.patch.dict(os.environ, {launch.DIR_VARIABLE: os.path.dirname(self.cache)})
+        patcher = mock.patch.dict(os.environ, {launch.DIR_VARIABLE: self.cache})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.finder = launch.LibFinder(str(self.lib))
