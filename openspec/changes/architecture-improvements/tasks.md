@@ -8,7 +8,7 @@
 
 ## 2. Speed up help-only CLI startup
 
-- [ ] TASK-AIM-002 [standard] [~180 loc: measured startup latency] Help-only calls print the same usage without loading repository state; the 12-run median of `./scripts/nogg --help` falls from 474.1 ms to at most 250 ms on the same host.
+- [x] TASK-AIM-002 [standard] [~180 loc: measured startup latency] Help-only calls print the same usage without loading repository state; the 12-run median of `./scripts/nogg --help` falls from 474.1 ms to at most 250 ms on the same host.
   Evidence: `scripts/nogg:77-87`; twelve local help invocations measured 474.1 ms median before this change.
   Tests: medium (CLI help from an empty temporary project root, stable top-level and command-group help text and exit codes, and unchanged behavior for commands that require project state; no wall-clock threshold in CI). Check: scripts/nogg-cli-bootstrap.test.sh, scripts/nogg.test.sh
 
