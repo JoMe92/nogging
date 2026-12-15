@@ -25,7 +25,7 @@ expect() { # expect <description> <expected> <actual>
 }
 
 # --- unit tests of the pure modules (source-only; an installed consumer skips) --
-for unit in session_signals_test.py session_codex_delivery_test.py; do
+for unit in session_signals_test.py session_codex_delivery_test.py text_guard_equivalence_test.py; do
   if [[ -f "$here/lib/$unit" ]]; then
     python3 "$here/lib/$unit" >"$work/unit.out" 2>&1 && ok "scripts/lib/$unit" || { bad "scripts/lib/$unit"; cat "$work/unit.out"; }
   else
