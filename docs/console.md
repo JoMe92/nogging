@@ -959,6 +959,16 @@ at most once every 30 seconds, from one refresher, and only while a browser look
 fails the page keeps the last good board and says so; with no good board yet it shows the error
 and the command to try. Every Bead string is shown as text.
 
+**When a page reads.** The Board, Settings, Agents, Graph, Roadmap and Queue pages read on their
+own interval (Board and Settings every 30 s, Agents' session list every 15 s, the rest every
+60 s), never while the tab is hidden, and once at once when the tab becomes visible again, so an
+unlocked phone shows current data. A page reads one route at most once at a time: a read you start
+(Refresh, or the end of an act) waits for a read in progress and then reads once more, so an older
+answer never replaces a newer one. A read that gets no answer within 25 s ends with "The Console
+did not answer." When nobody looked for more than 5 minutes the Console's refreshers are idle;
+the first read after that waits up to 5 s for the fresh `nogg` call before it answers with the
+old data, marked stale.
+
 ## Design system
 
 Every Console page is styled from one set of tokens and built from shared components (buttons,

@@ -17,6 +17,7 @@ import {
 import { modelAvailability, refreshNote } from '../activity-model.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { readJson } from '../ticket-read.js';
+import { createViewPoller } from '../view-poller.js';
 import { ticketHref } from '../ticket-format.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
@@ -291,17 +292,17 @@ registerView('settings', {
       if (answer === null) body.appendChild(loadingState({ title: message('session.loading'), text: message('settings.loading') }));
       else body.append(...settingsNodes(page, answer, Date.now(), board));
       if (page === 'models' && answer?.data?.models && request === null) {
-        request = requestForm({ models: () => answer?.data?.models ?? {}, board: () => board, isClosed: () => closed, onEnded: () => load() });
+        request = requestForm({ models: () => answer?.data?.models ?? {}, board: () => board, isClosed: () => closed, onEnded: () => poller.load({ fresh: true }) });
         formSlot.appendChild(request.form);
       } else if (request !== null) {
         request.refresh(); // the table's models may have changed; a choice still offered is kept
       }
     };
-    const load = async () => {
-      if (closed || document.hidden) return;
-      const [routing, tickets, build] = await Promise.all([
-        readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null, readJson('/api/v1/build'),
-      ]);
+    const read = () => Promise.all([
+      readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null, readJson('/api/v1/build'),
+    ]);
+    const show = ([routing, tickets, build]) => {
+      if (closed) return;
       buildRead = readOf(build, buildRead);
       paintBuild();
       if (routing.failure) {
@@ -316,15 +317,15 @@ registerView('settings', {
     };
     refresh.addEventListener('click', async () => {
       setBusy(refresh, true, message('settings.refreshing'));
-      await load();
+      await poller.load({ fresh: true });
       setBusy(refresh, false);
     });
     paint();
-    load();
-    const timer = setInterval(load, POLL_MS);
+    const poller = createViewPoller({ read, apply: show, intervalMs: POLL_MS });
+    poller.start();
     stopPolling = () => {
       closed = true;
-      clearInterval(timer);
+      poller.stop();
     };
   },
   leave() {

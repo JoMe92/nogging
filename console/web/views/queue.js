@@ -12,6 +12,7 @@ import { el, clear } from '../dom.js';
 import { button, card, emptyState, notice, pageHeading } from '../components.js';
 import { browserDeps, runAction } from '../actions.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { createViewPoller } from '../view-poller.js';
 import { ticketHref } from '../ticket-format.js';
 import {
   ORDER_NOTE, createQueueWriter, keyboardMove, moveChoices, optimistic, queueModel, revisionLines, selectionPreview,
@@ -134,9 +135,7 @@ registerView('queue', {
       // Keep the keyboard on the item that moved: focus it again by name after the repaint.
       if (focused) [...body.querySelectorAll('.queue-item')].find((node) => node.getAttribute('data-change') === focused)?.focus?.();
     };
-    const load = async () => {
-      if (closed || document.hidden) return;
-      const result = await readJson('/api/v1/roadmap');
+    const show = (result) => {
       if (closed) return;
       if (result.failure || !result.body.data) {
         const errorMessage = result.failure ?? `${result.body.error?.message ?? message('work.noQueue')}`;
@@ -157,7 +156,7 @@ registerView('queue', {
       shown,
       run: (fields) => runAction({ name: 'ticket.queue', fields, confirm: false }, browserDeps()),
       show: paint,
-      reread: load,
+      reread: () => poller.load({ fresh: true }),
       active: () => !closed,
     });
     // Adopting changes what may start, so it asks first, with the preview's lines.
@@ -195,11 +194,11 @@ registerView('queue', {
       },
     };
     for (const [type, listener] of Object.entries(listeners)) body.addEventListener(type, listener);
-    load();
-    const timer = setInterval(load, POLL_MS);
+    const poller = createViewPoller({ read: () => readJson('/api/v1/roadmap'), apply: show, intervalMs: POLL_MS });
+    poller.start();
     stopPolling = () => {
       closed = true;
-      clearInterval(timer);
+      poller.stop();
     };
   },
   leave() {
