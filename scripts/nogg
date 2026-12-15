@@ -3260,9 +3260,20 @@ def ceremony_module():
     return ceremony
 
 def ceremony_module_cli():
-    """Import scripts/lib/ceremony_cli.py, the ceremony command family's parsers and handlers."""
-    ceremony_module()
-    import ceremony_cli
+    """Import scripts/lib/ceremony_cli.py, the ceremony command family's parsers and handlers,
+    or None where it is not installed beside this script (a bare copy of `nogg`): the family
+    is then absent and every other command runs. Every call parses arguments with it, so it
+    writes no __pycache__ into the scripts/lib of the checkout it runs in."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        import ceremony_cli
+    except ImportError:
+        return None
+    finally:
+        sys.dont_write_bytecode = previous
     return ceremony_cli
 
 def ceremony_settings(cfg=None):
@@ -20766,7 +20777,8 @@ def main():
     sub.add_parser("writer-check",
         help="pre-commit: verify the live planning or sync authority behind a NOGGING_WRITER claim"
     ).add_argument("writer", choices=("planning", "sync"))
-    ceremony_parsers = ceremony_module_cli().register(sub)
+    ceremony_cli = ceremony_module_cli()
+    ceremony_parsers = ceremony_cli.register(sub) if ceremony_cli else {}
     rq = sub.add_parser("run-quiet", usage=RUN_QUIET_USAGE,
         help="run one long command blocking; print one summary line (plus the log tail on failure)",
         description="Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout "
@@ -21140,8 +21152,8 @@ def main():
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-tick-check": task_tick_check()
     elif args.command == "writer-check": writer_check(args.writer)
-    elif args.command in ceremony_module_cli().COMMANDS:
-        ceremony_module_cli().dispatch(args, ceremony_cli_host(), ceremony_parsers)
+    elif ceremony_cli and args.command in ceremony_cli.COMMANDS:
+        ceremony_cli.dispatch(args, ceremony_cli_host(), ceremony_parsers)
     elif args.command == "run-quiet":
         if args.stray or run_quiet_command is None:
             rq.error("separate the command with --, e.g. nogg run-quiet -- scripts/test")
