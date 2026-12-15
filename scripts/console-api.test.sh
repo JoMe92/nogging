@@ -8,6 +8,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_capabilities_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_golden_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_shared_golden_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/text_guard_equivalence_test.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/nogg_call_cache_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/change_history_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_roadmap_plan_test.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_queue_test.py"
@@ -974,3 +977,26 @@ PY
   [[ "$(state)" == "$before" ]]
 )
 echo "ok   - nogg api health: schema, sections from local state, no fetch, no slot directory, repository unchanged"
+
+# `nogg api version` opens no file in the session store (architecture-improvements-3 Decision 3):
+# a FIFO record that blocks any reader would hang the call past the timeout.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cversion.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  store="$work/.nogging/state/sessions"
+  mkdir -p "$work/scripts" "$store"
+  cp "$here/nogg" "$work/scripts/nogg"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  git init -q "$work"
+  mkfifo "$store/blocking.json"
+  out="$(cd "$work" && NOGGING_ROOT="$work" timeout 30 ./scripts/nogg api version </dev/null)"
+  python3 -c 'import json,sys; assert json.loads(sys.argv[1])["api_version"] == 1' "$out"
+)
+echo "ok   - nogg api version: no session-store file opened"

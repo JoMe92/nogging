@@ -218,6 +218,12 @@ def next_slots(schedule: dict, after: datetime, n: int) -> list[datetime]:
         return []
     parsed = parse_schedule(schedule)
     after = _aware(after, "after")
+    # Short horizons first: the slots up to an earlier end are the first slots of the broad scan,
+    # so enough of them give the same answer without scanning a year (`nogg api health`).
+    for days in (2, 16):
+        near = _slots_between(parsed, after, after + timedelta(days=days))
+        if len(near) >= n:
+            return near[:n]
     # A broad horizon handles sparse day/week schedules without unbounded scans.
     end = after + timedelta(days=max(370, n * 14))
     slots = _slots_between(parsed, after, end)

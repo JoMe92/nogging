@@ -46,8 +46,9 @@ _EMAIL_RE = re.compile(r"[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 # `redact` knows this host's values and `name=value`. These give a secret away with
 # neither, in text from a pane or an exception of some other tool.
 _PRIVATE_KEY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)
+_SECRET_PAIR_WORDS = r"token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization"
 _SECRET_PAIR_RE = re.compile(
-    r"""(["']?[\w.-]{0,64}(?:token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization)["']?"""
+    r"""(["']?[\w.-]{0,64}(?:""" + _SECRET_PAIR_WORDS + r""")["']?"""
     r"""\s*[:=]\s*)(?:"[^"]*"|'[^']*'|(?:basic|bearer|token)\s+\S+|\S+)""", re.I)
 _SECRET_SHAPES_RE = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{16,}"
@@ -59,9 +60,17 @@ _SECRET_SHAPES_RE = re.compile(
 _FIELD_RE = re.compile(r"[^A-Za-z0-9_.:\-]")
 
 
+# A pattern is skipped only on text it cannot match (architecture-improvements-3 Decision 3):
+# every name-and-value match holds one of these key words, every key block this marker.
+_SECRET_PAIR_WORD_RE = re.compile(_SECRET_PAIR_WORDS, re.I)
+_PRIVATE_KEY_MARK = "-----BEGIN "
+
+
 def scrub_secrets(text: str) -> str:
-    text = _PRIVATE_KEY_RE.sub("***REDACTED***", text)
-    text = _SECRET_PAIR_RE.sub(lambda match: match.group(1) + "***REDACTED***", text)
+    if _PRIVATE_KEY_MARK in text:
+        text = _PRIVATE_KEY_RE.sub("***REDACTED***", text)
+    if _SECRET_PAIR_WORD_RE.search(text):
+        text = _SECRET_PAIR_RE.sub(lambda match: match.group(1) + "***REDACTED***", text)
     return _SECRET_SHAPES_RE.sub("***REDACTED***", text)
 
 
