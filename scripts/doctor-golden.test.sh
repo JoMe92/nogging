@@ -169,4 +169,21 @@ for provider in anthropic openai-codex zai; do
   n=$(grep -c "^pi auth check --provider $provider " "$work/doctor.calls" || true)
   [[ "$n" == 1 ]] && ok "doctor reads Pi's login state for $provider once" || bad "doctor reads $provider $n times"
 done
+
+# `recover` with 3 and with 30 changes with mapped Beads starts the same number
+# of `git` processes (the uncommitted-change check and the task map at
+# `develop`), and still reports a dirty tasks.md and a never-committed change.
+declare -A gits
+for n in 3 30; do
+  make_repo "$work/n$n/repo" "$n" dirty
+  : >"$log"
+  run_cmd "$work/n$n/repo" "$work/bin" "recover$n" recover
+  gits[$n]=$(grep -c '^git ' "$log" || true)
+  grep -q '^  alpha: tasks.md has uncommitted changes but has 3 mapped Bead(s)$' "$work/recover$n.out" \
+    && ok "recover with $n changes reports the dirty tasks.md" || bad "recover with $n changes misses the dirty tasks.md"
+  grep -q '^  gamma: tasks.md has uncommitted changes but has 1 mapped Bead(s)$' "$work/recover$n.out" \
+    && ok "recover with $n changes reports the never-committed change" || bad "recover with $n changes misses gamma"
+done
+[[ "${gits[3]}" == "${gits[30]}" ]] && ok "recover starts ${gits[3]} git processes for 3 and for 30 changes" \
+  || bad "recover starts ${gits[3]} git processes for 3 changes and ${gits[30]} for 30"
 exit "$fail"

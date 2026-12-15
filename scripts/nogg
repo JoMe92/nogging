@@ -739,18 +739,46 @@ def task_map(include_archived=False):
                     found[task] = {"change": name, "file": file, "title": title, "archived": True}
     return found, duplicates
 def task_map_at_ref(ref, include_archived=False):
-    """Read task mappings from a committed ref without switching worktrees."""
+    """Read task mappings from a committed ref without switching worktrees: one
+    listing and one batch read for all changes (architecture-improvements-5 Decision 3)."""
     listing = run("git", "ls-tree", "-r", "--name-only", ref, "--", "openspec/changes", check=False)
     if listing.returncode: return {}, []
+    names = [name for name in listing.stdout.splitlines()
+             if name.endswith("/tasks.md") and "/archive/" not in name]
+    texts = git_blobs_at_ref(ref, names)
     found, duplicates = {}, []
-    for name in listing.stdout.splitlines():
-        if not name.endswith("/tasks.md") or "/archive/" in name: continue
-        text = run("git", "show", f"{ref}:{name}", check=False).stdout
+    for name in names:
+        text = texts.get(name, "")
         change = Path(name).parent.name
         for task, title in TASK_RE.findall(text):
             if task in found: duplicates.append(task)
             found[task] = {"change": change, "file": None, "title": title, "ref": ref}
     return found, duplicates
+def git_blobs_at_ref(ref, names):
+    """`{name: text}` of the files `names` at `ref`, read by one `git cat-file --batch`.
+    A name that does not resolve to a blob is left out, as `git show` printed nothing
+    for it. Names holding a newline cannot be asked in a batch and are read one by one."""
+    batch = [name for name in names if "\n" not in name]
+    texts = {}
+    if batch:
+        done = subprocess.run(["git", "cat-file", "--batch"], cwd=ROOT, capture_output=True,
+                              input="".join(f"{ref}:{name}\n" for name in batch).encode())
+        out, at = done.stdout, 0
+        for name in batch:
+            end = out.find(b"\n", at)
+            if end < 0: break
+            header = out[at:end].split()
+            at = end + 1
+            if len(header) != 3 or not header[2].isdigit():
+                continue                      # `<object> missing` or `ambiguous`
+            size = int(header[2])
+            if header[1] == b"blob":
+                texts[name] = out[at:at + size].decode("utf-8", "replace")
+            at += size + 1
+    for name in names:
+        if name not in batch:
+            texts[name] = run("git", "show", f"{ref}:{name}", check=False).stdout
+    return texts
 TASK_ROW_MARK = rb"[ xX]"
 def tick_task_bytes(data, task):
     """The one byte-preserving checkbox transform, shared by generation and validation.
@@ -18253,6 +18281,42 @@ def _bead_owners(strict):
         if strict:
             raise
     return owners
+def materialized_change_state(names):
+    """`(dirty tasks.md paths, changes in the history)` for the live changes `names`,
+    with one `git status` and one `git log` for all of them together, not two per
+    change (architecture-improvements-5 Decision 3). A path is dirty as `git status
+    --porcelain -- <path>` shows it (untracked included); a change is in the history
+    when any commit touched its directory."""
+    if not names:
+        return set(), set()
+    rels = [f"openspec/changes/{name}" for name in names]
+    status = run("git", "status", "--porcelain", "-z", "--untracked-files=all", "--",
+                 *(f"{rel}/tasks.md" for rel in rels), check=False).stdout.split("\0")
+    dirty, i = set(), 0
+    while i < len(status):
+        entry = status[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        dirty.add(entry[3:])
+        if entry[0] in "RC" or entry[1] in "RC":
+            if i < len(status):
+                dirty.add(status[i])     # a rename's source path follows its entry
+            i += 1
+    # Newest first: the walk stops as soon as every change is found.
+    logged, wanted = set(), set(names)
+    with subprocess.Popen(["git", "-c", "core.quotePath=false", "log", "--format=", "--name-only", "--no-renames", "--full-history", "--cc",
+                           "--", *rels], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, errors="replace") as walk:
+        for path in walk.stdout:
+            parts = path.rstrip("\n").split("/")
+            if len(parts) > 3 and parts[:2] == ["openspec", "changes"]:
+                logged.add(parts[2])
+                if wanted <= logged:
+                    walk.kill()
+                    break
+        walk.stdout.close()
+    return dirty, logged
 def recover_scan():
     """Run the interrupted-run checks (handoff §5.1) and return
     `(sections, attention)` — `sections` a list of `(title, [lines])` with the
@@ -18390,16 +18454,13 @@ def recover_scan():
         ch, _ = mapping(iss)
         if ch:
             mapped_by_change.setdefault(ch, []).append(str(issue_id(iss)))
-    for change in changes():
-        name = change.name
-        mapped = mapped_by_change.get(name) or []
-        if not mapped:
-            continue
+    live_mapped = [change.name for change in changes() if mapped_by_change.get(change.name)]
+    dirty_files, logged = materialized_change_state(live_mapped)
+    for name in live_mapped:
+        mapped = mapped_by_change[name]
         rel = f"openspec/changes/{name}"
-        dirty = bool(run("git", "status", "--porcelain", "--", f"{rel}/tasks.md",
-                         check=False).stdout.strip())
-        in_log = bool(run("git", "log", "-1", "--format=%H", "--", rel,
-                          check=False).stdout.strip())
+        dirty = f"{rel}/tasks.md" in dirty_files
+        in_log = name in logged
         if dirty or not in_log:
             why = "tasks.md has uncommitted changes" if dirty else "change dir absent from git log"
             mu_lines.append(f"{name}: {why} but has {len(mapped)} mapped Bead(s)")

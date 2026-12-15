@@ -64,5 +64,31 @@ with m.call_reads():
     m.run(str(bd), "update", "SPEC-1", "--status", "closed")
     m.beads()
 check(log.read_text().split() == ["list", "update", "list"], "The tracker list is read again only after a tracker write")
+# The task map at a reference: one batch read equals the per-change `git show`.
+import re, subprocess
+repo = work / "repo"
+for rel, text in (("openspec/changes/alpha/tasks.md", "- [ ] TASK-A-001 Alpha\n- [x] TASK-A-002 Alpha two\n"),
+                  ("openspec/changes/beta/tasks.md", "- [ ] TASK-B-001 B\u00e9ta\n"),
+                  ("openspec/changes/archive/2026-01-01-old/tasks.md", "- [x] TASK-O-001 Old\n")):
+    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rel).write_text(text)
+git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True, text=True).stdout
+git("init", "-q"); git("add", ".")
+git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixture")
+(repo / "openspec/changes/alpha/tasks.md").write_text("- [ ] TASK-A-009 not committed\n")
+m.ROOT = repo
+expected = {}
+for name in git("ls-tree", "-r", "--name-only", "HEAD", "--", "openspec/changes").splitlines():
+    if name.endswith("/tasks.md") and "/archive/" not in name:
+        for task, title in m.TASK_RE.findall(git("show", f"HEAD:{name}")):
+            expected[task] = {"change": pathlib.Path(name).parent.name, "file": None, "title": title, "ref": "HEAD"}
+found, duplicates = m.task_map_at_ref("HEAD", include_archived=True)
+check(found == expected and set(found) == {"TASK-A-001", "TASK-A-002", "TASK-B-001"} and duplicates == [],
+      "The task map read in one batch equals the per-change read (live read, archived left out)")
+texts = m.git_blobs_at_ref("HEAD", ["openspec/changes/beta/tasks.md", "openspec/changes/none/tasks.md",
+                                    "openspec/changes/alpha"])
+check(texts == {"openspec/changes/beta/tasks.md": "- [ ] TASK-B-001 B\u00e9ta\n"},
+      "A batch read leaves out a missing name and a directory")
+check(m.task_map_at_ref("no-such-ref") == ({}, []), "An unknown reference maps nothing")
 sys.exit(1 if fails else 0)
 PY
