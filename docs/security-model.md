@@ -25,7 +25,7 @@ push made from that checkout. Local hooks are a convenience check, not a trust
 boundary; review a diff that touches `scripts/hooks/` like any other security
 change, and rely on CI for enforcement. `scripts/install-hooks` refuses a
 symlinked `.beads` or `.beads/hooks` directory and an unrecognized or
-symlinked hook file, and removes its temporary file when a write fails.
+symlinked hook file, replaces a planted symlink at its temporary path, and removes that temporary file when a write fails.
 
 The optional sync timer periodically reads OpenSpec and Beads state and can
 create local Git commits that mirror execution evidence. The optional

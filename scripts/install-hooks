@@ -113,10 +113,13 @@ elif [[ "$(canon "$hooks_dir")" == "$(canon "$root/.beads/hooks")" ]]; then
   mkdir -p "$hooks_dir"
   tmpf=""
   trap '[[ -z "$tmpf" ]] || rm -f -- "$tmpf"' EXIT
+  trap 'exit 1' INT TERM HUP
   for n in "${names[@]}"; do
     f="$hooks_dir/$n"
     if [[ ! -f "$f" ]] || [[ "$(cat "$f")" != "${composed[$n]}" ]]; then
       tmpf="$f.nogg-tmp"
+      # Never write through a planted symlink at the temp path.
+      rm -f -- "$tmpf"
       printf '%s\n' "${composed[$n]}" >"$f.nogg-tmp"
       chmod 0755 "$f.nogg-tmp"
       mv -f "$f.nogg-tmp" "$f"

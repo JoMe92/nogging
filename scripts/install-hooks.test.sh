@@ -159,6 +159,13 @@ mkdir -p "$tmp/failbin"; printf '#!/bin/sh\nexit 1\n' >"$tmp/failbin/mv"; chmod 
 check "failed mv: install fails" bash -c "! (cd '$m' && PATH='$tmp/failbin':\"\$PATH\" scripts/install-hooks) 2>/dev/null"
 check "failed mv: no .nogg-tmp left" test -z "$(find "$m/.beads/hooks" -name '*.nogg-tmp')"
 
+# --- a planted symlink at the temp path is not followed -------------------
+p=$(new_repo tmplink)
+: >"$tmp/tmplink-target"
+ln -s "$tmp/tmplink-target" "$p/.beads/hooks/pre-commit.nogg-tmp"
+check "temp symlink: install succeeds" bash -c "cd '$p' && scripts/install-hooks"
+check "temp symlink: target unchanged" test ! -s "$tmp/tmplink-target"
+
 # --- an exit 0 inside the Beads block cannot skip Nogging ------------------
 x=$(new_repo exitzero)
 sed -i 's/^echo "beads pre-commit".*/&\nexit 0/' "$x/.beads/hooks/pre-commit"
