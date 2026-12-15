@@ -757,7 +757,7 @@ The server reads Claude JSONL, Codex rollout or Pi session records only through
 the read-only nogg api chat boundary; it never scrapes a terminal pane or
 reads another session's transcript. See the Console API, console-api.md#chat.
 
-Every message of a supported transcript stays reachable (TASK-CCU-004): Load
+Every message of a supported transcript stays reachable: Load
 older messages at the top of the conversation pages back to its first message,
 50 at a time, keeping the reading position. When the browser reconnects after
 more messages than one snapshot holds, the missed range is shown as a gap and
