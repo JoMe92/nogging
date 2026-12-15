@@ -1,17 +1,11 @@
 #!/usr/bin/env bash
-# The write side of the Console tickets (console-tickets design Decision 11): every
-# scripts/lib/console_ticket*_test.py by glob, so a later task adds a test file with no
-# wiring, plus the CLI contract of `nogg ticket`. Offline: no agent, Dolt, tmux or network.
+# The write side of the Console tickets (console-tickets design Decision 11): the CLI
+# contract of `nogg ticket` (scripts/test runs every scripts/lib/console_ticket*_test.py
+# itself). Offline: no agent, Dolt, tmux or network.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 source "$here/lib/test-env.sh"
-
-shopt -s nullglob
-for test in "$here"/lib/console_ticket*_test.py; do
-  PYTHONDONTWRITEBYTECODE=1 python3 "$test"
-done
-echo "ok   - console ticket unit tests"
 
 # A process that is neither the operator at a login terminal nor a proven session is class
 # `unknown`: without a grant it is refused, and a grant that does not exist is refused too.

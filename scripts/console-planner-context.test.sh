@@ -14,8 +14,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 source "$here/lib/test-env.sh"
 
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/planner_source_test.py" 2>&1 | tail -1
-echo "ok   - planner source reader"
 
 if ! command -v node >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
   echo "ok   - console planner context tests skipped (node, curl or git not installed)"
