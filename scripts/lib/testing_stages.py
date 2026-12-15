@@ -281,15 +281,14 @@ def capacity_line(settings, sources):
 
 def stage_commands(stage, settings, test_changed=False, ci_configured=False):
     """The command strings of `stage`, configured or by fallback. `bead` falls
-    back to the whole `scripts/test` only where no CI will run it."""
+    back to the whole `scripts/test` only where no CI will run it. Every
+    `scripts/test` fallback writes `{timings}`, so a run names its failed suites."""
     configured = settings["stages"].get(stage)
     if configured is not None:
         return [configured] if isinstance(configured, str) else list(configured)
-    if stage == "full":
+    if stage == "full" or (stage == "bead" and not ci_configured):
         return ["scripts/test --timings {timings}"]
-    if stage == "bead" and not ci_configured:
-        return ["scripts/test"]
-    return ["scripts/test-changed {files}" if test_changed else "scripts/test --only {test_files}"]
+    return ["scripts/test-changed {files}" if test_changed else "scripts/test --only {test_files} --timings {timings}"]
 
 
 def change_set(paths, exists=os.path.lexists):

@@ -51,8 +51,8 @@
     "heavy_stages": ["changed", "commit", "bead", "full"],
     "max_parallel_heavy": 2,
     "stages": {
-      "changed": "scripts/test --only {test_files}",
-      "commit": "scripts/test --only {test_files}",
+      "changed": "scripts/test --only {test_files} --timings {timings}",
+      "commit": "scripts/test --only {test_files} --timings {timings}",
       "bead": "scripts/test --only {test_files} --timings {timings}",
       "full": "scripts/test --timings {timings}"
     }

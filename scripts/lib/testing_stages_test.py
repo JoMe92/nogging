@@ -115,20 +115,21 @@ class StageCommands(unittest.TestCase):
 
     def test_changed_and_commit_fall_back_to_the_changed_tests(self):
         for stage in ("changed", "commit"):
-            self.assertEqual(s.stage_commands(stage, DEFAULT), ["scripts/test --only {test_files}"])
+            self.assertEqual(s.stage_commands(stage, DEFAULT), ["scripts/test --only {test_files} --timings {timings}"])
 
     def test_changed_and_commit_prefer_test_changed(self):
         for stage in ("changed", "commit"):
             self.assertEqual(s.stage_commands(stage, DEFAULT, test_changed=True), ["scripts/test-changed {files}"])
 
     def test_bead_with_ci_is_the_same_as_changed(self):
-        self.assertEqual(s.stage_commands("bead", DEFAULT, ci_configured=True), ["scripts/test --only {test_files}"])
+        self.assertEqual(s.stage_commands("bead", DEFAULT, ci_configured=True),
+                         ["scripts/test --only {test_files} --timings {timings}"])
         self.assertEqual(s.stage_commands("bead", DEFAULT, test_changed=True, ci_configured=True),
                          ["scripts/test-changed {files}"])
 
     def test_bead_with_no_ci_runs_the_whole_suite(self):
-        self.assertEqual(s.stage_commands("bead", DEFAULT), ["scripts/test"])
-        self.assertEqual(s.stage_commands("bead", DEFAULT, test_changed=True), ["scripts/test"])
+        self.assertEqual(s.stage_commands("bead", DEFAULT), ["scripts/test --timings {timings}"])
+        self.assertEqual(s.stage_commands("bead", DEFAULT, test_changed=True), ["scripts/test --timings {timings}"])
 
     def test_full(self):
         self.assertEqual(s.stage_commands("full", DEFAULT, ci_configured=True), ["scripts/test --timings {timings}"])

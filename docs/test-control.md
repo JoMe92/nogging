@@ -33,9 +33,11 @@ It exits 0 and is recorded as `skipped`.
 ## Configuring your runners
 
 With no configuration, `changed` and `commit` use `scripts/test-changed {files}` if
-that file is executable, and otherwise `scripts/test --only {test_files}`. `bead`
-does the same where CI is configured, and runs the whole `scripts/test` where it is
-not. `full` runs `scripts/test --timings {timings}`. Set `testing.stages` for
+that file is executable, and otherwise `scripts/test --only {test_files} --timings
+{timings}`. `bead` does the same where CI is configured, and runs the whole
+`scripts/test --timings {timings}` where it is not. `full` runs `scripts/test
+--timings {timings}`. Every `scripts/test` default writes `{timings}`, so each run
+record names its failed suites. Set `testing.stages` for
 anything else:
 
 ```json
@@ -58,7 +60,7 @@ because the configuration is a file an agent can edit.
 | `{files}` | every path in the change set, one argument each |
 | `{test_files}` | those of them that are tests |
 | `{junit}` | a fresh path the runner writes JUnit XML to |
-| `{timings}` | a fresh path the runner writes `<seconds><TAB><name>` lines to |
+| `{timings}` | a fresh path the runner writes `<seconds><TAB><name>[<TAB>pass\|fail]` lines to |
 
 `{files}` and `{test_files}` must stand alone as a word, and each path is written
 `./<path>`, so a file named `-rf.test.sh` cannot become an option. When either has
