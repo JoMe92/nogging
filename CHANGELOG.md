@@ -9,6 +9,23 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.24.0] - 2026-12-15
+
+### Added
+
+- Render a safe Markdown subset in Console chat, with a **Kopieren** control for code blocks and command-like inline code. (CCC-001, PR #807)
+- Make help-only `nogg` calls fast by skipping repository state and caching rendered help. (AIM-002, PR #810)
+
+### Changed
+
+- Send Console chat messages from an enrolled, logged-in device with an in-app confirmation instead of a per-message terminal code; dictation keeps its step-up. (CCC-004, PR #805)
+
+### Fixed
+
+- Compose Nogging's Git hooks with `.beads/hooks` when Beads owns `core.hooksPath`, and refuse unrecognized hooks without changing them. (AIM-001, PR #811)
+- Improve Board accessibility and touch targets on phones. (AIM-003, PR #813)
+- Spend the dictation step-up grant on a successful transcription, so it cannot be reused for the rest of its lifetime. (PR #812)
+
 ## [3.23.0] - 2026-12-15
 
 ### Added
