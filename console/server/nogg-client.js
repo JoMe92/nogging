@@ -145,13 +145,20 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
    * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings' | 'roadmap' | 'queue' | 'answer' | 'intervene' | 'transfer' | 'automation'} verb
    * @param {string[]} args
+   * @param {{stdinText?: string}} [options] text for the child's standard input; only `chat-send`
+   *   takes one (console-chat-ux TASK-CCU-001), so a message never lands in a file, argument or
+   *   environment variable.
    * @returns {Promise<unknown>}
    */
-  function ticket(verb, args = []) {
+  function ticket(verb, args = [], { stdinText = null } = {}) {
     if (!TICKET_VERBS.includes(verb)) {
       return Promise.reject(new NoggError('not_allowed', `the Console does not run nogg ticket ${verb}`));
     }
-    return run('ticket', verb, args, { anyVersion: false, inheritStdin: false, ...settings, ...TICKET_LIMITS, ...ticketLimits });
+    if (stdinText !== null && (verb !== 'chat-send' || typeof stdinText !== 'string')) {
+      return Promise.reject(new NoggError('not_allowed', `nogg ticket ${verb} takes no standard input from the Console`));
+    }
+    return run('ticket', verb, args, { anyVersion: false, inheritStdin: false, ...settings, ...TICKET_LIMITS, ...ticketLimits,
+      stdinText });
   }
 
   function run(word, verb, args, { anyVersion, inheritStdin, timeoutMs, maxBytes, stdinText = null, signal = null }) {
@@ -176,7 +183,10 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       const abort = () => fail('cancelled', `${label} was cancelled`);
       if (signal?.aborted) abort();
       else signal?.addEventListener('abort', abort, { once: true });
-      if (stdinText !== null) child.stdin.end(stdinText);
+      if (stdinText !== null) {
+        child.stdin.on('error', () => {}); // a child that ended before reading its input is not a crash
+        child.stdin.end(stdinText);
+      }
       child.stdout.on('data', (chunk) => {
         if (failure) return;
         size += chunk.length;

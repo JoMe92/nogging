@@ -2,8 +2,9 @@
 design Decision 2, TASK-CVS-002).
 
 `nogg ticket chat-send --grant <id>` takes every field from the Console's single-use grant: the
-target session, its agent and conversation, the message, its length and SHA-256, and the Console's
-idempotency key. This module holds the pure checks; scripts/nogg delivers once through the
+target session, its agent and conversation, the length and SHA-256 of the message, and the Console's
+idempotency key. The message itself arrives only on standard input (console-chat-ux TASK-CCU-001):
+never in the grant file, an argument or the environment. This module holds the pure checks; scripts/nogg delivers once through the
 serialized `session send` path. A receipt is kept per idempotency key and holds the target, the
 outcome, the length and the digest, never the text, so a repeated key reports the first outcome and
 never sends twice. An uncertain delivery is `unverified` and is never retried.
@@ -16,6 +17,13 @@ import unicodedata
 from typing import Any
 
 AGENTS = ("claude", "codex")
+# Planner and Lead targets (console-agent-chat Decision 2, TASK-CAG-002): the recorded roles that take a
+# Console message besides the selected orchestrator, and the runtimes whose conversation identity is
+# recorded for them. Researcher, specialists and any other role stay refused.
+AGENT_ROLES = ("planning", "lead")
+ROLE_AGENTS = ("claude", "codex", "pi")
+SEND_AGENTS = ROLE_AGENTS
+IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
 TEXT_MAX_BYTES = 4096
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CONVERSATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -40,14 +48,31 @@ def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def read_text(stream) -> str:
+    """The message from standard input: raw UTF-8, at most TEXT_MAX_BYTES. A missing, oversized or
+    undecodable input is refused before anything else happens."""
+    if stream is None:
+        raise Refused("text_required", "the message must arrive on standard input; nothing was sent")
+    raw = stream.read(TEXT_MAX_BYTES + 1)
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise Refused("text_required", "the message must arrive on standard input; nothing was sent")
+    if len(raw) > TEXT_MAX_BYTES:
+        raise Refused("too_long", f"a message holds at most {TEXT_MAX_BYTES} bytes")
+    try:
+        return bytes(raw).decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused("bad_field", "the message is not UTF-8 text") from None
+
+
 def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
     """The grant's fields, checked: the target, a bounded message matching its length and digest."""
     session, agent, conversation = fields.get("session"), fields.get("agent"), fields.get("conversation")
     text, length, digest, key = fields.get("text"), fields.get("length"), fields.get("digest"), fields.get("key")
     if not isinstance(session, str) or not SESSION_NAME.fullmatch(session):
         raise Refused("bad_field", "the target session is not a session name")
-    if agent not in AGENTS:
-        raise Refused("unsupported_agent", "only a Claude or Codex orchestrator takes a Console message")
+    if agent not in SEND_AGENTS:
+        raise Refused("unsupported_agent", "only a Claude or Codex orchestrator or a Claude, Codex or Pi "
+                      "Planner or Lead takes a Console message")
     if not isinstance(conversation, str) or not CONVERSATION.fullmatch(conversation):
         raise Refused("bad_field", "the target conversation is not recorded")
     if not isinstance(key, str) or not KEY.fullmatch(key):
@@ -70,7 +95,8 @@ def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
 
 def conversation_of(record: dict[str, Any]) -> str | None:
     agent = record.get("agent") or "claude"
-    value = record.get("claude_session_id") if agent == "claude" else record.get("codex_thread_id")
+    field = IDENTITY_FIELD.get(agent)
+    value = record.get(field) if field else None
     return value if isinstance(value, str) and value else None
 
 
@@ -78,16 +104,23 @@ def check_target(record: dict[str, Any] | None, fields: dict[str, Any], *, orche
                  state: str | None) -> None:
     """The final recorded-target and readiness check, just before delivery."""
     if not isinstance(record, dict) or record.get("name") != fields["session"]:
-        raise Refused("unknown_session", "no recorded orchestrator session has that name")
-    if record.get("role") != "orchestrator" or record.get("name") != orchestrator_name:
-        raise Refused("not_orchestrator", "only the selected orchestrator session takes a Console message")
+        raise Refused("unknown_session", "no recorded session has that name")
+    role = record.get("role") or "lead"
     agent = record.get("agent") or "claude"
-    if agent not in AGENTS:
-        raise Refused("unsupported_agent", "only a Claude or Codex orchestrator takes a Console message")
+    if role == "orchestrator":
+        if record.get("name") != orchestrator_name:
+            raise Refused("not_orchestrator", "only the selected orchestrator session takes a Console message")
+        if agent not in AGENTS:
+            raise Refused("unsupported_agent", "only a Claude or Codex orchestrator takes a Console message")
+    elif role in AGENT_ROLES:
+        if agent not in ROLE_AGENTS:
+            raise Refused("unsupported_agent", "only a Claude, Codex or Pi Planner or Lead takes a Console message")
+    else:
+        raise Refused("unsupported_role", "only the orchestrator, a Planner or a Lead session takes a Console message")
     if agent != fields["agent"] or conversation_of(record) != fields["conversation"]:
-        raise Refused("stale_target", "the orchestrator changed after the message was confirmed; nothing was sent")
+        raise Refused("stale_target", "the target session changed after the message was confirmed; nothing was sent")
     if state != "running":
-        raise Refused("not_ready", "the orchestrator is not running; nothing was sent")
+        raise Refused("not_ready", "the target session is not running; nothing was sent")
 
 
 def receipt_issue(key: str) -> str:

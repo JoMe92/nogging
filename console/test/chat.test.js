@@ -228,6 +228,7 @@ test('chat polling pauses while hidden and refreshes when the document becomes v
   document.removeEventListener = (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); };
   globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
   globalThis.fetch = async (path) => {
+    if (String(path) === '/api/v1/sessions') return { ok: true, json: async () => ({ data: { groups: {} } }) };
     calls.push(String(path));
     return { ok: true, json: async () => ({ data: String(path).includes('/events?') ? gap : snapshot }) };
   };
@@ -341,6 +342,66 @@ test('only a Claude or Codex orchestrator chat offers Reply', async () => {
   }
 });
 
+test('TASK-CAG-002: a Planner or Lead chat offers Reply; a specialist or Researcher chat only reads', async () => {
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    addEventListener: document.addEventListener, removeEventListener: document.removeEventListener };
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.setInterval = () => ({ unref() {} });
+  const view = getView('chat');
+  try {
+    for (const [role, agent, offered] of [['planning', 'claude', 1], ['lead', 'codex', 1], ['lead', 'pi', 1],
+      ['specialist:test-runner', 'claude', 0], ['researcher', 'claude', 0]]) {
+      const identity = { session: 'sf-x', agent, role, conversation: 'c-1' };
+      globalThis.fetch = async () => ({ ok: true, json: async () => ({ data: { identity, messages: [], cursor: 0, floor: 0 } }) });
+      const container = new FakeNode('div');
+      view.render(container, { name: 'sf-x' });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(findAll(container, hasCls('chat-reply')).length, offered, `${role} ${agent}`);
+      view.leave();
+    }
+  } finally {
+    globalThis.window = old.window;
+    globalThis.fetch = old.fetch;
+    globalThis.setInterval = old.setInterval;
+    document.addEventListener = old.addEventListener;
+    document.removeEventListener = old.removeEventListener;
+  }
+});
+
+test('TASK-CAG-002: a Lead reply starting with ! or / is refused before confirmation or any send', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let confirms = 0;
+  const flow = createReplyFlow({ target: 'sf-lead-x', identity: { agent: 'pi', role: 'lead', conversation: 'p-1' }, deps: {
+    confirm: () => { confirms += 1; return true; }, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+  } });
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  const send = findAll(flow.node, hasCls('chat-reply-send'))[0];
+  for (const value of ['!ls', '/clear', '  \n/compact', '\t!pwd']) {
+    text.value = value;
+    await click(send);
+  }
+  assert.equal(confirms, 0, 'a command marker never reaches the confirmation');
+  assert.equal(posts.length, 1, 'only the step-up was posted');
+  assert.match(textOf(findAll(flow.node, hasCls('ds-problem'))[0]), /[!/]/);
+  text.value = 'Bitte weiter mit Schritt 2.';
+  await click(send);
+  assert.equal(confirms, 1);
+  assert.deepEqual(posts[1], { path: '/api/v1/planner/chat-send/sf-lead-x', body: { step_up: 'f'.repeat(64),
+    idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: 'Bitte weiter mit Schritt 2.', confirmed: true, agent: 'pi', conversation: 'p-1' } });
+});
+
 test('the reply composer is typed-only when this page offers no microphone (TASK-CVS-003)', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const paths = [];
@@ -372,10 +433,15 @@ test('TASK-CAG-001: recorded supervised sessions of each runtime and role offer 
   assert.equal(chatEligible({ name: 'x', harness: 'pi', role: 'researcher' }), false);
   assert.equal(chatEligible({ harness: 'pi', role: 'lead' }), false);
   assert.equal(chatHref('a b/../c'), '#/chat/a%20b%2F..%2Fc');
-  // Reading a Planner, Lead, specialist or Pi conversation adds no sending.
+  // TASK-CAG-002: an Orchestrator, Planner or Lead takes a reply; a specialist or Researcher only reads.
   assert.equal(replyAllowed({ agent: 'claude', role: 'orchestrator', conversation: 'c' }), true);
   assert.equal(replyAllowed({ agent: 'codex', conversation: 'c' }), true);
-  for (const role of ['planning', 'lead', 'specialist:x']) assert.equal(replyAllowed({ agent: 'claude', role, conversation: 'c' }), false);
+  for (const role of ['planning', 'lead']) {
+    for (const agent of ['claude', 'codex', 'pi']) assert.equal(replyAllowed({ agent, role, conversation: 'c' }), true);
+    assert.equal(replyAllowed({ agent: 'agy', role, conversation: 'c' }), false);
+    assert.equal(replyAllowed({ agent: 'claude', role, conversation: '' }), false);
+  }
+  for (const role of ['specialist:x', 'researcher', 'loop']) assert.equal(replyAllowed({ agent: 'claude', role, conversation: 'c' }), false);
   assert.equal(replyAllowed({ agent: 'pi', role: 'orchestrator', conversation: 'c' }), false);
 });
 
@@ -457,3 +523,301 @@ test('TASK-CAG-001: two session panels keep separate unread state and marking on
 function hasClassName(node, name) {
   return typeof node?.getAttribute === 'function' && (node.getAttribute('class') ?? '').split(/\s+/).includes(name);
 }
+
+test('TASK-CCU-009: access and read states stay distinct, each with its own safe next step', async () => {
+  const { CHAT_STATES, chatAccessState, chatRetryable, chatStateNotice, isLoopbackHost, needsHttps } = await import('../web/chat-access.js');
+  assert.equal(chatAccessState({ status: 401, code: 'login_required' }), 'login');
+  assert.equal(chatAccessState({ status: 401 }), 'login');
+  assert.equal(chatAccessState({ status: 403, code: 'owner_required' }), 'enroll');
+  assert.equal(chatAccessState({ status: 401, code: 'step_up_required' }), 'step-up');
+  assert.equal(chatAccessState({ status: 404, code: 'unknown_session' }), 'none');
+  assert.equal(chatAccessState({ status: 503, code: 'transcript_missing' }), 'none');
+  assert.equal(chatAccessState({ status: 400, code: 'bad_cursor' }), 'stale');
+  assert.equal(chatAccessState({ offline: true }), 'offline');
+  assert.equal(chatAccessState({ status: 503, code: 'source_error' }), 'unavailable');
+  assert.ok(needsHttps({ protocol: 'http:', hostname: '100.64.0.7' }));
+  assert.ok(!needsHttps({ protocol: 'https:', hostname: 'host.tailnet.ts.net' }));
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.ok(isLoopbackHost(host), host);
+  assert.ok(!isLoopbackHost('127.example.com'));
+  const seen = new Map();
+  for (const state of CHAT_STATES) {
+    let retried = 0;
+    const node = chatStateNotice(state, { onRetry: () => { retried += 1; } });
+    assert.equal(node.getAttribute('data-chat-state'), state);
+    const text = textOf(node);
+    assert.ok(!seen.has(text), `${state} reads differently from ${seen.get(text)}`);
+    seen.set(text, state);
+    const buttons = findAll(node, (n) => n.tag === 'button');
+    assert.equal(buttons.length, chatRetryable(state) ? 1 : 0, `${state}: Retry only where safe`);
+    if (buttons.length) { buttons[0].listeners.click[0](); assert.equal(retried, 1); }
+    const links = findAll(node, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
+    assert.deepEqual(links, state === 'login' ? ['#/login'] : state === 'enroll' ? ['#/devices'] : []);
+  }
+});
+
+test('TASK-CCU-009: only a Chat route is remembered across login, and it is read once', async () => {
+  const { rememberChatReturn, safeChatReturn, takeChatReturn } = await import('../web/chat-access.js');
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) };
+  for (const bad of ['#/settings', 'https://evil.example/#/chat', '#/chat/%2e%2e', '#/chat/a/b', '#/login', null]) {
+    assert.equal(safeChatReturn(bad), null, String(bad));
+    assert.equal(rememberChatReturn(storage, bad), false);
+  }
+  assert.equal(rememberChatReturn(storage, '#/chat/nogg-lead-x'), true);
+  assert.equal(takeChatReturn(storage), '#/chat/nogg-lead-x');
+  assert.equal(takeChatReturn(storage), null, 'used once');
+  values.set('nogging-console-return:v1', '#/settings');
+  assert.equal(takeChatReturn(storage), null, 'a tampered value is ignored');
+});
+
+/** Render a named Chat with scripted answers: `answers(path, n)` returns {status, body} or throws. */
+async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name } } = {}) {
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    add: document.addEventListener, remove: document.removeEventListener };
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  const values = new Map();
+  const calls = [];
+  let tick = null;
+  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }),
+    sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) } };
+  globalThis.fetch = async (path) => {
+    calls.push(String(path));
+    const { status, body } = await answers(String(path), calls.length);
+    return { ok: status === 200, status, json: async () => body };
+  };
+  globalThis.setInterval = (callback) => { tick = callback; return { unref() {} }; };
+  globalThis.clearInterval = () => {};
+  const view = getView('chat');
+  const container = new FakeNode('main');
+  view.render(container, name ? { name } : { default: '1' });
+  for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const settle = async () => { for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const restore = () => {
+    view.leave();
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
+  };
+  return { container, calls, values, settle, restore, tick: () => tick?.(),
+    states: () => findAll(container, (n) => n.getAttribute?.('data-chat-state')).map((n) => n.getAttribute('data-chat-state')) };
+}
+
+const chatError = (status, code) => ({ status, body: { error: { code, message: 'bounded ' + code } } });
+const chatOk = (data) => ({ status: 200, body: { data } });
+const chatIdentity = { session: 'nogg-orchestrator-x', agent: 'claude', conversation: 'c-1' };
+const chatSnapshot = { identity: chatIdentity, first: null, latest: null, messages: [], cursor: 5, floor: 0, truncated: false };
+
+test('TASK-CCU-009: an ended login keeps the selected Chat route and opens login', async () => {
+  const run = await renderChat('nogg-orchestrator-x', () => chatError(401, 'login_required'));
+  try {
+    assert.deepEqual(run.states(), ['login']);
+    assert.equal(globalThis.window.location.hash, '#/login');
+    assert.equal(run.values.get('nogging-console-return:v1'), '#/chat/nogg-orchestrator-x');
+  } finally { run.restore(); }
+  const root = await renderChat(null, () => chatError(401, 'login_required'), { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' } });
+  try {
+    assert.deepEqual(root.states(), ['login']);
+    assert.deepEqual(root.calls, ['/api/v1/sessions'], 'the landing does not probe guessed names after a login refusal');
+    assert.equal(root.values.get('nogging-console-return:v1'), '#/chat');
+  } finally { root.restore(); }
+});
+
+test('TASK-CCU-009: a transcript failure is never shown as an empty conversation, and Retry re-reads', async () => {
+  const run = await renderChat('nogg-orchestrator-x', (path, n) => (n === 1 ? chatError(503, 'source_error') : chatOk(chatSnapshot)));
+  try {
+    assert.deepEqual(run.states(), ['unavailable']);
+    assert.doesNotMatch(textOf(run.container), /Keine Nachrichten aufgezeichnet|Kein aufgezeichnetes Gespräch/);
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    assert.deepEqual(run.states(), [], 'a successful retry clears the notice');
+    assert.equal(run.calls.filter((path) => path.startsWith('/api/v1/chat/')).length, 2);
+  } finally { run.restore(); }
+  const none = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
+  try {
+    assert.deepEqual(none.states(), ['none']);
+    assert.equal(findAll(none.container, (n) => n.tag === 'button').length, 0, 'nothing to retry, nothing is started');
+  } finally { none.restore(); }
+});
+
+test('TASK-CCU-009: a stale cursor offers recovery from the latest snapshot; offline refresh offers Retry', async () => {
+  let mode = 'stale';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.includes('/events?')) return chatOk(chatSnapshot);
+    if (mode === 'offline') throw new Error('offline');
+    return chatError(400, 'bad_cursor');
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['stale']);
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    assert.deepEqual(run.states(), []);
+    assert.ok(!run.calls.at(-1).includes('/events?'), 'recovery re-reads the bounded snapshot');
+    mode = 'offline';
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['offline']);
+    assert.match(textOf(run.container), /Erneut versuchen/);
+  } finally { run.restore(); }
+});
+
+test('TASK-CCU-009: plain HTTP on a network address explains HTTPS Serve; loopback stays quiet', async () => {
+  const remote = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot), { location: { protocol: 'http:', hostname: '100.70.1.2', hash: '#/chat/nogg-orchestrator-x' } });
+  try { assert.deepEqual(remote.states(), ['https-required']); } finally { remote.restore(); }
+  const local = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot));
+  try {
+    assert.deepEqual(local.states(), []);
+    assert.equal(findAll(local.container, hasCls('chat-reply-open')).length, 1, 'loopback Reply still offered');
+  } finally { local.restore(); }
+});
+
+test('TASK-CCU-009: a step-up from an unenrolled device points to Devices; a bad code stays a code problem', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  for (const [status, code, state] of [[403, 'owner_required', 'enroll'], [401, 'bad_code', null]]) {
+    const posts = [];
+    const deps = { confirm: () => true, randomUUID: () => 'x', fetch: async (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push(path);
+      return { status, json: async () => ({ error: { code, message: 'server ' + code } }) };
+    } };
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+    findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+    await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+    const states = findAll(flow.node, (n) => n.getAttribute?.('data-chat-state')).map((n) => n.getAttribute('data-chat-state'));
+    assert.deepEqual(states, state ? [state] : [], code);
+    assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, `${code}: no composer without a grant`);
+    assert.deepEqual(posts, ['/api/v1/planner/chat-send/step-up'], `${code}: nothing is sent`);
+  }
+});
+
+// TASK-CCU-003: the Chat selector among recorded Orchestrator, Planner and Lead conversations.
+const ccuSession = (name, role, harness, startedAt, state = 'running') => ({ name, role, harness, started_at: startedAt, state });
+const ccuGroups = {
+  orchestrator: [ccuSession('nogg-orchestrator-old', 'orchestrator', 'claude', '2026-12-01T00:00:00Z', 'ended'),
+    ccuSession('nogg-orchestrator-new', 'orchestrator', 'codex', '2026-12-10T00:00:00Z')],
+  planning: [ccuSession('plan-a', 'planning', 'pi', '2026-12-05T00:00:00Z'), ccuSession('plan-gemini', 'planning', 'agy', '2026-12-06T00:00:00Z')],
+  execution: [ccuSession('lead-a', 'lead', 'claude', '2026-12-07T00:00:00Z'), ccuSession('spec-a', 'specialist:architect', 'claude', '2026-12-08T00:00:00Z')],
+  loop: [ccuSession('loop-a', 'loop', 'claude', '2026-12-09T00:00:00Z')],
+};
+
+test('TASK-CCU-003: the selector offers only supported Orchestrator, Planner and Lead sessions, Orchestrators first', async () => {
+  const { chatChoices } = await import('../web/chat.js');
+  assert.deepEqual(chatChoices(ccuGroups), [
+    { name: 'nogg-orchestrator-new', role: 'orchestrator', agent: 'codex', ended: false },
+    { name: 'nogg-orchestrator-old', role: 'orchestrator', agent: 'claude', ended: true },
+    { name: 'plan-a', role: 'planning', agent: 'pi', ended: false },
+    { name: 'lead-a', role: 'lead', agent: 'claude', ended: false },
+  ]);
+  assert.deepEqual(chatChoices(null), []);
+  assert.deepEqual(chatChoices({ orchestrator: 'bad', execution: [null, { role: 'lead' }] }), []);
+});
+
+test('TASK-CCU-003: rendered options, selected state and agent/role identification', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const navigations = [];
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: (hash) => navigations.push(hash) });
+  await switcher.ready;
+  const options = findAll(switcher.node, (n) => n.tag === 'option');
+  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
+  assert.match(textOf(options[1]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
+  assert.deepEqual(options.filter((n) => n.getAttribute('selected') === '').map((n) => n.getAttribute('value')), ['plan-a']);
+  assert.match(textOf(findAll(switcher.node, hasCls('chat-switcher-selected'))[0]), /Planer · Pi · plan-a/);
+  assert.equal(findAll(switcher.node, (n) => n.tag === 'label').length, 1, 'the selector has a visible label');
+  switcher.control.value = 'lead-a';
+  for (const listener of switcher.control.listeners.change) listener();
+  switcher.control.value = 'spec-a';
+  for (const listener of switcher.control.listeners.change) listener();
+  assert.deepEqual(navigations, ['#/chat/lead-a'], 'only a listed conversation changes the route; nothing else happens');
+});
+
+test('TASK-CCU-003: a failed or empty session list keeps the current conversation and offers nothing else', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const failed = createChatSwitcher({ current: 'spec-a', sessions: async () => { throw new Error('offline'); }, navigate: () => assert.fail('no navigation') });
+  await failed.ready;
+  failed.setIdentity({ session: 'spec-a', agent: 'claude', conversation: 'c', role: 'specialist:architect' });
+  assert.deepEqual(findAll(failed.node, (n) => n.tag === 'option').map((n) => n.getAttribute('value')), ['spec-a']);
+  assert.match(textOf(failed.node), /Sitzung · Claude · spec-a/);
+  const empty = createChatSwitcher({ current: 'x', sessions: async () => null, navigate: () => assert.fail('no navigation') });
+  await empty.ready;
+  assert.deepEqual(empty.choices, []);
+});
+
+test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  const orchestrator = { session: 'nogg-orchestrator-new', agent: 'codex', conversation: 'o' };
+  const lead = { session: 'lead-a', agent: 'claude', conversation: 'l' };
+  const messages = [{ cursor: 1, sender: 'agent', text: 'a' }, { cursor: 2, sender: 'agent', text: 'b' }, { cursor: 3, sender: 'agent', text: 'c' }];
+  writeChatCursor(storage, orchestrator, 3);
+  writeChatCursor(storage, lead, 1);
+  const read = createChatPanel({ identity: orchestrator, readCursor: readChatCursor(storage, orchestrator), onRead: (c) => writeChatCursor(storage, orchestrator, c) });
+  read.apply({ messages, cursor: 3 });
+  const unread = createChatPanel({ identity: lead, readCursor: readChatCursor(storage, lead), onRead: (c) => writeChatCursor(storage, lead, c) });
+  unread.apply({ messages, cursor: 3 });
+  assert.match(textOf(read.node), /Keine ungelesenen Nachrichten/);
+  assert.match(textOf(unread.node), /2 ungelesene Nachrichten/);
+  unread.markRead(3);
+  assert.equal(readChatCursor(storage, lead), 3);
+  assert.equal(readChatCursor(storage, orchestrator), 3, 'reading one conversation leaves the other untouched');
+  writeChatCursor(storage, orchestrator, 2);
+  assert.equal(readChatCursor(storage, lead), 3);
+});
+
+test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead uses only the bounded read path', async () => {
+  const verbs = [];
+  const transcript = (session, agent) => ({ identity: { session, agent, conversation: session + '-c' },
+    first: null, latest: null, messages: [], cursor: 0, floor: 0, truncated: false });
+  const agents = { 'nogg-orchestrator-new': 'codex', 'plan-a': 'pi', 'lead-a': 'claude' };
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: {
+    sessionsSource: { current: async () => ({ at: Date.now(), stale: false, error: null, data: { groups: ccuGroups, unmanaged: [] } }) },
+    nogg: { call: async (verb, args) => { verbs.push([verb, ...args]); return transcript(args[0], agents[args[0]]); } } } });
+  const bound = await server.listen();
+  servers.push(server);
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    add: document.addEventListener, remove: document.removeEventListener };
+  const requests = [];
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.clearInterval = () => {};
+  globalThis.window = { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, localStorage: { getItem: () => null, setItem: () => {} },
+    matchMedia: () => ({ matches: false }), sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } };
+  globalThis.fetch = async (path, init = {}) => {
+    requests.push([init.method ?? 'GET', String(path)]);
+    const answer = await send({ port: bound.port, method: init.method ?? 'GET', path: String(path), headers: { Host: `127.0.0.1:${bound.port}` } });
+    return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => JSON.parse(answer.body) };
+  };
+  const view = getView('chat');
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 2)); };
+  try {
+    let name = 'nogg-orchestrator-new';
+    for (const next of ['plan-a', 'lead-a', 'nogg-orchestrator-new']) {
+      const container = new FakeNode('main');
+      view.render(container, { name });
+      await settle();
+      assert.match(textOf(container), new RegExp(name), name + ' is shown');
+      const select = findAll(container, hasCls('chat-switcher-select'))[0];
+      assert.deepEqual(findAll(select, (n) => n.tag === 'option').map((n) => n.getAttribute('value')),
+        ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
+      select.value = next;
+      for (const listener of select.listeners.change) listener();
+      assert.equal(globalThis.window.location.hash, '#/chat/' + next);
+      view.leave();
+      name = next;
+    }
+    assert.ok(requests.every(([method]) => method === 'GET'), 'only reads are sent');
+    assert.deepEqual([...new Set(requests.map(([, path]) => path))].sort(),
+      ['/api/v1/chat/lead-a', '/api/v1/chat/nogg-orchestrator-new', '/api/v1/chat/plan-a', '/api/v1/sessions']);
+    assert.ok(verbs.every(([verb]) => verb === 'chat'), 'nogg sees only the chat read: ' + JSON.stringify(verbs));
+  } finally {
+    view.leave();
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
+  }
+});

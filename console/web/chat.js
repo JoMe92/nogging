@@ -26,14 +26,46 @@ export function chatEligible(session) {
     && (CHAT_ROLES.has(role) || role.startsWith('specialist'));
 }
 
+const SWITCH_ORDER = ['orchestrator', 'planning', 'lead'];
+
+/** The conversations the Chat selector offers (TASK-CCU-003): recorded Orchestrator, Planning and
+ * Lead sessions of a supported runtime, read from the session list's `groups`. Specialists and any
+ * other role are left out. Orchestrators come first, then Planners, then Leads; newest first within
+ * a role. Each entry is `{name, role, agent, ended}`. Building the list reads nothing else. */
+export function chatChoices(groups) {
+  const seen = new Set();
+  const choices = [];
+  for (const key of ['orchestrator', 'planning', 'execution']) {
+    const list = Array.isArray(groups?.[key]) ? groups[key] : [];
+    for (const session of list) {
+      const role = typeof session?.role === 'string' ? session.role : '';
+      if (!SWITCH_ORDER.includes(role) || !chatEligible(session) || seen.has(session.name)) continue;
+      seen.add(session.name);
+      choices.push({ name: session.name, role, agent: session.harness ?? 'claude', ended: session.state === 'ended',
+        started: Date.parse(session.started_at ?? '') || 0 });
+    }
+  }
+  return choices.sort((a, b) => SWITCH_ORDER.indexOf(a.role) - SWITCH_ORDER.indexOf(b.role) || b.started - a.started)
+    .map(({ started, ...choice }) => choice);
+}
+
+export function agentName(agent) {
+  return agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude';
+}
+
 export function chatHref(name) {
   return '#/chat/' + encodeURIComponent(String(name));
 }
 
-/** The existing confirmed reply flow is scoped to an Orchestrator; reading adds no sending. */
+/** The confirmed reply flow reaches a Claude or Codex Orchestrator and (TASK-CAG-002) a recorded Claude,
+ * Codex or Pi Planner or Lead. Specialists, Researcher and any other role only read. The server and
+ * `nogg ticket chat-send` check the recorded role and readiness again before delivery. */
 export function replyAllowed(identity) {
-  return (identity?.role ?? 'orchestrator') === 'orchestrator' && (identity?.agent === 'claude' || identity?.agent === 'codex')
-    && typeof identity?.conversation === 'string' && identity.conversation !== '';
+  const role = identity?.role ?? 'orchestrator';
+  const agent = identity?.agent;
+  const runtime = role === 'orchestrator' ? agent === 'claude' || agent === 'codex'
+    : (role === 'planning' || role === 'lead') && (agent === 'claude' || agent === 'codex' || agent === 'pi');
+  return runtime && typeof identity?.conversation === 'string' && identity.conversation !== '';
 }
 
 export function chatCursorKey(identity) {
@@ -61,7 +93,7 @@ export function chatAtBottom(node, slack = 3) {
 
 function senderName(sender, agent) {
   if (sender === 'owner') return msg('chat.you');
-  return agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude';
+  return agentName(agent);
 }
 
 function messageNode(message, agent, unread) {

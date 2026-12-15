@@ -114,7 +114,7 @@
 @media (min-width: 768px) {
   .app-bottom { display: none; }
   .app-main { padding-bottom: var(--gutter); }
-  .nav-link[data-section="chat"], .nav-link[data-section="design"], .nav-link[data-section="devices"] { display: none; }
+  .nav-link[data-section="design"], .nav-link[data-section="devices"] { display: none; }
   html { scroll-padding-bottom: 0; }
 }
 

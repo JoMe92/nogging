@@ -234,11 +234,24 @@ authenticated and read-only; the page renders transcript content as text, retain
 message window, and pauses polling when the page is hidden. The named chat route remains available
 for links from sessions and external bookmarks.
 
-### Replying to the orchestrator
+Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
+sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
+Orchestrators first, then Planners, then Leads, newest first within each role, an ended session
+marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
+direct link that is not in the list stays shown as the selected entry. A line below the selector
+names the selected role, agent and session. Choosing an entry changes only the route to
+`#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
+existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
+agent and conversation, so reading one never marks another read. Switching never starts, resumes,
+sends to or controls a session. If the session list cannot be read, the selector shows only the
+current conversation.
 
-Below a recorded **Claude or Codex** orchestrator transcript the Chat view offers one action:
-**Reply**. The landing itself stays transcript-only; no other page (a session detail, a Lead, a
-planner chat, Pi) has a composer, and Pi sending is not part of this flow.
+### Replying to the orchestrator, a Planner or a Lead
+
+Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex
+or Pi** Planning or Lead session's transcript, the Chat view offers one action: **Reply**. The
+landing itself stays transcript-only. A specialist, a Researcher or any other session has no
+composer, and no other page (a session detail, the planner chat) has one.
 
 1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
    terminal and paste the fresh code or the whole link. The Console redeems it through
@@ -268,13 +281,18 @@ the agent and sends nothing; a refused attempt is not kept, and the browser mint
 every confirmed attempt; the same key with another text is refused), the confirmation and bounds of the body, then the step-up grant (an
 expired, replayed, foreign-session, foreign-device or foreign-origin grant is refused with
 `step_up_required`). `nogg ticket chat-send` then checks, last, that the target is still the
-selected canonical Claude or Codex orchestrator, that its agent and conversation are those you
+selected canonical Claude or Codex orchestrator or a recorded Claude, Codex or Pi Planning or
+Lead session, that its agent and conversation are those you
 read, and that it is running, and delivers once through the serialized `session send` path. It
-refuses `unknown_session`, `not_orchestrator`, `unsupported_agent`, `stale_target` or `not_ready`
-without sending.
+refuses `unknown_session`, `not_orchestrator`, `unsupported_role`, `unsupported_agent`,
+`stale_target` or `not_ready` without sending.
 
-The text reaches `nogg` only inside the Console's single-use grant file (mode 0600, removed after
-the call). The audit (`audit.jsonl`) records each step-up and each send with the time, a session
+The text reaches `nogg` only on the standard input of the one `nogg ticket chat-send` call. The
+Console's single-use grant file (mode 0600, removed after the call) holds the target, the byte
+length, the SHA-256 and the idempotency key, never the text, and `nogg` refuses a grant that holds
+it. Input that is missing (`text_required`), larger than 4096 bytes (`too_long`), not UTF-8 or
+different from the confirmed length and SHA-256 (`bad_grant`) is refused before delivery. The text
+is never put in a command argument, an environment variable, a Console log or a session event. The audit (`audit.jsonl`) records each step-up and each send with the time, a session
 hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.

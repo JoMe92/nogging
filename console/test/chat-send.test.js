@@ -4,7 +4,7 @@
 // sentinel text never reaches a stored record. Nothing sleeps: the clock is injected.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -18,6 +18,7 @@ import chatSendRoute from '../server/routes/chat-send.js';
 import { AUDIT_FILE } from '../server/audit.js';
 import { GRANTS_DIR } from '../server/grants.js';
 import { ROUTES } from '../server/routes/index.js';
+import { createNoggClient } from '../server/nogg-client.js';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
 const SENTINEL = 'SENTINEL-9b2e-never-stored';
@@ -70,7 +71,8 @@ test('a message body is confirmed, bounded and free of hidden characters', () =>
   assert.equal(parseSendBody(body({ text: 'x'.repeat(TEXT_MAX_BYTES) })).ok, true);
   assert.equal(parseSendBody(body({ text: '  ' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ text: 'a\u202eb' })).code, 'bad_request');
-  assert.equal(parseSendBody(body({ agent: 'pi' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ agent: 'agy' })).code, 'unsupported_agent');
+  assert.equal(parseSendBody(body({ agent: 'pi' })).ok, true, 'a Pi Planner or Lead may be named; nogg checks the role');
   assert.equal(parseSendBody(body({ idempotency_key: 'nope' })).code, 'bad_request');
   assert.equal(parseSendBody(body({ extra: 1 })).code, 'bad_request');
   for (const text of ['!ls -la', '/clear', '  \n /compact', '\t!ls']) {
@@ -124,9 +126,9 @@ async function startConsole({ result = 'started', fail = null } = {}) {
   const where = project();
   const sends = [];
   const nogg = {
-    ticket: async (verb, args) => {
+    ticket: async (verb, args, options = {}) => {
       const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[1]}.json`), 'utf8'));
-      sends.push({ verb, params: grant.params });
+      sends.push({ verb, args, params: grant.params, stdin: options.stdinText });
       if (fail) throw Object.assign(new Error(fail.message ?? 'refused'), fail);
       return { result, session: grant.params.session };
     },
@@ -176,8 +178,17 @@ test('a typed, confirmed message is sent once after step-up; a duplicate request
   const where = await startConsole({ result: 'queued' });
   const b = browser(where.port);
   const stepUp = await enrolledWithStepUp(where, b);
-  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  const logOutput = [];
+  const priorError = console.error;
+  let sent;
+  try {
+    console.error = (...parts) => logOutput.push(parts.join(' '));
+    sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  } finally {
+    console.error = priorError;
+  }
   assert.equal(sent.status, 200);
+  assert.ok(logOutput.every((line) => !line.includes(SENTINEL)), 'Console logs never contain the message');
   assert.equal(sent.body.result, 'queued');
   assert.equal(sent.body.repeat, false);
   const again = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
@@ -187,6 +198,8 @@ test('a typed, confirmed message is sent once after step-up; a duplicate request
   assert.equal(where.sends.length, 1, 'the duplicate sends nothing');
   assert.equal(where.sends[0].verb, 'chat-send');
   assert.equal(where.sends[0].params.digest, textDigest(`Bitte prüfe ${SENTINEL}`));
+  assert.equal(where.sends[0].stdin, `Bitte prüfe ${SENTINEL}`);
+  assert.deepEqual(Object.keys(where.sends[0].params).sort(), ['agent', 'conversation', 'digest', 'key', 'length', 'session']);
   const conflict = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { text: 'other' }));
   assert.equal(conflict.body.error.code, 'idempotency_conflict');
   const replay = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { idempotency_key: KEY2 }));
@@ -301,7 +314,9 @@ test('a multi-line message reaches nogg literally and as one message', async () 
   const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp, { text }));
   assert.equal(sent.status, 200);
   assert.equal(where.sends.length, 1);
-  assert.equal(where.sends[0].params.text, text);
+  assert.equal(where.sends[0].stdin, text, 'the exact text travels on standard input');
+  assert.equal(where.sends[0].params.text, undefined, 'the grant file never holds the text');
+  assert.ok(!where.sends[0].args.join(' ').includes(SENTINEL), 'no argument holds the text');
   assert.equal(where.sends[0].params.length, Buffer.byteLength(text));
 });
 
@@ -363,4 +378,140 @@ test('no refusal body contains the message text', async () => {
     assert.ok(answer.status >= 400);
     assert.ok(!JSON.stringify(answer.body).includes(SENTINEL));
   }
+});
+
+// --- TASK-CAG-002: Planner and Lead targets through the same protected flow ----------------------
+
+test('TASK-CAG-002: a confirmed Planner and Lead message is sent once; the sentinel is stored nowhere', async () => {
+  const where = await startConsole({ result: 'started' });
+  const b = browser(where.port);
+  const targets = [['sf-planning-demo', 'claude', 'conv-p'], ['sf-lead-demo', 'pi', 'pi-s-1']];
+  for (const [index, [target, agent, conversation]] of targets.entries()) {
+    const stepUp = index === 0 ? await enrolledWithStepUp(where, b)
+      : (await b.post('/api/v1/planner/chat-send/step-up', { code: createLoginCode(where.stateDir, { now: () => NOW }).code })).body.step_up;
+    const key = index === 0 ? KEY : KEY2;
+    const body = message(stepUp, { agent, conversation, idempotency_key: key });
+    const sent = await b.post(`/api/v1/planner/chat-send/${target}`, body);
+    assert.equal(sent.status, 200, target);
+    assert.deepEqual([sent.body.result, sent.body.target, sent.body.agent, sent.body.repeat], ['started', target, agent, false]);
+    const again = await b.post(`/api/v1/planner/chat-send/${target}`, body);
+    assert.equal(again.body.repeat, true, 'a duplicate returns the first result');
+    assert.ok(!JSON.stringify(sent.body).includes(SENTINEL) && !JSON.stringify(again.body).includes(SENTINEL));
+  }
+  assert.deepEqual(where.sends.map((s) => [s.verb, s.params.session, s.params.agent]),
+    [['chat-send', 'sf-planning-demo', 'claude'], ['chat-send', 'sf-lead-demo', 'pi']], 'each target was sent to exactly once');
+  const stored = [];
+  const walk = (dir) => { for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) walk(path); else stored.push(readFileSync(path, 'utf8'));
+  } };
+  walk(where.stateDir);
+  for (const text of stored) assert.ok(!text.includes(SENTINEL), 'no audit, grant or state file keeps the text');
+  const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  for (const [target, agent] of targets) {
+    const line = audit.find((l) => l.act === 'chat-send' && l.target === target && l.outcome === 'started');
+    assert.equal(line.agent, agent);
+    assert.equal(line.length, Buffer.byteLength(`Bitte prüfe ${SENTINEL}`));
+    assert.equal(line.digest, textDigest(`Bitte prüfe ${SENTINEL}`));
+    assert.deepEqual(Object.keys(line).sort(), ['act', 'agent', 'at', 'class', 'device', 'digest', 'length', 'outcome', 'session_hash', 'target']);
+  }
+});
+
+test('TASK-CAG-002: unsupported roles, unready sessions and command markers send nothing to a Lead', async () => {
+  for (const [code, status] of [['unsupported_role', 409], ['not_ready', 409], ['unknown_session', 404], ['stale_target', 409]]) {
+    const where = await startConsole({ fail: { code, message: 'refused; nothing was sent' } });
+    const b = browser(where.port);
+    const stepUp = await enrolledWithStepUp(where, b);
+    const refused = await b.post('/api/v1/planner/chat-send/sf-researcher-x', message(stepUp, { agent: 'codex' }));
+    assert.equal(refused.status, status, code);
+    assert.equal(refused.body.error.code, code);
+    assert.ok(!JSON.stringify(refused.body).includes(SENTINEL));
+    const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8');
+    assert.ok(!audit.includes(SENTINEL));
+    assert.ok(audit.includes(`"outcome":"${code}"`), 'the refusal is audited without the text');
+  }
+  const where = await startConsole();
+  const b = browser(where.port);
+  const stepUp = await enrolledWithStepUp(where, b);
+  for (const text of [`!${SENTINEL}`, `/${SENTINEL}`, ` \n!${SENTINEL}`]) {
+    const refused = await b.post('/api/v1/planner/chat-send/sf-lead-demo', message(stepUp, { text, agent: 'pi', conversation: 'p' }));
+    assert.equal(refused.body.error.code, 'command_prefix');
+  }
+  assert.equal(where.sends.length, 0, 'a command marker never reaches nogg');
+  const agy = await b.post('/api/v1/planner/chat-send/sf-lead-demo', message(stepUp, { agent: 'agy' }));
+  assert.equal(agy.body.error.code, 'unsupported_agent');
+  assert.equal(where.sends.length, 0);
+});
+
+// --- medium: the real nogg client and a command stub (console-chat-ux TASK-CCU-001) ------------
+
+function commandStub({ exit = 0 } = {}) {
+  const where = project();
+  const out = join(where.root, 'seen');
+  mkdirSync(join(where.root, 'scripts'), { recursive: true });
+  mkdirSync(out);
+  // The stub keeps what a real nogg would see (argv, environment, the grant file, stdin) for the
+  // assertions, then answers like `nogg ticket chat-send`, or exits without an answer.
+  writeFileSync(join(where.root, 'scripts', 'nogg'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const out = ${JSON.stringify(out)};
+const n = fs.readdirSync(out).length;
+const grantId = process.argv[process.argv.indexOf('--grant') + 1];
+const grant = fs.readFileSync(path.join(${JSON.stringify(where.stateDir)}, ${JSON.stringify(GRANTS_DIR)}, grantId + '.json'), 'utf8');
+const stdin = fs.readFileSync(0);
+fs.writeFileSync(path.join(out, n + '.json'), JSON.stringify({ argv: process.argv, env: process.env, grant, stdin: stdin.toString('base64') }));
+if (${exit} !== 0) process.exit(${exit});
+process.stdout.write(JSON.stringify({ api_version: 1, generated_at: '2026-12-14T12:00:00Z', data: { result: 'started' } }));
+`);
+  chmodSync(join(where.root, 'scripts', 'nogg'), 0o755);
+  const nogg = createNoggClient({ root: where.root, env: { PATH: process.env.PATH ?? '' } });
+  const seen = () => readdirSync(out).sort().map((name) => JSON.parse(readFileSync(join(out, name), 'utf8')));
+  return { ...where, nogg, seen };
+}
+
+test('a confirmed Orchestrator, Planner or Lead send delivers the exact text on standard input once, and nowhere else', async () => {
+  const stub = commandStub();
+  const lines = [];
+  const sender = createChatSender({ stateDir: stub.stateDir, nogg: stub.nogg, now: () => NOW, audit: (l) => lines.push(l) });
+  const targets = [[TARGET, 'claude'], ['sf-planning-demo', 'codex'], ['sf-lead-demo', 'pi']];
+  const text = `Bitte prüfe ${SENTINEL}\n  zweite Zeile mit $HOME`;
+  for (const [index, [target, agent]] of targets.entries()) {
+    const sent = await sender.send({ sessionId: 's', device: 'd', key: `${index}${KEY.slice(1)}`, target, agent, conversation: 'c', text });
+    assert.equal(sent.status, 200);
+    assert.equal(sent.body.result, 'started');
+    assert.ok(!JSON.stringify(sent.body).includes(SENTINEL), 'the answer holds no text');
+  }
+  const seen = stub.seen();
+  assert.equal(seen.length, 3, 'one call per send');
+  for (const call of seen) {
+    assert.equal(Buffer.from(call.stdin, 'base64').toString('utf8'), text, 'the exact text on standard input');
+    assert.ok(!call.argv.join('\0').includes(SENTINEL), 'no argument holds the text');
+    assert.ok(!JSON.stringify(call.env).includes(SENTINEL), 'no environment variable holds the text');
+    assert.ok(!call.grant.includes(SENTINEL), 'the grant file never holds the text');
+    assert.equal(JSON.parse(call.grant).params.text, undefined);
+  }
+  assert.ok(!JSON.stringify(lines).includes(SENTINEL), 'no audit line holds the text');
+  assert.deepEqual(Object.keys(lines[1]).sort(), ['act', 'agent', 'device', 'digest', 'length', 'outcome', 'sessionHash', 'target']);
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory()
+    ? walk(join(dir, entry.name)) : [readFileSync(join(dir, entry.name), 'utf8')]));
+  assert.ok(walk(stub.stateDir).every((body) => !body.includes(SENTINEL)), 'no Console state file holds the text');
+  assert.equal(readdirSync(join(stub.stateDir, GRANTS_DIR)).length, 0, 'every grant is removed after its call');
+});
+
+test('a delivery that ends without an answer is unverified and is not retried', async () => {
+  const stub = commandStub({ exit: 3 });
+  const sender = createChatSender({ stateDir: stub.stateDir, nogg: stub.nogg, now: () => NOW, audit: () => {} });
+  const sent = await sender.send({ sessionId: 's', device: 'd', key: KEY, target: TARGET, agent: 'claude', conversation: 'c', text: `Hallo ${SENTINEL}` });
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.result, 'unverified');
+  const again = sender.existing({ sessionId: 's', key: KEY, target: TARGET, text: `Hallo ${SENTINEL}` });
+  assert.equal((await again.done).body.result, 'unverified', 'a repeat reports the first outcome');
+  assert.equal(stub.seen().length, 1, 'one attempt only');
+});
+
+test('only chat-send takes standard input from the Console', async () => {
+  const stub = commandStub();
+  await assert.rejects(stub.nogg.ticket('create', ['--grant', 'x'], { stdinText: 'x' }), { code: 'not_allowed' });
+  assert.equal(stub.seen().length, 0);
 });

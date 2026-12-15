@@ -74,8 +74,8 @@ async function call(ctx, args) {
   }
   if (result.status !== 0) {
     const detail = `${result.stderr ?? ''} ${result.stdout ?? ''}`.toLowerCase();
-    const summary = /https|certificate|\bcert\b/.test(detail) ? 'tailnet HTTPS is unavailable'
-      : /permission|access denied/.test(detail) ? 'permission was denied'
+    const summary = /permission|access denied|config denied/.test(detail) ? 'permission was denied; run `sudo tailscale set --operator=$USER` as an operator'
+      : /https|certificate|\bcert\b/.test(detail) ? 'tailnet HTTPS is unavailable'
         : /not logged in|not connected|stopped|authentication/.test(detail) ? 'Tailscale is not connected or authenticated'
           : result.status === null ? 'the CLI is unavailable or timed out' : `the command exited with status ${result.status}`;
     throw new ServiceRefused(`tailscale ${args[0]} ${args[1]} failed: ${summary}`);

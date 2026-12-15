@@ -699,7 +699,7 @@ Console may serve actions.
 ### Orchestrator messages from the Console
 
 A Console message is an agent instruction, so it has its own gates (the
-flow is in [Console › Replying to the orchestrator](console.md#replying-to-the-orchestrator)):
+flow is in [Console › Replying to the orchestrator, a Planner or a Lead](console.md#replying-to-the-orchestrator-a-planner-or-a-lead)):
 
 - **Who.** A login session alone is not enough: the request must carry the owner cookie of an
   enrolled or paired device and a **step-up grant**. Step-up redeems a fresh one-time code from
@@ -713,14 +713,20 @@ flow is in [Console › Replying to the orchestrator](console.md#replying-to-the
   with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
   the Console's own origin. Only an attempt that may have reached the agent is kept under its
   idempotency key; a refusal frees the key. No refusal echoes the message text.
-- **Where.** Only the selected canonical Claude or Codex orchestrator. `nogg ticket chat-send`
+- **Where.** The selected canonical Claude or Codex orchestrator, or a recorded Claude, Codex or Pi
+  Planning or Lead session. `nogg ticket chat-send`
   accepts its fields only from a single-use Console grant (an operator uses `nogg session send`),
   checks the recorded target, agent, conversation and running state immediately before delivery,
   and attempts delivery once. `unverified` is reported, never retried; a repeated key returns the
   first outcome from a text-free receipt.
+- **Transport.** The text travels from the Console to `nogg ticket chat-send` only on that one
+  call's standard input, bounded to 4096 bytes and checked against the confirmed length and
+  SHA-256 in the grant. The grant file holds no text (a grant that does is refused), and the text
+  is never a command argument or environment variable, so it does not show in a process listing.
 - **What is kept.** The audit and the receipt hold target, time, outcome, length and SHA-256;
-  there is no field for the text. The text exists on the host only in the 0600 grant file for
-  the duration of the call and in the agent's own conversation, which is its purpose. The
+  there is no field for the text. The Console's logs and the session events never hold it. The
+  text exists on the host only in the memory of the two processes for the duration of the call
+  and in the agent's own conversation, which is its purpose. The
   browser keeps the draft only in page memory.
 - **Dictation.** The microphone opens only on an explicit Dictate inside the composer, which
   exists only after Reply and a step-up; a dictation request needs the same CSRF token, Origin,
