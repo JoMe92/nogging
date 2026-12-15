@@ -121,3 +121,11 @@ test('every answer carries the policy; API answers are never cached', () => {
   assert.equal(responseHeaders('/')['Cache-Control'], undefined);
   assert.equal(responseHeaders('/apix')['Cache-Control'], undefined);
 });
+
+test('the installable Console adds exactly manifest-src and worker-src, both self', () => {
+  const directives = CSP.split('; ').map((part) => part.split(' ')[0]);
+  assert.deepEqual(directives, ['default-src', 'script-src', 'style-src', 'img-src', 'font-src', 'connect-src',
+    'manifest-src', 'worker-src', 'base-uri', 'form-action', 'frame-ancestors', 'require-trusted-types-for']);
+  assert.match(CSP, /(^|; )manifest-src 'self'(;|$)/);
+  assert.match(CSP, /(^|; )worker-src 'self'(;|$)/);
+});

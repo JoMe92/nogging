@@ -212,3 +212,61 @@ test('the login view says what went wrong, and nothing on success', async () => 
   assert.match(loginOutcome(0).title, /did not answer/);
   for (const status of [0, 401, 429]) assert.equal(loginOutcome(status).hint, 'nogg console login');
 });
+
+// ---- The installable Console's offline cache (console-agentic-ux TASK-CAX-007) ----
+
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
+import { loadAssets } from '../server/assets.js';
+import { stampBuild } from '../server/build-info.js';
+import { cacheName, isShellFile, shellList, staleCaches, WORKER_PATH } from '../server/offline-shell.js';
+
+const fresh = () => loadAssets(join(CONSOLE_DIR, 'web'));
+
+test('the cache list holds shell files only and no /api/ or login path', () => {
+  const assets = fresh();
+  assets.set('/api/v1/sessions', { body: Buffer.from('{}'), type: 'application/json' });
+  assets.set('/api/v1/login', { body: Buffer.from('{}'), type: 'application/json' });
+  assets.set('/login.html', { body: Buffer.from(''), type: 'text/html' });
+  const list = shellList(assets);
+  assert.equal(list[0], '/');
+  assert.ok(list.includes('/index.html') && list.includes('/app.js') && list.includes('/css/shell.css'));
+  for (const url of list) {
+    assert.ok(!url.startsWith('/api'), url);
+    assert.ok(!/login/i.test(url), url);
+    assert.notEqual(url, WORKER_PATH);
+    assert.ok(url === '/' || assets.has(url), `${url} is a file of the static map`);
+  }
+  for (const bad of ['/api', '/api/', '/api/v1/build', '/login.js', '/sw.js', 'relative.js', undefined]) {
+    assert.equal(isShellFile(bad), false, String(bad));
+  }
+});
+
+test('a new build id drops the old cache and keeps the current one and foreign caches', () => {
+  const names = [cacheName('aaaaaaaaaaaa'), cacheName('bbbbbbbbbbbb'), 'someone-else'];
+  assert.deepEqual(staleCaches(names, 'bbbbbbbbbbbb'), [cacheName('aaaaaaaaaaaa')]);
+  assert.deepEqual(staleCaches([cacheName('bbbbbbbbbbbb')], 'bbbbbbbbbbbb'), []);
+});
+
+test('the stamped worker names its build and exactly the shell list', () => {
+  const assets = fresh();
+  const { id } = stampBuild(assets);
+  const source = assets.get(WORKER_PATH).body.toString('utf8');
+  assert.ok(source.includes(`const BUILD = '${id}';`));
+  assert.ok(!source.includes('__NOGGING_'));
+  const line = source.split('\n').find((text) => text.startsWith('const SHELL = '));
+  assert.deepEqual(JSON.parse(line.slice('const SHELL = '.length, -1)), shellList(assets));
+});
+
+test('the manifest is German, starts at /#/, runs standalone and uses the brand icons', () => {
+  const assets = fresh();
+  const manifest = JSON.parse(assets.get('/manifest.webmanifest').body.toString('utf8'));
+  assert.equal(manifest.lang, 'de');
+  assert.equal(manifest.name, 'Nogging Konsole');
+  assert.equal(manifest.start_url, '/#/');
+  assert.equal(manifest.display, 'standalone');
+  assert.match(manifest.theme_color, /^#[0-9A-Fa-f]{6}$/);
+  assert.match(manifest.background_color, /^#[0-9A-Fa-f]{6}$/);
+  assert.ok(manifest.icons.length > 0);
+  for (const icon of manifest.icons) assert.ok(assets.has(icon.src), icon.src);
+});
