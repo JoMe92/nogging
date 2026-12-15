@@ -222,16 +222,42 @@ run_one() { # <index> <path>
   mkdir -p "$home/codex" "$home/cache"
   echo "=== $name"
   started=$(clock)
-  if (export CODEX_HOME="$home/codex" XDG_CACHE_HOME="$home/cache"; run_test "$t"); then
+  mkdir -p "$home/tmux"
+  # NOGGING_TEST_RUN_MARK tags every process the test starts, so stop_leftovers can
+  # find one that outlived it; TMUX_TMPDIR keeps its tmux servers inside the run.
+  if (unset TMUX; export CODEX_HOME="$home/codex" XDG_CACHE_HOME="$home/cache" \
+        TMUX_TMPDIR="$home/tmux" NOGGING_TEST_RUN_MARK="$home"; run_test "$t"); then
     echo "PASS - $name"
   else
     echo "FAIL - $name"
     outcome=fail
     : >"$results/$index.failed"
   fi
+  stop_leftovers "$home" "$name"
   awk -v from="$started" -v to="$(clock)" -v name="$name" -v outcome="$outcome" \
     'BEGIN { printf "%.3f\t%s\t%s\n", to - from, name, outcome }' >"$results/$index.time" 2>/dev/null || true
   echo
+}
+# Stops every process still carrying test <mark> in its environment and names
+# them in one LEAK line. Linux only (/proc); a process that emptied its
+# environment cannot be found. Never fails and never changes the outcome.
+stop_leftovers() { # <mark> <name>
+  [[ -d /proc/self ]] || return 0
+  local mark="NOGGING_TEST_RUN_MARK=$1" env pid comm pids=() names=()
+  for env in /proc/[0-9]*/environ; do
+    pid=${env#/proc/}; pid=${pid%/environ}
+    [[ $pid == "$$" || $pid == "$BASHPID" ]] && continue
+    grep -qzxF -- "$mark" "$env" 2>/dev/null || continue
+    comm=$(cat "/proc/$pid/comm" 2>/dev/null) || continue
+    pids+=("$pid"); names+=("$pid $comm")
+  done
+  [[ ${#pids[@]} -gt 0 ]] || return 0
+  kill -TERM "${pids[@]}" 2>/dev/null || true
+  sleep 0.2
+  kill -KILL "${pids[@]}" 2>/dev/null || true
+  local joined
+  printf -v joined '%s, ' "${names[@]}"
+  echo "LEAK - $2: stopped ${#pids[@]} process(es) it left running: ${joined%, }"
 }
 is_serial() { # <path>: the test asks to run alone
   head -n 10 -- "$1" 2>/dev/null | grep -q '^# nogg-test: serial'

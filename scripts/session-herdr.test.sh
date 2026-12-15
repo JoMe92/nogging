@@ -304,4 +304,20 @@ esac
     assert "status: running" in status.stdout, status.stdout
 
     print("ok - herdr nogg launch, lifecycle, safety and tmux pinning")
+
+# The stub's `server stop` stops the panes it started: nothing of the run survives.
+if Path("/proc/self").is_dir():
+    left = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit() or int(entry.name) == os.getpid():
+            continue
+        try:
+            stat_state = (entry / "stat").read_text().rsplit(")", 1)[1].split()[0]
+            argv = (entry / "cmdline").read_bytes().decode(errors="replace")
+        except (OSError, IndexError):
+            continue
+        if stat_state != "Z" and str(root) + "/" in argv:
+            left.append(entry.name + " " + argv.split("\0", 1)[0])
+    assert not left, "processes left running: " + ", ".join(left)
+    print("ok - herdr suite leaves no process running")
 PY

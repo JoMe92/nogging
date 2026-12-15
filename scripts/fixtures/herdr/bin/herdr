@@ -8,7 +8,7 @@ Complies with design Decision 14 (TASK-HDR-014):
 - Real 0600 Unix domain socket server running foreground on `herdr server`,
   serving `layout.apply` with shape of json/layout-apply.json on shared state.
 - Opt-in real process for pane commands via $HERDR_STUB_DIR/real_process or HERDR_STUB_REAL_PROCESS=1.
-- Terminates real pane child on `pane close`.
+- Terminates real pane child on `pane close`, and every real pane child on `server stop`.
 - Socket faults: no server, dropped reply, workspace_not_found, permissions, symlink, non-socket.
 - Short path enforcement: socket paths >= 108 bytes fail to bind.
 - Redacted env in socket call log.
@@ -380,6 +380,27 @@ def simulate_restart(state):
         new_pid += 1
 
 
+def stop_real_panes(stub_dir):
+    """Stops the process group of every real pane process this stub started."""
+    path = os.path.join(stub_dir, "real_pids")
+    try:
+        with open(path, encoding="utf-8") as rf:
+            pids = [int(line) for line in rf if line.strip().isdigit()]
+    except OSError:
+        return
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for pid in pids:
+            try:
+                os.killpg(pid, sig)
+            except OSError:
+                pass
+        if sig == signal.SIGTERM:
+            time.sleep(0.1)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
 def find_pane(state, target):
     panes = state.get("panes", {})
     if target in panes:
@@ -692,6 +713,8 @@ def handle_socket_client(stub_dir, session_name, client_sock):
                     stderr=subprocess.DEVNULL
                 )
                 pid = proc.pid
+                with open(os.path.join(stub_dir, "real_pids"), "a", encoding="utf-8") as rf:
+                    rf.write(f"{pid}\n")
             else:
                 pid = 17260 + idx
 
@@ -947,6 +970,7 @@ update:
                     os.kill(spid, signal.SIGTERM)
                 except Exception:
                     pass
+            stop_real_panes(stub_dir)
             state["server"]["status"] = "not_running"
             if session_name in state.get("sessions", {}):
                 state["sessions"][session_name]["running"] = False
