@@ -42,12 +42,14 @@ export function resultText(answer) {
   if (answer?.result === 'unverified') return { kind: 'warning', text: msg('reply.unverified') };
   const code = answer?.error?.code;
   if (code === 'step_up_required') return { kind: 'warning', text: msg('reply.stepUpAgain') };
+  if (code === 'owner_required' || code === 'login_required') return { kind: 'danger', text: msg('reply.revoked') };
   return { kind: 'danger', text: msg('reply.refused', { reason: String(answer?.error?.message ?? code ?? '') }) };
 }
 
 /**
  * @param {{target: string, identity: {agent: string, conversation: string},
- *   deps: {fetch: Function, confirm: (text: string) => boolean, randomUUID: () => string}}} options
+ *   deps: {fetch: Function, confirm: (text: string) => boolean, randomUUID: () => string, media?: object}}} options
+ * `deps.confirm` is used only by dictation's one-time cloud consent; a send is confirmed in the page.
  */
 export function createReplyFlow({ target, identity, deps }) {
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
@@ -70,17 +72,21 @@ export function createReplyFlow({ target, identity, deps }) {
   const focus = (control) => { try { control?.focus?.({ preventScroll: true }); } catch { /* focus is a courtesy */ } };
   /** Keep a focused control in view above the keyboard; the dock itself is sticky. */
   const reveal = (control) => { try { control?.scrollIntoView?.({ block: 'nearest' }); } catch { /* best effort */ } };
+  const who = () => (identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude');
 
-  function idle(note = null, { consumed = false, refocus = false } = {}) {
-    stepUp = null;
+  function idle(note = null, { sent = false, refocus = false } = {}) {
     clear(node);
-    node.setAttribute('data-reply-state', consumed ? 'consumed' : 'gated');
-    const open = button({ label: msg('reply.open'), variant: 'primary', class: 'chat-reply-open', on: { click: showStepUp } });
-    node.append(...(note ? [note] : []),
-      el('p', { class: 'ds-hint chat-reply-reason' }, msg(consumed ? 'reply.consumedReason' : 'reply.gatedReason')), open);
+    node.setAttribute('data-reply-state', sent ? 'sent' : 'gated');
+    const open = button({ label: msg('reply.open'), variant: 'primary', class: 'chat-reply-open', on: { click: () => openComposer() } });
+    node.append(...(note ? [note] : []), el('p', { class: 'ds-hint chat-reply-reason' }, msg('reply.gatedReason')), open);
     if (refocus) focus(open);
   }
 
+  async function openComposer() {
+    showComposer(await voiceStatus());
+  }
+
+  /** Dictation's step-up; on success it returns to the composer with the draft and the microphone. */
   function showStepUp() {
     clear(node);
     node.setAttribute('data-reply-state', 'step-up');
@@ -106,7 +112,7 @@ export function createReplyFlow({ target, identity, deps }) {
           return;
         }
         stepUp = answer.body.step_up;
-        showComposer(await voiceStatus());
+        await openComposer();
       } catch {
         problem.textContent = msg('reply.stepUpFailed');
       } finally {
@@ -116,7 +122,7 @@ export function createReplyFlow({ target, identity, deps }) {
     node.append(el('h2', null, msg('reply.stepUpTitle')), el('p', { class: 'ds-hint' }, msg('reply.stepUpHint')),
       field({ id: 'chat-reply-code', label: msg('reply.codeLabel'), control: code }), problem, access,
       el('div', { class: 'chat-reply-actions' }, confirmButton,
-        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => idle(null, { refocus: true }) } })));
+        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => openComposer() } })));
     code.addEventListener('focus', () => reveal(code));
     focus(code);
   }
@@ -136,6 +142,7 @@ export function createReplyFlow({ target, identity, deps }) {
     clear(node);
     node.setAttribute('data-reply-state', 'ready');
     const text = textarea({ rows: 5, value: draft, class: 'chat-reply-text', maxlength: String(REPLY_MAX_BYTES) });
+    text.value = draft; // Back from the confirmation returns to the same draft
     const counter = el('p', { class: 'ds-counter' });
     const problem = el('p', { class: 'ds-problem', role: 'alert' });
     const sendButton = button({ label: msg('reply.send'), variant: 'primary', class: 'chat-reply-send' });
@@ -146,38 +153,60 @@ export function createReplyFlow({ target, identity, deps }) {
     text.addEventListener('input', count);
     text.addEventListener('focus', () => reveal(text));
     count();
-    const dictate = voice ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status: voice,
+    // Dictation keeps its step-up: without a grant the composer offers a way to get one, not a microphone.
+    const dictate = voice && stepUp ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status: voice,
       setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } }) : null;
-    sendButton.addEventListener('click', async () => {
+    const unlock = voice && !stepUp ? button({ label: msg('reply.voiceUnlock'), variant: 'quiet', class: 'chat-reply-voice-unlock',
+      on: { click: () => { count(); showStepUp(); } } }) : null;
+    sendButton.addEventListener('click', () => {
       count();
       if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
       if (/^\s*[!/]/.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
-      const who = identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude';
-      if (!deps.confirm(msg('reply.confirm', { agent: who, target, bytes: byteLength(draft) }) + '\n\n' + draft)) return;
       dictate?.capture.cancel();
-      sendButton.setAttribute('disabled', '');
+      showConfirm(voice);
+    });
+    node.append(el('h2', null, msg('reply.composeTitle', { target })),
+      field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
+      ...(dictate ? [dictate.node] : []), ...(unlock ? [unlock] : []), problem,
+      el('div', { class: 'chat-reply-actions' }, sendButton,
+        button({ label: msg('reply.cancel'), variant: 'quiet', class: 'chat-reply-cancel',
+          on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } })));
+    focus(text);
+  }
+
+  /** The in-app confirmation of this one message: Back sends nothing and keeps the draft. */
+  function showConfirm(voice) {
+    clear(node);
+    node.setAttribute('data-reply-state', 'confirm');
+    const shown = draft;
+    const sendNow = button({ label: msg('reply.confirmSend'), variant: 'primary', class: 'chat-reply-confirm-send' });
+    const back = button({ label: msg('reply.confirmBack'), variant: 'quiet', class: 'chat-reply-confirm-back',
+      on: { click: () => showComposer(voice) } });
+    sendNow.addEventListener('click', async () => {
+      sendNow.setAttribute('disabled', '');
+      back.setAttribute('disabled', '');
       // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
       const key = deps.randomUUID().toLowerCase();
       let answer;
       try {
         answer = (await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
-          step_up: stepUp, idempotency_key: key, text: draft, confirmed: true, agent: identity.agent, conversation: identity.conversation,
+          idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
         })).body;
       } catch {
         answer = { result: 'unverified' };
       }
-      // The grant is used up by any answer; a new message needs a new step-up.
-      const shown = resultText(answer);
+      const result = resultText(answer);
       if (answer?.result) draft = '';
-      idle(notice({ kind: shown.kind, class: 'chat-reply-result' }, el('p', null, shown.text)), { consumed: true, refocus: true });
+      idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text)), { sent: true, refocus: true });
     });
-    node.append(el('h2', null, msg('reply.composeTitle', { target })),
-      field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
-      ...(dictate ? [dictate.node] : []), problem,
-      el('div', { class: 'chat-reply-actions' }, sendButton,
-        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } })));
-    focus(text);
+    // textContent only: the message is shown exactly as typed, never as markup.
+    const exact = el('pre', { class: 'chat-reply-confirm-text' });
+    exact.textContent = shown;
+    node.append(el('h2', null, msg('reply.confirmTitle')),
+      el('p', { class: 'ds-hint chat-reply-confirm-to' }, msg('reply.confirmTo', { agent: who(), target, bytes: byteLength(shown) })),
+      exact, el('div', { class: 'chat-reply-actions' }, sendNow, back));
+    focus(sendNow);
   }
 
   idle();
