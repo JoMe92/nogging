@@ -90,6 +90,12 @@ if [[ "$(canon "$hooks_dir")" == "$(canon "$common_hooks")" ]]; then
   done
   echo "Nogging hooks installed."
 elif [[ "$(canon "$hooks_dir")" == "$(canon "$root/.beads/hooks")" ]]; then
+  # realpath follows a symlinked directory, so check it before writing: a
+  # .beads/hooks symlink could redirect the composed hooks anywhere.
+  if [[ -L "$root/.beads" || -L "$root/.beads/hooks" ]]; then
+    echo "install-hooks: refusing: $root/.beads/hooks (or .beads) is a symlink; nothing was changed. Replace it with a real directory and rerun scripts/install-hooks." >&2
+    exit 1
+  fi
   declare -A composed=()
   refused=0
   for n in "${names[@]}"; do
@@ -105,12 +111,16 @@ elif [[ "$(canon "$hooks_dir")" == "$(canon "$root/.beads/hooks")" ]]; then
     exit 1
   fi
   mkdir -p "$hooks_dir"
+  tmpf=""
+  trap '[[ -z "$tmpf" ]] || rm -f -- "$tmpf"' EXIT
   for n in "${names[@]}"; do
     f="$hooks_dir/$n"
     if [[ ! -f "$f" ]] || [[ "$(cat "$f")" != "${composed[$n]}" ]]; then
+      tmpf="$f.nogg-tmp"
       printf '%s\n' "${composed[$n]}" >"$f.nogg-tmp"
       chmod 0755 "$f.nogg-tmp"
       mv -f "$f.nogg-tmp" "$f"
+      tmpf=""
     fi
     chmod 0755 "$f"
   done
