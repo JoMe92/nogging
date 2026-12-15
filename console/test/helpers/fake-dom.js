@@ -22,6 +22,8 @@ export class FakeNode {
   removeChild(child) { this.children.splice(this.children.indexOf(child), 1); return child; }
   get firstChild() { return this.children[0] ?? null; }
   get className() { return this.attrs.class ?? ''; }
+  set className(value) { this.attrs.class = String(value); }
+  contains(node) { return node === this || this.children.some((child) => child.contains?.(node)); }
   get textContent() { return this.tag === '#text' ? this.text : this.children.map((child) => child.textContent).join(''); }
   set textContent(value) { this.children = [new FakeNode('#text', String(value))]; }
 }

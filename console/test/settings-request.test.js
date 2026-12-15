@@ -359,3 +359,14 @@ test('the form is a tracked request: a keyboard path through labelled controls t
   form.controls.other.listeners.input[0]();
   assert.match(textOf(preview), /^Vorschau: tier_overrides\.complex\.codex = \{"model": "gpt-6-nova"\}/);
 });
+
+test('A dropped connection ends the request visibly and the button is usable again', async () => {
+  const { form, submit } = formWith({ confirm: true, fetch: async (url) => {
+    if (url === '/api/v1/csrf') return answer(200, { token: 't' });
+    throw new TypeError('Failed to fetch');
+  } });
+  await submit();
+  assert.equal(form.submit.getAttribute('aria-busy'), null);
+  assert.ok(!form.submit.hasAttribute('disabled'));
+  assert.match(textOf(form.status), /Console war nicht erreichbar/);
+});

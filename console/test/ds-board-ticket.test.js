@@ -291,3 +291,57 @@ test('Closing the new-ticket form returns keyboard focus to its toggle', async (
   await fire(toggle, 'click');
   assert.deepEqual(focused, ['title', 'toggle', 'title', 'toggle'], 'closing by the toggle keeps focus there');
 });
+
+test('A dropped connection ends a create visibly, the button is usable again and a retry reuses the key', async () => {
+  const { form } = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+  const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
+  const title = prepare(form);
+  title.value = 'A new ticket';
+  await fire(title, 'input');
+  const keys = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    keys.push(JSON.parse(init.body).idempotency_key);
+    throw new TypeError('Failed to fetch');
+  };
+  try {
+    await fire(form, 'submit');
+    assert.equal(create.getAttribute('aria-busy'), null);
+    assert.equal(create.disabled, false);
+    assert.match(textOf(form), /Console war nicht erreichbar/);
+    await fire(form, 'submit');
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.equal(keys.length, 2);
+  assert.equal(keys[0], keys[1], 'the retry of the same form sends the same idempotency key');
+});
+
+test('A dropped connection on a card act leaves the card usable and says so', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  const data = { tickets: [ticket] };
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/tickets') return { ok: true, status: 200, json: async () => ({ data, fetched_at: new Date().toISOString() }) };
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    throw new TypeError('Failed to fetch');
+  };
+  const container = new FakeNode('main');
+  try {
+    getView('board').render(container);
+    await new Promise((resolve) => setImmediate(resolve));
+    const controls = () => findAll(container, (n) => n.tag === 'button' && (n.listeners.click ?? []).length && find(n, () => true)
+      && findAll(container, (c) => hasClass(c, 'ticket-card')).some((c) => findAll(c, (x) => x === n).length));
+    const first = controls().find((n) => !n.disabled);
+    assert.ok(first, 'the card offers a control');
+    await fire(first, 'click');
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(controls().length > 0);
+    for (const control of controls()) assert.ok(!control.disabled && control.getAttribute('aria-busy') !== 'true', 'no control stays busy');
+    assert.match(textOf(container), /SPEC-b1: Die Console war nicht erreichbar/);
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+  }
+});
