@@ -6,11 +6,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+import contextlib
 from unittest import mock
 
 import token_usage_collect as tc
-from token_usage_store import Store, StoreError, StoreTimeout, StoreUnavailable, fact
+from token_usage_store import Store, StoreBudgetSpent, StoreError, StoreTimeout, StoreUnavailable, fact
 
 T0 = '2026-10-11T10:00:00+00:00'
 T1 = '2026-10-11T11:00:00+00:00'
@@ -430,6 +432,92 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual((report['imported'], report['spooled_batches']), (0, 3))
         self.collect(record('a', T0))
         self.assertEqual(len(self.store.facts('usage_events')), 120)
+
+    def spool_three(self):
+        """Three spooled batches (outage at spool time), oldest first."""
+        self.store.unavailable = True
+        self.write(*[claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') for i in range(120)])
+        self.collect(record('a', T0))
+        self.store.unavailable = False
+        batches = sorted((self.collector.root / 'spool').glob('*.json'))
+        self.assertEqual(len(batches), 3)
+        return batches
+
+    def test_a_batch_timing_out_every_pass_no_longer_blocks_later_ones(self):
+        head = self.spool_three()[0]
+        real = self.store.append
+        def append(records, owners=None):
+            if records == [tuple(r) for r in json.loads(head.read_text())['records']]:
+                raise StoreTimeout('slow batch', 120)
+            return real(records, owners)
+        self.store.append = append
+        first = self.collector.drain(30)
+        self.assertEqual((first[0], self.collector.pending()['spooled_batches']), (0, 3))  # one pass: wait
+        imported, error = self.collector.drain(30)
+        self.assertIn('slow batch', error)
+        self.assertGreater(imported, 0)
+        self.assertEqual([p.name for p in (self.collector.root / 'spool').glob('*.json')], [head.name])
+        self.assertEqual((self.pending_quarantine(), json.loads((self.collector.root / 'attempts.json').read_text())),
+                         (0, {}))
+        self.store.append = real  # the store recovers: the kept batch imports, once
+        self.assertEqual(self.collector.drain(30)[1], None)
+        self.assertEqual(len(self.store.facts('usage_events')), 120)
+        self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
+
+    def test_an_outage_keeps_every_batch_and_counts_nothing(self):
+        batches = self.spool_three()
+        def append(records, owners=None):
+            raise StoreTimeout('down', 120)
+        self.store.append = append
+        probe = self.store.initialize
+        for _ in range(4):
+            self.store.initialize = probe
+            def down():
+                self.store.initialize = lambda: (_ for _ in ()).throw(StoreUnavailable('down'))
+            self.store.device = down  # the pass-start probe answers, Dolt then goes away
+            self.assertIn('unavailable', self.collector.drain(30)[1])
+        self.assertEqual(sorted((self.collector.root / 'spool').glob('*.json')), batches)
+        self.assertEqual(json.loads((self.collector.root / 'attempts.json').read_text()), {})
+        self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
+        self.assertEqual(self.pending_quarantine(), 0)
+
+    def test_the_budget_bounds_the_first_batch(self):
+        batches = self.spool_three()
+        seen = []
+        @contextlib.contextmanager
+        def bounded(deadline):
+            seen.append(deadline - time.monotonic())
+            yield
+        self.store.bounded = bounded
+        def append(records, owners=None):
+            raise StoreBudgetSpent('budget spent')
+        self.store.append = append
+        self.assertEqual(self.collector.drain(2), (0, None))
+        self.assertTrue(0 < seen[0] <= 2)
+        self.assertEqual(sorted((self.collector.root / 'spool').glob('*.json')), batches)
+        self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
+
+    def test_store_calls_stop_at_the_pass_deadline(self):
+        store = Store(self.tmp, lambda _: {'state_dir': str(self.tmp / 'state')})
+        with mock.patch('subprocess.run', side_effect=subprocess.TimeoutExpired('dolt', 1)) as run:
+            with store.bounded(time.monotonic() + 1.5):
+                with self.assertRaises(StoreBudgetSpent):
+                    store.query('SELECT 1')
+            self.assertLessEqual(run.call_args.kwargs['timeout'], 1.5)
+            with store.bounded(time.monotonic() - 1):
+                with self.assertRaises(StoreBudgetSpent):
+                    store.query('SELECT 1')
+            self.assertEqual(run.call_count, 1)
+            with self.assertRaises(StoreTimeout) as plain:
+                store.query('SELECT 1')
+            self.assertNotIsInstance(plain.exception, StoreBudgetSpent)
+
+    def test_a_zero_budget_pass_records_no_success_and_status_reports_the_oldest(self):
+        batches = self.spool_three()
+        self.collect(record('a', T0), budget_seconds=0)
+        status = json.loads((self.collector.root / 'status.json').read_text())
+        self.assertIsNone(status.get('last_success_at'))
+        self.assertEqual(status['oldest_pending_at'], tc.iso(tc.Collector.spooled_at(batches[0])))
 
     def test_subsecond_segment_start(self):
         self.segments = [('seg-a', T0), ('seg-b', '2026-10-11T10:30:00.500000+00:00')]

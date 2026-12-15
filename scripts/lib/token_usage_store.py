@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import time
 import uuid
 
 SCHEMA_VERSION = 1
@@ -50,6 +51,14 @@ class StoreTimeout(StoreUnavailable):
     def __init__(self, message, seconds):
         super().__init__(message)
         self.seconds = seconds
+
+
+class StoreBudgetSpent(StoreTimeout):
+    """The caller's pass budget ended during (or before) a Dolt call: nothing
+    is wrong with the store or the data; the work stays pending."""
+
+    def __init__(self, message):
+        super().__init__(message, 0)
 
 
 class LeaseBusy(StoreError):
@@ -166,6 +175,17 @@ class Store:
         self.root = Path(resolve_repository(checkout)['state_dir']) / 'token-usage'
         self.database = self.root / 'database'
         self._lease_fds = ()
+        self._deadline = None
+
+    @contextmanager
+    def bounded(self, deadline):
+        """Cap every Dolt call inside the block at the monotonic `deadline`, so
+        one pass budget bounds all of its store work, setup included."""
+        held, self._deadline = self._deadline, deadline
+        try:
+            yield
+        finally:
+            self._deadline = held
 
     @contextmanager
     def locked(self):
@@ -215,10 +235,20 @@ class Store:
         """Run one Dolt call. `timeout` is seconds, or a callable giving the seconds
         left, so one budget can cap the several calls of a whole read."""
         bound = self.TIMEOUT if timeout is None else timeout() if callable(timeout) else timeout
+        budgeted = False
+        if self._deadline is not None:
+            left = self._deadline - time.monotonic()
+            if left <= 0:
+                raise StoreBudgetSpent('the usage drain budget is spent; usage evidence remains pending')
+            if left < bound:
+                bound, budgeted = left, True
         try:
             result = subprocess.run(['dolt', *args], cwd=self.database, input=sql, text=True,
                                     capture_output=True, timeout=bound, pass_fds=self._lease_fds)
         except subprocess.TimeoutExpired as exc:
+            if budgeted:
+                raise StoreBudgetSpent('the usage drain budget ended during a Dolt call; '
+                                       'usage evidence remains pending') from exc
             # Never echo SQL payloads; the bound alone tells the caller what to tune.
             raise StoreTimeout(f'local Dolt timed out after {bound:g}s; usage evidence must remain pending',
                                bound) from exc
