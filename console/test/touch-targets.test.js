@@ -147,3 +147,11 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
     assert.equal(at('.chat-pane-wrap', '--chat-jump-size'), 'var(--target)', 'the latest control is 44 px');
   }
 });
+
+test('the five phone bar entries and the Neue Idee choices are 44 px targets at 320 px', () => {
+  const at = rulesAt(320, ...SHARED, 'css/shell.css', 'views/planner.css');
+  assert.equal(at('.bottom-link', 'min-height'), 'calc(var(--target) + var(--space-2))');
+  assert.equal(at('.bottom-link', 'display'), 'flex');
+  assert.equal(at('.new-idea textarea', 'max-width'), '100%', 'the idea field never widens the page');
+  assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'the two choices are shared buttons');
+});

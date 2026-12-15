@@ -2017,6 +2017,31 @@ removes every owner record with no active device and no draft that has not chang
 (its newest device enrolment or revocation), and then goes ahead. An owner that holds a draft is
 never removed this way; old drafts go only by the draft retention rules.
 
+### Neue Idee
+
+The Planner section is named **Ideen** at every width. Its page opens with a **Neue Idee** form: one
+field, *Was soll gebaut werden?*, and two choices. Typing creates and sends nothing.
+
+- **Mit dem Planer ausarbeiten** creates one private draft through the existing
+  `POST /api/v1/planner/drafts` with a request id, titled from the idea's first line (at most 120
+  characters), and opens it at `#/planner/<id>` with the whole idea in the planning chat's composer,
+  unsent. A repeated press for the same idea sends the same request id and gets the same draft back.
+  With `console.planner_chat` off the draft opens with the idea kept in the composer's saved text and
+  the existing "chat is off" notice.
+- **Direkt als Ticket anlegen** opens the Board's existing **New ticket** form with the first line as
+  title and the idea as description; its limits, its **Create** confirmation and the `ticket.create`
+  action are unchanged, and no ticket exists before **Create**.
+- A device that is not enrolled sees the existing **Enrol this device** and pairing controls inside
+  the form; the typed idea stays in the field across the enrolment, and the planner choice opens
+  once the device is enrolled. The ticket choice needs no enrolment.
+
+**Prefill link.** `#/planner/new?q=<text>` opens the form with the field prefilled. The text is
+decoded once, its control and format characters (`\p{Cc}`, `\p{Cf}`, line and paragraph
+separators) are removed (a line feed is kept as a line break), it is cut to 2,000 characters and it
+is set as the field's text, never as markup. A prefill never creates a draft or a ticket and never
+sends a chat turn: each still needs the owner's press, and the ticket its confirmation. Draft ids
+are 32 hex characters, so `new` is never a draft.
+
 ### How it is kept
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
