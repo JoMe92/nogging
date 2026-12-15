@@ -20540,9 +20540,10 @@ def test_nightly_failed(nightly, runs, head, log):
             return names or nightly.failed_from_log(lines)
     except OSError:
         return names
-def test_nightly():
+def test_nightly(facts=None):
     """One firing of the nightly timer, gates in Decision 12's order. A gate that stops
-    the run exits 0; a run exits with its own code, so the unit shows a failure."""
+    the run exits 0; a run exits with its own code, so the unit shows a failure.
+    `facts` returns the host's (load, cores, hour); a test injects its own."""
     stages, runs, slots = testing_modules()
     nightly = testing_nightly_module()
     settings = testing_settings()
@@ -20576,7 +20577,7 @@ def test_nightly():
     reason = nightly.tested_skip(test_nightly_record(), head)
     if reason:
         return skip(reason, head)
-    load, cores, hour = test_nightly_host()
+    load, cores, hour = (facts or test_nightly_host)()
     reason = nightly.deferral(load, cores, slots.holders(slots.slot_root(), settings["max_parallel_heavy"]), hour)
     if reason:
         return skip(f"deferred: {reason}", head)
