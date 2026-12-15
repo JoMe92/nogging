@@ -218,7 +218,7 @@ def test_integrity_check(host, settings, base):
     code = 1 if result.returncode == 1 else 0
     log = host.test_git("log", "--format=%H%x1f%s%x1f%(trailers:key=Test-Integrity,valueonly,unfold)%x1e", f"{ref}..HEAD")
     report = host.testing_report_module()
-    gaps = report.discovery_gaps(report.parse_trailer_log(log or ""), test_bead_labels)
+    gaps = report.discovery_gaps(report.parse_trailer_log(log or ""), lambda bead: test_bead_labels(host, bead))
     for gap in gaps:
         print(gap)
     if gaps and enforce:
@@ -227,7 +227,7 @@ def test_integrity_check(host, settings, base):
     return code, False
 def test_bead_extras(host, settings, base, bead):
     """What the `bead` stage adds after its commands: the Bead's test-line count
-    against host.task_sizing.bead_test_lines, then the integrity rule. Returns the exit
+    against task_sizing.bead_test_lines, then the integrity rule. Returns the exit
     code the integrity rule adds (0 or 1); every line is advice otherwise."""
     report = host.testing_report_module()
     point = test_merge_point(host, settings, base)
@@ -237,7 +237,7 @@ def test_bead_extras(host, settings, base, bead):
         limits = host.task_sizing()[0]["bead_test_lines"]
         message = report.budget_message(bead, counts, limits)
         print(f"NOTE: {message}" if message else
-              f"test lines: {counts['test']} (host.task_sizing.bead_test_lines {limits[0]}-{limits[1]})")
+              f"test lines: {counts['test']} (task_sizing.bead_test_lines {limits[0]}-{limits[1]})")
     code, unresolved = test_integrity_check(host, settings, base)
     if unresolved:
         print(f"test integrity: not checked: {base or 'origin/' + settings['ci']['branch']} did not resolve; "
