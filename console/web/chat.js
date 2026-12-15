@@ -134,12 +134,18 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let latest = null;
   let loaded = false;
   let paging = false;
+  let disposed = false;
+  let alignmentPending = false;
+  let scrollIntent = false;
+  let alignmentGeneration = 0;
+  const alignmentFrames = new Set();
+  let fontWait = null;
   const history = createChatHistory({ safeText: safeChatText });
   const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
   const historyStatus = el('p', { class: 'chat-history-status', role: 'status', 'aria-live': 'polite' });
   const markRead = button({ label: msg('chat.markRead'), variant: 'quiet', on: { click: () => advanceRead() } });
-  // TASK-CCL-001: the concise read status (count + Mark read) is one compact node; the view moves
-  // it into its conversation header, a bare panel keeps it in its own transcript toolbar.
+  // TASK-CCL-002: keep the no-unread state in the panel model, and mount the read status in the
+  // transcript divider only while there are unread messages.
   const readStatus = el('div', { class: 'chat-read-status' }, unread, markRead);
   const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': msg('chat.paneLabel') });
   const list = el('ol', { class: 'chat-messages' });
@@ -148,24 +154,90 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const jumpStatus = el('p', { class: 'chat-jump-status', role: 'status', 'aria-live': 'polite' });
   const jumpStart = button({ label: msg('chat.jumpStart'), variant: 'quiet', disabled: true, class: 'chat-jump-start', on: { click: () => jump('start') } });
   const jumpLatest = button({ label: msg('chat.jumpLatest'), variant: 'quiet', disabled: true, class: 'chat-jump-latest', on: { click: () => jump('latest') } });
-  const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpLatest, jumpStatus);
+  const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpStatus);
   pane.appendChild(list);
-  // No first/latest summary card: the transcript itself is the panel, with compact jumps above it.
-  const node = el('div', { class: 'chat-panel' }, el('div', { class: 'chat-toolbar' }, jumps, readStatus), historyStatus, pane);
+  const paneWrap = el('div', { class: 'chat-pane-wrap' }, pane, jumpLatest);
+  // The transcript is the panel. Latest floats over its lower edge; unread controls live at the
+  // unread divider inside the messages instead of taking another row above the pane.
+  const node = el('div', { class: 'chat-panel' }, jumps, historyStatus, paneWrap);
 
   function jump(where) {
     const messages = history.messages;
     if (!messages.length) { jumpStatus.textContent = msg('chat.noMessages'); return; }
     const target = where === 'start' ? messages[0] : messages.at(-1);
     const item = findMessage(target.cursor);
-    if (where === 'start') pane.scrollTo?.({ top: 0, behavior: 'smooth' });
-    else pane.scrollTo?.({ top: pane.scrollHeight, behavior: 'smooth' });
-    pane.scrollTop = where === 'start' ? 0 : pane.scrollHeight;
+    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const destination = where === 'start' ? 0 : end;
+    pane.scrollTo?.({ top: destination, behavior: 'instant' });
+    pane.scrollTop = destination;
     item?.focus?.({ preventScroll: true });
-    jumpStatus.textContent = where === 'start'
-      ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart')
-      : msg('chat.jumpedLatest');
-    if (where === 'latest' && isPhone()) advanceRead(target.cursor);
+    const reached = where === 'start' ? pane.scrollTop <= 3 : chatAtBottom(pane);
+    jumpStatus.textContent = reached
+      ? (where === 'start' ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
+      : msg('chat.jumpLatestFailed');
+    if (where === 'latest' && reached && isPhone()) advanceRead(target.cursor);
+  }
+
+  function alignLatest() {
+    pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+  }
+
+  function cancelAlignment() {
+    alignmentGeneration += 1;
+    alignmentPending = false;
+    scrollIntent = false;
+    for (const frame of alignmentFrames) globalThis.cancelAnimationFrame?.(frame);
+    alignmentFrames.clear();
+    if (fontWait) fontWait.cancelled = true;
+    fontWait = null;
+  }
+
+  function scheduleAlignmentFrame(generation, callback) {
+    const frame = globalThis.requestAnimationFrame(() => {
+      alignmentFrames.delete(frame);
+      if (!disposed && alignmentPending && generation === alignmentGeneration) callback();
+    });
+    alignmentFrames.add(frame);
+  }
+
+  function scheduleAlignmentPair(generation, done) {
+    scheduleAlignmentFrame(generation, () => scheduleAlignmentFrame(generation, () => {
+      if (disposed || generation !== alignmentGeneration || !alignmentPending) return;
+      alignLatest();
+      done();
+    }));
+  }
+
+  function alignAfterLayout() {
+    if (typeof globalThis.requestAnimationFrame !== 'function' || disposed) return;
+    const generation = ++alignmentGeneration;
+    alignmentPending = true;
+    // The pane can acquire its final scroll height when the web font finishes loading, after the
+    // first pair of frames. A generation token cancels its effect on teardown or reader movement.
+    const ready = globalThis.document?.fonts?.ready;
+    const waitsForFonts = Boolean(ready && typeof ready.then === 'function');
+    let firstPairDone = false;
+    let fontsSettled = !waitsForFonts;
+    const validWait = (wait) => !disposed && !wait.cancelled && fontWait === wait && generation === alignmentGeneration;
+    if (waitsForFonts) {
+      const wait = { cancelled: false };
+      fontWait = wait;
+      Promise.resolve(ready).then(() => {
+        if (!validWait(wait)) return;
+        fontWait = null;
+        fontsSettled = true;
+        if (firstPairDone) scheduleAlignmentPair(generation, () => { alignmentPending = false; });
+      }, () => {
+        if (!validWait(wait)) return;
+        fontWait = null;
+        fontsSettled = true;
+        if (firstPairDone) alignmentPending = false;
+      });
+    }
+    scheduleAlignmentPair(generation, () => {
+      firstPairDone = true;
+      if (fontsSettled) alignmentPending = false;
+    });
   }
 
   function findMessage(at) {
@@ -174,10 +246,13 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   function advanceRead(value = latest?.cursor ?? 0) {
     const target = Math.min(value, history.readLimit(cursor ?? 0));
-    if (!Number.isSafeInteger(target) || target < (cursor ?? 0)) return;
+    if (!Number.isSafeInteger(target) || target <= (cursor ?? 0)) return;
+    const before = pane.scrollTop ?? 0;
+    const wasAtBottom = chatAtBottom(pane);
     cursor = target;
     onRead(cursor);
     paint();
+    pane.scrollTop = wasAtBottom ? Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0)) : before;
   }
 
   function pageButton(label, onClick) {
@@ -210,7 +285,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) list.appendChild(gapNode(gaps[gapIndex++]));
       const isUnread = message.cursor > (cursor ?? 0);
       if (isUnread && !marked) {
-        list.appendChild(el('li', { class: 'chat-unread-marker', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')));
+        list.appendChild(el('li', { class: 'chat-unread-marker' },
+          el('span', { class: 'chat-unread-divider', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')),
+          readStatus));
         marked = true;
       }
       list.appendChild(messageNode(message, identity.agent, isUnread, clock));
@@ -240,7 +317,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
     paint();
     if (!loaded) {
-      pane.scrollTop = pane.scrollHeight;
+      alignLatest();
+      alignAfterLayout();
       loaded = true;
       onRead(cursor);
     } else if (messages.length !== known && wasAtBottom && isPhone()) {
@@ -289,10 +367,36 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     return !history.gaps.some((gap) => gap.before > (cursor ?? 0));
   }
 
-  pane.addEventListener('scroll', () => {
+  const onPaneScroll = () => {
+    if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
+    scrollIntent = false;
     if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
-  });
-  return { node, pane, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, get cursor() { return cursor; },
+  };
+  const onScrollIntent = () => { if (alignmentPending) scrollIntent = true; };
+  const onPaneKeyDown = (event) => {
+    if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) onScrollIntent();
+  };
+  const onPanePointerDown = (event) => {
+    const rect = pane.getBoundingClientRect?.();
+    const scrollbar = (pane.offsetWidth ?? 0) - (pane.clientWidth ?? 0);
+    if (alignmentPending && rect && scrollbar > 0 && event.clientX >= rect.right - scrollbar) onScrollIntent();
+  };
+  pane.addEventListener('scroll', onPaneScroll);
+  pane.addEventListener('wheel', onScrollIntent);
+  pane.addEventListener('touchmove', onScrollIntent);
+  pane.addEventListener('keydown', onPaneKeyDown);
+  pane.addEventListener('pointerdown', onPanePointerDown);
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    cancelAlignment();
+    pane.removeEventListener?.('scroll', onPaneScroll);
+    pane.removeEventListener?.('wheel', onScrollIntent);
+    pane.removeEventListener?.('touchmove', onScrollIntent);
+    pane.removeEventListener?.('keydown', onPaneKeyDown);
+    pane.removeEventListener?.('pointerdown', onPanePointerDown);
+  }
+  return { node, pane, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }
