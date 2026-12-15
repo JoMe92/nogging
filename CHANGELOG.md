@@ -9,6 +9,25 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.26.0] - 2026-12-15
+
+### Added
+
+- Check one change with `nogg validate <change>`; planners validate their own change. (AIV-002, PR #846)
+- Index pending discoveries in `nogg discoveries` with one tracker read and one short line each; `--show <id>...` prints whole notes, `--full` the previous output and `--change <name>` one change's discoveries. The `/discovery-review` and `/plan` prompts read the index first. (AIV-001, PR #844)
+
+### Changed
+
+- Read session records, secrets and canonical state once per `nogg` call, bound the launcher caches, and make `nogg api` reads faster. (AIT-002, PR #838)
+- Run every `scripts/**/*_test.py` exactly once in the Nogging repository's full test run, so all Python tests run in CI. (AIF-001, PR #840)
+- Move the `worktree` and `pr` commands into `scripts/lib/worktree_cli.py`, with behaviour unchanged. (AIF-003, PR #847)
+- Poll six Console views through one shared poller: at most one read at a time, an immediate read when the tab becomes visible, older answers ignored and hung reads given up after 25 s; after an idle period the server waits up to 5 s for the refresh. (AIV-005, PR #845)
+
+### Fixed
+
+- Keep the launcher's persistent bytecode cache private and per trust level, use it only for lowest-trust callers, and never load a symlinked or foreign-owned entry. (AIF-002, PR #841)
+- Make Console actions never throw: a network failure ends with a visible error, a failed status read is retried, a retried form reuses its idempotency key, and every action button leaves its busy state. (AIV-004, PR #843)
+
 ## [3.25.0] - 2026-12-15
 
 ### Added
