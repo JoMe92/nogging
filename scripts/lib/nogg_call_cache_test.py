@@ -40,6 +40,12 @@ class SessionRecordTests(unittest.TestCase):
         self.dir = Path(self.temp.name)
         (self.dir / "a.json").write_text(json.dumps(record("a")))
         (self.dir / "a.settings.json").write_text(json.dumps({"permissions": {}}))
+        self.age(self.dir / "a.json")
+
+    @staticmethod
+    def age(path):
+        """Settle a record outside the racy window, as a record written earlier would be."""
+        os.utime(path, (1_700_000_000, 1_700_000_000))
 
     def names(self):
         return [(p.name, rec["state"]) for p, rec in NOGG.session_records(self.dir)]
@@ -54,6 +60,15 @@ class SessionRecordTests(unittest.TestCase):
         rec["state"] = "stopped"
         NOGG.write_session(path, rec)
         self.assertEqual(self.names(), [("a.json", "stopped")])
+
+    def test_a_same_size_rewrite_inside_the_clock_step_is_seen(self):
+        path = self.dir / "c.json"
+        path.write_text(json.dumps(record("c", state="running")))
+        self.assertIn(("c.json", "running"), self.names())
+        info = path.stat()
+        path.write_text(json.dumps(record("c", state="stopped")))
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertIn(("c.json", "stopped"), self.names())
 
     def test_a_created_and_a_removed_record_are_seen(self):
         self.names()
@@ -76,6 +91,10 @@ class SecretValueTests(unittest.TestCase):
             os.environ["NOGG_TEST_TOKEN"] = "changed-secret-value"
             self.assertEqual(NOGG.redact("changed-secret-value first-secret-value"),
                              "***REDACTED*** first-secret-value")
+
+    def test_a_plain_mapping_environment_is_still_read(self):
+        with mock.patch.object(NOGG.os, "environ", {"NOGG_TEST_TOKEN": "mapping-secret-value"}):
+            self.assertEqual(NOGG.redact("mapping-secret-value"), "***REDACTED***")
 
     def test_an_unchanged_environment_is_not_scanned_again(self):
         with mock.patch.dict(os.environ, {"NOGG_TEST_TOKEN": "steady-secret-value"}):

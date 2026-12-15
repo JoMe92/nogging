@@ -54,7 +54,7 @@ KNOWN = [
     "private_key = basic abc", "my.credential:token zz", "Secret=", "x_token:", "client_secret= v",
     "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----",
     "-----BEGIN OPENSSH PRIVATE KEY-----\nunterminated", "-----BEGIN PRIVATE KEY----- end",
-    "someone.person@example.org", "TOKENS are fine", "The secretary", "tokenizer", "pass word",
+    "to\u212aen=kelvin pa\u017f\u017fword=longs", "someone.person@example.org", "TOKENS are fine", "The secretary", "tokenizer", "pass word",
     "\u200bzero\u202ewidth\tTab\r\nCRLF\x7fDEL\u2028sep\u0085nel", "ümlaut ✓ 日本語",
 ]
 ALPHABET = ("abcAZ019_-.:=@/ \n\t'\"\r\x00\u200b\u202e\u2029é" +

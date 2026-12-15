@@ -2355,8 +2355,9 @@ def planning_session_context(require_workdir=False):
     return context
 
 def openspec_tool_decision(cwd, target):
-    """Shared early tool signal; the execution OS fence remains authoritative."""
-    state = canonical_repository_state(cwd)
+    """Shared early tool signal; the execution OS fence remains authoritative. The protection
+    check resolves the worktrees afresh: a moved worktree is never missed by a cache."""
+    state = _canonical_repository_state(Path(cwd).resolve())
     target = (Path(cwd) / target).resolve()
     protected = any(target == (Path(root) / 'openspec').resolve()
                     or target.is_relative_to((Path(root) / 'openspec').resolve())
@@ -5178,6 +5179,7 @@ def session_records(directory=None):
 # identity, so a record is read again only after it is written, created or removed
 # (architecture-improvements-3 Decision 3). Each caller gets its own freshly parsed copy.
 _SESSION_RECORDS = {}
+RACY_RECORD_NS = 2_000_000_000
 def _session_record(path, known):
     try:
         info = path.stat()
@@ -5187,11 +5189,17 @@ def _session_record(path, known):
     signature = (info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns)
     entry = known.get(path.name)
     if entry is None or entry[0] != signature:
-        try: entry = (signature, path.read_text())
+        try: text = path.read_text()
         except OSError:
             known.pop(path.name, None)
             return None
-        known[path.name] = entry
+        entry = (signature, text)
+        # A "racy" record, changed within the clock step of this read, may change again
+        # without a new signature: it is read afresh next time, as Git treats its index.
+        if time.time_ns() - info.st_mtime_ns > RACY_RECORD_NS:
+            known[path.name] = entry
+        else:
+            known.pop(path.name, None)
     try: return json.loads(entry[1])
     except ValueError: return None
 def load_session(name):
