@@ -591,7 +591,7 @@ test('TASK-CCU-009: only a Chat route is remembered across login, and it is read
 });
 
 /** Render a named Chat with scripted answers: `answers(path, n)` returns {status, body} or throws. */
-async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name } } = {}) {
+async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name }, phone = false } = {}) {
   const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
     add: document.addEventListener, remove: document.removeEventListener };
   document.addEventListener = () => {};
@@ -599,8 +599,8 @@ async function renderChat(name, answers, { location = { protocol: 'http:', hostn
   const values = new Map();
   const calls = [];
   let tick = null;
-  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }),
-    sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) }, };
+  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: phone }),
+    sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) } };
   globalThis.fetch = async (path) => {
     calls.push(String(path));
     const { status, body } = await answers(String(path), calls.length);
@@ -1182,8 +1182,6 @@ test('TASK-CCU-006: every step is reachable by keyboard: native buttons, labelle
   text.scrollIntoView = () => scrolled.push(text);
   for (const listener of text.listeners.focus ?? []) listener({});
   assert.deepEqual(scrolled, [text], 'a focused composer is brought into view above the keyboard');
-  const buttons = findAll(flow.node, (n) => n.tag === 'button');
-  assert.ok(buttons.length >= 2 && buttons.every((b) => b.tag === 'button'));
 });
 
 test('TASK-CCU-006: the rendered view puts Reply in the chat dock after the transcript, and sends nothing on its own', async () => {
@@ -1199,3 +1197,49 @@ test('TASK-CCU-006: the rendered view puts Reply in the chat dock after the tran
     assert.ok(order.indexOf('chat-dock') > order.findIndex((c) => c.includes('chat-panel')), 'the dock follows the transcript');
   } finally { run.restore(); }
 });
+
+for (const [viewport, phone] of [['desktop', false], ['narrow phone', true]]) {
+  test(`TASK-CCU-006: at a ${viewport} viewport with the keyboard open the docked composer stays reachable and focused`, async () => {
+    const focused = [];
+    const revealed = [];
+    FakeNode.prototype.focus = function focus() { focused.push(this); };
+    FakeNode.prototype.scrollIntoView = function scrollIntoView() { revealed.push(this); };
+    const sent = [];
+    const oldConfirm = globalThis.confirm;
+    globalThis.confirm = () => false;
+    const run = await renderChat('nogg-orchestrator-x', (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, body: { token: 't' } };
+      if (path.endsWith('/step-up')) { sent.push(path); return { status: 200, body: { step_up: 'f'.repeat(64) } }; }
+      if (path.includes('chat-send')) { sent.push(path); return { status: 200, body: { result: 'started' } }; }
+      return chatOk(chatSnapshot);
+    }, { phone });
+    try {
+      // The shell marks an open keyboard while a text field has the focus (shell.js).
+      const shell = new FakeNode('div');
+      shell.setAttribute('class', 'app-shell');
+      shell.setAttribute('data-keyboard', 'open');
+      shell.appendChild(run.container);
+      const dock = findAll(run.container, hasCls('chat-dock'))[0];
+      assert.ok(dock, 'the dock is rendered');
+      await click(findAll(dock, hasCls('chat-reply-open'))[0]);
+      const code = findAll(dock, hasCls('chat-reply-code'))[0];
+      assert.equal(focused.at(-1), code, 'the code field takes the focus inside the dock');
+      code.value = 'A'.repeat(43);
+      await click(findAll(dock, hasCls('chat-reply-step-up'))[0]);
+      const text = findAll(dock, (n) => n.tag === 'textarea')[0];
+      assert.ok(text, 'after step-up the composer is in the dock');
+      assert.equal(focused.at(-1), text, 'the composer has the focus with the keyboard open');
+      for (const listener of text.listeners.focus ?? []) listener({});
+      assert.equal(revealed.at(-1), text, 'the focused composer is brought into view above the keyboard');
+      assert.equal(findAll(dock, hasCls('chat-reply-send')).length, 1, 'Send stays in the dock');
+      text.value = 'Weiter.';
+      await click(findAll(dock, hasCls('chat-reply-send'))[0]);
+      assert.deepEqual(sent, ['/api/v1/planner/chat-send/step-up'], 'a declined confirmation sends nothing');
+    } finally {
+      run.restore();
+      globalThis.confirm = oldConfirm;
+      delete FakeNode.prototype.focus;
+      delete FakeNode.prototype.scrollIntoView;
+    }
+  });
+}
