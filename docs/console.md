@@ -121,6 +121,22 @@ There is no control socket: `nogg console login` writes the code's hash itself, 
 server deletes it on redemption. Any process running as the operator's user can read these
 files, as for the dashboard; see Security.
 
+## Installing the Console
+
+The Console can be installed as an app. It serves a web app manifest
+(`/manifest.webmanifest`: name *Nogging Konsole*, `start_url` `/#/`, standalone, the brand colours
+and the brand mark as icon) and a service worker (`/sw.js`), both from the fixed static map. On a
+phone, open the Console over its HTTPS address (Tailscale Serve, below), then choose *Zum
+Startbildschirm hinzufügen* in the browser menu (Safari: Teilen, then *Zum Home-Bildschirm*); the
+Mehr drawer says the same. A plain-HTTP address other than loopback cannot install it, because a
+browser registers a service worker only on a secure origin.
+
+The worker caches only the static shell files of the running build, under a cache named after the
+build id, and never anything under `/api/` or the login. A new build installs a new cache and
+deletes the earlier ones. Offline, the app opens its shell and shows *Keine Verbindung zur
+Console* in place of every view, with no earlier answer; it reloads when the connection is back.
+The policy line gains only `manifest-src 'self'` and `worker-src 'self'` (see Security).
+
 ## Navigation
 
 The desktop rail keeps its existing destinations and order. The phone's More drawer adds **Chat**
@@ -2457,8 +2473,9 @@ version, on loopback too.
   time are bounded.
 - **Responses carry a strict policy.** Every answer carries
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
-  img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';
-  frame-ancestors 'none'; require-trusted-types-for 'script'`, `X-Content-Type-Options:
+  img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self';
+  base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'`,
+  `X-Content-Type-Options:
   nosniff` and `Referrer-Policy: no-referrer`. API answers also carry
   `Cache-Control: no-store`. Fonts and the logo are local copies; nothing loads from
   another origin.
