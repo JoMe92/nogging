@@ -1,4 +1,4 @@
-# Keep the usage store and the CLI's per-call cost small, and move the test commands out
+# Keep the usage store, the CLI's per-call cost and the Console test stage small, and move the test commands out
 
 ## Why
 
@@ -25,6 +25,11 @@ measurement or by cited code:
   environment secrets again for each of up to 2,000 redacted strings. The
   secret scrubber spends most of the `graph` and `discoveries` reads.
   Watching the Console costs about 16.6 s of CLI time per minute.
+- **One changed Console test file runs all 86.** `scripts/test --only` maps
+  every path under `console/test/` to the whole Console suite. The new
+  per-suite timings show it as the largest local test cost: 131 staged runs
+  since 2026-12-12, with a median of 19.5 s. A single file runs in 0.16 to
+  0.61 s.
 - **The `test` and `run-quiet` commands still live in `scripts/nogg`.** The
   ceremony family has now moved out with exact help, which was the
   precondition for this family. `scripts/nogg` has 21,429 lines.
@@ -40,6 +45,8 @@ measurement or by cited code:
 - One `nogg` call reads the session records, the environment's secret values
   and the canonical repository state once. The text guard gives the same
   output at a lower cost, and every Console read gives byte-identical output.
+- `scripts/test --only` runs only the named Console test files. A helper
+  change, the runner itself, the full stage and CI still run the whole suite.
 - The `test` and `run-quiet` commands are defined and dispatched by their own
   module. Their help, errors, exit codes and run records stay identical.
 
@@ -56,13 +63,14 @@ None.
 - `cli-bootstrap`: the launcher's caches stay bounded.
 - `console-observability`: a read computes its shared inputs once, and its
   output stays the same.
+- `test-control`: a changed Console test file runs alone.
 - `cli-modules`: the test commands move out of the main CLI with their usage,
   refusals and records unchanged.
 
 ## Impact
 
 This change touches the token-usage store, collector, status and doctor lines.
-It also touches the CLI launcher, the session-record and redaction helpers in
+It also touches `scripts/test` and `scripts/console.test.sh`, the CLI launcher, the session-record and redaction helpers in
 `scripts/nogg`, the Console text guard and the secret scrubber, and the `test`
 and `run-quiet` command family with the package manifest.
 

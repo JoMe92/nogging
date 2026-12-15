@@ -99,7 +99,22 @@ experiment ran on copies under `/tmp`, never on the live store.
    - A prototype that computes the secret list once per environment cut 60 to
      90 ms per verb, with identical JSON for `health`, `graph` and
      `discoveries`.
-5. **The test family is the next CLI module.**
+5. **One changed Console test file runs the whole Console suite.**
+   - The per-suite timings that TASK-AIR-004 added name
+     `scripts/console.test.sh` as the largest local test cost. Since
+     2026-12-12 it ran in 131 staged runs with a median of 19.5 s, 2,627 s in
+     total. That is more than the next ten suites together: `cli.test.sh`
+     took 728 s in 6 runs and `console-api.test.sh` 392 s in 6 runs.
+   - `scripts/test --only` maps every path under `console/test/` to
+     `scripts/console.test.sh` (`scripts/test:126-132`, and
+     `scripts/lib/testing_stages.py:36-38`). That runner always runs all 86
+     files (`scripts/console.test.sh:20-27`).
+   - On the host the whole suite takes 20.3 s for 1,210 tests. A single file
+     takes 0.16 s (`ticket-board`, `web`, `touch-targets`) to 0.61 s
+     (`server`).
+   - Shared code lives only in `console/test/helpers/`. Every other file there
+     is a `*.test.js`.
+6. **The test family is the next CLI module.**
    - `scripts/nogg` has 21,429 lines.
    - The `run-quiet` and `test` handlers span `scripts/nogg:19740-20588`. The
      parser is at `:20894-20925` and the dispatch at `:21273-21313`.
@@ -120,6 +135,7 @@ Goals:
 - Bound every cache the CLI writes.
 - Cut the repeated per-call work of `nogg` without changing any output.
 - Move the next command family out of `scripts/nogg`.
+- Run only the Console test files that changed in the local stages.
 
 Non-goals:
 
@@ -215,7 +231,24 @@ Non-goals:
 - The Bead note records the Console's CLI time per watched minute before and
   after.
 
-### 4. Extract the test and run-quiet family
+### 4. Run only the changed Console test files
+
+- `scripts/test --only` passes each named `console/test/*.test.js` to
+  `scripts/console.test.sh`, which runs `node --test` on exactly those files.
+- A changed path under `console/test/helpers/`, any other non-test file under
+  `console/test/`, or `scripts/console.test.sh` itself still runs the whole
+  suite once. A run without `--only`, which is the full stage and CI, runs the
+  whole suite as before.
+- The run record keeps naming `scripts/console.test.sh` as the suite, so
+  `nogg test report` keeps comparing it across runs. The runner's skip lines
+  for a missing or too old Node.js stay unchanged.
+- A source change under `console/web` or `console/server` selects the same
+  tests as today. This decision changes only what a changed test file runs.
+- Target: a `nogg test changed` that names one Console test file falls from a
+  median of about 20 s to under 2 s on the delivery host. The Bead note
+  records five runs before and after.
+
+### 5. Extract the test and run-quiet family
 
 - A new `scripts/lib/testing_cli.py` registers the `run-quiet` and `test`
   subparsers at their current place in the top-level listing and dispatches
@@ -253,16 +286,24 @@ Non-goals:
     on 2026-12-15.
   - After seven days of named records, rank the suites with
     `nogg test report` before choosing a test change.
+- **Slow shell suites.** `scripts/cli.test.sh` (median 117 s) and
+  `scripts/console-api.test.sh` (median 62 s) are the next largest. They ran
+  only 6 times each in local stages, so profile them on a quiet host before
+  splitting or trimming them.
+- **Console UX outside the chat.** This round found no measured defect in the
+  non-chat pages. Run the touch-target and keyboard audits that
+  TASK-AIM-003 built for the Board over the Cockpit, Usage, Delivery and
+  Roadmap pages before planning a fix.
 - **Per-call floor.**
   - Even `nogg api version` takes 0.40 s:
     - 0.14 s module start-up, most of it imports
     - about 0.07 s building 133 subparsers
     - 0.10 s session records
     - 0.04 s canonical state
-  - After Decisions 3 and 4, measure whether building only the chosen
+  - After Decisions 3 and 5, measure whether building only the chosen
     family's parser is worth the help-identity risk.
 - **`worktree` and `pr` family (about 1,050 lines).** Extract it only after
-  Decision 4 has landed.
+  Decision 5 has landed.
 - **Run-record durability.** Line 2,020 of `.nogging/state/testing/runs.jsonl`
   is a run of NUL bytes, a torn append after an unclean stop. Readers skip it
   and nothing failed, so this is recorded and needs no task.
@@ -274,5 +315,7 @@ Non-goals:
   interrupted drain is resumed by running it again.
 - Decision 2 only deletes cache files. A deleted entry is compiled again on the
   next call.
-- Decisions 3 and 4 preserve output and are proven by golden and snapshot
+- Decision 4 narrows only what a changed Console test file runs. CI and the
+  full stage still run the whole suite.
+- Decisions 3 and 5 preserve output and are proven by golden and snapshot
   comparisons committed before the change.
