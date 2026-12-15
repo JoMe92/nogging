@@ -519,9 +519,8 @@ before any write. The broker is not an authentication boundary.
 
 ### CI backstop: the `invariants` job
 
-Because `core.hooksPath` points Git at `.beads/hooks` (as the Beads integration does,
-in this project's own checkout and possibly in a fresh install), `.git/hooks/commit-msg` and
-`.git/hooks/pre-push` do not run here. The `invariants` job in
+Local hooks can be bypassed (`--no-verify`) or diverted by a custom
+`core.hooksPath`, so the `invariants` job in
 `.github/workflows/nogging-validate.yml` is the enforced backstop: on every
 `pull_request` it runs `scripts/check-branch-name` against the head branch and
 re-runs `scripts/hooks/commit-msg` over every non-merge commit the PR
@@ -534,12 +533,12 @@ the branch, or the commit by SHA and subject.
 ### Limitations
 
 - **Delivery.** The Git hooks run only where `scripts/install-hooks` has put
-  them *and* Git actually reads them. When `core.hooksPath` is set — as the
-  Beads integration does, pointing it at `.beads/hooks` — Git ignores
-  `.git/hooks/` and no Nogging hook runs. The CI
+  them *and* Git actually reads them. When `core.hooksPath` is the
+  repository's `.beads/hooks`, the installer composes each Nogging hook after
+  the Beads block in that directory, so both run. Any other `core.hooksPath`
+  is left unchanged with a warning, and no Nogging hook runs there; the CI
   `invariants` job is the authoritative backstop for branch and commit
-  discipline in that case. Reconciling the two hook paths is a known open
-  item. Without the hook nothing verifies writer authority at commit time:
+  discipline in that case. Without the hook nothing verifies writer authority at commit time:
   `NOGGING_WRITER` is then as unchecked as it always was, and only review and
   the CI trailer rule see the commit.
 - **Server-side, PR-only.** The `invariants` job runs on `pull_request`, so a

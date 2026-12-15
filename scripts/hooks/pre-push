@@ -4,8 +4,9 @@
 # implementation, scripts/check-branch-name, and adds no rule of its own. It
 # does not re-check commit messages — that is commit-msg's job, per commit.
 #
-# Where core.hooksPath diverts Git away from .git/hooks this hook does not run;
-# the CI `invariants` job remains authoritative.
+# Where a custom core.hooksPath (not .beads/hooks, which install-hooks composes
+# with) diverts Git away from .git/hooks this hook does not run; the CI
+# `invariants` job remains authoritative.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel 2>/dev/null || true)

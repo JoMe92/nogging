@@ -6,8 +6,8 @@
 # other rebase, including any by a caller that can write openspec/.
 #
 # It cannot catch `git merge` / `git pull` (no pre-merge hook runs before the
-# checkout); the launch-prompt rule and detection cover those. Where
-# core.hooksPath diverts Git away from .git/hooks this hook does not run.
+# checkout); the launch-prompt rule and detection cover those. Where a
+# custom core.hooksPath (not the composed .beads/hooks) diverts Git, it does not run.
 set -euo pipefail
 
 upstream="${1:-}"

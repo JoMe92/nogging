@@ -14,8 +14,9 @@ always-on Orchestration Agent.
 configuration under `.claude/`, `.codex/`, and `.pi/`, Git hooks, executable
 scripts, user documentation, and rendered systemd user units. Agent instructions
 and hooks affect future work in the repository; review their diffs before use.
-Existing configuration is merged where documented, but an active
-`core.hooksPath` can prevent Nogging's `.git/hooks` from running.
+Existing configuration is merged where documented, and Nogging's hooks
+are composed into an active `.beads/hooks`, but any other `core.hooksPath` can
+prevent them from running.
 
 The optional sync timer periodically reads OpenSpec and Beads state and can
 create local Git commits that mirror execution evidence. The optional
