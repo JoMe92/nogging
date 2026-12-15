@@ -13,10 +13,12 @@
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
 //   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)
+//   #/planner/new[?q=<text>]  planner {new, q} (the "Neue Idee" form, prefilled by cleanPrefill(); TASK-CAX-002)
 // parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
 // are the route metadata of the shell: which parent section a route keeps selected.
 
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
+import { cleanPrefill } from './new-idea.js';
 
 /**
  * Desktop destinations retain their established order. Chat also appears in the phone bar; the
@@ -25,7 +27,7 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
  */
 export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },
-  { id: 'planner', view: 'planner', label: 'Planner', href: '#/planner', group: 'more' },
+  { id: 'planner', view: 'planner', label: 'Ideen', href: '#/planner', group: 'ideas' },
   { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
   { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
   { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
@@ -38,7 +40,7 @@ export const SECTIONS = Object.freeze([
 ]);
 
 /**
- * The bottom bar of a phone (below 768 px): Chat, Wartet auf dich, Arbeit, then More, which opens the
+ * The bottom bar of a phone (below 768 px): Chat, Wartet auf dich, Arbeit, Ideen, then More, which opens the
  * drawer. Each direct entry stands for one drawer section (`section`) and takes that section's
  * name and address, so the bar and the drawer name and open the same page; `groups` are the
  * section groups each entry marks current.
@@ -51,6 +53,7 @@ export const BOTTOM_BAR = Object.freeze([
   barEntry('chat', 'chat', ['chat'], 'Chat'),
   barEntry('attention', 'overview', ['attention'], 'Wartet auf dich'),
   barEntry('work', 'features', ['work'], 'Arbeit'),
+  barEntry('ideas', 'planner', ['ideas'], 'Ideen'),
   Object.freeze({ id: 'more', section: null, label: 'More', href: null, groups: ['more'] }),
 ]);
 
@@ -160,6 +163,12 @@ export function parseRoute(hash) {
   }
   if (path.startsWith('/dashboard/')) return { view: 'not-found', params: { path } };
   if (path === '/planner') return { view: 'planner', params: { archived: /(?:^|[?&])archived=1(?:&|$)/.test(fragment.slice(path.length)) ? '1' : '0' } };
+  // Draft ids are 32 hex characters, so `new` is never a draft. The query is decoded once here.
+  if (path === '/planner/new') {
+    let q = '';
+    try { q = new URLSearchParams(fragment.slice(path.length + 1)).get('q') ?? ''; } catch { q = ''; }
+    return { view: 'planner', params: { new: '1', archived: '0', q: cleanPrefill(q) } };
+  }
   const draft = /^\/planner\/([0-9a-f]{32})$/.exec(path);
   if (draft) return { view: 'planner', params: { id: draft[1], archived: '0' } };
   if (path === '/roadmap') return { view: 'roadmap', params: {} };

@@ -38,9 +38,9 @@ test('an unknown or unsafe address is not found', () => {
 });
 
 test('the navigation names every parent section, each of which opens a view that exists', () => {
-  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Ideen', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
-  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
+  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Chat', 'Wartet auf dich', 'Arbeit', 'Ideen', 'More']);
   for (const item of BOTTOM_BAR.filter((entry) => entry.section)) {
     assert.equal(item.href, sectionById(item.section).href, item.id);
   }
@@ -52,7 +52,7 @@ test('the navigation names every parent section, each of which opens a view that
 test('the original desktop sections keep their order and the three extra destinations are phone-only', () => {
   // Inbox and Reviews left the rail (TASK-CAX-001); their addresses open Wartet auf dich.
   assert.deepEqual(SECTIONS.slice(0, 8).map(({ id, label, href }) => [id, label, href]), [
-    ['overview', 'Overview', '#/cockpit'], ['planner', 'Planner', '#/planner'],
+    ['overview', 'Overview', '#/cockpit'], ['planner', 'Ideen', '#/planner'],
     ['features', 'Features', '#/board'], ['queue', 'Queue and Roadmap', '#/queue'],
     ['agents', 'Agents', '#/agents'], ['delivery', 'Delivery and usage', '#/cockpit/delivery'],
     ['dashboard', 'Dashboard', '#/dashboard'], ['settings', 'Settings', '#/settings'],
@@ -66,7 +66,7 @@ test('the new deep links keep their owner parent and phone group selected', () =
   const cases = [
     ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'],
     ['#/session/sf-lead-1', 'agents', 'work'],
-    ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'more'],
+    ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'ideas'], ['#/planner/new?q=x', 'planner', 'ideas'],
     ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'],
   ];
   for (const [hash, parent, group] of cases) {
@@ -78,7 +78,7 @@ test('the new deep links keep their owner parent and phone group selected', () =
   assert.equal(navCurrent(sectionById('planner'), parseRoute('#/planner'), '#/planner'), 'page');
   assert.equal(navCurrent(sectionById('devices'), parseRoute('#/devices'), '#/devices'), 'page');
   assert.equal(bottomCurrent(parseRoute('#/cockpit')), 'attention');
-  assert.equal(bottomCurrent(parseRoute('#/planner')), 'more');
+  assert.equal(bottomCurrent(parseRoute('#/planner')), 'ideas');
 });
 
 test('every legacy address selects its parent section, and a detail keeps its parent selected', () => {

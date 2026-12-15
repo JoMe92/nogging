@@ -841,3 +841,37 @@ test('an owner record with an unreadable date is never pruned', async () => {
   await assert.rejects(() => owners.enrol(), (e) => e.code === 'owner_limit');
   assert.equal(readdirSync(state.path('owners')).filter((n) => /^[0-9a-f]{32}$/.test(n)).length, MAX_OWNER_DIRS);
 });
+
+// --- the "Neue Idee" form and its prefill link (TASK-CAX-002) ---------------------------------
+
+test('a prefill is cut at 2,000 characters and loses control and format characters', async () => {
+  const { parseRoute } = await import('../web/router.js');
+  const { cleanPrefill, PREFILL_MAX } = await import('../web/new-idea.js');
+  assert.equal(PREFILL_MAX, 2000);
+  const hostile = 'A\u0000B\u0007C\u001bD\u007fE\u0085F\u200bG\u202eH\u2066I\ufeffJ\u00adK\u2028L\r\nM';
+  assert.equal(cleanPrefill(hostile), 'ABCDEFGHIJKL\nM', 'control and format characters go, a line break stays');
+  const long = `${'ä'.repeat(1999)}😀😀x`;
+  assert.equal([...cleanPrefill(long)].length, 2000, 'cut by characters, not bytes or UTF-16 units');
+  assert.equal(cleanPrefill(long).at(-1), '\ude00', 'the cut keeps the whole last character');
+  assert.equal(cleanPrefill(undefined), '');
+  // Through the router: decoded once, so an encoded percent stays literal text.
+  const route = parseRoute(`#/planner/new?q=${encodeURIComponent('Idee %41 <b>fett</b>\u202e')}`);
+  assert.deepEqual(route, { view: 'planner', params: { new: '1', archived: '0', q: 'Idee %41 <b>fett</b>' } });
+  assert.equal(parseRoute('#/planner/new?q=%25252541').params.q, '%252541', 'decoded once, never twice');
+  assert.equal(parseRoute('#/planner/new?q=%E0%A4%A').params.q.includes('\u0000'), false);
+  assert.equal(parseRoute(`#/planner/new?q=${'x'.repeat(5000)}`).params.q.length, 2000);
+  assert.deepEqual(parseRoute('#/planner/new'), { view: 'planner', params: { new: '1', archived: '0', q: '' } });
+  assert.equal(parseRoute('#/planner/new/x').view, 'not-found');
+});
+
+test('an idea gives a one-line draft title of at most 120 characters and a ticket prefill', async () => {
+  const { ideaTitle, ticketPrefill, ideaRequests } = await import('../web/new-idea.js');
+  assert.equal(ideaTitle('\n  Dark mode für die Konsole  \nmit Details'), 'Dark mode für die Konsole');
+  assert.equal([...ideaTitle('t'.repeat(300))].length, 120);
+  assert.deepEqual(ticketPrefill(' Titel\nBeschreibung '), { title: 'Titel', description: 'Titel\nBeschreibung' });
+  let n = 0;
+  const ids = ideaRequests(() => `ID-${(n += 1)}`);
+  assert.equal(ids.idFor('a'), 'id-1');
+  assert.equal(ids.idFor(' a '), 'id-1', 'the same idea keeps its request id');
+  assert.equal(ids.idFor('b'), 'id-2', 'a changed idea is a new request');
+});

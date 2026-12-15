@@ -1,7 +1,7 @@
 // The responsive shell (design Decision 1): one navigation, three layouts.
 //   1024 px and up   a rail of 216 px beside the page; the header button collapses and restores it
 //   768 to 1023 px   the same navigation as a drawer that the header button opens
-//   below 768 px     a bottom bar (Chat, Wartet auf dich, Arbeit, More) over one pane; More opens the drawer
+//   below 768 px     a bottom bar (Chat, Wartet auf dich, Arbeit, Ideen, More) over one pane; More opens the drawer
 // css/shell.css decides what shows at each width; this file builds the markup once and keeps the
 // two bits of state (rail collapsed, drawer open) in createNavState(), which is pure so the rules
 // are tested without a browser. app.js starts the shell; the router keeps the page itself.
@@ -74,7 +74,7 @@ export function takesText(target) {
   return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(String(target.type ?? 'text').toLowerCase());
 }
 
-/** The bottom-bar entry (by id) that stands for a route: Overview, Planner, Features or More, or null on no section. */
+/** The bottom-bar entry (by id) that stands for a route: Chat, Wartet auf dich, Arbeit, Ideen or More, or null on no section. */
 export function bottomCurrent(route) {
   const section = sectionById(sectionOf(route));
   return section ? BOTTOM_BAR.find((item) => item.groups.includes(section.group))?.id ?? null : null;
@@ -90,7 +90,7 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
   const closeButton = el('button', { type: 'button', class: 'nav-close' }, message('nav.close'));
   moreThemeButton.setAttribute('class', 'nav-theme');
   const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton);
-  const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), more: message('nav.more') })[item.id] ?? item.label;
+  const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), ideas: message('nav.planner'), more: message('nav.more') })[item.id] ?? item.label;
   const bottomItems = BOTTOM_BAR.map((item) => (item.href
     ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, bottomLabel(item))
     : el('button', { type: 'button', class: 'bottom-link', 'data-bottom': item.id, 'aria-controls': 'app-nav', 'aria-expanded': 'false' }, message('nav.more'))));
