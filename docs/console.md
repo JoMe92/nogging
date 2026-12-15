@@ -250,7 +250,14 @@ current conversation.
 
 Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex
 or Pi** Planning or Lead session's transcript, the Chat view offers one action: **Reply**. The
-landing itself stays transcript-only. A specialist, a Researcher or any other session has no
+landing itself stays transcript-only. The Reply area sits in a **chat dock** at the bottom edge of
+the Chat view, so it stays reachable while the transcript scrolls; on a phone it rests above the
+bottom bar and, while you type, on the on-screen keyboard (the bar steps aside and the viewport
+resizes), clear of the safe area. Before a step-up the dock shows only **Reply** and the reason
+(a fresh step-up from your enrolled device, one message each), never an active composer. After a
+send it returns to that gated state with the result and a note that the step-up is spent. Focus
+moves to the code field, the composer and back to **Reply** with each step, so the flow works by
+keyboard alone. The dock changes placement only; every check below is unchanged. A specialist, a Researcher or any other session has no
 composer, and no other page (a session detail, the planner chat) has one.
 
 1. **Reply** asks you to confirm it is you. Run `./scripts/nogg console login` at your own
