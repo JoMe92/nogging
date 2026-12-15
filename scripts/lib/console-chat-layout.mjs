@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 
 const [chrome, webDir, indexHtml, shotsDir, ...sizes] = process.argv.slice(2);
 
+// The fixture is a template literal: keep backslashes out of it (a regex escape is lost).
 const FIXTURE = `
 const say = (t) => { document.getElementById('result').textContent = t; };
 try {
@@ -61,6 +62,24 @@ try {
     covered: bubbles.filter((m) => hit(m.getBoundingClientRect())).length,
     rowInPanel: panel.node.querySelectorAll('.chat-jumps').length,
     startInHeader: header.querySelectorAll('.chat-jump-start').length });
+  // TASK-CCC-003: agent messages full width and frameless, owner messages compact on the right,
+  // sender and time small and subdued in both.
+  const list = document.querySelector('.chat-messages').getBoundingClientRect();
+  const agents = bubbles.filter((m) => m.classList.contains('chat-message-agent'));
+  const owners = bubbles.filter((m) => m.classList.contains('chat-message-owner'));
+  const bodySize = parseFloat(getComputedStyle(agents[1].querySelector('.chat-message-text')).fontSize);
+  Object.assign(out, {
+    agentFull: agents.every((m) => Math.abs(m.getBoundingClientRect().width - list.width) < 1),
+    agentFrameless: agents.every((m) => { const s = getComputedStyle(m);
+      return s.borderLeftWidth === '0px' && s.borderTopWidth === '0px' && s.backgroundColor === 'rgba(0, 0, 0, 0)'; }),
+    ownerRight: owners.every((m) => Math.abs(m.getBoundingClientRect().right - list.right) < 1),
+    ownerCompact: Math.max(...owners.map((m) => m.getBoundingClientRect().width)) / list.width,
+    metaSmall: bubbles.every((m) => { const meta = m.querySelector('.chat-message-meta');
+      return meta.getBoundingClientRect().height > 0 && parseFloat(getComputedStyle(meta).fontSize) < bodySize; }),
+    senderBold: bubbles.every((m) => Number(getComputedStyle(m.querySelector('.chat-message-sender')).fontWeight) >= 600),
+    opaque: bubbles.every((m) => [m, ...m.querySelectorAll('*')].every((n) => getComputedStyle(n).opacity === '1')),
+    ownerBorderLight: owners.every((m) => { const c = getComputedStyle(m).borderTopColor;
+      return c.startsWith('rgba(') || c.includes(' / '); }) });
   await new Promise((resolve) => { window.__shot = resolve; });
   latest.click();
   await frame();
@@ -147,6 +166,11 @@ async function main() {
       assert.equal(r.covered, 0, 'the control covers no bubble');
       assert.ok(r.reached && r.hiddenAfter, `it reaches the latest message and hides again: ${JSON.stringify(r)}`);
       assert.equal(r.cursor, 40, 'jumping does not change the read cursor');
+      assert.ok(r.agentFull && r.agentFrameless, `agent messages are full width without a frame: ${JSON.stringify(r)}`);
+      assert.ok(r.ownerRight && r.ownerCompact <= 0.9, `owner messages are compact and right-aligned: ${JSON.stringify(r)}`);
+      assert.ok(r.metaSmall, 'sender and time stay visible in smaller text');
+      assert.ok(r.senderBold && r.opaque, `the sender is clear and no message text is faded: ${JSON.stringify(r)}`);
+      assert.ok(r.ownerBorderLight, `owner bubbles have a light, translucent border: ${JSON.stringify(r)}`);
       console.log(`ok   - chat layout render at ${size} (screenshot ${join(shotsDir, `chat-${size}.png`)})`);
     }
     ws.close();
