@@ -6131,8 +6131,14 @@ def pi_provider_credential_notes():
             or tier_override_order_errors(table, overrides)):
         return []
     notes = []
-    for provider, uses in sorted(pi_provider_uses(table, overrides).items()):
-        state = pi_auth_state(provider, refresh=False)
+    uses_by_provider = sorted(pi_provider_uses(table, overrides).items())
+    # One login read per provider, the providers asked side by side.
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(4, len(uses_by_provider)))) as pool:
+        states = dict(zip([p for p, _ in uses_by_provider],
+                          pool.map(lambda p: pi_auth_state(p, refresh=False), [p for p, _ in uses_by_provider])))
+    for provider, uses in uses_by_provider:
+        state = states[provider]
         if state == "ready":
             continue
         parts = []
