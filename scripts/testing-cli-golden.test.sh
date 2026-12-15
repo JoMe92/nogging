@@ -98,6 +98,7 @@ for round in cold warm; do
     done
   done
 done
+check "scripts/lib/testing_cli_test.py passes" python3 "$here/lib/testing_cli_test.py"
 check "the warm round was served from the help cache" \
   bash -c 'compgen -G "$0/nogging/bytecode/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
 record_fields >"$work/fields.txt"

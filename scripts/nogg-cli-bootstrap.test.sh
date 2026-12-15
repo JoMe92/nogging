@@ -71,6 +71,11 @@ check "scripts/nogg without the launcher falls back to python3" same "$rc" 0 "$t
 mkdir -p "$tmp/lone/scripts"; cp "$nogg" "$tmp/lone/scripts/nogg"
 NOGGING_ROOT="$empty" "$tmp/lone/scripts/nogg" bead --help >"$tmp/lone.out" 2>&1; rc=$?
 check "a lone scripts/nogg prints help without scripts/lib" same "$rc" 0 "$tmp/lone.out" "$tmp/refbead_--help"
+NOGGING_ROOT="$empty" "$tmp/lone/scripts/nogg" --help >"$tmp/lone-top.out" 2>&1; rc=$?
+check "a lone scripts/nogg lists no test or run-quiet command" \
+  bash -c '[ "$0" = 0 ] && ! grep -qE "^ +(test|run-quiet) " "$1"' "$rc" "$tmp/lone-top.out"
+NOGGING_ROOT="$empty" "$tmp/lone/scripts/nogg" test --help >/dev/null 2>&1; rc=$?
+check "a lone scripts/nogg refuses test as an unknown command" test "$rc" = 2
 check "a lone scripts/nogg writes no __pycache__" test ! -e "$tmp/lone/scripts/lib/__pycache__"
 
 # The help cache is keyed on every help-defining module: an edit to one is never
@@ -80,6 +85,11 @@ NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h1" 2>&1
 sed -i 's/pick a lane (full, lite, fast)/PICK A LANE/; s/the task is highly ambiguous/HIGHLY AMBIGUOUS/' "$tmp/copy/scripts/lib/ceremony_cli.py"
 NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h2" 2>&1; rc=$?
 check "an edited help-defining module is not served stale help" bash -c '[ "$0" = 0 ] && grep -q "HIGHLY AMBIGUOUS" "$1" && ! cmp -s "$1" "$2"' "$rc" "$tmp/h2" "$tmp/h1"
+
+NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" run-quiet --help >"$tmp/r1" 2>&1
+sed -i 's/run one long command blocking/RUN ONE LONG COMMAND/; s/log lines printed on failure/LOG LINES ON FAILURE/' "$tmp/copy/scripts/lib/testing_cli.py"
+NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" run-quiet --help >"$tmp/r2" 2>&1; rc=$?
+check "an edited testing_cli.py is not served stale help" bash -c '[ "$0" = 0 ] && grep -q "LOG LINES ON FAILURE" "$1" && ! cmp -s "$1" "$2"' "$rc" "$tmp/r2" "$tmp/r1"
 
 [ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
 exit "$fail"
