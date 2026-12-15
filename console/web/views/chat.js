@@ -95,9 +95,14 @@ registerView('chat', {
         return response.ok ? (await response.json())?.data ?? null : null;
       },
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
-    container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
-      pageHeading(message('chat.title')), switcher.node, el('p', { class: 'chat-read-only-note' }, message('chat.readOnly')),
-      status, ...[transportNotice()].filter(Boolean), notices, body);
+    // TASK-CCL-001: one compact header (switcher, concise read status, a small session-details link)
+    // instead of the tall stack; the transcript below takes the remaining height above the dock.
+    const readSlot = el('div', { class: 'chat-header-read' });
+    const header = el('header', { class: 'chat-header' },
+      el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
+        el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
+      switcher.node, readSlot, status);
+    container.append(el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body));
     let closed = false;
     let timer = null;
     let onVisibilityChange = null;
@@ -190,6 +195,7 @@ registerView('chat', {
             return page.data;
           } });
         body.appendChild(panel.node);
+        readSlot.appendChild(panel.readStatus);
         panel.apply(result.data);
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void panel.recover();
