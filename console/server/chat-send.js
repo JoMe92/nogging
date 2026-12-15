@@ -99,7 +99,7 @@ export function createStepUps({ now = Date.now, ttlMs = STEP_UP_TTL_MS } = {}) {
     },
     /**
      * Check a grant without consuming it: dictation into the composer (TASK-CVS-003) needs the
-     * live step-up of this session, device and origin, and leaves it for the one send.
+     * live step-up of this session, device and origin; a successful transcription then consumes it.
      * @returns {{ok: true} | {ok: false, reason: string}}
      */
     check(id, { sessionId, device, origin }) {
