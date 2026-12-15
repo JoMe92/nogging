@@ -12,6 +12,7 @@ import { countLabel, countText } from './cockpit-model.js';
 import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
 import { message } from './messages.js';
+import { bindConnection, registerWorker } from './offline.js';
 
 const THEME_LABELS = { system: message('nav.theme.system'), light: message('nav.theme.light'), dark: message('nav.theme.dark') };
 
@@ -73,3 +74,12 @@ function boot() {
 }
 
 boot();
+bindConnection({
+  root: document.getElementById('app'),
+  env: {
+    online: () => navigator.onLine !== false,
+    on: (event, fn) => window.addEventListener(event, fn),
+    reload: () => window.location.reload(),
+  },
+});
+registerWorker(navigator, window.trustedTypes);

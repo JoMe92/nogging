@@ -497,3 +497,101 @@ test('Selecting from either control opens the same destination', () => {
     assert.equal(attr(twin, 'aria-current'), 'page', `${href} is current in the drawer`);
   }
 });
+
+// ---- The installable Console offline (console-agentic-ux TASK-CAX-007) ------------------------
+
+import { runInNewContext } from 'node:vm';
+import { loadAssets } from '../server/assets.js';
+import { stampBuild } from '../server/build-info.js';
+import { bindConnection, registerWorker } from '../web/offline.js';
+
+/** The stamped sw.js in a sandbox: fake caches, a network that is down, recorded answers. */
+function offlineWorker(assets, { earlier = [] } = {}) {
+  const store = new Map(earlier.map((name) => [name, new Map([['/api/v1/sessions', 'old answer']])]));
+  const caches = {
+    open: async (name) => {
+      if (!store.has(name)) store.set(name, new Map());
+      const cache = store.get(name);
+      return { addAll: async (urls) => { for (const url of urls) cache.set(url, `shell ${url}`); } };
+    },
+    keys: async () => [...store.keys()],
+    delete: async (name) => store.delete(name),
+    match: async (url, { cacheName }) => store.get(cacheName)?.get(url),
+  };
+  const listeners = {};
+  const self = {
+    location: { origin: 'http://127.0.0.1:8080' },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    skipWaiting: async () => {}, clients: { claim: async () => {} },
+  };
+  runInNewContext(assets.get('/sw.js').body.toString('utf8'), {
+    self, caches, URL, Promise, fetch: async () => { throw new TypeError('offline'); },
+  });
+  const fire = async (type, extra = {}) => {
+    let waited = null;
+    let answered = null;
+    listeners[type]({ ...extra, waitUntil: (p) => { waited = p; }, respondWith: (p) => { answered = p; } });
+    await waited;
+    return answered === null ? null : answered;
+  };
+  return { store, fire };
+}
+
+test('an offline start shows the unreachable message and no earlier answer', async () => {
+  const assets = loadAssets(join(CONSOLE_DIR, 'web'));
+  const { id } = stampBuild(assets);
+  const { store, fire } = offlineWorker(assets, { earlier: ['nogging-shell-000000000000'] });
+  await fire('install');
+  await fire('activate');
+  assert.deepEqual([...store.keys()], [`nogging-shell-${id}`], 'the earlier build and its stored answer are gone');
+  const cached = store.get(`nogging-shell-${id}`);
+  assert.ok([...cached.keys()].every((url) => !url.startsWith('/api')));
+  const request = (path, mode = 'cors') => ({ request: { method: 'GET', mode, url: `http://127.0.0.1:8080${path}` } });
+  assert.equal(await fire('fetch', request('/', 'navigate')), 'shell /index.html', 'offline, the page opens from the shell');
+  assert.equal(await fire('fetch', request('/app.js')), 'shell /app.js');
+  assert.equal(await fire('fetch', request('/api/v1/sessions')), null, 'an API read is never answered by the worker');
+  assert.equal(await fire('fetch', request('/api/v1/login')), null);
+  assert.equal(await fire('fetch', { request: { method: 'POST', mode: 'cors', url: 'http://127.0.0.1:8080/app.js' } }), null);
+
+  // The shell itself: the frame shows earlier content, the start finds no network.
+  const root = el('div', { id: 'app' }, el('p', null, 'Session alpha is running'));
+  const on = {};
+  let reloaded = 0;
+  const state = bindConnection({ root, env: { online: () => false, on: (type, fn) => { on[type] = fn; }, reload: () => { reloaded += 1; } } });
+  assert.equal(state.offline(), true);
+  assert.match(textOf(root), /Keine Verbindung zur Console/);
+  assert.doesNotMatch(textOf(root), /Session alpha/);
+  assert.equal(find(root, (node) => node.attrs?.role === 'alert') !== null, true);
+  on.online();
+  assert.equal(reloaded, 1, 'back online the page reads fresh');
+});
+
+test('going offline later replaces the view; online without an outage does not reload', () => {
+  const root = el('div', null, el('p', null, 'old'));
+  const on = {};
+  let reloaded = 0;
+  bindConnection({ root, env: { online: () => true, on: (type, fn) => { on[type] = fn; }, reload: () => { reloaded += 1; } } });
+  assert.match(textOf(root), /old/);
+  on.online();
+  assert.equal(reloaded, 0);
+  on.offline();
+  assert.match(textOf(root), /Keine Verbindung zur Console/);
+});
+
+test('the worker is registered through a policy that accepts only /sw.js', async () => {
+  const seen = [];
+  let rules = null;
+  const tt = { createPolicy: (name, given) => { rules = given; return { createScriptURL: (url) => ({ trusted: given.createScriptURL(url) }) }; } };
+  await registerWorker({ serviceWorker: { register: async (url, options) => seen.push([url, options]) } }, tt);
+  assert.deepEqual(seen, [[{ trusted: '/sw.js' }, { scope: '/' }]]);
+  assert.throws(() => rules.createScriptURL('/evil.js'), TypeError);
+  assert.equal(registerWorker({}), null);
+});
+
+test('Mehr explains adding the Console to the home screen', () => {
+  const shell = buildShell({ brand: el('a'), themeButton: el('button'), moreThemeButton: el('button'), main: el('main'), env: { desktop: () => false, focus() {} } });
+  const install = find(shell.shell, (node) => hasClass(node, 'nav-install'));
+  assert.ok(install, 'the drawer carries the hint');
+  assert.match(textOf(install), /Startbildschirm/);
+  assert.match(css('css/shell.css'), /@media \(max-width: 767px\)[\s\S]*\.nav-install \{ display: block; \}/);
+});
