@@ -909,7 +909,7 @@ echo "ok   - nogg api graph: one valid document, read-only bd, no person, no pla
   g checkout -q develop
   : >"$work/.git/FETCH_HEAD"
   touch -d '2026-12-11T10:30:00Z' "$work/.git/FETCH_HEAD"
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$here/lib" "$work" <<'PY'
+  python3 -B - "$here/lib" "$work" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path

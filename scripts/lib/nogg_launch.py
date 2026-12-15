@@ -2,20 +2,35 @@
 
 Python never caches bytecode for a script run as __main__, and scripts/nogg is
 large enough that compiling it dominated every call (a help call included).
-This launcher compiles it once per source digest and interpreter, keeps the
-marshalled code under the user cache directory, and runs it as __main__ with
-the same argv and __file__. Any cache problem falls back to a plain compile.
+This launcher compiles it once per source and interpreter (architecture-improvements-4
+Decision 2), keeps the marshalled code under a private user cache directory, and
+runs it as __main__ with the same argv and __file__. The entry is not keyed on the
+path, so copies of one source share it; a loaded entry is retargeted to the running
+path so tracebacks and __file__ name the copy that runs. The modules of the running
+copy's scripts/lib load the same way; standard-library modules keep Python's own
+handling and nothing is written into the checkout. Any cache problem falls back to
+a plain compile. A cache directory not owned by the user, or writable by group or
+others, is not used.
 
 The cache is bounded (architecture-improvements-3 Decision 2): at most
-CODE_LIMIT compiled and HELP_LIMIT rendered-help entries. A hit marks its entry
-used (its mtime), and a write prunes the least recently used beyond the bound.
+CODE_LIMIT compiled, LIB_LIMIT library-module and HELP_LIMIT rendered-help
+entries. A hit marks its entry used (its mtime), and a write prunes the least
+recently used beyond the bound.
 """
-import glob, hashlib, io, marshal, os, shutil, sys, tempfile, time, types
+import glob, hashlib, importlib.machinery, importlib.util, io, marshal, os, shutil, stat, sys, tempfile, time, types
 
 HELP_FLAGS = ("-h", "--help")
 CODE_LIMIT = 24
 HELP_LIMIT = 256
+LIB_LIMIT = 512
+STALE_SECONDS = 3600
+# In a user namespace, a directory owned by an unmapped user such as the host's root
+# shows as the overflow uid; it counts as root for the parent-directory check.
+OVERFLOW_UID = 65534
 CODE_PATTERN = "nogg-*.marshal"
+LIB_PATTERN = "lib-*.marshal"
+# scripts/test points every test of one run at one shared bytecode directory.
+DIR_VARIABLE = "NOGGING_BYTECODE_DIR"
 HELP_PATTERN = "nogg-help-*.txt"
 
 
@@ -26,8 +41,23 @@ def help_only(argv):
     return all(arg in HELP_FLAGS or not arg.startswith("-") for arg in argv)
 
 
+def trust_level(env=os.environ):
+    """"restricted" when the call positively runs at the lowest trust level, else None.
+
+    Fail-closed (PR #841 security review): sessions share one uid, so no cache
+    directory can be kept out of a restricted session's reach, and the environment
+    proves nothing a caller could not unset. Only a caller already at the lowest
+    trust level (a restricted or sandboxed session) uses the persistent cache, for
+    compiled code and rendered help alike. Every other caller, the operator, the
+    orchestrator, a trusted session and a caller with the variables unset, never
+    loads a cross-process entry and compiles from source."""
+    if env.get("NOGG_SESSION_AUTHORITY") == "restricted" or env.get("CODEX_SANDBOX"):
+        return "restricted"
+    return None
+
+
 def caching(env=os.environ):
-    return not env.get("PYTHONDONTWRITEBYTECODE")
+    return not env.get("PYTHONDONTWRITEBYTECODE") and trust_level(env) is not None
 
 
 def store(target, data):
@@ -65,6 +95,13 @@ def prune(directory, pattern, limit):
         except OSError:
             continue
     entries.sort(reverse=True)
+    # Temporary files a crashed write left behind, older than an hour.
+    for path in glob.glob(os.path.join(glob.escape(directory), ".nogg-*")):
+        try:
+            if os.stat(path).st_mtime < time.time() - STALE_SECONDS:
+                os.unlink(path)
+        except OSError:
+            pass
     for _, path in entries[limit:]:
         try:
             os.unlink(path)
@@ -80,30 +117,212 @@ def keep(target, data, pattern, limit, clock=time.time):
 
 
 def cache_dir(env=os.environ):
-    base = env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return os.path.join(base, "nogging", "bytecode")
+    if env.get(DIR_VARIABLE):
+        base = env[DIR_VARIABLE]
+    else:
+        base = os.path.join(env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+                            "nogging", "bytecode")
+    return os.path.join(base, trust_level(env) or "off")
+
+
+def private_group(gid):
+    """A user-private group (the user's primary group with no other member): its
+    group-write bit, set under umask 002, lets no one else write."""
+    try:
+        import grp
+        group = grp.getgrgid(gid)
+    except (ImportError, KeyError):
+        return False
+    return gid == os.getegid() and not [m for m in group.gr_mem if m != getattr(group, "gr_name", "")]
+
+
+def others_write(info):
+    """Whether anyone besides the owner can write a file or directory with this stat."""
+    return bool(info.st_mode & 0o002 or (info.st_mode & 0o020 and not private_group(info.st_gid)))
+
+
+def trusted(directory, uid=None):
+    """A cache directory is used only when it is a directory the user owns that no group
+    or other user can write: XDG_CACHE_HOME can point anywhere."""
+    owner = os.geteuid() if uid is None else uid
+    try:
+        info = os.stat(directory)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or others_write(info):
+        return False
+    # Every parent too: owned by the user or root and writable by no one else, or
+    # sticky, so nobody can swap the checked directory for their own.
+    current = os.path.realpath(directory)
+    while True:
+        parent = os.path.dirname(current)
+        if parent == current:
+            return True
+        try:
+            info = os.stat(parent)
+        except OSError:
+            return False
+        sticky = info.st_mode & stat.S_ISVTX
+        # A sticky directory (/tmp; in a user namespace its root shows as `nobody`)
+        # lets no one else rename the user's own directory inside it.
+        if not sticky and (info.st_uid not in (owner, 0, OVERFLOW_UID) or others_write(info)):
+            return False
+        current = parent
+
+
+def open_entry(cached):
+    """Open a cache entry for reading only when it is safe: never through a symlink,
+    never blocking on a FIFO, only a regular file with one link that the user owns and
+    no group or other user can write. Raises OSError otherwise."""
+    fd = os.open(cached, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or others_write(info)):
+            raise OSError("unsafe cache entry")
+        return open(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+_USABLE = {}
+
+
+def make_private(directory):
+    """Create `directory` and any missing parent with mode 0700, whatever the umask."""
+    if os.path.isdir(directory):
+        return
+    make_private(os.path.dirname(directory))
+    try:
+        os.mkdir(directory, 0o700)
+        os.chmod(directory, 0o700)
+    except FileExistsError:
+        pass
+
+
+def usable_dir(env=os.environ):
+    """The cache directory to read and write, created private on first use, or None:
+    caching is off, it cannot be created, or it is not trusted."""
+    if not caching(env):
+        return None
+    directory = cache_dir(env)
+    if directory not in _USABLE:
+        try:
+            make_private(directory)
+            _USABLE[directory] = trusted(directory)
+        except OSError:
+            _USABLE[directory] = False
+    return directory if _USABLE[directory] else None
+
+
+def interpreter_key():
+    """What makes compiled code reusable: the bytecode magic number, cache tag and optimisation level."""
+    tag = getattr(sys.implementation, "cache_tag", None) or "python"
+    return tag, importlib.util.MAGIC_NUMBER + f"\0{tag}\0{sys.flags.optimize}\0".encode()
 
 
 def code_digest(path, source):
-    tag = getattr(sys.implementation, "cache_tag", None) or "python"
-    return tag, hashlib.sha256(source + tag.encode() + os.path.realpath(path).encode()).hexdigest()
+    """Keyed on the source and the interpreter only, never on the path."""
+    tag, interpreter = interpreter_key()
+    return tag, hashlib.sha256(interpreter + source).hexdigest()
 
 
-def load_code(path, source, env=os.environ):
+def retarget(code, path):
+    """The code object with every nested code object's file name set to `path`."""
+    if code.co_filename == path:
+        return code
+    consts = tuple(retarget(const, path) if isinstance(const, types.CodeType) else const
+                   for const in code.co_consts)
+    return code.replace(co_filename=path, co_consts=consts)
+
+
+def cached_code(path, source, prefix, pattern, limit, env=os.environ):
+    """Load the compiled `source` for `path` from the cache, or compile and store it."""
+    directory = usable_dir(env)
     tag, digest = code_digest(path, source)
-    cached = os.path.join(cache_dir(env), f"nogg-{tag}-{digest}.marshal")
-    if caching(env):
+    cached = os.path.join(directory, f"{prefix}-{tag}-{digest}.marshal") if directory else None
+    if cached:
         try:
-            with open(cached, "rb") as handle:
+            with open_entry(cached) as handle:
                 code = marshal.load(handle)
-            touch(cached)
-            return code
+            if isinstance(code, types.CodeType):
+                touch(cached)
+                return retarget(code, path)
         except (OSError, EOFError, ValueError, TypeError):
             pass
     code = compile(source, path, "exec", dont_inherit=True)
-    if caching(env):
-        keep(cached, marshal.dumps(code), CODE_PATTERN, CODE_LIMIT)
+    if cached:
+        keep(cached, marshal.dumps(code), pattern, limit)
     return code
+
+
+def load_code(path, source, env=os.environ):
+    return cached_code(path, source, "nogg", CODE_PATTERN, CODE_LIMIT, env)
+
+
+class LibLoader(importlib.machinery.SourceFileLoader):
+    """Loads a scripts/lib module from the launcher's cache; writes no __pycache__."""
+
+    def get_code(self, fullname):
+        path = self.get_filename(fullname)
+        return cached_code(path, self.get_data(path), "lib", LIB_PATTERN, LIB_LIMIT)
+
+
+class LibFinder:
+    """A meta-path finder for the modules of the running copy's `lib` directory only.
+    Scoped by the path string (fixtures symlink lib) and by its resolved form, which
+    scripts/nogg puts on sys.path; the path finder decides which file an import means."""
+
+    def __init__(self, lib):
+        self.roots = {os.path.join(os.path.abspath(lib), ""), os.path.join(os.path.realpath(lib), "")}
+
+    def find_spec(self, name, path=None, target=None):
+        spec = importlib.machinery.PathFinder.find_spec(name, path, target)
+        origin = getattr(spec, "origin", None)
+        if (spec is None or not isinstance(spec.loader, importlib.machinery.SourceFileLoader)
+                or not origin or not any(origin.startswith(root) for root in self.roots)):
+            return spec
+        loader = LibLoader(spec.name, origin)
+        return importlib.util.spec_from_file_location(
+            spec.name, origin, loader=loader,
+            submodule_search_locations=spec.submodule_search_locations)
+
+
+def install_finder(path, env=os.environ):
+    """Serve the running copy's scripts/lib from the cache, ahead of the path finder."""
+    if usable_dir(env) is None:
+        return None
+    finder = LibFinder(os.path.join(os.path.dirname(os.path.abspath(path)), "lib"))
+    index = next((i for i, entry in enumerate(sys.meta_path)
+                  if entry is importlib.machinery.PathFinder), len(sys.meta_path))
+    sys.meta_path.insert(index, finder)
+    return finder
+
+
+def _identity(message):
+    return message
+
+
+def _plural(singular, plural, count):
+    return singular if count == 1 else plural
+
+
+def skip_absent_catalogs(module=None, find=None):
+    """argparse looks up a translation catalog for each of its messages. When no
+    catalog exists for the active language settings, every lookup returns the
+    message unchanged, so the parser is given the identity instead. Returns
+    whether it was. Decided once at start: scripts/nogg never changes the text
+    domain or the language settings."""
+    import gettext
+    domain = gettext.textdomain()
+    if (find or gettext.find)(domain, gettext.bindtextdomain(domain)) is not None:
+        return False
+    if module is None:
+        import argparse as module
+    module._ = _identity
+    module.ngettext = _plural
+    return True
 
 
 def help_modules(path):
@@ -148,13 +367,15 @@ def run_help(path, source, argv):
     """Serve a help-only call from the rendered-help cache, filling it on a miss."""
     cached = help_cache_path(path, source, argv[1:])
     try:
-        with open(cached, "rb") as handle:
+        with open_entry(cached) as handle:
             sys.stdout.buffer.write(handle.read())
         sys.stdout.flush()
         touch(cached)
         return 0
     except OSError:
         pass
+    install_finder(path)
+    skip_absent_catalogs()
     captured, real = io.StringIO(), sys.stdout
     sys.stdout = captured
     status = 0
@@ -176,8 +397,10 @@ def main(argv):
     path = argv[1]
     with open(path, "rb") as handle:
         source = handle.read()
-    if help_only(argv[2:]) and caching():
+    if help_only(argv[2:]) and usable_dir():
         sys.exit(run_help(path, source, argv[1:]))
+    install_finder(path)
+    skip_absent_catalogs()
     run_code(load_code(path, source), path, argv[1:])
 
 

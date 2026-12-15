@@ -15,6 +15,9 @@ nogg="$here/nogg"
 golden="$here/fixtures/ceremony-cli-golden"
 work=$(mktemp -d); trap 'rm -r "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100
+unset NOGGING_BYTECODE_DIR # cold and warm through this suite's own cache
+# Only the lowest trust level uses the persistent cache (nogg_launch.trust_level).
+export NOGG_SESSION_AUTHORITY=restricted
 unset PYTHONDONTWRITEBYTECODE
 
 fail=0
@@ -88,7 +91,7 @@ for round in cold warm; do
   done
 done
 check "the warm round was served from the help cache" \
-  bash -c 'compgen -G "$0/nogging/bytecode/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
+  bash -c 'compgen -G "$0/nogging/bytecode/restricted/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
 
 [ "$fail" = 0 ] && echo "all ceremony CLI golden checks passed"
 exit "$fail"

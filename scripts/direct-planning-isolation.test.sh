@@ -128,7 +128,7 @@ printf '{"pid":1,"host":"h","created_at":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%S+
 
 denial_rc=0
 denial_out=$(
-  env -i PATH="$PATH" HOME="$HOME" \
+  env -i PATH="$PATH" HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" ${NOGGING_BYTECODE_DIR:+NOGGING_BYTECODE_DIR="$NOGGING_BYTECODE_DIR"} \
     NOGG_INITIAL_POISON="poisoned" \
     bash -c '
       source "$1"
@@ -146,7 +146,7 @@ denial_out=$(
 
 plan_rc=0
 plan_out=$(
-  env -i PATH="$PATH" HOME="$HOME" \
+  env -i PATH="$PATH" HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" ${NOGGING_BYTECODE_DIR:+NOGGING_BYTECODE_DIR="$NOGGING_BYTECODE_DIR"} \
     bash -c '
       source "$1"
       export NOGG_SESSION_ROLE="planning"
