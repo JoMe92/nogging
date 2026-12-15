@@ -10,7 +10,7 @@
   Tests: small (rendered chat shows each supported Markdown element; hostile HTML, links and images stay inert; each code control copies only the displayed code; clipboard and selection-fallback paths; existing send and unread behavior stay unchanged).
   Check: console/test/chat.test.js; scripts/console-chat.test.sh; scripts/docs-site.test.sh.
 
-- [ ] TASK-CCC-002 [standard] [~220 loc: focused layout fix] Keep jump controls clear of the transcript text.
+- [x] TASK-CCC-002 [standard] [~220 loc: focused layout fix] Keep jump controls clear of the transcript text.
   Remove the separate jump-control row above the message pane. Keep **Zum Anfang** in the compact conversation header. Place **Zur neuesten Nachricht** in a reserved corner as a small round floating button, shown only while the reader is away from the bottom. Keep every bubble unobscured, preserve the current jump and read-cursor behavior, and ensure the button remains reachable on phone and desktop.
   Tests: small (rendered chat has no stray row; the floating control appears only away from the bottom, does not cover a message and reaches the latest message; jumping does not change read state unexpectedly).
   Check: console/test/chat.test.js; scripts/console-chat.test.sh.
