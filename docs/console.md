@@ -230,9 +230,25 @@ empty transcript. A direct `#/session/<name>` link remains a session detail page
 current in the desktop navigation and Arbeit current in the phone bar.
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
-authenticated and read-only; the page renders transcript content as text, retains its bounded
-message window, and pauses polling when the page is hidden. The named chat route remains available
-for links from sessions and external bookmarks.
+authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
+its bounded message window, and pauses polling when the page is hidden. The named chat route remains
+available for links from sessions and external bookmarks.
+
+### Markdown and copying code
+
+Message text renders a small Markdown subset: paragraphs, line breaks, inline code, fenced code
+blocks, **bold** and *italic* text, and ordered or unordered lists. The Console builds only these
+elements and text nodes after the usual length and control-character limits. HTML-looking text, link
+syntax and image syntax stay visible as plain, inert text; nothing becomes a link, an image or a
+control.
+
+Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. Every fenced
+block, and every inline code span that looks runnable (it starts with `!`, `$`, `./`, `../` or `/`,
+or is a command word followed by arguments), has a **Kopieren** button of at least 44 px. Pressing it
+copies exactly the displayed code, without backticks or the fence label, using the browser
+clipboard. On plain HTTP, when the clipboard API is missing, or when writing is refused, the button
+selects only that code so you can copy it with the browser's or phone's own copy action. Either way
+the button briefly shows **Kopiert**. Copying never runs, sends or stores the code.
 
 Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
 sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
