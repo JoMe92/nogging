@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 
 const [chrome, webDir, indexHtml, shotsDir, ...sizes] = process.argv.slice(2);
 
+// The fixture is a template literal: keep backslashes out of it (a regex escape is lost).
 const FIXTURE = `
 const say = (t) => { document.getElementById('result').textContent = t; };
 try {
@@ -77,7 +78,8 @@ try {
       return meta.getBoundingClientRect().height > 0 && parseFloat(getComputedStyle(meta).fontSize) < bodySize; }),
     senderBold: bubbles.every((m) => Number(getComputedStyle(m.querySelector('.chat-message-sender')).fontWeight) >= 600),
     opaque: bubbles.every((m) => [m, ...m.querySelectorAll('*')].every((n) => getComputedStyle(n).opacity === '1')),
-    ownerBorderLight: owners.every((m) => /rgba?\(.*,\s*0?\.\d+\)|color\(srgb .* \/ 0?\.\d+\)/.test(getComputedStyle(m).borderTopColor)) });
+    ownerBorderLight: owners.every((m) => { const c = getComputedStyle(m).borderTopColor;
+      return c.startsWith('rgba(') || c.includes(' / '); }) });
   await new Promise((resolve) => { window.__shot = resolve; });
   latest.click();
   await frame();
