@@ -1,0 +1,17 @@
+{
+  "api_version": 1,
+  "generated_at": "2026-12-15T12:00:00Z",
+  "data": {
+    "change": "board-filters",
+    "archived": false,
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "documents": [
+      {"kind": "proposal", "capability": null, "path": "proposal.md", "text": "## Why\n\nThe Board needs filters.\n", "truncated": false},
+      {"kind": "design", "capability": null, "path": "design.md", "text": "## Decisions\n\n### 1. One filter bar\n", "truncated": false},
+      {"kind": "tasks", "capability": null, "path": "tasks.md", "text": "- [ ] TASK-BF-001 [standard] A filter bar.\n", "truncated": false},
+      {"kind": "spec", "capability": "board", "path": "specs/board/spec.md", "text": "### Requirement: Filters\n", "truncated": false}
+    ],
+    "spec_files": 1,
+    "truncated": false
+  }
+}
