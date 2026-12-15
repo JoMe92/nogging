@@ -178,8 +178,17 @@ test('a typed, confirmed message is sent once after step-up; a duplicate request
   const where = await startConsole({ result: 'queued' });
   const b = browser(where.port);
   const stepUp = await enrolledWithStepUp(where, b);
-  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  const logOutput = [];
+  const priorError = console.error;
+  let sent;
+  try {
+    console.error = (...parts) => logOutput.push(parts.join(' '));
+    sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
+  } finally {
+    console.error = priorError;
+  }
   assert.equal(sent.status, 200);
+  assert.ok(logOutput.every((line) => !line.includes(SENTINEL)), 'Console logs never contain the message');
   assert.equal(sent.body.result, 'queued');
   assert.equal(sent.body.repeat, false);
   const again = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(stepUp));
