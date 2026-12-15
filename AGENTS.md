@@ -168,8 +168,7 @@ The Planning Agent works only in a dedicated worktree (`./scripts/nogg worktree 
 <description>` from updated `origin/develop`; a supervised planner gets it at launch) and runs
 `plan-begin` itself, which takes the canonical planning lock. Nobody acquires the lock on its
 behalf, and a second planner reports the named owner and stops. It authors OpenSpec, validates
-(`./scripts/nogg validate <change>` plus `openspec validate <change> --strict --no-interactive`, never a bare
-`openspec validate`), commits as the `planning` writer **before** `materialize`, wires Beads
+(`./scripts/nogg validate <change>`, `openspec validate <change> --strict --no-interactive`), commits as the `planning` writer **before** `materialize`, wires Beads
 dependencies explicitly, fast-forward integrates into `develop`, runs `plan-end` from the planning
 worktree and, last, `worktree cleanup <record>` from the surviving canonical checkout. If cleanup
 refuses, it reports the hand-off and stops. A held planning lock never makes `openspec/` writable
