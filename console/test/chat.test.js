@@ -993,3 +993,23 @@ test('TASK-CCU-004: a gap answer in the view reads history pages and keeps the s
     assert.equal(findAll(run.container, hasCls('chat-gap')).length, 0);
   } finally { run.restore(); }
 });
+
+test('TASK-CCU-004: after a reload, a stored read cursor below the snapshot stops at the unseen range', async () => {
+  const source = fakeTranscript(300);
+  const stored = source.all[9].cursor;
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: stored, isPhone: () => true,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  assert.deepEqual(panel.gaps, [{ after: stored, before: source.snapshot().older }]);
+  assert.equal(findAll(panel.node, hasCls('chat-gap')).length, 1, 'the unseen range is rendered as a gap');
+  await click(findAll(panel.node, (n) => n.tag === 'button' && textOf(n) === 'Neueste Nachricht als gelesen markieren')[0]);
+  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 100; panel.pane.scrollTop = 0;
+  for (const listener of panel.pane.listeners.scroll ?? []) listener({});
+  assert.equal(panel.cursor, stored, 'mark read and phone follow stop at the gap');
+  assert.ok(reads.every((cursor) => cursor <= stored));
+  assert.equal(await panel.recover(), true);
+  panel.markRead();
+  assert.equal(panel.cursor, source.all.at(-1).cursor);
+  assert.deepEqual(panel.messages.filter((m) => m.cursor > stored).map((m) => m.text), source.all.slice(10).map((m) => m.text));
+});

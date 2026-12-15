@@ -187,6 +187,8 @@ registerView('chat', {
           } });
         body.appendChild(panel.node);
         panel.apply(result.data);
+        // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
+        if (panel.gaps.length) void panel.recover();
         if (replyAllowed(identity)) {
           body.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),

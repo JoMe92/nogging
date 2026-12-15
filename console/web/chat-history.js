@@ -68,12 +68,15 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
   }
 
   return {
-    /** A fresh snapshot (first load or a reset): everything before is discarded. */
-    snapshot(data) {
+    /** A fresh snapshot (first load or a reset): everything before is discarded. A reader whose
+     * unread cursor `readFrom` lies below the snapshot's `older` boundary never saw that range, so
+     * it is recorded as a gap and holds the unread cursor until it is read back. */
+    snapshot(data, readFrom = null) {
       byCursor = new Map();
       gaps = [];
       merge(data?.messages);
       older = whole(data?.older) ? data.older : null;
+      if (whole(readFrom) && older !== null && readFrom < older) addGap(readFrom, older);
       if (whole(data?.cursor)) cursor = data.cursor;
       trim('newer');
     },

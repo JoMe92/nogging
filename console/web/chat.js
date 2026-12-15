@@ -194,7 +194,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     }
     if (data.first) first = data.first;
     if (data.latest) latest = data.latest;
-    if (!loaded || data.reset) history.snapshot(data);
+    if (!loaded || data.reset) history.snapshot(data, cursor);
     else history.resume(data);
     const messages = history.messages;
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
