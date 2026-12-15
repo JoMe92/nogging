@@ -18,8 +18,9 @@
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
 
 /**
- * Desktop destinations retain their established order. The three phone-only destinations are
- * appended for the More drawer, and each section's `group` determines the active phone entry.
+ * Desktop destinations retain their established order. Chat also appears in the phone bar; the
+ * two phone-only destinations are appended for the More drawer. Each section's `group` determines
+ * the active phone entry.
  */
 export const SECTIONS = Object.freeze([
   { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },

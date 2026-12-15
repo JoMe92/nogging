@@ -19,7 +19,7 @@ const sectionMessage = (id, fallback) => SECTION_MESSAGES[id] ? message(SECTION_
 
 /** The width from which the rail replaces the drawer (a media query in css/shell.css says the same). */
 export const DESKTOP_MIN_WIDTH = 1024;
-const PHONE_ONLY_SECTIONS = new Set(['chat', 'design', 'devices']);
+const PHONE_ONLY_SECTIONS = new Set(['design', 'devices']);
 
 /**
  * The state of the navigation. On a desktop the header button collapses and restores the rail;
