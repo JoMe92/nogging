@@ -273,3 +273,23 @@ def resumed_item(state: dict[str, Any], rows: list[dict[str, Any]], now: datetim
     key = dedupe_key(HOST_SESSION, "resumed", state["started_at"])
     return {"key": key, "kind": "resumed", "session": HOST_SESSION, "bead": None, "pr": None, "ci": None,
             "diff": None, "head": None, "reason": reason, "next": "./scripts/nogg session inbox", "sticky": True}
+
+
+def unproven_caller_refusal(own_ns: str | None, recorded: list[str | None], init_ns: str | None,
+                            purpose: str, session_name: str | None = None) -> str | None:
+    """Why a caller that ancestry proves no session for is not the operator, or None when it is
+    (architecture-improvements-2, design Decision 3). The operator runs in the host's PID
+    namespace, which host-side launch records in session records and the orchestrator lock.
+    A caller in any other namespace, such as the OpenSpec fence, is an unproven session,
+    whether or not it names one. With no namespace recorded yet, it fails closed when the
+    caller's namespace differs from that of its process tree's PID 1. A host without PID
+    namespaces (`own_ns` None) has no fence to tell apart."""
+    if own_ns is None:
+        return None
+    known = {ns for ns in recorded if ns}
+    if own_ns in known or (not known and own_ns == init_ns):
+        return None
+    named = f" (session environment names {session_name})" if session_name else ""
+    return (f"this process runs in PID namespace {own_ns}, not the host's{named}, and no supervised "
+            f"session is proven for it; refusing {purpose}. Run it from a login shell on the host, "
+            "outside any supervised session")

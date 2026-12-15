@@ -371,5 +371,29 @@ class DispatchHoldTests(unittest.TestCase):
         self.assertLessEqual({"nudge", "resume"}, {action["type"] for action in d.decide(facts, memory, unheld, T0)[0]})
 
 
+class UnprovenCallerTests(unittest.TestCase):
+    """architecture-improvements-2 Decision 3 with injected namespaces."""
+    HOST, FENCE = "pid:[4026531836]", "pid:[4026532999]"
+
+    def refuse(self, own, recorded, init, name=None):
+        return p.unproven_caller_refusal(own, recorded, init, "loop management", name)
+
+    def test_another_namespace_is_refused_with_and_without_a_session_name(self):
+        self.assertIn("not the host's", self.refuse(self.FENCE, [self.HOST], self.HOST))
+        reason = self.refuse(self.FENCE, [self.HOST], self.FENCE, "sf-lead")
+        self.assertIn("names sf-lead", reason)
+        self.assertIn("login shell on the host", reason)
+
+    def test_the_host_namespace_without_a_session_stays_the_operator(self):
+        self.assertIsNone(self.refuse(self.HOST, [None, self.HOST], self.FENCE))
+
+    def test_no_recorded_namespace_fails_closed_against_pid_1(self):
+        self.assertIsNotNone(self.refuse(self.FENCE, [None], self.HOST))
+        self.assertIsNone(self.refuse(self.HOST, [], self.HOST))
+
+    def test_no_namespace_support_is_no_fence(self):
+        self.assertIsNone(self.refuse(None, [self.HOST], None))
+
+
 if __name__ == "__main__":
     unittest.main()
