@@ -1,11 +1,13 @@
-"""Small tests for the ceremony command family module (TASK-AIR-006):
-the configuration is read through the host on every call, never copied at
-import."""
+"""Small tests for the ceremony command family module and the help-cache key
+(TASK-AIR-006): the configuration is read through the host on every call, never
+copied at import, and the help cache key changes when any help-defining module
+changes."""
 import argparse
 import contextlib
 import io
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ceremony
 import ceremony_cli
+import nogg_launch
 
 
 def host_with(cfg_box, calls):
@@ -57,6 +60,45 @@ class RegisterTest(unittest.TestCase):
 
     def test_the_lite_template_resolves_from_the_module(self):
         self.assertTrue((ceremony_cli.LITE_TEMPLATES / "proposal.md").is_file(), ceremony_cli.LITE_TEMPLATES)
+
+
+class HelpCacheKeyTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        root = Path(self.dir.name)
+        (root / "lib").mkdir()
+        self.nogg = root / "nogg"
+        self.nogg.write_text("print('help')\n")
+        self.module = root / "lib" / "family_cli.py"
+        self.module.write_text("HELP = 'one'\n")
+        self.env = {"XDG_CACHE_HOME": str(root / "cache")}
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def key(self):
+        return nogg_launch.help_cache_path(str(self.nogg), self.nogg.read_bytes(), ["--help"], self.env)
+
+    def test_the_key_changes_with_a_help_defining_module(self):
+        before = self.key()
+        self.assertEqual(before, self.key())
+        self.module.write_text("HELP = 'two'\n")
+        self.assertNotEqual(before, self.key())
+
+    def test_the_key_changes_with_the_script(self):
+        before = self.key()
+        self.nogg.write_text("print('other help')\n")
+        self.assertNotEqual(before, self.key())
+
+    def test_a_new_help_defining_module_changes_the_key(self):
+        before = self.key()
+        (self.module.parent / "other_cli.py").write_text("")
+        self.assertNotEqual(before, self.key())
+
+    def test_the_shipped_family_is_a_help_module(self):
+        nogg = Path(nogg_launch.__file__).resolve().parents[1] / "nogg"
+        self.assertIn(os.path.realpath(ceremony_cli.__file__),
+                      [os.path.realpath(path) for path in nogg_launch.help_modules(str(nogg))])
 
 
 if __name__ == "__main__":

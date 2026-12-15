@@ -67,5 +67,13 @@ cp "$root"/scripts/lib/*.py "$tmp/bare/scripts/lib/"; rm "$tmp/bare/scripts/lib/
 NOGGING_ROOT="$empty" "$tmp/bare/scripts/nogg" --help >"$tmp/bare.out" 2>&1; rc=$?
 check "scripts/nogg without the launcher falls back to python3" same "$rc" 0 "$tmp/bare.out" "$tmp/ref--help"
 
+# The help cache is keyed on every help-defining module: an edit to one is never
+# answered with the help rendered before it.
+mkdir -p "$tmp/copy/scripts"; cp -r "$root/scripts/lib" "$tmp/copy/scripts/"; cp "$nogg" "$tmp/copy/scripts/nogg"
+NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h1" 2>&1
+sed -i 's/pick a lane (full, lite, fast)/PICK A LANE/; s/the task is highly ambiguous/HIGHLY AMBIGUOUS/' "$tmp/copy/scripts/lib/ceremony_cli.py"
+NOGGING_ROOT="$empty" "$tmp/copy/scripts/nogg" triage --help >"$tmp/h2" 2>&1; rc=$?
+check "an edited help-defining module is not served stale help" bash -c '[ "$0" = 0 ] && grep -q "HIGHLY AMBIGUOUS" "$1" && ! cmp -s "$1" "$2"' "$rc" "$tmp/h2" "$tmp/h1"
+
 [ "$fail" = 0 ] && echo "all nogg CLI bootstrap checks passed"
 exit "$fail"

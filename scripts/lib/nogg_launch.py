@@ -6,7 +6,7 @@ This launcher compiles it once per source digest and interpreter, keeps the
 marshalled code under the user cache directory, and runs it as __main__ with
 the same argv and __file__. Any cache problem falls back to a plain compile.
 """
-import hashlib, io, marshal, os, shutil, sys, tempfile, types
+import glob, hashlib, io, marshal, os, shutil, sys, tempfile, types
 
 HELP_FLAGS = ("-h", "--help")
 
@@ -63,9 +63,29 @@ def load_code(path, source, env=os.environ):
     return code
 
 
-def help_cache_path(path, source, argv, env=os.environ):
-    """Help output depends on the source, the argv and the wrap width only."""
+def help_modules(path):
+    """Every module besides `path` that defines help text: by convention the
+    `lib/*_cli.py` command-family modules beside scripts/nogg (e.g. ceremony_cli)."""
+    return sorted(glob.glob(os.path.join(os.path.dirname(os.path.abspath(path)), "lib", "*_cli.py")))
+
+
+def help_digest(path, source):
+    """The digest of scripts/nogg's source and of every help-defining module's source."""
     tag, digest = code_digest(path, source)
+    parts = [digest]
+    for module in help_modules(path):
+        try:
+            with open(module, "rb") as handle:
+                parts.append(hashlib.sha256(handle.read()).hexdigest())
+        except OSError:
+            parts.append("missing")
+        parts.append(os.path.basename(module))
+    return tag, hashlib.sha256("\0".join(parts).encode()).hexdigest()
+
+
+def help_cache_path(path, source, argv, env=os.environ):
+    """Help output depends on the sources of every help-defining module, the argv and the wrap width only."""
+    tag, digest = help_digest(path, source)
     columns = shutil.get_terminal_size().columns
     key = hashlib.sha256("\0".join([digest, str(columns), env.get("NOGGING_ROOT", ""), *argv]).encode()).hexdigest()
     return os.path.join(cache_dir(env), f"nogg-help-{tag}-{key}.txt")
