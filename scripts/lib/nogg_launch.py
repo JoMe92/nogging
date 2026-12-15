@@ -154,7 +154,11 @@ def cached_code(path, source, prefix, pattern, limit, env=os.environ):
     cached = os.path.join(directory, f"{prefix}-{tag}-{digest}.marshal") if directory else None
     if cached:
         try:
-            with open(cached, "rb") as handle:
+            # Never through a symlink, and only an entry the user owns (defence in depth:
+            # only the user can create one in a trusted directory).
+            with open(os.open(cached, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as handle:
+                if os.fstat(handle.fileno()).st_uid != os.geteuid():
+                    raise OSError("foreign cache entry")
                 code = marshal.load(handle)
             if isinstance(code, types.CodeType):
                 touch(cached)
@@ -222,7 +226,8 @@ def skip_absent_catalogs(module=None, find=None):
     """argparse looks up a translation catalog for each of its messages. When no
     catalog exists for the active language settings, every lookup returns the
     message unchanged, so the parser is given the identity instead. Returns
-    whether it was."""
+    whether it was. Decided once at start: scripts/nogg never changes the text
+    domain or the language settings."""
     import gettext
     domain = gettext.textdomain()
     if (find or gettext.find)(domain, gettext.bindtextdomain(domain)) is not None:
@@ -306,7 +311,7 @@ def main(argv):
     path = argv[1]
     with open(path, "rb") as handle:
         source = handle.read()
-    if help_only(argv[2:]) and caching():
+    if help_only(argv[2:]) and usable_dir():
         sys.exit(run_help(path, source, argv[1:]))
     install_finder(path)
     skip_absent_catalogs()

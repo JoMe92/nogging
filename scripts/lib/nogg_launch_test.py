@@ -1,6 +1,7 @@
 """Small tests for the launcher's bounded caches (architecture-improvements-3 Decision 2) and its
 path-free keys, library-module loader, trust check and catalog skip (architecture-improvements-4 Decision 2)."""
 import importlib.util
+import io
 import marshal
 import traceback
 import types
@@ -158,6 +159,37 @@ class KeyTests(unittest.TestCase):
         os.chmod(directory, 0o700)
         self.assertTrue(launch.trusted(str(directory)))
         self.assertFalse(launch.trusted(str(directory), uid=os.geteuid() + 1))
+
+    def test_a_symlinked_entry_is_not_loaded(self):
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        entry = Path(self.env[launch.DIR_VARIABLE], self.entries()[0])
+        planted = Path(self.dir, "planted.marshal")
+        planted.write_bytes(marshal.dumps(compile("x = 666\n", "planted", "exec")))
+        entry.unlink()
+        entry.symlink_to(planted)
+        scope = {}
+        exec(launch.load_code("/a/nogg", b"x = 1\n", self.env), scope)
+        self.assertEqual(scope["x"], 1)
+
+    def test_an_untrusted_directory_serves_no_planted_help(self):
+        directory = Path(self.env[launch.DIR_VARIABLE])
+        directory.mkdir(mode=0o700)
+        os.chmod(directory, 0o777)
+        self.addCleanup(os.chmod, directory, 0o700)
+        script = Path(self.dir, "tool")
+        script.write_text("print('real help')\n")
+        with mock.patch.dict(os.environ, self.env):
+            self.assertIsNone(launch.usable_dir())
+            planted = launch.help_cache_path(str(script), script.read_bytes(), ["--help"])
+            Path(planted).write_text("planted help\n")
+            out = io.StringIO()
+            saved = sys.argv[:], sys.path[0], sys.modules["__main__"]
+            try:
+                with mock.patch.object(launch.sys, "stdout", out):
+                    launch.main(["launcher", str(script), "--help"])
+            finally:
+                sys.argv[:], sys.path[0], sys.modules["__main__"] = saved
+        self.assertEqual(out.getvalue(), "real help\n")
 
     def test_dont_write_bytecode_creates_nothing(self):
         env = {**self.env, "PYTHONDONTWRITEBYTECODE": "1"}
