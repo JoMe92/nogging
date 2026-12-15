@@ -1440,6 +1440,14 @@ the Roadmap's order of work). Each one runs through the same frame:
    `nogg` verbs are idempotent themselves, so a restart cannot start anything twice either.
    A create has no ticket yet and counts under the key `new`, so one create runs at a time.
 
+**When the connection drops.** An action never leaves its button busy. If the token request or
+the post cannot reach the Console, the action ends at once with "The Console could not be
+reached" and the button is usable again; pressing it again on the same form sends the same
+idempotency key, so a post the Console did receive is not started twice. While an action runs, a
+failed status read is retried with the same action id; only after three failed reads in a row
+does the view say the action for that ticket may still be running, so look at the ticket before
+pressing again.
+
 **Body rules.** Each action takes only its own keys; any other key, a missing required key or
 a value outside its limit answers `400`, and a name not in this table answers `404`. Every body
 also needs `idempotency_key`, a lower-case UUID.

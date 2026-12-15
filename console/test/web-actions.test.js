@@ -63,3 +63,55 @@ test('a refusal is reported with its code', async () => {
 test('the confirmation skips empty lines', () => {
   assert.equal(confirmationText('T', ['a', '', null, 'b']), 'T\n\na\nb\n\nStart it now?');
 });
+
+// architecture-improvements-5 Decision 4: an action never throws and always ends visibly.
+function droppingBrowser(answers) {
+  const browser = fakeBrowser({ answers: [] });
+  const queue = [...answers];
+  browser.deps.fetch = async (url, init = {}) => {
+    browser.requests.push({ url, ...init });
+    const next = queue.shift();
+    if (next === 'drop') throw new TypeError('Failed to fetch');
+    return { status: next[0], json: async () => next[1] };
+  };
+  return browser;
+}
+
+test('a failed token request resolves to a network error', async () => {
+  const browser = droppingBrowser(['drop']);
+  const outcome = await runAction({ name: 'ticket.plan', ticket: 'SPEC-ab12', title: 'x', lines: [] }, browser.deps);
+  assert.equal(outcome.state, 'error');
+  assert.equal(outcome.code, 'network');
+  assert.ok(outcome.message.length > 0);
+});
+
+test('a failed POST resolves to a network error and a retry with the key sends the same key', async () => {
+  const browser = droppingBrowser([[200, { token: 't'.repeat(43) }], 'drop', [200, { token: 't'.repeat(43) }], 'drop']);
+  let n = 0;
+  browser.deps.randomUUID = () => `aaaaaaaa-2222-4333-8444-55555555555${n++}`;
+  const key = browser.deps.randomUUID();
+  for (let i = 0; i < 2; i += 1) {
+    const outcome = await runAction({ name: 'ticket.create', fields: { title: 't' }, key, confirm: false }, browser.deps);
+    assert.equal(outcome.code, 'network');
+  }
+  const keys = browser.requests.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body).idempotency_key);
+  assert.deepEqual(keys, [key, key]);
+});
+
+test('one failed status read is retried with the same action id and ends done', async () => {
+  const browser = droppingBrowser([[200, { token: 't'.repeat(43) }], [202, { action: running }], 'drop',
+    [200, { action: { ...running, state: 'done' } }]]);
+  const outcome = await runAction({ name: 'ticket.plan', ticket: 'SPEC-ab12', title: 'x', lines: [] }, browser.deps);
+  assert.equal(outcome.state, 'done');
+  const reads = browser.requests.filter((r) => r.url?.startsWith('/api/v1/actions/') && !r.method).map((r) => r.url);
+  assert.deepEqual(reads, [`/api/v1/actions/${running.id}`, `/api/v1/actions/${running.id}`]);
+});
+
+test('three failed status reads end as unknown, naming the ticket', async () => {
+  const browser = droppingBrowser([[200, { token: 't'.repeat(43) }], [202, { action: running }], 'drop', [503, {}], 'drop', [200, {}]]);
+  const outcome = await runAction({ name: 'ticket.plan', ticket: 'SPEC-ab12', title: 'x', lines: [] }, browser.deps);
+  assert.equal(outcome.state, 'error');
+  assert.equal(outcome.code, 'unknown');
+  assert.match(outcome.message, /SPEC-ab12/);
+  assert.equal(browser.requests.length, 6);
+});
