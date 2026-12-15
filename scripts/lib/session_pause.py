@@ -275,22 +275,56 @@ def resumed_item(state: dict[str, Any], rows: list[dict[str, Any]], now: datetim
             "diff": None, "head": None, "reason": reason, "next": "./scripts/nogg session inbox", "sticky": True}
 
 
+ACTIVE_STATES = {"starting", "running", "idle"}
+
+
+def trusted_host_namespaces(records: list[dict[str, Any]], lock: dict[str, Any] | None,
+                            probe: Any) -> set[str]:
+    """The host PID namespaces a launch or the orchestrator lock vouches for (Decision 3).
+
+    `probe(pid)` returns the live process's `(start, namespace)`, or `(None, None)`. A record
+    counts only if it is active, was written by a launcher that read the session process
+    itself (no wrapper receipt, no herdr reference), names that launcher's own namespace in
+    `launcher_pid_ns`, and its session process is alive with the recorded start time and in
+    that same namespace. The lock counts only if its holder is alive with the recorded start
+    time and namespace. A stale, reused or planted entry pointing nowhere proves nothing."""
+    trusted = set()
+
+    def live(pid: Any, start: Any, ns: Any) -> bool:
+        if type(pid) is not int or not start or not ns:
+            return False
+        return tuple(probe(pid)) == (start, ns)
+
+    for rec in records:
+        ns = rec.get("launcher_pid_ns")
+        if (rec.get("state") in ACTIVE_STATES and rec.get("session_pid_identity_source") != "wrapper"
+                and rec.get("backend") != "herdr"
+                and live(rec.get("session_pid"), rec.get("session_pid_start"), ns)):
+            trusted.add(ns)
+    if lock and live(lock.get("pid"), lock.get("pid_start"), lock.get("pid_ns")):
+        trusted.add(lock["pid_ns"])
+    return trusted
+
+
 def unproven_caller_refusal(own_ns: str | None, recorded: list[str | None], init_ns: str | None,
-                            purpose: str, session_name: str | None = None) -> str | None:
+                            purpose: str, session_name: str | None = None,
+                            namespaces: bool = True) -> str | None:
     """Why a caller that ancestry proves no session for is not the operator, or None when it is
     (architecture-improvements-2, design Decision 3). The operator runs in the host's PID
-    namespace, which host-side launch records in session records and the orchestrator lock.
-    A caller in any other namespace, such as the OpenSpec fence, is an unproven session,
-    whether or not it names one. With no namespace recorded yet, it fails closed when the
-    caller's namespace differs from that of its process tree's PID 1. A host without PID
-    namespaces (`own_ns` None) has no fence to tell apart."""
+    namespace, which `trusted_host_namespaces` derives from live launches and the orchestrator
+    lock. A caller in any other namespace, such as the OpenSpec fence, is an unproven session,
+    whether or not it names one. With no namespace trusted, it fails closed when the caller's
+    namespace differs from that of its process tree's root. An unreadable own namespace fails
+    closed too; only a platform without PID namespaces at all (`namespaces` False) is exempt."""
+    named = f" (session environment names {session_name})" if session_name else ""
+    remedy = (f"; refusing {purpose}. Run it from a login shell on the host, outside any supervised "
+              "session; a host that has recorded no namespace yet records one when the orchestrator starts")
     if own_ns is None:
-        return None
+        if not namespaces:
+            return None
+        return f"this process's PID namespace cannot be read{named}, so it cannot be proven the host's" + remedy
     known = {ns for ns in recorded if ns}
     if own_ns in known or (not known and own_ns == init_ns):
         return None
-    named = f" (session environment names {session_name})" if session_name else ""
     return (f"this process runs in PID namespace {own_ns}, not the host's{named}, and no supervised "
-            f"session is proven for it; refusing {purpose}. Run it from a login shell on the host, "
-            "outside any supervised session; a host that has recorded no namespace yet records one when the "
-            "orchestrator starts")
+            "session is proven for it") + remedy
