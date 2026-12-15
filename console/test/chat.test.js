@@ -100,8 +100,8 @@ test('the component renders sender, first and latest text, with inert unread mar
     messages: [{ cursor: 10, sender: 'owner', text: 'first <img src=x>' }, { cursor: 20, sender: 'agent', text: 'latest' }],
     cursor: 20, floor: 10 });
   const content = textOf(panel.node);
-  assert.match(content, /Erste Nachricht/);
-  assert.match(content, /Neueste Nachricht/);
+  assert.doesNotMatch(content, /Erste Nachricht/, 'TASK-CCL-001: no first-message summary card');
+  assert.equal(findAll(panel.node, hasCls('chat-boundary')).length, 0, 'TASK-CCL-001: no first/latest summary stack');
   assert.match(content, /Du/);
   assert.match(content, /Claude/);
   assert.match(content, /first <img src=x>/);
@@ -1040,10 +1040,8 @@ test('TASK-CCU-005: bubbles show sender and localized source time; a missing tim
   assert.equal(findAll(agent, (n) => n.tag === 'time').length, 0, 'no time is invented');
   assert.equal(textOf(findAll(agent, hasCls('is-unavailable'))[0]), 'Zeit nicht verfügbar');
   assert.equal(findAll(panel.node, (n) => n.tag === 'b').length, 0, 'message content stays inert text');
-  const firstBox = findAll(panel.node, hasCls('chat-first'))[0];
-  const latestBox = findAll(panel.node, hasCls('chat-latest'))[0];
-  assert.match(textOf(firstBox), /Erste Nachricht.*Du.*14 Dec 2026, 20:01.*hello <b>x<\/b>/s);
-  assert.match(textOf(latestBox), /Neueste Nachricht.*Pi.*Zeit nicht verfügbar.*reply/s);
+  assert.match(textOf(owner), /Du.*14 Dec 2026, 20:01.*hello <b>x<\/b>/s);
+  assert.match(textOf(agent), /Pi.*Zeit nicht verfügbar.*reply/s);
 });
 
 test('TASK-CCU-005: the unread divider precedes the first unread message and is a labelled separator', () => {

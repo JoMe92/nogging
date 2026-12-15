@@ -1,7 +1,7 @@
 // Reusable, text-only transcript component. Runtime adapters use the same sender/text/cursor shape;
 // the reader owns its unread cursor in this Console's local storage and never writes to the agent.
 import { el, clear } from './dom.js';
-import { button, panel } from './components.js';
+import { button } from './components.js';
 import { message as msg } from './messages.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
 
@@ -123,14 +123,6 @@ function messageNode(message, agent, unread, clock) {
   el('p', { class: 'chat-message-text' }, safeChatText(message.text)));
 }
 
-function summary(label, record, agent, className, clock) {
-  return el('section', { class: 'chat-boundary ' + className },
-    el('h3', null, label),
-    record ? el('div', null, byline(record, agent, clock),
-      el('p', { class: 'chat-boundary-text' }, safeChatText(record.text)))
-      : el('p', { class: 'chat-boundary-text' }, msg('chat.noMessages')));
-}
-
 /**
  * One transcript panel. `loadPage(before)` reads one older page (`/history?before=`) and resolves
  * with its data; history and gap recovery use it (TASK-CCU-004). The unread cursor never advances
@@ -139,7 +131,6 @@ function summary(label, record, agent, className, clock) {
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
   loadPage = null, clock = {} }) {
   let cursor = readCursor;
-  let first = null;
   let latest = null;
   let loaded = false;
   let paging = false;
@@ -147,7 +138,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
   const historyStatus = el('p', { class: 'chat-history-status', role: 'status', 'aria-live': 'polite' });
   const markRead = button({ label: msg('chat.markRead'), variant: 'quiet', on: { click: () => advanceRead() } });
-  const boundaries = el('div', { class: 'chat-boundaries' });
+  // TASK-CCL-001: the concise read status (count + Mark read) is one compact node; the view moves
+  // it into its conversation header, a bare panel keeps it in its own transcript toolbar.
+  const readStatus = el('div', { class: 'chat-read-status' }, unread, markRead);
   const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': msg('chat.paneLabel') });
   const list = el('ol', { class: 'chat-messages' });
   // TASK-CCU-005: sticky jump controls stay above the scrolling messages; each jump moves focus to
@@ -157,8 +150,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const jumpLatest = button({ label: msg('chat.jumpLatest'), variant: 'quiet', disabled: true, class: 'chat-jump-latest', on: { click: () => jump('latest') } });
   const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpLatest, jumpStatus);
   pane.appendChild(list);
-  const node = el('div', { class: 'chat-panel' },
-    panel({ title: msg('chat.title'), level: 2, class: 'chat-summary' }, boundaries, unread, markRead, historyStatus), jumps, pane);
+  // No first/latest summary card: the transcript itself is the panel, with compact jumps above it.
+  const node = el('div', { class: 'chat-panel' }, el('div', { class: 'chat-toolbar' }, jumps, readStatus), historyStatus, pane);
 
   function jump(where) {
     const messages = history.messages;
@@ -199,9 +192,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       count: pending.length, messages: msg(pending.length === 1 ? 'chat.unreadMessage' : 'chat.unreadMessages'),
     }) : msg('chat.noUnread');
     markRead.hidden = pending.length === 0;
-    clear(boundaries);
-    boundaries.append(summary(msg('chat.first'), first, identity.agent, 'chat-first', clock),
-      summary(msg('chat.latest'), latest, identity.agent, 'chat-latest', clock));
     for (const control of [jumpStart, jumpLatest]) {
       if (messages.length) control.removeAttribute('disabled'); else control.setAttribute('disabled', '');
     }
@@ -239,7 +229,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       if (cursor === null) cursor = data.cursor;
       else if (!loaded || data.reset) cursor = Math.min(cursor, data.cursor);
     }
-    if (data.first) first = data.first;
     if (data.latest) latest = data.latest;
     if (!loaded || data.reset) history.snapshot(data, cursor);
     else history.resume(data);
@@ -299,7 +288,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   pane.addEventListener('scroll', () => {
     if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
   });
-  return { node, pane, apply, recover, loadOlder, fillGap, markRead: advanceRead, get cursor() { return cursor; },
+  return { node, pane, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }
