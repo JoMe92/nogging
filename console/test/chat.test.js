@@ -1342,6 +1342,7 @@ test('TASK-CCL-001: a phone at the latest message follows smoothly; reading olde
     await run.tick();
     await run.settle();
     assert.deepEqual(run.scrolls.at(-1), { top: 800, behavior: 'smooth' }, 'already at latest: follow smoothly');
+    assert.equal(run.pane.scrollTop, 700, 'reading the new message preserves the pane bottom after repaint');
     assert.equal(findAll(run.container, hasCls('chat-unread-marker')).length, 0, 'the followed message is read');
     const seen = run.scrolls.length;
     run.pane.scrollTop = 120;

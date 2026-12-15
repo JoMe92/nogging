@@ -178,7 +178,11 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   function alignAfterLayout() {
     if (typeof globalThis.requestAnimationFrame !== 'function') return;
-    globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(alignLatest));
+    const alignNextFrame = () => globalThis.requestAnimationFrame(() => globalThis.requestAnimationFrame(alignLatest));
+    alignNextFrame();
+    // The pane can acquire its final scroll height when the web font finishes loading, after the
+    // first pair of frames. Re-align once more then; later polling never overrides the reader.
+    globalThis.document?.fonts?.ready?.then?.(alignNextFrame);
   }
 
   function findMessage(at) {
@@ -187,10 +191,13 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   function advanceRead(value = latest?.cursor ?? 0) {
     const target = Math.min(value, history.readLimit(cursor ?? 0));
-    if (!Number.isSafeInteger(target) || target < (cursor ?? 0)) return;
+    if (!Number.isSafeInteger(target) || target <= (cursor ?? 0)) return;
+    const before = pane.scrollTop ?? 0;
+    const wasAtBottom = chatAtBottom(pane);
     cursor = target;
     onRead(cursor);
     paint();
+    pane.scrollTop = wasAtBottom ? Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0)) : before;
   }
 
   function pageButton(label, onClick) {
