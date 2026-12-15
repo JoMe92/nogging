@@ -396,6 +396,18 @@ class UnprovenCallerTests(unittest.TestCase):
         self.assertIn("cannot be read", reason)
         self.assertIn("login shell on the host", reason)
 
+    def test_a_nested_user_namespace_is_refused_even_when_a_record_vouches(self):
+        # SPEC-u2xgj: a fence plants a 0644 record naming its own live process and namespace.
+        reason = p.unproven_caller_refusal(self.FENCE, [self.FENCE], self.FENCE, "nogg pause",
+                                           "sf-ghost", initial_userns=False)
+        self.assertIn("nested user namespace", reason)
+        self.assertIn("names sf-ghost", reason)
+        self.assertIn("login shell on the host", reason)
+        self.assertIsNotNone(p.unproven_caller_refusal(self.HOST, [self.HOST], self.HOST, "x",
+                                                       initial_userns=False))
+        self.assertIsNone(p.unproven_caller_refusal(self.HOST, [self.HOST], self.HOST, "x",
+                                                    initial_userns=True))
+
     def test_only_a_platform_without_namespaces_is_exempt(self):
         self.assertIsNone(p.unproven_caller_refusal(None, [self.HOST], None, "nogg pause", namespaces=False))
 

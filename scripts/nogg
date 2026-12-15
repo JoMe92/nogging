@@ -7953,6 +7953,15 @@ def _host_owned_file(path):
     except OSError:
         return False
     return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+def _in_initial_userns():
+    """True in the host's initial user namespace, which no fence can re-enter (SPEC-u2xgj).
+    A kernel without user namespaces has no nested one to be in."""
+    try:
+        return Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
+    except FileNotFoundError:
+        return not os.path.exists("/proc/self/ns/user")
+    except OSError:
+        return False
 def require_host_operator(sessions_dir, purpose):
     """An unproven caller is the operator only in the host's PID namespace (design Decision 3
     of architecture-improvements-2); otherwise this raises naming the remedy. `sessions_dir`
@@ -7973,10 +7982,7 @@ def require_host_operator(sessions_dir, purpose):
     # read. Only in the initial user namespace: inside a nested one (a bwrap-style fence) host
     # processes are unreadable and a private /proc shows the fence's own PID 1, so a fenced
     # caller gets no fallback and fails closed.
-    try:
-        initial_userns = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
-    except OSError:
-        initial_userns = False
+    initial_userns = _in_initial_userns()
     # The same holds for PID 1 when a fence mounts its own /proc: there it is the fence's root.
     init_ns = pid_namespace("1") if initial_userns else None
     if init_ns is None and initial_userns:
@@ -7984,7 +7990,7 @@ def require_host_operator(sessions_dir, purpose):
         init_ns = readable[-1] if readable else None
     reason = pause_module().unproven_caller_refusal(
         pid_namespace(), list(recorded), init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"),
-        namespaces=os.path.isdir("/proc/self/ns"))
+        namespaces=os.path.isdir("/proc/self/ns"), initial_userns=initial_userns)
     if reason:
         raise RuntimeError(reason)
     return "operator"

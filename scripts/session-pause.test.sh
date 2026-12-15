@@ -48,10 +48,17 @@ ok() { echo "ok   - $1"; }
 bad() { echo "FAIL - $1"; cat "$work/out"; fail=1; }
 
 # --- the operator and the orchestrator keep their authority --------------------------------
+# Only a runner in the initial user namespace is the host operator; a runner inside a fence
+# (a supervised session running this file) is refused by design (SPEC-u2xgj).
+if [[ "$(tr -s ' \n' ' ' </proc/self/uid_map 2>/dev/null)" == " 0 0 4294967295 " ]]; then
 "$nogg" pause --days 1 >"$work/out" 2>&1 && [[ -f "$state/pause.json" ]] && ok "operator: pause" || bad "operator: pause"
 "$nogg" resume >"$work/out" 2>&1 && [[ ! -f "$state/pause.json" ]] && ok "operator: resume" || bad "operator: resume"
 "$nogg" loop add night --every 30m --prompt hi >"$work/out" 2>&1 && ok "operator: loop add" || bad "operator: loop add"
 "$nogg" loop remove night >"$work/out" 2>&1 || bad "operator: loop remove"
+else
+  "$nogg" pause --days 1 >"$work/out" 2>&1 && bad "a fenced runner was taken for the operator" \
+    || { grep -qF "nested user namespace" "$work/out" && ok "fenced runner: not the operator" || bad "fenced runner refusal text"; }
+fi
 record sf-orch orchestrator $$   # this shell plays the orchestrator's process
 "$nogg" pause --days 1 >"$work/out" 2>&1 \
   && grep -qF '"set_by": "sf-orch"' "$state/pause.json" && ok "orchestrator: pause, named as setter" || bad "orchestrator: pause"
@@ -78,24 +85,27 @@ done
 [[ "$(snap)" == "$before" ]] && ok "refusals wrote nothing" || { echo "  wrote: $(snap)" >"$work/out"; bad "a refusal wrote state"; }
 fenced "$nogg" loop list >"$work/out" 2>&1 && ok "foreign namespace: loop list answers" || bad "loop list"
 # A planted record: its session process is the caller itself, live and verifiable, and its
-# launcher namespace the foreign one; a world-writable file in the store must not vouch.
+# launcher namespace the foreign one. Neither a world-writable file nor a same-uid 0644 one
+# (SPEC-u2xgj: the fence can write the store) may vouch; the nested user namespace refuses.
 plant="$state/sessions/sf-planted.json"
-if fenced python3 - "$plant" "$nogg" >"$work/out" 2>&1 <<'PY'
+for mode in 666 644; do
+if fenced python3 - "$plant" "$nogg" "$mode" >"$work/out" 2>&1 <<'PY'
 import json, os, sys
-path, nogg = sys.argv[1:3]
+path, nogg, mode = sys.argv[1:4]
 pid = int(os.readlink("/proc/self"))  # the host-visible PID this process keeps across exec
 start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
 ns = os.readlink("/proc/self/ns/pid")
 json.dump({"name": "sf-planted", "role": "lead", "agent": "claude", "state": "running",
            "session_pid": pid, "session_pid_start": start, "session_pid_ns": ns,
            "launcher_pid_ns": ns, "started_at": "2026-12-15T10:00:00+00:00"}, open(path, "w"))
-os.chmod(path, 0o666)
+os.chmod(path, int(mode, 8))
 os.execv(nogg, [nogg, "pause", "--days", "1"])
 PY
-then bad "a planted world-writable record admitted a foreign-namespace caller"
-elif grep -qF "not the host's" "$work/out" && [[ ! -f "$state/pause.json" ]]; then ok "a planted record naming the caller and its namespace is refused"
-else bad "planted record refusal text"; fi
+then bad "a planted $mode record admitted a foreign-namespace caller"
+elif grep -qF "not the host's" "$work/out" && [[ ! -f "$state/pause.json" ]]; then ok "a planted $mode record naming the caller and its namespace is refused"
+else bad "planted $mode record refusal text"; fi
 rm -f "$plant"
+done
 if fenced timeout 120 "$nogg" loop tick >"$work/out" 2>&1; then ok "foreign namespace: the timer's loop tick succeeds"
 else bad "loop tick failed (exit $?)"; fi
 exit "$fail"

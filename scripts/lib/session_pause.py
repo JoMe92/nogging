@@ -308,17 +308,26 @@ def trusted_host_namespaces(records: list[dict[str, Any]], lock: dict[str, Any] 
 
 def unproven_caller_refusal(own_ns: str | None, recorded: list[str | None], init_ns: str | None,
                             purpose: str, session_name: str | None = None,
-                            namespaces: bool = True) -> str | None:
+                            namespaces: bool = True, initial_userns: bool = True) -> str | None:
     """Why a caller that ancestry proves no session for is not the operator, or None when it is
     (architecture-improvements-2, design Decision 3). The operator runs in the host's PID
     namespace, which `trusted_host_namespaces` derives from live launches and the orchestrator
     lock. A caller in any other namespace, such as the OpenSpec fence, is an unproven session,
     whether or not it names one. With no namespace trusted, it fails closed when the caller's
     namespace differs from that of its process tree's root. An unreadable own namespace fails
-    closed too; only a platform without PID namespaces at all (`namespaces` False) is exempt."""
+    closed too; only a platform without PID namespaces at all (`namespaces` False) is exempt.
+
+    Session records and the lock live in a directory a same-uid fenced caller can write, so a
+    fence could plant a host-owned 0644 record naming its own live process and namespace
+    (SPEC-u2xgj). What the fence cannot forge is its user namespace: every fence enters a nested
+    one and cannot leave it. A caller outside the initial user namespace (`initial_userns`
+    False) is therefore never the operator, whatever the records say."""
     named = f" (session environment names {session_name})" if session_name else ""
     remedy = (f"; refusing {purpose}. Run it from a login shell on the host, outside any supervised "
               "session; a host that has recorded no namespace yet records one when the orchestrator starts")
+    if namespaces and not initial_userns:
+        return (f"this process runs in a nested user namespace (a fence){named}, which no session "
+                "record can vouch for, so it is not the host's") + remedy
     if own_ns is None:
         if not namespaces:
             return None

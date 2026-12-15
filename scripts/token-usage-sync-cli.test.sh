@@ -88,8 +88,11 @@ NOGG_SESSION_NAME=sf-trusted "$nogg" token-usage sync >"$out" 2>&1 && bad "sync 
   || { grep -qF "no local usage store yet" "$out" && ok "trusted session (ancestry) passes authority" || bad "trusted text"; }
 rm "$root/.nogging/state/sessions/sf-trusted.json"
 # Decision 3: an unproven caller outside the recorded host PID namespace is no operator.
-# A live host launch (a keeper process its record verifies) vouches for this namespace, so the
-# operator below passes even when the suite itself runs fenced.
+# A live host launch (a keeper process its record verifies) vouches for this namespace. A runner
+# inside a fence (a nested user namespace) is never the operator, whatever the records say
+# (SPEC-u2xgj), so it checks that refusal and skips the operator's sync steps; CI runs them.
+host_runner=false
+[[ "$(tr -s ' \n' ' ' </proc/self/uid_map 2>/dev/null)" == " 0 0 4294967295 " ]] && host_runner=true
 sleep 600 & keeper=$!
 previous_trap=$(trap -p EXIT | sed -E "s/^trap -- '(.*)' EXIT\$/\1/")
 trap "kill $keeper 2>/dev/null; $previous_trap" EXIT  # chained: the keeper first, then the cleanup
@@ -111,8 +114,13 @@ if unshare --user --map-current-user --pid --fork true 2>/dev/null; then
 else
   ok "foreign-namespace case skipped: this host allows no unprivileged PID namespace"
 fi
+if $host_runner; then
 "$nogg" token-usage sync >"$out" 2>&1 && bad "operator sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "operator passes authority" || bad "operator text"; }
+else
+  "$nogg" token-usage sync >"$out" 2>&1 && bad "a fenced runner was taken for the operator" \
+    || { grep -qF "nested user namespace" "$out" && ok "fenced runner: not the operator" || bad "fenced runner text"; }
+fi
 
 # --- collect/report never contact the remote --------------------------------------
 python3 - "$root" <<'PY'
@@ -133,6 +141,7 @@ mkdir "$work/unreachable"; chmod 000 "$work/unreachable"   # fetch and push cann
   && expect "report is local-only before any sync" "$(j 'd["sync"]["state"], d["sync"]["local_only"], d["rows"][0]["tokens"]["input_tokens"]')" \
        "('not_configured', True, 7)" || bad "report"
 [[ ! -e "$usage/sync-status.json" ]] && ok "no remote contact or sync status from collect/report" || bad "sync status appeared"
+if ! $host_runner; then ok "operator sync steps skipped: fenced runner"; exit "$fail"; fi
 "$nogg" token-usage sync --json >"$out" 2>"$err" && bad "unreachable sync should exit non-zero" \
   || expect "unreachable remote leaves sync pending" "$(j 'd["state"], d["local_only"]')" "('pending', True)"
 "$nogg" doctor >"$out" 2>&1 || true
