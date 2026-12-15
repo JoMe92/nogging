@@ -40,6 +40,34 @@ class ConfigReadPerCallTest(unittest.TestCase):
             self.assertFalse(hasattr(testing_cli, name), name)
 
 
+class BeadExtrasTest(unittest.TestCase):
+    def test_the_test_line_count_and_the_integrity_labels(self):
+        """The `bead` stage's advice keeps its wording, and the integrity rule reads Bead
+        labels through the host (a regression of the move: the reader lost its host)."""
+        import testing_report
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "check-test-integrity"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            script.chmod(0o755)
+            log = "a" * 40 + "\x1ftest: drop [SPEC-a]\x1fthe module is gone\n\x1e"
+            answers = {"merge-base": "abc\n", "diff": "0\t7\tscripts/x.test.sh\n", "log": log}
+            labels = []
+            host = SimpleNamespace(
+                root=Path(tmp), scripts_dir=Path(tmp), testing_report_module=lambda: testing_report,
+                task_sizing=lambda: ({"bead_test_lines": (1, 1500)},),
+                test_git=lambda *args: answers[args[0]], config=lambda: {"beads_command": "bd"},
+                issue_id=lambda r: r["id"],
+                run=lambda *argv, **_kw: (labels.append(argv[1:3]), SimpleNamespace(
+                    returncode=0, stdout='[{"id": "SPEC-a", "labels": []}]'))[1])
+            settings = {"integrity": "report", "ci": {"branch": "develop"}}
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = testing_cli.test_bead_extras(host, settings, None, "SPEC-a")
+        self.assertEqual(code, 0)
+        self.assertIn("test lines: 7 (task_sizing.bead_test_lines 1-1500)", out.getvalue())
+        self.assertEqual(labels, [("show", "SPEC-a")])
+
+
 class RegisterTest(unittest.TestCase):
     def test_the_family_registers_in_order(self):
         sub = argparse.ArgumentParser().add_subparsers(dest="command")
