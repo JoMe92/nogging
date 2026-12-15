@@ -7,7 +7,7 @@ import { button, card, emptyState, errorState, loadingState, pageHeading, panel 
 import { readJson, freshnessText } from '../ticket-read.js';
 import { evidenceSrc, safePrUrl, sizeLabel } from '../ticket-results.js';
 import { deferReviewRequest, reviewCandidates, reviewEvidence } from '../workspace-review.js';
-import { browserDeps, runAction } from '../actions.js';
+import { browserDeps, networkError, runAction } from '../actions.js';
 import { message, relativeAgeText, statusMessage } from '../messages.js';
 
 const MAX_DETAILS = 20;
@@ -134,13 +134,21 @@ registerView('reviews', {
       state.notice = '';
       paint();
       const request = deferReviewRequest(ticket);
-      const action = request ? await runAction(request, browserDeps()) : { state: 'refused', message: message('review.ticketNoLongerReview') };
+      let action = networkError();
+      try {
+        action = request ? await runAction(request, browserDeps()) : { state: 'refused', message: message('review.ticketNoLongerReview') };
+      } catch {
+        // ended stays the network error
+      } finally {
+        state.busyId = null;
+      }
       state.notice = action.state === 'done' ? message('review.ticketDeferred', { ticket: ticket.id })
         : action.state === 'cancelled' ? '' : message('review.deferRefused', { reason: action.message || action.code || action.state });
-      state.busyId = null;
-      const refreshed = await readReviews();
-      Object.assign(state, refreshed, { loading: false, onDefer: deferReview });
-      paint();
+      try {
+        Object.assign(state, await readReviews(), { loading: false, onDefer: deferReview });
+      } finally {
+        paint();
+      }
     };
     const load = async () => {
       refresh.disabled = true;

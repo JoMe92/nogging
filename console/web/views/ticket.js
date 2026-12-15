@@ -32,7 +32,7 @@ import { BACKLOG_TEXT, COMPARISON_LIMIT, planComparison, progressRows, releaseCo
 import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
-import { browserDeps, runAction } from '../actions.js';
+import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
@@ -551,15 +551,21 @@ registerView('ticket', {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
-      const confirmation = planConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null);
-      const ended = await runAction({ name: 'ticket.plan', ticket: id, ...confirmation }, browserDeps((action) => {
-        if (!closed) actionStatus.textContent = planProgress(action);
-      }));
-      acting = false;
+      let ended = networkError();
+      try {
+        const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
+        const confirmation = planConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null);
+        ended = await runAction({ name: 'ticket.plan', ticket: id, ...confirmation }, browserDeps((action) => {
+          if (!closed) actionStatus.textContent = planProgress(action);
+        }));
+      } catch {
+        // ended stays the network error
+      } finally {
+        acting = false;
+        if (event?.target) setBusy(event.target, false);
+      }
       if (closed) return;
       actionStatus.textContent = planProgress(ended);
-      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
     // The reviewed scope the owner selected (TASK-NCW-022); null until a checkbox changes.
@@ -583,23 +589,27 @@ registerView('ticket', {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
-      const confirmation = releaseConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null, liveState,
-        scopeSelected ? [...scopeSelected] : null);
-      if (!confirmation.tasks.length) {
+      let ended = networkError();
+      try {
+        const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
+        const confirmation = releaseConfirmation(shown, board.body?.data ?? null, routing.body?.data ?? null, liveState,
+          scopeSelected ? [...scopeSelected] : null);
+        if (!confirmation.tasks.length) {
+          actionStatus.textContent = message('ticket.sendNothing');
+          return;
+        }
+        ended = await runAction({ name: 'ticket.release', ticket: id, planCommit: confirmation.planCommit,
+          fields: confirmation.fields, title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
+          if (!closed) actionStatus.textContent = releaseProgress(action);
+        }));
+      } catch {
+        // ended stays the network error
+      } finally {
         acting = false;
         if (event?.target) setBusy(event.target, false);
-        actionStatus.textContent = message('ticket.sendNothing');
-        return;
       }
-      const ended = await runAction({ name: 'ticket.release', ticket: id, planCommit: confirmation.planCommit,
-        fields: confirmation.fields, title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
-        if (!closed) actionStatus.textContent = releaseProgress(action);
-      }));
-      acting = false;
       if (closed) return;
       actionStatus.textContent = releaseProgress(ended);
-      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') {
         scopeSelected = null;
         load();
@@ -614,14 +624,20 @@ registerView('ticket', {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      const ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
-        browserDeps((action) => {
-          if (!closed) actionStatus.textContent = reviewProgress(action);
-        }));
-      acting = false;
+      let ended = networkError();
+      try {
+        ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
+          browserDeps((action) => {
+            if (!closed) actionStatus.textContent = reviewProgress(action);
+          }));
+      } catch {
+        // ended stays the network error
+      } finally {
+        acting = false;
+        if (event?.target) setBusy(event.target, false);
+      }
       if (closed) return;
       actionStatus.textContent = reviewProgress(ended);
-      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
     const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), {}, event);
@@ -636,21 +652,27 @@ registerView('ticket', {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
-      const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
-      const fields = { note };
-      // The send-back's round is the one this reject adds.
-      const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
-      const ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields),
-        sendBackKey: () => sendBackKeys.keyFor(next, destination), confirmation }, browserDeps(), runAction, (step, action) => {
-          if (!closed) actionStatus.textContent = step === 'reject' ? reviewProgress(action) : sendBackProgress(action);
-        });
-      acting = false;
+      let ended = { reject: networkError(), sendBack: null };
+      try {
+        const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
+        const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
+        const fields = { note };
+        // The send-back's round is the one this reject adds.
+        const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
+        ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields),
+          sendBackKey: () => sendBackKeys.keyFor(next, destination), confirmation }, browserDeps(), runAction, (step, action) => {
+            if (!closed) actionStatus.textContent = step === 'reject' ? reviewProgress(action) : sendBackProgress(action);
+          });
+      } catch {
+        // ended stays the network error
+      } finally {
+        acting = false;
+        if (event?.target) setBusy(event.target, false);
+      }
       if (closed) return;
       if (ended.reject.state === 'done') rejectKeys.done();
-      sendBackKeys.ended(ended.sendBack);
+      if (ended.sendBack) sendBackKeys.ended(ended.sendBack);
       actionStatus.textContent = chainProgress(ended);
-      if (event?.target) setBusy(event.target, false);
       if (ended.reject.state !== 'cancelled') load();
     };
     // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,
@@ -659,17 +681,23 @@ registerView('ticket', {
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      const [board, routing] = await sendBackFacts();
-      const confirmation = sendBackConfirmation(destination, shown, board, routing, liveState);
-      const ended = await runAction({ name: confirmation.name, ticket: id, key: sendBackKeys.keyFor(shown, destination),
-        title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
-        if (!closed) actionStatus.textContent = sendBackProgress(action);
-      }));
-      acting = false;
+      let ended = networkError();
+      try {
+        const [board, routing] = await sendBackFacts();
+        const confirmation = sendBackConfirmation(destination, shown, board, routing, liveState);
+        ended = await runAction({ name: confirmation.name, ticket: id, key: sendBackKeys.keyFor(shown, destination),
+          title: confirmation.title, lines: confirmation.lines }, browserDeps((action) => {
+          if (!closed) actionStatus.textContent = sendBackProgress(action);
+        }));
+      } catch {
+        // ended stays the network error
+      } finally {
+        acting = false;
+        if (event?.target) setBusy(event.target, false);
+      }
       if (closed) return;
       sendBackKeys.ended(ended);
       actionStatus.textContent = sendBackProgress(ended);
-      if (event?.target) setBusy(event.target, false);
       if (ended.state !== 'cancelled') load();
     };
     // The Work record (TASK-CDB-003) is read on its own after the fields are shown, so a slow

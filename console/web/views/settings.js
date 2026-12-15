@@ -18,7 +18,7 @@ import { modelAvailability, refreshNote } from '../activity-model.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { readJson } from '../ticket-read.js';
 import { ticketHref } from '../ticket-format.js';
-import { browserDeps, runAction } from '../actions.js';
+import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import { diagnose, pageBuildId, readOf } from '../build-model.js';
 import { buildNodes } from './settings-build.js';
@@ -157,12 +157,18 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
     const confirmation = requestConfirmation(request.fields, models(), board());
     running = true;
     setBusy(submit, true, message('settings.requesting'));
-    const ended = await runAction({ name: 'ticket.settings', fields: request.fields, key: keys.keyFor(request.fields),
-      title: confirmation.title, lines: confirmation.lines }, deps((action) => {
-      if (!isClosed() && action.state === 'running') say('info', message('settings.requestingKey', { key: confirmation.key }));
-    }));
-    running = false;
-    setBusy(submit, false);
+    let ended = networkError();
+    try {
+      ended = await runAction({ name: 'ticket.settings', fields: request.fields, key: keys.keyFor(request.fields),
+        title: confirmation.title, lines: confirmation.lines }, deps((action) => {
+        if (!isClosed() && action.state === 'running') say('info', message('settings.requestingKey', { key: confirmation.key }));
+      }));
+    } catch {
+      // ended stays the network error
+    } finally {
+      running = false;
+      setBusy(submit, false);
+    }
     if (ended.state === 'done' || ended.state === 'refused') keys.done();
     if (isClosed()) return;
     const outcome = requestOutcome(ended);
