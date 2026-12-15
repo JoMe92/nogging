@@ -462,9 +462,10 @@ class Collector:
         each batch is one transaction and leaves the spool only once imported."""
         with self.locked(lock_timeout):
             start = clock()
-            state = {'imported': 0, 'last': start}
+            state = {'imported': 0, 'last': start, 'pass': 0}
 
             def tick(now_imported):
+                state['pass'] = now_imported
                 if progress and clock() - state['last'] >= interval:
                     state['last'] = clock()
                     progress(state['imported'] + now_imported, self.pending()['spooled_batches'],
@@ -476,12 +477,15 @@ class Collector:
                     before = self.pending()['spooled_batches']
                     if not before:
                         break
+                    state['pass'] = 0
                     imported, error = self.drain(float('inf'), tick)
+                    state['pass'] = 0
                     state['imported'] += imported
                     if error or (not imported and self.pending()['spooled_batches'] >= before):
                         break
             except KeyboardInterrupt:
                 interrupted = True
+                state['imported'] += state['pass']   # the batches imported before the interrupt
             now = dt.datetime.now(dt.timezone.utc)
             status = self._read(self.root / 'status.json', {})
             status.update(self.pending(), last_collection_at=iso(now), last_error=error)

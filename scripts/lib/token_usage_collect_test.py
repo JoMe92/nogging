@@ -511,6 +511,7 @@ class CollectorTests(unittest.TestCase):
         report = self.collector.drain_all()
         self.assertTrue(report['interrupted'])
         self.assertEqual(report['spooled_batches'], 2)
+        self.assertEqual(report['imported'], len(self.store.rows['data']))   # the first batch counts
         self.store.append = real
         self.assertEqual(self.collector.drain_all()['spooled_batches'], 0)
         self.assertEqual(len(self.store.facts('usage_events')), 120)
