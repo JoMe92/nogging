@@ -111,6 +111,30 @@ export function createStepUps({ now = Date.now, ttlMs = STEP_UP_TTL_MS } = {}) {
         || !same(grant.origin, String(origin ?? ''))) return { ok: false, reason: 'wrong_binding' };
       return { ok: true };
     },
+    /**
+     * Take a grant out for one dictation (SPEC-fmt6x): it is removed at once, so nothing else can
+     * use it while the utterance is recognized. A failed recognition hands the returned ticket to
+     * restore(); a successful one simply drops it.
+     * @returns {{ok: true, ticket: {id: string, grant: object}} | {ok: false, reason: string}}
+     */
+    take(id, who) {
+      const verdict = this.check(id, who);
+      if (!verdict.ok) return verdict;
+      const grant = grants.get(id);
+      grants.delete(id);
+      return { ok: true, ticket: { id, grant } };
+    },
+    /**
+     * Put a taken grant back after a failed dictation, unchanged TTL. Not when it has expired or a
+     * newer grant was issued for the same session meanwhile (one grant per session).
+     */
+    restore(ticket) {
+      if (!ticket || ticket.grant.expiresAt <= now() || grants.has(ticket.id)) return false;
+      for (const grant of grants.values()) if (grant.session === ticket.grant.session) return false;
+      if (grants.size >= STEP_UP_MAX) return false;
+      grants.set(ticket.id, ticket.grant);
+      return true;
+    },
     get size() { return grants.size; },
   };
 }

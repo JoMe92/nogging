@@ -479,3 +479,76 @@ test('SPEC-fmt6x: the step-up TTL still bounds an unused grant', () => {
   assert.equal(ups.check(id, who).ok, false, 'expired at its TTL');
   assert.equal(ups.consume(id, who).reason, 'expired');
 });
+
+test('SPEC-fmt6x: the grant is taken while a dictation is in flight: a consent or a send meanwhile cannot use it', async () => {
+  const fx = fixture();
+  let release;
+  const results = [];
+  const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
+  const cloudCalls = [];
+  const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls,
+    recognize: async () => { await new Promise((resolve) => { release = resolve; }); return results.shift(); } });
+  const { flow } = await composer(where, stubMedia());
+  const audio = Buffer.alloc(32).toString('base64');
+  const post = (kind, body) => where.fetchAs(`/api/v1/planner/chat-voice/${kind}`, { method: 'POST', body: JSON.stringify(body) });
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+  // A failing dictation: while it runs the grant unlocks no consent; afterwards it is back.
+  results.push({ ok: false, code: 'recognition_failed' });
+  const failing = post('dictate', { step_up: flow.stepUp, audio, via: 'local' });
+  await pause();
+  const during = await post('consent', { step_up: flow.stepUp, provider: 'Example STT' });
+  assert.equal(during.status, 401, 'no consent on a grant that is in flight');
+  const send = await where.fetchAs(`/api/v1/planner/chat-send/${encodeURIComponent(TARGET)}`, { method: 'POST',
+    body: JSON.stringify({ idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: 'hallo', confirmed: true, agent: 'claude', conversation: 'conv-1' }) });
+  assert.equal(send.status, 200, 'a send needs no grant and leaves the in-flight one alone');
+  release();
+  assert.equal((await failing).status, 502);
+  assert.equal((await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).status, 200, 'restored after the failure');
+
+  // A succeeding dictation: the consent asked meanwhile is refused and the grant stays spent.
+  results.push({ ok: true, text: 'eins' });
+  const winning = post('dictate', { step_up: flow.stepUp, audio, via: 'local' });
+  await pause();
+  assert.equal((await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).status, 401);
+  release();
+  assert.equal((await winning).status, 200);
+  assert.equal((await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).status, 401, 'spent');
+  assert.equal(cloudCalls.length, 0);
+});
+
+test('SPEC-fmt6x: a cloud utterance on a grant spent elsewhere sends no audio', async () => {
+  const fx = fixture();
+  const cloudCalls = [];
+  const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
+  const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls, recognize: async () => ({ ok: true, text: 'eins' }) });
+  const { flow } = await composer(where, stubMedia());
+  const audio = Buffer.alloc(32).toString('base64');
+  const post = (kind, body) => where.fetchAs(`/api/v1/planner/chat-voice/${kind}`, { method: 'POST', body: JSON.stringify(body) });
+  const { consent } = await (await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).json();
+  assert.equal((await post('dictate', { step_up: flow.stepUp, audio, via: 'local' })).status, 200, 'the grant is spent by a local utterance');
+  const late = await post('dictate', { step_up: flow.stepUp, audio, via: 'cloud', consent });
+  assert.equal(late.status, 401);
+  assert.equal((await late.json()).error.code, 'step_up_required');
+  assert.deepEqual(cloudCalls, [], 'no audio left the host');
+});
+
+test('SPEC-fmt6x: a taken grant is restored with its TTL, never past it or beside a newer grant', () => {
+  let at = NOW;
+  const ups = createStepUps({ now: () => at });
+  const who = { sessionId: 's', device: 'd', origin: 'o' };
+  const first = ups.issue(who);
+  const taken = ups.take(first.id, who);
+  assert.equal(taken.ok, true);
+  assert.equal(ups.check(first.id, who).ok, false, 'gone while taken');
+  assert.equal(ups.take(first.id, who).ok, false, 'cannot be taken twice');
+  assert.equal(ups.restore(taken.ticket), true);
+  assert.equal(ups.check(first.id, who).ok, true);
+  const again = ups.take(first.id, who);
+  ups.issue(who);
+  assert.equal(ups.restore(again.ticket), false, 'a newer grant of the session wins');
+  const third = ups.issue(who);
+  const late = ups.take(third.id, who);
+  at += STEP_UP_TTL_MS;
+  assert.equal(ups.restore(late.ticket), false, 'no restore past the TTL');
+});
