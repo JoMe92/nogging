@@ -12,10 +12,11 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -164,6 +165,68 @@ class ChatSendCliTests(unittest.TestCase):
         text = f"Zeile 1 {SENTINEL}\n\n  Zeile 2 mit $HOME\tEnde"
         self.assertEqual(self.send(self.grant("sf-planning-1", "pi", "pi-p", text=text))["result"], "started")
         self.assertEqual(self.delivered, [("sf-planning-1", text)])
+        self.assertNotIn(SENTINEL, self.stored_text())
+
+    def test_real_ticket_argv_reads_message_from_the_process_stdin_buffer(self):
+        """Exercise the CLI parser and default sys.stdin.buffer path in a fresh process."""
+        text = f"Subprozess {SENTINEL}\nzweite Zeile"
+        name, agent, conversation = "sf-lead-subprocess", "codex", "conv-subprocess"
+        self.add(name, "lead", agent, conversation)
+        grant_id = "a" * 32
+        created = datetime.now(timezone.utc)
+        grants_dir = self.home / ".nogging" / "state" / "console" / "grants"
+        grants_dir.mkdir(parents=True, mode=0o700)
+        grant = {"action": "chat.send", "ticket": None,
+                 "params": {"session": name, "agent": agent, "conversation": conversation,
+                            "length": len(text.encode()), "digest": cs.text_digest(text), "key": KEY},
+                 "created_at": created.isoformat(), "expires_at": (created + timedelta(minutes=2)).isoformat(),
+                 "action_id": "test-action", "session_hash": "a" * 64}
+        grant_path = grants_dir / f"{grant_id}.json"
+        grant_path.write_text(json.dumps(grant))
+        grant_path.chmod(0o600)
+        sent_path = self.home / "delivery.json"
+
+        # Load the actual scripts/nogg module in a child, replace only machine boundaries, then
+        # invoke its normal main() with the actual ticket/chat-send argv and a real stdin pipe.
+        harness = r'''import importlib.machinery, importlib.util, json, pathlib, sys
+script, home, sent_path = sys.argv[1:4]
+sys.path.insert(0, str(pathlib.Path(script).resolve().parent / "lib"))
+loader = importlib.machinery.SourceFileLoader("nogg_subprocess_test", script)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+n = importlib.util.module_from_spec(spec); sys.modules[loader.name] = n; loader.exec_module(n)
+root = pathlib.Path(home); sessions = root / ".nogging/state/sessions"
+n.ORCHESTRATOR_HOME = root
+n.canonical_sessions_dir = lambda: sessions
+n.console_caller_facts = lambda records: (None, "no caller", False)
+n.tmux_sessions = lambda: {"sf-lead-subprocess"}
+n.reconciled_state = lambda rec, live: "running"
+n.orchestrator_session_name = lambda: "nogg-orchestrator-test"
+def send(name, text, verify=False, attempt=None, **kw):
+    attempt.begin()
+    pathlib.Path(sent_path).write_text(json.dumps({"name": name, "length": len(text.encode()),
+        "digest": __import__("hashlib").sha256(text.encode()).hexdigest()}))
+    events = pathlib.Path(home) / ".nogging/state/sessions" / (name + ".events.jsonl")
+    events.write_text(json.dumps({"event": "send", "length": len(text.encode()),
+        "digest": __import__("hashlib").sha256(text.encode()).hexdigest()}) + "\n")
+    return "submitted"
+n._send_serialized = send
+sys.argv = [script, "ticket", "chat-send", "--grant", "a" * 32]
+n.main()
+'''
+        completed = subprocess.run([sys.executable, "-c", harness, str(HERE.parent / "nogg"),
+                                     str(self.home), str(sent_path)], input=text.encode(),
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        failure = completed.stderr.decode(errors="replace") + completed.stdout.decode(errors="replace")
+        self.assertEqual(completed.returncode, 0, failure)
+        stdout = completed.stdout.decode("utf-8")
+        stderr = completed.stderr.decode("utf-8", errors="replace")
+        self.assertNotIn(SENTINEL, stdout)
+        self.assertNotIn(SENTINEL, stderr, "the CLI child stderr must not log the message")
+        self.assertEqual(json.loads(stdout)["data"]["result"], "started")
+        self.assertEqual(json.loads(sent_path.read_text()), {"name": name, "length": len(text.encode()),
+                                                             "digest": cs.text_digest(text)})
+        event_path = self.sessions / f"{name}.events.jsonl"
+        self.assertNotIn(SENTINEL, event_path.read_text(), "session events must not retain message text")
         self.assertNotIn(SENTINEL, self.stored_text())
 
     def test_the_orchestrator_path_is_unchanged(self):
