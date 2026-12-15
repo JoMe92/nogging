@@ -735,7 +735,9 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   browser keeps the draft only in page memory.
 - **Dictation.** The microphone opens only on an explicit Dictate inside the composer, which
   is offered only after a step-up; a dictation request needs the CSRF token, Origin, enrolled
-  device and live step-up grant (checked, not spent). The utterance goes to a
+  device and live step-up grant, taken server-side before recognition (so no consent or cloud request can
+  use it meanwhile), kept spent on success and put back only after a failure: one step-up
+  dictates one utterance, and a client that keeps the grant id cannot reuse it. The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,

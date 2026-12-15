@@ -333,8 +333,9 @@ failed recognition leaves the draft exactly as it was and tells you to dictate a
 
 The audio is captured as 16 kHz mono 16-bit PCM, kept only in page memory (at most 30 s) and
 posted once to `POST /api/v1/planner/chat-voice/dictate` with the CSRF token, the same-origin
-request, the enrolled device's cookie and the live step-up grant, which the dictation checks but
-does not spend. The Console writes it to a private temporary directory, runs the local recognizer
+request, the enrolled device's cookie and the live step-up grant, which a successful transcription
+spends (one step-up, one utterance; a failed recognition leaves it for a retry within its three
+minutes). The Console writes it to a private temporary directory, runs the local recognizer
 on it once (20 s limit, argument vector only, no shell), and removes the directory in every
 outcome. Neither audio nor recognized text is logged, audited or stored; the browser zeroes its
 copy afterwards.
