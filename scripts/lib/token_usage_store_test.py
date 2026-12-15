@@ -59,6 +59,55 @@ class CurrentRevisionTests(unittest.TestCase):
         self.assertEqual(latest_revisions([]), [])
 
 
+class WindowReadTests(unittest.TestCase):
+    """TASK-AIR-001: the windowed read's SQL and the batched Dolt result."""
+
+    def test_window_sql_widens_by_two_days_and_keeps_untimed_and_keyless_rows(self):
+        import datetime as dt
+        utc = dt.timezone.utc
+        sql = token_usage_store.window_sql('usage_events', dt.datetime(2026, 10, 5, tzinfo=utc),
+                                           dt.datetime(2026, 10, 12, tzinfo=utc))
+        hexed = lambda day: "X'%s'" % day.encode().hex()
+        self.assertIn(f'source_timestamp >= CONVERT({hexed("2026-10-03")}', sql)
+        self.assertIn(f'source_timestamp < CONVERT({hexed("2026-10-14")}', sql)
+        self.assertIn('source_timestamp IS NULL', sql)
+        self.assertIn('NOT REGEXP', sql)
+        self.assertIn('source_id IS NULL OR event_id IS NULL', sql)
+        # The whole-history window never overflows a datetime.
+        token_usage_store.window_sql('usage_events', dt.datetime.min.replace(tzinfo=utc),
+                                     dt.datetime.max.replace(tzinfo=utc))
+
+    def test_query_many_reads_one_document_per_statement(self):
+        store = Store(ROOT, nogg.canonical_repository_state)
+        with mock.patch.object(store, '_dolt', return_value='{"rows": [{"a":1}]}\n{}\n\n{"rows": [{"b":2}]}\n'):
+            self.assertEqual(store.query_many(['a', 'b', 'c']), [[{'a': 1}], [], [{'b': 2}]])
+        with mock.patch.object(store, '_dolt', return_value='{}\n'):
+            with self.assertRaises(StoreUnavailable):
+                store.query_many(['a', 'b'])
+
+
+class ConsoleUsageTimeoutTests(unittest.TestCase):
+    def test_a_timed_out_token_read_degrades_only_the_tokens_section(self):
+        import datetime as dt
+        import console_api_usage
+        rep = nogg.usage_report_module()
+        seen = []
+        def timed_out(store, timeout=None, span=None):
+            seen.append((timeout, span))
+            raise StoreTimeout('local Dolt timed out after 6s', 6)
+        now = dt.datetime(2026, 12, 15, 10, tzinfo=dt.timezone.utc)
+        quota = {'state': 'ok', 'harnesses': []}
+        with mock.patch.object(rep, 'load_facts', timed_out), \
+                mock.patch.object(console_api_usage, 'quota_section', return_value=quota):
+            data = nogg.console_usage_data(lambda: now)
+        self.assertEqual(data, {'quota': quota, 'tokens': {'state': 'unavailable', 'error': 'source_error'}})
+        # One bounded read, near the 7-day window that holds the day's.
+        self.assertEqual(len(seen), 1)
+        self.assertLessEqual(seen[0][0], 6.0)
+        self.assertEqual(seen[0][1], (dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc),
+                                      dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)))
+
+
 class DoltBoundTests(unittest.TestCase):
     """Timeouts and missing Dolt are distinguished; SQL is never echoed."""
 

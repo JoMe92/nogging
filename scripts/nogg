@@ -8144,7 +8144,11 @@ def token_usage_command(args):
     if args.usage_command == "status":   # counts only: no fact payloads are loaded
         meta, counts = load_usage_store(rep, store, "status", rep.load_counts)
     else:
-        meta, facts = load_usage_store(rep, store, args.usage_command, rep.load_facts)
+        loader = rep.load_facts
+        if args.usage_command == "report":   # only the window's usage facts (design Decision 1)
+            span = rep.window(args.from_, args.to, now_dt)
+            loader = lambda store, timeout=None: rep.load_facts(store, timeout, span=span)
+        meta, facts = load_usage_store(rep, store, args.usage_command, loader)
     context = dict(usage_context(), store="present" if meta else "absent")
     if args.usage_command == "report":
         start, end = rep.window(args.from_, args.to, now_dt)
@@ -9709,8 +9713,9 @@ def console_usage_data(now_fn):
         return usage.gate_config(CFG.get("usage_gate"))["stale_seconds"]
     loaded = []
     def token_report(start, end):
-        if not loaded:
-            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0)))
+        if not loaded:   # one read near the 7-day window, which holds the day's
+            span = usage_api.windows(now_fn().astimezone(dt.timezone.utc))[1]
+            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0), span=span))
         meta, facts = loaded[0]
         return rep.report(facts, meta, start, end, "bead", {}, now_fn())
     return usage_api.usage_data(usage_api.UsageSources(

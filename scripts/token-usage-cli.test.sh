@@ -73,4 +73,38 @@ refuse() {
 # One refusal stays (test-slimming TASK-TSL-008): the window must carry both ends.
 refuse "half window" "both --from and --to" report --from 2026-10-11
 
+# --- a windowed report answers as a full scan (TASK-AIR-001) ------------------
+if command -v dolt >/dev/null; then
+  python3 - "$root" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/scripts/lib")
+from token_usage_store import Store
+store = Store(Path(sys.argv[1]), lambda _: {"state_dir": sys.argv[1] + "/.nogging/state"})
+store.initialize()
+def usage(event, when, tokens, ordinal=0):
+    return ("usage_events", dict(source_id="claude:conv", event_id=event, revision=f"r{ordinal}",
+            source_ordinal=ordinal, source_timestamp=when, runtime="claude", model="m",
+            input_tokens=tokens, output_tokens=1))
+store.append([usage("old", "2026-10-01T09:00:00Z", 1), usage("in", "2026-10-11T09:00:00Z", 10),
+              usage("moved", "2026-10-01T09:00:00Z", 100), usage("moved", "2026-10-11T23:59:59Z", 1000, 1),
+              usage("untimed", None, 5)])
+PY
+  if "$nogg" token-usage report --from 2026-10-05 --to 2026-10-12 --group-by day --json >"$out" 2>"$err"; then
+    python3 - "$root" "$out" <<'PY' && ok "windowed report equals the full scan" || bad "windowed report equals the full scan"
+import datetime as dt, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/scripts/lib")
+import token_usage_report as rep
+from token_usage_store import Store
+store = Store(Path(sys.argv[1]), lambda _: {"state_dir": sys.argv[1] + "/.nogging/state"})
+meta, facts = rep.load_facts(store)
+lo, hi = rep.window("2026-10-05", "2026-10-12", dt.datetime.now(dt.timezone.utc))
+want, got = rep.report(facts, meta, lo, hi, "day", {}, dt.datetime.now(dt.timezone.utc)), json.load(open(sys.argv[2]))
+assert got["rows"] == want["rows"] and got["coverage"]["events_in_window"] == 2, got
+assert got["coverage"]["untimed_events"] == 1 and got["rows"][0]["tokens"]["input_tokens"] == 1010, got
+PY
+  else bad "windowed report ran"; fi
+fi
+
 exit "$fail"
