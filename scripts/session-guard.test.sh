@@ -254,6 +254,8 @@ cp -r "$repo_root/.nogging/launch-prompts" "$root/.nogging/launch-prompts"
 if [[ $(id -u) -eq 0 ]]; then
   ok "launch refusal skipped (root ignores file modes)"
 else
+  # Set and then restored, never dropped: a dropped cache location would fall through to the operator's.
+  saved_cache=${XDG_CACHE_HOME-}
   export XDG_CACHE_HOME="$work/cache"
   usage_dir="$XDG_CACHE_HOME/nogging/usage/reservations"
   mkdir -p "$usage_dir"; chmod 555 "$usage_dir"
@@ -266,7 +268,7 @@ else
   [[ "$out" == *"signal blocked and let the orchestrator do it"* ]] && ok "the refusal says what to do" || bad "refusal: $out"
   [[ "$out" != *"Errno"* ]] && ok "no raw filesystem error reaches the caller" || bad "raw error: $out"
   expect "the refusal leaves no session, record or log" "$before" "$(ls -A "$sessions" | sort)"
-  unset XDG_CACHE_HOME
+  if [[ -n $saved_cache ]]; then export XDG_CACHE_HOME=$saved_cache; else export XDG_CACHE_HOME="$work/xdg-cache"; fi
 fi
 # --- session capabilities, derived from what launch resolves ------------------------
 caps() { "$nogg" session capabilities --json "$@"; }

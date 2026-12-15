@@ -17,6 +17,7 @@ nogg="$here/nogg"
 golden="$here/fixtures/testing-cli-golden"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100 TMPDIR="$work/tmp" NOGG_TEST_SLOT_ROOT="$work/slots"
+unset NOGGING_BYTECODE_DIR # cold and warm through this suite's own cache
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 mkdir -p "$TMPDIR"
 unset PYTHONDONTWRITEBYTECODE

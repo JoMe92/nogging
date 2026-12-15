@@ -87,7 +87,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
 usage_home=$(mktemp -d)
 trap 'rm -rf "$usage_home"' EXIT
 # Each test gets its own CODEX_HOME and XDG_CACHE_HOME below it (see run_one), so
-# tests running side by side never share a cache.
+# tests running side by side never share a cache. The one exception is the launcher's
+# bytecode directory (scripts/lib/nogg_launch.py): its entries are keyed on source and
+# interpreter, so every test of this run shares it and `scripts/nogg` compiles once per
+# source instead of once per test. It goes with the run's temporary root.
+export NOGGING_BYTECODE_DIR="$usage_home/bytecode"
 # Antigravity quota comes from a runtime `/usage` probe; tests must never run the
 # developer's real agy. Fixtures that exercise the probe stub `agy` and opt in.
 export AGY_NOGG_USAGE_PROBE=0

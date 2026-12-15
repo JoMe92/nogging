@@ -15,6 +15,7 @@ nogg="$here/nogg"
 golden="$here/fixtures/ceremony-cli-golden"
 work=$(mktemp -d); trap 'rm -r "$work"' EXIT
 export XDG_CACHE_HOME="$work/cache" COLUMNS=100
+unset NOGGING_BYTECODE_DIR # cold and warm through this suite's own cache
 unset PYTHONDONTWRITEBYTECODE
 
 fail=0
