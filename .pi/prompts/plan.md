@@ -91,7 +91,7 @@ by lane as *Ceremony lanes* below says, before anything else.
    (`scripts/test`, a whole suite, `nogg test full`): `validate` and
    `materialize` refuse that on a new task. Follow `docs/testing-policy.md`.
 
-6. **Validate.** Run `./scripts/nogg validate` and
+6. **Validate.** Run `./scripts/nogg validate <change>` and
    `openspec validate <change> --strict --no-interactive` (always name the
    change; never a bare `openspec validate`) and resolve every problem they
    report before continuing.

@@ -2744,8 +2744,10 @@ def limbo_warnings(issues, commit_tokens=None):
             out.append(f"LIMBO: {bid} committed in {shas[0][:12]}"
                        f"{token_commit_count_suffix(len(shas))} but status={status}")
     return out
-def mapping_audit(fallback_ref=None):
-    """One read-only snapshot, with typed scope for every mapping invariant."""
+def mapping_audit(fallback_ref=None, with_warnings=True):
+    """One read-only snapshot, with typed scope for every mapping invariant.
+    `with_warnings=False` skips the LIMBO scan (a `git log`) for callers that
+    never print it."""
     tasks, duplicates = task_map(include_archived=True)
     issues = beads()
     fallback, fallback_duplicates = task_map_at_ref(fallback_ref, include_archived=True) if fallback_ref else ({}, [])
@@ -2804,17 +2806,26 @@ def mapping_audit(fallback_ref=None):
                 diagnostics.append(MappingDiagnostic("checked-task-without-closure",
                     f"checked task {task} has no closed Bead",
                     tuple(str(issue_id(issue)) for issue in records), (info["change"],), (task,)))
-    return tasks, issues, diagnostics, limbo_warnings(issues)
+    return tasks, issues, diagnostics, (limbo_warnings(issues) if with_warnings else [])
 
 def validate(fallback_ref=None):
     """Strict public audit stays nonzero on every defect, including scoped ones."""
     tasks, issues, diagnostics, warnings = mapping_audit(fallback_ref)
     return tasks, issues, [diagnostic.message for diagnostic in diagnostics], warnings
 
+def scoped_mapping_selection(diagnostics, target=None):
+    """(blocking, left out): repository-wide defects and those of `target`
+    block; the rest belong only to other changes. `materialize` and
+    `validate <change>` share it, so they cannot disagree."""
+    blocking, left_out = [], []
+    for diagnostic in diagnostics:
+        hit = diagnostic.repository_wide or (target is not None and target in diagnostic.changes)
+        (blocking if hit else left_out).append(diagnostic)
+    return blocking, left_out
+
 def scoped_mapping_gate(diagnostics, target=None):
     """Refuse global ambiguity or target defects before any execution write."""
-    blocking = [diagnostic for diagnostic in diagnostics
-                if diagnostic.repository_wide or (target is not None and target in diagnostic.changes)]
+    blocking, _left_out = scoped_mapping_selection(diagnostics, target)
     if blocking:
         raise AuditError("audit failed:\n- " + "\n- ".join(diagnostic.message for diagnostic in blocking))
 
@@ -4055,22 +4066,24 @@ def openspec_version_text():
         return None
     return res.stdout.strip() if res.returncode == 0 else None
 
-def lite_changes():
+def lite_changes(only_changes=None):
     """The live changes whose `.openspec.yaml` marks them lite, by name."""
     module, found = ceremony_lite_module(), []
     for change in sorted(changes(), key=lambda path: path.name):
+        if only_changes is not None and change.name not in only_changes:
+            continue
         marker = change / ".openspec.yaml"
         if marker.is_file() and module.is_lite(marker.read_text()):
             found.append(change)
     return found
 
-def lite_spec_findings():
+def lite_spec_findings(only_changes=None):
     """(refusals, notes) for the live lite changes: refused under `always-full`,
     on an OpenSpec that cannot validate one, and under `ceremony.lite.min_score`.
 
     Only `validate` turns a refusal into a failure; `doctor` prints it as a NOTE.
     """
-    lite = lite_changes()
+    lite = lite_changes(only_changes)
     if not lite:
         return [], []
     module = ceremony_lite_module()
@@ -4130,7 +4143,7 @@ def open_task_blocks(text):
             current = None
     return [tuple(block) for block in blocks]
 
-def task_sizing_notes():
+def task_sizing_notes(only_changes=None):
     """NOTE lines for open tasks of live changes that miss the configured Bead size.
 
     Advisory only: an estimate below the minimum or above the maximum without a
@@ -4141,7 +4154,7 @@ def task_sizing_notes():
     notes = []
     for change in sorted(changes(), key=lambda path: path.name):
         file = change / "tasks.md"
-        if not file.exists():
+        if not file.exists() or (only_changes is not None and change.name not in only_changes):
             continue
         blocks = open_task_blocks(file.read_text())
         small, large, missing = [], [], 0
@@ -19645,6 +19658,52 @@ def orchestrator_delivery_diagnostics(moment=None):
                         f"check `nogg session attach {name}`")
     return warnings, notes
 
+def validate_change(change):
+    """`nogg validate <change>`: only what decides whether that live change can
+    be materialized and worked. No host check, no file written (not even the
+    OpenSpec sentinel). Returns the exit code: 0 pass, 1 fail, 2 not live."""
+    live = ROOT / "openspec/changes" / change
+    if change in ("", ".", "..", "archive") or "/" in change or not live.is_dir():
+        archived = ROOT / "openspec/changes/archive"
+        if change and archived.is_dir() and any(ARCHIVE_DATE_PREFIX_RE.sub("", p.name) == change
+                                                for p in archived.iterdir() if p.is_dir()):
+            print(f"validate: {change} is archived, not a live change", file=sys.stderr)
+        else:
+            print(f"validate: {change} is not a live change under openspec/changes/", file=sys.stderr)
+        return 2
+    fails, notes, left_out, issues = [], [], [], []
+    try:
+        _tasks, issues, diagnostics, _warnings = mapping_audit(with_warnings=False)
+        blocking, left_out = scoped_mapping_selection(diagnostics, target=change)
+        fails.extend(diagnostic.message for diagnostic in blocking)
+    except Exception as exc:
+        fails.append(str(exc))
+    only = {change}
+    try:
+        refusals, task_notes = task_format_findings(issues, only_changes=only)
+        fails.extend(refusals)
+        notes.extend(task_notes)
+    except (OSError, ValueError) as exc:
+        notes.append(f"task format check unavailable: {exc}")
+    try:
+        lite_refusals, lite_notes = lite_spec_findings(only)
+        fails.extend(lite_refusals)
+        notes.extend(lite_notes)
+    except (OSError, ValueError) as exc:
+        notes.append(f"lite spec check unavailable: {exc}")
+    try:
+        notes.extend(task_sizing_notes(only))
+    except (OSError, ValueError) as exc:
+        notes.append(f"task sizing check unavailable: {exc}")
+    for line in fails: print(f"FAIL  {line}")
+    for line in notes: print(f"NOTE  {line}")
+    if left_out:
+        print(f"NOTE  {len(left_out)} mapping defect(s) of other changes left out; "
+              f"run `nogg validate` for the list")
+    if not fails:
+        print(f"OK  {change}: nothing about this change fails")
+    return 1 if fails else 0
+
 def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
@@ -20570,7 +20629,9 @@ def main():
     usage.add_argument("--agent", choices=("codex", "claude", "antigravity", "agy", "pi"), default="codex")
     usage.add_argument("--model", default=None, help="inspect estimate and fit for a specific model")
     usage.add_argument("--json", action="store_true")
-    sub.add_parser("validate")
+    va = sub.add_parser("validate")
+    va.add_argument("change", nargs="?", default=None,
+                    help="validate only what decides whether this live change can be materialized and worked")
     dp = sub.add_parser("doctor")
     dp.add_argument("--recover", action="store_true",
                     help="also run the interrupted-run checks and fail if any need attention")
@@ -21010,6 +21071,8 @@ def main():
     elif args.command == "orchestrator": orchestrator_cmd(args)
     elif args.command == "pause": pause_cmd(args)
     elif args.command == "resume": resume_cmd()
+    elif args.command == "validate" and args.change is not None:
+        sys.exit(validate_change(args.change))
     else:
         with startup_progress(args.command):
             doctor(args.command == "audit", getattr(args, "recover", False), getattr(args, "sandbox", False),

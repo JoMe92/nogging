@@ -616,14 +616,25 @@ A lite change is checked as well: it is refused while `ceremony.mode` is
 the missing sections. A lite change that passes gets a NOTE with its score. A
 full change is never scored (see [lite](#lite)).
 
+With a change name, `validate <change>` reports only what decides whether that
+live change can be materialized and worked: its task-format findings, its
+lite-spec score and refusals, its task-sizing NOTEs, and every mapping defect
+`materialize <change>` would refuse (repository-wide ones and those of this
+change; both commands use the same scoped mapping gate). Mapping defects of
+other changes are left out and counted on one line. It exits 0 when nothing
+about the change fails, 1 otherwise, and 2 for a name that is not a live change
+(an archived change is not live). It runs no host check and writes no file.
+
 **Common forms.**
 
 ```bash
-./scripts/nogg validate
+./scripts/nogg validate <change>   # one change, as a planner validates it
+./scripts/nogg validate            # the whole repository
 ```
 
-**Used by.** The Planning Agent before it commits a change, and a Lead Agent
-before it finishes.
+**Used by.** The Planning Agent before it commits a change (`validate
+<change>`; the archive step of `/plan` keeps the bare form, which checks the
+merged specs of the whole repository), and a Lead Agent before it finishes.
 
 **Read more.** [Operating model](operating-model.md).
 
