@@ -51,7 +51,7 @@
 
 ## 8. Keep the protected composer reachable
 
-- [ ] TASK-CCU-006 [complex] [security] [~550 loc] The Reply area stays reachable at the edge of the chat view while the transcript scrolls, and the composer remains gated by the existing step-up and confirmation flow.
+- [x] TASK-CCU-006 [complex] [security] [~550 loc] The Reply area stays reachable at the edge of the chat view while the transcript scrolls, and the composer remains gated by the existing step-up and confirmation flow.
   Keep the Reply action visible in the chat dock. Before step-up, show the existing step-up entry and no active text composer. After a successful enrolled-device step-up, keep the composer reachable above the phone keyboard and safe area. Preserve the current draft behavior, explicit per-message confirmation, role and target checks, same-origin and CSRF validation, idempotency, audit, message bounds and single-attempt result. After sending, require a fresh one-use step-up as today. Update docs/console.md.
   Tests: small (rendered gated/ready/consumed composer states and keyboard-accessible controls); medium (desktop and narrow phone viewport: composer remains reachable with the keyboard open; typed and dictated drafts still use the existing confirmed send route; no request is sent before step-up and confirmation, and existing refusal cases remain unchanged).
   Check: console/test/chat.test.js; console/test/chat-send.test.js; console/test/chat-voice.test.js; scripts/console-chat.test.sh.
