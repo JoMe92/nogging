@@ -542,7 +542,10 @@ the branch, or the commit by SHA and subject.
   the Beads block in that directory, so both run. Any other `core.hooksPath`
   is left unchanged with a warning, and no Nogging hook runs there; the CI
   `invariants` job is the authoritative backstop for branch and commit
-  discipline in that case. Without the hook nothing verifies writer authority at commit time:
+  discipline in that case. `nogg doctor` now says so: a missing hook, one
+  without the Nogging block, an outdated copy or an uncommitted composed
+  `.beads/hooks` file is a WARN or NOTE (never a failure).
+  Without the hook nothing verifies writer authority at commit time:
   `NOGGING_WRITER` is then as unchecked as it always was, and only review and
   the CI trailer rule see the commit.
 - **Server-side, PR-only.** The `invariants` job runs on `pull_request`, so a
