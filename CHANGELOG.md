@@ -27,6 +27,9 @@ and GitHub Releases for that history.
 - Unstall the token usage import: the time budget bounds store setup and every Dolt call, a stuck batch is passed over, and `doctor` warns when usage waits longer than 24 hours. (AIR-002, PR #826)
 - Refuse loop management, `nogg pause`/`resume` and remote token-usage sync to a caller outside the host PID namespace. (AIR-003, PR #821)
 - Give the Console chat header and jump controls 44 px touch targets, and keep the header from wrapping at 360 px. (PR #828)
+- Refuse operator authority to a fenced caller that plants its own session record (defence in depth). (PR #830)
+- Make `scripts/test --only` run only the named Console test files instead of the whole Console suite. (AIT-004, PR #832)
+- Compact the usage store, drain the whole spool on request with `nogg token-usage collect --drain`, and show store sizes in `token-usage status` and `doctor`. (AIT-001, PR #833)
 
 ## [3.24.0] - 2026-12-15
 
