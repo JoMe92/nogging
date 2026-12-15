@@ -550,12 +550,13 @@ assert set(failed) == {"SPEC-live"}, "a failed Beads read keeps the launch Beads
 # unreadable store refuses rather than reads as free.
 def allocate(bead, own="sf-outsider", records=(("p", WIDE),), listing=None):
     env = {"NOGG_SESSION_NAME": own}
-    with patch.object(m, "claimed_bead"), patch.object(m, "beads", **(listing or {"return_value": mapped})), \
+    w = m.worktree_module_cli()
+    with patch.object(w, "claimed_bead"), patch.object(m, "beads", **(listing or {"return_value": mapped})), \
          patch.object(m, "session_liveness", return_value=({"sf-other"}, set())), \
          patch.object(m.signals_module(), "current_signal", return_value=None), \
          patch.object(m, "session_records", return_value=list(records)), \
          patch.object(m, "branch_exists", return_value=True), patch.object(m, "worktree_record_path", create=True), \
-         patch.object(m, "require_writable_allocation"), patch.object(m, "reservation_lock"), \
+         patch.object(w, "require_writable_allocation"), patch.object(w, "reservation_lock"), \
          patch.object(m, "write_worktree_record") as wrote, patch.dict(os.environ, env):
         try:
             m.implementation_worktree(bead, "fix/adopted", "/nonexistent/spec-eeuv-probe")

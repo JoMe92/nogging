@@ -38,5 +38,46 @@ class ModuleTest(unittest.TestCase):
         self.assertFalse(worktree_cli.dispatch(SimpleNamespace(command="doctor"), SimpleNamespace()))
 
 
+class HostTest(unittest.TestCase):
+    def test_the_host_reads_nogg_names_when_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".nogging").mkdir()
+            (Path(tmp) / ".nogging/config.json").write_text("{}\n")
+            os.environ["NOGGING_ROOT"] = tmp
+            try:
+                nogg = SourceFileLoader("nogg_worktree_host", str(HERE.parent / "nogg")).load_module()
+            finally:
+                os.environ.pop("NOGGING_ROOT", None)
+            host = nogg.WORKTREE_HOST
+            nogg.CFG = {"marker": 1}
+            self.assertEqual(host.config(), {"marker": 1})
+            nogg.ROOT = Path("/swapped")
+            self.assertEqual(host.ROOT, Path("/swapped"))
+            with self.assertRaises(AttributeError):
+                host.no_such_name
+
+
+class MissingModuleTest(unittest.TestCase):
+    def test_a_bare_copy_runs_without_the_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scripts = Path(tmp) / "scripts"
+            (scripts / "lib").mkdir(parents=True)
+            (Path(tmp) / ".nogging").mkdir()
+            (Path(tmp) / ".nogging/config.json").write_text("{}\n")
+            shutil.copy(HERE.parent / "nogg", scripts / "nogg")
+            env = {**os.environ, "NOGGING_ROOT": tmp, "PYTHONDONTWRITEBYTECODE": "1"}
+            top = subprocess.run([sys.executable, str(scripts / "nogg"), "--help"],
+                                 capture_output=True, text=True, env=env)
+            self.assertEqual(top.returncode, 0, top.stderr)
+            self.assertNotRegex(top.stdout, r"\n +(worktree|pr) ")
+            probe = ("import sys; from importlib.machinery import SourceFileLoader as L; "
+                     "m = L('n', sys.argv[1]).load_module()\n"
+                     "try: m.cleanup_worktree('x.json')\n"
+                     "except RuntimeError as e: print(e)")
+            out = subprocess.run([sys.executable, "-c", probe, str(scripts / "nogg")],
+                                 capture_output=True, text=True, env=env)
+            self.assertIn("worktree_cli.py is not installed", out.stdout, out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -80,6 +80,10 @@ check "a lone scripts/nogg lists no test or run-quiet command" \
   bash -c '[ "$0" = 0 ] && ! grep -qE "^ +(test|run-quiet) " "$1"' "$rc" "$tmp/lone-top.out"
 NOGGING_ROOT="$empty" "$tmp/lone/scripts/nogg" test --help >/dev/null 2>&1; rc=$?
 check "a lone scripts/nogg refuses test as an unknown command" test "$rc" = 2
+check "a lone scripts/nogg lists no worktree or pr command" \
+  bash -c '! grep -qE "^ +(worktree|pr) " "$0"' "$tmp/lone-top.out"
+NOGGING_ROOT="$empty" "$tmp/lone/scripts/nogg" worktree --help >/dev/null 2>&1; rc=$?
+check "a lone scripts/nogg refuses worktree as an unknown command" test "$rc" = 2
 check "a lone scripts/nogg writes no __pycache__" test ! -e "$tmp/lone/scripts/lib/__pycache__"
 
 # The help cache is keyed on every help-defining module: an edit to one is never
