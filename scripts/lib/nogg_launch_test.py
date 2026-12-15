@@ -619,6 +619,9 @@ class CommitCheckTests(unittest.TestCase):
 
     def test_a_missing_module_or_unreadable_configuration_goes_to_the_full_cli(self):
         self.assertFalse(self.check("writer-check", "planning"), "no writer_check module beside this copy")
+        (self.dir / "scripts/lib/writer_check.py").write_text("import missing_sibling_of_this_copy\n")
+        self.assertFalse(self.check("writer-check", "planning"), "a sibling missing beside this copy")
+        sys.modules.pop("writer_check", None)
         (self.dir / ".nogging/config.json").write_text("[]")
         self.assertFalse(self.check("task-tick-check"))
         (self.dir / ".nogging/config.json").unlink()

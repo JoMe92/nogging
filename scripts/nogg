@@ -39,8 +39,11 @@ def _lib_module(name, missing_label):
         # A lone scripts/nogg still prints help; every call that needs the module refuses.
         def missing(*_args, **_kwargs):
             raise RuntimeError(f"the {missing_label} module is missing: {path}")
-        module.__getattr__ = lambda _name: missing
+        class Missing(RuntimeError):
+            """Stands in for a class of the missing module: it never matches an exception."""
+        module.__getattr__ = lambda attr: Missing if attr[:1].isupper() else missing
         module._CANONICAL_STATE, module.SESSION_ACTIVE_STATES = {}, frozenset()
+        sys.modules[name] = module
         return module
     sys.modules[name] = module
     try:

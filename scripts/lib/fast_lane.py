@@ -78,8 +78,11 @@ def fast_lane_finding(root, cfg, bead_id, settings=None):
     numstat = _git(root, "diff", "--cached", "--numstat", "-z", "--no-renames", point) if point else None
     if numstat is None:
         return None, "no merge point with develop; the fast-lane limits were not measured"
-    sys.dont_write_bytecode = True
-    import testing_diff
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        import testing_diff
+    finally:
+        sys.dont_write_bytecode = previous
     paths, lines = ceremony.measure(numstat, testing_diff.is_test_source)
     return ceremony.escalation(bead_id, paths, lines, settings["fast_lane.max_files"],
                                settings["fast_lane.max_lines"]), None

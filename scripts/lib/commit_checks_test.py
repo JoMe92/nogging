@@ -78,14 +78,17 @@ class Imports(unittest.TestCase):
                         self.assertNotIn(top, ("marshal", "nogg_launch", "importlib"))
 
     def test_no_module_reads_a_path_at_import_time(self):
+        allowed = {"compile", "dataclass"}  # re.compile and the dataclass decorator only
         for module in MOVED:
             tree = ast.parse((LIB / f"{module}.py").read_text())
             for node in tree.body:
-                with self.subTest(module=module, line=node.lineno):
-                    if isinstance(node, ast.Assign):
-                        self.assertFalse(any(isinstance(call, ast.Call) and getattr(call.func, "id", "") == "Path"
-                                             for call in ast.walk(node)), "a module-level Path")
-
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    continue
+                scope = node.decorator_list if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else [node]
+                for call in (c for part in scope for c in ast.walk(part) if isinstance(c, ast.Call)):
+                    name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
+                    with self.subTest(module=module, line=call.lineno):
+                        self.assertIn(name, allowed, f"{module} calls {name} at import time")
 
 if __name__ == "__main__":
     unittest.main()

@@ -609,6 +609,9 @@ def commit_check(path, args, env=os.environ):
             sys.path.insert(0, directory)
     try:
         module = importlib.import_module(spec[0])
+    except ImportError:
+        return False  # a partial copy: nothing has run yet, the full CLI reports it
+    try:
         getattr(module, spec[1])(root, cfg, *args[1:])
     except SystemExit:
         raise
