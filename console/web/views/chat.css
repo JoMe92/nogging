@@ -60,3 +60,26 @@
 .chat-message-agent { border-end-start-radius: var(--radius); }
 .chat-message-owner { border-end-end-radius: var(--radius); }
 @media (max-width: 767px) { .chat-message { max-width: 92%; } .chat-pane { height: min(70dvh, 40rem); } }
+
+/* TASK-CCU-006: the chat dock keeps Reply (and, after step-up, the composer) at the bottom edge while
+   the transcript scrolls, above the phone's safe area; the viewport resizes for an open on-screen keyboard. */
+.chat-dock {
+  position: sticky; bottom: 0; z-index: var(--z-bar);
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-3) calc(var(--space-3) + var(--safe-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  max-height: 85dvh; overflow: auto; overscroll-behavior: contain;
+}
+.chat-dock .chat-reply { margin-top: 0; }
+.chat-reply-reason { margin: 0; }
+.chat-reply :is(button, input, textarea):focus-visible { outline: var(--focus-ring, 2px solid var(--focus)); outline-offset: var(--focus-offset, 2px); }
+@media (max-width: 767px) {
+  /* Above the fixed bottom bar (which already pads the safe area); while a field has the focus the
+     bar steps aside (shell.js) and the dock sits on the keyboard instead. */
+  .chat-dock { bottom: var(--bottom-bar); margin-inline: calc(-1 * var(--space-3));
+    padding-bottom: calc(var(--space-3)); }
+  .app-shell[data-keyboard="open"] .chat-dock { bottom: 0; padding-bottom: calc(var(--space-3) + var(--safe-bottom)); }
+  .chat-pane { height: min(55dvh, 36rem); }
+  .chat-reply-text { min-height: 4.5rem; }
+}
