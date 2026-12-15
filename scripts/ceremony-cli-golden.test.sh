@@ -89,7 +89,7 @@ for round in cold warm; do
   done
 done
 check "the warm round was served from the help cache" \
-  bash -c 'compgen -G "$0/nogging/bytecode/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
+  bash -c 'compgen -G "$0/nogging/bytecode/operator/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
 
 [ "$fail" = 0 ] && echo "all ceremony CLI golden checks passed"
 exit "$fail"

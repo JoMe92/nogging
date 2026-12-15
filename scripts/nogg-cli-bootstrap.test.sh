@@ -36,7 +36,7 @@ for round in cold warm; do
   done
 done
 check "help and bytecode caches live under XDG_CACHE_HOME" \
-  bash -c 'compgen -G "$0/nogging/bytecode/nogg-help-*" >/dev/null && compgen -G "$0/nogging/bytecode/*.marshal" >/dev/null' "$XDG_CACHE_HOME"
+  bash -c 'compgen -G "$0/nogging/bytecode/operator/nogg-help-*" >/dev/null && compgen -G "$0/nogging/bytecode/operator/*.marshal" >/dev/null' "$XDG_CACHE_HOME"
 
 # Errors keep exit code 2 and are never cached as help.
 for round in 1 2; do
@@ -54,7 +54,7 @@ python3 "$nogg" task-sizing >"$tmp/b" 2>&1; rb=$?
 check "task-sizing via the launcher matches the plain interpreter" same "$ra" "$rb" "$tmp/a" "$tmp/b"
 
 # A corrupt bytecode cache falls back to compiling; caching can be disabled.
-for f in "$XDG_CACHE_HOME"/nogging/bytecode/*.marshal; do printf 'junk' >"$f"; done
+for f in "$XDG_CACHE_HOME"/nogging/bytecode/operator/*.marshal; do printf 'junk' >"$f"; done
 "$nogg" task-sizing >"$tmp/c" 2>&1; rc=$?
 check "a corrupt bytecode cache falls back to a fresh compile" same "$rc" "$ra" "$tmp/c" "$tmp/a"
 XDG_CACHE_HOME="$tmp/off" PYTHONDONTWRITEBYTECODE=1 NOGGING_ROOT="$empty" "$nogg" --help >"$tmp/off.out" 2>&1; rc=$?
@@ -102,7 +102,7 @@ done
 count=$(find "$XDG_CACHE_HOME/nogging/bytecode" -name 'nogg-*.marshal' | wc -l)
 check "30 checkouts share one compiled scripts/nogg entry (got $count)" test "$count" = 1
 latest=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import nogg_launch as l; print(l.code_digest(sys.argv[2], open(sys.argv[2], "rb").read())[1])' "$root/scripts/lib" "$bound/c30/scripts/nogg")
-check "the shared entry is the one for that source" bash -c 'compgen -G "$0" >/dev/null' "$XDG_CACHE_HOME/nogging/bytecode/nogg-*-$latest.marshal"
+check "the shared entry is the one for that source" bash -c 'compgen -G "$0" >/dev/null' "$XDG_CACHE_HOME/nogging/bytecode/operator/nogg-*-$latest.marshal"
 rm -r "$bound"; mkdir -p "$bound"
 for n in 1 2 3 4; do
   mkdir -p "$bound/p$n/scripts"; cp "$nogg" "$bound/p$n/scripts/nogg"; ln -s "$root/scripts/lib" "$bound/p$n/scripts/lib"

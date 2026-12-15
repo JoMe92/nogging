@@ -100,7 +100,7 @@ for round in cold warm; do
   done
 done
 check "the warm round was served from the help cache" \
-  bash -c 'compgen -G "$0/nogging/bytecode/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
+  bash -c 'compgen -G "$0/nogging/bytecode/operator/nogg-help-*" >/dev/null' "$XDG_CACHE_HOME"
 record_fields >"$work/fields.txt"
 check "a nogg test changed run records the golden fields" cmp -s "$work/fields.txt" "$golden/record-fields.txt" \
   || diff "$golden/record-fields.txt" "$work/fields.txt"

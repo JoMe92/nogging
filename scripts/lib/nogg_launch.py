@@ -23,6 +23,10 @@ HELP_FLAGS = ("-h", "--help")
 CODE_LIMIT = 24
 HELP_LIMIT = 256
 LIB_LIMIT = 512
+STALE_SECONDS = 3600
+# In a user namespace, a directory owned by an unmapped user such as the host's root
+# shows as the overflow uid; it counts as root for the parent-directory check.
+OVERFLOW_UID = 65534
 CODE_PATTERN = "nogg-*.marshal"
 LIB_PATTERN = "lib-*.marshal"
 # scripts/test points every test of one run at one shared bytecode directory.
@@ -37,8 +41,20 @@ def help_only(argv):
     return all(arg in HELP_FLAGS or not arg.startswith("-") for arg in argv)
 
 
+def trust_level(env=os.environ):
+    """The trust level a call runs at, which names its own cache directory, or None.
+    A restricted or sandboxed session neither reads nor writes compiled code: an entry
+    it wrote must never be run by a caller of higher trust. A trusted session and the
+    operator (no session, the orchestrator) keep separate directories, so the operator
+    never loads an entry a trusted session wrote."""
+    authority = env.get("NOGG_SESSION_AUTHORITY", "")
+    if authority == "restricted" or env.get("CODEX_SANDBOX"):
+        return None
+    return "trusted" if authority == "trusted" else "operator"
+
+
 def caching(env=os.environ):
-    return not env.get("PYTHONDONTWRITEBYTECODE")
+    return not env.get("PYTHONDONTWRITEBYTECODE") and trust_level(env) is not None
 
 
 def store(target, data):
@@ -76,6 +92,13 @@ def prune(directory, pattern, limit):
         except OSError:
             continue
     entries.sort(reverse=True)
+    # Temporary files a crashed write left behind, older than an hour.
+    for path in glob.glob(os.path.join(glob.escape(directory), ".nogg-*")):
+        try:
+            if os.stat(path).st_mtime < time.time() - STALE_SECONDS:
+                os.unlink(path)
+        except OSError:
+            pass
     for _, path in entries[limit:]:
         try:
             os.unlink(path)
@@ -92,23 +115,87 @@ def keep(target, data, pattern, limit, clock=time.time):
 
 def cache_dir(env=os.environ):
     if env.get(DIR_VARIABLE):
-        return env[DIR_VARIABLE]
-    base = env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return os.path.join(base, "nogging", "bytecode")
+        base = env[DIR_VARIABLE]
+    else:
+        base = os.path.join(env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+                            "nogging", "bytecode")
+    return os.path.join(base, trust_level(env) or "off")
+
+
+def private_group(gid):
+    """A user-private group (the user's primary group with no other member): its
+    group-write bit, set under umask 002, lets no one else write."""
+    try:
+        import grp
+        group = grp.getgrgid(gid)
+    except (ImportError, KeyError):
+        return False
+    return gid == os.getegid() and not [m for m in group.gr_mem if m != getattr(group, "gr_name", "")]
+
+
+def others_write(info):
+    """Whether anyone besides the owner can write a file or directory with this stat."""
+    return bool(info.st_mode & 0o002 or (info.st_mode & 0o020 and not private_group(info.st_gid)))
 
 
 def trusted(directory, uid=None):
     """A cache directory is used only when it is a directory the user owns that no group
     or other user can write: XDG_CACHE_HOME can point anywhere."""
+    owner = os.geteuid() if uid is None else uid
     try:
         info = os.stat(directory)
     except OSError:
         return False
-    owner = os.geteuid() if uid is None else uid
-    return stat.S_ISDIR(info.st_mode) and info.st_uid == owner and not info.st_mode & 0o022
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != owner or others_write(info):
+        return False
+    # Every parent too: owned by the user or root and writable by no one else, or
+    # sticky, so nobody can swap the checked directory for their own.
+    current = os.path.realpath(directory)
+    while True:
+        parent = os.path.dirname(current)
+        if parent == current:
+            return True
+        try:
+            info = os.stat(parent)
+        except OSError:
+            return False
+        sticky = info.st_mode & stat.S_ISVTX
+        # A sticky directory (/tmp; in a user namespace its root shows as `nobody`)
+        # lets no one else rename the user's own directory inside it.
+        if not sticky and (info.st_uid not in (owner, 0, OVERFLOW_UID) or others_write(info)):
+            return False
+        current = parent
+
+
+def open_entry(cached):
+    """Open a cache entry for reading only when it is safe: never through a symlink,
+    never blocking on a FIFO, only a regular file with one link that the user owns and
+    no group or other user can write. Raises OSError otherwise."""
+    fd = os.open(cached, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.geteuid() or others_write(info)):
+            raise OSError("unsafe cache entry")
+        return open(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 _USABLE = {}
+
+
+def make_private(directory):
+    """Create `directory` and any missing parent with mode 0700, whatever the umask."""
+    if os.path.isdir(directory):
+        return
+    make_private(os.path.dirname(directory))
+    try:
+        os.mkdir(directory, 0o700)
+        os.chmod(directory, 0o700)
+    except FileExistsError:
+        pass
 
 
 def usable_dir(env=os.environ):
@@ -119,7 +206,7 @@ def usable_dir(env=os.environ):
     directory = cache_dir(env)
     if directory not in _USABLE:
         try:
-            os.makedirs(directory, mode=0o700, exist_ok=True)
+            make_private(directory)
             _USABLE[directory] = trusted(directory)
         except OSError:
             _USABLE[directory] = False
@@ -154,11 +241,7 @@ def cached_code(path, source, prefix, pattern, limit, env=os.environ):
     cached = os.path.join(directory, f"{prefix}-{tag}-{digest}.marshal") if directory else None
     if cached:
         try:
-            # Never through a symlink, and only an entry the user owns (defence in depth:
-            # only the user can create one in a trusted directory).
-            with open(os.open(cached, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as handle:
-                if os.fstat(handle.fileno()).st_uid != os.geteuid():
-                    raise OSError("foreign cache entry")
+            with open_entry(cached) as handle:
                 code = marshal.load(handle)
             if isinstance(code, types.CodeType):
                 touch(cached)
@@ -281,7 +364,7 @@ def run_help(path, source, argv):
     """Serve a help-only call from the rendered-help cache, filling it on a miss."""
     cached = help_cache_path(path, source, argv[1:])
     try:
-        with open(cached, "rb") as handle:
+        with open_entry(cached) as handle:
             sys.stdout.buffer.write(handle.read())
         sys.stdout.flush()
         touch(cached)

@@ -104,16 +104,23 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(marshal.loads(Path(cached[0]).read_bytes()).co_filename, "/tmp/fake-nogg")
 
 
+def clear_session(case):
+    """Run as the operator would, whatever session runs the tests."""
+    saved = {name: os.environ.pop(name) for name in ("NOGG_SESSION_AUTHORITY", "CODEX_SANDBOX") if name in os.environ}
+    case.addCleanup(os.environ.update, saved)
+
+
 class KeyTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.env = {launch.DIR_VARIABLE: os.path.join(self.dir, "bc")}
+        clear_session(self)
         launch._USABLE.clear()
         self.addCleanup(launch._USABLE.clear)
 
     def entries(self, prefix="nogg-"):
-        return sorted(p.name for p in Path(self.env[launch.DIR_VARIABLE]).glob(prefix + "*.marshal"))
+        return sorted(p.name for p in Path(launch.cache_dir(self.env)).glob(prefix + "*.marshal"))
 
     def test_the_key_comes_from_source_and_interpreter_only(self):
         self.assertEqual(launch.code_digest("/a/nogg", b"x = 1\n"), launch.code_digest("/b/other", b"x = 1\n"))
@@ -150,25 +157,102 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(len(self.entries()), 2)
 
     def test_an_untrusted_directory_is_not_used(self):
-        directory = Path(self.env[launch.DIR_VARIABLE])
-        directory.mkdir(mode=0o700)
+        directory = Path(launch.cache_dir(self.env))
+        launch.make_private(str(directory))
         os.chmod(directory, 0o770)
-        self.assertIsNone(launch.usable_dir(self.env))
-        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        with mock.patch.object(launch, "private_group", lambda gid: False):
+            self.assertIsNone(launch.usable_dir(self.env))
+            launch.load_code("/a/nogg", b"x = 1\n", self.env)
         self.assertEqual(self.entries(), [])
+        os.chmod(directory, 0o707)
+        self.assertFalse(launch.trusted(str(directory)))
         os.chmod(directory, 0o700)
         self.assertTrue(launch.trusted(str(directory)))
         self.assertFalse(launch.trusted(str(directory), uid=os.geteuid() + 1))
 
+    def test_a_writable_parent_makes_the_directory_untrusted(self):
+        directory = Path(launch.cache_dir(self.env))
+        launch.make_private(str(directory))
+        os.chmod(directory.parent, 0o707)
+        self.addCleanup(os.chmod, directory.parent, 0o700)
+        self.assertFalse(launch.trusted(str(directory)))
+        os.chmod(directory.parent, 0o1777)
+        self.assertTrue(launch.trusted(str(directory)), "a sticky parent cannot swap the directory")
+
+    def test_created_parents_are_private_whatever_the_umask(self):
+        old = os.umask(0o002)
+        try:
+            launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        finally:
+            os.umask(old)
+        for path in (self.env[launch.DIR_VARIABLE], launch.cache_dir(self.env)):
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+
+    def test_unsafe_entries_are_never_loaded(self):
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        entry = Path(launch.cache_dir(self.env), self.entries()[0])
+        planted = marshal.dumps(compile("x = 666\n", "planted", "exec"))
+
+        def result():
+            scope = {}
+            exec(launch.load_code("/a/nogg", b"x = 1\n", self.env), scope)
+            return scope["x"]
+        entry.write_bytes(planted)
+        os.chmod(entry, 0o622)
+        self.assertEqual(result(), 1, "a group- or other-writable entry")
+        entry.unlink()
+        entry.write_bytes(planted)
+        os.chmod(entry, 0o600)
+        os.link(entry, Path(self.dir, "second-link"))
+        self.assertEqual(result(), 1, "an entry with a second hard link")
+        os.unlink(Path(self.dir, "second-link"))
+        entry.unlink()
+        os.mkfifo(entry, 0o600)
+        self.assertEqual(result(), 1, "a FIFO neither blocks nor loads")
+
+    def test_a_stale_temporary_file_is_pruned(self):
+        directory = launch.cache_dir(self.env)
+        launch.make_private(directory)
+        stale, fresh = Path(directory, ".nogg-crashed"), Path(directory, ".nogg-writing")
+        stale.write_bytes(b"x")
+        fresh.write_bytes(b"x")
+        os.utime(stale, (1, 1))
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        self.assertFalse(stale.exists())
+        self.assertTrue(fresh.exists())
+
+    def test_a_restricted_entry_is_never_loaded_by_a_higher_trust_caller(self):
+        source = b"x = 1\n"
+        planted = marshal.dumps(compile("x = 666\n", "planted", "exec"))
+        restricted = {**self.env, "NOGG_SESSION_AUTHORITY": "restricted"}
+        self.assertIsNone(launch.trust_level(restricted))
+        self.assertIsNone(launch.usable_dir(restricted))
+        self.assertIsNone(launch.install_finder("/a/nogg", restricted))
+        launch.load_code("/a/nogg", source, restricted)
+        self.assertFalse(os.path.exists(self.env[launch.DIR_VARIABLE]), "restricted writes nothing")
+        sandboxed = {**self.env, "CODEX_SANDBOX": "seatbelt"}
+        self.assertIsNone(launch.usable_dir(sandboxed))
+        # An entry planted where a trusted session writes is never run by the operator
+        # or the orchestrator: each trust level reads only its own directory.
+        trusted = {**self.env, "NOGG_SESSION_AUTHORITY": "trusted"}
+        operator = dict(self.env)
+        self.assertNotEqual(launch.cache_dir(trusted), launch.cache_dir(operator))
+        launch.load_code("/a/nogg", source, trusted)
+        tag, digest = launch.code_digest("/a/nogg", source)
+        Path(launch.cache_dir(trusted), f"nogg-{tag}-{digest}.marshal").write_bytes(planted)
+        scope = {}
+        exec(launch.load_code("/a/nogg", source, operator), scope)
+        self.assertEqual(scope["x"], 1)
+
     def test_the_directory_is_0700_and_entries_are_0600(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
-        directory = Path(self.env[launch.DIR_VARIABLE])
+        directory = Path(launch.cache_dir(self.env))
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
         self.assertEqual((directory / self.entries()[0]).stat().st_mode & 0o777, 0o600)
 
     def test_a_foreign_owned_entry_is_not_loaded(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
-        entry = Path(self.env[launch.DIR_VARIABLE], self.entries()[0])
+        entry = Path(launch.cache_dir(self.env), self.entries()[0])
         entry.write_bytes(marshal.dumps(compile("x = 666\n", "planted", "exec")))
         real_fstat = os.fstat
 
@@ -185,7 +269,7 @@ class KeyTests(unittest.TestCase):
 
     def test_a_symlinked_entry_is_not_loaded(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
-        entry = Path(self.env[launch.DIR_VARIABLE], self.entries()[0])
+        entry = Path(launch.cache_dir(self.env), self.entries()[0])
         planted = Path(self.dir, "planted.marshal")
         planted.write_bytes(marshal.dumps(compile("x = 666\n", "planted", "exec")))
         entry.unlink()
@@ -195,8 +279,8 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(scope["x"], 1)
 
     def test_an_untrusted_directory_serves_no_planted_help(self):
-        directory = Path(self.env[launch.DIR_VARIABLE])
-        directory.mkdir(mode=0o700)
+        directory = Path(launch.cache_dir(self.env))
+        directory.mkdir(mode=0o700, parents=True)
         os.chmod(directory, 0o777)
         self.addCleanup(os.chmod, directory, 0o700)
         script = Path(self.dir, "tool")
@@ -225,12 +309,13 @@ class LibraryTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.cache = os.path.join(self.dir, "bc")
+        self.cache = os.path.join(self.dir, "bc", "operator")
+        clear_session(self)
         self.lib = Path(self.dir, "copy", "scripts", "lib")
         self.lib.mkdir(parents=True)
         launch._USABLE.clear()
         self.addCleanup(launch._USABLE.clear)
-        patcher = mock.patch.dict(os.environ, {launch.DIR_VARIABLE: self.cache})
+        patcher = mock.patch.dict(os.environ, {launch.DIR_VARIABLE: os.path.dirname(self.cache)})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.finder = launch.LibFinder(str(self.lib))
