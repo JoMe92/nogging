@@ -160,6 +160,29 @@ class KeyTests(unittest.TestCase):
         self.assertTrue(launch.trusted(str(directory)))
         self.assertFalse(launch.trusted(str(directory), uid=os.geteuid() + 1))
 
+    def test_the_directory_is_0700_and_entries_are_0600(self):
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        directory = Path(self.env[launch.DIR_VARIABLE])
+        self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((directory / self.entries()[0]).stat().st_mode & 0o777, 0o600)
+
+    def test_a_foreign_owned_entry_is_not_loaded(self):
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        entry = Path(self.env[launch.DIR_VARIABLE], self.entries()[0])
+        entry.write_bytes(marshal.dumps(compile("x = 666\n", "planted", "exec")))
+        real_fstat = os.fstat
+
+        def foreign(fd):
+            info = real_fstat(fd)
+            return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink,
+                                   os.geteuid() + 1, info.st_gid, info.st_size,
+                                   int(info.st_atime), int(info.st_mtime), int(info.st_ctime)))
+        with mock.patch.object(launch.os, "fstat", foreign):
+            code = launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        scope = {}
+        exec(code, scope)
+        self.assertEqual(scope["x"], 1)
+
     def test_a_symlinked_entry_is_not_loaded(self):
         launch.load_code("/a/nogg", b"x = 1\n", self.env)
         entry = Path(self.env[launch.DIR_VARIABLE], self.entries()[0])
