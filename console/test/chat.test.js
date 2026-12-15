@@ -1329,3 +1329,36 @@ test('TASK-CCL-001: on desktop a new message never moves the reader and stays un
     assert.match(textOf(run.header), /1 ungelesene Nachricht/);
   } finally { run.restore(); }
 });
+
+test('TASK-CCL-001: an empty conversation shows an inline empty state inside the transcript pane', async () => {
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions'
+    ? chatOk({ groups: { orchestrator: [] } }) : chatOk(chatSnapshot)));
+  try {
+    const pane = findAll(run.container, hasCls('chat-pane'))[0];
+    const empty = findAll(pane, hasCls('chat-empty'));
+    assert.equal(empty.length, 1, 'the pane is never blank');
+    assert.equal(textOf(empty[0]), 'Keine Nachrichten aufgezeichnet.');
+    assert.equal(findAll(pane, hasCls('chat-message')).length, 0);
+  } finally { run.restore(); }
+});
+
+for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
+  test(`TASK-CCL-001: ${viewport} dock holds the gated Reply, then the ready composer after step-up`, async () => {
+    const run = await renderChat('nogg-orchestrator-x', (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, body: { token: 't' } };
+      if (path.endsWith('/step-up')) return { status: 200, body: { step_up: 'f'.repeat(64) } };
+      if (path === '/api/v1/sessions') return chatOk({ groups: { orchestrator: [] } });
+      return chatOk(cclSnapshot);
+    }, { phone });
+    try {
+      const dock = findAll(run.container, hasCls('chat-dock'))[0];
+      assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 0, 'gated: no composer before step-up');
+      await click(findAll(dock, hasCls('chat-reply-open'))[0]);
+      findAll(dock, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+      await click(findAll(dock, hasCls('chat-reply-step-up'))[0]);
+      assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 1, 'ready: the composer is inside the dock');
+      assert.equal(findAll(dock, hasCls('chat-reply-send')).length, 1);
+      assert.ok(run.calls.every((path) => !path.includes('/chat-send') || path.endsWith('/step-up')), 'nothing is sent');
+    } finally { run.restore(); }
+  });
+}

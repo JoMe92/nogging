@@ -216,6 +216,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       list.appendChild(messageNode(message, identity.agent, isUnread, clock));
     }
     while (gapIndex < gaps.length) list.appendChild(gapNode(gaps[gapIndex++]));
+    // An empty conversation says so inside the transcript instead of leaving a blank pane.
+    if (!messages.length && history.older === null && !gaps.length) {
+      list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages')));
+    }
     if (missing && !historyStatus.textContent) historyStatus.textContent = msg('chat.recoveryIncomplete');
     if (!missing && historyStatus.textContent === msg('chat.recoveryIncomplete')) historyStatus.textContent = '';
   }
