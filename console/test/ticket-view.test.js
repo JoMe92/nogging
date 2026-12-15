@@ -431,3 +431,30 @@ test('a phone ticket at plan review shows the card above the fold at 360 × 800 
   assert.deepEqual(releaseConfirmation(atReview('plan-review'), board, null, null, null), dialog, 'the confirmation is the section\'s own');
   assert.match(dialog.lines.join('\n'), /abc1234/);
 });
+
+// TASK-CAX-004: GET /api/v1/plans/<change> checks the name before any process and maps
+// `unknown_change` to 404.
+test('the plan route reads a kebab-case change and refuses anything else before a process', async () => {
+  const { default: planRoute } = await import('../server/routes/plan.js');
+  const calls = [];
+  const nogg = { call: async (verb, args) => {
+    calls.push([verb, ...args]);
+    if (args[0] === 'gone') throw Object.assign(new Error('x'), { code: 'unknown_change' });
+    return { change: args[0], documents: [] };
+  } };
+  const answers = [];
+  const run = async (path) => {
+    const params = planRoute.match(path);
+    await planRoute.handle({ params, deps: { nogg }, req: { method: 'GET' }, sendJson: (status, body) => answers.push({ status, body }) });
+    return answers.at(-1);
+  };
+  assert.equal((await run('/api/v1/plans/board-filters')).status, 200);
+  for (const bad of ['/api/v1/plans/..%2Fx', '/api/v1/plans/Board', '/api/v1/plans/archive', '/api/v1/plans/a_b', '/api/v1/plans/%E0']) {
+    const answer = await run(bad);
+    assert.equal(answer.status, 404, bad);
+    assert.equal(answer.body.error.code, 'unknown_change');
+  }
+  assert.equal((await run('/api/v1/plans/gone')).status, 404);
+  assert.deepEqual(calls, [['plan', 'board-filters'], ['plan', 'gone']]);
+  assert.equal(planRoute.match('/api/v1/plans/a/b'), null);
+});
