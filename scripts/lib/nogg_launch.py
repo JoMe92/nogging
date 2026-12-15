@@ -523,7 +523,10 @@ def run_code(code, path, argv):
     module.__builtins__ = __builtins__
     sys.modules["__main__"] = module
     sys.argv = argv
-    sys.path[0] = os.path.dirname(os.path.abspath(path))
+    if sys.flags.safe_path:  # -I: nothing was prepended, so keep every entry
+        sys.path.insert(0, os.path.dirname(os.path.abspath(path)))
+    else:
+        sys.path[0] = os.path.dirname(os.path.abspath(path))
     exec(code, module.__dict__)
 
 

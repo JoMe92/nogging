@@ -213,6 +213,19 @@ with tempfile.TemporaryDirectory(prefix="nogg poisoned checks ") as tmp:
                                    capture_output=True, env=base_env)
             ok(plain.returncode == 95, "a plain import would run the planted compiled file", str(plain.returncode))
         outcomes[variant] = scenario(main, env, bd_log)
+    # A module planted in PYTHONPATH or the working directory never loads: the checks run -I -B.
+    planted = work / "planted"
+    planted.mkdir()
+    for name in ("hashlib", "json", "writer_check", "task_tick", "fast_lane", "openspec_guard"):
+        (planted / f"{name}.py").write_text("raise SystemExit(94)\n")
+    real_main = work / "real" / "main"
+    for args in (["writer-check", "planning"], ["task-tick-check"], ["fast-lane-check", "SPEC-one"]):
+        ran = subprocess.run([str(real_main / "scripts/nogg"), *args], cwd=planted, capture_output=True, text=True,
+                             env={**base_env, "NOGGING_ROOT": str(real_main), "PYTHONPATH": str(planted),
+                                  "FIXTURE_BD_LOG": str(work / "real" / "bd.log")})
+        ok(ran.returncode != 94 and "Traceback" not in ran.stderr, f"{args[0]} ignores planted modules", ran.stderr)
+    ok(not (planted / "__pycache__").exists() and not (real_main / "scripts/lib/__pycache__").exists(),
+       "the checks write no compiled file")
     real, poisoned = outcomes["real"], outcomes["poisoned"]
     expected = {"planning without a lock": False, "planning with a live lock": True,
                 "sync with matching evidence": True, "sync with mismatching evidence": False,

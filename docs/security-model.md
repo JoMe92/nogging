@@ -620,6 +620,9 @@ form (`writer-check planning|sync`, `task-tick-check`, `fast-lane-check
 `plan_records.py`, `openspec_guard.py`, `ceremony.py` and `writer_authority.py`
 as siblings. Each is compiled from source with no cache entry read or written,
 whoever calls, and a compiled file in `scripts/lib/__pycache__` is never run.
+`scripts/nogg` starts these three commands as `python3 -I -B`, so a module
+planted in `PYTHONPATH`, the user site or the working directory cannot load
+and no compiled file is written.
 Help, a usage error, a copy without the module and a configuration that cannot
 be read still go to `scripts/nogg`. The installed hooks keep calling `"$nogg"
 <command>`, so hooks installed before this change gain too. `task-done`, `sync`

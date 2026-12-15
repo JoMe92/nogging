@@ -4,6 +4,13 @@
 # (scripts/lib/nogg_launch.py) so a call skips compiling this large file again.
 # `python3 scripts/nogg` and imports read the lines below as a string literal.
 here=$(dirname -- "$0")
+# The commit checks run isolated (-I -B): no PYTHONPATH, user site or working directory
+# on the path, so a module planted there cannot load, and no compiled file is written.
+case "${1-}" in
+  writer-check|task-tick-check|fast-lane-check)
+    if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 -I -B "$here/lib/nogg_launch.py" "$0" "$@"; fi
+    exec python3 -I -B "$0" "$@";;
+esac
 if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 "$here/lib/nogg_launch.py" "$0" "$@"; fi
 exec python3 "$0" "$@"
 ":"""
