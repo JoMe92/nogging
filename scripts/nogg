@@ -7953,6 +7953,37 @@ def _host_owned_file(path):
     except OSError:
         return False
     return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+def _in_initial_userns():
+    """True when this process looks like it runs in the host's initial user namespace (SPEC-u2xgj).
+
+    DEFENCE IN DEPTH, NOT A BOUNDARY: a fence runs as the same uid and can write scripts/nogg
+    and .nogging/state directly, so it needs no forged answer here to act as the operator. This
+    heuristic only stops the cheap path of planting a session record. The /proc readings can
+    be masked by a fence that owns a mount namespace; getgroups() cannot, so it is the kernel's
+    cross-check (session_pause.initial_userns_evidence). Anything unreadable fails closed."""
+    if not os.path.isdir("/proc"):
+        return True  # a platform without /proc has no user namespaces to be nested in
+    def read(fn):
+        try:
+            return fn()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return False
+    return pause_module().initial_userns_evidence(
+        uid_map=read(lambda: Path("/proc/self/uid_map").read_text()),
+        self_link=read(lambda: os.readlink("/proc/self")), pid=os.getpid(),
+        has_ns_dir=os.path.isdir("/proc/self/ns"),
+        own_userns=read(lambda: os.stat("/proc/self/ns/user").st_ino),
+        init_userns=read(lambda: os.stat("/proc/1/ns/user").st_ino),
+        groups=read(os.getgroups))
+def refuse_fenced_orchestrator(record, purpose):
+    """The Orchestration Agent and floor-lifted sessions are never fenced, so such a record
+    proven by a caller in a nested user namespace was planted there (SPEC-u2xgj)."""
+    if record is not None and (record.get("role") == "orchestrator" or record.get("floor_lifted")) \
+            and not _in_initial_userns():
+        raise RuntimeError(f"session {record.get('name')} claims orchestrator authority from a nested user "
+                           f"namespace (a fence), where no such session runs; refusing {purpose}")
 def require_host_operator(sessions_dir, purpose):
     """An unproven caller is the operator only in the host's PID namespace (design Decision 3
     of architecture-improvements-2); otherwise this raises naming the remedy. `sessions_dir`
@@ -7973,10 +8004,7 @@ def require_host_operator(sessions_dir, purpose):
     # read. Only in the initial user namespace: inside a nested one (a bwrap-style fence) host
     # processes are unreadable and a private /proc shows the fence's own PID 1, so a fenced
     # caller gets no fallback and fails closed.
-    try:
-        initial_userns = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
-    except OSError:
-        initial_userns = False
+    initial_userns = _in_initial_userns()
     # The same holds for PID 1 when a fence mounts its own /proc: there it is the fence's root.
     init_ns = pid_namespace("1") if initial_userns else None
     if init_ns is None and initial_userns:
@@ -7984,7 +8012,7 @@ def require_host_operator(sessions_dir, purpose):
         init_ns = readable[-1] if readable else None
     reason = pause_module().unproven_caller_refusal(
         pid_namespace(), list(recorded), init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"),
-        namespaces=os.path.isdir("/proc/self/ns"))
+        namespaces=os.path.isdir("/proc/self/ns"), initial_userns=initial_userns)
     if reason:
         raise RuntimeError(reason)
     return "operator"
@@ -7995,6 +8023,7 @@ def require_usage_sync_authority():
     rec = calling_session_record(records)
     if rec is None:
         return require_host_operator(None, "remote usage operations")
+    refuse_fenced_orchestrator(rec, "remote usage operations")
     if rec.get("role") == "orchestrator" or rec.get("floor_lifted") or rec.get("profile") == "trusted":
         return rec.get("name")
     raise RuntimeError(f"token-usage sync/import needs trusted operator or orchestrator authority; session "
@@ -17411,6 +17440,7 @@ def _pause_authority(command):
     checkout, like `loop run-now`. The name is what `set_by` records."""
     records = [rec for _path, rec in session_records(orchestrator_sessions_dir())]
     record = calling_session_record(records, purpose=f"nogg {command}")
+    refuse_fenced_orchestrator(record, f"nogg {command}")
     if record is not None and record.get("role") != "orchestrator":
         raise RuntimeError(f"nogg {command} is refused inside supervised session {record.get('name')} "
                            f"({record.get('role')}); only the Orchestration Agent may {command} automation")
@@ -21308,6 +21338,8 @@ def main():
                 # refuses every supervised session below.
                 if record is None and args.loop_command != "tick":
                     require_host_operator(orchestrator_sessions_dir(), "loop management")
+                elif args.loop_command != "tick":
+                    refuse_fenced_orchestrator(record, "loop management")
             if args.loop_command == "tick":
                 if record is not None:
                     raise RuntimeError("nogg loop tick is refused inside every supervised session")

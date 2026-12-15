@@ -396,8 +396,56 @@ class UnprovenCallerTests(unittest.TestCase):
         self.assertIn("cannot be read", reason)
         self.assertIn("login shell on the host", reason)
 
+    def test_a_nested_user_namespace_is_refused_even_when_a_record_vouches(self):
+        # SPEC-u2xgj: a fence plants a 0644 record naming its own live process and namespace.
+        reason = p.unproven_caller_refusal(self.FENCE, [self.FENCE], self.FENCE, "nogg pause",
+                                           "sf-ghost", initial_userns=False)
+        self.assertIn("nested user namespace", reason)
+        self.assertIn("names sf-ghost", reason)
+        self.assertIn("login shell on the host", reason)
+        self.assertIsNotNone(p.unproven_caller_refusal(self.HOST, [self.HOST], self.HOST, "x",
+                                                       initial_userns=False))
+        self.assertIsNone(p.unproven_caller_refusal(self.HOST, [self.HOST], self.HOST, "x",
+                                                    initial_userns=True))
+
     def test_only_a_platform_without_namespaces_is_exempt(self):
         self.assertIsNone(p.unproven_caller_refusal(None, [self.HOST], None, "nogg pause", namespaces=False))
+
+
+class InitialUserNamespaceEvidenceTests(unittest.TestCase):
+    """SPEC-u2xgj review: the /proc readings a fence can mask, cross-checked by getgroups()."""
+    HOST_MAP = "         0          0 4294967295\n"
+
+    def evidence(self, **kw):
+        args = dict(uid_map=self.HOST_MAP, self_link="42", pid=42, has_ns_dir=True,
+                    own_userns=4026531837, init_userns=False, groups=[1000, 27])
+        args.update(kw)
+        return p.initial_userns_evidence(**args)
+
+    def test_a_host_shell_is_initial(self):
+        self.assertTrue(self.evidence())
+        self.assertTrue(self.evidence(init_userns=4026531837))  # root-readable PID 1 agrees
+
+    def test_a_bind_mounted_host_uid_map_is_caught_by_overflow_groups(self):
+        # The fence masks uid_map and its own /proc, but getgroups() is the kernel's answer.
+        self.assertFalse(self.evidence(groups=[65534, 65534, 1000]))
+
+    def test_a_different_pid_1_user_namespace_is_nested(self):
+        self.assertFalse(self.evidence(init_userns=4026532848))
+
+    def test_a_nested_uid_map_or_a_foreign_proc_is_refused(self):
+        self.assertFalse(self.evidence(uid_map="1000 0 1"))
+        self.assertFalse(self.evidence(self_link="1"))
+
+    def test_unreadable_readings_fail_closed(self):
+        self.assertFalse(self.evidence(uid_map=False))
+        self.assertFalse(self.evidence(groups=False))
+        self.assertFalse(self.evidence(own_userns=False))
+
+    def test_a_kernel_without_user_namespaces_is_initial_but_a_masked_one_is_not(self):
+        self.assertTrue(self.evidence(uid_map=None, own_userns=None))
+        self.assertFalse(self.evidence(uid_map=None))  # ns/user present, uid_map hidden
+        self.assertFalse(self.evidence(uid_map=None, own_userns=None, has_ns_dir=False))
 
 
 class TrustedHostNamespaceTests(unittest.TestCase):
