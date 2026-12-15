@@ -8053,28 +8053,35 @@ def calling_session_record(records=None, purpose="remote usage operations"):
 def require_host_operator(records, purpose):
     """An unproven caller is the operator only in the host's PID namespace (design Decision 3
     of architecture-improvements-2); otherwise this raises naming the remedy."""
-    # Only namespaces the host-side launcher read itself: a wrapper receipt or a herdr
-    # backend reference reports where the session ran, which may be a sandbox.
-    recorded = [rec.get("session_pid_ns") for rec in records
-                if rec.get("session_pid_identity_source") != "wrapper"
-                and record_backend_name(rec) != "herdr"]
+    lock_path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
+    lock = None
     try:
-        lock = json.loads((ORCHESTRATOR_LOCKS / "orchestrator.lock").read_text())
-        # A stale or planted lock proves nothing: its holder must be alive, start time matching.
-        if (type(lock.get("pid")) is int and lock.get("pid_start")
-                and process_start(lock["pid"]) == lock["pid_start"]):
-            recorded.append(lock.get("pid_ns"))
-    except (OSError, ValueError, AttributeError):
-        pass
-    # PID 1 is unreadable to an unprivileged user on most hosts; the outermost ancestor this
-    # user can read then stands for the tree's root (a fence with the host's /proc still has
-    # its host-side parents there, in the host namespace).
-    init_ns = pid_namespace("1")
-    if init_ns is None:
+        st = lock_path.lstat()
+        # Only a regular file of this user that nobody else may write can vouch.
+        if stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022:
+            lock = json.loads(lock_path.read_text())
+    except (OSError, ValueError):
+        lock = None
+    recorded = pause_module().trusted_host_namespaces(
+        records, lock if isinstance(lock, dict) else None,
+        lambda pid: (process_start(pid), pid_namespace(pid)))
+    # With nothing trusted, the tree's root stands for the host: PID 1, or, as PID 1 is
+    # unreadable to an unprivileged user on most hosts, the outermost ancestor this user can
+    # read. Only in the initial user namespace: inside a nested one (a bwrap-style fence) host
+    # processes are unreadable and a private /proc shows the fence's own PID 1, so a fenced
+    # caller gets no fallback and fails closed.
+    try:
+        initial_userns = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
+    except OSError:
+        initial_userns = False
+    # The same holds for PID 1 when a fence mounts its own /proc: there it is the fence's root.
+    init_ns = pid_namespace("1") if initial_userns else None
+    if init_ns is None and initial_userns:
         readable = [ns for ns in (pid_namespace(pid) for pid, _ in process_ancestors()) if ns]
         init_ns = readable[-1] if readable else None
     reason = pause_module().unproven_caller_refusal(
-        pid_namespace(), recorded, init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"))
+        pid_namespace(), list(recorded), init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"),
+        namespaces=os.path.isdir("/proc/self/ns"))
     if reason:
         raise RuntimeError(reason)
     return "operator"
@@ -12734,6 +12741,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
             else:
                 record["session_pid_start"] = process_start(pid)
                 record["session_pid_ns"] = pid_namespace(pid)
+                # The launcher's own namespace: Decision 3 trusts it as the host's only while
+                # the live session process is verified to share it (trusted_host_namespaces).
+                record["launcher_pid_ns"] = pid_namespace()
                 if not record.get("session_pid_start") or not record.get("session_pid_ns"):
                     receipt = (settle_process_identity(identity_receipt, pid)
                                if role_meta == "planning"
@@ -21292,7 +21302,9 @@ def main():
             record = None
             if args.loop_command in {"add", "approve", "remove", "pause", "resume", "run-now", "tick"}:
                 record = calling_session_record(canonical_sessions, purpose="loop management")
-                if record is None:
+                # The systemd timer's tick keeps its behaviour (feature freeze); it already
+                # refuses every supervised session below.
+                if record is None and args.loop_command != "tick":
                     require_host_operator(canonical_sessions, "loop management")
             if args.loop_command == "tick":
                 if record is not None:
