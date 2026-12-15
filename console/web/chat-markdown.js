@@ -1,0 +1,197 @@
+// TASK-CCC-001: a small, safe Markdown subset for Console chat messages. The parser turns
+// transcript text into a plain block/inline tree; the renderer builds only allow-listed elements
+// and text nodes through dom.js. No HTML passthrough, no links, no images: anything else stays
+// visible as inert text. Code gets a Kopieren control that copies exactly the displayed code.
+import { el } from './dom.js';
+import { message as msg } from './messages.js';
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const BULLET = /^ {0,3}[-*+][ \t]+(.*)$/;
+const ORDERED = /^ {0,3}(\d{1,9})[.)][ \t]+(.*)$/;
+
+/** Parse text into blocks: paragraph (lines), code (text), list (ordered, start, items). */
+export function parseChatMarkdown(text) {
+  const lines = String(text ?? '').split('\n');
+  const blocks = [];
+  let paragraph = null;
+  let list = null;
+  const endParagraph = () => { paragraph = null; };
+  const endList = () => { list = null; };
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const fence = FENCE.exec(line);
+    if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
+      endParagraph(); endList();
+      const marker = fence[1];
+      const body = [];
+      let j = i + 1;
+      for (; j < lines.length; j += 1) {
+        const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(lines[j]);
+        if (close && close[1][0] === marker[0] && close[1].length >= marker.length) break;
+        body.push(lines[j]);
+      }
+      blocks.push({ type: 'code', text: body.join('\n') });
+      i = j;
+      continue;
+    }
+    if (!line.trim()) { endParagraph(); endList(); continue; }
+    const bullet = BULLET.exec(line);
+    const ordered = bullet ? null : ORDERED.exec(line);
+    if (bullet || ordered) {
+      endParagraph();
+      const isOrdered = Boolean(ordered);
+      if (!list || list.ordered !== isOrdered) {
+        list = { type: 'list', ordered: isOrdered, start: isOrdered ? Number(ordered[1]) : 1, items: [] };
+        blocks.push(list);
+      }
+      list.items.push([(bullet ?? ordered)[bullet ? 1 : 2]]);
+      continue;
+    }
+    if (list && /^[ \t]+\S/.test(line)) { list.items.at(-1).push(line.trim()); continue; }
+    endList();
+    if (!paragraph) { paragraph = { type: 'paragraph', lines: [] }; blocks.push(paragraph); }
+    paragraph.lines.push(line);
+  }
+  return blocks;
+}
+
+/** Parse one line into inline nodes: text, code, strong, em. Unmatched delimiters stay text. */
+export function parseInline(source) {
+  const nodes = [];
+  let text = '';
+  const flush = () => { if (text) nodes.push({ type: 'text', text }); text = ''; };
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\\' && i + 1 < source.length && /[\\`*_]/.test(source[i + 1])) { text += source[i + 1]; i += 2; continue; }
+    if (ch === '`') {
+      let run = 1;
+      while (source[i + run] === '`') run += 1;
+      const ticks = '`'.repeat(run);
+      let close = source.indexOf(ticks, i + run);
+      while (close !== -1 && source[close + run] === '`') close = source.indexOf(ticks, close + run + 1);
+      if (close !== -1) {
+        let code = source.slice(i + run, close);
+        if (/^ .*\S.* $/.test(code)) code = code.slice(1, -1);
+        flush(); nodes.push({ type: 'code', text: code }); i = close + run; continue;
+      }
+      text += ticks; i += run; continue;
+    }
+    if (ch === '*' || ch === '_') {
+      const double = source[i + 1] === ch;
+      const marker = double ? ch + ch : ch;
+      const close = findClose(source, marker, i + marker.length);
+      if (close !== -1) {
+        flush();
+        nodes.push({ type: double ? 'strong' : 'em', children: parseInline(source.slice(i + marker.length, close)) });
+        i = close + marker.length; continue;
+      }
+      text += marker; i += marker.length; continue;
+    }
+    text += ch; i += 1;
+  }
+  flush();
+  return nodes;
+}
+
+function findClose(source, marker, from) {
+  if (from >= source.length || /\s/.test(source[from])) return -1;
+  for (let i = from; i < source.length; i += 1) {
+    if (source[i] === '\\') { i += 1; continue; }
+    if (source[i] === '`') {
+      let run = 1;
+      while (source[i + run] === '`') run += 1;
+      const close = source.indexOf('`'.repeat(run), i + run);
+      if (close !== -1) { i = close + run - 1; continue; }
+    }
+    if (source.startsWith(marker, i) && i > from && !/\s/.test(source[i - 1])) {
+      if (marker.length === 1 && source[i + 1] === marker) { i += 1; continue; }
+      if (marker[0] === '_' && /\w/.test(source[i + marker.length] ?? '')) continue;
+      return i;
+    }
+  }
+  return -1;
+}
+
+/** Inline code that looks runnable: a shell prefix, an executable path, or a word with arguments. */
+export function commandLike(code) {
+  const text = String(code ?? '').trim();
+  if (!text) return false;
+  if (/^(!|\$|\.\/|\.\.\/|\/)/.test(text)) return true;
+  return /^[A-Za-z][\w.+-]*\s+\S/.test(text);
+}
+
+function defaultSelect(node) {
+  const doc = globalThis.document;
+  const selection = globalThis.getSelection?.() ?? doc?.getSelection?.();
+  if (!selection || typeof doc?.createRange !== 'function') return false;
+  const range = doc.createRange();
+  range.selectNodeContents(node);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
+
+/**
+ * Copy `text` from `node`: clipboard when the page may use it, otherwise select only the code.
+ * Resolves with 'clipboard', 'selected' or 'failed'.
+ */
+export async function copyCode(text, node, { clipboard = globalThis.navigator?.clipboard,
+  secure = globalThis.isSecureContext !== false, select = defaultSelect } = {}) {
+  if (secure && typeof clipboard?.writeText === 'function') {
+    try { await clipboard.writeText(text); return 'clipboard'; } catch { /* fall back to selection */ }
+  }
+  try { return select(node) ? 'selected' : 'failed'; } catch { return 'failed'; }
+}
+
+function copyButton(code, text, options) {
+  let timer = null;
+  const label = msg('chat.copy');
+  const node = el('button', { type: 'button', class: 'ds-btn ds-btn-secondary chat-copy', 'aria-label': msg('chat.copyLabel'),
+    on: { click: async () => {
+      const result = await copyCode(text, code, options);
+      if (result === 'failed') return;
+      node.textContent = msg('chat.copied');
+      clearTimeout(timer);
+      timer = setTimeout(() => { node.textContent = label; }, 2000);
+    } } }, label);
+  return node;
+}
+
+function renderInline(nodes, options) {
+  const out = [];
+  for (const node of nodes) {
+    if (node.type === 'text') out.push(node.text);
+    else if (node.type === 'strong') out.push(el('strong', null, ...renderInline(node.children, options)));
+    else if (node.type === 'em') out.push(el('em', null, ...renderInline(node.children, options)));
+    else if (node.type === 'code') {
+      const code = el('code', { class: 'chat-code-inline' }, node.text);
+      out.push(commandLike(node.text) ? el('span', { class: 'chat-code-command' }, code, copyButton(code, node.text, options)) : code);
+    }
+  }
+  return out;
+}
+
+function renderLines(lines, options) {
+  const out = [];
+  lines.forEach((line, index) => {
+    if (index) out.push(el('br'));
+    out.push(...renderInline(parseInline(line), options));
+  });
+  return out;
+}
+
+/** Render transcript text (already bounded and sanitized) as safe chat DOM. */
+export function renderChatMarkdown(text, options = {}) {
+  return el('div', { class: 'chat-message-text' }, ...parseChatMarkdown(text).map((block) => {
+    if (block.type === 'code') {
+      const code = el('code', null, block.text);
+      return el('div', { class: 'chat-code-block' }, el('pre', { class: 'chat-code' }, code), copyButton(code, block.text, options));
+    }
+    if (block.type === 'list') {
+      return el(block.ordered ? 'ol' : 'ul', { class: 'chat-list', start: block.ordered && block.start !== 1 ? block.start : null },
+        ...block.items.map((item) => el('li', null, ...renderLines(item, options))));
+    }
+    return el('p', null, ...renderLines(block.lines, options));
+  }));
+}
