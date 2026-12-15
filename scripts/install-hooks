@@ -45,14 +45,19 @@ compose() {
       function bad() { ok = 0; exit }
       BEGIN { ok = 1; state = "top"; nb = 0; nn = 0 }
       NR == 1 && /^#!/ { print "S" $0; next }
-      state == "top" && /^# --- BEGIN BEADS INTEGRATION v[0-9.]+ ---$/ {
+      state == "top" && $0 == "(" && !nb { state = "open"; next }
+      state == "open" && !/^# --- BEGIN BEADS INTEGRATION v[0-9.]+ ---$/ { bad() }
+      state ~ /^(top|open)$/ && /^# --- BEGIN BEADS INTEGRATION v[0-9.]+ ---$/ {
         if (nb++) bad(); state = "beads"; print "B" $0; next }
-      state == "beads" { print "B" $0; if ($0 ~ /^# --- END BEADS INTEGRATION v[0-9.]+ ---$/) state = "top"; next }
+      state == "beads" && /^# --- BEGIN / { bad() }
+      state == "beads" { print "B" $0; if ($0 ~ /^# --- END BEADS INTEGRATION v[0-9.]+ ---$/) state = "close"; next }
+      state == "close" && $0 == ") || exit $?" { state = "top"; next }
+      state == "close" { state = "top" }
       state == "top" && $0 == "# --- BEGIN NOGGING HOOK v1 ---" { if (nn++) bad(); state = "nogg"; next }
       state == "nogg" { if ($0 == "# --- END NOGGING HOOK ---") state = "top"; next }
       state == "top" && /^[ \t]*$/ { next }
       { bad() }
-      END { if (!ok || state != "top") print "X" }
+      END { if (!ok || (state != "top" && state != "close")) print "X" }
     ' "$file") || return 2
     [[ "$parsed" != *$'\n'X && "$parsed" != X ]] || return 2
     local line
@@ -68,7 +73,9 @@ compose() {
     esac
   fi
   printf '%s\n' "$shebang"
-  [[ -z "$beads" ]] || printf '%s' "$beads"
+  # The Beads block runs in a subshell: its own exit cannot skip Nogging's
+  # check, and only a nonzero result stops the hook.
+  [[ -z "$beads" ]] || printf '(\n%s) || exit $?\n' "$beads"
   nogg_block "$name"
 }
 
@@ -101,7 +108,9 @@ elif [[ "$(canon "$hooks_dir")" == "$(canon "$root/.beads/hooks")" ]]; then
   for n in "${names[@]}"; do
     f="$hooks_dir/$n"
     if [[ ! -f "$f" ]] || [[ "$(cat "$f")" != "${composed[$n]}" ]]; then
-      printf '%s\n' "${composed[$n]}" >"$f"
+      printf '%s\n' "${composed[$n]}" >"$f.nogg-tmp"
+      chmod 0755 "$f.nogg-tmp"
+      mv -f "$f.nogg-tmp" "$f"
     fi
     chmod 0755 "$f"
   done

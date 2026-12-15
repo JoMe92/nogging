@@ -135,6 +135,24 @@ before=$(snapshot "$a")
 check "extra code after a Beads block refuses" bash -c "! (cd '$a' && scripts/install-hooks) 2>/dev/null"
 check "that refusal changes nothing" test "$(snapshot "$a")" = "$before"
 
+printf '#!/bin/sh\n# --- BEGIN BEADS INTEGRATION v1.2.2 ---\n# --- BEGIN NOGGING HOOK v1 ---\n# --- END BEADS INTEGRATION v1.2.2 ---\n' \
+  >"$a/.beads/hooks/commit-msg"
+check "a nested marker inside the Beads block refuses" bash -c "! (cd '$a' && scripts/install-hooks) 2>/dev/null"
+printf '#!/usr/bin/env python3\n' >"$a/.beads/hooks/commit-msg"
+check "an unknown shebang refuses" bash -c "! (cd '$a' && scripts/install-hooks) 2>/dev/null"
+rm "$a/.beads/hooks/commit-msg"; ln -s /dev/null "$a/.beads/hooks/commit-msg"
+check "a symlinked hook refuses" bash -c "! (cd '$a' && scripts/install-hooks) 2>/dev/null"
+check "a symlinked hook is left in place" test -L "$a/.beads/hooks/commit-msg"
+
+# --- an exit 0 inside the Beads block cannot skip Nogging ------------------
+x=$(new_repo exitzero)
+sed -i 's/^echo "beads pre-commit".*/&\nexit 0/' "$x/.beads/hooks/pre-commit"
+check "exit-0 Beads block: install succeeds" bash -c "cd '$x' && scripts/install-hooks"
+echo a >"$x/a.txt"; git -C "$x" add a.txt
+export HOOK_LOG="$tmp/exitzero.log"; : >"$HOOK_LOG"
+check "exit-0 Beads block: a non-conforming commit is still refused" bash -c "! git -C '$x' commit -qm 'add a'"
+check "exit-0 Beads block: Nogging ran after Beads" test "$(head -2 "$HOOK_LOG")" = $'beads pre-commit\nnogging pre-commit'
+
 # --- custom hook path is left alone --------------------------------------
 c=$(new_repo custom)
 mkdir -p "$c/myhooks"; printf '#!/bin/sh\nexit 0\n' >"$c/myhooks/pre-commit"
