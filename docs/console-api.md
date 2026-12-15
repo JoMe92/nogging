@@ -150,9 +150,19 @@ The read-only nogg api chat <name> verb returns the transcript of one recorded
 supervised Orchestrator, Planning, Lead or specialist session running Claude,
 Codex or Pi as a common data.identity, data.first,
 data.messages, data.latest, data.cursor, data.floor and data.truncated shape.
-nogg api chat <name> --cursor N returns the bounded messages after that cursor,
-or data.reset: true with a fresh snapshot when the cursor is outside the
-retained window. Cursors are byte offsets within that exact transcript; the
+A snapshot also carries data.older: the cursor at or below which messages were
+left out, or null when the snapshot reaches the first message.
+nogg api chat <name> --cursor N returns the bounded messages after that cursor
+(data.gap: false). When N lies below data.older, it answers data.gap: true with
+a fresh snapshot, so the reader pages the missed range back before it treats
+anything as read; a cursor ahead of the transcript answers data.reset: true.
+nogg api chat <name> --before N returns one page (data.page: true) of at most
+50 messages whose cursor is at most N, oldest first, and data.older to continue
+from (null at the first message). A page reads backwards in 512 KiB chunks and
+at most 8 MiB per request; a page that runs out of budget returns fewer
+messages and a boundary to continue from, never skipping one. A boundary beyond
+the transcript answers data.reset: true with a snapshot; a negative or
+malformed one, or --cursor and --before together, is bad_cursor. Cursors are byte offsets within that exact transcript; the
 Console uses them only for this recorded session identity. Snapshots read at
 most 2 MiB of transcript history and return at most 100 messages. Each message
 is at most 12 KiB, has only sender, text and cursor, and excludes tool records.
@@ -171,8 +181,9 @@ or with any mismatch, fails closed as pi_identity_unverified. Reading a
 Planning, Lead or specialist conversation adds no sending: the Reply flow
 stays scoped to the Orchestrator.
 
-The Console routes /api/v1/chat/<name> and
-/api/v1/chat/<name>/events?cursor=N require login and accept GET only. They
+The Console routes /api/v1/chat/<name>,
+/api/v1/chat/<name>/events?cursor=N and /api/v1/chat/<name>/history?before=N
+require login and accept GET only. They
 call this API and return no raw runtime records. Unread cursors live in the
 browser's Console-scoped local storage; advancing one does not change runtime
 or Beads state.
