@@ -15,6 +15,7 @@ export class FakeNode {
   getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
   removeAttribute(name) { delete this.attrs[name]; }
   hasAttribute(name) { return name in this.attrs; }
+  focus() {}
   addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
   appendChild(child) { this.children.push(child); return child; }
   append(...nodes) { for (const node of nodes) this.children.push(typeof node === 'string' ? new FakeNode('#text', node) : node); }

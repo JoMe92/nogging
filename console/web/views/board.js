@@ -209,15 +209,20 @@ export function newTicketForm({ isClosed, onCreated }) {
       field({ id: 'new-ticket-priority', label: message('board.priority'), control: priority })),
     el('p', { class: 'new-ticket-actions ds-actions' }, create, cancel),
     status);
+  let isOpen = false;
   const show = (open) => {
+    const wasOpen = isOpen;
+    isOpen = open;
     form.hidden = !open;
     toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
       check();
       title.focus();
+    } else if (wasOpen) {
+      toggle.focus();
     }
   };
-  toggle.addEventListener('click', () => show(form.hidden));
+  toggle.addEventListener('click', () => show(!isOpen));
   cancel.addEventListener('click', () => show(false));
   for (const control of [title, description, type, priority]) control.addEventListener('input', check);
   form.addEventListener('submit', async (event) => {
