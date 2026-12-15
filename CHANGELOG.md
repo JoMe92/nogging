@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.21.0] - 2026-12-15
+
+### Added
+
+- Send messages from Console chat to Planner and Lead sessions with the existing protections, and choose recorded Orchestrator, Planner or Lead conversations. (CAG-002, CCU-003, PRs #778, #788)
+- Open Orchestrator chat from desktop navigation and the Console home page, with clear access states and safe next steps. (CCU-008, CCU-009, PRs #785, #786)
+
+### Fixed
+
+- Pass chat text to `nogg` through stdin without persisting it, and add coverage that scans logs for message text. (CCU-001, PRs #784, #787)
+- Explain the operator fix when Tailscale Serve denies access. (PR #782)
+
 ## [3.20.0] - 2026-12-14
 
 ### Added
