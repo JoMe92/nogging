@@ -273,3 +273,21 @@ test('The picked column survives a repaint and Reopen stays on the Closed card',
   const open = findAll(reset, (n) => n.tag === 'a').find((n) => /^Offen/.test(textOf(n)));
   fire(open, 'click');
 });
+
+test('Closing the new-ticket form returns keyboard focus to its toggle', async () => {
+  const { toggle, form } = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+  const title = prepare(form);
+  const focused = [];
+  title.focus = () => focused.push('title');
+  toggle.focus = () => focused.push('toggle');
+  const cancel = findAll(form, (n) => n.tag === 'button').find((n) => n.getAttribute('type') !== 'submit');
+  await fire(toggle, 'click');
+  assert.deepEqual(focused, ['title'], 'opening focuses the title');
+  await fire(cancel, 'click');
+  assert.ok(form.hasAttribute('hidden'));
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(focused, ['title', 'toggle'], 'Cancel returns focus to the toggle');
+  await fire(toggle, 'click');
+  await fire(toggle, 'click');
+  assert.deepEqual(focused, ['title', 'toggle', 'title', 'toggle'], 'closing by the toggle keeps focus there');
+});

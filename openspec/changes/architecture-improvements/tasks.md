@@ -14,6 +14,6 @@
 
 ## 3. Cover the Board's phone interactions
 
-- [ ] TASK-AIM-003 [standard] [~140 loc: mobile UX fix and coverage gap] At 360 CSS px, Board filters, reset, column selection, card actions and the new-ticket form stay operable; every interactive target is at least 44 CSS px high, including compact density, and closing the form returns keyboard focus to its toggle.
+- [x] TASK-AIM-003 [standard] [~140 loc: mobile UX fix and coverage gap] At 360 CSS px, Board filters, reset, column selection, card actions and the new-ticket form stay operable; every interactive target is at least 44 CSS px high, including compact density, and closing the form returns keyboard focus to its toggle.
   Evidence: `console/test/touch-targets.test.js:1-3,55-104` has seven tests and none for Board; `console/web/views/board.js:212-219` moves focus on open but not on close.
   Tests: small (phone-width target audit in regular and compact density; filter and column-picker behavior; new-ticket open/cancel focus scenario). Check: console/test/touch-targets.test.js, console/test/ticket-board.test.js, console/test/web.test.js
