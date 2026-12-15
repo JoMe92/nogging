@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.23.0] - 2026-12-15
+
+### Added
+
+- Make the selected conversation the primary full-height Console Chat surface, with a compact header, inline unread divider and docked composer. (CCL-001, PR #799)
+- Add unsigned screenshot review reports for the Console chat experience and chat-first layout. (PRs #796, #800)
+
+### Fixed
+
+- Keep the chat transcript between the header and dock on phones, open at the newest message, make jump-to-latest reliable, and avoid pulling readers back when they scroll up. (PR #801)
+
 ## [3.22.0] - 2026-12-15
 
 ### Added
