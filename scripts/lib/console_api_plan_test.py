@@ -107,6 +107,14 @@ class PlanReadTest(unittest.TestCase):
         self.assertNotIn("\r", text)
         self.assertIn("## Design\n\n", text)
 
+    def test_a_secret_across_the_cut_is_scrubbed_whole(self):
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        body = b"word " * ((plan.DOCUMENT_BYTES - 10) // 5) + token.encode() + b"\n" + b"tail " * 100
+        doc = plan.plan_data("board-filters", sources(change(**{"design.md": body})))["documents"][1]
+        self.assertTrue(doc["truncated"])
+        self.assertNotIn("ghp_A1b2", doc["text"])
+        self.assertNotIn(token[:10], doc["text"])
+
     def test_the_example_satisfies_the_schema(self):
         schema = json.loads((SCHEMAS / "plan.schema.json").read_text())
         example = json.loads((SCHEMAS / "examples/plan.json").read_text())

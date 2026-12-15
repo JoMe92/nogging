@@ -26,6 +26,8 @@ DOCUMENTS = ("proposal", "design", "tasks")
 SPEC_FILES = 50
 DOCUMENT_BYTES = 256 * 1024
 ANSWER_BYTES = 1024 * 1024
+# How much of one file is read before cleaning; four times the bound, so a cut never splits a secret.
+READ_BYTES = 4 * DOCUMENT_BYTES
 # Control and bidi characters except tab and newline; carriage returns go too.
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
 
@@ -61,10 +63,9 @@ def clean_text(raw: bytes, src: PlanSources) -> str:
     return CONTROL.sub("", src.scrub_secrets(src.redact(text)))
 
 
-def locate(change: Any, commit: str, src: PlanSources) -> tuple[str, bool, list[str]]:
-    """The change's directory, whether it is archived, and its file paths at `commit`."""
-    if not isinstance(change, str) or not CHANGE_NAME.fullmatch(change) or change == "archive":
-        raise UnknownChange(change)
+def locate(change: str, commit: str, src: PlanSources) -> tuple[str, bool, list[str]]:
+    """The change's directory, whether it is archived, and its file paths at `commit`; the name
+    is already checked by plan_data()."""
     for base, archived in ((ACTIVE, False), (ARCHIVE, True)):
         folder = f"{base}/{change}"
         paths = [p for p in src.names(commit, folder) if isinstance(p, str) and p.startswith(folder + "/")]
@@ -75,7 +76,7 @@ def locate(change: Any, commit: str, src: PlanSources) -> tuple[str, bool, list[
 
 def plan_data(change: Any, src: PlanSources) -> dict[str, Any]:
     """The `data` of `nogg api plan <change>`; raises UnknownChange."""
-    if not isinstance(change, str) or not CHANGE_NAME.fullmatch(change):
+    if not isinstance(change, str) or not CHANGE_NAME.fullmatch(change) or change == "archive":
         raise UnknownChange(change)
     commit = src.commit()
     if not isinstance(commit, str) or not COMMIT.fullmatch(commit):
@@ -89,17 +90,15 @@ def plan_data(change: Any, src: PlanSources) -> dict[str, Any]:
     truncated = len(specs) > SPEC_FILES
     budget, documents = ANSWER_BYTES, []
     for kind, capability, path in wanted:
-        raw = src.blob(commit, path, DOCUMENT_BYTES + 1)
-        size = len(raw)
+        # Clean first, cut after: a secret across the cut is still whole when the scrubber sees it.
+        # Only text far beyond the document bound is left unread, and none of it is ever kept.
+        raw = src.blob(commit, path, READ_BYTES)
+        cleaned = clean_text(raw, src).encode("utf-8")
         allowed = min(DOCUMENT_BYTES, budget)
-        kept = cut_utf8(raw, allowed)
-        cut = len(kept) < size
-        text = clean_text(kept, src)
-        encoded = len(text.encode("utf-8"))
-        if encoded > allowed:   # a scrubber's marker may be longer than what it replaced
-            text = cut_utf8(text.encode("utf-8"), allowed).decode("utf-8", errors="ignore")
-            cut = True
-        budget -= len(text.encode("utf-8"))
+        kept = cut_utf8(cleaned, allowed)
+        cut = len(kept) < len(cleaned) or len(raw) >= READ_BYTES
+        text = kept.decode("utf-8", errors="ignore")
+        budget -= len(kept)
         truncated = truncated or cut
         documents.append({"kind": kind, "capability": capability, "path": path[len(folder) + 1:],
                           "text": text, "truncated": cut})

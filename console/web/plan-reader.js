@@ -52,10 +52,10 @@ export const QUOTE_MAX = 1500;
  * words. Cut to the prefill's own limit.
  */
 export function commentText({ change, document, heading, body }) {
-  const passage = [...`${heading ? `${heading}\n` : ''}${String(body ?? '')}`.trim()].slice(0, QUOTE_MAX).join('');
-  const cut = passage.length < `${heading ? `${heading}\n` : ''}${String(body ?? '')}`.trim().length;
+  const whole = `${heading ? `${heading}\n` : ''}${String(body ?? '')}`.trim();
+  const passage = [...whole].slice(0, QUOTE_MAX).join('');
   const quoted = passage.split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
-  const text = `Kommentar zu ${document} von ${change}:\n\n${quoted}${cut ? '\n> …' : ''}\n\n`;
+  const text = `Kommentar zu ${document} von ${change}:\n\n${quoted}${passage.length < whole.length ? '\n> …' : ''}\n\n`;
   return [...text].slice(0, PREFILL_MAX).join('');
 }
 

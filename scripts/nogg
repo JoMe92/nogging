@@ -8779,23 +8779,18 @@ def console_plan_data(api, change, signals):
     import console_api_plan as plan
     home = ORCHESTRATOR_HOME
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
-    def git(*args, limit=1 << 20):
-        with subprocess.Popen(["git", "-C", str(home), *args], env=env, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL) as child:
-            try:
-                out = child.stdout.read(limit)
-                child.stdout.close()
-                code = child.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                raise RuntimeError("git did not answer in time")
-        if code and len(out) < limit:
+    def git(*args, limit=1 << 20, whole=False):
+        done = subprocess.run(["git", "-C", str(home), *args], env=env, capture_output=True,
+                              timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
             raise RuntimeError("git could not answer")
-        return out
+        if whole and len(done.stdout) > limit:
+            raise RuntimeError("the change's file list is too long")
+        return done.stdout[:limit]
     def commit():
         return git("rev-parse", "--verify", "--quiet", "refs/heads/develop^{commit}").decode().strip()
     def names(rev, prefix):
-        out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", prefix + "/", limit=4 << 20)
+        out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", prefix + "/", limit=4 << 20, whole=True)
         return [item for item in out.decode("utf-8", errors="replace").split("\0") if item]
     def blob(rev, path, limit):
         return git("cat-file", "blob", f"{rev}:{path}", limit=limit)
@@ -9874,6 +9869,10 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
             data = console_plan_data(api, name, signals)
         except plan.UnknownChange:
             print(json.dumps(api.envelope(error=plan.error_document(name), now=now_fn), ensure_ascii=False))
+            return 1
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": "local develop could not be read"},
+                                          now=now_fn), ensure_ascii=False))
             return 1
     elif verb == "evidence":
         import console_api_evidence as results

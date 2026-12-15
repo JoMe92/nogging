@@ -684,12 +684,15 @@ fetches. The `data` holds:
   out.
 
 Bounds: a change name is kebab case only (`[a-z0-9]` words joined by `-`); at most 50 spec files,
-256 KiB per document and 1 MiB for every text together; a document cut short is marked
+256 KiB per document and 1 MiB for every text together (counted in UTF-8 bytes of the texts,
+without the JSON around them); each text is cleaned before it is cut, so a secret at the cut is
+scrubbed whole; a document cut short is marked
 `truncated`, and once the answer's budget is spent later documents keep their entry with empty
 text. Every text passes the redactor and the secret scrubber, keeps newlines and tabs and loses
 every other control and bidi character; markup is returned as text and never interpreted. A
 malformed name, `archive`, or a name with no change on `develop` answers the error document
-`unknown_change` with exit 1. Schema: `plan.schema.json`.
+`unknown_change` with exit 1; a `develop` that cannot be read answers `source_error`. Schema:
+`plan.schema.json`.
 
 ## health
 
