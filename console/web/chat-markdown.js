@@ -222,3 +222,38 @@ export function renderChatMarkdown(text, options = {}) {
     return el('p', null, ...renderLines(block.lines, options));
   }));
 }
+
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+
+/**
+ * Split a document into its ATX-heading sections (the plan reader, TASK-CAX-004): `[{heading,
+ * level, body}]`, where the first section has `heading` null when text precedes the first heading.
+ * A `#` line inside a fenced code block is no heading. Pure: the parts are rendered through
+ * renderChatMarkdown(), so a heading's text and every body stay text nodes.
+ */
+export function splitHeadings(text) {
+  const sections = [];
+  let current = { heading: null, level: 0, lines: [] };
+  let fence = null;
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const marker = FENCE.exec(line);
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+    } else if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) {
+      fence = marker[1];
+    } else {
+      const heading = HEADING.exec(line);
+      if (heading) {
+        sections.push(current);
+        current = { heading: heading[2], level: heading[1].length, lines: [] };
+        continue;
+      }
+    }
+    current.lines.push(line);
+  }
+  sections.push(current);
+  return sections
+    .map(({ heading, level, lines }) => ({ heading, level, body: lines.join('\n').replace(/^\n+|\s+$/g, '') }))
+    .filter((section) => section.heading !== null || section.body);
+}

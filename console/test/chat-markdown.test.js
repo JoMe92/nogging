@@ -128,3 +128,17 @@ test('failedFrom memo: unmatched markers fail once and keep later text literal',
   const nodes = parseInline('_ x _ then **bold**');
   assert.deepEqual(nodes, [{ type: 'text', text: '_ x _ then ' }, { type: 'strong', children: [{ type: 'text', text: 'bold' }] }]);
 });
+
+// TASK-CAX-004: the plan reader splits a document at its headings; a `#` line in a code block is
+// no heading, and markup in a heading or a body stays text.
+test('a plan document splits at its headings and markup stays text', async () => {
+  const { splitHeadings } = await import('../web/chat-markdown.js');
+  const text = 'Intro line.\n\n## Why\n\nBecause <img src=x onerror=alert(1)>.\n\n```sh\n# not a heading\n```\n\n### 1. <b>One</b> ###\nBody.';
+  const sections = splitHeadings(text);
+  assert.deepEqual(sections.map((s) => [s.heading, s.level]), [[null, 0], ['Why', 2], ['1. <b>One</b>', 3]]);
+  assert.match(sections[1].body, /# not a heading/);
+  const root = renderChatMarkdown(sections[1].body);
+  assert.ok(tags(root).every((tag) => ALLOWED.has(tag)), 'no element beyond the safe subset');
+  assert.match(textOf(root), /<img src=x onerror=alert\(1\)>/);
+  assert.deepEqual(splitHeadings(''), []);
+});

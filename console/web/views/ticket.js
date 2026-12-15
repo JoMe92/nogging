@@ -34,6 +34,7 @@ import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
+import { planHref } from '../plan-reader.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
@@ -124,7 +125,8 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
   section.append(el('h3', null, message('ticket.change')),
     panel.change
       ? el('p', null, el('span', { class: 'plan-change' }, panel.change), ' ',
-        el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'))
+        el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'),
+        panel.onDevelop && planHref(panel.change) ? [' ', el('a', { class: 'plan-read-link', href: planHref(panel.change) }, message('plan.read'))] : null)
       : el('p', { class: 'detail-none' }, message('ticket.noChangeLinked')));
   if (panel.change) {
     const integration = panel.integration;
@@ -493,8 +495,12 @@ export function nextStepCard(ticket, { onHandToPlanner = null, onRelease = null,
     el('p', { class: 'stage-now' }, chip({ kind: 'status', value: ticket.status === 'closed' ? 'closed' : 'open',
       text: step.stage.label || message('ticket.unknownStage') })),
     el('p', { class: 'next-card-text' }, step.primary ? `${message('next.ownerTurn', { label: step.primary.label })} ` : '', step.summary));
+  // At plan review the plan is what the owner decides on, so the card links to the reader.
+  const planned = ticket.stage === 'plan-review' ? planPanel(ticket) : null;
+  const readPlan = planned?.change && planned.onDevelop ? planHref(planned.change) : null;
   if (step.primary && controls[step.primary.id]) {
     box.append(el('p', { class: 'ds-actions next-card-actions' }, controls[step.primary.id](),
+      readPlan ? [' ', el('a', { class: 'next-card-link plan-read-link', href: readPlan }, message('plan.read'))] : null,
       step.primary.id === 'accept' && reviewPanel(ticket).reject
         ? [' ', sectionLink('ticket-review', message('next.rejectBelow'))] : null));
   } else if (agents) {

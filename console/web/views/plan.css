@@ -1,0 +1,50 @@
+/* The plan reader: layout only. Every line wraps and a code block scrolls inside itself, so a phone
+   at 360 CSS pixels never scrolls the page sideways. Tabs, notices and states are the shared
+   components. */
+
+.plan-reader {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-source {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.plan-body,
+.plan-document {
+  min-width: 0;
+}
+
+.plan-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.plan-heading {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-comment {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+  padding: 0 var(--space-1);
+}
+
+.plan-reader .chat-message-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.plan-reader pre {
+  max-width: 100%;
+  overflow-x: auto;
+}

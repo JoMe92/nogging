@@ -194,3 +194,15 @@ test('The routing route needs a login and has no write method', async () => {
   assert.ok([404, 405].includes(mutating.status), `POST answered ${mutating.status}`);
   assert.equal((await get()).status, 200);
 });
+
+// TASK-CAX-004: the plan reader's address takes a kebab-case change and one of four tabs.
+test('#/plan/<change> opens the plan reader and a malformed change is not found', async () => {
+  const { parseRoute, sectionOf } = await import('../web/router.js');
+  assert.deepEqual(parseRoute('#/plan/board-filters'), { view: 'plan', params: { change: 'board-filters', tab: 'proposal' } });
+  assert.deepEqual(parseRoute('#/plan/2026-09-02-end-to-end?tab=specs'), { view: 'plan', params: { change: '2026-09-02-end-to-end', tab: 'specs' } });
+  assert.equal(parseRoute('#/plan/board-filters?tab=evil').params.tab, 'proposal');
+  for (const bad of ['#/plan/..%2Fx', '#/plan/Board', '#/plan/archive', '#/plan/a_b', '#/plan/a/b', '#/plan/%E0']) {
+    assert.equal(parseRoute(bad).view, 'not-found', bad);
+  }
+  assert.equal(sectionOf(parseRoute('#/plan/board-filters')), 'features');
+});
