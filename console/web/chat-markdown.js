@@ -76,8 +76,11 @@ function codeSpans(source) {
   } };
 }
 
+/** Deepest strong/em nesting parsed; markers deeper than this stay literal text. */
+export const MAX_INLINE_DEPTH = 8;
+
 /** Parse one line into inline nodes: text, code, strong, em. Unmatched delimiters stay text. */
-export function parseInline(source) {
+export function parseInline(source, depth = 0) {
   const spans = codeSpans(source);
   const failedFrom = new Map();
   const nodes = [];
@@ -98,7 +101,7 @@ export function parseInline(source) {
       }
       text += '`'.repeat(run); i += run; continue;
     }
-    if (ch === '*' || ch === '_') {
+    if ((ch === '*' || ch === '_') && depth < MAX_INLINE_DEPTH) {
       const double = source[i + 1] === ch;
       const marker = double ? ch + ch : ch;
       const from = i + marker.length;
@@ -106,7 +109,7 @@ export function parseInline(source) {
       if (close === -1) failedFrom.set(marker, Math.min(from, failedFrom.get(marker) ?? Infinity));
       if (close !== -1) {
         flush();
-        nodes.push({ type: double ? 'strong' : 'em', children: parseInline(source.slice(from, close)) });
+        nodes.push({ type: double ? 'strong' : 'em', children: parseInline(source.slice(from, close), depth + 1) });
         i = close + marker.length; continue;
       }
       text += marker; i += marker.length; continue;

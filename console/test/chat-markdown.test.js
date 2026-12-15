@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
-import { commandLike, copyCode, parseChatMarkdown, renderChatMarkdown } from '../web/chat-markdown.js';
+import { MAX_INLINE_DEPTH, commandLike, copyCode, parseChatMarkdown, parseInline, renderChatMarkdown } from '../web/chat-markdown.js';
 import { safeChatText } from '../web/chat.js';
 
 const ALLOWED = new Set(['div', 'p', 'br', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'span', 'button']);
@@ -83,4 +83,48 @@ test('a hostile 12 KiB line parses quickly and CRLF fences close', () => {
   assert.ok(performance.now() - started < 500, 'parse stays near-linear');
   assert.deepEqual(parseChatMarkdown('```\r\nls\r\n```\r\nafter'), [{ type: 'code', text: 'ls' }, { type: 'paragraph', lines: ['after'] }]);
   assert.equal(textOf(renderChatMarkdown('a `` 1` `` b')), 'a 1` b');
+});
+
+// SPEC-17frj: hostile inline input stays bounded and inert.
+const depthOf = (nodes) => Math.max(0, ...nodes.map((n) => (n.children ? 1 + depthOf(n.children) : 0)));
+
+test('inline emphasis nesting is capped and deeper markers stay text', () => {
+  const deep = '*'.repeat(40) + 'x' + '*'.repeat(40);
+  assert.ok(depthOf(parseInline(deep)) <= MAX_INLINE_DEPTH);
+  const huge = '**a '.repeat(3000) + 'z' + ' b**'.repeat(3000);
+  const nodes = parseInline(huge);
+  assert.ok(depthOf(nodes) <= MAX_INLINE_DEPTH);
+  const root = renderChatMarkdown(huge);
+  assert.equal(textOf(root).replace(/\*/g, '').length, huge.replace(/\*/g, '').length);
+});
+
+test('nested ******x****** renders bounded emphasis around x', () => {
+  const root = renderChatMarkdown('******x******');
+  assert.ok(textOf(root).includes('x'));
+  assert.ok(findAll(root, (n) => n.tag === 'strong' || n.tag === 'em').length > 0);
+  assert.ok(depthOf(parseInline('******x******')) <= MAX_INLINE_DEPTH);
+});
+
+test('javascript: and data: markdown links stay inert text', () => {
+  for (const source of ['[x](javascript:alert(1))', '[y](data:text/html,<script>alert(1)</script>)', '<a href="javascript:alert(1)">z</a>']) {
+    const root = renderChatMarkdown(safeChatText(source));
+    assert.ok(!tags(root).some((tag) => ['a', 'script', 'iframe'].includes(tag)), source);
+    for (const node of findAll(root, () => true)) assert.ok(!('href' in (node.attrs ?? {})), source);
+    assert.equal(textOf(root), source);
+  }
+});
+
+test('entity text such as &lt; is shown literally, not decoded', () => {
+  const source = '&lt;script&gt;alert(1)&lt;/script&gt; &#60;b&#62;';
+  const root = renderChatMarkdown(source);
+  assert.equal(textOf(root), source);
+  assert.ok(!tags(root).includes('script'));
+});
+
+test('failedFrom memo: unmatched markers fail once and keep later text literal', () => {
+  const lone = '*a '.repeat(20000);
+  assert.deepEqual(parseInline(lone), [{ type: 'text', text: lone }]);
+  // A failed marker of one kind must not suppress a later valid pair of another kind.
+  const nodes = parseInline('_ x _ then **bold**');
+  assert.deepEqual(nodes, [{ type: 'text', text: '_ x _ then ' }, { type: 'strong', children: [{ type: 'text', text: 'bold' }] }]);
 });
