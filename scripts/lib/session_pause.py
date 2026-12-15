@@ -337,3 +337,34 @@ def unproven_caller_refusal(own_ns: str | None, recorded: list[str | None], init
         return None
     return (f"this process runs in PID namespace {own_ns}, not the host's{named}, and no supervised "
             "session is proven for it") + remedy
+
+
+OVERFLOW_GID = 65534
+
+
+def initial_userns_evidence(uid_map: Any, self_link: Any, pid: int, has_ns_dir: bool,
+                            own_userns: Any, init_userns: Any, groups: Any) -> bool:
+    """Whether the readings agree this process runs in the initial user namespace (SPEC-u2xgj).
+
+    Defence in depth, not a boundary: a same-uid fence can write scripts/nogg and
+    .nogging/state directly. Each reading is its value, None (absent) or False (unreadable).
+    /proc readings can be masked by a fence that owns a mount namespace, so the kernel's
+    getgroups() is the cross-check: in a nested user namespace every supplementary group the
+    fence did not map reads as the overflow gid, and no mount can hide that. PID 1's user
+    namespace inode is compared too; it differs for a nested caller that sees the host's
+    /proc. A fence that mounts its own /proc shows its own root as PID 1, so equality proves
+    nothing. A host user who really is in group 65534 is refused (fail closed)."""
+    if self_link is not None and self_link != str(pid):
+        return False  # a /proc that is not this process's own
+    if groups is False or (groups and OVERFLOW_GID in groups):
+        return False
+    if own_userns and init_userns and own_userns != init_userns:
+        return False
+    if own_userns is False:
+        return False
+    if uid_map is None:
+        # A real procfs without uid_map: a kernel built without user namespaces.
+        return has_ns_dir and own_userns is None
+    if uid_map is False:
+        return False
+    return uid_map.split() == ["0", "0", "4294967295"]

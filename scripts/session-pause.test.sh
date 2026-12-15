@@ -117,4 +117,20 @@ rm -f "$plant"
 done
 if fenced timeout 120 "$nogg" loop tick >"$work/out" 2>&1; then ok "foreign namespace: the timer's loop tick succeeds"
 else bad "loop tick failed (exit $?)"; fi
+# The host's own timer tick (this runner, outside the unshare) keeps working while a fence has
+# planted a 0644 orchestrator record naming its own process and namespace (SPEC-u2xgj review).
+fenced python3 - "$plant" <<'PY'
+import json, os, sys
+pid = int(os.readlink("/proc/self"))
+start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+ns = os.readlink("/proc/self/ns/pid")
+json.dump({"name": "sf-planted", "role": "orchestrator", "agent": "claude", "state": "running",
+           "session_pid": pid, "session_pid_start": start, "session_pid_ns": ns, "launcher_pid_ns": ns,
+           "started_at": "2026-12-15T10:00:00+00:00"}, open(sys.argv[1], "w"))
+os.chmod(sys.argv[1], 0o644)
+PY
+if [[ "$(stat -c %a "$plant")" != 644 ]]; then bad "the planted record is not 0644"
+elif timeout 120 "$nogg" loop tick >"$work/out" 2>&1; then ok "host runner: loop tick succeeds beside a planted 0644 record"
+else bad "host loop tick failed beside a planted record (exit $?)"; fi
+rm "$plant"
 exit "$fail"

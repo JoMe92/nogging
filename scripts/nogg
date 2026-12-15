@@ -7954,20 +7954,29 @@ def _host_owned_file(path):
         return False
     return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
 def _in_initial_userns():
-    """True in the host's initial user namespace, which no fence can re-enter (SPEC-u2xgj).
-    A platform without /proc has none to be in; a /proc that is not this process's own (a
-    tmpfs or bind mounted over it from inside a fence) proves nothing and fails closed."""
+    """True when this process looks like it runs in the host's initial user namespace (SPEC-u2xgj).
+
+    DEFENCE IN DEPTH, NOT A BOUNDARY: a fence runs as the same uid and can write scripts/nogg
+    and .nogging/state directly, so it needs no forged answer here to act as the operator. This
+    heuristic only stops the cheap path of planting a session record. The /proc readings can
+    be masked by a fence that owns a mount namespace; getgroups() cannot, so it is the kernel's
+    cross-check (session_pause.initial_userns_evidence). Anything unreadable fails closed."""
     if not os.path.isdir("/proc"):
-        return True
-    try:
-        if os.readlink("/proc/self") != str(os.getpid()):
+        return True  # a platform without /proc has no user namespaces to be nested in
+    def read(fn):
+        try:
+            return fn()
+        except FileNotFoundError:
+            return None
+        except OSError:
             return False
-        return Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
-    except FileNotFoundError:
-        # A real procfs lacking uid_map: a kernel built without user namespaces.
-        return not os.path.exists("/proc/self/ns/user") and os.path.isdir("/proc/self/ns")
-    except OSError:
-        return False
+    return pause_module().initial_userns_evidence(
+        uid_map=read(lambda: Path("/proc/self/uid_map").read_text()),
+        self_link=read(lambda: os.readlink("/proc/self")), pid=os.getpid(),
+        has_ns_dir=os.path.isdir("/proc/self/ns"),
+        own_userns=read(lambda: os.stat("/proc/self/ns/user").st_ino),
+        init_userns=read(lambda: os.stat("/proc/1/ns/user").st_ino),
+        groups=read(os.getgroups))
 def refuse_fenced_orchestrator(record, purpose):
     """The Orchestration Agent and floor-lifted sessions are never fenced, so such a record
     proven by a caller in a nested user namespace was planted there (SPEC-u2xgj)."""

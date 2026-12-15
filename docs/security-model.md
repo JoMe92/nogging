@@ -47,6 +47,29 @@ Full access is not inherited permission to work outside the named change. An
 Orchestration Agent remains orchestrate-only unless the operator explicitly
 requests a single planning or code takeover.
 
+### Who counts as the operator: a heuristic, not a boundary
+
+`nogg pause`/`resume`, loop management and remote usage sync treat a caller
+with no proven supervised session as the operator only if it appears to run in
+the host's initial user namespace. An orchestrator or floor-lifted record that
+a caller inside a user namespace claims is refused too, because no shipped
+orchestrator profile runs fenced. The check reads `/proc/self/uid_map`, the
+user-namespace inodes of the caller and PID 1, and, as the cross-check a mount
+cannot mask, `getgroups()`: inside a fence every supplementary group it did not
+map reads as the overflow gid 65534. Anything unreadable fails closed. A host
+user who really is in group 65534, or who runs Nogging inside a rootless
+container, is therefore refused.
+
+This is **defence in depth, not a security boundary.** The OpenSpec fence
+mounts only `openspec/` read-only. A fenced session runs as the same uid and
+can write `scripts/nogg`, `.nogging/state` (session records, `pause.json`, the
+orchestrator lock) and the loops file directly, so it needs no forged answer
+from this check to change what the operator's commands do. The check only
+closes the cheap path of planting a 0644 session record that names the caller
+itself (SPEC-u2xgj). Making that state unwritable from a fence, by a read-only
+mount or a broker, is open planning work. The timer's `loop tick` does not run
+this check.
+
 ### Scheduled-loop approval
 
 Loop definitions can be committed with repository code or stored at a configured
