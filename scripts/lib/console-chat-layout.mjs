@@ -29,7 +29,9 @@ try {
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
   const header = el('header', { class: 'chat-header' },
-    el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, 'Chat')),
+    el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, 'Chat'),
+      el('nav', { class: 'chat-switcher chat-switcher-compact' },
+        el('select', { class: 'ds-select chat-switcher-select' }, el('option', {}, 'nogg-lead-spec-abc')))),
     el('div', { class: 'chat-header-bottom' }, el('p', { class: 'chat-status' }, 'Aktiv'),
       el('div', { class: 'chat-jump-slot' }, panel.jumps), el('a', { class: 'chat-details-link', href: '#' }, 'Details')));
   const body = el('div', { class: 'chat-body' }, panel.node,
@@ -62,6 +64,20 @@ try {
     covered: bubbles.filter((m) => hit(m.getBoundingClientRect())).length,
     rowInPanel: panel.node.querySelectorAll('.chat-jumps').length,
     startInHeader: header.querySelectorAll('.chat-jump-start').length });
+  // SPEC-nvcvi: header and jump controls are 44 px touch targets, and Zum Anfang stays on one line,
+  // clear of its neighbours, at every size.
+  const start = header.querySelector('.chat-jump-start');
+  const box = (n) => n.getBoundingClientRect();
+  const targets = ['.chat-switcher-select', '.chat-jump-start', '.chat-details-link'].map((s) => [s, header.querySelector(s)]);
+  const sr = box(start);
+  const lineHeight = parseFloat(getComputedStyle(start).lineHeight) || parseFloat(getComputedStyle(start).fontSize) * 1.6;
+  const range = document.createRange(); range.selectNodeContents(start);
+  const lines = new Set([...range.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size;
+  Object.assign(out, { targets: targets.map(([s, n]) => [s, Math.round(box(n).width), Math.round(box(n).height)]),
+    latestSize: Math.round(b.height), startLines: lines, startOverflow: start.scrollWidth > start.clientWidth + 1,
+    startClear: [header.querySelector('.chat-details-link'), header.querySelector('.chat-status')].every((n) => {
+      const r = box(n); return r.right <= sr.left || r.left >= sr.right || r.bottom <= sr.top || r.top >= sr.bottom; }),
+    headerInView: box(header).right <= innerWidth + 0.5 });
   // TASK-CCC-003: agent messages full width and frameless, owner messages compact on the right,
   // sender and time small and subdued in both.
   const list = document.querySelector('.chat-messages').getBoundingClientRect();
@@ -161,9 +177,13 @@ async function main() {
       assert.equal(r.startInHeader, 1, 'Zum Anfang is in the compact header');
       assert.ok(r.atBottomHidden, 'at the bottom the latest control is hidden');
       assert.ok(r.awayShown && r.inPane && r.inViewport, `away from the bottom it shows, reachable, in the pane: ${JSON.stringify(r)}`);
-      assert.ok(r.size[0] === r.size[1] && r.size[0] >= 32 && r.size[0] <= 48 && r.round === '50%', `small and round: ${JSON.stringify(r)}`);
+      assert.ok(r.size[0] === r.size[1] && r.size[0] >= 44 && r.size[0] <= 48 && r.round === '50%', `small and round: ${JSON.stringify(r)}`);
       assert.ok(r.widest > 0.6, `bubbles carry rendered text, so the overlap check means something: ${JSON.stringify(r)}`);
       assert.equal(r.covered, 0, 'the control covers no bubble');
+      for (const [selector, w, h] of r.targets) assert.ok(w >= 44 && h >= 44, `${selector} is a 44 px target at ${size}: ${w}x${h}`);
+      assert.ok(r.latestSize >= 44, `the latest control is 44 px at ${size}: ${r.latestSize}`);
+      assert.ok(r.startLines === 1 && !r.startOverflow, `Zum Anfang stays on one line at ${size}: ${JSON.stringify(r)}`);
+      assert.ok(r.startClear && r.headerInView, `Zum Anfang touches no neighbour and the header fits at ${size}: ${JSON.stringify(r)}`);
       assert.ok(r.reached && r.hiddenAfter, `it reaches the latest message and hides again: ${JSON.stringify(r)}`);
       assert.equal(r.cursor, 40, 'jumping does not change the read cursor');
       assert.ok(r.agentFull && r.agentFrameless, `agent messages are full width without a frame: ${JSON.stringify(r)}`);

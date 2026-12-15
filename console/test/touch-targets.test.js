@@ -134,3 +134,16 @@ test('Compact density keeps every Board target 44 px', () => {
   assert.doesNotMatch(compact, /--target|min-height/, 'compact density trims spacing only');
   assert.doesNotMatch(css('views/board.css'), /data-density/, 'the Board never overrides targets by density');
 });
+
+test('the Console chat header and jump controls are 44 px targets and Zum Anfang never wraps (SPEC-nvcvi)', () => {
+  for (const width of [PHONE, 432, 1280]) {
+    const at = rulesAt(width, ...SHARED, 'views/chat.css');
+    assertTarget(at, '.chat-details-link');
+    assert.equal(at('.chat-jump-start', 'min-height'), 'var(--target)', `Zum Anfang is 44 px high at ${width}`);
+    assert.equal(at('.chat-jump-start', 'white-space'), 'nowrap', `Zum Anfang stays on one line at ${width}`);
+    assert.equal(at('.chat-jump-slot', 'flex'), '0 0 auto', 'the jump slot is never squeezed into a wrap');
+    assert.equal(at('.chat-switcher-compact .chat-switcher-select', 'min-height'), 'var(--target)');
+    assert.equal(at('.chat-header-bottom', 'min-height'), 'var(--target)');
+    assert.equal(at('.chat-pane-wrap', '--chat-jump-size'), 'var(--target)', 'the latest control is 44 px');
+  }
+});
