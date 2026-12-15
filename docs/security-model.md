@@ -581,6 +581,18 @@ runs `git status`. So an entry reaches no caller that Git's configuration does
 not already reach. For a restricted Codex session the reach shrinks: it can
 write the Git directory but not `~/.cache`, where entries used to live.
 
+A same-uid session without OS isolation (Pi `restricted`, a Claude shell) can
+write the cache directory: the design does not claim otherwise. It holds
+because such a session can equally write what the cache only mirrors: the
+`scripts/nogg` and `scripts/lib` sources every caller runs, `.git/config` and
+the hooks. A planted entry therefore grants it nothing it lacks. The
+environment decides no trust: the only variable read is `NOGGING_BYTECODE_DIR`,
+which reaches only the setter's own children and is used only when the
+directory is the user's and mode 0700; no variable can turn a boundary entry
+point's cache back on. Every doubt (no Git directory, a foreign owner, group
+or other write, a link, a non-regular file, a read error) fails closed to a
+compile from source.
+
 **Boundary entry points compile from source.** Where that equivalence does not
 hold, the paths that run Git with hooks and `core.fsmonitor` turned off, no
 compiled file is read or written: the OpenSpec sandbox broker
