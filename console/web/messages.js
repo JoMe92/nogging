@@ -4,7 +4,7 @@ export const DEFAULT_LOCALE = 'de';
 
 const EN = Object.freeze({
   'nav.main': 'Main', 'nav.quick': 'Quick links', 'nav.close': 'Close menu', 'nav.menu': 'Menu',
-  'nav.planner': 'Planner', 'nav.inbox': 'Inbox', 'nav.reviews': 'Reviews', 'nav.queue': 'Queue and Roadmap',
+  'nav.planner': 'Ideen', 'nav.inbox': 'Inbox', 'nav.reviews': 'Reviews', 'nav.queue': 'Queue and Roadmap',
   'nav.agents': 'Agents', 'nav.delivery': 'Delivery and usage', 'nav.dashboard': 'Dashboard', 'nav.settings': 'Settings',
   'nav.design': 'Design', 'nav.devices': 'Devices',
   'nav.chat': 'Chat', 'nav.attention': 'Wartet auf dich', 'nav.work': 'Arbeit', 'nav.more': 'More',
@@ -156,6 +156,11 @@ const EN = Object.freeze({
   'planner.changed': 'changed ', 'planner.restore': 'Restore', 'planner.archive': 'Archive',
   'planner.searchTitle': 'Search drafts by title', 'planner.search': 'Search', 'planner.noArchived': 'No archived drafts',
   'planner.noDrafts': 'No drafts yet', 'planner.noMatch': 'Nothing matches that search.', 'planner.startNew': 'Start one with New chat.',
+  'idea.title': 'Neue Idee', 'idea.field': 'Was soll gebaut werden?',
+  'idea.hint': 'Nothing is created or sent until you choose one of the two buttons.',
+  'idea.plan': 'Mit dem Planer ausarbeiten', 'idea.ticket': 'Direkt als Ticket anlegen',
+  'idea.enrolFirst': 'Enrol or pair this device to work the idea out with the planner; the idea stays in the field. A ticket needs no enrolment.',
+  'idea.noStorage': 'This browser keeps no session storage, so the idea cannot be carried to the New ticket form.',
   'planner.newChat': 'New chat', 'planner.activeDrafts': 'Show active drafts', 'planner.archivedDrafts': 'Show archived drafts',
   'planner.showingNewest': 'Showing the newest {shown} of {total}. Search to find the others.',
   'planner.yourDevices': 'Your devices', 'planner.deviceNote': 'A pairing code works once, for five minutes. Revoking a device ends its access to these drafts at once; its login stays.',
@@ -691,7 +696,7 @@ const EN = Object.freeze({
 
 const DE = Object.freeze({
   'nav.main': 'Hauptmenü', 'nav.quick': 'Schnellzugriff', 'nav.close': 'Menü schließen', 'nav.menu': 'Menü',
-  'nav.planner': 'Planer', 'nav.inbox': 'Posteingang', 'nav.reviews': 'Prüfungen', 'nav.queue': 'Warteschlange und Roadmap',
+  'nav.planner': 'Ideen', 'nav.inbox': 'Posteingang', 'nav.reviews': 'Prüfungen', 'nav.queue': 'Warteschlange und Roadmap',
   'nav.agents': 'Agenten', 'nav.delivery': 'Auslieferung und Nutzung', 'nav.dashboard': 'Dashboard', 'nav.settings': 'Einstellungen',
   'nav.design': 'Design', 'nav.devices': 'Geräte',
   'nav.chat': 'Chat', 'nav.attention': 'Wartet auf dich', 'nav.work': 'Arbeit', 'nav.more': 'Mehr',
@@ -843,6 +848,11 @@ const DE = Object.freeze({
   'planner.changed': 'geändert ', 'planner.restore': 'Wiederherstellen', 'planner.archive': 'Archivieren',
   'planner.searchTitle': 'Entwürfe nach Titel durchsuchen', 'planner.search': 'Suchen', 'planner.noArchived': 'Keine archivierten Entwürfe',
   'planner.noDrafts': 'Noch keine Entwürfe', 'planner.noMatch': 'Keine passenden Einträge.', 'planner.startNew': 'Starte einen mit „Neuer Chat“.',
+  'idea.title': 'Neue Idee', 'idea.field': 'Was soll gebaut werden?',
+  'idea.hint': 'Es wird nichts angelegt oder gesendet, bevor du einen der beiden Knöpfe wählst.',
+  'idea.plan': 'Mit dem Planer ausarbeiten', 'idea.ticket': 'Direkt als Ticket anlegen',
+  'idea.enrolFirst': 'Melde dieses Gerät an oder kopple es, um die Idee mit dem Planer auszuarbeiten; die Idee bleibt im Feld. Ein Ticket braucht keine Anmeldung.',
+  'idea.noStorage': 'Dieser Browser hält keinen Sitzungsspeicher, daher kann die Idee nicht in das Formular „Neues Ticket“ übernommen werden.',
   'planner.newChat': 'Neuer Chat', 'planner.activeDrafts': 'Aktive Entwürfe anzeigen', 'planner.archivedDrafts': 'Archivierte Entwürfe anzeigen',
   'planner.showingNewest': 'Die neuesten {shown} von {total} werden angezeigt. Suche nach den anderen.',
   'planner.yourDevices': 'Deine Geräte', 'planner.deviceNote': 'Ein Kopplungscode ist einmalig und fünf Minuten gültig. Beim Widerruf verliert ein Gerät sofort den Zugriff auf diese Entwürfe; die Console-Anmeldung bleibt bestehen.',

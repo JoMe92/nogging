@@ -2,7 +2,7 @@
    colours and sizes are tokens.
      1024 px and up    a rail of --rail-width beside the page, collapsible with the header button
      768 to 1023 px    the same navigation as a drawer, opened with the header button
-     below 768 px      a bottom bar (Chat, Wartet auf dich, Arbeit, More) over one pane; More opens the drawer
+     below 768 px      a bottom bar (Chat, Wartet auf dich, Arbeit, Ideen, More) over one pane; More opens the drawer
    The header's Menu button is hidden below 768 px, where More does its job. */
 
 .app-shell { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
@@ -86,7 +86,9 @@
 .bottom-link { min-height: calc(var(--target) + var(--space-2)); }
 .bottom-link:hover { background: var(--hover); color: var(--text); }
 .bottom-link[aria-current] { border-top-color: var(--selected-border); background: var(--emphasis-bg); color: var(--emphasis-text); font-weight: var(--weight-bold); }
-.bottom-link .ds-badge { margin-left: var(--space-2); }
+.bottom-link .ds-badge { margin-left: var(--space-1); }
+/* Five entries share 320 px (64 px each): a label wraps to two lines instead of widening the bar. */
+.bottom-link { flex-wrap: wrap; padding: var(--space-1); font-size: var(--type-2); line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 
 /* ---- below 1024 px the navigation is a drawer over the page ---- */
 @media (max-width: 1023px) {

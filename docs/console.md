@@ -127,7 +127,8 @@ The desktop rail keeps its existing destinations and order. The phone's More dra
 (`#/`, `#/chat`, `#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
 available recorded Orchestration Agent transcript through the authenticated read-only chat API; if
 none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
-that transcript. **Planner** (`#/planner`, `#/planner/<id>`; see Planner) contains private drafts;
+that transcript. **Ideen** (the Planner section, named Ideen at every width: `#/planner`,
+`#/planner/<id>`, `#/planner/new?q=`; see Planner) opens with the "Neue Idee" form and contains private drafts;
 device pairing and revocation are on Devices and retain the same owner checks and server routes.
 The existing **Overview** (`#/cockpit`, the waiting list Wartet auf dich), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
@@ -136,8 +137,8 @@ The existing **Overview** (`#/cockpit`, the waiting list Wartet auf dich), **Fea
 **Settings** (`#/settings/…`). Inbox and Reviews are no destinations of their own: `#/inbox`,
 `#/inbox/<kind>/<ref>` and `#/reviews` open Wartet auf dich with the matching row expanded and keep
 it current. Every address that worked before still works. A detail page keeps its parent selected: a ticket keeps
-Features current, a session keeps Agents current, a named chat keeps Chat current, and Planner or
-Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
+Features current, a session keeps Agents current, a named chat keeps Chat current, Planner draft and
+new-idea links keep Ideen current, and Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
 `aria-current="true"` anywhere deeper. Login and unknown addresses select no section. The theme
 control is in the navigation drawer.
 
@@ -145,7 +146,7 @@ control is in the navigation drawer.
 | --- | --- |
 | 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
 | 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
-| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit and More. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details. More opens the drawer with Planner, Design, Settings, Devices and secondary pages, plus the theme control. |
+| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit, Ideen and Mehr. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details; Ideen opens `#/planner`. Mehr opens the drawer with Settings, Devices, Design, Delivery and usage, Dashboard, Queue and Roadmap and the other sections, plus the theme control. The five entries share 320 px (64 px each); a label wraps to two lines and every entry stays at least 44 px high, with no horizontal scroll. |
 
 The phone entries map to these destinations:
 
@@ -154,7 +155,8 @@ The phone entries map to these destinations:
 | Chat | `#/` or `#/chat` | `#/chat/<name>` recorded transcripts |
 | Wartet auf dich | `#/cockpit` | The waiting list, and the old `#/inbox`, `#/inbox/<kind>/<ref>` and `#/reviews` |
 | Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
-| More | Opens the navigation drawer | Planner, Design, Devices, Settings and other secondary pages |
+| Ideen | `#/planner` | `#/planner?archived=1`, `#/planner/<id>` drafts and the `#/planner/new?q=` new-idea form |
+| Mehr | Opens the navigation drawer | Design, Devices, Settings, Delivery and usage, Dashboard and other secondary pages |
 
 Console-owned labels and messages use the shared German catalog by default. A missing German
 message falls back to English; user and repository content such as task titles, Bead names, pull
@@ -173,7 +175,7 @@ Direct links retain their parent destinations as follows:
 | `#/session/<name>` | Agents | Arbeit |
 | `#/ticket/<id>` | Features | Arbeit |
 | `#/queue`, `#/roadmap`, `#/graph/<id>` | Queue and Roadmap | Arbeit |
-| `#/planner/<id>` | Planner | More |
+| `#/planner/<id>`, `#/planner/new` | Ideen | Ideen |
 | `#/devices` | Devices | More |
 | `#/settings/<page>` | Settings | More |
 
@@ -199,8 +201,8 @@ root selector tries recorded Orchestration Agent entries newest first and stops 
 read that succeeds. A failed session-list read, an empty orchestrator list, or unavailable
 transcripts all end in a safe empty state; none of those cases start an agent or create a chat.
 
-Planner and Devices are separate routes with distinct navigation parents. `#/planner` and
-`#/planner/<id>` keep Planner selected in the desktop rail and More selected in the phone bar.
+Planner and Devices are separate routes with distinct navigation parents. `#/planner`,
+`#/planner/<id>` and `#/planner/new` keep Ideen selected in the desktop rail and in the phone bar.
 `#/devices` keeps Devices selected in the drawer and More selected in the phone bar. Existing
 Settings sub-pages keep Settings selected, and `#/design` now selects Design under More. These
 selection rules apply to bookmarks and links opened directly, not just clicks made from the drawer.
@@ -2014,6 +2016,31 @@ At most 256 owner records are kept, active or not. When that limit is reached, e
 removes every owner record with no active device and no draft that has not changed for 24 hours
 (its newest device enrolment or revocation), and then goes ahead. An owner that holds a draft is
 never removed this way; old drafts go only by the draft retention rules.
+
+### Neue Idee
+
+The Planner section is named **Ideen** at every width. Its page opens with a **Neue Idee** form: one
+field, *Was soll gebaut werden?*, and two choices. Typing creates and sends nothing.
+
+- **Mit dem Planer ausarbeiten** creates one private draft through the existing
+  `POST /api/v1/planner/drafts` with a request id, titled from the idea's first line (at most 120
+  characters), and opens it at `#/planner/<id>` with the whole idea in the planning chat's composer,
+  unsent. A repeated press for the same idea sends the same request id and gets the same draft back.
+  With `console.planner_chat` off the draft opens with the idea kept in the composer's saved text and
+  the existing "chat is off" notice.
+- **Direkt als Ticket anlegen** opens the Board's existing **New ticket** form with the first line as
+  title and the idea as description; its limits, its **Create** confirmation and the `ticket.create`
+  action are unchanged, and no ticket exists before **Create**.
+- A device that is not enrolled sees the existing **Enrol this device** and pairing controls inside
+  the form; the typed idea stays in the field across the enrolment, and the planner choice opens
+  once the device is enrolled. The ticket choice needs no enrolment.
+
+**Prefill link.** `#/planner/new?q=<text>` opens the form with the field prefilled. The text is
+decoded once, its control and format characters (`\p{Cc}`, `\p{Cf}`, line and paragraph
+separators) are removed (a line feed is kept as a line break), it is cut to 2,000 characters and it
+is set as the field's text, never as markup. A prefill never creates a draft or a ticket and never
+sends a chat turn: each still needs the owner's press, and the ticket its confirmation. Draft ids
+are 32 hex characters, so `new` is never a draft.
 
 ### How it is kept
 

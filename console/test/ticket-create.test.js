@@ -201,3 +201,58 @@ test('a key whose action failed can start it again; a refused or done one cannot
   assert.equal(runner.submit(request).action.id, retried.action.id, 'a done action keeps its key');
   assert.equal(calls.length, 2);
 });
+
+test('the ticket choice opens the existing create form and nothing is created before its confirmation', async () => {
+  const { findAll, textOf, FakeNode } = await import('./helpers/fake-dom.js');
+  const { getView } = await import('../web/router.js');
+  await import('../web/views/planner.js');
+  const { newTicketForm } = await import('../web/views/board.js');
+  const { takeForTicket } = await import('../web/new-idea.js');
+  const calls = [];
+  const store = new Map();
+  const old = { window: globalThis.window, fetch: globalThis.fetch, crypto: globalThis.crypto };
+  const fetchStub = async (path, init = {}) => {
+    calls.push({ path, method: init.method ?? 'GET', body: init.body ?? null });
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (path === '/api/v1/planner/owner') return { status: 200, json: async () => ({ enrolled: false }) };
+    return { status: 202, json: async () => ({ action: { id: 'a1', state: 'done', message: 'created', result: { ticket: 'SPEC-new1' } } }) };
+  };
+  globalThis.window = { location: { hash: '#/planner' }, fetch: fetchStub, crypto: { randomUUID: () => 'u' },
+    sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } };
+  globalThis.fetch = fetchStub;
+  try {
+    const page = new FakeNode('main');
+    getView('planner').render(page, { archived: '0' });
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    const field = findAll(page, (n) => n.tag === 'textarea' && n.getAttribute('name') === 'idea')[0];
+    field.value = 'CSV-Export für Tickets\nAlle Spalten, UTF-8.';
+    for (const listener of field.listeners.input) listener({ target: field });
+    findAll(page, (n) => n.tag === 'button').find((n) => textOf(n) === 'Direkt als Ticket anlegen').listeners.click[0]();
+    assert.equal(globalThis.window.location.hash, '#/board', 'the Board and its New ticket form open');
+    assert.deepEqual(calls.filter((c) => c.method === 'POST'), [], 'choosing the ticket path creates nothing');
+
+    // The Board takes the idea once and opens its unchanged form filled in.
+    const handed = takeForTicket(globalThis.window.sessionStorage);
+    assert.deepEqual(handed, { title: 'CSV-Export für Tickets', description: 'CSV-Export für Tickets\nAlle Spalten, UTF-8.' });
+    assert.equal(takeForTicket(globalThis.window.sessionStorage), null, 'read once');
+    const creator = newTicketForm({ isClosed: () => false, onCreated: () => {} });
+    creator.prefill(handed);
+    assert.equal(creator.form.hidden, false);
+    const named = (name) => findAll(creator.form, (n) => n.getAttribute('name') === name)[0];
+    assert.equal(named('title').value, 'CSV-Export für Tickets');
+    assert.equal(named('description').value, 'CSV-Export für Tickets\nAlle Spalten, UTF-8.');
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'nothing is created before Create');
+    const [type, priority] = findAll(creator.form, (n) => n.tag === 'select');
+    Object.assign(type, { value: 'task' });
+    Object.assign(priority, { value: '2' }); // the fake DOM holds no select state
+    for (const listener of creator.form.listeners.submit) await listener({ preventDefault() {} });
+    const sent = calls.filter((c) => c.method === 'POST' && c.path.includes('/actions'));
+    assert.equal(sent.length >= 1, true, 'Create sends the existing ticket.create action');
+    assert.match(sent[0].path, /ticket\.create/);
+    assert.match(sent[0].body, /"title":"CSV-Export für Tickets"/);
+  } finally {
+    globalThis.window = old.window;
+    globalThis.fetch = old.fetch;
+    getView('planner').leave();
+  }
+});

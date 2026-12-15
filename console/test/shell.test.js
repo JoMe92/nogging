@@ -84,18 +84,18 @@ const attr = (node, name) => node.getAttribute(name);
 test('the shell has one main navigation with every parent, a bottom bar and the page', () => {
   const { shell, rail, bottom, main } = shellOf();
   assert.equal(attr(rail, 'aria-label'), 'Hauptmenü');
-  const railLabels = SECTIONS.map((s) => [({ overview: 'Übersicht', planner: 'Planer', inbox: 'Posteingang', reviews: 'Prüfungen',
+  const railLabels = SECTIONS.map((s) => [({ overview: 'Übersicht', planner: 'Ideen', inbox: 'Posteingang', reviews: 'Prüfungen',
     features: 'Funktionen', queue: 'Warteschlange und Roadmap', agents: 'Agenten', delivery: 'Auslieferung und Nutzung',
     dashboard: 'Dashboard', settings: 'Einstellungen', chat: 'Chat', design: 'Design', devices: 'Geräte' })[s.id], s.href]);
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), railLabels);
   // Inbox and Reviews left the rail and the drawer (TASK-CAX-001): their addresses open the waiting list.
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 8).map(textOf),
-    ['Übersicht', 'Planer', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
+    ['Übersicht', 'Ideen', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
     'the existing desktop rail order stays first');
   assert.ok(!SECTIONS.some((s) => s.id === 'inbox' || s.id === 'reviews'), 'no Inbox or Reviews destination');
   assert.equal(textOf(find(rail, (n) => attr(n, 'data-section') === 'chat')), 'Chat');
   assert.equal(attr(bottom, 'aria-label'), 'Schnellzugriff');
-  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Ideen', 'Mehr']);
   assert.ok(hasClass(find(rail, (n) => hasClass(n, 'nav-theme')), 'nav-theme'), 'theme control belongs to the drawer used by More');
   assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
   assert.equal(find(shell, (n) => n.tag === 'main'), main);
@@ -127,13 +127,55 @@ test('a ticket, a session and a settings page keep their parent selected in the 
   go('#/settings/routing');
   assert.deepEqual(current(), { sections: ['settings:true'], bottom: ['more'] });
   go('#/planner/0123456789abcdef0123456789abcdef');
-  assert.deepEqual(current(), { sections: ['planner:true'], bottom: ['more'] });
+  assert.deepEqual(current(), { sections: ['planner:true'], bottom: ['ideas'] });
   go('#/devices');
   assert.deepEqual(current(), { sections: ['devices:page'], bottom: ['more'] });
   go('#/');
   assert.deepEqual(current(), { sections: ['chat:page'], bottom: ['chat'] });
   go('#/design');
   assert.deepEqual(current(), { sections: ['design:page'], bottom: ['more'] });
+});
+
+test('each phone entry opens its destination and Planner and new-idea routes mark Ideen current', () => {
+  const built = shellOf({ value: false, phone: true });
+  const hrefs = Object.fromEntries(built.bottomItems.map((n) => [attr(n, 'data-bottom'), attr(n, 'href') ?? null]));
+  assert.deepEqual(hrefs, { chat: '#/chat', attention: '#/cockpit', work: '#/board', ideas: '#/planner', more: null });
+  assert.deepEqual(Object.fromEntries(Object.entries(hrefs).filter(([, h]) => h).map(([id, h]) => [id, parseRoute(h).view])),
+    { chat: 'chat', attention: 'cockpit', work: 'board', ideas: 'planner' });
+  const bottomOf = (hash) => {
+    built.setCurrent(parseRoute(hash), hash);
+    return built.bottomItems.filter((n) => attr(n, 'aria-current')).map((n) => `${attr(n, 'data-bottom')}:${attr(n, 'aria-current')}`);
+  };
+  assert.deepEqual(bottomOf('#/planner'), ['ideas:page']);
+  assert.deepEqual(bottomOf('#/planner?archived=1'), ['ideas:page']);
+  assert.deepEqual(bottomOf(`#/planner/${'a'.repeat(32)}`), ['ideas:true']);
+  assert.deepEqual(bottomOf('#/planner/new?q=Hallo'), ['ideas:true']);
+  for (const hash of ['#/settings', '#/devices', '#/design', '#/dashboard', '#/cockpit/delivery']) {
+    assert.deepEqual(bottomOf(hash).map((x) => x.split(':')[0]), ['more'], hash);
+  }
+  // Mehr keeps Settings, Devices, Design, Delivery and usage, Dashboard, Queue and Roadmap and the theme control.
+  const drawer = built.sectionLinks.map((n) => attr(n, 'href'));
+  for (const href of ['#/settings', '#/devices', '#/design', '#/cockpit/delivery', '#/dashboard', '#/queue']) assert.ok(drawer.includes(href), href);
+  assert.equal(attr(find(built.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
+  fire(built.bottomItems.find((n) => attr(n, 'data-bottom') === 'more'), 'click');
+  assert.equal(built.nav.state.drawerOpen, true, 'Mehr opens the drawer');
+});
+
+test('the five-entry bar has no horizontal scroll at 320 px', () => {
+  const at = rulesAt(320);
+  assert.equal(at('.app-bottom', 'display'), 'flex');
+  assert.equal(at('.app-bottom', 'left'), '0');
+  assert.equal(at('.app-bottom', 'right'), '0');
+  // Five equal shares of 320 px are 64 px; each shrinks to its share and wraps its label instead of widening the bar.
+  assert.equal(at('.bottom-link', 'flex'), '1 1 0');
+  assert.equal(at('.bottom-link', 'min-width'), '0');
+  assert.equal(at('.bottom-link', 'overflow-wrap'), 'anywhere');
+  assert.equal(at('.bottom-link', 'flex-wrap'), 'wrap');
+  assert.equal(at('.bottom-link', 'padding'), 'var(--space-1)', '4 px each side leaves 56 px for a label');
+  assert.equal(at('.bottom-link', 'min-height'), 'calc(var(--target) + var(--space-2))', 'every entry stays at least 44 px high');
+  assert.equal(at('.bottom-link', 'white-space'), undefined, 'no rule keeps a label on one line');
+  const longest = Math.max(...'Wartet auf dich'.split(' ').map((word) => word.length));
+  assert.ok(longest * 8 <= 56, 'the longest word fits its 56 px at about 8 px a character');
 });
 
 test('at 768 px the header button opens the drawer, moves the focus in and Escape returns it', () => {
@@ -296,10 +338,10 @@ test('at 1024 px the rail is a column beside the page, 216 px wide, and it can c
 test('phone More contains Chat, Design and Devices while a tablet drawer keeps desktop links', () => {
   const phone = shellOf({ value: false, phone: true });
   const labels = phone.sectionLinks.map(textOf);
-  assert.deepEqual(labels, ['Übersicht', 'Planer', 'Funktionen', 'Warteschlange und Roadmap',
+  assert.deepEqual(labels, ['Übersicht', 'Ideen', 'Funktionen', 'Warteschlange und Roadmap',
     'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen', 'Chat', 'Design', 'Geräte']);
   assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
-  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
+  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Ideen', 'Mehr']);
   assert.equal(attr(phone.bottomItems[0], 'href'), '#/chat', 'the phone Chat entry keeps its existing route');
 
   const tablet = shellOf({ value: false, phone: false });

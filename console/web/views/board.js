@@ -23,6 +23,7 @@ import { TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-sta
 import { readJson, freshnessText } from '../ticket-read.js';
 import { boardProgress } from '../board-progress.js';
 import { createViewPoller } from '../view-poller.js';
+import { takeForTicket } from '../new-idea.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
 import {
@@ -273,7 +274,13 @@ export function newTicketForm({ isClosed, onCreated }) {
     }
   });
   check();
-  return { toggle, form };
+  /** Open the form with an idea from Ideen (TASK-CAX-002): filled in, nothing sent. */
+  const prefill = ({ title: t, description: d }) => {
+    title.value = t;
+    description.value = d;
+    show(true);
+  };
+  return { toggle, form, prefill };
 }
 
 let stopPolling = null;
@@ -300,6 +307,9 @@ registerView('board', {
     });
     const acted = notice({ kind: 'info', class: 'plan-progress board-acted', 'aria-live': 'polite' });
     container.append(pageHeading(message('work.board'), { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
+    // An idea handed over by "Direkt als Ticket anlegen" opens the form filled in, once.
+    const handed = takeForTicket((() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })());
+    if (handed) creator.prefill(handed);
     let timer = null;
 
     // One act on a card: its ticket's controls are disabled until it ends; then the board is read
