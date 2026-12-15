@@ -606,9 +606,8 @@ and the OpenSpec mount fence is the wall for supervised sessions.
 **Residual.** A session that can write the Git directory can change what a
 later `nogg` call runs, as it can with Git's own configuration, and a planted
 entry cannot be told from a real one by looking at it. OS isolation (Codex
-`restricted`, or a VM or container) is what limits that write. This corrects
-`architecture-improvements-4` design Decision 2, which said the cache adds no
-trust boundary.
+`restricted`, or a VM or container) is what limits that write. The cache is therefore a
+trust boundary of its own, not one that adds nothing.
 
 ## The retired dashboard
 
