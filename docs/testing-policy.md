@@ -78,6 +78,16 @@ validator.
 A test never waits for a wall-clock delay. Inject the clock and advance it, or
 wait on the event itself with a bounded timeout. A fixed sleep is either too
 short, and the test is flaky, or too long, and the suite is slow.
+A test waits for an event with a generous deadline (seconds, enough for a
+cold start on a loaded host) and continues as soon as it appears, never a
+fixed short sleep.
+
+## A test stops what it starts
+
+A test that starts a process, a server or a stub's pane stops it before it
+ends, also when it fails. `scripts/test` stops and names what it can still
+find (`LEAK - …`, see [test control](test-control.md)), but it cannot find a
+process started with an emptied environment, and a leak line is a bug to fix.
 
 ## Keep the suite honest
 

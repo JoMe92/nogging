@@ -230,6 +230,11 @@ pull-request runs, and looks at up to three of them for a job whose name matches
 `testing.ci.job_pattern`, ignoring case. A job that was skipped or cancelled does not
 count; a job that failed does, because it proves the tests ran.
 
+Name the job that runs the tests, not a word you hope appears in it. The default
+`test` matches a job called `test` or `unit-tests`; this repository runs
+`scripts/test` in a job called `checks`, so its `.nogging/config.json` sets
+`"ci": {"job_pattern": "^checks$"}`. The shipped default stays `test`.
+
 | Result | `doctor` prints |
 | --- | --- |
 | tests ran | nothing |
@@ -299,6 +304,26 @@ clear the WARN after CI starts running tests, because the nightly run then skips
 
 To stop using it, disable the timer, then remove the worktree with `git worktree remove
 --force <main>-nightly`. `remove` names both.
+
+## Leftover processes and tmux
+
+`scripts/test` tags every process a test starts with `NOGGING_TEST_RUN_MARK` in its
+environment. When the test ends, the runner stops each process that still carries
+the test's mark and names them on one line after the test's result:
+
+```text
+LEAK - scripts/example.test.sh: stopped 1 process(es) it left running: 4242 sleep
+```
+
+The line changes neither the test's `PASS` or `FAIL` nor the run's exit code; a
+clean test prints none. The runner finds processes through `/proc`, so it finds
+none on a host without it (macOS), and it cannot find a process whose environment
+was emptied or rebuilt without the mark, such as a session the launcher starts
+with a scrubbed environment. A test still stops what it starts.
+
+Each test also gets its own `TMUX_TMPDIR` under the run's temporary root, and
+`TMUX` is unset, so no test lists or reaches the operator's tmux servers. A test
+that sets its own `TMUX_TMPDIR` keeps it.
 
 ## Exit codes
 

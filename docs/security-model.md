@@ -551,6 +551,76 @@ session can also change other worktrees' refs, hooks and config. The roots
 above narrow the working files, not the repository metadata; the mount fence
 for `openspec/` and the commit hooks remain the boundaries for that metadata.
 
+### Where compiled code lives
+
+`scripts/nogg` and its `scripts/lib` modules run through a launcher
+(`scripts/lib/nogg_launch.py`). The launcher can keep compiled code and
+rendered help in `<git-common-dir>/nogging/bytecode/`, the Git common
+directory of the repository that holds the running copy. It finds the
+repository by reading the running file's `.git`, its `gitdir:` line and
+`commondir`. It never uses `GIT_DIR`, `GIT_COMMON_DIR` or the working
+directory, and it starts no process. A test run uses its own private directory
+(`NOGGING_BYTECODE_DIR`), but only when that directory exists, belongs to the
+user and is mode 0700.
+
+**Who loads an entry.** Only a caller already at the lowest trust level
+(`NOGG_SESSION_AUTHORITY=restricted` or `CODEX_SANDBOX`) reads or writes the
+cache. Every other caller compiles from source on every call and never loads
+an entry another process wrote: the operator, the orchestrator, the Console
+service, a trusted session and an operator test run. Setting a variable only
+affects the setter's own child processes, so a session cannot make a
+higher-trust caller use the cache.
+
+Why not everyone: a restricted Codex session working in a linked worktree can
+write the Git common directory but not the main checkout's `scripts/`. Codex's
+`workspace-write` sandbox lets it read every file. A shared cache would let it
+plant code under the digest of the main checkout's `scripts/nogg`, and the
+Console or a trusted Lead would then run that code. An HMAC does not close
+this gap: a session that can read the key can forge an entry.
+
+**Authenticated entries.** Every entry carries an HMAC-SHA256 over its name
+(kind, interpreter tag, source digest) and its bytes, under a per-user key in
+`~/.local/state/nogging/bytecode.key`. That key is a mode 0600 file outside
+every Git directory and every Codex writable root. The restricted Claude
+profile denies `Read`, `Edit` and `Write` on it. An unauthenticated or forged
+entry is never run, nor is a genuine entry moved to another source's name. If
+the key is missing, has the wrong length, is a link, is readable or writable by
+anyone but the user, or cannot be created, the cache is off.
+
+**Fail closed.** Any problem means a compile from source. That covers a
+missing or read-only Git directory, a directory that someone other than the
+user owns or that group or others can write, a link, a non-regular file and a
+read error. `PYTHONDONTWRITEBYTECODE` turns the cache off. Nothing is read
+from or written to a `__pycache__` under `scripts/`: library modules always
+load through the launcher, and compiled files already in the working tree are
+ignored.
+
+**Write guard and boundary entry points compile from source.** These read and
+write no compiled file:
+
+- the Claude write guard (`scripts/hooks/pre-tool-use-openspec-guard`);
+- the OpenSpec sandbox broker (`scripts/openspec-sandbox`);
+- the commit hook's `nogg task-tick-check`;
+- every load in the session launcher (`scripts/session-launch`);
+- the Antigravity guard (`scripts/hooks/agy-guard`).
+
+Each load of `scripts/nogg` costs one compile, about 1 s on the delivery
+host. The two tool guards therefore never load `scripts/nogg` or the launcher:
+they compile only `scripts/lib/openspec_guard.py`, the boundary decision, from
+the path beside the hook, and write no compiled file. The CLI imports the same
+functions, so both take one decision. When the module is missing or fails to
+load, the Claude guard blocks with its boundary message and the Antigravity
+guard denies.
+
+**Residual.** A restricted session can still plant an entry, but only another
+restricted caller runs it, and that caller is already at the lowest trust
+level. Pi has no OS isolation, by documented decision (see the table of
+profiles). Its shell, like a restricted Claude session's shell, can read the
+key and write the Git directory, the sources and Git's own configuration.
+Against such a session the cache adds nothing the session could not already
+do. OS isolation (Codex `restricted`, or a VM or container) is what limits
+those writes.
+
 ## The retired dashboard
 
 The separate `nogg dashboard` web view is retired; its views are the Console's Dashboard page,

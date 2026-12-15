@@ -71,7 +71,12 @@ class HelpCacheKeyTest(unittest.TestCase):
         self.nogg.write_text("print('help')\n")
         self.module = root / "lib" / "family_cli.py"
         self.module.write_text("HELP = 'one'\n")
-        self.env = {"XDG_CACHE_HOME": str(root / "cache")}
+        # The launcher's private run directory (nogg_launch.run_dir): this copy is in no repository.
+        (root / "cache").mkdir(mode=0o700)
+        (root / "state").mkdir(mode=0o700)
+        # A restricted caller (the only one that uses the cache) with a stand-in key directory.
+        self.env = {"NOGGING_BYTECODE_DIR": str(root / "cache"), "NOGG_SESSION_AUTHORITY": "restricted",
+                    "XDG_STATE_HOME": str(root / "state")}
 
     def tearDown(self):
         self.dir.cleanup()

@@ -115,8 +115,6 @@ nogg.ROOT = linked
 nogg.CFG = {"session_state_dir": ".nogging/state/sessions"}
 nogg.STATE = main / ".nogging/state"
 nogg.ORCHESTRATOR_HOME = main
-nogg.PLANNING_LOCKS = locks
-nogg.SENTINEL = locks / "openspec.readonly"
 saved_env = {key: os.environ.get(key) for key in
              ("NOGG_SESSION_NAME", "NOGG_SESSION_ROLE", "NOGG_SESSION_ROOT")}
 os.environ.update(NOGG_SESSION_NAME=name, NOGG_SESSION_ROLE="planning", NOGG_SESSION_ROOT=str(main))
@@ -141,9 +139,8 @@ lock.write_text(json.dumps({"session_name": name, "session_root": str(repo),
     "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}))
 nogg.CFG = {"planning_lock_ttl_seconds": 7200, "session_state_dir": ".nogging/state/sessions"}
 nogg.STATE = repo / ".nogging/state"
-nogg.PLANNING_LOCKS = repo / ".nogging/locks"
-nogg.ORCHESTRATOR_LOCKS = nogg.PLANNING_LOCKS
-nogg.LOCKS = nogg.PLANNING_LOCKS
+nogg.ORCHESTRATOR_LOCKS = repo / ".nogging/locks"
+nogg.LOCKS = repo / ".nogging/locks"
 nogg.orchestrator_local_lock_note = lambda: None
 nogg.beads = lambda: []
 nogg.recover_base_branch = lambda: None

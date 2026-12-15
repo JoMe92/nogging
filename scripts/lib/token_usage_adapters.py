@@ -1,28 +1,46 @@
-"""Adapters and durable ingestion checkpoints for runtime token usage.
+"""Adapters for runtime token usage.
 
 Normalizes Claude and Codex transcripts and Pi session files into canonical
-usage_events facts.
-Handles repeated streaming snapshots, overlapping summaries, cache semantics,
-partial final lines, file rotation, crashes around checkpoints, and durable spooling.
+usage_events facts, handling repeated streaming snapshots, overlapping
+summaries and cache semantics. The Claude and Codex adapters can save and
+restore what they carry from line to line, so the collector's per-transcript
+cursor (token_usage_collect) resumes with the facts a full read gives.
 """
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import stat
-import tempfile
-import uuid
-
-from token_usage_store import Store, StoreError, fact, COUNTERS
 
 
-def now_iso():
-    return datetime.now(timezone.utc).isoformat()
+class _CarriedState:
+    """What an adapter carries from one transcript line to the next, as JSON,
+    so a usage cursor can resume mid-file with the facts a full read gives."""
+
+    CARRIED = ()
+
+    def carried_state(self):
+        state = {name: getattr(self, name) for name in self.CARRIED}
+        state['seen'] = [[source, event, value] for (source, event), value in self.seen.items()]
+        return state
+
+    def restore_state(self, state):
+        """Restore carried_state(); a malformed state raises ValueError."""
+        if not isinstance(state, dict) or not isinstance(state.get('seen'), list):
+            raise ValueError('malformed adapter state')
+        seen = {}
+        for item in state['seen']:
+            if not (isinstance(item, list) and len(item) == 3 and isinstance(item[2], dict)):
+                raise ValueError('malformed adapter state')
+            seen[(item[0], item[1])] = item[2]
+        for name in self.CARRIED:
+            if name in state:
+                setattr(self, name, state[name])
+        self.seen = seen
 
 
-class ClaudeAdapter:
+class ClaudeAdapter(_CarriedState):
     """Normalizes Claude Code assistant records and streaming snapshots."""
 
     def __init__(self):
@@ -182,8 +200,10 @@ class ClaudeAdapter:
         return ('usage_events', fact_dict)
 
 
-class CodexAdapter:
+class CodexAdapter(_CarriedState):
     """Normalizes Codex rollout records (token_usage_record) and tracks context."""
+
+    CARRIED = ('current_provider', 'current_model', 'current_effort', 'session_id')
 
     def __init__(self):
         self.current_provider = 'openai'
@@ -615,7 +635,8 @@ def resolve_pi_session_file(record, env=None, home=None):
 
 
 def read_source_lines(source_path, start_offset=0):
-    """Read complete lines from a file from start_offset.
+    """Read complete lines from a file from start_offset (kept for the
+    impact-benchmark usage helper; the collector streams with its own cursor).
 
     Returns (parsed_lines, new_offset, has_partial_tail) where:
     - parsed_lines is list of dicts from valid JSON lines
@@ -651,160 +672,3 @@ def read_source_lines(source_path, start_offset=0):
             current_offset += len(line_bytes)
 
     return parsed, current_offset, has_partial_tail
-
-
-class CheckpointManager:
-    """Manages durable per-source checkpoints."""
-
-    def __init__(self, state_root):
-        self.root = Path(state_root) / 'checkpoints'
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(self.root, 0o700)
-
-    def _path_for(self, source_path):
-        resolved = str(Path(source_path).resolve())
-        slug = hashlib.sha256(resolved.encode('utf-8')).hexdigest()
-        return self.root / f"{slug}.json"
-
-    def get(self, source_path):
-        p = self._path_for(source_path)
-        if not p.is_file():
-            return None
-        try:
-            return json.loads(p.read_text())
-        except (ValueError, OSError):
-            return None
-
-    def save(self, source_path, offset, inode, size, mtime_ns):
-        data = {
-            'source_path': str(Path(source_path).resolve()),
-            'offset': offset,
-            'inode': inode,
-            'size': size,
-            'mtime_ns': mtime_ns,
-            'updated_at': now_iso(),
-        }
-        target = self._path_for(source_path)
-        temp = target.with_suffix(f'.tmp.{os.getpid()}')
-        try:
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, 'w') as f:
-                f.write(json.dumps(data))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp, target)
-        except Exception:
-            if temp.exists():
-                temp.unlink(missing_ok=True)
-            raise
-
-    def check_rotation(self, source_path):
-        """Check if source file was rotated or truncated. Returns (start_offset, stat)."""
-        stat = os.stat(source_path)
-        cp = self.get(source_path)
-        if cp is None:
-            return 0, stat
-        # If inode changed or file size shrank below recorded offset, it was rotated/truncated
-        if cp.get('inode') != stat.st_ino or stat.st_size < cp.get('offset', 0):
-            return 0, stat
-        return cp.get('offset', 0), stat
-
-
-class SpoolManager:
-    """Durable spooling for allowlisted usage facts when Dolt is unavailable."""
-
-    def __init__(self, state_root):
-        self.root = Path(state_root) / 'spool'
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(self.root, 0o700)
-
-    def spool_batch(self, records, owners=None):
-        batch_id = f"batch_{int(datetime.now(timezone.utc).timestamp())}_{uuid.uuid4().hex[:12]}"
-        path = self.root / f"{batch_id}.json"
-        temp = path.with_suffix(f'.tmp.{os.getpid()}')
-        data = {'batch_id': batch_id, 'records': records, 'owners': owners or {}}
-        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'w') as f:
-            f.write(json.dumps(data))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp, path)
-        return path
-
-    def pending_batches(self):
-        return sorted(self.root.glob('batch_*.json'))
-
-    def drain(self, store):
-        """Replay and drain pending spooled batches into store."""
-        drained = 0
-        for batch_file in self.pending_batches():
-            try:
-                data = json.loads(batch_file.read_text())
-                records = data.get('records', [])
-                owners = data.get('owners', {})
-                store.append(records, owners)
-                batch_file.unlink(missing_ok=True)
-                drained += 1
-            except (ValueError, OSError, StoreError):
-                # Stop on error, preserve remaining spool files
-                break
-        return drained
-
-
-class Ingester:
-    """Orchestrates ingestion, checkpoints, adapters, and spooling."""
-
-    def __init__(self, store=None, state_root=None, device_id=None):
-        self.store = store
-        root = state_root or (store.root if store else None)
-        if not root:
-            raise ValueError('either store or state_root must be provided')
-        self.root = Path(root)
-        self.checkpoints = CheckpointManager(self.root)
-        self.spool = SpoolManager(self.root)
-        self.device_id = device_id or (store.device() if store else None)
-        self.claude_adapter = ClaudeAdapter()
-        self.codex_adapter = CodexAdapter()
-
-    def ingest_file(self, source_path, runtime, segment_id=None):
-        """Ingest new lines from source_path using the designated runtime adapter."""
-        source_path = Path(source_path).resolve()
-        if not source_path.is_file():
-            return {'status': 'missing', 'records': 0, 'diagnostics': []}
-
-        # Drain prior spooled batches if store is available
-        if self.store:
-            try:
-                self.spool.drain(self.store)
-            except StoreError:
-                pass
-
-        start_offset, stat = self.checkpoints.check_rotation(source_path)
-        records_data, new_offset, has_partial = read_source_lines(source_path, start_offset)
-
-        adapter = self.claude_adapter if runtime == 'claude' else self.codex_adapter
-        facts = []
-        for row in records_data:
-            fact_entry = adapter.parse_record(row, segment_id=segment_id)
-            if fact_entry:
-                facts.append(fact_entry)
-
-        spooled = False
-        if facts and self.store:
-            owners = {entry[1]['source_id']: self.device_id for entry in facts} if self.device_id else None
-            try:
-                self.store.append(facts, owners=owners)
-            except StoreError:
-                self.spool.spool_batch(facts, owners=owners)
-                spooled = True
-
-        # Advance checkpoint only up to complete consumed lines
-        self.checkpoints.save(source_path, new_offset, stat.st_ino, stat.st_size, stat.st_mtime_ns)
-
-        return {
-            'status': 'spooled' if spooled else 'success',
-            'records': len(facts),
-            'new_offset': new_offset,
-            'has_partial_tail': has_partial,
-            'diagnostics': list(adapter.diagnostics),
-        }

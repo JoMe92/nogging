@@ -12,7 +12,7 @@ branch and an `origin` remote: worktrees are allocated from a freshly fetched
 
 ```bash
 cd /path/to/your-repo
-npx github:JoMe92/nogging#v3.26.0 init --no-systemd
+npx github:JoMe92/nogging#v3.27.0 init --no-systemd
 ```
 
 `--no-systemd` skips the systemd units; leave it off only after reviewing the
@@ -28,7 +28,7 @@ provisions the whole stack — pinned to the versions in the
 [compatibility matrix](compatibility.md) — and then runs `init` for you:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.26.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.27.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`, for the same
@@ -44,7 +44,7 @@ Download the script first, then run it, to get a guided, Nogging-styled
 terminal wizard instead:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.26.0/scripts/bootstrap -o bootstrap
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.27.0/scripts/bootstrap -o bootstrap
 bash bootstrap
 ```
 
@@ -430,6 +430,31 @@ The complete support classification and evidence links are in the
 
 `core.hooksPath` itself is never changed. The
 `PreToolUse` OpenSpec guard in `.claude/settings.json` is unaffected.
+
+### What `doctor` says about the hooks
+
+`./scripts/nogg doctor` reads where Git takes its hooks from (honouring
+`core.hooksPath`) and prints nothing when all four Nogging hooks are present
+and current there. Its lines are a WARN or a NOTE, never a failure, and never
+change its exit code; it changes no hook file.
+
+- `WARN git hooks: Git does not run Nogging's <hooks> hook from <dir>` — the
+  hook is missing (only Git's `.sample` files, say) or, in `.beads/hooks`, has
+  no Nogging block. Run `./scripts/install-hooks`.
+- `WARN git hooks: Git reads hooks from core.hooksPath <dir>, where <hooks>
+  lacks the Nogging block` — another hooks path. Call Nogging's hooks from
+  there: in each of `pre-commit`, `commit-msg`, `pre-push` and `pre-rebase`,
+  add the block `scripts/install-hooks` composes (it starts with
+  `# --- BEGIN NOGGING HOOK v1 ---` and runs
+  `"$(git rev-parse --show-toplevel)/scripts/hooks/<name>" "$@" || exit $?`),
+  or clear `core.hooksPath` and rerun `scripts/install-hooks`.
+- `NOTE git hooks: installed <hooks> in <dir> differs from this checkout's
+  scripts/hooks/` — an older or edited copy. Rerun `./scripts/install-hooks`.
+- `NOTE git hooks: tracked .beads/hooks/<hooks> differs from its committed
+  version` — the composed hooks are not committed, so a checkout, reset, new
+  worktree or `bd hooks install` restores the Beads-only file without the
+  Nogging block. Commit the composed files (`git add .beads/hooks` and a
+  `chore:` commit), or rerun `scripts/install-hooks` after each such step.
 
 ## Cloud sessions
 

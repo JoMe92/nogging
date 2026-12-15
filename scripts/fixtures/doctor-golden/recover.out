@@ -1,0 +1,19 @@
+== Committed but not closed ==
+  (base 'main' does not resolve — scanning full HEAD history)
+
+== Claimed (in_progress) Beads ==
+  SPEC-b1 [session sf-lead-gone may still be running: confirm it ended (`session reap`) before adopting] task=TASK-BET-001 assignee=lead updated <AGE> ago
+
+== Materialized but uncommitted ==
+  gamma: tasks.md has uncommitted changes but has 1 mapped Bead(s)
+
+== Orphan Beads ==
+  SPEC-z1 maps missing task TASK-NONE-001
+
+== Crashed sessions ==
+  sf-lead-gone (bead SPEC-b1, role lead): record running but tmux session gone
+
+== Working tree ==
+  4 path(s) with uncommitted changes
+
+recover: 4 item(s) need attention: session-owned SPEC-b1, materialized-but-uncommitted gamma, orphan Bead, crashed session

@@ -127,7 +127,7 @@ with tempfile.TemporaryDirectory(prefix="nogg.", dir="/tmp") as directory:
             for name, value in neutral.items():
                 stack.enter_context(patch.object(nogg, name, return_value=value, create=True))
             stack.enter_context(patch.object(nogg, "tool_on_path", return_value=True))
-            stack.enter_context(patch.object(nogg, "SENTINEL", sentinel))
+            stack.enter_context(patch.object(nogg, "sentinel_path", return_value=sentinel))
             nogg.doctor()
         assert "WARN  tmux server PID 123 is sandboxed" in out.getvalue()
 

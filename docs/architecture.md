@@ -61,6 +61,22 @@ be closed. `archived` is an explicit Product Owner operation. The sync process
 does not archive, push, close Beads, create requirements, or interpret a
 discovery.
 
+### The CLI launcher
+
+`scripts/nogg` is a shell/Python polyglot that execs
+`scripts/lib/nogg_launch.py`. The launcher runs the CLI as `__main__`. For a
+caller at the lowest trust level only, it reuses a code object compiled once
+per source and interpreter. That code object is kept, with the `scripts/lib`
+modules and rendered help, in `<git-common-dir>/nogging/bytecode/` of the
+repository that holds the running copy, and each entry is authenticated with
+an HMAC under a per-user key. Every other caller compiles from source. The
+launcher reads or writes no `__pycache__` under `scripts/`. Entry points that
+load `scripts/nogg` as a module use `nogg_launch.load_module`, which compiles
+from source with the cache off: the Claude write guard, the sandbox broker,
+the session launcher and the Antigravity guard. `nogg task-tick-check` does
+the same. The trust argument is in
+[security-model.md](security-model.md#where-compiled-code-lives).
+
 ### Closed-Bead reconciliation
 
 The sync pass enumerates every mapped Bead whose status is `closed`, alongside
@@ -386,6 +402,8 @@ to an execution agent of any tool. Three parts:
   It is local state under `.nogging/locks/` (gitignored) and advisory to the
   guards below — not a file-mode change, so `git switch` / `merge` / `checkout`
   and the `sync` writer are unaffected by it.
+  It lives beside the planning lock in the main checkout's `.nogging/locks/`,
+  found from the current repository root each time it is written or removed.
 - **The per-session read-only root.** `scripts/nogg session launch` for a
   non-planning role, when no fresh planning lock is held, adds `openspec/` to
   the session's effective authority as read-only. A Claude session gets
@@ -408,6 +426,10 @@ to an execution agent of any tool. Three parts:
   edits). It is the fast in-model signal a Claude session sees before the
   sandbox would surface an `EACCES`; it does nothing for other tools, for `Bash`
   writes (`sed -i`, redirection, `git apply`), or when `jq` is missing.
+  The guard and the Antigravity guard (`scripts/hooks/agy-guard`) take this
+  decision from `scripts/lib/openspec_guard.py`, compiled from source beside
+  the hook on each call, never from `scripts/nogg`; the CLI imports the same
+  functions. A missing or broken module blocks the call.
 
 `scripts/nogg doctor` reports the boundary: `openspec write boundary: OPEN
 (planning session active, lock age Ns)` / `LOCKED` / `LOCKED (stale planning
@@ -542,7 +564,10 @@ the branch, or the commit by SHA and subject.
   the Beads block in that directory, so both run. Any other `core.hooksPath`
   is left unchanged with a warning, and no Nogging hook runs there; the CI
   `invariants` job is the authoritative backstop for branch and commit
-  discipline in that case. Without the hook nothing verifies writer authority at commit time:
+  discipline in that case. `nogg doctor` now says so: a missing hook, one
+  without the Nogging block, an outdated copy or an uncommitted composed
+  `.beads/hooks` file is a WARN or NOTE (never a failure).
+  Without the hook nothing verifies writer authority at commit time:
   `NOGGING_WRITER` is then as unchecked as it always was, and only review and
   the CI trailer rule see the commit.
 - **Server-side, PR-only.** The `invariants` job runs on `pull_request`, so a
