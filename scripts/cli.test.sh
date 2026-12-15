@@ -983,12 +983,13 @@ for (const relative of webFiles) {
   const recordedDigest = installedManifest.files[`console/web/${relative}`];
   const actualDigest = createHash('sha256').update(contents).digest('hex');
   if (recordedDigest !== actualDigest) throw new Error(`installed manifest does not record ${relative}`);
-  if (['.html', '.js', '.css', '.svg', '.png', '.woff2', '.txt'].includes(extname(relative))) {
+  if (['.html', '.js', '.css', '.svg', '.png', '.woff2', '.txt', '.webmanifest'].includes(extname(relative))) {
     const response = await get('/' + relative.split('/').map(encodeURIComponent).join('/'));
     if (response.status !== 200) throw new Error(`packed Console does not serve ${relative}: ${response.status}`);
     const served = Buffer.from(await response.arrayBuffer());
-    // The server stamps the installed version into index.html at startup.
-    if (relative !== 'index.html' && !contents.equals(served)) throw new Error(`served Console asset differs: ${relative}`);
+    // The server stamps the build into index.html and sw.js (its build id and shell list) at startup.
+    if (relative === 'sw.js' && (served.includes('__NOGGING_') || !served.includes('const BUILD = '))) throw new Error('served worker is not stamped');
+    if (relative !== 'index.html' && relative !== 'sw.js' && !contents.equals(served)) throw new Error(`served Console asset differs: ${relative}`);
   }
 }
 for (const verb of ['attention', 'health', 'usage', 'delivery', 'discoveries', 'release', 'roadmap']) {
