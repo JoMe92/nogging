@@ -168,14 +168,92 @@ def literal(value):
     return "CONVERT(X'%s' USING utf8mb4)" % str(value).encode('utf-8').hex()
 
 
+def tree_size(path):
+    """Bytes of every regular file under `path` (0 when it is missing)."""
+    total = 0
+    for base, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def compaction_due(size, state, threshold):
+    """Whether the store grew by more than `threshold` bytes since the size
+    recorded after the last compaction (0 when none is recorded)."""
+    return bool(threshold) and size - int(state.get('size_after') or 0) > threshold
+
+
 class Store:
     TIMEOUT = 120   # seconds per Dolt call unless a caller passes a tighter bound
+    GC_TIMEOUT = 3600       # a started compaction is never cut off by a pass budget
+    GC_DEFAULT_SECONDS = 60  # assumed duration while no compaction is recorded
 
     def __init__(self, checkout, resolve_repository):
         self.root = Path(resolve_repository(checkout)['state_dir']) / 'token-usage'
         self.database = self.root / 'database'
         self._lease_fds = ()
         self._deadline = None
+        self.compact_bytes = None     # token_usage_compact_mb in bytes; None never compacts
+        self.last_compaction = None   # the result of the latest automatic attempt, for the caller
+
+    def size(self):
+        return tree_size(self.database)
+
+    def compaction_state(self):
+        try:
+            value = json.loads((self.root / 'compaction.json').read_text())
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _save_compaction(self, state):
+        path = self.root / 'compaction.json'
+        temp = path.with_name(f'.compaction.{os.getpid()}.tmp')
+        temp.write_text(json.dumps(state, sort_keys=True))
+        os.replace(temp, path)
+
+    def _compact(self):
+        """`dolt gc` under the held collector lock. It keeps every commit; a
+        failure leaves the recorded size as it was and is returned, not raised."""
+        state = self.compaction_state()
+        before, started = self.size(), time.monotonic()
+        held, self._deadline = self._deadline, None
+        try:
+            self._dolt('gc', timeout=self.GC_TIMEOUT)
+        except StoreError as exc:
+            state['last_error'] = str(exc)
+            self._save_compaction(state)
+            return {'state': 'failed', 'size_before': before, 'error': str(exc)}
+        finally:
+            self._deadline = held
+        seconds = round(time.monotonic() - started, 3)
+        after = self.size()
+        self._save_compaction({'size_before': before, 'size_after': after, 'seconds': seconds,
+                               'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')})
+        return {'state': 'compacted', 'size_before': before, 'size_after': after, 'seconds': seconds}
+
+    def _maybe_compact(self):
+        """Compact past the threshold when the pass budget covers the last
+        compaction's duration; otherwise leave it to a later pass."""
+        if not self.compact_bytes:
+            return None
+        state, size = self.compaction_state(), self.size()
+        if not compaction_due(size, state, self.compact_bytes):
+            return None
+        need = float(state.get('seconds') or self.GC_DEFAULT_SECONDS)
+        if self._deadline is not None and self._deadline - time.monotonic() < need:
+            return {'state': 'deferred', 'size_before': size}
+        return self._compact()
+
+    def compact(self):
+        """Compact on request (`nogg token-usage compact`)."""
+        with self.locked():
+            if not (self.database / '.dolt').exists():
+                raise StoreError('no usage store to compact')
+            return self._compact()
 
     @contextmanager
     def bounded(self, deadline):
@@ -478,4 +556,6 @@ class Store:
             # working set. Replay must finish the durable history commit too.
             if self.query('SELECT * FROM dolt_status'):
                 self._commit('Append immutable usage facts')
+            # The facts are committed: a compaction result never fails the append.
+            self.last_compaction = self._maybe_compact()
             return len(statements)

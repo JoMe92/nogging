@@ -120,6 +120,28 @@ PY
   grep -q '^WARN .*usage import stalled: the oldest of 2 spooled batch(es) has waited 1d 1h' "$out" \
     && ok "doctor WARNs for a batch older than 24 hours" || bad "doctor WARNs for a batch older than 24 hours"
   rm -rf "$spool"
+
+  # --- compaction sizes in compact, status and doctor (TASK-AIT-001) -----------
+  if "$nogg" token-usage compact >"$out" 2>"$err" && grep -q '^usage store compacted: [0-9.]* MB -> [0-9.]* MB in ' "$out"; then
+    ok "compact prints the size before and after"; else bad "compact prints the size before and after"; fi
+  "$nogg" token-usage status --json >"$out" 2>"$err" || true
+  expect "status shows the size after the last compaction" "$(j 'd["compacted_size_bytes"] == d["size_bytes"] > 0')" True
+  "$nogg" token-usage status >"$out" 2>"$err" || true
+  grep -q '^  size: .* MB on disk, after last compaction .* MB' "$out" && ok "status text shows the sizes" \
+    || bad "status text shows the sizes"
+  "$nogg" doctor >"$out" 2>&1 || true
+  ! grep -q 'token-usage compact' "$out" && ok "doctor is silent below four times the threshold" \
+    || bad "doctor is silent below four times the threshold"
+  python3 - "$root/.nogging/config.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1])); cfg["token_usage_compact_mb"] = 0.0001
+json.dump(cfg, open(sys.argv[1], "w"), indent=2)
+PY
+  echo '{"size_after": 0}' >"$root/.nogging/state/token-usage/compaction.json"
+  "$nogg" doctor >"$out" 2>&1 || true
+  grep -q '^NOTE .*more than four times token_usage_compact_mb.*run `nogg token-usage compact`' "$out" \
+    && ok "doctor names the compact command past four times the threshold" \
+    || bad "doctor names the compact command past four times the threshold"
 fi
 
 exit "$fail"

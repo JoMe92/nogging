@@ -174,6 +174,7 @@ class Collector:
         self.store = store
         self.root = Path(root or store.root) / 'collector'
         self.drain_ran = False
+        self.compactions = []   # automatic compaction results of this collector's passes
 
     def _dir(self, *parts):
         path = self.root.joinpath(*parts)
@@ -349,7 +350,7 @@ class Collector:
         except (ValueError, OverflowError, OSError):
             return None
 
-    def drain(self, budget_seconds):
+    def drain(self, budget_seconds, tick=None):
         """Import spooled batches, oldest first, until the budget ends. The budget
         bounds the whole pass: store setup and every Dolt call, the first batch
         included. An outage stops the drain with batches retained and counted
@@ -365,9 +366,9 @@ class Collector:
         deadline = time.monotonic() + budget_seconds
         bounded = getattr(self.store, 'bounded', None)
         with bounded(deadline) if bounded else nullcontext():
-            return self._drain(batches, deadline)
+            return self._drain(batches, deadline, tick)
 
-    def _drain(self, batches, deadline):
+    def _drain(self, batches, deadline, tick=None):
         imported, error = 0, None
         try:
             self.store.initialize()
@@ -396,6 +397,10 @@ class Collector:
             owners = data.get('owners') or None
             try:
                 imported += self.store.append(records, owners)
+                compaction = getattr(self.store, 'last_compaction', None)
+                if compaction:
+                    self.compactions.append(compaction)
+                    self.store.last_compaction = None
             except StoreBudgetSpent:
                 break   # the pass ended, not the batch: keep it, count nothing
             except StoreUnavailable as exc:
@@ -444,8 +449,52 @@ class Collector:
             attempts.pop(batch.name, None)
             stalls.pop(batch.name, None)
             batch.unlink()
+            if tick:
+                tick(imported)
         save()
         return imported, error
+
+    def drain_all(self, progress=None, interval=10.0, clock=time.monotonic, lock_timeout=5.0):
+        """`collect --drain`: import until the spool is empty, an outage (or a
+        pass that imports nothing) stops it, or the operator interrupts it.
+        Every rule of drain() holds; progress(imported, pending, seconds) is
+        called at most once per `interval` seconds. An interrupt loses nothing:
+        each batch is one transaction and leaves the spool only once imported."""
+        with self.locked(lock_timeout):
+            start = clock()
+            state = {'imported': 0, 'last': start, 'pass': 0}
+
+            def tick(now_imported):
+                state['pass'] = now_imported
+                if progress and clock() - state['last'] >= interval:
+                    state['last'] = clock()
+                    progress(state['imported'] + now_imported, self.pending()['spooled_batches'],
+                             state['last'] - start)
+
+            error, interrupted = None, False
+            try:
+                while True:
+                    before = self.pending()['spooled_batches']
+                    if not before:
+                        break
+                    state['pass'] = 0
+                    imported, error = self.drain(float('inf'), tick)
+                    state['pass'] = 0
+                    state['imported'] += imported
+                    if error or (not imported and self.pending()['spooled_batches'] >= before):
+                        break
+            except KeyboardInterrupt:
+                interrupted = True
+                state['imported'] += state['pass']   # the batches imported before the interrupt
+            now = dt.datetime.now(dt.timezone.utc)
+            status = self._read(self.root / 'status.json', {})
+            status.update(self.pending(), last_collection_at=iso(now), last_error=error)
+            if error is None and not interrupted:
+                status['last_success_at'] = iso(now)
+            self._write(self.root / 'status.json', status)
+            return {'imported': state['imported'], 'error': error, 'interrupted': interrupted,
+                    'seconds': round(clock() - start, 3), 'compactions': list(self.compactions),
+                    **self.pending()}
 
     def pending(self):
         batches = sorted(self._dir('spool').glob('*.json'))
@@ -493,4 +542,6 @@ class Collector:
                 status['last_success_at'] = iso(now)
             self._write(self.root / 'status.json', status)
             report.update(imported=imported, error=error, **self.pending())
+            if self.compactions:
+                report['compactions'] = list(self.compactions)
             return report

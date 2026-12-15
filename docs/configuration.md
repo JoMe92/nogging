@@ -110,6 +110,7 @@ and the Console never writes it. See [Console](console.md#releasing-a-plan).
 | `usage_gate` | object | see [the block below](#usage_gate) | Admission control that refuses or warns on launches near a usage window. |
 | `token_usage_remote` | string | `origin` | Git remote that `token-usage sync` uses. See [Token usage](token-usage.md). |
 | `token_usage_drain_seconds` | number | `20` | Time budget, in seconds, for collecting session usage in one pass. |
+| `token_usage_compact_mb` | number | `128` | Growth, in MB, of the local usage store since its last compaction after which a collection compacts it (`dolt gc`); `nogg doctor` notes four times this. `nogg token-usage compact` compacts on request and `nogg token-usage collect --drain` empties the spool (operator or orchestrator only). |
 | `token_usage_refresh_seconds` | number | `300` | Minimum seconds between bounded usage refreshes of a live session during supervision. |
 | `token_usage_refresh_drain_seconds` | number | `5` | Time budget, in seconds, for one such refresh. |
 | `token_usage_query_timeout_seconds` | number | `30` | Time limit, in seconds, for each local Dolt query behind `token-usage report`, `session`, `export`, `import` and `status`. A busy or very large store then fails with a clear error instead of hanging. |
