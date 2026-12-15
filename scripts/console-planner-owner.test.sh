@@ -124,6 +124,9 @@ got="$(call "$port" "$phone" GET /api/v1/planner/drafts)"
 expect "$got" 403 "a signed-in device without a pairing grant lists drafts"
 [[ "$(field "$got" 'd.error.code')" == owner_required ]]
 expect "$(call "$port" "$phone" GET "/api/v1/planner/drafts/$draft")" 403 "a signed-in device without a pairing grant reads a draft"
+got="$(call "$port" "$phone" GET /api/v1/planner/owner/waiting)"
+expect "$got" 403 "a signed-in device without a pairing grant reads the waiting dismissals"
+[[ "$(field "$got" 'd.error.code')" == owner_required ]]
 echo "ok   - planner owner: a second device signed in without a pairing grant cannot enumerate chats"
 
 got="$(call "$port" "$laptop" POST /api/v1/planner/owner/pair-code)"

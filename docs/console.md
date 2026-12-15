@@ -2025,7 +2025,7 @@ downgrade never misreads newer data.
 ### Routes
 
 Every route needs the login. Every `POST` also needs an `Origin` of the Console, a JSON body and the
-session's `X-Nogg-Csrf` token; every route below `owner/devices` and `drafts` also needs the owner
+session's `X-Nogg-Csrf` token; every route below `owner/devices`, `owner/waiting` and `drafts` also needs the owner
 cookie, and takes the owner only from it. The shapes are in
 `schemas/console-api/v1/planner.schema.json`, with an example in each definition.
 
@@ -2037,6 +2037,9 @@ cookie, and takes the owner only from it. The shapes are in
 | `POST /api/v1/planner/owner/pair` `{"code", "label"}` | `201`, sets the owner cookie; `401 bad_code`, `429 too_many_attempts` |
 | `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
 | `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
+| `GET /api/v1/planner/owner/waiting` | `{"entries": [{"key", "revision", "until", "at"}]}`, the owner's dismissed (`until` null) and deferred rows of Wartet auf dich, oldest first |
+| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, the oldest dropped first; `400 bad_request`, `413 too_large` store nothing |
+| `POST /api/v1/planner/owner/waiting/restore` `{"key"}` | `{"entries"}` without that row |
 | `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
 | `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |
 | `GET /api/v1/planner/drafts/<id>` | `{"draft"}`; `404 unknown_draft` for another owner's draft |

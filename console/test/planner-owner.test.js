@@ -410,6 +410,64 @@ test('routes: CSRF, login and replay refusals; revoking a device ends its access
   assert.equal(laptop.cookie, null);
 });
 
+test('two paired devices of one owner see the same dismissal and another owner does not', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  const phone = device(port, 'session-phone');
+  const stranger = device(port, 'session-stranger');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const { body: { code } } = await laptop.post('/api/v1/planner/owner/pair-code', {});
+  assert.equal((await phone.post('/api/v1/planner/owner/pair', { code })).status, 201);
+  await stranger.post('/api/v1/planner/owner/enrol', {});
+
+  const dismissed = await laptop.post('/api/v1/planner/owner/waiting/dismiss', { key: 'bead:SPEC-abc', revision: 'r1' });
+  assert.equal(dismissed.status, 200);
+  const deferred = await laptop.post('/api/v1/planner/owner/waiting/dismiss', { key: 'ticket:42', revision: 'review', until: '2026-12-13T08:00:00Z' });
+  assert.equal(deferred.body.entries.length, 2);
+  const seen = (await phone.get('/api/v1/planner/owner/waiting')).body.entries;
+  assert.deepEqual(seen.map((e) => [e.key, e.revision, e.until]), [
+    ['bead:SPEC-abc', 'r1', null], ['ticket:42', 'review', '2026-12-13T08:00:00.000Z'],
+  ]);
+  assert.deepEqual((await stranger.get('/api/v1/planner/owner/waiting')).body.entries, []);
+  // A restore on the phone shows the row again on the laptop.
+  assert.equal((await phone.post('/api/v1/planner/owner/waiting/restore', { key: 'bead:SPEC-abc' })).status, 200);
+  assert.deepEqual((await laptop.get('/api/v1/planner/owner/waiting')).body.entries.map((e) => e.key), ['ticket:42']);
+});
+
+test('a dismissal without owner cookie, with a foreign Origin, without CSRF token or over the bound is refused and stores nothing', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  const unenrolled = device(port, 'session-other');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const origin = `http://127.0.0.1:${port}`;
+  const entry = { key: 'bead:SPEC-abc', revision: 'r1' };
+  const raw = (headers) => fetch(`${origin}/api/v1/planner/owner/waiting/dismiss`, {
+    method: 'POST', body: JSON.stringify(entry),
+    headers: { 'x-test-session': 'session-laptop', 'content-type': 'application/json', cookie: laptop.cookie, ...headers },
+  });
+
+  const noOwner = await unenrolled.post('/api/v1/planner/owner/waiting/dismiss', entry);
+  assert.equal(noOwner.status, 403);
+  assert.equal(noOwner.body.error.code, 'owner_required');
+  assert.equal((await unenrolled.get('/api/v1/planner/owner/waiting')).body.error.code, 'owner_required');
+  const foreign = await raw({ origin: 'https://evil.example', 'x-nogg-csrf': csrfToken(SECRET, 'session-laptop') });
+  assert.equal(foreign.status, 403);
+  const noCsrf = await raw({ origin });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await noCsrf.json()).error.code, 'csrf_required');
+  const tooLarge = await laptop.post('/api/v1/planner/owner/waiting/dismiss', { key: 'bead:SPEC-abc', revision: 'x'.repeat(5000) });
+  assert.equal(tooLarge.status, 413);
+  assert.equal(tooLarge.body.error.code, 'too_large');
+  const badKey = await laptop.post('/api/v1/planner/owner/waiting/dismiss', { key: '../etc', revision: 'r1' });
+  assert.equal(badKey.status, 400);
+  assert.equal(badKey.body.error.code, 'bad_request');
+  const badTime = await laptop.post('/api/v1/planner/owner/waiting/dismiss', { key: 'bead:x', revision: 'r1', until: 'soon' });
+  assert.equal(badTime.status, 400);
+  assert.deepEqual((await laptop.get('/api/v1/planner/owner/waiting')).body, { entries: [] });
+});
+
 test('routes: too many failed pairing codes are refused for a while', async () => {
   const where = project();
   let now = NOW;
@@ -646,7 +704,7 @@ function conforms(schema, value, defs, where = '$') {
 test('the planner contract: the examples and the real answers conform to the schema', async () => {
   const schemaDir = new URL('../../schemas/console-api/v1/', import.meta.url);
   const schema = JSON.parse(readFileSync(new URL('planner.schema.json', schemaDir), 'utf8'));
-  const answers = ['owner', 'devices', 'pair_code', 'revoked', 'draft_list', 'one_draft', 'error'];
+  const answers = ['owner', 'devices', 'pair_code', 'revoked', 'draft_list', 'one_draft', 'waiting_list', 'error'];
   for (const name of answers) {
     const examples = schema.$defs[name].examples ?? [];
     assert.ok(examples.length > 0, `${name} has an example`);
