@@ -70,14 +70,87 @@ else:
         result = subprocess.run([nogg, "discoveries", *args], env=env, capture_output=True, text=True)
         return result, calls.read_text().splitlines()
 
-    result, made = run()
+    result, made = run("--full")
     if os.environ["NOGG_DISCOVERIES_TEST_MODE"] == "--regenerate":
         golden.parent.mkdir(parents=True, exist_ok=True)
         golden.write_text(result.stdout)
         print(f"wrote {golden}")
         sys.exit(0)
-    check("today's output equals the golden", result.returncode == 0 and result.stdout == golden.read_text(),
+    check("--full equals the golden of the old output", result.returncode == 0 and result.stdout == golden.read_text(),
           result.stderr[-500:])
+    check("--full costs one bd call", made == [made[0]] and made[0].startswith("list"), made)
+
+    # The index: same two count lines, one line per discovery, no note text.
+    result, made = run()
+    lines = result.stdout.splitlines()
+    old = golden.read_text().splitlines()
+    check("index keeps both count lines byte for byte", lines[:2] == old[:2], lines[:2])
+    check("index costs one bd call", len(made) == 1 and made[0].startswith("list"), made)
+    entries = [l for l in lines if l.startswith("[")]
+    check("index has one line per discovery", len(entries) == 50, len(entries))
+    check("index prints no note text", "note 7 line" not in result.stdout)
+    order = [l.split()[1] for l in entries]
+    old_order = [l.split()[1] for l in old if l.startswith("[")]
+    check("index keeps blocked, open, closed order", order == old_order)
+    long_line = next(l for l in entries if " SPEC-d05 " in l)
+    title = long_line.split("  ")[1]
+    check("index cuts a 500-character title to 100 with an ellipsis", len(title) == 100 and title.endswith("…"), title)
+    closed = next(l for l in entries if " SPEC-d03 " in l)
+    check("index carries the closed marker and the line count",
+          "(closed — awaiting review)" in closed and closed.endswith("(4 note lines)"), closed)
+    check("an entry without notes is an empty note", next(l for l in entries if " SPEC-d10 " in l).endswith("(0 note lines)"))
+    check("index names --show and --full", "--show" in lines[-1] and "--full" in lines[-1], lines[-1])
+    check("index stays small", len(result.stdout.encode()) < len(golden.read_bytes()))
+
+    # --change keeps one change's discoveries and names it.
+    result, made = run("--change", "alpha")
+    entries = [l for l in result.stdout.splitlines() if l.startswith("[")]
+    check("--change keeps that change's discoveries", len(entries) == 25
+          and all(int(l.split()[1][-2:]) % 2 == 0 for l in entries), entries[:3])
+    check("--change names the change in the count line",
+          result.stdout.splitlines()[0].startswith("25 pending discoveries (") and "alpha" in result.stdout.splitlines()[0])
+    check("--change costs one bd call", len(made) == 1, made)
+    result, made = run("--change", "alpha", "--full")
+    check("--change with --full prints the notes", "note 2 line 2" in result.stdout and "note 3 line" not in result.stdout)
+
+    # --show prints whole blocks in the given order, an acknowledged one too.
+    run("--ack", "SPEC-d03")
+    result, made = run("--show", "SPEC-d03", "SPEC-d01")
+    check("--show prints both blocks in order", result.returncode == 0 and result.stdout ==
+          "[closed] SPEC-d03  Finding number 3  (closed — awaiting review)\n" +
+          "".join(f"    note 3 line {k}\n" for k in range(4)) +
+          "\n[open] SPEC-d01  Finding number 1\n    note 1 line 0\n    note 1 line 1\n", result.stdout)
+    check("--show costs one bd call", len(made) == 1, made)
+    result, _ = run("--show", "SPEC-plain", "SPEC-d01")
+    check("--show names a Bead without the label and exits 1", result.returncode == 1
+          and "SPEC-plain" in result.stderr and "never shown" not in result.stdout
+          and "[open] SPEC-d01" in result.stdout, (result.returncode, result.stderr))
+    result, _ = run()
+    check("--ack alone is unchanged", "SPEC-d03" not in result.stdout
+          and result.stdout.startswith("49 pending discoveries"))
+    for args in (("--ack", "SPEC-d01", "--show", "SPEC-d02"), ("--ack", "SPEC-d01", "--full"),
+                 ("--ack", "SPEC-d01", "--change", "alpha")):
+        result, made = run(*args)
+        check(f"{' '.join(args)} is a usage error", result.returncode == 2 and not made, result.stderr)
+
+    # A list in which no entry carries notes (an older bd) falls back to one read per Bead.
+    issues = fixture_issues()[:3]
+    for issue in issues:
+        issue.pop("notes", None)
+    fixture.write_text(json.dumps(issues))
+    result, made = run("--full")
+    check("no notes in the list: one bd show per Bead", sum(c.startswith("show") for c in made) == 3, made)
+
+# Every runtime's /plan and /discovery-review prompt shows notes with --show.
+repo = here.parent
+prompts = [repo / p for p in (".claude/commands/plan.md", ".claude/commands/discovery-review.md",
+           ".codex/prompts/plan.md", ".codex/prompts/discovery-review.md",
+           ".pi/prompts/plan.md", ".pi/prompts/discovery-review.md",
+           "templates/antigravity/skills/nogging-plan/SKILL.md",
+           "templates/antigravity/skills/nogging-discovery-review/SKILL.md",
+           "templates/skills/nogging-planning/SKILL.md", ".nogging/launch-prompts/planning.md")]
+for prompt in prompts:
+    check(f"{prompt.relative_to(repo)} names --show", "discoveries --show" in prompt.read_text())
 
 if failures:
     sys.exit(1)
