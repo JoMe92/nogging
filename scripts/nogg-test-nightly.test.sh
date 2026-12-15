@@ -24,11 +24,6 @@ check() { # <description> <test-expr...>
 }
 has() { grep -qF -- "$2" <<<"$1"; }
 
-if [[ -f "$here/lib/testing_nightly_test.py" ]]; then
-  python3 "$here/lib/testing_nightly_test.py" >"$work/unit.out" 2>&1 && ok "testing_nightly_test.py" \
-    || { bad "testing_nightly_test.py"; cat "$work/unit.out"; }
-fi
-
 # One firing with the host's facts injected: nogg stays a real file, its git and its
 # inner `test full --nightly` stay real processes.
 cat >"$work/fire.py" <<'PY'

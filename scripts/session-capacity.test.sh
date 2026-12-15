@@ -21,12 +21,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-fixture-config.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-agents.sh"; use_agent_stubs
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-if [[ -f "$here/lib/session_capacity_test.py" ]]; then
-  python3 "$here/lib/session_capacity_test.py"
-else
-  echo "ok   - session_capacity_test.py skipped (installed consumer copy)"
-fi
-
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
 work=$(mktemp -d)

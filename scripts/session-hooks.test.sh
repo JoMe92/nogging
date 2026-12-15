@@ -96,14 +96,6 @@ import json, os, sys
 doc = json.load(open(os.path.join(os.environ['CODEX_HOME'], 'hooks.json')))
 $1"; }
 
-# --- unit tests of the pure module ----------------------------------------------
-if [[ -f "$here/lib/session_hooks_test.py" ]]; then
-  python3 "$here/lib/session_hooks_test.py" >"$work/unit.out" 2>&1 && ok "session_hooks_test.py" \
-    || { bad "session_hooks_test.py"; cat "$work/unit.out"; }
-else
-  ok "session_hooks_test.py skipped (installed consumer copy)"
-fi
-
 # --- status reads without changing anything --------------------------------------
 expect "no file is missing" missing "$(state)"
 [[ ! -e "$CODEX_HOME/hooks.json" ]] && ok "status writes nothing" || bad "status created hooks.json"

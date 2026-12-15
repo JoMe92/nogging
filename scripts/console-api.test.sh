@@ -1,27 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_watch_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_detail_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_routing_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_capabilities_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_tickets_golden_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/change_history_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_roadmap_plan_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_queue_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_evidence_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_attention_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_usage_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_delivery_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_discoveries_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_health_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_graph_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_release_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_insights_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_insights_sources_test.py"
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/console_api_work_record_test.py"
 out="$(./scripts/nogg api version)"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["api_version"] == 1; assert 1 in d["data"]["supported"]; assert d["data"]["console_state_dir"].endswith("/.nogging/state/console")' "$out"
 set +e
@@ -930,7 +909,7 @@ echo "ok   - nogg api graph: one valid document, read-only bd, no person, no pla
   g checkout -q develop
   : >"$work/.git/FETCH_HEAD"
   touch -d '2026-12-11T10:30:00Z' "$work/.git/FETCH_HEAD"
-  PYTHONDONTWRITEBYTECODE=1 python3 - "$here/lib" "$work" <<'PY'
+  python3 -B - "$here/lib" "$work" <<'PY'
 import json, sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -974,3 +953,26 @@ PY
   [[ "$(state)" == "$before" ]]
 )
 echo "ok   - nogg api health: schema, sections from local state, no fetch, no slot directory, repository unchanged"
+
+# `nogg api version` opens no file in the session store (architecture-improvements-3 Decision 3):
+# a FIFO record that blocks any reader would hang the call past the timeout.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cversion.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  store="$work/.nogging/state/sessions"
+  mkdir -p "$work/scripts" "$store"
+  cp "$here/nogg" "$work/scripts/nogg"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  git init -q "$work"
+  mkfifo "$store/blocking.json"
+  out="$(cd "$work" && NOGGING_ROOT="$work" timeout 30 ./scripts/nogg api version </dev/null)"
+  python3 -c 'import json,sys; assert json.loads(sys.argv[1])["api_version"] == 1' "$out"
+)
+echo "ok   - nogg api version: no session-store file opened"

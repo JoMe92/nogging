@@ -1,0 +1,9 @@
+usage: nogg worktree implement [-h] [--path PATH] bead_id branch
+
+positional arguments:
+  bead_id
+  branch
+
+options:
+  -h, --help   show this help message and exit
+  --path PATH  explicit empty destination path (defaults beside the shared checkout)

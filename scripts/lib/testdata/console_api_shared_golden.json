@@ -1,0 +1,452 @@
+{
+ "attention": {
+  "act": 2,
+  "items": [
+   {
+    "affected": [
+     {
+      "href": "#/ticket/SPEC-d001",
+      "label": "SPEC-d001"
+     }
+    ],
+    "detail": null,
+    "explanation": "A worker recorded a discovery that blocks its Bead.",
+    "group": "decision",
+    "impact": "A task cannot finish as specified; the plan needs a change before it continues.",
+    "instance": null,
+    "kind": "discovery-blocking",
+    "level": "act",
+    "observation": "2026-12-11T07:00:00Z",
+    "recommendation": "Read the discovery, then replan, accept it or drop the task.",
+    "ref": "SPEC-d001",
+    "resolution": {
+     "instruction": null,
+     "label": "Open discoveries",
+     "target": {
+      "href": "#/cockpit/discoveries",
+      "kind": "console"
+     }
+    },
+    "risk": "high",
+    "since": "2026-12-11T07:00:00Z",
+    "source": "beads",
+    "target": {
+     "href": "#/ticket/SPEC-d001",
+     "kind": "console"
+    },
+    "title": "SPEC-d001: blocking discovery — SPEC-d001 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***RED"
+   },
+   {
+    "affected": [
+     {
+      "href": "#/ticket/SPEC-d001",
+      "label": "SPEC-d001"
+     }
+    ],
+    "detail": null,
+    "explanation": "The session's last output asks for input that only a person can give.",
+    "group": "decision",
+    "impact": "The worker is stopped until someone answers, so its Bead does not advance.",
+    "instance": "2026-12-11T09:00:00Z",
+    "kind": "session-needs-input",
+    "level": "act",
+    "observation": "",
+    "recommendation": "Open the session, read the question and answer it there.",
+    "ref": "lead-a",
+    "resolution": {
+     "instruction": null,
+     "label": "Open the session",
+     "target": {
+      "href": "#/session/lead-a",
+      "kind": "console"
+     }
+    },
+    "risk": "high",
+    "since": null,
+    "source": "sessions",
+    "target": {
+     "href": "#/session/lead-a",
+     "kind": "console"
+    },
+    "title": "lead-a waits for input (SPEC-d001)"
+   }
+  ],
+  "sections": {
+   "acceptance": {
+    "state": "ok"
+   },
+   "beads": {
+    "state": "ok"
+   },
+   "ci": {
+    "state": "ok"
+   },
+   "sessions": {
+    "state": "ok"
+   },
+   "sync": {
+    "state": "ok"
+   },
+   "tickets": {
+    "state": "ok"
+   }
+  },
+  "total": 2,
+  "watch": 0
+ },
+ "discoveries": {
+  "counts": {
+   "blocked": 1,
+   "closed": 0,
+   "open": 1
+  },
+  "items": [
+   {
+    "change": "board-filters",
+    "group": "blocked",
+    "id": "SPEC-d001",
+    "note": "plain prose about the board stays\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\nAuthorization: ***REDACTED***\nhttps://user:<address>/repo.git\napi_key=***REDACTED*** password: ***REDACTED*** TOKEN=***REDACTED*** credential = ***REDACTED***\n***REDACTED***\nmail <address> about it\nthe host value ***REDACTED*** leaked",
+    "note_cut": true,
+    "since": "2026-12-11T07:00:00Z",
+    "status": "blocked",
+    "target": {
+     "href": "#/ticket/SPEC-d001",
+     "kind": "console"
+    },
+    "title": "SPEC-d001 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***RED"
+   },
+   {
+    "change": "board-filters",
+    "group": "open",
+    "id": "SPEC-d003",
+    "note": "plain prose about the board stays\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\n***REDACTED***\nAuthorization: ***REDACTED***\nhttps://user:<address>/repo.git\napi_key=***REDACTED*** password: ***REDACTED*** TOKEN=***REDACTED*** credential = ***REDACTED***\n***REDACTED***\nmail <address> about it\nthe host value ***REDACTED*** leaked",
+    "note_cut": true,
+    "since": "2026-12-11T07:00:00Z",
+    "status": "open",
+    "target": {
+     "href": "#/ticket/SPEC-d003",
+     "kind": "console"
+    },
+    "title": "SPEC-d003 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***RED"
+   }
+  ],
+  "sections": {
+   "discoveries": {
+    "state": "ok"
+   }
+  },
+  "total": 2
+ },
+ "graph": {
+  "clusters": [
+   {
+    "change": "board-filters",
+    "counts": {
+     "blocked": 1,
+     "closed": 0,
+     "deferred": 0,
+     "in_progress": 0,
+     "open": 1
+    },
+    "first_created_at": "2026-11-20T16:00:00Z",
+    "height": 104,
+    "id": "change:board-filters",
+    "kind": "change",
+    "label": "board-filters",
+    "last_created_at": "2026-11-20T16:00:00Z",
+    "total": 2,
+    "width": 440,
+    "x": 136,
+    "y": 84
+   },
+   {
+    "change": null,
+    "counts": {
+     "blocked": 0,
+     "closed": 1,
+     "deferred": 0,
+     "in_progress": 0,
+     "open": 1
+    },
+    "first_created_at": "2026-11-20T16:00:00Z",
+    "height": 168,
+    "id": "tickets",
+    "kind": "tickets",
+    "label": "Tickets",
+    "last_created_at": "2026-11-20T16:00:00Z",
+    "total": 2,
+    "width": 224,
+    "x": 392,
+    "y": 84
+   }
+  ],
+  "edges": [
+   {
+    "from": "SPEC-d001",
+    "to": "SPEC-d003",
+    "type": "blocks"
+   }
+  ],
+  "layout": {
+   "cluster": {
+    "height": 104,
+    "width": 208
+   },
+   "height": 168,
+   "node": {
+    "height": 44,
+    "width": 168
+   },
+   "width": 528
+  },
+  "nodes": [
+   {
+    "change": "board-filters",
+    "closed_at": null,
+    "cluster": "change:board-filters",
+    "created_at": "2026-11-20T16:00:00Z",
+    "id": "SPEC-d001",
+    "kind": "execution",
+    "layer": 0,
+    "priority": 2,
+    "status": "blocked",
+    "task_id": "TASK-BF-001",
+    "title": "SPEC-d001 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** *",
+    "type": "task",
+    "x": 112,
+    "y": 52
+   },
+   {
+    "change": null,
+    "closed_at": "2026-12-10T06:00:00Z",
+    "cluster": "tickets",
+    "created_at": "2026-11-20T16:00:00Z",
+    "id": "SPEC-d002",
+    "kind": "ticket",
+    "layer": 0,
+    "priority": 2,
+    "status": "closed",
+    "task_id": null,
+    "title": "SPEC-d002 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** *",
+    "type": "task",
+    "x": 112,
+    "y": 52
+   },
+   {
+    "change": "board-filters",
+    "closed_at": null,
+    "cluster": "change:board-filters",
+    "created_at": "2026-11-20T16:00:00Z",
+    "id": "SPEC-d003",
+    "kind": "execution",
+    "layer": 1,
+    "priority": 2,
+    "status": "open",
+    "task_id": "TASK-BF-002",
+    "title": "SPEC-d003 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** *",
+    "type": "task",
+    "x": 328,
+    "y": 52
+   },
+   {
+    "change": null,
+    "closed_at": null,
+    "cluster": "tickets",
+    "created_at": "2026-11-20T16:00:00Z",
+    "id": "SPEC-t004",
+    "kind": "ticket",
+    "layer": 0,
+    "priority": 2,
+    "status": "open",
+    "task_id": null,
+    "title": "SPEC-t004 plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** *",
+    "type": "task",
+    "x": 112,
+    "y": 116
+   }
+  ],
+  "total": 4,
+  "truncated": false
+ },
+ "health": {
+  "sections": {
+   "host": {
+    "cores": 4,
+    "level": "ok",
+    "load": [
+     0.5,
+     0.4,
+     0.3
+    ],
+    "memory_used_percent": 75.0,
+    "state": "ok"
+   },
+   "loops": {
+    "active": 0,
+    "failing": [],
+    "inactive": 1,
+    "last_failed": null,
+    "level": "ok",
+    "next": null,
+    "paused": 0,
+    "state": "ok",
+    "suspended": 0,
+    "total": 1
+   },
+   "pause": {
+    "keep_loops": [],
+    "level": "ok",
+    "paused": true,
+    "problem": null,
+    "state": "ok",
+    "until": null
+   },
+   "sessions": {
+    "ended": 1,
+    "groups": {
+     "execution": {
+      "ended": 1,
+      "idle": 0,
+      "running": 2
+     },
+     "loop": {
+      "ended": 0,
+      "idle": 0,
+      "running": 0
+     },
+     "orchestrator": {
+      "ended": 0,
+      "idle": 0,
+      "running": 0
+     },
+     "planning": {
+      "ended": 0,
+      "idle": 0,
+      "running": 1
+     }
+    },
+    "idle": 0,
+    "level": "ok",
+    "running": 3,
+    "state": "ok"
+   },
+   "sync": {
+    "ahead": 1,
+    "behind": 2,
+    "fetched_at": "2026-12-11T11:30:00Z",
+    "level": "watch",
+    "state": "ok"
+   },
+   "tests": {
+    "held": [],
+    "level": "ok",
+    "nightly": null,
+    "queue": 0,
+    "slots": 2,
+    "state": "ok"
+   }
+  }
+ },
+ "sessions": {
+  "groups": {
+   "execution": [
+    {
+     "backend": "tmux",
+     "bead_id": "SPEC-d001",
+     "ended_at": null,
+     "exit_reason": null,
+     "group": "execution",
+     "harness": "codex",
+     "last_output": "plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED",
+     "lifecycle_state": "running",
+     "name": "lead-a",
+     "parent": null,
+     "planning_id": null,
+     "profile_label": null,
+     "reasoning_effort": null,
+     "requested_model": null,
+     "role": "lead",
+     "started_at": "2026-12-11T09:00:00Z",
+     "state": "running",
+     "status": "working",
+     "status_source": "event",
+     "tier": null,
+     "working_directory": "work"
+    },
+    {
+     "backend": "tmux",
+     "bead_id": "SPEC-d001",
+     "ended_at": null,
+     "exit_reason": null,
+     "group": "execution",
+     "harness": "claude",
+     "last_output": "plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED",
+     "lifecycle_state": "running",
+     "name": "spec-a",
+     "parent": "lead-a",
+     "planning_id": null,
+     "profile_label": null,
+     "reasoning_effort": null,
+     "requested_model": null,
+     "role": "specialist:backend-engineer",
+     "started_at": "2026-12-11T10:00:00Z",
+     "state": "running",
+     "status": "working",
+     "status_source": "event",
+     "tier": null,
+     "working_directory": null
+    },
+    {
+     "backend": "tmux",
+     "bead_id": "SPEC-d002",
+     "ended_at": "2026-12-10T16:00:00Z",
+     "exit_reason": null,
+     "group": "execution",
+     "harness": "claude",
+     "lifecycle_state": "stopped",
+     "name": "old",
+     "parent": null,
+     "planning_id": null,
+     "profile_label": null,
+     "reasoning_effort": null,
+     "requested_model": null,
+     "role": "lead",
+     "started_at": null,
+     "state": "ended",
+     "status": "working",
+     "status_source": "event",
+     "tier": null,
+     "working_directory": null
+    }
+   ],
+   "loop": [],
+   "orchestrator": [],
+   "planning": [
+    {
+     "backend": "tmux",
+     "bead_id": null,
+     "ended_at": null,
+     "exit_reason": null,
+     "group": "planning",
+     "harness": "claude",
+     "last_output": "plain prose about the board stays ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED*** ***REDACTED",
+     "lifecycle_state": "running",
+     "name": "plan-a",
+     "parent": null,
+     "planning_id": "ticket-spec-t004",
+     "profile_label": null,
+     "reasoning_effort": null,
+     "requested_model": null,
+     "role": "planning",
+     "started_at": "2026-12-11T08:00:00Z",
+     "state": "running",
+     "status": "working",
+     "status_source": "event",
+     "tier": null,
+     "working_directory": null
+    }
+   ]
+  },
+  "unmanaged": []
+ }
+}

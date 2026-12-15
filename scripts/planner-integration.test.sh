@@ -10,8 +10,6 @@ root="$(cd "$here/.." && pwd)"
 work="$(mktemp -d /tmp/nogg-plan-integration.XXXXXX)"
 trap 'rm -r -- "$work"' EXIT
 
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$here/lib" python3 "$here/lib/planner_integration_test.py"
-
 repo="$work/repo"
 remote="$work/origin.git"
 plan="$work/planning"

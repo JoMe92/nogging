@@ -4,18 +4,34 @@
 import { formatAge } from './format.js';
 import { message, relativeAgeText } from './messages.js';
 
+/** A read gives up after 25 s, a little longer than `nogg`'s own 20 s limit (Decision 5). */
+export const READ_TIMEOUT_MS = 25_000;
+
 /**
  * One GET of a Console route. Resolves with the route's body, or `{failure, status}` with a
  * sentence for the operator; it never rejects and never shows the raw error text of a server.
  * @param {string} path
+ * @param {{timeoutMs?: number, timers?: {setTimeout: Function, clearTimeout: Function}}} [options]
  */
-export async function readJson(path) {
+export async function readJson(path, { timeoutMs = READ_TIMEOUT_MS, timers = globalThis } = {}) {
+  const noAnswer = { failure: 'The Console did not answer.', status: 0 };
+  const abort = new AbortController();
+  let timer;
+  const hung = new Promise((resolve) => {
+    timer = timers.setTimeout(() => {
+      abort.abort();
+      resolve(null);
+    }, timeoutMs);
+  });
   let response;
   try {
-    response = await fetch(path, { headers: { Accept: 'application/json' } });
+    response = await Promise.race([fetch(path, { headers: { Accept: 'application/json' }, signal: abort.signal }), hung]);
   } catch {
-    return { failure: 'The Console did not answer.', status: 0 };
+    response = null;
+  } finally {
+    timers.clearTimeout(timer);
   }
+  if (!response) return noAnswer;
   if (response.status === 401) return { failure: 'Your login has ended. Log in again with a new link from `nogg console login`.', status: 401 };
   let body = null;
   try {

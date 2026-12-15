@@ -959,6 +959,16 @@ at most once every 30 seconds, from one refresher, and only while a browser look
 fails the page keeps the last good board and says so; with no good board yet it shows the error
 and the command to try. Every Bead string is shown as text.
 
+**When a page reads.** The Board, Settings, Agents, Graph, Roadmap and Queue pages read on their
+own interval (Board and Settings every 30 s, Agents' session list every 15 s, the rest every
+60 s), never while the tab is hidden, and once at once when the tab becomes visible again, so an
+unlocked phone shows current data. A page reads one route at most once at a time: a read you start
+(Refresh, or the end of an act) waits for a read in progress and then reads once more, so an older
+answer never replaces a newer one. A read that gets no answer within 25 s ends with "The Console
+did not answer." When nobody looked for more than 5 minutes the Console's refreshers are idle;
+the first read after that waits up to 5 s for the fresh `nogg` call before it answers with the
+old data, marked stale.
+
 ## Design system
 
 Every Console page is styled from one set of tokens and built from shared components (buttons,
@@ -1439,6 +1449,14 @@ the Roadmap's order of work). Each one runs through the same frame:
    (more answer `429`) and keeps the last 100 in memory, so a restart forgets them; the
    `nogg` verbs are idempotent themselves, so a restart cannot start anything twice either.
    A create has no ticket yet and counts under the key `new`, so one create runs at a time.
+
+**When the connection drops.** An action never leaves its button busy. If the token request or
+the post cannot reach the Console, the action ends at once with "The Console could not be
+reached" and the button is usable again; pressing it again on the same form sends the same
+idempotency key, so a post the Console did receive is not started twice. While an action runs, a
+failed status read is retried with the same action id; only after three failed reads in a row
+does the view say the action for that ticket may still be running, so look at the ticket before
+pressing again.
 
 **Body rules.** Each action takes only its own keys; any other key, a missing required key or
 a value outside its limit answers `400`, and a name not in this table answers `404`. Every body

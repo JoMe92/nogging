@@ -12,7 +12,8 @@ After kickoff:
 2. Acquire `./scripts/nogg plan-begin` yourself in this session before any
    OpenSpec write. Another planner's lock is not your authority. On contention,
    report the named owner and stop without writing or forcing the lock.
-3. Review `./scripts/nogg discoveries` and ready archives, then author only the
+3. Review `./scripts/nogg discoveries` (notes with `./scripts/nogg discoveries --show
+   <id>...`) and ready archives, then author only the
    authorized planning scope. Do not implement code or claim execution Beads.
    Size each task as a vertical slice delivering one testable capability
    (backend, API, UI and docs of a feature together) within the configured
@@ -25,7 +26,7 @@ After kickoff:
    `Tests: none (<reason>)` for documentation, and a `Check:` that names the
    suites it affects, never the full suite (`validate` and `materialize`
    refuse it on a new task); see `docs/testing-policy.md`.
-4. Validate the planning artifacts with `./scripts/nogg validate` and
+4. Validate the planning artifacts with `./scripts/nogg validate <change>` and
    `openspec validate <change> --strict --no-interactive`, naming the change;
    never a bare `openspec validate`. Commit as the planning writer with the
    `Nogging-Writer: planning` trailer **before** materialization.

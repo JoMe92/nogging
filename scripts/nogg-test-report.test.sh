@@ -25,11 +25,6 @@ check() { # <description> <test-expr...>
 has() { grep -qF -- "$2" <<<"$1"; }
 lacks() { ! grep -qF -- "$2" <<<"$1"; }
 
-if [[ -f "$here/lib/testing_report_test.py" ]]; then
-  python3 "$here/lib/testing_report_test.py" >"$work/unit.out" 2>&1 && ok "testing_report_test.py" \
-    || { bad "testing_report_test.py"; cat "$work/unit.out"; }
-fi
-
 # A repository whose develop holds one test file; <config JSON> is the whole config.
 make_repo() { # <dir> <config JSON>
   local dir="$1"

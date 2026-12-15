@@ -24,14 +24,6 @@ expect() { # expect <description> <expected> <actual>
   if [[ "$3" == "$2" ]]; then ok "$1"; else bad "$1 (expected: $2, got: $3)"; fi
 }
 
-# --- unit tests of the pure modules (source-only; an installed consumer skips) --
-for unit in session_signals_test.py session_codex_delivery_test.py; do
-  if [[ -f "$here/lib/$unit" ]]; then
-    python3 "$here/lib/$unit" >"$work/unit.out" 2>&1 && ok "scripts/lib/$unit" || { bad "scripts/lib/$unit"; cat "$work/unit.out"; }
-  else
-    ok "$unit skipped (installed consumer copy)"
-  fi
-done
 
 root="$work/root"
 mkdir -p "$root/.nogging/state/sessions" "$root/scripts"

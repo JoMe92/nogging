@@ -13,8 +13,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 source "$here/lib/test-env.sh"
 
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/planner_transfer_test.py"
-echo "ok   - planner transfer unit tests"
 
 (
   while IFS='=' read -r name _; do

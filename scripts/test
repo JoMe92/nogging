@@ -11,6 +11,12 @@
 # the repository's own tests only. NOGG_SELFTEST=1 runs them as well. In the
 # Nogging repository itself (no installed manifest) every test runs.
 #
+# In the Nogging repository, recognised by its package.json naming the package
+# `nogg` (the rule `nogg api version` uses), the full run also runs every
+# scripts/**/*_test.py as its own test. Any other repository, with or without an
+# installed manifest, collects only *.test.sh. Python test files run with
+# `python3 -B`, so no __pycache__ lands in the checkout.
+#
 #   --only <path>...   run just these: a *.test.sh with bash, a *_test.py with
 #                      python3, and any file under console/test/ through
 #                      scripts/console.test.sh (once). Any other path is reported
@@ -81,7 +87,11 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
 usage_home=$(mktemp -d)
 trap 'rm -rf "$usage_home"' EXIT
 # Each test gets its own CODEX_HOME and XDG_CACHE_HOME below it (see run_one), so
-# tests running side by side never share a cache.
+# tests running side by side never share a cache. The one exception is the launcher's
+# bytecode directory (scripts/lib/nogg_launch.py): its entries are keyed on source and
+# interpreter, so every test of this run shares it and `scripts/nogg` compiles once per
+# source instead of once per test. It goes with the run's temporary root.
+export NOGGING_BYTECODE_DIR="$usage_home/bytecode"
 # Antigravity quota comes from a runtime `/usage` probe; tests must never run the
 # developer's real agy. Fixtures that exercise the probe stub `agy` and opt in.
 export AGY_NOGG_USAGE_PROBE=0
@@ -101,6 +111,12 @@ manifest="$root/.nogging/installed-manifest.json"
 if [[ $selftest != 1 && -f $manifest ]]; then
   # Manifest keys are repository-relative paths; values are hex digests.
   shipped=$(grep -o '"[^"]*\.test\.sh"' "$manifest" | tr -d '"' || true)
+fi
+
+# The Nogging repository itself: a positive marker, never a missing manifest alone.
+nogging_repo=0
+if [[ -f $root/package.json ]] && grep -Eq '^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"nogg"[[:space:]]*,?[[:space:]]*$' "$root/package.json"; then
+  nogging_repo=1
 fi
 
 tests=()
@@ -153,7 +169,9 @@ if [[ $only_mode -eq 1 ]]; then
     fi
   done
 else
-  while IFS= read -r t; do add_test "$t"; done < <(find "$root/scripts" -name '*.test.sh' -type f | sort)
+  patterns=(-name '*.test.sh')
+  [[ $nogging_repo -eq 1 ]] && patterns+=(-o -name '*_test.py')
+  while IFS= read -r t; do add_test "$t"; done < <(find "$root/scripts" -type f \( "${patterns[@]}" \) | sort)
 fi
 
 if [[ $skipped -gt 0 ]]; then
@@ -186,7 +204,7 @@ console_args() {
 }
 run_test() { # <path>
   case $1 in
-    *_test.py) python3 "$1" ;;
+    *_test.py) python3 -B "$1" ;;
     "$root/scripts/console.test.sh")
       local args=()
       mapfile -t args < <(console_args)

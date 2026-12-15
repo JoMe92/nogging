@@ -7,7 +7,6 @@
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 source "$root/scripts/lib/test-env.sh"
-python3 "$root/scripts/lib/bead_checks_test.py"
 python3 - "$root" <<'PY'
 import json, os, pathlib, subprocess, sys, tempfile
 

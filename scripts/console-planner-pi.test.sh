@@ -10,8 +10,6 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 source "$here/lib/test-env.sh"
 
-PYTHONDONTWRITEBYTECODE=1 python3 "$here/lib/planner_pi_test.py"
-echo "ok   - planner adapter unit tests"
 
 cd "$root"
 set +e

@@ -131,7 +131,7 @@ JSON
 printf '[{"id":"SPEC-aaa","notes":"Config drift found; see logs. Suggest a follow-up task."}]\n' >"$BD_STUB_DIR/show-SPEC-aaa.json"
 printf '[{"id":"SPEC-bbb","notes":"Upstream API renamed; task cannot finish as specified."}]\n' >"$BD_STUB_DIR/show-SPEC-bbb.json"
 printf '[{"id":"SPEC-ccc","notes":""}]\n' >"$BD_STUB_DIR/show-SPEC-ccc.json"
-"$nogg" discoveries >"$out" 2>&1
+"$nogg" discoveries --full >"$out" 2>&1
 
 check "mixed: count and blocking summary" "3 pending discoveries (1 blocking)"
 check "mixed: blocked issue id + status + title" "[blocked] SPEC-bbb  Blocking finding"
@@ -168,7 +168,7 @@ cat >"$BD_STUB_DIR/discoveries.json" <<'JSON'
 JSON
 printf '[{"id":"SPEC-op1","notes":"open prose"}]\n' >"$BD_STUB_DIR/show-SPEC-op1.json"
 printf '[{"id":"SPEC-cl1","notes":"closed prose that must not be lost"}]\n' >"$BD_STUB_DIR/show-SPEC-cl1.json"
-"$nogg" discoveries >"$out" 2>&1
+"$nogg" discoveries --full >"$out" 2>&1
 check "closed-disc: closed discovery listed" "[closed] SPEC-cl1  Closed before review"
 check "closed-disc: closed discovery marked awaiting review" "(closed — awaiting review)"
 check "closed-disc: closed discovery note preserved" "closed prose that must not be lost"

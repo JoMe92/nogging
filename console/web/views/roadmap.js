@@ -15,6 +15,7 @@ import { badge, button, card, chip, emptyState, notice, pageHeading } from '../c
 import { browserDeps, runAction } from '../actions.js';
 import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { createViewPoller } from '../view-poller.js';
 import {
   createMover, moveChoices, moveContext, orderModel, orderText, rowFacts, targetCheck, targetLabel,
 } from '../roadmap-order.js';
@@ -425,9 +426,7 @@ registerView('roadmap', {
       }
     };
 
-    const load = async () => {
-      if (closed || document.hidden) return;
-      const result = await readJson('/api/v1/roadmap');
+    const show = (result) => {
       if (closed) return;
       const reply = result.body;
       if (result.failure || !reply.data) {
@@ -455,7 +454,7 @@ registerView('roadmap', {
       latest: () => (good ? moveContext(good.data.order) : null),
       run: (fields) => runAction({ name: 'ticket.roadmap', fields, confirm: false }, browserDeps()),
       show: paint,
-      reread: load,
+      reread: () => poller.load({ fresh: true }),
       active: () => !closed,
     });
 
@@ -498,13 +497,13 @@ registerView('roadmap', {
     // The graph shares the selection: choosing a change there marks it here, and the other way round.
     const unlisten = onSelectionChange(() => paint());
 
-    load();
-    const timer = setInterval(load, POLL_MS);
+    const poller = createViewPoller({ read: () => readJson('/api/v1/roadmap'), apply: show, intervalMs: POLL_MS });
+    poller.start();
     stopPolling = () => {
       closed = true;
       drag = null;
       unlisten();
-      clearInterval(timer);
+      poller.stop();
       document.removeEventListener('keydown', onKey);
     };
   },

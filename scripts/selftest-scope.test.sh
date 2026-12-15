@@ -53,6 +53,54 @@ check "without an installed manifest every test runs" \
 check "without an installed manifest nothing is reported skipped" \
   bash -c '! grep -q skipped <<<"$1"' _ "$out"
 
+# --- the Nogging repository also runs every *_test.py, once, with python3 -B ----
+# A Python test file logs its name and imports a sibling module, which would write
+# a __pycache__ without -B.
+py_test() { # <dir> <relative path> [exit code]
+  mkdir -p "$(dirname "$1/$2")"
+  printf 'print("hello")\n' >"$(dirname "$1/$2")/helper_mod.py"
+  printf 'import subprocess, sys, helper_mod\nroot = subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip()\nopen(root + "/ran.log", "a").write("%s\\n")\nsys.exit(%s)\n' \
+    "${2#scripts/}" "${3:-0}" >"$1/$2"
+}
+nogging="$work/nogging"
+make_repo "$nogging"
+printf '{\n  "name": "nogg",\n  "version": "0.0.0"\n}\n' >"$nogging/package.json"
+py_test "$nogging" scripts/lib/unnamed_test.py
+# A suite that used to run it by name no longer does; the runner runs it once.
+rc=0; out=$(cd "$nogging" && scripts/test --timings "$work/nogging.tsv" 2>&1) || rc=$?
+check "the Nogging repository runs a *_test.py no suite names" \
+  test "$(ran "$nogging")" = "hooks/shipped-hook.test.sh lib/unnamed_test.py own.test.sh shipped.test.sh "
+check "and passes" test "$rc" -eq 0
+check "its timings name the Python file as its own suite" \
+  grep -Eq $'\tscripts/lib/unnamed_test\\.py\tpass$' "$work/nogging.tsv"
+check "no __pycache__ appears under scripts/ after a full run" \
+  test -z "$(find "$nogging/scripts" -name __pycache__)"
+rm -f "$nogging/ran.log"
+(cd "$nogging" && scripts/test --only scripts/lib/unnamed_test.py >/dev/null 2>&1)
+check "--only runs it once" test "$(ran "$nogging")" = "lib/unnamed_test.py "
+check "no __pycache__ appears under scripts/ after --only" \
+  test -z "$(find "$nogging/scripts" -name __pycache__)"
+py_test "$nogging" scripts/broken_test.py 1
+rc=0; out=$(cd "$nogging" && scripts/test --timings "$work/nogging.tsv" 2>&1) || rc=$?
+check "a failing *_test.py fails the run" test "$rc" -eq 1
+check "and its timings name it" grep -Eq $'\tscripts/broken_test\\.py\tfail$' "$work/nogging.tsv"
+
+# Any other repository collects only *.test.sh, with or without a manifest.
+for case in manifest no-manifest other-package; do
+  repo="$work/py-$case"
+  make_repo "$repo"
+  py_test "$repo" scripts/foo_test.py
+  case $case in
+    manifest) manifest "$repo" scripts/shipped.test.sh scripts/hooks/shipped-hook.test.sh
+      want="own.test.sh " ;;
+    other-package) printf '{\n  "name": "nogg-consumer"\n}\n' >"$repo/package.json"
+      want="hooks/shipped-hook.test.sh own.test.sh shipped.test.sh " ;;
+    *) want="hooks/shipped-hook.test.sh own.test.sh shipped.test.sh " ;;
+  esac
+  (cd "$repo" && scripts/test >/dev/null 2>&1) || true
+  check "a repository ($case) does not run its own scripts/foo_test.py" test "$(ran "$repo")" = "$want"
+done
+
 # --- a consumer: recorded *.test.sh are skipped by default --------------------
 consumer="$work/consumer"
 make_repo "$consumer"

@@ -222,3 +222,40 @@ test('A failing nogg api sessions is an error answer, not a crash', async () => 
   assert.equal(body.error.code, 'source_failed');
   assert.ok(!answer.body.includes('/home/x'), 'nogg text does not reach the page');
 });
+
+// TASK-AIV-005 (Decision 5): after an idle period the first look waits, up to 5 s, for the read it starts.
+test('after the idle window current() waits for the refresh it starts', async () => {
+  const time = clock();
+  const nogg = fakeNogg((n) => ({ groups: {}, unmanaged: [], n }));
+  const source = createSessionsSource({ nogg, now: time.now, timers: time.timers });
+  await source.current();
+  await time.advance(11 * 60_000); // the refresher went idle; the last good read is old
+  const answer = await source.current();
+  assert.equal(answer.data.n, nogg.calls.length, 'the refreshed data, not the old snapshot');
+  assert.equal(answer.stale, false);
+  source.stop();
+});
+
+test('after the idle window a slow read gives the old snapshot marked stale after 5 s', async () => {
+  const time = clock();
+  let release;
+  const nogg = {
+    calls: 0,
+    call() {
+      this.calls += 1;
+      return this.calls === 1 ? Promise.resolve({ groups: {}, unmanaged: [], n: 1 }) : new Promise((resolve) => { release = resolve; });
+    },
+  };
+  const source = createSessionsSource({ nogg, now: time.now, timers: time.timers });
+  await source.current();
+  await time.advance(11 * 60_000);
+  let answer = null;
+  source.current().then((value) => { answer = value; });
+  await time.advance(4_000);
+  assert.equal(answer, null, 'still waiting inside the bound');
+  await time.advance(1_500);
+  assert.equal(answer.data.n, 1);
+  assert.equal(answer.stale, true);
+  release({ groups: {}, unmanaged: [], n: 2 });
+  source.stop();
+});

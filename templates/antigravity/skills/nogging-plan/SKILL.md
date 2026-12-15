@@ -31,9 +31,11 @@ reorder.
    `openspec/` writable. If the lock is already held by another session, stop —
    see *Lock already held* below.
 
-3. **Review pending discoveries.** Run `scripts/nogg discoveries` and work
-   through the output exactly as `/discovery-review` does (blocking discoveries
-   first, each with its human-readable note). Fold every acknowledged or
+3. **Review pending discoveries.** Run `scripts/nogg discoveries` (add
+   `--change <name>` when revising an existing change) and work through the
+   index exactly as `/discovery-review` does: blocking discoveries first, each
+   note shown with `scripts/nogg discoveries --show <bead-id>...`, at most ten
+   IDs per call. Fold every acknowledged or
    actionable discovery into the design dialogue that follows. Acknowledge the
    ones that need no spec change with
    `scripts/nogg discoveries --ack <bead-id>...` so they stop resurfacing.
@@ -83,7 +85,7 @@ reorder.
    (`scripts/test`, a whole suite, `nogg test full`): `validate` and
    `materialize` refuse that on a new task. Follow `docs/testing-policy.md`.
 
-7. **Validate.** Run `./scripts/nogg validate` and
+7. **Validate.** Run `./scripts/nogg validate <change>` and
    `openspec validate <change> --strict --no-interactive` (always name the
    change; never a bare `openspec validate`) and resolve every problem they
    report before continuing.

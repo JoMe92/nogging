@@ -26,8 +26,6 @@ bad() { echo "FAIL - $1"; cat "$out" 2>/dev/null || true; fail=1; }
 
 SENTINEL="sk-SENTINEL-pi-usage-0123456789abcdef"
 
-python3 -I "$here/nogg_usage_zai_test.py" >"$out" 2>&1 && ok "Z.ai quota module unit tests" || bad "Z.ai quota module unit tests"
-
 mkdir -p "$work/bin" "$work/home/pi-agent" "$work/cache"
 # The stub pi records every call. Exit 1 / empty output model a missing key.
 cat >"$work/bin/pi" <<'STUB'

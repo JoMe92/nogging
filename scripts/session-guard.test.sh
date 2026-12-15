@@ -254,6 +254,8 @@ cp -r "$repo_root/.nogging/launch-prompts" "$root/.nogging/launch-prompts"
 if [[ $(id -u) -eq 0 ]]; then
   ok "launch refusal skipped (root ignores file modes)"
 else
+  # Set and then restored, never dropped: a dropped cache location would fall through to the operator's.
+  saved_cache=${XDG_CACHE_HOME-}
   export XDG_CACHE_HOME="$work/cache"
   usage_dir="$XDG_CACHE_HOME/nogging/usage/reservations"
   mkdir -p "$usage_dir"; chmod 555 "$usage_dir"
@@ -266,7 +268,7 @@ else
   [[ "$out" == *"signal blocked and let the orchestrator do it"* ]] && ok "the refusal says what to do" || bad "refusal: $out"
   [[ "$out" != *"Errno"* ]] && ok "no raw filesystem error reaches the caller" || bad "raw error: $out"
   expect "the refusal leaves no session, record or log" "$before" "$(ls -A "$sessions" | sort)"
-  unset XDG_CACHE_HOME
+  if [[ -n $saved_cache ]]; then export XDG_CACHE_HOME=$saved_cache; else export XDG_CACHE_HOME="$work/xdg-cache"; fi
 fi
 # --- session capabilities, derived from what launch resolves ------------------------
 caps() { "$nogg" session capabilities --json "$@"; }
@@ -548,12 +550,13 @@ assert set(failed) == {"SPEC-live"}, "a failed Beads read keeps the launch Beads
 # unreadable store refuses rather than reads as free.
 def allocate(bead, own="sf-outsider", records=(("p", WIDE),), listing=None):
     env = {"NOGG_SESSION_NAME": own}
-    with patch.object(m, "claimed_bead"), patch.object(m, "beads", **(listing or {"return_value": mapped})), \
+    w = m.worktree_module_cli()
+    with patch.object(w, "claimed_bead"), patch.object(m, "beads", **(listing or {"return_value": mapped})), \
          patch.object(m, "session_liveness", return_value=({"sf-other"}, set())), \
          patch.object(m.signals_module(), "current_signal", return_value=None), \
          patch.object(m, "session_records", return_value=list(records)), \
          patch.object(m, "branch_exists", return_value=True), patch.object(m, "worktree_record_path", create=True), \
-         patch.object(m, "require_writable_allocation"), patch.object(m, "reservation_lock"), \
+         patch.object(w, "require_writable_allocation"), patch.object(w, "reservation_lock"), \
          patch.object(m, "write_worktree_record") as wrote, patch.dict(os.environ, env):
         try:
             m.implementation_worktree(bead, "fix/adopted", "/nonexistent/spec-eeuv-probe")

@@ -113,9 +113,16 @@ class Sources:
 
 # --- text ---------------------------------------------------------------------------------
 
+_ASCII_CONTROLS = re.compile(r"[\x00-\x1f\x7f]")
+_ASCII_CONTROLS_KEEP_NL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
+
+
 def _plain(value: str, keep_newlines: bool) -> str:
     """Drop control and invisible format characters (a name or an address can hide behind them)."""
     value = value.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
+    if value.isascii():
+        # ASCII holds no format or separator character: only the controls go, one pass.
+        return (_ASCII_CONTROLS_KEEP_NL if keep_newlines else _ASCII_CONTROLS).sub("", value)
     return "".join(ch for ch in value
                    if (ch == "\n" and keep_newlines) or
                    (unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp") and ch != "\x7f"))

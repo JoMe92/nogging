@@ -21,7 +21,8 @@ import {
 } from '../ticket-format.js';
 import { TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
 import { readJson, freshnessText } from '../ticket-read.js';
-import { browserDeps, runAction } from '../actions.js';
+import { createViewPoller } from '../view-poller.js';
+import { browserDeps, networkError, runAction } from '../actions.js';
 import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
 import {
   DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts,
@@ -231,12 +232,18 @@ export function newTicketForm({ isClosed, onCreated }) {
     running = true;
     setBusy(create, true, message('board.creatingState'));
     const fields = createFields(values());
-    const ended = await runAction({ name: 'ticket.create', fields, key: keys.keyFor(fields), confirm: false },
-      browserDeps((action) => {
-        if (!isClosed()) status.textContent = createProgress(action);
-      }));
-    running = false;
-    setBusy(create, false);
+    let ended = networkError();
+    try {
+      ended = await runAction({ name: 'ticket.create', fields, key: keys.keyFor(fields), confirm: false },
+        browserDeps((action) => {
+          if (!isClosed()) status.textContent = createProgress(action);
+        }));
+    } catch {
+      // ended stays the network error
+    } finally {
+      running = false;
+      setBusy(create, false);
+    }
     if (isClosed()) return;
     status.textContent = createProgress(ended);
     check();
@@ -280,15 +287,21 @@ registerView('board', {
       if (busy.has(ticket.id)) return;
       busy.set(ticket.id, control.id);
       paintColumns();
-      const ended = await runControl(ticket, control, browserDeps((action) => {
-        if (!closed) acted.textContent = `${ticket.id}: ${controlProgress(action)}`;
-      }));
-      busy.delete(ticket.id);
+      let ended = networkError();
+      try {
+        ended = await runControl(ticket, control, browserDeps((action) => {
+          if (!closed) acted.textContent = `${ticket.id}: ${controlProgress(action)}`;
+        }));
+      } catch {
+        // ended stays the network error
+      } finally {
+        busy.delete(ticket.id);
+      }
       if (closed) return;
       const text = controlProgress(ended);
       acted.textContent = text ? `${ticket.id}: ${text}` : '';
       paintColumns();
-      if (ended.state !== 'cancelled') await load();
+      if (ended.state !== 'cancelled') await poller.load({ fresh: true });
     };
 
     const paintColumns = () => {
@@ -311,9 +324,7 @@ registerView('board', {
       }
       paintColumns();
     };
-    const load = async () => {
-      if (closed || document.hidden) return;
-      const result = await readJson('/api/v1/tickets');
+    const show = (result) => {
       if (closed) return;
       if (result.failure) {
         answer = answer?.data ? { ...answer, stale: true } : { failure: result.failure, data: null };
@@ -340,11 +351,11 @@ registerView('board', {
       status.className = answer.stale ? 'freshness freshness-stale' : 'freshness';
       paint(first || changed || !bar.contains(document.activeElement));
     };
-    load();
-    timer = setInterval(load, POLL_MS);
+    const poller = createViewPoller({ read: () => readJson('/api/v1/tickets'), apply: show, intervalMs: POLL_MS });
+    poller.start();
     stopPolling = () => {
       closed = true;
-      clearInterval(timer);
+      poller.stop();
     };
   },
   leave() {

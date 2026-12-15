@@ -1,0 +1,5 @@
+doctor: NOTE  worktree integrity: worktree wt-half: half-applied; upstream-reproducible paths: up.txt; path-scoped recovery: git clean -f -- up.txt
+doctor: NOTE  recover: 2 item(s) need attention — missing recorded worktree, worktree wt-half half-applied
+recover:   implementation--spec-gone.json: recorded fix/gone at <work>/wt-gone is missing
+recover:   worktree wt-half: half-applied; upstream-reproducible paths: up.txt; path-scoped recovery: git clean -f -- up.txt
+recover: recover: 2 item(s) need attention: missing recorded worktree, worktree wt-half half-applied

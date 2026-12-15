@@ -132,14 +132,9 @@ else
 fi
 
 # --- 4. a new task may not demand the full suite --------------------------
-# The pure field checks run first; then `validate` and `materialize` on this
-# scratch root. The rule lives outside the mapping audit, so `doctor` must stay
+# `validate` and `materialize` on this scratch root (the pure field checks are
+# lib/testing_tasks_test.py, which scripts/test runs itself). The rule lives outside the mapping audit, so `doctor` must stay
 # green on the same plan, and a task that already has a Bead only gets a NOTE.
-if python3 -B "$here/lib/testing_tasks_test.py" >"$out" 2>&1; then
-  ok "the tasks.md field checks pass"
-else
-  bad "the tasks.md field checks failed"; cat "$out"
-fi
 mkdir -p "$root/openspec/changes/strict" "$root/openspec/changes/lenient"
 cat >"$root/openspec/changes/strict/tasks.md" <<'MD'
 # Tasks
