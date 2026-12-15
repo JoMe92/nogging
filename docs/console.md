@@ -742,8 +742,8 @@ Output, like every agent string, is shown as text.
 
 Claude and Codex orchestrator session details also link to a Conversation
 view (#/chat/<name>). The view reads only the transcript bound to that
-recorded session. It shows the first and latest message, ordered sender-labeled
-messages, and a visible unread marker. The transcript is a bounded snapshot of
+recorded session. It shows ordered sender-labeled messages and a visible
+unread marker. The transcript is a bounded snapshot of
 up to 100 messages from the latest 2 MiB; a reconnect asks for the bounded gap
 after the Console's cursor and reloads a snapshot if that cursor has expired.
 Unsafe controls are stripped, message text is size-limited, and markup is
@@ -779,8 +779,7 @@ Each message is a text-only bubble: your messages sit on one side, the agent's
 on the other, and each bubble names its sender and the time the transcript
 recorded it, shown in this browser's locale and time zone. A message whose
 transcript row carries no usable time says **Time unavailable**; the Console
-never derives a time from file position or the clock. The First message and
-Latest message summaries carry the same sender and time. A labelled **Unread
+never derives a time from file position or the clock. A labelled **Unread
 messages** divider sits before the first unread message. Above the transcript,
 sticky **Jump to start** and **Jump to latest** controls scroll to the oldest
 loaded or the newest message, move keyboard focus to it and announce where the
@@ -788,6 +787,24 @@ reader is in a polite status; when older history is still unloaded, the
 announcement says so. Loading older or newer messages keeps the message in
 view where it was and never moves the unread divider. Controls keep the design
 system's visible focus ring and token colours on desktop and phone.
+
+### Chat-first layout
+
+On desktop and phone the selected conversation is the main surface. A compact
+header holds the page title, a small **Session details** link, the
+**Conversation** selector with its selected-session line, and a concise read
+status: the unread count with **Mark latest as read**, and the connection
+line. There is no first/latest summary card and no repeated explanation above
+the messages. The transcript fills the remaining page height between that
+header and the docked Reply composer; the Jump to start and Jump to latest
+controls sit directly above it, and the unread divider stays inline. Opening a
+conversation shows its newest loaded message. On a phone a new message is
+followed smoothly only when you are already at the latest message; while you
+read older history the position is kept and the unread count, divider and Jump
+to latest stay available. Desktop never moves the reader. The layout changes no
+read cursor, paging, reconnect recovery or text rendering, and the composer
+keeps its gated Reply, step-up and confirmation exactly as described in
+[Replying](#replying-to-the-orchestrator-a-planner-or-a-lead).
 
 ## Settings
 
