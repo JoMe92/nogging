@@ -1,5 +1,9 @@
-"""Small tests for the launcher's bounded caches (architecture-improvements-3 Decision 2)."""
+"""Small tests for the launcher's bounded caches (architecture-improvements-3 Decision 2) and its
+path-free keys, library-module loader, trust check and catalog skip (architecture-improvements-4 Decision 2)."""
+import importlib.util
 import marshal
+import traceback
+import types
 import os
 import shutil
 import sys
@@ -97,6 +101,151 @@ class BoundTests(unittest.TestCase):
         exec(code, scope)
         self.assertEqual(scope["value"], 42)
         self.assertEqual(marshal.loads(Path(cached[0]).read_bytes()).co_filename, "/tmp/fake-nogg")
+
+
+class KeyTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.env = {launch.DIR_VARIABLE: os.path.join(self.dir, "bc")}
+        launch._USABLE.clear()
+        self.addCleanup(launch._USABLE.clear)
+
+    def entries(self, prefix="nogg-"):
+        return sorted(p.name for p in Path(self.env[launch.DIR_VARIABLE]).glob(prefix + "*.marshal"))
+
+    def test_the_key_comes_from_source_and_interpreter_only(self):
+        self.assertEqual(launch.code_digest("/a/nogg", b"x = 1\n"), launch.code_digest("/b/other", b"x = 1\n"))
+        self.assertNotEqual(launch.code_digest("/a/nogg", b"x = 1\n"), launch.code_digest("/a/nogg", b"x = 2\n"))
+
+    def test_a_different_magic_or_optimisation_level_misses(self):
+        base = launch.code_digest("/a", b"x = 1\n")
+        with mock.patch.object(launch.importlib.util, "MAGIC_NUMBER", b"\x00\x00\r\n"):
+            self.assertNotEqual(launch.code_digest("/a", b"x = 1\n"), base)
+        flags = mock.Mock(optimize=sys.flags.optimize + 1)
+        with mock.patch.object(launch.sys, "flags", flags):
+            self.assertNotEqual(launch.code_digest("/a", b"x = 1\n"), base)
+
+    def test_copies_share_one_entry_that_reports_the_running_path(self):
+        source = b"def boom():\n    raise RuntimeError('x')\nwhere = __file__\n"
+        launch.load_code("/first/scripts/nogg", source, self.env)
+        code = launch.load_code("/second/scripts/nogg", source, self.env)
+        self.assertEqual(len(self.entries()), 1)
+        scope = {"__file__": "/second/scripts/nogg"}
+        exec(code, scope)
+        self.assertEqual(scope["where"], "/second/scripts/nogg")
+        try:
+            scope["boom"]()
+        except RuntimeError as exc:
+            frames = traceback.extract_tb(exc.__traceback__)
+        self.assertEqual(frames[-1].filename, "/second/scripts/nogg")
+
+    def test_a_one_byte_change_misses(self):
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        code = launch.load_code("/a/nogg", b"x = 2\n", self.env)
+        scope = {}
+        exec(code, scope)
+        self.assertEqual(scope["x"], 2)
+        self.assertEqual(len(self.entries()), 2)
+
+    def test_an_untrusted_directory_is_not_used(self):
+        directory = Path(self.env[launch.DIR_VARIABLE])
+        directory.mkdir(mode=0o700)
+        os.chmod(directory, 0o770)
+        self.assertIsNone(launch.usable_dir(self.env))
+        launch.load_code("/a/nogg", b"x = 1\n", self.env)
+        self.assertEqual(self.entries(), [])
+        os.chmod(directory, 0o700)
+        self.assertTrue(launch.trusted(str(directory)))
+        self.assertFalse(launch.trusted(str(directory), uid=os.geteuid() + 1))
+
+    def test_dont_write_bytecode_creates_nothing(self):
+        env = {**self.env, "PYTHONDONTWRITEBYTECODE": "1"}
+        launch.load_code("/a/nogg", b"x = 1\n", env)
+        self.assertIsNone(launch.install_finder("/a/nogg", env))
+        self.assertFalse(os.path.exists(self.env[launch.DIR_VARIABLE]))
+
+
+class LibraryTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.cache = os.path.join(self.dir, "bc")
+        self.lib = Path(self.dir, "copy", "scripts", "lib")
+        self.lib.mkdir(parents=True)
+        launch._USABLE.clear()
+        self.addCleanup(launch._USABLE.clear)
+        patcher = mock.patch.dict(os.environ, {launch.DIR_VARIABLE: self.cache})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.finder = launch.LibFinder(str(self.lib))
+        sys.path.insert(0, str(self.lib))
+        self.addCleanup(sys.path.remove, str(self.lib))
+
+    def load(self, name):
+        spec = self.finder.find_spec(name)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def entries(self):
+        return sorted(p.name for p in Path(self.cache).glob("lib-*.marshal"))
+
+    def test_a_module_loads_from_its_entry_and_never_stale(self):
+        (self.lib / "probe_mod.py").write_text("value = 1\n")
+        self.assertEqual(self.load("probe_mod").value, 1)
+        self.assertEqual(len(self.entries()), 1)
+        self.assertEqual(self.load("probe_mod").value, 1)
+        self.assertEqual(len(self.entries()), 1)
+        (self.lib / "probe_mod.py").write_text("value = 2\n")
+        self.assertEqual(self.load("probe_mod").value, 2)
+        self.assertEqual(len(self.entries()), 2)
+        self.assertFalse((self.lib / "__pycache__").exists())
+
+    def test_a_module_reports_its_running_path(self):
+        (self.lib / "probe_path.py").write_text("where = __file__\ndef code():\n    return code.__code__.co_filename\n")
+        module = self.load("probe_path")
+        self.assertEqual(module.where, str(self.lib / "probe_path.py"))
+        self.assertEqual(module.code(), str(self.lib / "probe_path.py"))
+
+    def test_a_removed_or_corrupt_entry_falls_back_to_a_compile(self):
+        (self.lib / "probe_bad.py").write_text("value = 3\n")
+        self.load("probe_bad")
+        entry = Path(self.cache, self.entries()[0])
+        entry.write_bytes(b"junk")
+        self.assertEqual(self.load("probe_bad").value, 3)
+        entry.unlink()
+        self.assertEqual(self.load("probe_bad").value, 3)
+
+    def test_modules_outside_lib_keep_their_own_loader(self):
+        spec = self.finder.find_spec("json")
+        self.assertNotIsInstance(spec.loader, launch.LibLoader)
+        self.assertIsNone(self.finder.find_spec("no_such_module_anywhere"))
+
+    def test_library_entries_have_their_own_least_recently_used_bound(self):
+        clock = Clock()
+        for index in range(4):
+            launch.keep(os.path.join(self.dir, f"lib-x-{index}.marshal"), b"x", launch.LIB_PATTERN, 2, clock)
+        launch.keep(os.path.join(self.dir, "nogg-x-code.marshal"), b"x", launch.CODE_PATTERN, 1, clock)
+        self.assertEqual(sorted(f for f in os.listdir(self.dir) if f.endswith(".marshal")),
+                         ["lib-x-2.marshal", "lib-x-3.marshal", "nogg-x-code.marshal"])
+        self.assertEqual(launch.LIB_LIMIT, 512)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_an_absent_catalog_skips_the_lookup(self):
+        module = types.SimpleNamespace(_=None, ngettext=None)
+        self.assertTrue(launch.skip_absent_catalogs(module, find=lambda domain, localedir: None))
+        self.assertEqual(module._("usage: "), "usage: ")
+        self.assertEqual(module.ngettext("one", "many", 1), "one")
+        self.assertEqual(module.ngettext("one", "many", 2), "many")
+
+    def test_a_stub_catalog_still_translates(self):
+        def translate(message):
+            return "T:" + message
+        module = types.SimpleNamespace(_=translate, ngettext=None)
+        self.assertFalse(launch.skip_absent_catalogs(module, find=lambda domain, localedir: "/stub/messages.mo"))
+        self.assertIs(module._, translate)
 
 
 if __name__ == "__main__":
