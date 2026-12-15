@@ -165,8 +165,9 @@ cannot be reached nothing is printed. See
 
 `nogg test report [--days N] [--json]` prints, for the last `N` days (default 14), a
 row per day and stage with the runs, failures, median seconds and over-budget runs,
-then the week-over-week change of each stage's median, the slowest tests, the full
-runs with their trigger and reason, and the Beads outside `bead_test_lines`. With no
+then the week-over-week change of each stage's median, the slowest tests, the
+most often failing suites (failure count and last failure time, read from the failed
+suite names each record keeps), the full runs with their trigger and reason, and the Beads outside `bead_test_lines`. With no
 record yet it says so and exits 0. `--json` prints the same as one document.
 `token-usage report --group-by bead` adds the per-Bead columns described in
 [Token usage](token-usage.md).
