@@ -767,6 +767,20 @@ the gap stays visible with Load missing messages and an unavailable notice
 with Retry. The browser keeps at most 1000 messages; older or newer ones that
 leave it stay loadable from the same controls.
 
+Each message is a text-only bubble: your messages sit on one side, the agent's
+on the other, and each bubble names its sender and the time the transcript
+recorded it, shown in this browser's locale and time zone. A message whose
+transcript row carries no usable time says **Time unavailable**; the Console
+never derives a time from file position or the clock. The First message and
+Latest message summaries carry the same sender and time. A labelled **Unread
+messages** divider sits before the first unread message. Above the transcript,
+sticky **Jump to start** and **Jump to latest** controls scroll to the oldest
+loaded or the newest message, move keyboard focus to it and announce where the
+reader is in a polite status; when older history is still unloaded, the
+announcement says so. Loading older or newer messages keeps the message in
+view where it was and never moves the unread divider. Controls keep the design
+system's visible focus ring and token colours on desktop and phone.
+
 ## Settings
 
 Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
