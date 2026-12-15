@@ -875,3 +875,103 @@ test('an idea gives a one-line draft title of at most 120 characters and a ticke
   assert.equal(ids.idFor(' a '), 'id-1', 'the same idea keeps its request id');
   assert.equal(ids.idFor('b'), 'id-2', 'a changed idea is a new request');
 });
+
+/** A fake browser for the Ideen view: a recorded fetch, a session store and a location. */
+function ideasWindow({ enrolled = () => true } = {}) {
+  const calls = [];
+  const store = new Map();
+  const drafts = new Map(); // request_id -> draft, as the draft route answers a repeat
+  const win = {
+    location: { hash: '' },
+    crypto: { randomUUID: () => `${'0'.repeat(28)}${String(calls.length).padStart(4, '0')}-uuid` },
+    sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    fetch: async (path, init = {}) => {
+      const body = init.body ? JSON.parse(init.body) : null;
+      calls.push({ path, method: init.method ?? 'GET', body });
+      let answer = {};
+      if (path === '/api/v1/csrf') answer = { token: 'fixture-csrf' };
+      else if (path === '/api/v1/planner/owner') answer = { enrolled: enrolled() };
+      else if (path.startsWith('/api/v1/planner/drafts') && init.method !== 'POST') answer = { drafts: [], total: 0 };
+      else if (path === '/api/v1/planner/drafts') {
+        if (!drafts.has(body.request_id)) drafts.set(body.request_id, { id: (drafts.size + 1).toString(16).padStart(32, 'a'), title: body.title, version: 1 });
+        return { status: 201, json: async () => ({ draft: drafts.get(body.request_id) }) };
+      } else if (path.endsWith('/retention')) answer = { retention: { days: 0 } };
+      else if (path.endsWith('/enrol') || path.endsWith('/pair')) answer = {};
+      return { status: 200, json: async () => answer };
+    },
+  };
+  return { win, calls, store, drafts };
+}
+const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+const ideaField = (root) => findAll(root, (n) => n.tag === 'textarea' && n.getAttribute('name') === 'idea')[0];
+const buttonNamed = (root, label) => findAll(root, (n) => n.tag === 'button').find((n) => textOf(n) === label);
+
+async function withIdeas(fake, run) {
+  const old = globalThis.window;
+  globalThis.window = fake.win;
+  try { await run(); } finally { globalThis.window = old; getView('planner').leave(); }
+}
+
+test('a prefill creates no draft, no ticket and no chat turn', async () => {
+  const { parseRoute } = await import('../web/router.js');
+  const fake = ideasWindow();
+  await withIdeas(fake, async () => {
+    const container = new FakeNode('main');
+    getView('planner').render(container, parseRoute(`#/planner/new?q=${encodeURIComponent('Baue\u202e einen Export')}`).params);
+    await settle();
+    assert.equal(ideaField(container).value, 'Baue einen Export', 'the field shows the cleaned text');
+    assert.deepEqual(fake.calls.filter((c) => c.method !== 'GET'), [], 'nothing is posted: no draft, no ticket, no turn');
+    assert.ok(fake.calls.every((c) => !/turn|actions/.test(c.path)));
+    assert.equal(fake.store.size, 0, 'no hand-over to the ticket form');
+    assert.equal(fake.win.location.hash, '', 'the page stays where it is');
+  });
+});
+
+test('an enrolled owner\'s idea becomes one draft with the idea unsent in the composer, and a repeated press reuses it', async () => {
+  const fake = ideasWindow();
+  await withIdeas(fake, async () => {
+    const container = new FakeNode('main');
+    getView('planner').render(container, { archived: '0' });
+    await settle();
+    const field = ideaField(container);
+    field.value = 'Exportiere Tickets als CSV\nmit allen Spalten';
+    for (const listener of field.listeners.input) listener({ target: field });
+    const plan = buttonNamed(container, 'Mit dem Planer ausarbeiten');
+    await plan.listeners.click[0]();
+    await plan.listeners.click[0]();
+    const creates = fake.calls.filter((c) => c.method === 'POST' && c.path === '/api/v1/planner/drafts');
+    assert.equal(creates.length, 2);
+    assert.equal(creates[0].body.title, 'Exportiere Tickets als CSV', 'titled from the first line');
+    assert.equal(creates[0].body.request_id, creates[1].body.request_id, 'a repeat sends the same request id');
+    assert.equal(fake.drafts.size, 1, 'one draft');
+    const [draft] = fake.drafts.values();
+    assert.equal(fake.win.location.hash, `#/planner/${draft.id}`);
+    assert.equal(fake.store.get(`nogg-planner-unsent-${draft.id}`), 'Exportiere Tickets als CSV\nmit allen Spalten', 'the idea waits in the composer');
+    assert.ok(fake.calls.every((c) => !/\/turn|\/chat\b|actions/.test(c.path)), 'no chat turn is sent');
+  });
+});
+
+test('a device that is not enrolled enrols inside the form and keeps the idea', async () => {
+  let enrolled = false;
+  const fake = ideasWindow({ enrolled: () => enrolled });
+  await withIdeas(fake, async () => {
+    const container = new FakeNode('main');
+    getView('planner').render(container, { archived: '0' });
+    await settle();
+    const form = findAll(container, (n) => (n.getAttribute('class') ?? '').includes('new-idea'))[0];
+    assert.ok(form, 'the form is shown to a device that is not enrolled');
+    assert.ok(buttonNamed(form, 'Dieses Gerät anmelden') && buttonNamed(form, 'Dieses Gerät koppeln'), 'enrol and pair sit inside the form');
+    assert.ok(buttonNamed(form, 'Mit dem Planer ausarbeiten').disabled, 'the planner choice waits for enrolment');
+    const field = ideaField(container);
+    field.value = 'Eine Idee vor der Anmeldung';
+    for (const listener of field.listeners.input) listener({ target: field });
+    enrolled = true;
+    await buttonNamed(form, 'Dieses Gerät anmelden').listeners.click[0]();
+    await settle();
+    assert.ok(fake.calls.some((c) => c.method === 'POST' && c.path === '/api/v1/planner/owner/enrol'));
+    assert.equal(ideaField(container).value, 'Eine Idee vor der Anmeldung', 'the idea is still in the field');
+    assert.equal(buttonNamed(container, 'Mit dem Planer ausarbeiten').disabled, false, 'either choice is open now');
+    assert.equal(buttonNamed(container, 'Direkt als Ticket anlegen').disabled, false);
+    assert.equal(buttonNamed(container, 'Dieses Gerät anmelden'), undefined);
+  });
+});
