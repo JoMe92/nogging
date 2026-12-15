@@ -1,0 +1,4 @@
+mode: adaptive (configured)
+fast_lane.max_files: 2 (default)
+fast_lane.max_lines: 200 (default)
+lite.min_score: 6 (default)

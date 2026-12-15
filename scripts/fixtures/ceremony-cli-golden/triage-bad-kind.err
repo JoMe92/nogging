@@ -1,0 +1,4 @@
+usage: nogg triage [-h] [--kind {bug,refactor,test,config,feature,pipeline}] [--files N]
+                   [--public-interface] [--security] [--unclear] [--bead BEAD_ID] [--json]
+                   description
+nogg triage: error: argument --kind: invalid choice: 'nope' (choose from bug, refactor, test, config, feature, pipeline)

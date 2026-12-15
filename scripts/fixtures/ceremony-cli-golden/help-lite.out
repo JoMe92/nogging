@@ -1,0 +1,11 @@
+usage: nogg lite [-h] change
+
+Write openspec/changes/<change>/ with a lite proposal.md, .openspec.yaml and tasks.md. Refuses
+under ceremony.mode always-full, without the planning lock and on an OpenSpec that cannot validate
+a lite change.
+
+positional arguments:
+  change      the change name: lower-case words joined by hyphens
+
+options:
+  -h, --help  show this help message and exit

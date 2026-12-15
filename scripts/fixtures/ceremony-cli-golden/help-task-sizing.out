@@ -1,0 +1,4 @@
+usage: nogg task-sizing [-h]
+
+options:
+  -h, --help  show this help message and exit

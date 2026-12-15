@@ -1,0 +1,1 @@
+nogg: lite: no planning session holds the lock; a lite change is written during a planning session only (./scripts/nogg plan-begin)

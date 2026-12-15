@@ -1,0 +1,4 @@
+usage: nogg quick [-h] [--accept CRITERION] [--kind {bug,refactor,test,config,feature,pipeline}]
+                  [--files N] [--public-interface] [--security] [--unclear]
+                  title
+nogg quick: error: the following arguments are required: title

@@ -1,0 +1,11 @@
+usage: nogg fast-lane-check [-h] bead_id
+
+Exit 1 with the needs-spec refusal when the Bead carries ceremony:fast and the branch changes more
+production files or lines than ceremony.fast_lane allows. Used by the commit hook; silent under
+always-full.
+
+positional arguments:
+  bead_id
+
+options:
+  -h, --help  show this help message and exit

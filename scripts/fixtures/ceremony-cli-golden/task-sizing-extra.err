@@ -1,0 +1,3 @@
+usage: nogg [-h]
+            {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume} ...
+nogg: error: unrecognized arguments: extra

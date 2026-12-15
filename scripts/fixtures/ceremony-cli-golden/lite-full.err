@@ -1,0 +1,1 @@
+nogg: lite: ceremony.mode is always-full, which takes full specs only; set ceremony.mode to adaptive in .nogging/config.json to write a lite spec

@@ -1,0 +1,10 @@
+{
+  "description": "fix a typo",
+  "mode": "adaptive",
+  "rules_lane": "fast",
+  "effective_lane": "fast",
+  "reasons": [
+    "rule 3 (fast): kind is bug, 1 file"
+  ],
+  "mode_source": "configured"
+}
