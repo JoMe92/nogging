@@ -25,6 +25,8 @@ and GitHub Releases for that history.
 - Compose Nogging's Git hooks with `.beads/hooks` when Beads owns `core.hooksPath`, and refuse unrecognized hooks without changing them. (AIM-001, PR #811)
 - Improve Board accessibility and touch targets on phones. (AIM-003, PR #813)
 - Keep the Console chat jump controls clear of the transcript text: **Zum Anfang** moves to the compact header and **Zur neuesten Nachricht** sits in a reserved gutter, shown only away from the bottom. (CCC-002, PR #815)
+- Make `install-hooks` refuse a symlinked `.beads/hooks` directory and clean up its temporary files. (PR #814)
+- Cap the inline nesting depth of Console chat Markdown. (PR #816)
 - Spend the dictation step-up grant on a successful transcription, so it cannot be reused for the rest of its lifetime. (PR #812)
 
 ## [3.23.0] - 2026-12-15
