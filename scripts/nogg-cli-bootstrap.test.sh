@@ -60,8 +60,10 @@ XDG_CACHE_HOME="$tmp/off" PYTHONDONTWRITEBYTECODE=1 NOGGING_ROOT="$empty" "$nogg
 check "PYTHONDONTWRITEBYTECODE still prints help" same "$rc" 0 "$tmp/off.out" "$tmp/ref--help"
 check "PYTHONDONTWRITEBYTECODE writes no cache" test ! -e "$tmp/off/nogging"
 
-# A copy of scripts/nogg without the launcher still runs (shell fallback).
-mkdir -p "$tmp/bare/scripts"; cp "$nogg" "$tmp/bare/scripts/nogg"
+# A copy of scripts/nogg without the launcher still runs (shell fallback). The
+# command-family modules it registers help from (scripts/lib/*_cli.py) come along.
+mkdir -p "$tmp/bare/scripts/lib"; cp "$nogg" "$tmp/bare/scripts/nogg"
+cp "$root"/scripts/lib/*.py "$tmp/bare/scripts/lib/"; rm "$tmp/bare/scripts/lib/nogg_launch.py"
 NOGGING_ROOT="$empty" "$tmp/bare/scripts/nogg" --help >"$tmp/bare.out" 2>&1; rc=$?
 check "scripts/nogg without the launcher falls back to python3" same "$rc" 0 "$tmp/bare.out" "$tmp/ref--help"
 
