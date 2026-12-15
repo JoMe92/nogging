@@ -6,8 +6,9 @@
 //   POST /api/v1/planner/chat-voice/dictate   {step_up, audio, via, consent?}  -> {text}  one utterance
 //
 // A dictation needs what a send needs except the confirmation: the CSRF token, this Console's own
-// origin, the enrolled device and the live step-up grant of this session (checked, not spent: the
-// grant stays for the one send). The answer is draft text only; nothing is sent to an agent, and
+// origin, the enrolled device and the live step-up grant of this session (checked first, and the
+// grant is spent by a successful transcription: one step-up, one dictated utterance; a failed
+// recognition leaves it, within its TTL, for a retry). The answer is draft text only; nothing is sent to an agent, and
 // neither audio nor text is logged, audited or kept. A cloud request needs an enabled provider and
 // a one-time consent nonce the owner obtained for that provider, spent by this one utterance.
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
@@ -110,5 +111,9 @@ async function dictate(ctx, config, request, who, refuse) {
     return refuse(result.code === 'nothing_recognized' ? 422 : 502, result.code,
       result.code === 'nothing_recognized' ? 'no words were recognized; try again or type' : 'recognition failed; try again or type');
   }
+  // Single use: the grant is spent server-side by this one successful utterance, so a client that
+  // keeps the grant id cannot dictate again for the rest of its TTL (SPEC-fmt6x).
+  const spent = chatSendFor(ctx.deps).stepUps.consume(request.stepUp, who);
+  if (!spent.ok) return refuse(401, 'step_up_required', 'dictation works only in the composer after a fresh step-up');
   return ctx.sendJson(200, { text: result.text }, { 'Cache-Control': 'no-store' });
 }

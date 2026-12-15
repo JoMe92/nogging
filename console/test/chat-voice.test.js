@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import {
   MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, sweepVoiceTemp, voiceStatus,
 } from '../server/chat-voice.js';
-import { createStepUps } from '../server/chat-send.js';
+import { STEP_UP_TTL_MS, createStepUps } from '../server/chat-send.js';
 import { createRecognizerRunner } from '../server/nogg-client.js';
 import { utimesSync } from 'node:fs';
 import { createLoginCode } from '../server/login-codes.js';
@@ -345,7 +345,11 @@ test('a cloud consent is a one-time nonce: the provider name is refused and a sp
   const { consent } = await granted.json();
   assert.match(consent, /^[0-9a-f]{64}$/);
   assert.equal((await dictate(consent)).status, 200);
-  assert.equal((await (await dictate(consent)).json()).error.code, 'consent_required', 'a spent consent is not replayed');
+  // SPEC-fmt6x: that utterance spent the step-up too; a fresh grant still cannot replay the consent.
+  const { code } = createLoginCode(where.stateDir, { now: () => NOW });
+  const next = await (await where.fetchAs('/api/v1/planner/chat-send/step-up', { method: 'POST', body: JSON.stringify({ code }) })).json();
+  const replay = await post('dictate', { step_up: next.step_up, audio, via: 'cloud', consent });
+  assert.equal((await replay.json()).error.code, 'consent_required', 'a spent consent is not replayed');
   assert.equal(cloudCalls.length, 1);
 });
 
@@ -379,7 +383,9 @@ test('one dictation at a time: a concurrent one is refused while the first is re
   assert.equal((await second.json()).error.code, 'voice_busy');
   release();
   assert.equal((await first).status, 200);
-  assert.equal((await dictate()).status, 200, 'free again afterwards');
+  const reused = await dictate();
+  assert.equal(reused.status, 401, 'free again afterwards, but the grant was spent by the first utterance');
+  assert.equal((await reused.json()).error.code, 'step_up_required');
 });
 
 test('a recognizer timeout kills its whole process group', { skip: process.platform === 'win32' }, async () => {
@@ -443,4 +449,33 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   const repeat = await where.fetchAs('/api/v1/planner/chat-send/' + TARGET, { method: 'POST', body });
   assert.equal((await repeat.json()).repeat, true);
   assert.equal(where.sends.length, 1, 'the repeat reaches no agent');
+});
+
+test('SPEC-fmt6x: a successful transcription spends the step-up grant; a failed one keeps it; reuse is refused', async () => {
+  const fx = fixture();
+  const answers = [{ ok: false, code: 'recognition_failed' }, { ok: true, text: 'eins' }, { ok: true, text: 'zwei' }];
+  const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [], recognize: async () => answers.shift() });
+  const { flow } = await composer(where, stubMedia());
+  const audio = Buffer.alloc(32).toString('base64');
+  const dictate = () => where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  assert.equal((await dictate()).status, 502, 'a failed recognition');
+  const ok = await dictate();
+  assert.equal(ok.status, 200, 'the grant survived the failure for a retry');
+  assert.equal((await ok.json()).text, 'eins');
+  const again = await dictate();
+  assert.equal(again.status, 401, 'the same grant cannot dictate a second utterance');
+  assert.equal((await again.json()).error.code, 'step_up_required');
+  assert.equal(answers.length, 1, 'the recognizer never ran for the reused grant');
+  const consent = await where.fetchAs('/api/v1/planner/chat-voice/consent', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, provider: 'Example STT' }) });
+  assert.equal(consent.status, 401, 'a spent grant unlocks no cloud consent either');
+});
+
+test('SPEC-fmt6x: the step-up TTL still bounds an unused grant', () => {
+  let at = NOW;
+  const ups = createStepUps({ now: () => at });
+  const who = { sessionId: 's', device: 'd', origin: 'o' };
+  const { id } = ups.issue(who);
+  at += STEP_UP_TTL_MS;
+  assert.equal(ups.check(id, who).ok, false, 'expired at its TTL');
+  assert.equal(ups.consume(id, who).reason, 'expired');
 });
