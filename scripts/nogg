@@ -7955,13 +7955,26 @@ def _host_owned_file(path):
     return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
 def _in_initial_userns():
     """True in the host's initial user namespace, which no fence can re-enter (SPEC-u2xgj).
-    A kernel without user namespaces has no nested one to be in."""
+    A platform without /proc has none to be in; a /proc that is not this process's own (a
+    tmpfs or bind mounted over it from inside a fence) proves nothing and fails closed."""
+    if not os.path.isdir("/proc"):
+        return True
     try:
+        if os.readlink("/proc/self") != str(os.getpid()):
+            return False
         return Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
     except FileNotFoundError:
-        return not os.path.exists("/proc/self/ns/user")
+        # A real procfs lacking uid_map: a kernel built without user namespaces.
+        return not os.path.exists("/proc/self/ns/user") and os.path.isdir("/proc/self/ns")
     except OSError:
         return False
+def refuse_fenced_orchestrator(record, purpose):
+    """The Orchestration Agent and floor-lifted sessions are never fenced, so such a record
+    proven by a caller in a nested user namespace was planted there (SPEC-u2xgj)."""
+    if record is not None and (record.get("role") == "orchestrator" or record.get("floor_lifted")) \
+            and not _in_initial_userns():
+        raise RuntimeError(f"session {record.get('name')} claims orchestrator authority from a nested user "
+                           f"namespace (a fence), where no such session runs; refusing {purpose}")
 def require_host_operator(sessions_dir, purpose):
     """An unproven caller is the operator only in the host's PID namespace (design Decision 3
     of architecture-improvements-2); otherwise this raises naming the remedy. `sessions_dir`
@@ -8001,6 +8014,7 @@ def require_usage_sync_authority():
     rec = calling_session_record(records)
     if rec is None:
         return require_host_operator(None, "remote usage operations")
+    refuse_fenced_orchestrator(rec, "remote usage operations")
     if rec.get("role") == "orchestrator" or rec.get("floor_lifted") or rec.get("profile") == "trusted":
         return rec.get("name")
     raise RuntimeError(f"token-usage sync/import needs trusted operator or orchestrator authority; session "
@@ -17344,6 +17358,7 @@ def _pause_authority(command):
     checkout, like `loop run-now`. The name is what `set_by` records."""
     records = [rec for _path, rec in session_records(orchestrator_sessions_dir())]
     record = calling_session_record(records, purpose=f"nogg {command}")
+    refuse_fenced_orchestrator(record, f"nogg {command}")
     if record is not None and record.get("role") != "orchestrator":
         raise RuntimeError(f"nogg {command} is refused inside supervised session {record.get('name')} "
                            f"({record.get('role')}); only the Orchestration Agent may {command} automation")
@@ -21237,6 +21252,8 @@ def main():
                 # refuses every supervised session below.
                 if record is None and args.loop_command != "tick":
                     require_host_operator(orchestrator_sessions_dir(), "loop management")
+                elif args.loop_command != "tick":
+                    refuse_fenced_orchestrator(record, "loop management")
             if args.loop_command == "tick":
                 if record is not None:
                     raise RuntimeError("nogg loop tick is refused inside every supervised session")
