@@ -551,6 +551,53 @@ session can also change other worktrees' refs, hooks and config. The roots
 above narrow the working files, not the repository metadata; the mount fence
 for `openspec/` and the commit hooks remain the boundaries for that metadata.
 
+### Where compiled code lives
+
+`scripts/nogg` and its `scripts/lib` modules run through a launcher
+(`scripts/lib/nogg_launch.py`) that keeps compiled code and rendered help in
+`<git-common-dir>/nogging/bytecode/`, the Git common directory of the
+repository that holds the running copy. The repository is read from the
+running file's resolved path (`.git`, its `gitdir:` line and `commondir`),
+never from `GIT_DIR`, `GIT_COMMON_DIR` or the working directory, and no
+process starts. Every caller uses it: the operator, the Console service, the
+orchestrator and trusted, restricted and read-only sessions. A test run uses
+its own private directory instead (`NOGGING_BYTECODE_DIR`, only when it exists,
+is the user's and is mode 0700). `~/.cache/nogging/bytecode`, used before, is
+no longer read or written and may be deleted by hand.
+
+Nothing is read from or written to a `__pycache__` under `scripts/`: library
+modules always load through the launcher, and compiled files already in the
+working tree are ignored. Entries are keyed on the source's SHA-256 and the
+interpreter; one loads only from a user-owned directory no one else can write
+(parents checked), and only as a regular, singly linked, user-owned file. Any
+cache problem, a missing or read-only Git directory included, compiles from
+source; `PYTHONDONTWRITEBYTECODE` turns the cache off.
+
+**Trust argument.** Whoever can write the Git common directory can plant an
+entry; that is every session that commits, at every trust level. The same
+writer can already put code into `.git/config` (`core.fsmonitor`) or a hook,
+which runs with the rights of whoever next runs Git there, and `nogg` itself
+runs `git status`. So an entry reaches no caller that Git's configuration does
+not already reach. For a restricted Codex session the reach shrinks: it can
+write the Git directory but not `~/.cache`, where entries used to live.
+
+**Boundary entry points compile from source.** Where that equivalence does not
+hold, the paths that run Git with hooks and `core.fsmonitor` turned off, no
+compiled file is read or written: the OpenSpec sandbox broker
+(`scripts/openspec-sandbox`), the commit hook's `nogg task-tick-check`, every
+load in the session launcher (`scripts/session-launch`: the Codex sandbox
+policy, the floor and the Antigravity launch) and the Antigravity guard
+(`scripts/hooks/agy-guard`). Each such load costs one compile (about 1 s on the
+delivery host). The Claude write guard uses the cache: it is an early signal,
+and the OpenSpec mount fence is the wall for supervised sessions.
+
+**Residual.** A session that can write the Git directory can change what a
+later `nogg` call runs, as it can with Git's own configuration, and a planted
+entry cannot be told from a real one by looking at it. OS isolation (Codex
+`restricted`, or a VM or container) is what limits that write. This corrects
+`architecture-improvements-4` design Decision 2, which said the cache adds no
+trust boundary.
+
 ## The retired dashboard
 
 The separate `nogg dashboard` web view is retired; its views are the Console's Dashboard page,

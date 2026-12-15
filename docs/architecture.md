@@ -61,6 +61,21 @@ be closed. `archived` is an explicit Product Owner operation. The sync process
 does not archive, push, close Beads, create requirements, or interpret a
 discovery.
 
+### The CLI launcher
+
+`scripts/nogg` is a shell/Python polyglot that execs
+`scripts/lib/nogg_launch.py`. The launcher runs the CLI as `__main__` from a
+code object compiled once per source and interpreter and kept, with the
+`scripts/lib` modules and rendered help, in `<git-common-dir>/nogging/bytecode/`
+of the repository that holds the running copy, for every caller (a test run
+uses its private `NOGGING_BYTECODE_DIR`). It reads or writes no `__pycache__`
+under `scripts/`. Entry points that load `scripts/nogg` as a module do so with
+`nogg_launch.load_module`, which loads the launcher itself from source: the
+Claude write guard from the cache, and the boundary entry points (sandbox
+broker, session launcher, Antigravity guard, and `nogg task-tick-check`) from
+source with the cache off. The trust argument is in
+[security-model.md](security-model.md#where-compiled-code-lives).
+
 ### Closed-Bead reconciliation
 
 The sync pass enumerates every mapped Bead whose status is `closed`, alongside
