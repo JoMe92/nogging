@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory(prefix="nogg shared state ") as directory:
              'm=SourceFileLoader("locations",sys.argv[1]).load_module(); '
              'assert str(m.STATE)==sys.argv[2]+"/.nogging/state"; '
              'assert str(m.LOCKS)==sys.argv[2]+"/.nogging/locks"; '
-             'assert str(m.PLANNING_LOCKS)==sys.argv[3]+"/.nogging/locks"')
+             'assert str(m.planning_locks())==sys.argv[3]+"/.nogging/locks"')
     subprocess.run([sys.executable, "-c", probe, nogg, str(linked), str(main)], env=env, check=True)
     subprocess.run([nogg, "plan-begin"], env=env, stdout=subprocess.DEVNULL, check=True)
     assert (main / ".nogging/locks/planning.lock").is_file()

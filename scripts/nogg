@@ -117,7 +117,7 @@ except RuntimeError:
     # Pure helper tests can import this module without a Git checkout. The
     # public resolver and planning mutations still reject unsupported layouts.
     ORCHESTRATOR_HOME = ROOT
-PLANNING_LOCKS = ORCHESTRATOR_LOCKS = ORCHESTRATOR_HOME / ".nogging/locks"
+ORCHESTRATOR_LOCKS = ORCHESTRATOR_HOME / ".nogging/locks"
 WORKTREE_STATE = STATE / "worktrees"
 PR_STATE = STATE / "pull-requests"
 TASK_RE = re.compile(r"^- \[[ x]\] (TASK-[A-Z0-9-]+)\s+(.+)$", re.M)
@@ -1596,12 +1596,23 @@ def issue_id(issue): return issue.get("id") or issue.get("identifier") or issue.
 # removes it, `plan-end` writes it, a fresh install starts with it present.
 # It is advisory to the guards, not a file-mode change, so `git switch` /
 # `merge` / `checkout` and the `sync` writer are unaffected by it.
-SENTINEL = PLANNING_LOCKS / "openspec.readonly"
+def planning_locks():
+    """The canonical locks directory of the current ROOT, found at the moment of use.
+
+    The planning lock, the sentinel and the Console ticket locks live in the
+    main checkout's `.nogging/locks`. Nothing is fixed at load, so a caller
+    that repoints ROOT (an in-process test) never reaches another repository."""
+    try:
+        return Path(canonical_repository_state(ROOT)["locks_dir"])
+    except RuntimeError:
+        return ROOT / ".nogging/locks"
+def sentinel_path():
+    return planning_locks() / "openspec.readonly"
 def write_sentinel(by="plan-end"):
-    data_dir(PLANNING_LOCKS)
-    SENTINEL.write_text(json.dumps({"closed_at": now(), "by": by}, indent=2) + "\n")
+    data_dir(planning_locks())
+    sentinel_path().write_text(json.dumps({"closed_at": now(), "by": by}, indent=2) + "\n")
 def remove_sentinel():
-    SENTINEL.unlink(missing_ok=True)
+    sentinel_path().unlink(missing_ok=True)
 def boundary_state_line():
     """One read-only line describing the OpenSpec write boundary, for `doctor`:
     OPEN during an active planning session, LOCKED otherwise, and LOCKED naming
@@ -3825,7 +3836,7 @@ def pid_alive(pid):
 def fresh_lock(name, ttl):
     """The lock-file contents if `<name>.lock` exists and is younger than `ttl`
     seconds, else None. A missing or unparseable file reads as not-held."""
-    path = (PLANNING_LOCKS if name == "planning" else LOCKS) / f"{name}.lock"
+    path = (planning_locks() if name == "planning" else LOCKS) / f"{name}.lock"
     if not path.exists():
         return None
     try:
@@ -8525,7 +8536,7 @@ def _roadmap_plan_locked(write):
     and a move never race each other. A lock held for ten seconds answers `busy`."""
     import console_ticket as ct
     for _attempt in range(50):
-        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "roadmap.lock") as held:
+        with ct.exclusive_file(planning_locks() / "tickets" / "roadmap.lock") as held:
             if held:
                 return write(_ticket_bd_json("list", "--status", "all", "--limit", "0"))
         time.sleep(0.2)
@@ -9983,7 +9994,7 @@ def console_ticket_plan(api, ticket, via, now_fn):
         launch=lambda argv: call(argv, 200),
         kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
         note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via),
-        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket)))
+        exclusive=lambda: ct.exclusive_file(planning_locks() / "tickets" / ct.plan_lock_name(ticket)))
     return ct.plan_ticket(read_facts, effects, redact=scrub)
 
 
@@ -10022,7 +10033,7 @@ def console_ticket_transfer(api, args, grant, via, now_fn):
         note=lambda ticket, text: write(["update", ticket, "--append-notes", text, "--actor", actor]),
         comment=comment,
         plan=lambda ticket: console_ticket_plan(api, ticket, via, now_fn),
-        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "transfer.lock"))
+        exclusive=lambda: ct.exclusive_file(planning_locks() / "tickets" / "transfer.lock"))
     return pt.transfer(fields, project=pt.project_id_of(str(ORCHESTRATOR_HOME)), now=now_fn(), effects=effects)
 
 
@@ -10177,7 +10188,7 @@ def console_ticket_release(ticket, plan_commit, via, now_fn, args=None, grant=No
         record=lambda doc: _ticket_bd_write(ticket, "--set-metadata",
                                             f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}", via=via),
         default_kickoff=_compose_kickoff_message,
-        exclusive=lambda: ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock"),
+        exclusive=lambda: ct.exclusive_file(planning_locks() / "tickets" / "release.lock"),
         elapsed=lambda: _time.monotonic() - started)
     return ct.release_ticket(read_facts, effects, redact=scrub)
 
@@ -10195,7 +10206,7 @@ def console_ticket_create(args, grant, via, now_fn):
     key = board.resolve_key(grant, fields, getattr(args, "key", None),
                             lambda: f"operator-{secrets.token_hex(12)}")
     write = lambda argv: board.checked_write(lambda args: _ticket_bd(*args), argv)
-    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "create.lock") as held:
+    with ct.exclusive_file(planning_locks() / "tickets" / "create.lock") as held:
         if not held:
             raise ct.Refused("busy", "another create is running; try again in a moment")
         return board.create_ticket(fields, key=key, via=via, now=now_fn(),
@@ -10226,7 +10237,7 @@ def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
     """One try of a move or order under the board lock; None when another holds it."""
     import console_ticket as ct
     import console_ticket_board as board
-    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / "board.lock") as held:
+    with ct.exclusive_file(planning_locks() / "tickets" / "board.lock") as held:
         if not held:
             return None
         if args.verb == "order":
@@ -10235,8 +10246,8 @@ def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
             return board.order_ticket(args.ticket, fields, bead=bead, rows=rows, via=via, write=write)
         # A move changes the status that `ticket plan` and `ticket release` decide from: it holds
         # the ticket's plan lock and the release lock too, so the three never act on one read.
-        with ct.exclusive_file(PLANNING_LOCKS / "tickets" / ct.plan_lock_name(args.ticket)) as planning, \
-                ct.exclusive_file(PLANNING_LOCKS / "tickets" / "release.lock") as releasing:
+        with ct.exclusive_file(planning_locks() / "tickets" / ct.plan_lock_name(args.ticket)) as planning, \
+                ct.exclusive_file(planning_locks() / "tickets" / "release.lock") as releasing:
             if not planning or not releasing:
                 raise ct.Refused("busy", "the ticket is being handed to a planner or released; try again in a moment")
             return _console_ticket_move(api, args, fields, via, now_fn, write)
@@ -10293,7 +10304,7 @@ def console_ticket_review(args, grant, via, now_fn):
                                   records=records, via=via, now=now_fn(), session_hash=session_hash, key=key)
     # One verdict per ticket at a time: the read, the check and the write-back of the rounds
     # happen under this lock, so a terminal and the Console pressing at once lose no round.
-    with ct.exclusive_file(PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock") as held:
+    with ct.exclusive_file(planning_locks() / "tickets" / f"review-{ticket}.lock") as held:
         if not held:
             raise ct.Refused("busy", f"another verdict on {ticket} is being recorded; try again in a moment")
         if args.verb == "accept":
@@ -10338,9 +10349,9 @@ def console_ticket_rework(ticket, via, now_fn):
                                                         ct.KICKOFF_TIMEOUT).code == 0,
         note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
         default_kickoff=_compose_kickoff_message,
-        exclusive=lambda: ct.exclusive_files(PLANNING_LOCKS / "tickets" / "release.lock",
-                                             PLANNING_LOCKS / "tickets" / ct.plan_lock_name(ticket),
-                                             PLANNING_LOCKS / "tickets" / f"review-{ticket}.lock"))
+        exclusive=lambda: ct.exclusive_files(planning_locks() / "tickets" / "release.lock",
+                                             planning_locks() / "tickets" / ct.plan_lock_name(ticket),
+                                             planning_locks() / "tickets" / f"review-{ticket}.lock"))
     return review.rework_ticket(read_facts, effects, redact=scrub)
 
 
@@ -10382,9 +10393,9 @@ def console_ticket_settings(args, grant, via, now_fn):
             records=current, via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
             live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
     def exclusive(start_lead):
-        locks = [PLANNING_LOCKS / "tickets" / "settings.lock"]
+        locks = [planning_locks() / "tickets" / "settings.lock"]
         if start_lead:
-            locks.append(PLANNING_LOCKS / "tickets" / "release.lock")
+            locks.append(planning_locks() / "tickets" / "release.lock")
         return ct.exclusive_files(*locks)
     effects = cs.SettingsEffects(
         create=cs.bd_create(actor, run),
@@ -18364,7 +18375,7 @@ def recover_scan():
     for name, ttl in (("planning", CFG.get("planning_lock_ttl_seconds", 7200)),
                       ("sync", CFG.get("sync_lock_ttl_seconds", 120)),
                       ("orchestrator", orchestrator_lock_ttl())):
-        lock_dir = {"planning": PLANNING_LOCKS, "orchestrator": ORCHESTRATOR_LOCKS}.get(name, LOCKS)
+        lock_dir = {"planning": planning_locks(), "orchestrator": ORCHESTRATOR_LOCKS}.get(name, LOCKS)
         path = lock_dir / f"{name}.lock"
         if not path.exists():
             continue
@@ -19244,7 +19255,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
     # sentinel and no planning lock). An install whose repo has core.hooksPath
     # set skips scripts/install-hooks, so doctor is the other creation point the
     # spec names. Idempotent; never disturbs a live planning session.
-    if not SENTINEL.exists() and not (PLANNING_LOCKS / "planning.lock").exists():
+    if not sentinel_path().exists() and not (planning_locks() / "planning.lock").exists():
         write_sentinel(by="doctor")
     checks = []
     for cmd in ("git", "python3", CFG["beads_command"], "dolt"):
