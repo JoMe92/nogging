@@ -593,8 +593,7 @@ def commit_check(path, args, env=os.environ):
     if spec is None or not spec[2](args[1:]):
         return False
     lib = os.path.join(os.path.dirname(os.path.abspath(path)), "lib")
-    required = [spec[0]] + (["ceremony_cli"] if args[0] == "fast-lane-check" else [])
-    if not all(os.path.isfile(os.path.join(lib, f"{name}.py")) for name in required):
+    if not os.path.isfile(os.path.join(lib, f"{spec[0]}.py")):
         return False
     import json, pathlib
     root = pathlib.Path(env.get("NOGGING_ROOT") or pathlib.Path(path).resolve().parents[1]).resolve()
@@ -619,7 +618,8 @@ def commit_check(path, args, env=os.environ):
     except SystemExit:
         raise
     except Exception as exc:
-        print(f"nogg: {exc}", file=sys.stderr)
+        import read_only  # scripts/nogg's own translation of a read-only file system
+        print(f"nogg: {read_only.read_only_error(exc) or exc}", file=sys.stderr)
         sys.exit(1)
     return True
 

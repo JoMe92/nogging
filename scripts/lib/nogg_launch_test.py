@@ -634,6 +634,15 @@ class CommitCheckTests(unittest.TestCase):
             self.check("task-tick-check")
         self.assertEqual((raised.exception.code, err.getvalue()), (1, "nogg: boom\n"))
 
+    def test_a_read_only_file_system_is_explained_as_scripts_nogg_explains_it(self):
+        shutil.copy(Path(launch.__file__).parent / "read_only.py", self.dir / "scripts/lib/read_only.py")
+        self.module.write_text("import errno\ndef task_tick_check(root, cfg):\n"
+                               "    raise OSError(errno.EROFS, 'ro', '/x/openspec/a')\n")
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err), self.assertRaises(SystemExit):
+            self.check("task-tick-check")
+        self.assertIn("cannot write /x/openspec/a: the file system is read-only here", err.getvalue())
+
     def test_a_planted_compiled_file_is_never_run(self):
         compiled = Path(importlib.util.cache_from_source(str(self.module)))
         compiled.parent.mkdir()

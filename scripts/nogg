@@ -4,15 +4,10 @@
 # (scripts/lib/nogg_launch.py) so a call skips compiling this large file again.
 # `python3 scripts/nogg` and imports read the lines below as a string literal.
 here=$(dirname -- "$0")
-# The commit checks run isolated (-I -B): no PYTHONPATH, user site or working directory
-# on the path, so a module planted there cannot load, and no compiled file is written.
-case "${1-}" in
-  writer-check|task-tick-check|fast-lane-check)
-    if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 -I -B "$here/lib/nogg_launch.py" "$0" "$@"; fi
-    exec python3 -I -B "$0" "$@";;
-esac
-if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 "$here/lib/nogg_launch.py" "$0" "$@"; fi
-exec python3 "$0" "$@"
+# Isolated (-I -B): no PYTHONPATH, user site or working directory on the path, so a module
+# planted there cannot shadow the standard library or scripts/lib, and no compiled file is written.
+if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 -I -B "$here/lib/nogg_launch.py" "$0" "$@"; fi
+exec python3 -I -B "$0" "$@"
 ":"""
 # Small deterministic bridge between OpenSpec and Beads.
 # It intentionally contains no LLM call and makes no semantic product decision.
@@ -60,6 +55,8 @@ def _lib_module(name, missing_label):
         raise
     return module
 _OPENSPEC_GUARD = _lib_module("openspec_guard", "OpenSpec boundary")
+_READ_ONLY = _lib_module("read_only", "read-only message")
+read_only_message, read_only_error = _READ_ONLY.read_only_message, _READ_ONLY.read_only_error
 (_CANONICAL_STATE, _worktrees_signature, canonical_repository_state, _canonical_repository_state,
  SESSION_ACTIVE_STATES, pid_alive, process_start, pid_namespace, planning_lock_live,
  planning_session_context, openspec_tool_decision, planning_lock_owned) = (
@@ -239,24 +236,6 @@ def startup_phase(label, timeout=None, observe=None):
     else:
         with STARTUP_PROGRESS.phase(label, timeout, observe=observe):
             yield
-def read_only_message(path):
-    """One explanation for a write that met a read-only file system: the path, the
-    sandbox, and the next step. An `openspec/` path points to a discovery note."""
-    path = str(path)
-    quoted = shlex.quote(path)
-    if "/openspec/" in path or path.endswith("/openspec") or path.startswith("openspec/"):
-        return (f"cannot write {quoted}: the file system is read-only here, and openspec/ opens only in a "
-                "planning session. Record the need as a discovery note on your Bead "
-                "(`bd update <id> --add-label discovery --append-notes \"<prose>\"`) instead.")
-    return (f"cannot write {quoted}: the file system is read-only here, so this path lies outside the "
-            "session's writable roots (its sandbox). Next step: ask the operator to run the command "
-            "or to grant the path, or signal blocked naming it: "
-            f"`./scripts/nogg session signal blocked \"read-only file system: {quoted}\"`.")
-def read_only_error(exc):
-    """A RuntimeError carrying `read_only_message` for an EROFS OSError, else None."""
-    if isinstance(exc, OSError) and exc.errno == errno.EROFS:
-        return RuntimeError(read_only_message(exc.filename or exc.filename2 or "(unknown path)"))
-    return None
 def data_dir(path):
     try:
         path.mkdir(parents=True, exist_ok=True)

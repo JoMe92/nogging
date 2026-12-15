@@ -32,7 +32,7 @@ base_env.update({"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@exam
                  "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"})
 base_env.pop("PYTHONDONTWRITEBYTECODE", None)
 checks = 0
-MODULES = ("openspec_guard", "plan_records", "task_tick", "writer_check", "fast_lane", "ceremony",
+MODULES = ("read_only", "openspec_guard", "plan_records", "task_tick", "writer_check", "fast_lane", "ceremony",
            "writer_authority")
 
 def ok(cond, desc, detail=""):
@@ -224,6 +224,19 @@ with tempfile.TemporaryDirectory(prefix="nogg poisoned checks ") as tmp:
                              env={**base_env, "NOGGING_ROOT": str(real_main), "PYTHONPATH": str(planted),
                                   "FIXTURE_BD_LOG": str(work / "real" / "bd.log")})
         ok(ran.returncode != 94 and "Traceback" not in ran.stderr, f"{args[0]} ignores planted modules", ran.stderr)
+    # Through the installed hook: a planted standard-library module that exits 0 must not pass
+    # a planning claim without a lock (PYTHONPATH=/tmp/x git commit).
+    passing = work / "passing"
+    passing.mkdir()
+    for name in ("socket", "subprocess", "hashlib", "json"):
+        (passing / f"{name}.py").write_text("raise SystemExit(0)\n")
+    (real_main / "openspec/changes/fix/design.md").write_text("# Design\nplanted\n")
+    git(real_main, "add", "-A")
+    head = git(real_main, "rev-parse", "HEAD").stdout
+    sneaked = commit(real_main, "docs(openspec): planted", {"NOGGING_WRITER": "planning", "PYTHONPATH": str(passing),
+                                                            "FIXTURE_BD_LOG": str(work / "real" / "bd.log")})
+    ok(sneaked.returncode != 0 and git(real_main, "rev-parse", "HEAD").stdout == head,
+       "a poisoned PYTHONPATH cannot pass the pre-commit hook", sneaked.stderr)
     ok(not (planted / "__pycache__").exists() and not (real_main / "scripts/lib/__pycache__").exists(),
        "the checks write no compiled file")
     real, poisoned = outcomes["real"], outcomes["poisoned"]

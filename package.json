@@ -144,6 +144,7 @@
     "scripts/lib/task_tick.py",
     "scripts/lib/writer_check.py",
     "scripts/lib/fast_lane.py",
+    "scripts/lib/read_only.py",
     "scripts/lib/testing_ci.py",
     "scripts/lib/testing_nightly.py",
     "scripts/lib/testing_report.py",
