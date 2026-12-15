@@ -278,8 +278,11 @@ function installGitHooks(ctx) {
     encoding: 'utf8',
   });
   const configured = (hp.stdout || '').trim();
+  const gitPath = (args) => (spawnSync('git', ['rev-parse', '--path-format=absolute', ...args], {
+    cwd: ctx.targetRoot, encoding: 'utf8' }).stdout || '').trim();
   const resolved = configured ? path.resolve(ctx.targetRoot, configured) : '';
-  const supported = !configured || resolved === path.join(ctx.targetRoot, '.git', 'hooks') ||
+  const commonHooks = path.join(gitPath(['--git-common-dir']), 'hooks');
+  const supported = !configured || resolved === commonHooks ||
     resolved === path.join(ctx.targetRoot, '.beads', 'hooks');
   if (!supported) {
     ctx.warnings.push(
