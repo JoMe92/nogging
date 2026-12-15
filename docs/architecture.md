@@ -386,6 +386,8 @@ to an execution agent of any tool. Three parts:
   It is local state under `.nogging/locks/` (gitignored) and advisory to the
   guards below — not a file-mode change, so `git switch` / `merge` / `checkout`
   and the `sync` writer are unaffected by it.
+  It lives beside the planning lock in the main checkout's `.nogging/locks/`,
+  found from the current repository root each time it is written or removed.
 - **The per-session read-only root.** `scripts/nogg session launch` for a
   non-planning role, when no fresh planning lock is held, adds `openspec/` to
   the session's effective authority as read-only. A Claude session gets

@@ -144,9 +144,19 @@ try:
 except Exception as exc:
     print(f'nogg: {exc}', file=sys.stderr); sys.exit(1)
 PY
+# Wait for the launched planner's `plan-begin` line: a cold start under load
+# can take seconds, so the deadline is generous (30 s) and the wait returns as
+# soon as the line appears. The assertions below still fail if it never does.
+wait_for_planner() {
+  local deadline=$((SECONDS + 30))
+  until grep -q 'planning session lock acquired' "$NOGG_TEST_PLAN_OUT" 2>/dev/null; do
+    (( SECONDS < deadline )) || return 0
+    sleep 0.05
+  done
+}
 if ! python3 "$work/drive.py" "$root/scripts/nogg" >"$work/launch.out" 2>&1; then cat "$work/launch.out"; exit 1; fi
 touch "$NOGG_TEST_RELEASE"
-for _ in {1..100}; do grep -q 'planning session lock acquired' "$NOGG_TEST_PLAN_OUT" 2>/dev/null && break; sleep 0.01; done
+wait_for_planner
 record=$(find "$root/.nogging/state/sessions" -maxdepth 1 -name '*.json' ! -name '*.settings.json' -print -quit)
 python3 - "$record" "$NOGG_TEST_PLAN_OUT" <<'PY'
 import json, sys
@@ -171,7 +181,7 @@ rm -f "$NOGG_TEST_RELEASE" "$NOGG_TEST_PLAN_OUT"
 export NOGG_TEST_PLAN_ID=identity-baseline NOGG_TEST_HIDE_IDENTITY=0
 python3 "$work/drive.py" "$root/scripts/nogg" >"$work/launch.out" 2>&1 || { cat "$work/launch.out"; exit 1; }
 touch "$NOGG_TEST_RELEASE"
-for _ in {1..100}; do grep -q 'planning session lock acquired' "$NOGG_TEST_PLAN_OUT" 2>/dev/null && break; sleep 0.01; done
+wait_for_planner
 record=$(find "$root/.nogging/state/sessions" -maxdepth 1 -name '*identity-baseline*.json' ! -name '*.settings.json' -print -quit)
 python3 - "$record" <<'PY'
 import json, sys
