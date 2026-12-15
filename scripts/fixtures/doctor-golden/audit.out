@@ -8,6 +8,7 @@ FAIL  session helper <ROOT>/scripts/openspec-sandbox is missing or not executabl
 FAIL  SPEC-z1 maps missing task TASK-NONE-001
 OK  loop definitions: none (<ROOT>/.nogging/state/loops.json; loops_file)
 WARN  agent_state_roots antigravity: invalid directory ~/.gemini/antigravity-cli
+WARN  git hooks: Git does not run Nogging's pre-commit, commit-msg, pre-push, pre-rebase hook from <ROOT>/.git/hooks (missing or without the Nogging block); run ./scripts/install-hooks
 NOTE  openspec write boundary: LOCKED
 NOTE  compatibility baseline: Node 18/20/22, Python 3.9-3.13, Git 2.30+, Bash 4.4+, OpenSpec 1.11.x, Beads 1.2.x, Dolt 2.3.x (docs/nogging/compatibility.md)
 NOTE  dispatcher: no orchestrator session, so 0 item(s) are held; start one with `nogg orchestrator run`; `session_dispatch.enabled: false` switches dispatch off
