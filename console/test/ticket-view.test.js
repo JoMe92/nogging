@@ -112,7 +112,7 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
     assert.equal(target.attrs.tabindex, '-1', 'the target can receive focus');
     assert.equal(target.children[0].tag, 'summary', 'its heading uses a native disclosure control');
     assert.equal(target.children[0].children[0].tag, 'h2', 'the section heading remains semantic');
-    assert.equal(target.open, true, 'sections start expanded');
+    assert.equal(target.open, link.attrs.href === '#ticket-plan', 'only the section holding the next step starts expanded');
     let prevented = false;
     let scrolled = false;
     let focused = false;
@@ -121,6 +121,7 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
     document.getElementById = (id) => id === target.attrs.id ? target : null;
     link.handlers.click({ preventDefault() { prevented = true; } });
     assert.ok(prevented && scrolled && focused, 'the link scrolls to and focuses its section without changing the route');
+    assert.equal(target.open, true, 'following the link opens a collapsed section');
     const before = texts([target]).join('');
     target.open = false;
     assert.equal(target.open, false, 'native expanded state changes when collapsed');
@@ -351,4 +352,82 @@ test('the fifth parallel work-record read is told to try again', async () => {
   await workRecordRoute.handle(ctx(null));
   assert.equal(answers.at(-1).status, 404);
   assert.equal(pending.length, 4, 'a malformed id starts no process');
+});
+
+// TASK-CAX-003: the "Nächster Schritt" card holds the section's own control, bound to the same
+// handler, so one stubbed action runner sees equal requests and equal confirmation text.
+const { releaseConfirmation } = await import('../web/ticket-release.js');
+const { acceptConfirmation } = await import('../web/ticket-review.js');
+const { nextStepCard } = await import('../web/views/ticket.js');
+const atReview = (stage, extra = {}) => unplanned('feature', { stage, ...extra },
+  { change: 'a-change', on_develop: true, plan_commit: 'abc1234', tasks: [{ id: 'TASK-A-001', done: false, text: 'one', bead_id: 'SPEC-t1' }] });
+const findNode = (nodes, match) => {
+  let found = null;
+  for (const node of nodes) walk(node, (n) => { if (!found && match(n)) found = n; });
+  return found;
+};
+const cardOf = (nodes) => findNode(nodes, (n) => n.attrs && 'data-next-card' in n.attrs);
+const press = (node) => node.handlers.click({ preventDefault() {}, target: node });
+
+test('the card\'s control and the section\'s control send equal requests with equal confirmation text against one stubbed runner', () => {
+  const board = { settings: { max_leads: 2, lead_access: 'restricted' }, live_leads: 0 };
+  for (const [stage, attr, name] of [['plan-review', 'data-release', 'ticket.release'], ['review', 'data-review', 'ticket.accept']]) {
+    const shown = atReview(stage);
+    const sent = [];
+    // The stubbed runner records what the view would hand runAction, with its confirmation.
+    const runner = (request) => sent.push(JSON.stringify(request));
+    const onRelease = () => {
+      const c = releaseConfirmation(shown, board, null, null, null);
+      runner({ name: 'ticket.release', ticket: shown.id, planCommit: c.planCommit, fields: c.fields, title: c.title, lines: c.lines });
+    };
+    const onAccept = () => {
+      const c = acceptConfirmation(shown);
+      runner({ name: 'ticket.accept', ticket: shown.id, fields: {}, title: c.title, lines: c.lines });
+    };
+    const nodes = ticketNodes(shown, { onRelease, onAccept });
+    const fromCard = buttonsOf([cardOf(nodes)]);
+    assert.equal(fromCard.length, 1, `${stage}: the card holds exactly the primary control`);
+    const section = findNode(nodes, (n) => n.attrs && attr in n.attrs);
+    const fromSection = buttonsOf([section]).find((b) => b.attrs['data-action'] === name);
+    assert.equal(fromCard[0].attrs['data-action'], name);
+    assert.deepEqual(texts([fromCard[0]]), texts([fromSection]), 'the same label');
+    assert.equal(fromCard[0].handlers.click, fromSection.handlers.click, 'the same handler, no second implementation');
+    press(fromCard[0]);
+    press(fromSection);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0], sent[1], `${stage}: equal requests and confirmation text`);
+    assert.equal(section.open, true, 'the section holding the next step stays open');
+  }
+});
+
+test('a stage without an owner action renders no control and names who works', () => {
+  for (const [stage, who] of [['planning', /Der Planer arbeitet am Plan/], ['in-work', /Die Leads arbeiten an den Aufgaben/]]) {
+    const nodes = ticketNodes(atReview(stage), { onRelease: () => {}, onAccept: () => {}, onHandToPlanner: () => {}, onSendBack: () => {} });
+    const box = cardOf(nodes);
+    assert.equal(buttonsOf([box]).length, 0, `${stage}: no control on the card`);
+    assert.match(texts([box]).join(''), who);
+    const link = findNode([box], (n) => n.tag === 'a');
+    assert.match(link.attrs.href, /^#ticket-(plan|release)$/, 'it links to the progress');
+  }
+  const closed = nextStepCard(unplanned('feature', { status: 'closed', stage: 'done' }));
+  assert.equal(buttonsOf([closed]).length, 0);
+  assert.equal(nextStepCard({ ...unplanned('task'), kind: 'execution' }), null);
+});
+
+test('a phone ticket at plan review shows the card above the fold at 360 × 800 and the release confirmation is unchanged', async () => {
+  const { readFileSync } = await import('node:fs');
+  const shown = atReview('plan-review');
+  const nodes = ticketNodes(shown, { onRelease: () => {} });
+  // Only the title precedes the card, and every other section starts collapsed, so at 360 × 800
+  // the card is in view before any section content.
+  assert.ok('data-next-card' in nodes[1].attrs, 'the card follows the title directly');
+  assert.equal(nodes[0].attrs.class, 'detail-lead');
+  const open = nodes.filter((n) => n.tag === 'details' && n.open).map((n) => n.attrs.id);
+  assert.deepEqual(open, ['ticket-release'], 'only the release section is expanded');
+  const css = readFileSync(new URL('../web/views/ticket.css', import.meta.url), 'utf8');
+  assert.ok(!/\.ticket-next-card[^{]*\{[^}]*(display:\s*none|position:\s*(fixed|absolute))/.test(css), 'the card is in the flow, never hidden');
+  const board = { settings: { max_leads: 2, lead_access: 'restricted' }, live_leads: 0 };
+  const dialog = releaseConfirmation(shown, board, null, null, null);
+  assert.deepEqual(releaseConfirmation(atReview('plan-review'), board, null, null, null), dialog, 'the confirmation is the section\'s own');
+  assert.match(dialog.lines.join('\n'), /abc1234/);
 });
