@@ -7946,12 +7946,55 @@ def calling_session_record(records=None, purpose="remote usage operations"):
         raise RuntimeError(f"session {name} is {'not running this process' if known else 'not a known supervised session'}"
                            f"; cannot prove its authority, refusing {purpose}")
     return None
+def _host_owned_file(path):
+    """A regular file of this user that nobody else may write: only such a file may vouch."""
+    try:
+        st = Path(path).lstat()
+    except OSError:
+        return False
+    return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+def require_host_operator(sessions_dir, purpose):
+    """An unproven caller is the operator only in the host's PID namespace (design Decision 3
+    of architecture-improvements-2); otherwise this raises naming the remedy. `sessions_dir`
+    is the session store to read (None: this checkout's)."""
+    records = [rec for path, rec in session_records(sessions_dir) if _host_owned_file(path)]
+    lock_path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
+    lock = None
+    try:
+        if _host_owned_file(lock_path):
+            lock = json.loads(lock_path.read_text())
+    except (OSError, ValueError):
+        lock = None
+    recorded = pause_module().trusted_host_namespaces(
+        records, lock if isinstance(lock, dict) else None,
+        lambda pid: (process_start(pid), pid_namespace(pid)))
+    # With nothing trusted, the tree's root stands for the host: PID 1, or, as PID 1 is
+    # unreadable to an unprivileged user on most hosts, the outermost ancestor this user can
+    # read. Only in the initial user namespace: inside a nested one (a bwrap-style fence) host
+    # processes are unreadable and a private /proc shows the fence's own PID 1, so a fenced
+    # caller gets no fallback and fails closed.
+    try:
+        initial_userns = Path("/proc/self/uid_map").read_text().split() == ["0", "0", "4294967295"]
+    except OSError:
+        initial_userns = False
+    # The same holds for PID 1 when a fence mounts its own /proc: there it is the fence's root.
+    init_ns = pid_namespace("1") if initial_userns else None
+    if init_ns is None and initial_userns:
+        readable = [ns for ns in (pid_namespace(pid) for pid, _ in process_ancestors()) if ns]
+        init_ns = readable[-1] if readable else None
+    reason = pause_module().unproven_caller_refusal(
+        pid_namespace(), list(recorded), init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"),
+        namespaces=os.path.isdir("/proc/self/ns"))
+    if reason:
+        raise RuntimeError(reason)
+    return "operator"
 def require_usage_sync_authority():
     """Remote usage sync is trusted operator/orchestrator authority only;
     restricted sessions keep collecting locally."""
-    rec = calling_session_record()
+    records = [r for _, r in session_records()]
+    rec = calling_session_record(records)
     if rec is None:
-        return "operator"
+        return require_host_operator(None, "remote usage operations")
     if rec.get("role") == "orchestrator" or rec.get("floor_lifted") or rec.get("profile") == "trusted":
         return rec.get("name")
     raise RuntimeError(f"token-usage sync/import needs trusted operator or orchestrator authority; session "
@@ -12628,6 +12671,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
             else:
                 record["session_pid_start"] = process_start(pid)
                 record["session_pid_ns"] = pid_namespace(pid)
+                # The launcher's own namespace: Decision 3 trusts it as the host's only while
+                # the live session process is verified to share it (trusted_host_namespaces).
+                record["launcher_pid_ns"] = pid_namespace()
                 if not record.get("session_pid_start") or not record.get("session_pid_ns"):
                     receipt = (settle_process_identity(identity_receipt, pid)
                                if role_meta == "planning"
@@ -17297,7 +17343,7 @@ def _pause_authority(command):
                            f"({record.get('role')}); only the Orchestration Agent may {command} automation")
     if ROOT.resolve() != ORCHESTRATOR_HOME.resolve():
         raise RuntimeError(f"nogg {command} runs only in the main checkout: {ORCHESTRATOR_HOME}")
-    return record.get("name") if record else "operator"
+    return record.get("name") if record else require_host_operator(orchestrator_sessions_dir(), f"nogg {command}")
 def _known_loops():
     dispatch_module()
     import loop_config
@@ -21181,6 +21227,10 @@ def main():
             record = None
             if args.loop_command in {"add", "approve", "remove", "pause", "resume", "run-now", "tick"}:
                 record = calling_session_record(canonical_sessions, purpose="loop management")
+                # The systemd timer's tick keeps its behaviour (feature freeze); it already
+                # refuses every supervised session below.
+                if record is None and args.loop_command != "tick":
+                    require_host_operator(orchestrator_sessions_dir(), "loop management")
             if args.loop_command == "tick":
                 if record is not None:
                     raise RuntimeError("nogg loop tick is refused inside every supervised session")

@@ -87,6 +87,30 @@ record sf-trusted trusted $$
 NOGG_SESSION_NAME=sf-trusted "$nogg" token-usage sync >"$out" 2>&1 && bad "sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "trusted session (ancestry) passes authority" || bad "trusted text"; }
 rm "$root/.nogging/state/sessions/sf-trusted.json"
+# Decision 3: an unproven caller outside the recorded host PID namespace is no operator.
+# A live host launch (a keeper process its record verifies) vouches for this namespace, so the
+# operator below passes even when the suite itself runs fenced.
+sleep 600 & keeper=$!
+previous_trap=$(trap -p EXIT | sed -E "s/^trap -- '(.*)' EXIT\$/\1/")
+trap "kill $keeper 2>/dev/null; $previous_trap" EXIT  # chained: the keeper first, then the cleanup
+python3 - "$root/.nogging/state/sessions/sf-host.json" "$keeper" <<'PY'
+import json, os, sys
+path, pid = sys.argv[1:3]
+start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+ns = os.readlink("/proc/self/ns/pid")
+json.dump({"name": "sf-host", "role": "lead", "agent": "claude", "state": "running", "profile": "restricted",
+           "session_pid": int(pid), "session_pid_start": start, "session_pid_ns": ns, "launcher_pid_ns": ns,
+           "started_at": "2026-10-11T10:00:00+00:00", "working_dir": "/nonexistent"}, open(path, "w"))
+os.chmod(path, 0o644)  # a host-owned record nobody else may write
+PY
+if unshare --user --map-current-user --pid --fork true 2>/dev/null; then
+  if env -u NOGG_SESSION_NAME unshare --user --map-current-user --pid --fork "$nogg" token-usage sync >"$out" 2>&1; then
+    bad "unproven caller in another PID namespace should be refused"
+  else grep -qF "not the host's" "$out" && ok "unproven caller in another PID namespace refused" || bad "namespace refusal text"; fi
+  [[ ! -e "$root/.nogging/state/sync-status.json" ]] && ok "foreign-namespace refusal writes no sync status" || bad "sync status written"
+else
+  ok "foreign-namespace case skipped: this host allows no unprivileged PID namespace"
+fi
 "$nogg" token-usage sync >"$out" 2>&1 && bad "operator sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "operator passes authority" || bad "operator text"; }
 

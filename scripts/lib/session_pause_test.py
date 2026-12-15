@@ -371,5 +371,83 @@ class DispatchHoldTests(unittest.TestCase):
         self.assertLessEqual({"nudge", "resume"}, {action["type"] for action in d.decide(facts, memory, unheld, T0)[0]})
 
 
+class UnprovenCallerTests(unittest.TestCase):
+    """architecture-improvements-2 Decision 3 with injected namespaces."""
+    HOST, FENCE = "pid:[4026531836]", "pid:[4026532999]"
+
+    def refuse(self, own, recorded, init, name=None):
+        return p.unproven_caller_refusal(own, recorded, init, "loop management", name)
+
+    def test_another_namespace_is_refused_with_and_without_a_session_name(self):
+        self.assertIn("not the host's", self.refuse(self.FENCE, [self.HOST], self.HOST))
+        reason = self.refuse(self.FENCE, [self.HOST], self.FENCE, "sf-lead")
+        self.assertIn("names sf-lead", reason)
+        self.assertIn("login shell on the host", reason)
+
+    def test_the_host_namespace_without_a_session_stays_the_operator(self):
+        self.assertIsNone(self.refuse(self.HOST, [None, self.HOST], self.FENCE))
+
+    def test_no_recorded_namespace_fails_closed_against_pid_1(self):
+        self.assertIsNotNone(self.refuse(self.FENCE, [None], self.HOST))
+        self.assertIsNone(self.refuse(self.HOST, [], self.HOST))
+
+    def test_an_unreadable_own_namespace_on_a_namespaced_host_fails_closed(self):
+        reason = p.unproven_caller_refusal(None, [self.HOST], self.HOST, "nogg pause", namespaces=True)
+        self.assertIn("cannot be read", reason)
+        self.assertIn("login shell on the host", reason)
+
+    def test_only_a_platform_without_namespaces_is_exempt(self):
+        self.assertIsNone(p.unproven_caller_refusal(None, [self.HOST], None, "nogg pause", namespaces=False))
+
+
+class TrustedHostNamespaceTests(unittest.TestCase):
+    """Which records and locks may vouch for the host namespace, with an injected process table."""
+    HOST, FENCE = "pid:[4026531836]", "pid:[4026532999]"
+
+    def setUp(self):
+        # pid -> (start, namespace) of the live processes
+        self.table = {100: ("5000", self.HOST), 200: ("6000", self.FENCE)}
+
+    def probe(self, pid):
+        return self.table.get(pid, (None, None))
+
+    def launch(self, **kw):
+        rec = {"name": "sf-lead", "state": "running", "session_pid": 100, "session_pid_start": "5000",
+               "session_pid_ns": self.HOST, "launcher_pid_ns": self.HOST}
+        rec.update(kw)
+        return rec
+
+    def trusted(self, records=(), lock=None):
+        return p.trusted_host_namespaces(list(records), lock, self.probe)
+
+    def test_a_live_host_launch_vouches_for_its_launcher_namespace(self):
+        self.assertEqual(self.trusted([self.launch()]), {self.HOST})
+
+    def test_a_stale_record_proves_nothing(self):
+        self.assertEqual(self.trusted([self.launch(state="exited")]), set())
+        self.assertEqual(self.trusted([self.launch(session_pid=999)]), set())
+
+    def test_a_reused_pid_proves_nothing(self):
+        self.assertEqual(self.trusted([self.launch(session_pid_start="4999")]), set())
+
+    def test_wrapper_herdr_and_pre_fix_records_do_not_vouch(self):
+        self.assertEqual(self.trusted([self.launch(session_pid_identity_source="wrapper"),
+                                       self.launch(backend="herdr"),
+                                       self.launch(launcher_pid_ns=None)]), set())
+
+    def test_a_planted_record_naming_the_callers_namespace_is_refused(self):
+        # The fence plants its own namespace onto a host process: the live process disagrees.
+        planted = self.launch(launcher_pid_ns=self.FENCE)
+        self.assertEqual(self.trusted([planted]), set())
+        self.assertIsNotNone(p.unproven_caller_refusal(self.FENCE, list(self.trusted([planted])), None, "x"))
+
+    def test_a_live_lock_vouches_and_a_planted_or_reused_one_does_not(self):
+        lock = {"pid": 100, "pid_start": "5000", "pid_ns": self.HOST}
+        self.assertEqual(self.trusted(lock=lock), {self.HOST})
+        self.assertEqual(self.trusted(lock=dict(lock, pid_ns=self.FENCE)), set())
+        self.assertEqual(self.trusted(lock=dict(lock, pid_start="1")), set())
+        self.assertEqual(self.trusted(lock={"pid_ns": self.FENCE}), set())
+
+
 if __name__ == "__main__":
     unittest.main()
