@@ -624,8 +624,20 @@ def commit_check(path, args, env=os.environ):
     return True
 
 
+def keep_unbuffered(env=os.environ):
+    """`python3 -I` ignores PYTHON* variables; PYTHONUNBUFFERED still asks for output as written
+    (the orchestrator supervisor's log lines), so honour it here."""
+    if env.get("PYTHONUNBUFFERED"):
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(line_buffering=True, write_through=True)
+            except (AttributeError, ValueError):
+                pass
+
+
 def main(argv):
     path = argv[1]
+    keep_unbuffered()
     if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]):
         boundary()
         if commit_check(path, argv[2:]):

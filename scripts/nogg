@@ -625,6 +625,8 @@ class WorktreeHost:
             raise AttributeError(name) from None
     def config(self):
         return CFG
+    def ceremony_mode(self):
+        return ceremony_mode(CFG)
 WORKTREE_HOST = WorktreeHost()
 
 def _worktree_cli():
@@ -20042,6 +20044,9 @@ def session_cmd(args):
     elif args.session_command == "inbox":
         session_inbox(args.json)
 if __name__ == "__main__":
+    if os.environ.get("PYTHONUNBUFFERED"):  # python3 -I ignores it; keep output as written
+        sys.stdout.reconfigure(line_buffering=True, write_through=True)
+        sys.stderr.reconfigure(line_buffering=True, write_through=True)
     try: main()
     except PartialSyncError as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(3)
     except UsageGateDenied as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(75)
