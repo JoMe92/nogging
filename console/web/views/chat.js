@@ -14,6 +14,7 @@ import { message } from '../messages.js';
 import { createReplyFlow } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { createChatSwitcher } from '../chat-switcher.js';
+import { runningStrip } from '../running-strip.js';
 import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
@@ -106,7 +107,9 @@ registerView('chat', {
       el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
         switcher.node),
       headerBottom);
-    container.append(el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body));
+    // The read-only "Läuft gerade" strip (console-agentic-ux Decision 5): one sessions read; no control.
+    const stripSlot = el('div', { class: 'chat-running-slot' });
+    container.append(el('div', { class: 'chat-view' }, header, stripSlot, ...[transportNotice()].filter(Boolean), notices, body));
     let closed = false;
     let timer = null;
     let onVisibilityChange = null;
@@ -235,6 +238,11 @@ registerView('chat', {
       panel?.dispose();
     };
     void load();
+    // After the transcript read has started, so the conversation never waits for the strip.
+    fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((answer) => { if (!closed && answer?.data) stripSlot.appendChild(runningStrip(answer.data)); })
+      .catch(() => { /* without the read the strip is left out */ });
   },
   leave() {
     leaveChat?.();
