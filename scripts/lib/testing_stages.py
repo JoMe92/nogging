@@ -34,7 +34,8 @@ DEFAULTS = {
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 LIST_PLACEHOLDERS = ("{files}", "{test_files}")
 # What `scripts/test --only` can run; any other test path is only reported by it. Any
-# file under console/test/ runs the Console suite through scripts/console.test.sh.
+# file under console/test/ runs through scripts/console.test.sh: a named test file alone,
+# a helper or fixture the whole suite.
 RUNNABLE_RE = re.compile(r"(\.test\.sh|_test\.py)$|^console/test/.+$")
 NIGHTLY_IN_USE_SECONDS = 3 * 86400
 FULL_REFUSED_RELEASE = "refused: --release is for an operator shell or the Orchestration Agent, not a {role} session"

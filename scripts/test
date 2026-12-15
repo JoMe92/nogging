@@ -121,13 +121,23 @@ repository_path() { # <path>
 if [[ $only_mode -eq 1 ]]; then
   real_root=$(cd "$root" && pwd -P)
   seen=()
+  console_files=()
+  console_all=0
   for path in "${only[@]}"; do
     case $path in
-      *.test.sh | *_test.py) rel=$(repository_path "$path") ;;
+      *.test.sh | *_test.py) rel=$(repository_path "$path")
+        # The Console runner named itself runs the whole Console suite.
+        [[ $rel == scripts/console.test.sh ]] && console_all=1 ;;
       *) rel=$(repository_path "$path")
-        # Any file of the Console's node tests (a *.test.js, a helper, the stub) runs the
-        # whole Console suite through its runner, once per run.
+        # A Console test file (console/test/<name>.test.js) runs alone through the Console
+        # runner; any other file there (a helper, a fixture) runs the whole suite. Either
+        # way the runner runs once per run, so the timings keep its name.
         if [[ $rel == console/test/* && -f $root/scripts/console.test.sh ]]; then
+          if [[ $rel =~ ^console/test/[^/]+\.test\.js$ ]]; then
+            [[ " ${console_files[*]-} " == *" $rel "* ]] || console_files+=("$rel")
+          else
+            console_all=1
+          fi
           rel=scripts/console.test.sh
         else
           rel=
@@ -170,9 +180,17 @@ clock() { # seconds since the epoch; whole seconds on Bash 4
   local now=${EPOCHREALTIME:-$(date +%s)}
   printf '%s' "${now/,/.}"
 }
+# The Console test files `--only` named; empty, or any helper named, runs the whole suite.
+console_args() {
+  if [[ ${console_all-1} -eq 0 && ${#console_files[@]} -gt 0 ]]; then printf '%s\n' "${console_files[@]}"; fi
+}
 run_test() { # <path>
   case $1 in
     *_test.py) python3 "$1" ;;
+    "$root/scripts/console.test.sh")
+      local args=()
+      mapfile -t args < <(console_args)
+      bash "$1" "${args[@]}" ;;
     *) bash "$1" ;;
   esac
 }
