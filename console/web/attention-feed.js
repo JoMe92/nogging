@@ -108,3 +108,6 @@ export const healthFeed = createFeed({ read: () => readJson('/api/v1/health'), i
 
 /** The Overview's roadmap read (running and eligible work): the server answers from one refresher. */
 export const roadmapFeed = createFeed({ read: () => readJson('/api/v1/roadmap'), intervalMs: ROADMAP_POLL_MS });
+
+/** The ticket list read for the review-stage rows of "Wartet auf dich" (TASK-CAX-001), shared by the count and the list. */
+export const ticketsFeed = createFeed({ read: () => readJson('/api/v1/tickets'), intervalMs: DELIVERY_POLL_MS });

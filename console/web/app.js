@@ -7,7 +7,7 @@ import { button, emptyState } from './components.js';
 import { startRouter, registerView } from './router.js';
 import { DESKTOP_MIN_WIDTH, buildShell } from './shell.js';
 import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
-import { attentionFeed, deliveryFeed } from './attention-feed.js';
+import { attentionFeed, deliveryFeed, ticketsFeed } from './attention-feed.js';
 import { countLabel, countText } from './cockpit-model.js';
 import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
@@ -53,14 +53,19 @@ function boot() {
   const root = document.getElementById('app');
   clear(root);
   root.append(shell.shell);
-  // The phone count is the visible, non-dismissed rows of "Wartet auf dich" (TASK-CMF-002).
+  // The phone count is the visible rows of "Wartet auf dich" (TASK-CMF-002, TASK-CAX-001): the
+  // attention read, the review-stage tickets and the owner's dismissals, held on the host when enrolled.
   bindWaitingCount({
-    attention: attentionFeed, delivery: deliveryFeed, store: dismissals,
+    attention: attentionFeed, delivery: deliveryFeed, tickets: ticketsFeed, store: dismissals,
     setCount: (count) => shell.setCount(count, { text: countText(count), label: countLabel(count) }),
   });
   startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
-    if (route.view !== 'login') attentionFeed.start();
+    if (route.view !== 'login') {
+      attentionFeed.start();
+      ticketsFeed.start();
+      dismissals.sync();
+    }
     if (route.view === 'dashboard') dashboardFeed.start();
     else dashboardFeed.stop();
     shell.setCurrent(route, window.location.hash);

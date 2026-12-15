@@ -917,9 +917,9 @@ if (sectionOf(chatRoute) !== 'chat' || bottomCurrent(chatRoute) !== 'chat') thro
 if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe chat name accepted');
 const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
 if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
-const desktopNavigation = SECTIONS.slice(0, 10).map(({ label, href }) => [label, href]);
-const expectedDesktop = [['Overview', '#/cockpit'], ['Planner', '#/planner'], ['Inbox', '#/inbox'],
-  ['Reviews', '#/reviews'], ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
+const desktopNavigation = SECTIONS.slice(0, 8).map(({ label, href }) => [label, href]);
+const expectedDesktop = [['Overview', '#/cockpit'], ['Planner', '#/planner'],
+  ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
   ['Agents', '#/agents'], ['Delivery and usage', '#/cockpit/delivery'], ['Dashboard', '#/dashboard'],
   ['Settings', '#/settings']];
 if (JSON.stringify(desktopNavigation) !== JSON.stringify(expectedDesktop)) throw new Error('desktop navigation changed');

@@ -129,12 +129,13 @@ available recorded Orchestration Agent transcript through the authenticated read
 none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
 that transcript. **Planner** (`#/planner`, `#/planner/<id>`; see Planner) contains private drafts;
 device pairing and revocation are on Devices and retain the same owner checks and server routes.
-The existing **Overview** (`#/cockpit`), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
+The existing **Overview** (`#/cockpit`, the waiting list Wartet auf dich), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
 `#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
-**Settings** (`#/settings/…`). Every
-address that worked before still works. A detail page keeps its parent selected: a ticket keeps
+**Settings** (`#/settings/…`). Inbox and Reviews are no destinations of their own: `#/inbox`,
+`#/inbox/<kind>/<ref>` and `#/reviews` open Wartet auf dich with the matching row expanded and keep
+it current. Every address that worked before still works. A detail page keeps its parent selected: a ticket keeps
 Features current, a session keeps Agents current, a named chat keeps Chat current, and Planner or
 Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
 `aria-current="true"` anywhere deeper. Login and unknown addresses select no section. The theme
@@ -151,15 +152,16 @@ The phone entries map to these destinations:
 | Phone entry | Opens | Also stays selected for |
 | --- | --- | --- |
 | Chat | `#/` or `#/chat` | `#/chat/<name>` recorded transcripts |
-| Wartet auf dich | `#/cockpit` | The current Cockpit waiting view |
+| Wartet auf dich | `#/cockpit` | The waiting list, and the old `#/inbox`, `#/inbox/<kind>/<ref>` and `#/reviews` |
 | Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
 | More | Opens the navigation drawer | Planner, Design, Devices, Settings and other secondary pages |
 
 Console-owned labels and messages use the shared German catalog by default. A missing German
 message falls back to English; user and repository content such as task titles, Bead names, pull
 request titles, transcript text and command output stays unchanged. The phone's waiting-list count
-matches its visible rows. Dismissing a row is local to this browser and lasts until the source record
-changes; it does not acknowledge the item or write to the server or a Bead. The Console's existing
+matches its visible rows. Dismissing or deferring a row is held for an enrolled owner on the host and
+on a device that is not enrolled in this browser (see the waiting list below); it does not
+acknowledge the item or write to a Bead. The Console's existing
 authentication, owner checks, confirmation, audit and read/write boundaries continue to govern every
 action. The mobile layout does not grant access or add an action.
 
@@ -392,7 +394,7 @@ their existing refusal responses, owner checks, audit records and server routes.
 ends that device's draft access immediately while leaving its Console login in place. These controls
 are reachable from Devices without moving or weakening the owner boundary.
 
-Design and Settings, along with Inbox, Reviews, Dashboard, Delivery and other secondary pages, stay
+Design and Settings, along with Dashboard, Delivery and other secondary pages, stay
 available from More. The theme button shown in the phone drawer changes the same saved theme as the
 desktop header button; both controls stay in sync.
 
@@ -430,9 +432,20 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
 | `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
-The list is computed from current reads. Dismiss hides one row in this browser until its source
-record changes; the dismissal is stored locally and writes nothing to the server or a Bead. It does
-not acknowledge or resolve the underlying fact. When nothing waits, the page says so in words. A
+The list is computed from current reads: the attention read, the delivery read (to leave out merged
+work and closed pull requests) and the review-stage tickets of `/api/v1/tickets`, one row per Bead or
+ticket. It is the one list of what needs the owner: owner decisions, results to review and
+unresolved failures. **Details** opens a row in place: for an attention record the Inbox report's
+age, source, impact, recommendation and one safe next step, with the existing answer panel of a
+blocked Lead; for a review-stage ticket its review evidence and a link to the ticket, where its
+actions are (deferring a review stays the confirmed ticket move there). The Pi search approval
+panel stands above the list. **Erledigt für mich** hides a row until its source revision changes;
+**Später** hides it for 1 hour, 4 hours or 1 day, or until its source changes. For an enrolled owner
+both are one owner-held record (row key, source revision, return time; never a title or text) stored
+through `/api/v1/planner/owner/waiting` (see the Planner route table), so every paired device hides
+the same rows; a device that is not enrolled keeps them in this browser and the list says so, with
+a link to enrol or pair on Devices. Neither writes to a Bead, acknowledges a discovery, answers a
+question or changes a producer. It does not acknowledge or resolve the underlying fact. When nothing waits, the page says so in words. A
 source that cannot be read is named above the list ("Could not read ...") and only its own items are
 missing. The phone navigation count follows the visible, non-dismissed rows and has no number at
 zero.
@@ -597,7 +610,9 @@ read and cache contract.
 
 ## Inbox
 
-The Inbox (`#/inbox`) is where the owner triages what waits for them. It reads the same
+Since console-agentic-ux the Inbox and Reviews are part of Wartet auf dich (above): `#/inbox`,
+`#/inbox/<kind>/<ref>` and `#/reviews` open that list with the matching row expanded, and a row shows
+the report facts below. The Inbox (`#/inbox`) was where the owner triaged what waits for them. It reads the same
 `/api/v1/attention` answer as the Cockpit's "Needs you" list, one read per 30 seconds, and groups
 each report by what it asks: **Owner decisions**, **Reviews**, **Operational problems** and **Watch**.
 A report shows its risk (one step higher once it is a day old), its source, its age, the impact if it
@@ -2046,7 +2061,7 @@ downgrade never misreads newer data.
 ### Routes
 
 Every route needs the login. Every `POST` also needs an `Origin` of the Console, a JSON body and the
-session's `X-Nogg-Csrf` token; every route below `owner/devices` and `drafts` also needs the owner
+session's `X-Nogg-Csrf` token; every route below `owner/devices`, `owner/waiting` and `drafts` also needs the owner
 cookie, and takes the owner only from it. The shapes are in
 `schemas/console-api/v1/planner.schema.json`, with an example in each definition.
 
@@ -2058,6 +2073,9 @@ cookie, and takes the owner only from it. The shapes are in
 | `POST /api/v1/planner/owner/pair` `{"code", "label"}` | `201`, sets the owner cookie; `401 bad_code`, `429 too_many_attempts` |
 | `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
 | `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
+| `GET /api/v1/planner/owner/waiting` | `{"entries": [{"key", "revision", "until", "at"}]}`, the owner's dismissed (`until` null) and deferred rows of Wartet auf dich, oldest first |
+| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, the oldest dropped first; `400 bad_request`, `413 too_large` store nothing |
+| `POST /api/v1/planner/owner/waiting/restore` `{"key"}` | `{"entries"}` without that row |
 | `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
 | `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |
 | `GET /api/v1/planner/drafts/<id>` | `{"draft"}`; `404 unknown_draft` for another owner's draft |

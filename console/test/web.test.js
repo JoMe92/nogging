@@ -38,7 +38,7 @@ test('an unknown or unsafe address is not found', () => {
 });
 
 test('the navigation names every parent section, each of which opens a view that exists', () => {
-  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
   assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
   for (const item of BOTTOM_BAR.filter((entry) => entry.section)) {
@@ -50,14 +50,14 @@ test('the navigation names every parent section, each of which opens a view that
 });
 
 test('the original desktop sections keep their order and the three extra destinations are phone-only', () => {
-  assert.deepEqual(SECTIONS.slice(0, 10).map(({ id, label, href }) => [id, label, href]), [
+  // Inbox and Reviews left the rail (TASK-CAX-001); their addresses open Wartet auf dich.
+  assert.deepEqual(SECTIONS.slice(0, 8).map(({ id, label, href }) => [id, label, href]), [
     ['overview', 'Overview', '#/cockpit'], ['planner', 'Planner', '#/planner'],
-    ['inbox', 'Inbox', '#/inbox'], ['reviews', 'Reviews', '#/reviews'],
     ['features', 'Features', '#/board'], ['queue', 'Queue and Roadmap', '#/queue'],
     ['agents', 'Agents', '#/agents'], ['delivery', 'Delivery and usage', '#/cockpit/delivery'],
     ['dashboard', 'Dashboard', '#/dashboard'], ['settings', 'Settings', '#/settings'],
   ]);
-  assert.deepEqual(SECTIONS.slice(10).map(({ id, href, group }) => [id, href, group]), [
+  assert.deepEqual(SECTIONS.slice(8).map(({ id, href, group }) => [id, href, group]), [
     ['chat', '#/chat', 'chat'], ['design', '#/design', 'more'], ['devices', '#/devices', 'more'],
   ]);
 });
@@ -86,7 +86,7 @@ test('every legacy address selects its parent section, and a detail keeps its pa
   const expected = {
     '#/': ['chat'], '#/chat': ['chat'], '#/chat/nogg-orchestrator-codex': ['chat'], '#/cockpit': ['overview'], '#/cockpit/delivery': ['delivery'], '#/cockpit/discoveries': ['delivery'],
     '#/cockpit/usage': ['delivery'], '#/cockpit/release': ['delivery'],
-    '#/inbox': ['inbox'], '#/inbox/ci-failing/pr-12': ['inbox'], '#/reviews': ['reviews'],
+    '#/inbox': ['overview'], '#/inbox/ci-failing/pr-12': ['overview'], '#/reviews': ['overview'],
     '#/board': ['features'], '#/ticket/SPEC-ab12': ['features'], '#/roadmap': ['queue'], '#/graph': ['queue'], '#/graph/SPEC-ab12': ['queue'],
     '#/agents': ['agents'], '#/overview': ['agents'], '#/session/sf-lead-spec-8s54-20261208t1': ['agents'],
     '#/settings': ['settings'], '#/settings/models': ['settings'], '#/settings/routing': ['settings'], '#/settings/defaults': ['settings'],

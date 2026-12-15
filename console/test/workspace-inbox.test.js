@@ -231,8 +231,9 @@ test('The notes survive storage, and storage that is blocked, full or hostile co
 // ---- medium: the phone deep link ---------------------------------------------------------------------------
 
 test('A phone deep link opens one report, and the link is one the shell follows', () => {
-  assert.deepEqual(parseRoute('#/inbox'), { view: 'inbox', params: {} });
-  assert.deepEqual(parseRoute('#/inbox/ci-failing/pr-12'), { view: 'inbox', params: { kind: 'ci-failing', ref: 'pr-12' } });
+  // Since TASK-CAX-001 the old addresses open "Wartet auf dich" with the report's row expanded.
+  assert.deepEqual(parseRoute('#/inbox'), { view: 'cockpit', params: { page: 'today', focus: 'inbox' } });
+  assert.deepEqual(parseRoute('#/inbox/ci-failing/pr-12'), { view: 'cockpit', params: { page: 'today', focus: 'inbox', kind: 'ci-failing', ref: 'pr-12' } });
   assert.deepEqual(parseRoute('#/inbox/acceptance-unsigned/2026-12-11-board-filters.md').params.ref, '2026-12-11-board-filters.md');
   for (const hash of ['#/inbox/ci-failing', '#/inbox/Bad/pr-1', '#/inbox/ci-failing/a%2Fb', '#/inbox/ci-failing/%E0%A4%A', '#/inbox/ci-failing/pr-1/extra']) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);

@@ -88,9 +88,11 @@ test('the shell has one main navigation with every parent, a bottom bar and the 
     features: 'Funktionen', queue: 'Warteschlange und Roadmap', agents: 'Agenten', delivery: 'Auslieferung und Nutzung',
     dashboard: 'Dashboard', settings: 'Einstellungen', chat: 'Chat', design: 'Design', devices: 'Geräte' })[s.id], s.href]);
   assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), railLabels);
-  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 10).map(textOf),
-    ['Übersicht', 'Planer', 'Posteingang', 'Prüfungen', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
+  // Inbox and Reviews left the rail and the drawer (TASK-CAX-001): their addresses open the waiting list.
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 8).map(textOf),
+    ['Übersicht', 'Planer', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
     'the existing desktop rail order stays first');
+  assert.ok(!SECTIONS.some((s) => s.id === 'inbox' || s.id === 'reviews'), 'no Inbox or Reviews destination');
   assert.equal(textOf(find(rail, (n) => attr(n, 'data-section') === 'chat')), 'Chat');
   assert.equal(attr(bottom, 'aria-label'), 'Schnellzugriff');
   assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
@@ -294,7 +296,7 @@ test('at 1024 px the rail is a column beside the page, 216 px wide, and it can c
 test('phone More contains Chat, Design and Devices while a tablet drawer keeps desktop links', () => {
   const phone = shellOf({ value: false, phone: true });
   const labels = phone.sectionLinks.map(textOf);
-  assert.deepEqual(labels, ['Übersicht', 'Planer', 'Posteingang', 'Prüfungen', 'Funktionen', 'Warteschlange und Roadmap',
+  assert.deepEqual(labels, ['Übersicht', 'Planer', 'Funktionen', 'Warteschlange und Roadmap',
     'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen', 'Chat', 'Design', 'Geräte']);
   assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
   assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);

@@ -11,7 +11,7 @@ import { BOTTOM_BAR, SECTIONS, navCurrent, sectionById, sectionOf } from './rout
 import { message } from './messages.js';
 
 const SECTION_MESSAGES = Object.freeze({
-  overview: 'nav.overview', planner: 'nav.planner', inbox: 'nav.inbox', reviews: 'nav.reviews',
+  overview: 'nav.overview', planner: 'nav.planner',
   features: 'nav.features', queue: 'nav.queue', agents: 'nav.agents', delivery: 'nav.delivery',
   dashboard: 'nav.dashboard', settings: 'nav.settings', chat: 'nav.chat', design: 'nav.design', devices: 'nav.devices',
 });
