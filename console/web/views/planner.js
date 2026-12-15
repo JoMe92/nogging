@@ -232,8 +232,12 @@ registerView('planner', {
         if (state.busy || !enrolled || !ideaTitle(text)) return;
         state.idea = text;
         state.busy = true;
-        const r = await api.create(ideaTitle(text), requests.idFor(text));
-        state.busy = false;
+        let r;
+        try {
+          r = await api.create(ideaTitle(text), requests.idFor(text));
+        } finally {
+          state.busy = false;
+        }
         if (r.ok) {
           composerKeeper(store(), r.body.draft.id).write(text.trim());
           window.location.hash = `#/planner/${encodeURIComponent(r.body.draft.id)}`;

@@ -918,15 +918,15 @@ if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe ch
 const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
 if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
 const desktopNavigation = SECTIONS.slice(0, 8).map(({ label, href }) => [label, href]);
-const expectedDesktop = [['Overview', '#/cockpit'], ['Planner', '#/planner'],
+const expectedDesktop = [['Overview', '#/cockpit'], ['Ideen', '#/planner'],
   ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
   ['Agents', '#/agents'], ['Delivery and usage', '#/cockpit/delivery'], ['Dashboard', '#/dashboard'],
   ['Settings', '#/settings']];
 if (JSON.stringify(desktopNavigation) !== JSON.stringify(expectedDesktop)) throw new Error('desktop navigation changed');
-if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,More') throw new Error('phone bar changed');
+if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,Ideen,More') throw new Error('phone bar changed');
 const parentCases = [
   ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'agents', 'work'],
-  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'more'],
+  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'ideas'], ['#/planner/new?q=x', 'planner', 'ideas'],
   ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'], ['#/cockpit/delivery', 'delivery', 'more'],
 ];
 for (const [hash, parent, phone] of parentCases) {
