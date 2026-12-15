@@ -65,7 +65,8 @@ if (dashboardUnits.length) {
   throw new Error(`manifest.systemd must not render a dashboard unit: ${dashboardUnits.map(i => i.to).join(', ')}`);
 }
 for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony commands'],
-                               ['scripts/lib/testing_cli.py', 'the test and run-quiet commands']]) {
+                               ['scripts/lib/testing_cli.py', 'the test and run-quiet commands'],
+                               ['scripts/lib/worktree_cli.py', 'the worktree and pr commands']]) {
   if (!manifest.verbatim.includes(module) || !packed.has(module)) {
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
