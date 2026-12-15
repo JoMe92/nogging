@@ -1,0 +1,29 @@
+usage: nogg test [-h] [--bead ID] [--base REF] [--days N] [--json] [--candidates] [--ratio R]
+                 [--release] [--nightly] [--allow-full REASON]
+                 {changed,commit,bead,full,report,integrity,nightly}
+
+Run the commands of one test stage through run-quiet: changed and commit over the uncommitted
+work, bead over the branch as well, full over everything. Budgets report and never kill. Exits
+with the stage's own code, 77 when refused and 75 with no test slot. `bead` ends with the
+integrity rule; `integrity` runs it alone; `report` prints the daily trend of the run records.
+nightly is one firing of the nightly timer: it decides whether to run the full stage in a retained
+worktree, for repositories whose CI runs no tests.
+
+positional arguments:
+  {changed,commit,bead,full,report,integrity,nightly}
+
+options:
+  -h, --help            show this help message and exit
+  --bead ID             the Bead this run belongs to (default: the session's, then the newest
+                        [<id>] commit on the branch)
+  --base REF            bead, integrity: diff from the merge-base with REF (default:
+                        origin/<testing.ci.branch>)
+  --days N              report: the window in days (default 14)
+  --json                report: print the JSON document
+  --candidates          report: list costly test areas for human review (read-only; never a
+                        verdict of redundancy)
+  --ratio R             report --candidates: an advisory test to production line ratio to mark
+                        (opt-in; no default)
+  --release             full: a release run; operator shell or Orchestration Agent only
+  --nightly             full: the nightly run; refused in any supervised session
+  --allow-full REASON   full: run despite the lock; the reason is recorded

@@ -34,7 +34,8 @@ DEFAULTS = {
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*")
 LIST_PLACEHOLDERS = ("{files}", "{test_files}")
 # What `scripts/test --only` can run; any other test path is only reported by it. Any
-# file under console/test/ runs the Console suite through scripts/console.test.sh.
+# file under console/test/ runs through scripts/console.test.sh: a named test file alone,
+# a helper or fixture the whole suite.
 RUNNABLE_RE = re.compile(r"(\.test\.sh|_test\.py)$|^console/test/.+$")
 NIGHTLY_IN_USE_SECONDS = 3 * 86400
 FULL_REFUSED_RELEASE = "refused: --release is for an operator shell or the Orchestration Agent, not a {role} session"
@@ -281,15 +282,14 @@ def capacity_line(settings, sources):
 
 def stage_commands(stage, settings, test_changed=False, ci_configured=False):
     """The command strings of `stage`, configured or by fallback. `bead` falls
-    back to the whole `scripts/test` only where no CI will run it."""
+    back to the whole `scripts/test` only where no CI will run it. Every
+    `scripts/test` fallback writes `{timings}`, so a run names its failed suites."""
     configured = settings["stages"].get(stage)
     if configured is not None:
         return [configured] if isinstance(configured, str) else list(configured)
-    if stage == "full":
+    if stage == "full" or (stage == "bead" and not ci_configured):
         return ["scripts/test --timings {timings}"]
-    if stage == "bead" and not ci_configured:
-        return ["scripts/test"]
-    return ["scripts/test-changed {files}" if test_changed else "scripts/test --only {test_files}"]
+    return ["scripts/test-changed {files}" if test_changed else "scripts/test --only {test_files} --timings {timings}"]
 
 
 def change_set(paths, exists=os.path.lexists):

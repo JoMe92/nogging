@@ -9,6 +9,28 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.25.0] - 2026-12-15
+
+### Added
+
+- Name failed suites in test run records, and list the most often failing suites in `nogg test report`. (AIR-004, PR #822)
+- Add an unsigned screenshot re-acceptance report for the updated Console chat. (CCC-005, PR #827)
+
+### Changed
+
+- Lay out Console chat messages calmly: agent messages full-width and frameless, owner messages compact right-aligned bubbles, unread shown as an accent dot. (CCC-003, PR #819)
+- Load usage reports (`nogg api usage`, `nogg token-usage report`) only for their window, in one Dolt call. (AIR-001, PR #823)
+- Move the ceremony command family into its own module, and compute the Roadmap's change history in one pass. (AIR-005, AIR-006, PRs #824, #825)
+
+### Fixed
+
+- Unstall the token usage import: the time budget bounds store setup and every Dolt call, a stuck batch is passed over, and `doctor` warns when usage waits longer than 24 hours. (AIR-002, PR #826)
+- Refuse loop management, `nogg pause`/`resume` and remote token-usage sync to a caller outside the host PID namespace. (AIR-003, PR #821)
+- Give the Console chat header and jump controls 44 px touch targets, and keep the header from wrapping at 360 px. (PR #828)
+- Refuse operator authority to a fenced caller that plants its own session record (defence in depth). (PR #830)
+- Make `scripts/test --only` run only the named Console test files instead of the whole Console suite. (AIT-004, PR #832)
+- Compact the usage store, drain the whole spool on request with `nogg token-usage collect --drain`, and show store sizes in `token-usage status` and `doctor`. (AIT-001, PR #833)
+
 ## [3.24.0] - 2026-12-15
 
 ### Added

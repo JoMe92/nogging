@@ -1,0 +1,3 @@
+bead_prod_lines: 400-1000 (default)
+commit_lines: 100-600 (default)
+bead_test_lines: 1-1500 (default)

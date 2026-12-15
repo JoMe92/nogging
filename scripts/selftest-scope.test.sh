@@ -95,8 +95,9 @@ rm -f "$only/ran.log"
 rc=0; in_only scripts/test --only scripts/own_test.py >/dev/null 2>&1 || rc=$?
 check "--only runs a *_test.py with python3" test "$(ran "$only")" = "own_test.py "
 rm -f "$only/ran.log"
-rc=0; out=$(in_only scripts/test --only scripts/broken.test.sh 2>&1) || rc=$?
+rc=0; out=$(in_only scripts/test --only scripts/broken.test.sh --timings "$work/fail.tsv" 2>&1) || rc=$?
 check "--only keeps a failure" test "$rc" -eq 1
+check "--timings marks a failed suite" grep -Eq $'\tscripts/broken\\.test\\.sh\tfail$' "$work/fail.tsv"
 rc=0; out=$(in_only scripts/test --only README.md scripts/absent.test.sh ../outside.test.sh 2>&1) || rc=$?
 check "--only exits 0 with nothing runnable" test "$rc" -eq 0
 check "--only reports a path of another kind" grep -q "not runnable: README.md" <<<"$out"
@@ -113,16 +114,21 @@ rm -f "$only/ran.log" "$only/-rf.test.sh"
 (cd "$only/scripts" && ./test --only own.test.sh >/dev/null 2>&1)
 check "--only resolves a path from the calling directory" test "$(ran "$only")" = "own.test.sh "
 rm -f "$only/ran.log"
-# A Console test file runs through scripts/console.test.sh, once for any number of them.
+# A Console test file runs alone through scripts/console.test.sh, the runner once per run;
+# a helper, or the runner itself, runs the whole suite (no arguments).
 mkdir -p "$only/console/test/helpers"
-printf '#!/usr/bin/env bash\necho console >>ran.log\n' >"$only/scripts/console.test.sh"
+printf '#!/usr/bin/env bash\necho "console[$*]" >>ran.log\n' >"$only/scripts/console.test.sh"
 touch "$only/console/test/a.test.js" "$only/console/test/b.test.js" "$only/console/test/helpers/h.js" "$only/web.test.js"
-rc=0; out=$(in_only scripts/test --only console/test/a.test.js ./console/test/b.test.js 2>&1) || rc=$?
-check "--only sends a console test file to its runner, once" test "$(ran "$only")" = "console "
+rc=0; out=$(in_only scripts/test --only console/test/a.test.js ./console/test/b.test.js console/test/a.test.js 2>&1) || rc=$?
+check "--only sends just the named console files to their runner, each once" \
+  test "$(ran "$only")" = "console[console/test/a.test.js console/test/b.test.js] "
 check "--only exits 0 on a console pass" test "$rc" -eq 0
 rm -f "$only/ran.log"
-rc=0; out=$(in_only scripts/test --only console/test/helpers/h.js 2>&1) || rc=$?
-check "--only sends a console test helper to the runner too" test "$(ran "$only")" = "console "
+rc=0; out=$(in_only scripts/test --only console/test/a.test.js console/test/helpers/h.js 2>&1) || rc=$?
+check "--only with a console helper runs the whole suite" test "$(ran "$only")" = "console[] "
+rm -f "$only/ran.log"
+rc=0; out=$(in_only scripts/test --only scripts/console.test.sh console/test/a.test.js 2>&1) || rc=$?
+check "--only with the console runner runs the whole suite" test "$(ran "$only")" = "console[] "
 rm -f "$only/ran.log"
 rc=0; out=$(in_only scripts/test --only web.test.js console/test/absent.test.js 2>&1) || rc=$?
 check "--only reports a .test.js outside console/test" grep -q "not runnable: web.test.js" <<<"$out"
@@ -130,7 +136,39 @@ check "--only reports a missing console test" grep -q "not runnable: console/tes
 rm "$only/scripts/console.test.sh"
 rc=0; out=$(in_only scripts/test --only console/test/a.test.js 2>&1) || rc=$?
 check "--only without the console runner reports the file" grep -q "not runnable: console/test/a.test.js" <<<"$out"
-rm -rf "$only/console" "$only/web.test.js" "$only/ran.log"
+rm -f "$only/ran.log"
+
+# The real Console runner under a stub `node` that logs the files it was given.
+cp "$root/scripts/console.test.sh" "$only/scripts/console.test.sh"
+mkdir -p "$work/bin" "$work/nonode"
+cat >"$work/bin/node" <<'STUB'
+#!/usr/bin/env bash
+if [[ $1 == -p ]]; then echo 22; exit 0; fi
+shift
+for f in "$@"; do echo "${f##*/}" >>ran.log; done
+for f in "$@"; do [[ $f == *zfail.test.js ]] && exit 1; done
+exit 0
+STUB
+chmod +x "$work/bin/node"
+touch "$only/console/test/zfail.test.js"
+in_node() { (cd "$only" && PATH="$work/bin:$PATH" "$@"); }
+rc=0; out=$(in_node scripts/test --only console/test/a.test.js 2>&1) || rc=$?
+check "the console runner runs only the named file" test "$(ran "$only")" = "a.test.js "
+check "and passes" test "$rc" -eq 0
+rm -f "$only/ran.log"
+rc=0; out=$(in_node scripts/test --only console/test/helpers/h.js 2>&1) || rc=$?
+check "a console helper runs every file once" test "$(ran "$only")" = "a.test.js b.test.js zfail.test.js "
+rm -f "$only/ran.log"
+rc=0; out=$(in_node scripts/test --only console/test/zfail.test.js --timings "$work/console.tsv" 2>&1) || rc=$?
+check "a failing named console file fails the run" test "$rc" -eq 1
+check "and its timing names the console runner" grep -Eq $'\tscripts/console\\.test\\.sh\tfail$' "$work/console.tsv"
+rm -f "$only/ran.log"
+# No node on PATH: only dirname, which the runner needs.
+ln -s "$(command -v dirname)" "$work/nonode/dirname"
+rc=0; out=$(cd "$only" && PATH="$work/nonode" "$BASH" scripts/console.test.sh console/test/a.test.js 2>&1) || rc=$?
+check "without node the console runner prints its skip line" grep -q "console tests skipped (node not installed)" <<<"$out"
+check "and exits 0" test "$rc" -eq 0
+rm -rf "$only/console" "$only/web.test.js" "$only/ran.log" "$only/scripts/console.test.sh"
 
 rc=0; out=$(in_only scripts/test --only 2>&1) || rc=$?
 check "--only with no path is a usage error" test "$rc" -eq 2
@@ -140,7 +178,7 @@ check "an unknown option is a usage error" test "$rc" -eq 2
 # An option survives test-env.sh, which clears every NOGG_* variable.
 rc=0; in_only scripts/test --only scripts/own.test.sh --timings "$work/t.tsv" >/dev/null 2>&1 || rc=$?
 check "--timings writes one line per test" test "$(wc -l <"$work/t.tsv" | tr -d ' ')" -eq 1
-check "--timings writes <seconds><TAB><name>" grep -Eq '^[0-9]+\.[0-9]{3}'$'\t''scripts/own\.test\.sh$' "$work/t.tsv"
+check "--timings writes <seconds><TAB><name><TAB><outcome>" grep -Eq '^[0-9]+\.[0-9]{3}'$'\t''scripts/own\.test\.sh'$'\t''pass$' "$work/t.tsv"
 rm -f "$only/ran.log" "$only/scripts/broken.test.sh" "$only/scripts/own_test.py"
 in_only scripts/test --timings "$work/all.tsv" >/dev/null 2>&1
 check "--timings covers a whole run" test "$(wc -l <"$work/all.tsv" | tr -d ' ')" -eq 3

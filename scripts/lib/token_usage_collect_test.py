@@ -6,11 +6,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+import contextlib
 from unittest import mock
 
 import token_usage_collect as tc
-from token_usage_store import Store, StoreError, StoreTimeout, StoreUnavailable, fact
+from token_usage_store import Store, StoreBudgetSpent, StoreError, StoreTimeout, StoreUnavailable, fact
 
 T0 = '2026-10-11T10:00:00+00:00'
 T1 = '2026-10-11T11:00:00+00:00'
@@ -431,6 +433,145 @@ class CollectorTests(unittest.TestCase):
         self.collect(record('a', T0))
         self.assertEqual(len(self.store.facts('usage_events')), 120)
 
+    def spool_three(self):
+        """Three spooled batches (outage at spool time), oldest first."""
+        self.store.unavailable = True
+        self.write(*[claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') for i in range(120)])
+        self.collect(record('a', T0))
+        self.store.unavailable = False
+        batches = sorted((self.collector.root / 'spool').glob('*.json'))
+        self.assertEqual(len(batches), 3)
+        return batches
+
+    def test_a_batch_timing_out_every_pass_no_longer_blocks_later_ones(self):
+        head = self.spool_three()[0]
+        real = self.store.append
+        def append(records, owners=None):
+            if records == [tuple(r) for r in json.loads(head.read_text())['records']]:
+                raise StoreTimeout('slow batch', 120)
+            return real(records, owners)
+        self.store.append = append
+        first = self.collector.drain(30)
+        self.assertEqual((first[0], self.collector.pending()['spooled_batches']), (0, 3))  # one pass: wait
+        imported, error = self.collector.drain(30)
+        self.assertIn('slow batch', error)
+        self.assertGreater(imported, 0)
+        self.assertEqual([p.name for p in (self.collector.root / 'spool').glob('*.json')], [head.name])
+        self.assertEqual((self.pending_quarantine(), json.loads((self.collector.root / 'attempts.json').read_text())),
+                         (0, {}))
+        self.store.append = real  # the store recovers: the kept batch imports, once
+        self.assertEqual(self.collector.drain(30)[1], None)
+        self.assertEqual(len(self.store.facts('usage_events')), 120)
+        self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
+
+    def test_an_outage_keeps_every_batch_and_counts_nothing(self):
+        batches = self.spool_three()
+        def append(records, owners=None):
+            raise StoreTimeout('down', 120)
+        self.store.append = append
+        probe = self.store.initialize
+        for _ in range(4):
+            self.store.initialize = probe
+            def down():
+                self.store.initialize = lambda: (_ for _ in ()).throw(StoreUnavailable('down'))
+            self.store.device = down  # the pass-start probe answers, Dolt then goes away
+            self.assertIn('unavailable', self.collector.drain(30)[1])
+        self.assertEqual(sorted((self.collector.root / 'spool').glob('*.json')), batches)
+        self.assertEqual(json.loads((self.collector.root / 'attempts.json').read_text()), {})
+        self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
+        self.assertEqual(self.pending_quarantine(), 0)
+
+    def test_drain_all_empties_the_spool_and_records_success(self):
+        self.spool_three()
+        report = self.collector.drain_all()
+        self.assertEqual((report['imported'], report['spooled_batches'], report['error'], report['interrupted']),
+                         (len(self.store.rows['data']), 0, None, False))
+        self.assertEqual(len(self.store.facts('usage_events')), 120)
+        status = json.loads((self.collector.root / 'status.json').read_text())
+        self.assertIsNotNone(status['last_success_at'])
+        self.assertEqual(self.collector.drain_all()['imported'], 0)   # an empty spool stops at once
+
+    def test_drain_all_stops_on_an_outage_keeping_every_batch(self):
+        batches = self.spool_three()
+        self.store.unavailable = True
+        report = self.collector.drain_all()
+        self.assertIn('unavailable', report['error'])
+        self.assertEqual(sorted((self.collector.root / 'spool').glob('*.json')), batches)
+        self.assertEqual(self.pending_quarantine(), 0)
+
+    def test_drain_all_stops_on_an_interrupt_and_resumes_without_duplicates(self):
+        self.spool_three()
+        real, calls = self.store.append, []
+        def append(records, owners=None):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(records, owners)
+        self.store.append = append
+        report = self.collector.drain_all()
+        self.assertTrue(report['interrupted'])
+        self.assertEqual(report['spooled_batches'], 2)
+        self.assertEqual(report['imported'], len(self.store.rows['data']))   # the first batch counts
+        self.store.append = real
+        self.assertEqual(self.collector.drain_all()['spooled_batches'], 0)
+        self.assertEqual(len(self.store.facts('usage_events')), 120)
+
+    def test_drain_all_prints_progress_at_most_every_ten_seconds(self):
+        self.spool_three()
+        ticks = iter(range(0, 1000, 6))   # every clock read advances 6 s
+        seen = []
+        self.collector.drain_all(progress=lambda *a: seen.append(a), clock=lambda: next(ticks))
+        stamps = [a[2] for a in seen]
+        self.assertTrue(seen)
+        self.assertTrue(all(b - a >= 10 for a, b in zip([0] + stamps, stamps)), stamps)
+
+    def test_a_compaction_result_reaches_the_report(self):
+        self.spool_three()
+        real = self.store.append
+        def append(records, owners=None):
+            self.store.last_compaction = {'state': 'compacted', 'size_before': 9, 'size_after': 1}
+            return real(records, owners)
+        self.store.append = append
+        self.assertEqual(len(self.collector.drain_all()['compactions']), 3)
+
+    def test_the_budget_bounds_the_first_batch(self):
+        batches = self.spool_three()
+        seen = []
+        @contextlib.contextmanager
+        def bounded(deadline):
+            seen.append(deadline - time.monotonic())
+            yield
+        self.store.bounded = bounded
+        def append(records, owners=None):
+            raise StoreBudgetSpent('budget spent')
+        self.store.append = append
+        self.assertEqual(self.collector.drain(2), (0, None))
+        self.assertTrue(0 < seen[0] <= 2)
+        self.assertEqual(sorted((self.collector.root / 'spool').glob('*.json')), batches)
+        self.assertEqual(json.loads((self.collector.root / 'stalls.json').read_text()), {})
+
+    def test_store_calls_stop_at_the_pass_deadline(self):
+        store = Store(self.tmp, lambda _: {'state_dir': str(self.tmp / 'state')})
+        with mock.patch('subprocess.run', side_effect=subprocess.TimeoutExpired('dolt', 1)) as run:
+            with store.bounded(time.monotonic() + 1.5):
+                with self.assertRaises(StoreBudgetSpent):
+                    store.query('SELECT 1')
+            self.assertLessEqual(run.call_args.kwargs['timeout'], 1.5)
+            with store.bounded(time.monotonic() - 1):
+                with self.assertRaises(StoreBudgetSpent):
+                    store.query('SELECT 1')
+            self.assertEqual(run.call_count, 1)
+            with self.assertRaises(StoreTimeout) as plain:
+                store.query('SELECT 1')
+            self.assertNotIsInstance(plain.exception, StoreBudgetSpent)
+
+    def test_a_zero_budget_pass_records_no_success_and_status_reports_the_oldest(self):
+        batches = self.spool_three()
+        self.collect(record('a', T0), budget_seconds=0)
+        status = json.loads((self.collector.root / 'status.json').read_text())
+        self.assertIsNone(status.get('last_success_at'))
+        self.assertEqual(status['oldest_pending_at'], tc.iso(tc.Collector.spooled_at(batches[0])))
+
     def test_subsecond_segment_start(self):
         self.segments = [('seg-a', T0), ('seg-b', '2026-10-11T10:30:00.500000+00:00')]
         self.write(claude_line('m1', 'claude-a', '2026-10-11T10:30:00.200Z'),
@@ -461,6 +602,62 @@ class DoltCollectionTests(unittest.TestCase):
         self.assertEqual((int(rows[0]['n']), int(rows[0]['i'])), (1, 112))
         beats = store.query("SELECT COUNT(*) AS n FROM current_lifecycle_events WHERE event_id='liveness'")
         self.assertEqual(int(beats[0]['n']), 1)
+
+    def test_a_multi_pass_backlog_imports_exactly_once(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        transcript = tmp / 'conv.jsonl'
+        transcript.write_text(''.join(claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') + '\n'
+                                      for i in range(120)))
+        store = Store(tmp, lambda _: {'state_dir': str(tmp / 'state')})
+        collector = tc.Collector(store)
+        target = {'record': record('a', T0, state='stopped', ended_at=T1), 'live': False,
+                  'segments': [('seg-a', T0)], 'source': {'runtime': 'claude', 'id': 'conv', 'path': str(transcript)}}
+        backlog = collector.collect([target], now=NOW, budget_seconds=0)['spooled_batches']
+        self.assertEqual(backlog, 3)
+        passes = 0
+        while collector.pending()['spooled_batches'] and passes < 20:
+            collector.collect([target], now=NOW, budget_seconds=4)  # a short pass: about one batch each
+            passes += 1
+        self.assertEqual(collector.pending()['spooled_batches'], 0)
+        rows = lambda: int(store.query('SELECT COUNT(*) AS n FROM usage_events')[0]['n'])
+        self.assertEqual(rows(), 120)
+        collector.collect([target], now=NOW, budget_seconds=20)  # a re-run adds no rows
+        self.assertEqual(rows(), 120)
+
+
+    def test_a_drain_compacts_at_a_small_threshold_and_reports_the_same(self):
+        import token_usage_report as tr
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        transcript = tmp / 'conv.jsonl'
+        transcript.write_text(''.join(claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') + '\n'
+                                      for i in range(150)))
+        store = Store(tmp, lambda _: {'state_dir': str(tmp / 'state')})
+        collector = tc.Collector(store)
+        target = {'record': record('a', T0, state='stopped', ended_at=T1), 'live': False,
+                  'segments': [('seg-a', T0)], 'source': {'runtime': 'claude', 'id': 'conv', 'path': str(transcript)}}
+        self.assertEqual(collector.collect([target], now=NOW, budget_seconds=0)['spooled_batches'], 4)
+        real, calls = store.append, []
+        def interrupted(records, owners=None):
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            return real(records, owners)
+        store.append = interrupted
+        self.assertTrue(collector.drain_all()['interrupted'])
+        store.append = real
+        span = (NOW - dt.timedelta(days=1), NOW)
+        store.compact_bytes = 1
+        report = collector.drain_all()
+        self.assertEqual((report['spooled_batches'], report['error']), (0, None))
+        self.assertTrue(any(c['state'] == 'compacted' for c in report['compactions']))
+        self.assertEqual(int(store.query('SELECT COUNT(*) AS n FROM usage_events')[0]['n']), 150)
+        meta, facts = tr.load_facts(store, span=span)
+        before = tr.report(facts, meta, *span, 'day', {}, NOW)
+        self.assertTrue(before['rows'])
+        self.assertEqual(store.compact()['state'], 'compacted')
+        self.assertEqual(tr.report(tr.load_facts(store, span=span)[1], meta, *span, 'day', {}, NOW), before)
 
 
 if __name__ == '__main__':

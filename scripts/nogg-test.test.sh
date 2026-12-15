@@ -200,6 +200,27 @@ rc=0; out=$(cd "$repo" && NOGGING_ROOT="$repo" "$nogg" run-quiet -- ./scripts/te
 check "run-quiet of a suite takes a slot and sets the width" test "$(cat "$repo/args.log")" = "jobs=$cores held=1"
 check "a waiter's queue ticket does not outlive it" test -z "$(ls -A "$NOGG_TEST_SLOT_ROOT/queue")"
 
+# --- the real scripts/test names its failed suites in the run record -----------
+# Once on the shipped defaults (no testing block) and once on this repository's
+# configured `changed` stage: both must record the failed name and both timings.
+for variant in default configured; do
+  repo="$work/suites-$variant"
+  if [[ $variant == default ]]; then
+    make_repo "$repo"
+  else
+    make_repo "$repo" "$(stages changed 'scripts/test --only {test_files} --timings {timings}')"
+  fi
+  mkdir -p "$repo/scripts/lib"
+  cp "$here/test" "$repo/scripts/test" && cp "$here/lib/test-env.sh" "$repo/scripts/lib/test-env.sh"
+  printf 'exit 0\n' >"$repo/good.test.sh"; printf 'exit 1\n' >"$repo/bad.test.sh"
+  run "$repo" changed
+  check "$variant: a failing suite fails the stage" test "$rc" -ne 0
+  check "$variant: the record names the failed suite" test "$(last "$repo" 'r["failed_names"]')" = "['bad.test.sh']"
+  check "$variant: the record counts one failure" test "$(last "$repo" 'r["failed_tests"]')" = 1
+  check "$variant: the record times both suites" \
+    test "$(last "$repo" 'sorted(t["name"] for t in r["slowest"])')" = "['bad.test.sh', 'good.test.sh']"
+done
+
 if [[ $fail -ne 0 ]]; then
   echo "nogg test checks failed" >&2
   exit 1

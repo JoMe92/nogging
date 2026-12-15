@@ -15,12 +15,12 @@
   Tests: small (rendered chat has no stray row; the floating control appears only away from the bottom, does not cover a message and reaches the latest message; jumping does not change read state unexpectedly).
   Check: console/test/chat.test.js; scripts/console-chat.test.sh.
 
-- [ ] TASK-CCC-003 [standard] [~240 loc: focused visual fix] Give owner and agent messages a calm, readable chat layout.
+- [x] TASK-CCC-003 [standard] [~240 loc: focused visual fix] Give owner and agent messages a calm, readable chat layout.
   Render agent messages full-width without heavy borders or a side bar. Render owner messages as compact right-aligned bubbles. Keep sender and source time visible in small subdued text, with comfortable spacing and line length on desktop and narrow phones. Preserve message order, text and unread markers.
   Tests: small (rendered chat distinguishes owner and agent messages, keeps sender and time visible, and preserves long-message reading and unread behavior).
   Check: console/test/chat.test.js; scripts/console-chat.test.sh.
 
-- [ ] TASK-CCC-005 [complex] [security] [~150 loc: screenshot re-acceptance, deliberately small] Record screenshot re-acceptance of the updated Console chat.
+- [x] TASK-CCC-005 [complex] [security] [~150 loc: screenshot re-acceptance, deliberately small] Record screenshot re-acceptance of the updated Console chat.
   Capture synthetic chat data at desktop 1366 × 860 and phone 432 × 900 and 360 × 760. Show the in-app send confirmation, safe Markdown formatting, copy controls, unobstructed jump navigation and calm sender-specific message layout. Exercise long code and unread messages. Use no real transcript, login code, device identifier or network address. Write an unsigned report under `docs/acceptance/` and leave `Signed-off-by:` blank.
   Tests: medium (local Console and rendered browser at the three viewports; verify in-app confirmation, code scrolling, 44 px controls, bubble layout and jump-button visibility using synthetic data).
   Check: scripts/docs-site.test.sh.

@@ -128,24 +128,36 @@ def parse_junit(path):
 
 
 def parse_timings(path):
-    """The detail of a `<seconds>\\t<name>` file, or None when any line is
-    malformed. Timings say what ran and how long, not what failed."""
+    """The detail of a `<seconds>\\t<name>[\\t<pass|fail>]` file, or None when
+    any line is malformed or the last line has no newline (a cut-off file). With
+    an outcome on every line the detail names the failed suites as well."""
     if not _readable(path):
         return None
-    timed = []
+    timed, failed, outcomes = [], [], True
     try:
         with open(path, encoding="utf-8") as handle:
             for line in handle:
-                seconds, tab, name = line.rstrip("\n").partition("\t")
-                seconds, name = _seconds(seconds), clean_text(name)
-                if not tab or seconds is None or not name:
+                if not line.endswith("\n"):
+                    return None
+                fields = line[:-1].split("\t")
+                if len(fields) not in (2, 3) or (len(fields) == 3 and fields[2] not in ("pass", "fail")):
+                    return None
+                seconds, name = _seconds(fields[0]), clean_text(fields[1])
+                if seconds is None or not name:
                     return None
                 timed.append({"name": name, "seconds": seconds})
+                outcomes = outcomes and len(fields) == 3
+                if len(fields) == 3 and fields[2] == "fail":
+                    failed.append(name)
     except (OSError, ValueError):
         return None
     if not timed:
         return None
-    return {"tests": len(timed), "failed_tests": None, "skipped_tests": None, "slowest": slowest_tests(timed)}
+    detail = {"tests": len(timed), "failed_tests": len(failed) if outcomes else None, "skipped_tests": None,
+              "slowest": slowest_tests(timed)}
+    if outcomes:
+        detail["failed_names"] = failed[:FAILED_NAMES_KEPT]
+    return detail
 
 
 def read_detail(steps):

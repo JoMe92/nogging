@@ -1,0 +1,43 @@
+# Tasks
+
+## 1. Bounded usage reads
+
+- [x] TASK-AIR-001 [standard] [~260 loc: measured read-path fix that must land before the backlog import] `nogg api usage` and `nogg token-usage report` load only their window's facts with results identical to a full scan; on the delivery host the median of five `nogg api usage` calls falls from 3.18 s to at most 1.6 s, and a timed-out read still degrades only the tokens section.
+  Evidence: `scripts/lib/token_usage_report.py:145-160` scans every fact table; `scripts/nogg:9700-9718` bounds the read at 6 s; profile shows 3.4 s of 4.3 s in loading facts; the pending backlog would make the store about 3.6 times larger (design Decision 1).
+  Tests: small (window selection keeps every revision of an in-window fact and drops older facts; day and 7-day totals equal the full-scan report on the same fixture facts); medium (temporary Dolt store: `nogg api usage` and `nogg token-usage report --from/--to` answer exactly as before, and a forced timeout marks only the tokens section unavailable). Host measurement in the Bead note, no wall-clock assertion. Check: scripts/lib/token_usage_report_test.py, scripts/lib/token_usage_store_test.py, scripts/lib/console_api_usage_test.py, scripts/token-usage-cli.test.sh, scripts/console-api.test.sh
+
+## 2. Usage import resumes
+
+- [x] TASK-AIR-002 [complex] [~240 loc: data-loss bug fix; root cause reproduced first on a copy of the host store] Spooled usage facts import again oldest first, a batch that keeps failing no longer blocks later ones, a pass stays within its budget, and `token-usage status` and `doctor` show a stalled import's age with a WARN past 24 hours.
+  Evidence: store's newest usage fact 2026-10-17T21:29:34Z; 1,630 spool batches since 2026-10-17 holding 51,573 usage facts; `nogg token-usage status` reports `pending 1630` with no error; drain stops at the first outage-class failure (`scripts/lib/token_usage_collect.py:320-401`) and checks its deadline only between batches. Reproduce on a temporary copy of `.nogging/state/token-usage/`, record the root cause as a discovery, never touch the live store; the host drain is an operator-run `nogg token-usage collect` series after the merge (design Decision 2).
+  Tests: small (a batch failing on every pass does not hold back later batches; an outage keeps every batch and counts nothing; a data error still quarantines; the budget bounds the first batch; status reports the oldest pending age); medium (temporary store and spool: a multi-pass backlog imports exactly once and a re-run adds no rows; `doctor` prints the WARN for a batch older than 24 hours and only a NOTE below it). Check: scripts/lib/token_usage_collect_test.py, scripts/token-usage-collect.test.sh, scripts/token-usage-cli.test.sh
+
+## 3. Operator authority needs a host-side caller
+
+- [x] TASK-AIR-003 [standard] [security] [~180 loc: security fix narrowing who counts as the operator] A caller whose supervised session cannot be proven and that runs in a PID namespace other than the host's is refused, never treated as the operator, by loop management, `nogg pause`/`nogg resume` and remote token-usage sync, whether or not `NOGG_SESSION_NAME` is set; the operator's host shell, the loop timer's tick and the orchestrator keep their behaviour.
+  Evidence: `scripts/nogg:8041-8052` returns no session when ancestry proves none and the name is unset; ancestry never proves inside the fence (`:8028-8032`); callers that read that as the operator are `:8053-8058`, `:17333-17341` and `:21262-21266`; first reported in the SPEC-0adz discovery (2026-10-30), not exercised. A bug fix in the frozen loop and pause paths with this evidence (design Decision 3).
+  Tests: small (injected ancestry and namespaces: an unproven caller in another namespace is refused with and without a session name; the host namespace without a session stays the operator; no recorded host namespace fails closed when the caller's namespace differs from its tree's PID 1); medium (temporary main checkout with a fake host-namespace record: `nogg loop add`, `nogg pause` and `nogg token-usage sync` refuse before writing, and `nogg loop list` still answers). Check: scripts/loop-cli.test.sh, scripts/session-pause.test.sh, scripts/token-usage-sync-cli.test.sh, scripts/lib/session_pause_test.py
+
+## 4. Test runs name what failed
+
+- [x] TASK-AIR-004 [standard] [~260 loc: test observability gap that blocks the deferred test-speed work] `scripts/test` reports each suite's name, seconds and outcome; this repository's `changed`, `commit` and `bead` stages and the shipped defaults pass it to `nogg test`, every run record names its failed suites, and `nogg test report` lists the most often failing suites of its window with counts and last failure time.
+  Evidence: all 430 failed staged runs since 2026-12-08 in `.nogging/state/testing/runs.jsonl` have empty failed names and 347 carry no per-suite timing; `scripts/test:186-195,246-249` keeps failure marks in a temporary directory; `.nogging/config.json` stages `changed` and `commit` pass no result file; the `changed` median rose from 0.9 s to 20.6 s from 2026-12-08 to 2026-12-15 (design Decision 4).
+  Tests: small (result parsing names failed suites and slowest suites; a truncated file gives no detail and keeps the status; the report ranks failing suites by count with last failure time); medium (temporary repository: a `nogg test changed` run with one failing and one passing suite records the failed name and both timings; the shipped default stages produce the same record). Check: scripts/lib/testing_runs_test.py, scripts/lib/testing_report_test.py, scripts/lib/testing_stages_test.py, scripts/nogg-test.test.sh, scripts/nogg-test-report.test.sh
+
+## 5. Ticket read model: detail module and one-pass Roadmap history
+
+- [x] TASK-AIR-005 [standard] [~420 loc] The ticket detail moves out of the shared ticket read model into its own module behind a golden output test, and the Roadmap read takes every open change's planning time from one history pass and reuses its per-call answers; output stays byte-identical and the median of five `nogg api roadmap` calls on the delivery host falls from 1.55 s to at most 1.15 s.
+  Evidence: `scripts/lib/console_api_tickets.py` is 1,339 lines; its detail cluster (`:399-476`, `:1052-1336`, about 300 lines) has the single consumer `nogg api ticket` (`scripts/nogg:9765-9770`); one roadmap call starts 38 `git log -1` processes (`scripts/nogg:8560-8562`), 617 ms run alone against 128 ms for one pass (design Decision 5).
+  Tests: small (golden JSON of `tickets`, `roadmap` and `ticket` for every fixture Bead with a fixed clock, committed before the move and unchanged after it; planning times from one pass equal per-change answers, including a change without history); medium (temporary repository with several changes: one Roadmap call starts one history process and returns the same planning times as before). Host measurement in the Bead note. Check: scripts/lib/console_api_tickets_test.py, scripts/console-roadmap.test.sh, scripts/console-tickets.test.sh, scripts/console-api.test.sh
+
+## 6. Ceremony commands leave the main CLI
+
+- [x] TASK-AIR-006 [standard] [~480 loc] The ceremony commands (`task-sizing`, `ceremony`, `fast-lane-check`, `triage`, `quick`, `lite`) are defined and dispatched by their own module, with help, errors and exit codes byte-identical through a cold and a warm help cache, the help cache keyed on every module that defines help, and the module shipped in the package.
+  Evidence: `main()` spans `scripts/nogg:20584-21462`; the family's parser is `:20887-20929`, dispatch `:21302-21318`, handlers `:3223-3322` and `:3916-4120`; the help cache key covers only `scripts/nogg` (`scripts/lib/nogg_launch.py:46-48,66-71`); the lite template path is relative to the file (`scripts/nogg:4017`) (design Decision 6).
+  Tests: small (help-cache key changes when a help-defining module changes; configuration read on every call, not copied at import); medium (snapshot of `--help` stdout, stderr and exit code for every subcommand path before and after, cold and warm cache; error-path snapshots for `triage`, `quick`, `fast-lane-check` and `lite`; help-only call from an empty directory; packed manifest lists the module). Check: scripts/nogg-cli-bootstrap.test.sh, scripts/ceremony-cli.test.sh, scripts/ceremony-quick.test.sh, scripts/ceremony-lite.test.sh, scripts/ceremony-escalation.test.sh, scripts/task-sizing.test.sh, scripts/lib/ceremony_test.py, scripts/lib/ceremony_lite_test.py, scripts/package-manifest.test.sh
+
+## Dependencies
+
+TASK-AIR-002 depends on TASK-AIR-001: the drained backlog makes the store about
+3.6 times larger, so the Usage read must be window-bound first. Every other
+task is independent.

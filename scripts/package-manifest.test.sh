@@ -64,6 +64,12 @@ const dashboardUnits = manifest.systemd.filter(item => /dashboard/.test(item.fro
 if (dashboardUnits.length) {
   throw new Error(`manifest.systemd must not render a dashboard unit: ${dashboardUnits.map(i => i.to).join(', ')}`);
 }
+for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony commands'],
+                               ['scripts/lib/testing_cli.py', 'the test and run-quiet commands']]) {
+  if (!manifest.verbatim.includes(module) || !packed.has(module)) {
+    throw new Error(`${module} (${what} and their help) must ship with init and update`);
+  }
+}
 if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
   throw new Error('scripts/lib/dashboard_retired.py must ship with init and update');
 }

@@ -1,0 +1,2 @@
+usage: nogg fast-lane-check [-h] bead_id
+nogg fast-lane-check: error: the following arguments are required: bead_id

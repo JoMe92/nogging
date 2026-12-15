@@ -6,6 +6,7 @@ All writers (including future sync) must hold Store.locked().
 A periodic reader holds Store.read_lease() for its whole read instead.
 """
 from contextlib import contextmanager
+import datetime as dt
 import fcntl
 import hashlib
 import json
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import time
 import uuid
 
 SCHEMA_VERSION = 1
@@ -49,6 +51,14 @@ class StoreTimeout(StoreUnavailable):
     def __init__(self, message, seconds):
         super().__init__(message)
         self.seconds = seconds
+
+
+class StoreBudgetSpent(StoreTimeout):
+    """The caller's pass budget ended during (or before) a Dolt call: nothing
+    is wrong with the store or the data; the work stays pending."""
+
+    def __init__(self, message):
+        super().__init__(message, 0)
 
 
 class LeaseBusy(StoreError):
@@ -122,6 +132,33 @@ def latest_revisions(rows):
             or row['source_ordinal'] >= best[key(row)]]
 
 
+WINDOW_MARGIN = dt.timedelta(days=2)   # wider than any UTC offset an ISO stamp may carry
+
+
+def window_sql(table, start, end):
+    """SQL for the rows of `table` that may fall in the half-open UTC window
+    [start, end).
+
+    Every revision of a fact with any revision near the window is read, so
+    the latest-revision selection is the full scan's for every such fact;
+    callers still apply the exact window to the parsed timestamps.
+
+    source_timestamp is stored as text, so the prefilter compares its date
+    prefix with dates two days outside the window: an ISO stamp of any offset
+    inside the window passes; a stamp that does not start with an ISO date is
+    always kept, as is a row whose key is NULL (latest_revisions keeps it).
+    Rows come in fact_id order, the base table's scan order."""
+    floor = dt.datetime.min.replace(tzinfo=start.tzinfo) + WINDOW_MARGIN
+    ceiling = dt.datetime.max.replace(tzinfo=end.tzinfo) - WINDOW_MARGIN
+    lo = literal((max(start, floor) - WINDOW_MARGIN).date().isoformat())
+    hi = literal((min(end, ceiling) + WINDOW_MARGIN).date().isoformat())
+    near = (f"source_timestamp IS NULL OR source_timestamp NOT REGEXP '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}' "
+            f'OR (source_timestamp >= {lo} AND source_timestamp < {hi})')
+    return (f'SELECT f.* FROM {table} f JOIN (SELECT DISTINCT source_id, event_id FROM {table} '
+            f'WHERE {near}) k ON f.source_id = k.source_id AND f.event_id = k.event_id '
+            f'UNION ALL SELECT * FROM {table} WHERE source_id IS NULL OR event_id IS NULL ORDER BY fact_id')
+
+
 def literal(value):
     if value is None:
         return 'NULL'
@@ -131,13 +168,102 @@ def literal(value):
     return "CONVERT(X'%s' USING utf8mb4)" % str(value).encode('utf-8').hex()
 
 
+def tree_size(path):
+    """Bytes of every regular file under `path` (0 when it is missing)."""
+    total = 0
+    for base, _, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(base, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def compaction_due(size, state, threshold):
+    """Whether the store grew by more than `threshold` bytes since the size
+    recorded after the last compaction (0 when none is recorded)."""
+    return bool(threshold) and size - int(state.get('size_after') or 0) > threshold
+
+
 class Store:
     TIMEOUT = 120   # seconds per Dolt call unless a caller passes a tighter bound
+    GC_TIMEOUT = 3600       # a started compaction is never cut off by a pass budget
+    GC_DEFAULT_SECONDS = 60  # assumed duration while no compaction is recorded
 
     def __init__(self, checkout, resolve_repository):
         self.root = Path(resolve_repository(checkout)['state_dir']) / 'token-usage'
         self.database = self.root / 'database'
         self._lease_fds = ()
+        self._deadline = None
+        self.compact_bytes = None     # token_usage_compact_mb in bytes; None never compacts
+        self.last_compaction = None   # the result of the latest automatic attempt, for the caller
+
+    def size(self):
+        return tree_size(self.database)
+
+    def compaction_state(self):
+        try:
+            value = json.loads((self.root / 'compaction.json').read_text())
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    def _save_compaction(self, state):
+        path = self.root / 'compaction.json'
+        temp = path.with_name(f'.compaction.{os.getpid()}.tmp')
+        temp.write_text(json.dumps(state, sort_keys=True))
+        os.replace(temp, path)
+
+    def _compact(self):
+        """`dolt gc` under the held collector lock. It keeps every commit; a
+        failure leaves the recorded size as it was and is returned, not raised."""
+        state = self.compaction_state()
+        before, started = self.size(), time.monotonic()
+        held, self._deadline = self._deadline, None
+        try:
+            self._dolt('gc', timeout=self.GC_TIMEOUT)
+        except StoreError as exc:
+            state['last_error'] = str(exc)
+            self._save_compaction(state)
+            return {'state': 'failed', 'size_before': before, 'error': str(exc)}
+        finally:
+            self._deadline = held
+        seconds = round(time.monotonic() - started, 3)
+        after = self.size()
+        self._save_compaction({'size_before': before, 'size_after': after, 'seconds': seconds,
+                               'at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')})
+        return {'state': 'compacted', 'size_before': before, 'size_after': after, 'seconds': seconds}
+
+    def _maybe_compact(self):
+        """Compact past the threshold when the pass budget covers the last
+        compaction's duration; otherwise leave it to a later pass."""
+        if not self.compact_bytes:
+            return None
+        state, size = self.compaction_state(), self.size()
+        if not compaction_due(size, state, self.compact_bytes):
+            return None
+        need = float(state.get('seconds') or self.GC_DEFAULT_SECONDS)
+        if self._deadline is not None and self._deadline - time.monotonic() < need:
+            return {'state': 'deferred', 'size_before': size}
+        return self._compact()
+
+    def compact(self):
+        """Compact on request (`nogg token-usage compact`)."""
+        with self.locked():
+            if not (self.database / '.dolt').exists():
+                raise StoreError('no usage store to compact')
+            return self._compact()
+
+    @contextmanager
+    def bounded(self, deadline):
+        """Cap every Dolt call inside the block at the monotonic `deadline`, so
+        one pass budget bounds all of its store work, setup included."""
+        held, self._deadline = self._deadline, deadline
+        try:
+            yield
+        finally:
+            self._deadline = held
 
     @contextmanager
     def locked(self):
@@ -187,10 +313,20 @@ class Store:
         """Run one Dolt call. `timeout` is seconds, or a callable giving the seconds
         left, so one budget can cap the several calls of a whole read."""
         bound = self.TIMEOUT if timeout is None else timeout() if callable(timeout) else timeout
+        budgeted = False
+        if self._deadline is not None:
+            left = self._deadline - time.monotonic()
+            if left <= 0:
+                raise StoreBudgetSpent('the usage drain budget is spent; usage evidence remains pending')
+            if left < bound:
+                bound, budgeted = left, True
         try:
             result = subprocess.run(['dolt', *args], cwd=self.database, input=sql, text=True,
                                     capture_output=True, timeout=bound, pass_fds=self._lease_fds)
         except subprocess.TimeoutExpired as exc:
+            if budgeted:
+                raise StoreBudgetSpent('the usage drain budget ended during a Dolt call; '
+                                       'usage evidence remains pending') from exc
             # Never echo SQL payloads; the bound alone tells the caller what to tune.
             raise StoreTimeout(f'local Dolt timed out after {bound:g}s; usage evidence must remain pending',
                                bound) from exc
@@ -211,6 +347,32 @@ class Store:
             raise StoreError('unsupported fact table')
         return latest_revisions(self.query(f'SELECT * FROM {table}', timeout=timeout))
 
+    def query_many(self, statements, timeout=None):
+        """Rows of each SELECT, in order, from one Dolt call (Dolt's start-up
+        dominates a small query, so a reader batches its statements)."""
+        out = self._dolt('sql', '-r', 'json', '-q', ';\n'.join(statements) + ';', timeout=timeout)
+        decoder, docs, at = json.JSONDecoder(), [], 0
+        while True:
+            while at < len(out) and out[at].isspace():
+                at += 1
+            if at >= len(out):
+                break
+            doc, at = decoder.raw_decode(out, at)
+            docs.append(doc.get('rows', []) if isinstance(doc, dict) else [])
+        if len(docs) != len(statements):
+            raise StoreUnavailable('local Dolt returned an unexpected result; usage evidence must remain pending')
+        return docs
+
+    def snapshot(self, windowed=(), span=None, timeout=None):
+        """(store_meta row, latest-revision rows by table) from one Dolt call:
+        the tables in `windowed` read only near the half-open UTC `span`
+        (window_sql), the others whole (as current)."""
+        tables = list(FIELDS)
+        statements = ['SELECT * FROM store_meta'] + [
+            window_sql(t, *span) if span is not None and t in windowed else f'SELECT * FROM {t}' for t in tables]
+        docs = self.query_many(statements, timeout=timeout)
+        return self.valid_meta(docs[0]), {t: latest_revisions(rows) for t, rows in zip(tables, docs[1:])}
+
     def current_counts(self, timeout=None):
         """Latest-revision fact count per table from one Dolt call over the
         identity columns only (cheap enough for `status`)."""
@@ -223,7 +385,10 @@ class Store:
         return {table: len(latest_revisions(items)) for table, items in by_table.items()}
 
     def check_schema(self, timeout=None):
-        rows = self.query('SELECT * FROM store_meta', timeout=timeout)
+        return self.valid_meta(self.query('SELECT * FROM store_meta', timeout=timeout))
+
+    @staticmethod
+    def valid_meta(rows):
         if len(rows) != 1 or rows[0]['schema_version'] != SCHEMA_VERSION or rows[0]['identity_version'] != IDENTITY_VERSION:
             raise StoreError('unsupported usage schema/identity version; owner-controlled migration required')
         try:
@@ -391,4 +556,6 @@ class Store:
             # working set. Replay must finish the durable history commit too.
             if self.query('SELECT * FROM dolt_status'):
                 self._commit('Append immutable usage facts')
+            # The facts are committed: a compaction result never fails the append.
+            self.last_compaction = self._maybe_compact()
             return len(statements)

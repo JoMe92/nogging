@@ -198,4 +198,25 @@ check "--ratio outside the report is refused" test "$rc" -eq 2
 run "$repo" report --ratio 2
 check "--ratio without --candidates is refused" test "$rc" -eq 2
 
+# --- nogg test report: the most often failing suites -----------------------------------
+repo="$work/failing"
+make_repo "$repo" "$(config '{"stages": {"changed": "scripts/flaky {timings}"}}')"
+cat >"$repo/scripts/flaky" <<'SH'
+#!/usr/bin/env bash
+printf '1.0\tscripts/flaky.test.sh\tfail\n2.0\tscripts/fine.test.sh\tpass\n' >"$1"
+exit 1
+SH
+chmod +x "$repo/scripts/flaky"
+echo 'x = 1' >>"$repo/calc_test.py"
+run "$repo" changed
+run "$repo" changed
+check "a failing stage records its failed suite" test "$(last "$repo" 'r["failed_names"]')" = "['scripts/flaky.test.sh']"
+run "$repo" report
+check "the report lists the most often failing suites" has "$out" "most often failing suites"
+check "with the count and the last failure time" \
+  grep -Eq '^ +2 failures  last [0-9T:+-]+  scripts/flaky\.test\.sh$' <<<"$out"
+check "a passing suite is not listed" lacks "$(sed -n '/most often failing/,$p' <<<"$out")" "fine.test.sh"
+run "$repo" report --json
+check "the JSON names it too" test "$(python3 -c 'import json,sys; print([(f["name"], f["failures"]) for f in json.load(sys.stdin)["failing"]])' <<<"$out")" = "[('scripts/flaky.test.sh', 2)]"
+
 [[ $fail -eq 0 ]] && echo "nogg-test-report: all checks passed" || { echo "nogg-test-report: FAILED"; exit 1; }

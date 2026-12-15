@@ -59,6 +59,55 @@ class CurrentRevisionTests(unittest.TestCase):
         self.assertEqual(latest_revisions([]), [])
 
 
+class WindowReadTests(unittest.TestCase):
+    """TASK-AIR-001: the windowed read's SQL and the batched Dolt result."""
+
+    def test_window_sql_widens_by_two_days_and_keeps_untimed_and_keyless_rows(self):
+        import datetime as dt
+        utc = dt.timezone.utc
+        sql = token_usage_store.window_sql('usage_events', dt.datetime(2026, 10, 5, tzinfo=utc),
+                                           dt.datetime(2026, 10, 12, tzinfo=utc))
+        hexed = lambda day: "X'%s'" % day.encode().hex()
+        self.assertIn(f'source_timestamp >= CONVERT({hexed("2026-10-03")}', sql)
+        self.assertIn(f'source_timestamp < CONVERT({hexed("2026-10-14")}', sql)
+        self.assertIn('source_timestamp IS NULL', sql)
+        self.assertIn('NOT REGEXP', sql)
+        self.assertIn('source_id IS NULL OR event_id IS NULL', sql)
+        # The whole-history window never overflows a datetime.
+        token_usage_store.window_sql('usage_events', dt.datetime.min.replace(tzinfo=utc),
+                                     dt.datetime.max.replace(tzinfo=utc))
+
+    def test_query_many_reads_one_document_per_statement(self):
+        store = Store(ROOT, nogg.canonical_repository_state)
+        with mock.patch.object(store, '_dolt', return_value='{"rows": [{"a":1}]}\n{}\n\n{"rows": [{"b":2}]}\n'):
+            self.assertEqual(store.query_many(['a', 'b', 'c']), [[{'a': 1}], [], [{'b': 2}]])
+        with mock.patch.object(store, '_dolt', return_value='{}\n'):
+            with self.assertRaises(StoreUnavailable):
+                store.query_many(['a', 'b'])
+
+
+class ConsoleUsageTimeoutTests(unittest.TestCase):
+    def test_a_timed_out_token_read_degrades_only_the_tokens_section(self):
+        import datetime as dt
+        import console_api_usage
+        rep = nogg.usage_report_module()
+        seen = []
+        def timed_out(store, timeout=None, span=None):
+            seen.append((timeout, span))
+            raise StoreTimeout('local Dolt timed out after 6s', 6)
+        now = dt.datetime(2026, 12, 15, 10, tzinfo=dt.timezone.utc)
+        quota = {'state': 'ok', 'harnesses': []}
+        with mock.patch.object(rep, 'load_facts', timed_out), \
+                mock.patch.object(console_api_usage, 'quota_section', return_value=quota):
+            data = nogg.console_usage_data(lambda: now)
+        self.assertEqual(data, {'quota': quota, 'tokens': {'state': 'unavailable', 'error': 'source_error'}})
+        # One bounded read, near the 7-day window that holds the day's.
+        self.assertEqual(len(seen), 1)
+        self.assertLessEqual(seen[0][0], 6.0)
+        self.assertEqual(seen[0][1], (dt.datetime(2026, 12, 9, tzinfo=dt.timezone.utc),
+                                      dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc)))
+
+
 class DoltBoundTests(unittest.TestCase):
     """Timeouts and missing Dolt are distinguished; SQL is never echoed."""
 
@@ -194,6 +243,108 @@ class ReadLeaseTests(unittest.TestCase):
         self.assertEqual(seen, [45.0, 12.5])
 
 
+class CompactionTests(unittest.TestCase):
+    """TASK-AIT-001: compaction past token_usage_compact_mb, without Dolt."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='nogg-compact-')
+        self.addCleanup(self.temp.cleanup)
+        self.state = Path(self.temp.name)
+        self.store = Store(self.state, lambda _: {'state_dir': str(self.state)})
+        self.store.database.mkdir(parents=True)
+        (self.store.database / 'journal').write_bytes(b'x' * 1000)
+        self.store.compact_bytes = 500
+        self.calls = []
+
+    def gc(self, fail=False):
+        def run(*args, **kwargs):
+            self.calls.append((args, kwargs.get('timeout')))
+            if fail:
+                return subprocess.CompletedProcess(args, 1, '', 'boom')
+            (self.store.database / 'journal').write_bytes(b'x' * 100)
+            return subprocess.CompletedProcess(args, 0, '', '')
+        return mock.patch.object(token_usage_store.subprocess, 'run', run)
+
+    def test_threshold_arithmetic_from_the_recorded_size(self):
+        due = token_usage_store.compaction_due
+        self.assertTrue(due(1000, {}, 500))
+        self.assertFalse(due(1000, {'size_after': 500}, 500))
+        self.assertTrue(due(1001, {'size_after': 500}, 500))
+        self.assertFalse(due(10 ** 12, {}, None))
+
+    def test_growth_past_the_threshold_compacts_and_records_the_size(self):
+        with self.gc():
+            result = self.store._maybe_compact()
+        self.assertEqual((result['state'], result['size_before'], result['size_after']), ('compacted', 1000, 100))
+        self.assertEqual(self.calls[0][0][0][:2], ['dolt', 'gc'])
+        self.assertEqual(self.store.compaction_state()['size_after'], 100)
+        with self.gc():
+            self.assertIsNone(self.store._maybe_compact())   # 100 is not 500 above 100
+
+    def test_a_pass_with_too_little_budget_leaves_it_for_later(self):
+        import time
+        (self.store.root / 'compaction.json').write_text('{"size_after": 0, "seconds": 30}')
+        with self.gc(), self.store.bounded(time.monotonic() + 10):
+            self.assertEqual(self.store._maybe_compact()['state'], 'deferred')
+        self.assertEqual(self.calls, [])
+        with self.gc(), self.store.bounded(time.monotonic() + 40):   # covers 30 s: runs, uncapped
+            self.assertEqual(self.store._maybe_compact()['state'], 'compacted')
+        self.assertEqual(self.calls[0][1], Store.GC_TIMEOUT)
+
+    def test_without_a_record_a_short_pass_assumes_sixty_seconds(self):
+        import time
+        with self.gc(), self.store.bounded(time.monotonic() + 50):
+            self.assertEqual(self.store._maybe_compact()['state'], 'deferred')
+
+    def test_a_failed_compaction_keeps_the_recorded_size_and_reports(self):
+        (self.store.root / 'compaction.json').write_text('{"size_after": 200, "seconds": 1}')
+        with self.gc(fail=True):
+            result = self.store._maybe_compact()
+        self.assertEqual(result['state'], 'failed')
+        self.assertIn('failed', result['error'])
+        self.assertEqual(self.store.compaction_state()['size_after'], 200)
+
+    def test_a_reader_during_a_compaction_is_told_busy(self):
+        (self.store.root / 'collector.lock').touch()
+        seen = []
+        def run(*args, **kwargs):
+            try:
+                with self.store.read_lease():
+                    seen.append('read')
+            except LeaseBusy:
+                seen.append('busy')
+            return subprocess.CompletedProcess(args, 0, '', '')
+        (self.store.database / '.dolt').mkdir()
+        with mock.patch.object(token_usage_store.subprocess, 'run', run):
+            self.store.compact()
+        self.assertEqual(seen, ['busy'])
+
+
+class DrainAuthorityTests(unittest.TestCase):
+    """TASK-AIT-001: `collect --drain` is the operator's or the orchestrator's."""
+
+    def run_drain(self, rec):
+        import argparse
+        args = argparse.Namespace(usage_command='collect', drain=True, json=False, session=None)
+        with mock.patch.object(nogg, 'calling_session_record', return_value=rec), \
+                mock.patch.object(nogg, 'session_records', return_value=[]), \
+                mock.patch.object(nogg, 'collect_store', side_effect=AssertionError('store accessed')) as store:
+            try:
+                nogg.token_usage_command(args)
+            except AssertionError:
+                pass
+        return store.called
+
+    def test_a_lead_is_refused_before_store_access(self):
+        rec = {'name': 'sf-lead-x', 'role': 'lead', 'profile': 'trusted'}
+        with self.assertRaisesRegex(RuntimeError, 'operator or the orchestrator'):
+            self.run_drain(rec)
+
+    def test_the_operator_and_the_orchestrator_reach_the_store(self):
+        self.assertTrue(self.run_drain(None))
+        self.assertTrue(self.run_drain({'name': 'nogg-orchestrator-x', 'role': 'orchestrator'}))
+
+
 @unittest.skipUnless(shutil.which('dolt'), 'embedded Dolt not installed')
 class DoltTests(unittest.TestCase):
     def setUp(self):
@@ -209,6 +360,46 @@ class DoltTests(unittest.TestCase):
 
     def git(self, *args):
         subprocess.run(['git', '-C', str(self.repo), *args], check=True, capture_output=True)
+
+    def test_windowed_load_keeps_every_revision_and_matches_the_full_scan(self):
+        """TASK-AIR-001: a report over facts loaded for its window equals one over a full scan."""
+        import datetime as dt
+        import token_usage_report as tr
+        from token_usage_report_test import Facts, at, NOW, UTC
+        from token_usage_store import FIELDS
+        facts = Facts().segment('s1', 'lead-a', start=at(0, day=2), end=at(23, day=11)) \
+            .boundary('s1', 0, at(0, day=2)) \
+            .usage('s1', 'old', at(9, day=1)).usage('s1', 'week', at(9, day=6), input=300) \
+            .usage('s1', 'today', at(9), input=200).usage('s1', 'untimed', None, input=7) \
+            .usage('s1', 'late', at(1, day=15))
+        # A fact whose first revision lies before the 7-day window and whose latest
+        # lies inside it, and one the other way round: both answer as a full scan.
+        moved_in = dict(facts.tables['usage_events'][0], event_id='moved-in', revision='v2', source_ordinal=1,
+                        source_timestamp=at(10), input_tokens=900)
+        moved_out = dict(facts.tables['usage_events'][2], event_id='moved-out')
+        facts.tables['usage_events'] += [dict(facts.tables['usage_events'][0], event_id='moved-in'), moved_in,
+                                         moved_out, dict(moved_out, revision='v2', source_ordinal=1,
+                                                         source_timestamp=at(9, day=1), input_tokens=50)]
+        records = [(table, {k: r[k] for k in FIELDS[table]}) for table, rows in facts.tables.items() for r in rows]
+        self.store.append(records)
+
+        week = (dt.datetime(2026, 10, 5, tzinfo=UTC), dt.datetime(2026, 10, 12, tzinfo=UTC))
+        meta, full = tr.load_facts(self.store)
+        _, windowed = tr.load_facts(self.store, span=week)
+        ids = sorted(f['event_id'] for f in windowed['usage_events'])
+        self.assertEqual(ids, ['moved-in', 'moved-out', 'today', 'untimed', 'week'])
+        latest = {f['event_id']: f['input_tokens'] for f in windowed['usage_events']}
+        self.assertEqual((latest['moved-in'], latest['moved-out']), (900, 50))
+        self.assertEqual(len(full['usage_events']), 7)
+        for table in ('session_segments', 'lifecycle_events', 'attribution_events'):
+            self.assertEqual(windowed[table], full[table])
+        day = (dt.datetime(2026, 10, 11, tzinfo=UTC), week[1])
+        for lo, hi in (day, week):
+            for group in tr.GROUPS:
+                self.assertEqual(tr.report(windowed, meta, lo, hi, group, {}, NOW),
+                                 tr.report(full, meta, lo, hi, group, {}, NOW))
+        totals = tr.report(windowed, meta, *week, 'bead', {}, NOW)['rows'][0]['tokens']['input_tokens']
+        self.assertEqual(totals, 300 + 200 + 900)
 
     def test_worktrees_revisions_collisions_and_transactions(self):
         linked = self.root / 'linked'
@@ -235,6 +426,18 @@ class DoltTests(unittest.TestCase):
         self.assertEqual(self.store.query("SELECT * FROM devices WHERE device_id='rollback'"), [])
         self.assertEqual(os.stat(self.store.root).st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(self.store.root / 'device-id').st_mode & 0o777, 0o600)
+
+    def test_an_append_past_the_threshold_compacts_and_keeps_every_fact_and_commit(self):
+        self.store.compact_bytes = 1
+        self.store.append([('usage_events', event())])
+        self.assertEqual(self.store.last_compaction['state'], 'compacted')
+        commits = self.store.query('SELECT COUNT(*) AS n FROM dolt_log')
+        self.store.append([('usage_events', event() | {'event_id': 'second'})])
+        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM usage_events'), [{'n': 2}])
+        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM dolt_log'), [{'n': commits[0]['n'] + 1}])
+        result = self.store.compact()
+        self.assertEqual(self.store.compaction_state()['size_after'], result['size_after'])
+        self.assertEqual(self.store.query('SELECT COUNT(*) AS n FROM usage_events'), [{'n': 2}])
 
     def test_the_recorded_author_is_the_neutral_usage_address(self):
         authors = self.store.query('SELECT DISTINCT committer, email FROM dolt_log')

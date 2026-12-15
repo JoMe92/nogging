@@ -3247,13 +3247,6 @@ def task_sizing(cfg=None):
                             f"integers with min <= max; using the default {list(TASK_SIZING_DEFAULTS[key])}")
     return sizing, configured, problems
 
-def task_sizing_cmd():
-    sizing, configured, problems = task_sizing()
-    for key, (low, high) in sizing.items():
-        print(f"{key}: {low}-{high} ({'configured' if key in configured else 'default'})")
-    for problem in problems:
-        print(f"WARN  {problem}", file=sys.stderr)
-
 # The ceremony switch (`ceremony` in .nogging/config.json, change
 # adaptive-ceremony). The block, the lanes and the triage rules live in the pure
 # scripts/lib/ceremony.py; `ceremony_settings` is the one accessor that reads the
@@ -3266,6 +3259,59 @@ def ceremony_module():
     import ceremony
     return ceremony
 
+def ceremony_module_cli():
+    """Import scripts/lib/ceremony_cli.py, the ceremony command family's parsers and handlers,
+    or None where it is not installed beside this script (a bare copy of `nogg`): the family
+    is then absent and every other command runs. Every call parses arguments with it, so it
+    writes no __pycache__ into the scripts/lib of the checkout it runs in."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        import ceremony_cli
+    except ImportError:
+        return None
+    finally:
+        sys.dont_write_bytecode = previous
+    return ceremony_cli
+
+def testing_module_cli():
+    """Import scripts/lib/testing_cli.py, the `run-quiet` and `test` commands, or None where
+    it is not installed beside this script (a bare copy of `nogg`): the two commands are then
+    absent and every other command runs. Like ceremony_module_cli, it writes no __pycache__."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        import testing_cli
+    except ImportError:
+        return None
+    finally:
+        sys.dont_write_bytecode = previous
+    return testing_cli
+
+def testing_cli_host():
+    """The helpers scripts/lib/testing_cli.py dispatches with; `config` reads CFG on every call."""
+    from types import SimpleNamespace
+    here = Path(__file__).resolve()
+    return SimpleNamespace(
+        config=lambda: CFG, root=ROOT, orchestrator_home=ORCHESTRATOR_HOME, test_state=TEST_STATE,
+        nogg_path=here, scripts_dir=here.parent, run=run, issue_id=issue_id, task_sizing=task_sizing,
+        usage_report_module=usage_report_module, testing_modules=testing_modules,
+        testing_settings=testing_settings, testing_capacity_line=testing_capacity_line,
+        testing_state_module=testing_state_module, testing_report_module=testing_report_module,
+        test_state_bound=test_state_bound, test_git=test_git, test_last_nightly=test_last_nightly,
+        test_ci_inputs=test_ci_inputs, test_ci_cache=test_ci_cache, test_ci_store=test_ci_store,
+        testing_nightly_module=testing_nightly_module, test_nightly_record=test_nightly_record,
+        run_quiet_session_record=run_quiet_session_record, run_quiet_deny_rules=run_quiet_deny_rules,
+        run_quiet_denied=run_quiet_denied, ceremony_mode=ceremony_mode, bead_record=bead_record,
+        fast_lane_bead=fast_lane_bead, fast_lane_finding=fast_lane_finding,
+        supervised_caller=supervised_caller, data_dir=data_dir, atomic_json_state=atomic_json_state,
+        canonical_repository_state=canonical_repository_state, non_secret_name=non_secret_name,
+        SECRET_VALUE_RE=SECRET_VALUE_RE)
+
 def ceremony_settings(cfg=None):
     """Return (settings, configured keys, problems); a malformed key keeps its default.
 
@@ -3276,41 +3322,6 @@ def ceremony_settings(cfg=None):
 def ceremony_mode():
     """The ceremony mode in effect: `always-full`, `adaptive` or `always-fast`."""
     return ceremony_settings()[0]["mode"]
-
-def ceremony_cmd():
-    settings, configured, problems = ceremony_settings()
-    for key, value in settings.items():
-        print(f"{key}: {value} ({'configured' if key in configured else 'default'})")
-    for problem in problems:
-        print(f"WARN  {problem}", file=sys.stderr)
-
-def triage_cmd(args):
-    """`nogg triage`: the rules' lane from the stated facts, mapped through the mode."""
-    module = ceremony_module()
-    settings, configured, _problems = ceremony_settings()
-    description = " ".join(args.description.split())
-    if not description:
-        raise RuntimeError("triage needs a description")
-    bead = args.bead
-    if bead is not None and (not bead or bead.startswith("-") or any(c.isspace() for c in bead)):
-        raise RuntimeError(f"--bead {bead!r} is not a Bead ID")
-    result = module.triage(settings["mode"], description, kind=args.kind, files=args.files,
-                           public_interface=args.public_interface, security=args.security,
-                           unclear=args.unclear)
-    result["mode_source"] = "configured" if "mode" in configured else "default"
-    if bead:
-        run(CFG["beads_command"], "update", bead, "--append-notes", module.triage_line(result))
-        result["bead"] = bead
-    if args.json:
-        print(json.dumps(result, indent=2))
-        return
-    print(f"mode: {result['mode']} ({result['mode_source']})")
-    print(f"rules' lane: {result['rules_lane']}")
-    print(f"effective lane: {result['effective_lane']}")
-    for reason in result["reasons"]:
-        print(f"fired: {reason}")
-    if bead:
-        print(f"recorded on {bead}")
 
 # The fast lane (adaptive-ceremony, design Decision 3): a Bead with the label
 # `ceremony:fast` and no `openspec:` label, which the mapping layer already
@@ -3954,68 +3965,11 @@ def fast_lane_finding(bead_id, settings=None):
     return module.escalation(bead_id, paths, lines, settings["fast_lane.max_files"],
                              settings["fast_lane.max_lines"]), None
 
-def fast_lane_check_cmd(args):
-    """`nogg fast-lane-check <bead>`: exit 1 with the `needs-spec` refusal when `bead`
-    is a fast-lane Bead over a limit. Silent under `always-full` and for any other Bead;
-    where `bd` cannot be reached it warns and exits 0 (the commit hook's rule)."""
-    if ceremony_mode() == "always-full":
-        return
-    try:
-        issue = bead_record(args.bead_id)
-    except (OSError, subprocess.SubprocessError):
-        issue = None
-    if issue is None:
-        print(f"WARN  fast-lane check: cannot read Bead {args.bead_id} from the tracker; "
-              "the fast-lane limits were not checked", file=sys.stderr)
-        return
-    if not fast_lane_bead(issue):
-        return
-    finding, note = fast_lane_finding(args.bead_id)
-    if note:
-        print(f"WARN  fast-lane check: {note}", file=sys.stderr)
-    if finding:
-        print(finding, file=sys.stderr)
-        sys.exit(1)
-
-def quick_cmd(args):
-    """`nogg quick`: triage the title, then create one fast-lane Bead or refuse."""
-    module = ceremony_module()
-    settings, configured, _problems = ceremony_settings()
-    title = module.one_line(args.title)
-    if not title:
-        raise RuntimeError("quick needs a title")
-    criteria = [module.one_line(criterion) for criterion in args.accept or []]
-    if any(not criterion for criterion in criteria):
-        raise RuntimeError("quick: an --accept criterion is empty; no Bead was created")
-    result = module.triage(settings["mode"], title, kind=args.kind, files=args.files,
-                           public_interface=args.public_interface, security=args.security,
-                           unclear=args.unclear)
-    refusal = module.quick_refusal(result, criteria)
-    if refusal:
-        raise RuntimeError(f"quick: {refusal}")
-    created = run(CFG["beads_command"], "create", "--title", title,
-                  "--type", "bug" if args.kind == "bug" else "task",
-                  "--labels", module.FAST_LABEL,
-                  "--acceptance", module.acceptance_text(criteria),
-                  "--notes", module.triage_line(result), "--silent")
-    bead = created.stdout.strip().splitlines()[-1].strip() if created.stdout.strip() else ""
-    if not bead:
-        raise RuntimeError("quick: bd create printed no Bead ID; check `bd list --label "
-                           f"{module.FAST_LABEL}` before running quick again")
-    print(bead)
-    mode_source = "configured" if "mode" in configured else "default"
-    print(f"quick: created fast-lane Bead {bead} ({module.FAST_LABEL}; mode {result['mode']}, "
-          f"{mode_source}) with {len(criteria)} acceptance criteria", file=sys.stderr)
-    print(f"quick: next: bd update {bead} --claim, then ./scripts/nogg worktree implement {bead} "
-          f"<type>/{module.fast_branch_slug(bead)}", file=sys.stderr)
-
 # Lite specs (adaptive-ceremony, design Decision 5). A lite change carries
 # `x-nogging-ceremony: lite` in its `.openspec.yaml`; the recognition, the score
 # and the scaffold's text are the pure scripts/lib/ceremony_lite.py. Nothing here
 # runs unless a live change carries the key, so a full change is never scored
 # and `openspec` is never asked for its version on a repository without one.
-LITE_TEMPLATES = Path(__file__).resolve().parents[1] / "templates/lite"
-
 def ceremony_lite_module():
     """Import the pure lite-spec module, with the shipped scripts/lib importable."""
     ceremony_module()
@@ -4082,41 +4036,16 @@ def lite_spec_diagnostics(refuse):
         return [(refusal, False) for refusal in refusals], notes
     return [], [f"{refusal} (validate refuses it)" for refusal in refusals] + notes
 
-def lite_cmd(args):
-    """`nogg lite <change>`: write a lite change from the shipped template.
-
-    Only while a planning session holds the lock, only when `ceremony.mode` is
-    not `always-full`, and only on an OpenSpec that can validate the result.
-    """
-    module = ceremony_lite_module()
-    name = args.change
-    if ceremony_mode() == "always-full":
-        raise RuntimeError("lite: ceremony.mode is always-full, which takes full specs only; "
-                           "set ceremony.mode to adaptive in .nogging/config.json to write a lite spec")
-    if fresh_lock("planning", CFG["planning_lock_ttl_seconds"]) is None:
-        raise RuntimeError("lite: no planning session holds the lock; a lite change is written "
-                           "during a planning session only (./scripts/nogg plan-begin)")
-    problem = module.version_problem(openspec_version_text())
-    if problem:
-        raise RuntimeError(f"lite: {problem}")
-    if not module.valid_change_name(name):
-        raise RuntimeError(f"lite: {name!r} is not a change name; use lower-case words joined by hyphens")
-    target = ROOT / "openspec/changes" / name
-    if os.path.lexists(target):
-        raise RuntimeError(f"lite: openspec/changes/{name} already exists")
-    try:
-        texts = [(dest, module.render((LITE_TEMPLATES / source).read_text(), name, dt.date.today().isoformat()))
-                 for source, dest in module.TEMPLATE_FILES]
-    except OSError as exc:
-        raise RuntimeError(f"lite: the lite template is unreadable ({exc}); run the installer's update") from exc
-    target.mkdir(parents=True)
-    for dest, text in texts:
-        (target / dest).write_text(text)
-        print(f"wrote openspec/changes/{name}/{dest}")
-    minimum = ceremony_settings()[0]["lite.min_score"]
-    print(f"next: replace every {module.PLACEHOLDER} line (validate needs {minimum} of the "
-          f"{module.TOTAL} completeness sections), then run "
-          f"openspec validate {name} --strict --no-interactive and ./scripts/nogg validate")
+def ceremony_cli_host():
+    """The helpers scripts/lib/ceremony_cli.py dispatches with; `config` reads CFG on every call."""
+    from types import SimpleNamespace
+    return SimpleNamespace(config=lambda: CFG, root=ROOT, run=run, task_sizing=task_sizing,
+                           ceremony_module=ceremony_module, ceremony_lite_module=ceremony_lite_module,
+                           ceremony_settings=ceremony_settings, ceremony_mode=ceremony_mode,
+                           bead_record=bead_record, fast_lane_bead=fast_lane_bead,
+                           fast_lane_finding=fast_lane_finding, fresh_lock=fresh_lock,
+                           openspec_version_text=openspec_version_text,
+                           SubprocessError=subprocess.SubprocessError)
 
 def open_task_blocks(text):
     """Every unticked task of a tasks.md as (task ID, text): wrapped continuation
@@ -7996,7 +7925,10 @@ def usage_context():
     collector = read(state / "collector/status.json")
     spool = state / "collector/spool"
     quarantine = state / "collector/quarantine"
+    oldest, age = usage_spool_oldest(spool)
     pending = {"spooled_batches": len(list(spool.glob("*.json"))) if spool.is_dir() else 0,
+               "oldest_pending_at": oldest.isoformat().replace("+00:00", "Z") if oldest else None,
+               "oldest_pending_age_seconds": age,
                "quarantined_batches": len(list(quarantine.glob("*.json"))) if quarantine.is_dir() else 0,
                "last_collection_at": collector.get("last_collection_at"),
                "last_success_at": collector.get("last_success_at"),
@@ -8050,12 +7982,84 @@ def calling_session_record(records=None, purpose="remote usage operations"):
         raise RuntimeError(f"session {name} is {'not running this process' if known else 'not a known supervised session'}"
                            f"; cannot prove its authority, refusing {purpose}")
     return None
+def _host_owned_file(path):
+    """A regular file of this user that nobody else may write: only such a file may vouch."""
+    try:
+        st = Path(path).lstat()
+    except OSError:
+        return False
+    return stat_module.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022
+def _in_initial_userns():
+    """True when this process looks like it runs in the host's initial user namespace (SPEC-u2xgj).
+
+    DEFENCE IN DEPTH, NOT A BOUNDARY: a fence runs as the same uid and can write scripts/nogg
+    and .nogging/state directly, so it needs no forged answer here to act as the operator. This
+    heuristic only stops the cheap path of planting a session record. The /proc readings can
+    be masked by a fence that owns a mount namespace; getgroups() cannot, so it is the kernel's
+    cross-check (session_pause.initial_userns_evidence). Anything unreadable fails closed."""
+    if not os.path.isdir("/proc"):
+        return True  # a platform without /proc has no user namespaces to be nested in
+    def read(fn):
+        try:
+            return fn()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return False
+    return pause_module().initial_userns_evidence(
+        uid_map=read(lambda: Path("/proc/self/uid_map").read_text()),
+        self_link=read(lambda: os.readlink("/proc/self")), pid=os.getpid(),
+        has_ns_dir=os.path.isdir("/proc/self/ns"),
+        own_userns=read(lambda: os.stat("/proc/self/ns/user").st_ino),
+        init_userns=read(lambda: os.stat("/proc/1/ns/user").st_ino),
+        groups=read(os.getgroups))
+def refuse_fenced_orchestrator(record, purpose):
+    """The Orchestration Agent and floor-lifted sessions are never fenced, so such a record
+    proven by a caller in a nested user namespace was planted there (SPEC-u2xgj)."""
+    if record is not None and (record.get("role") == "orchestrator" or record.get("floor_lifted")) \
+            and not _in_initial_userns():
+        raise RuntimeError(f"session {record.get('name')} claims orchestrator authority from a nested user "
+                           f"namespace (a fence), where no such session runs; refusing {purpose}")
+def require_host_operator(sessions_dir, purpose):
+    """An unproven caller is the operator only in the host's PID namespace (design Decision 3
+    of architecture-improvements-2); otherwise this raises naming the remedy. `sessions_dir`
+    is the session store to read (None: this checkout's)."""
+    records = [rec for path, rec in session_records(sessions_dir) if _host_owned_file(path)]
+    lock_path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
+    lock = None
+    try:
+        if _host_owned_file(lock_path):
+            lock = json.loads(lock_path.read_text())
+    except (OSError, ValueError):
+        lock = None
+    recorded = pause_module().trusted_host_namespaces(
+        records, lock if isinstance(lock, dict) else None,
+        lambda pid: (process_start(pid), pid_namespace(pid)))
+    # With nothing trusted, the tree's root stands for the host: PID 1, or, as PID 1 is
+    # unreadable to an unprivileged user on most hosts, the outermost ancestor this user can
+    # read. Only in the initial user namespace: inside a nested one (a bwrap-style fence) host
+    # processes are unreadable and a private /proc shows the fence's own PID 1, so a fenced
+    # caller gets no fallback and fails closed.
+    initial_userns = _in_initial_userns()
+    # The same holds for PID 1 when a fence mounts its own /proc: there it is the fence's root.
+    init_ns = pid_namespace("1") if initial_userns else None
+    if init_ns is None and initial_userns:
+        readable = [ns for ns in (pid_namespace(pid) for pid, _ in process_ancestors()) if ns]
+        init_ns = readable[-1] if readable else None
+    reason = pause_module().unproven_caller_refusal(
+        pid_namespace(), list(recorded), init_ns, purpose, os.environ.get("NOGG_SESSION_NAME"),
+        namespaces=os.path.isdir("/proc/self/ns"), initial_userns=initial_userns)
+    if reason:
+        raise RuntimeError(reason)
+    return "operator"
 def require_usage_sync_authority():
     """Remote usage sync is trusted operator/orchestrator authority only;
     restricted sessions keep collecting locally."""
-    rec = calling_session_record()
+    records = [r for _, r in session_records()]
+    rec = calling_session_record(records)
     if rec is None:
-        return "operator"
+        return require_host_operator(None, "remote usage operations")
+    refuse_fenced_orchestrator(rec, "remote usage operations")
     if rec.get("role") == "orchestrator" or rec.get("floor_lifted") or rec.get("profile") == "trusted":
         return rec.get("name")
     raise RuntimeError(f"token-usage sync/import needs trusted operator or orchestrator authority; session "
@@ -8080,6 +8084,22 @@ def token_usage_command(args):
     """`nogg token-usage ...`: local consumption accounting (design 6)."""
     rep = usage_report_module()
     now_dt = dt.datetime.now(dt.timezone.utc)
+    if args.usage_command == "collect" and args.drain:
+        return usage_drain_command(args)
+    if args.usage_command == "compact":
+        store = collect_store()
+        result = store.compact()
+        if args.json:
+            print(json.dumps({"schema": "nogg.token-usage.compact/v1", **result}, indent=2, sort_keys=True))
+        elif result["state"] == "compacted":
+            print(f"usage store compacted: {usage_mb(result['size_before'])} -> {usage_mb(result['size_after'])} "
+                  f"in {result['seconds']:.1f}s")
+        else:
+            print(f"usage store compaction failed ({result['error']}); the store is unchanged "
+                  f"at {usage_mb(result['size_before'])}")
+        if result["state"] != "compacted":
+            sys.exit(1)
+        return
     if args.usage_command == "collect":
         recs = [r for _, r in session_records()]
         if args.session:
@@ -8144,7 +8164,11 @@ def token_usage_command(args):
     if args.usage_command == "status":   # counts only: no fact payloads are loaded
         meta, counts = load_usage_store(rep, store, "status", rep.load_counts)
     else:
-        meta, facts = load_usage_store(rep, store, args.usage_command, rep.load_facts)
+        loader = rep.load_facts
+        if args.usage_command == "report":   # only the window's usage facts (design Decision 1)
+            span = rep.window(args.from_, args.to, now_dt)
+            loader = lambda store, timeout=None: rep.load_facts(store, timeout, span=span)
+        meta, facts = load_usage_store(rep, store, args.usage_command, loader)
     context = dict(usage_context(), store="present" if meta else "absent")
     if args.usage_command == "report":
         start, end = rep.window(args.from_, args.to, now_dt)
@@ -8179,7 +8203,10 @@ def token_usage_command(args):
         doc = {"schema": rep.STATUS_SCHEMA, "as_of": rep.iso(now_dt), "store": context["store"],
                "store_path": str(store.database), "project_id": (meta or {}).get("project_id"),
                "schema_version": (meta or {}).get("schema_version"), "device_id": device,
-               "current_facts": counts, **{k: context[k] for k in ("pending", "sync")}}
+               "current_facts": counts, "size_bytes": store.size(),
+               "compacted_size_bytes": store.compaction_state().get("size_after"),
+               "compacted_at": store.compaction_state().get("at"),
+               **{k: context[k] for k in ("pending", "sync")}}
         if args.json:
             print(json.dumps(doc, indent=2, sort_keys=True))
         else:
@@ -8187,8 +8214,14 @@ def token_usage_command(args):
             print(f"usage store: {doc['store']} ({doc['store_path']})")
             print(f"  project {doc['project_id'] or '-'}  device {device or '-'}  schema {doc['schema_version'] or '-'}")
             print("  current facts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
+            print(f"  size: {usage_mb(doc['size_bytes'])} on disk, after last compaction "
+                  + (f"{usage_mb(doc['compacted_size_bytes'])} ({doc['compacted_at']})"
+                     if doc["compacted_size_bytes"] is not None else "never compacted"))
             print(f"  collection: last {pending['last_collection_at'] or 'never'}, last success "
-                  f"{pending['last_success_at'] or 'never'}, pending {pending['spooled_batches']}, "
+                  f"{pending['last_success_at'] or 'never'}, pending {pending['spooled_batches']}"
+                  + (f" (oldest {pending['oldest_pending_at']}, waiting "
+                     f"{usage_age_text(pending['oldest_pending_age_seconds'])})"
+                     if pending.get("oldest_pending_at") else "") + ", "
                   f"quarantined {pending['quarantined_batches']}"
                   + (f", error: {pending['last_error']}" if pending.get("last_error") else ""))
             print(f"  sync: {sync.get('state')}" + (f", last success {sync['last_success_at']}"
@@ -8246,9 +8279,49 @@ def render_usage_session(doc):
                      f"complexity {b['complexity']} ({b['complexity_source']})")
     lines.extend(f"note: {n}" for n in doc["notes"])
     return "\n".join(lines)
+def usage_compact_bytes():
+    """`token_usage_compact_mb` (default 128) in bytes: the growth that compacts the store."""
+    return int(float(scfg("token_usage_compact_mb", 128)) * 1024 * 1024)
 def collect_store():
     collect = usage_collection_module()
-    return collect.Store(ROOT, canonical_repository_state)
+    store = collect.Store(ROOT, canonical_repository_state)
+    store.compact_bytes = usage_compact_bytes()
+    return store
+def usage_mb(size):
+    return f"{size / 1048576:.1f} MB"
+def require_usage_drain_authority():
+    """`collect --drain` drains the live store: the operator or the orchestrator
+    only, refused in any other supervised session before any store access."""
+    rec = calling_session_record([r for _, r in session_records()], purpose="a usage drain")
+    if rec is not None and rec.get("role") != "orchestrator":
+        raise RuntimeError(f"token-usage collect --drain is refused inside supervised session {rec.get('name')} "
+                           f"(role {rec.get('role') or '-'}): it drains the live usage store; the operator or "
+                           "the orchestrator runs it")
+def usage_drain_command(args):
+    require_usage_drain_authority()
+    store = collect_store()
+    def progress(imported, pending, seconds):
+        print(f"drain: {imported} fact(s) imported, {pending} batch(es) pending after {seconds:.0f}s",
+              file=sys.stderr, flush=True)
+    before = store.size()
+    report = usage_collection_module().Collector(store).drain_all(progress=progress)
+    report.update(size_before=before, size_after=store.size())
+    if args.json:
+        print(json.dumps({"schema": "nogg.token-usage.drain/v1", **report}, indent=2, sort_keys=True))
+    else:
+        print(f"drained {report['imported']} fact(s) in {report['seconds']:.0f}s; pending "
+              f"{report['spooled_batches']} batch(es), quarantined {report['quarantined_batches']}; "
+              f"store {usage_mb(before)} -> {usage_mb(report['size_after'])}, "
+              f"{sum(c['state'] == 'compacted' for c in report['compactions'])} compaction(s)")
+        for c in report["compactions"]:
+            if c["state"] == "failed":
+                print(f"NOTE: a compaction failed ({c['error']}); the store is unchanged")
+        if report["error"]:
+            print(f"NOTE: {report['error']}; the remaining batches stay pending")
+        if report["interrupted"]:
+            print("NOTE: interrupted; run `nogg token-usage collect --drain` again to resume")
+    if report["error"] or report["interrupted"]:
+        sys.exit(1)
 def dashboard_secret_path():
     return ORCHESTRATOR_HOME / ".nogging/state/dashboard/secret"
 def dashboard_retired_module():
@@ -8562,6 +8635,14 @@ def console_ticket_sources(api, records, signals, now_fn):
         return out.strip() or None if out is not None else None
     def on_develop(name):
         return git_text("cat-file", "-t", f"develop:openspec/changes/{name}/tasks.md") is not None
+    def planned_times():
+        # One history pass for every change (architecture-improvements-2 Decision 5), with the
+        # answer `planned_at` gives per change.
+        import change_history
+        out = git_text(*change_history.ARGS)
+        if out is None:
+            raise RuntimeError("git log failed")
+        return change_history.planned_times(out, [item["name"] for item in changes()])
     def planning_lock():
         try:
             path = Path(canonical_repository_state(ROOT)["locks_dir"]) / "planning.lock"
@@ -8573,9 +8654,13 @@ def console_ticket_sources(api, records, signals, now_fn):
             return {"held": bool(held), "session": record.get("session_name") if held else None}
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             return {"held": False, "session": None}
+    live_names = []
     def classify_api(rec):
         try:
-            return classify_session_detail(rec)
+            # One backend query per answer, not one per record, as `nogg api sessions` does.
+            if not live_names:
+                live_names.append(tmux_sessions())
+            return classify_session_detail(rec, live_names[0])
         except Exception:
             return {"state": rec.get("state", "unknown"), "source": "record"}
     def signal_api(rec):
@@ -8583,6 +8668,12 @@ def console_ticket_sources(api, records, signals, now_fn):
             return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
         except Exception:
             return None
+    # The secret values are read once per answer; the environment does not change within it.
+    secrets = secret_values()
+    def redact_once(text):
+        for value in secrets:
+            text = text.replace(value, "***REDACTED***")
+        return redact_assignments(text, "***REDACTED***")
     console = CFG.get("console")
     import console_ticket_compare as compare
     # One comparer per answer: each pair of change trees is read once (Decision 2 of
@@ -8593,8 +8684,8 @@ def console_ticket_sources(api, records, signals, now_fn):
         ready=lambda: bd_json("ready", "--limit", "0", "--json"),
         records=lambda: records, classify=classify_api, latest_signal=signal_api,
         planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
-        changes=changes, planned_at=planned_at, on_develop=on_develop, archived=archived,
-        redact=redact, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
+        changes=changes, planned_at=planned_at, planned_times=planned_times, on_develop=on_develop, archived=archived,
+        redact=redact_once, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
         plan_commit=console_ticket_plan_commit, plan_compare=comparer.compare,
         worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
         ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
@@ -9709,8 +9800,9 @@ def console_usage_data(now_fn):
         return usage.gate_config(CFG.get("usage_gate"))["stale_seconds"]
     loaded = []
     def token_report(start, end):
-        if not loaded:
-            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0)))
+        if not loaded:   # one read near the 7-day window, which holds the day's
+            span = usage_api.windows(now_fn().astimezone(dt.timezone.utc))[1]
+            loaded.append(rep.load_facts(collect_store(), timeout=min(usage_query_timeout(), 6.0), span=span))
         meta, facts = loaded[0]
         return rep.report(facts, meta, start, end, "bead", {}, now_fn())
     return usage_api.usage_data(usage_api.UsageSources(
@@ -9767,7 +9859,8 @@ def console_ticket_data(api, verb, name, records, signals, now_fn):
     if verb == "tickets":
         return tickets.tickets_data(src)
     if verb == "ticket":
-        return tickets.ticket_data(src, name)
+        import console_api_ticket_detail as detail
+        return detail.ticket_data(src, name)
     return tickets.roadmap_data(src)
 def installed_nogging_version():
     """Nogging's version: its own package.json in Nogging's checkout, else the version the
@@ -12705,6 +12798,9 @@ def _session_launch(role, bead, cwd, read_only, owner,
             else:
                 record["session_pid_start"] = process_start(pid)
                 record["session_pid_ns"] = pid_namespace(pid)
+                # The launcher's own namespace: Decision 3 trusts it as the host's only while
+                # the live session process is verified to share it (trusted_host_namespaces).
+                record["launcher_pid_ns"] = pid_namespace()
                 if not record.get("session_pid_start") or not record.get("session_pid_ns"):
                     receipt = (settle_process_identity(identity_receipt, pid)
                                if role_meta == "planning"
@@ -13015,6 +13111,38 @@ def reconciled_state(rec, live):
     if state in SESSION_ACTIVE_STATES and rec.get("name") not in live:
         return "failed"
     return state
+USAGE_STALL_WARN_SECONDS = 24 * 3600
+def usage_spool_oldest(spool):
+    """(UTC time, age in whole seconds) of the oldest pending spool batch, from
+    its time_ns file-name prefix; (None, None) when nothing is pending."""
+    try:
+        names = sorted(p.name for p in Path(spool).glob("*.json"))
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            when = dt.datetime.fromtimestamp(int(name.split("-", 1)[0]) / 1e9, dt.timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            continue
+        return when, max(0, int((dt.datetime.now(dt.timezone.utc) - when).total_seconds()))
+    return None, None
+def usage_age_text(seconds):
+    hours = seconds // 3600
+    return f"{hours // 24}d {hours % 24}h" if hours >= 24 else f"{hours}h {seconds % 3600 // 60}m"
+def usage_collection_warnings():
+    """WARN when the oldest spooled usage batch has waited past 24 hours: the
+    import is stalled and usage reports undercount. Read-only."""
+    try:
+        state = Path(canonical_repository_state(ROOT)["state_dir"]) / "token-usage/collector"
+    except (KeyError, RuntimeError, ToolError):
+        return []
+    oldest, age = usage_spool_oldest(state / "spool")
+    if age is None or age <= USAGE_STALL_WARN_SECONDS:
+        return []
+    count = len(list((state / "spool").glob("*.json")))
+    return [f"usage import stalled: the oldest of {count} spooled batch(es) has waited {usage_age_text(age)} "
+            f"(since {oldest.isoformat(timespec='seconds').replace('+00:00', 'Z')}); usage reports undercount "
+            "until it imports — run `nogg token-usage collect` and check `nogg token-usage status`"]
 def usage_collection_notes():
     """Advisory usage-collection health from the local collector status file:
     a store outage, pending spool or quarantined conflicts. Never a FAIL, and
@@ -13033,8 +13161,11 @@ def usage_collection_notes():
         notes.append(f"usage collection: {status['last_error']} (last pass {status.get('last_collection_at')}, "
                      f"last success {status.get('last_success_at') or 'never'}); facts stay spooled and import "
                      "on the next host pass")
-    if status.get("spooled_batches"):
-        notes.append(f"usage collection: {status['spooled_batches']} spooled batch(es) pending import under {state}/spool")
+    oldest, age = usage_spool_oldest(state / "spool")
+    spooled = len(list((state / "spool").glob("*.json"))) if (state / "spool").is_dir() else 0
+    if spooled and (age is None or age <= USAGE_STALL_WARN_SECONDS):
+        notes.append(f"usage collection: {spooled} spooled batch(es) pending import under {state}/spool"
+                     + (f", oldest waiting {usage_age_text(age)}" if age is not None else ""))
     if status.get("quarantined_batches"):
         notes.append(f"usage collection: {status['quarantined_batches']} conflicting batch(es) retained under "
                      f"{state}/quarantine for owner review; they are never imported automatically")
@@ -13042,6 +13173,17 @@ def usage_collection_notes():
         sync = json.loads((state.parent / "sync-status.json").read_text())
     except (OSError, ValueError):
         sync = {}
+    usage_collection_module()          # puts scripts/lib on sys.path
+    import token_usage_store
+    try:
+        compaction = json.loads((state.parent / "compaction.json").read_text())
+    except (OSError, ValueError):
+        compaction = {}
+    compaction = compaction if isinstance(compaction, dict) else {}
+    size = token_usage_store.tree_size(state.parent / "database") if (state.parent / "database").is_dir() else 0
+    if token_usage_store.compaction_due(size, compaction, 4 * usage_compact_bytes()):
+        notes.append(f"usage store is {usage_mb(size)}, more than four times token_usage_compact_mb above its size "
+                     "after the last compaction; run `nogg token-usage compact`")
     if isinstance(sync, dict) and sync.get("state") in ("conflict", "refused", "pending"):
         notes.append(f"usage sync {sync['state']} at {sync.get('last_attempt_at')}: {sync.get('last_error')} "
                      f"(last success {sync.get('last_success_at') or 'never'})")
@@ -17334,12 +17476,13 @@ def _pause_authority(command):
     checkout, like `loop run-now`. The name is what `set_by` records."""
     records = [rec for _path, rec in session_records(orchestrator_sessions_dir())]
     record = calling_session_record(records, purpose=f"nogg {command}")
+    refuse_fenced_orchestrator(record, f"nogg {command}")
     if record is not None and record.get("role") != "orchestrator":
         raise RuntimeError(f"nogg {command} is refused inside supervised session {record.get('name')} "
                            f"({record.get('role')}); only the Orchestration Agent may {command} automation")
     if ROOT.resolve() != ORCHESTRATOR_HOME.resolve():
         raise RuntimeError(f"nogg {command} runs only in the main checkout: {ORCHESTRATOR_HOME}")
-    return record.get("name") if record else "operator"
+    return record.get("name") if record else require_host_operator(orchestrator_sessions_dir(), f"nogg {command}")
 def _known_loops():
     dispatch_module()
     import loop_config
@@ -19480,6 +19623,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         warnings.append(ci_line[1])
     nightly_warnings, nightly_notes = test_nightly_diagnostics()
     warnings.extend(nightly_warnings)
+    warnings.extend(usage_collection_warnings())
     for name, ok in checks: print(f"{'OK' if ok else 'FAIL'}  {name}")
     # Warnings are advisory (a committed-but-open Bead and the like): shown
     # distinctly from FAIL, and they never change doctor's exit code.
@@ -19747,41 +19891,10 @@ def credential_helper(slug, operation):
         print("nogg: credential-helper failed; no credential returned", file=sys.stderr)
         raise SystemExit(1)
 
-# `run-quiet`: run one long command (a test suite, a build) as ONE blocking call
-# whose whole output is one summary line, plus the log tail on failure, so an
-# agent neither polls a running command nor re-reads a passing suite's full
-# output every turn. The command's own output goes to a log file, in full.
-# Deliberately independent of Beads, Dolt and the Nogging config, so it behaves
-# the same in a consumer repository and in a linked worktree.
-RUN_QUIET_USAGE = "%(prog)s [-h] [--log PATH] [--tail N] -- <command> [args...]"
-RUN_QUIET_SIGNALS = (signal.SIGINT, signal.SIGTERM)
-def run_quiet_tail_count(value):
-    """argparse type for `run-quiet --tail`: a non-negative line count."""
-    try:
-        count = int(value)
-    except ValueError:
-        count = -1
-    if count < 0:
-        raise argparse.ArgumentTypeError(f"must be a non-negative integer, got {value!r}")
-    return count
+# `run-quiet` and `test` live in scripts/lib/testing_cli.py. What stays here are
+# the deny rules a wrapped command is checked against and the readers `doctor`,
+# `nogg api health` and the stage runner share.
 
-def log_tail(path, count, block=65536):
-    """The last `count` lines of the file at `path` (`tail -n` semantics),
-    read backwards in blocks so a multi-megabyte log is never loaded whole."""
-    if count <= 0:
-        return []
-    with open(path, "rb") as handle:
-        pos = handle.seek(0, os.SEEK_END)
-        data = b""
-        while pos > 0 and data.count(b"\n") <= count:
-            step = min(block, pos)
-            pos -= step
-            handle.seek(pos)
-            data = handle.read(step) + data
-    lines = data.split(b"\n")
-    if lines and lines[-1] == b"":
-        lines.pop()
-    return [line.decode("utf-8", "replace") for line in lines[-count:]]
 
 BASH_RULE_RE = re.compile(r"^Bash\((.+?)(?::\*)?\)$")
 RUN_QUIET_SHELLS = {"sh", "bash", "dash", "zsh", "ksh", "mksh", "busybox"}
@@ -19882,107 +19995,8 @@ def run_quiet_denied(argv, rules, depth=0):
     return None
 # Its own name: this file is one module, and a second SECRET_NAME_RE here would
 # replace the session redactor's pattern above (and drop its `_KEY`).
-RUN_QUIET_SECRET_NAME_RE = re.compile(r"(?i)(token|secret|passw(or)?d|api[_-]?key|credential|auth)")
 SECRET_VALUE_RE = re.compile(r"(?i)\b(bearer|basic|token)\s+\S+|\b(gh[pousr]_|github_pat_|glpat-|xox[abpr]-|sk-)[A-Za-z0-9_-]+")
-def run_quiet_shown(argv):
-    """The command as printed in the summary, with credential-looking values
-    masked: a `NAME=value` or `--name=value` whose name looks secret, the value
-    after such a `--name`, an `Authorization: Bearer ...` and known token
-    prefixes. The log itself is never rewritten."""
-    shown, hide_next = [], False
-    for arg in argv:
-        if hide_next:
-            shown.append("***")
-            hide_next = False
-            continue
-        name, eq, value = arg.partition("=")
-        if eq and value and RUN_QUIET_SECRET_NAME_RE.search(name) and not non_secret_name(name):
-            arg = f"{name}=***"
-        elif arg.startswith("--") and not eq and RUN_QUIET_SECRET_NAME_RE.search(arg):
-            hide_next = True
-        arg = SECRET_VALUE_RE.sub(lambda m: (m.group(1) + " ***") if m.group(1) else "***", arg)
-        shown.append(arg)
-    return shlex.join(shown)
-def run_quiet(command, log=None, tail=40, nice=0):
-    """Run `command` (an argv list; no shell) blocking, with stdin from
-    /dev/null and stdout+stderr merged into a log file. Print exactly one
-    summary line, plus the last `tail` log lines on failure, and return the
-    exit code to exit with: the command's own, 128+N for a death by signal N,
-    127 for a command that is not found and 126 for one that cannot start.
-    SIGINT/SIGTERM are forwarded to the command, and the summary still
-    printed once it exits. A passing run's default log is removed; a `--log`
-    file and every failing run's log are kept. A positive `nice` lowers the
-    command's priority by that much, so a test run yields to service reads."""
-    shown = run_quiet_shown(command)
-    if log:
-        path = Path(os.path.abspath(os.path.expanduser(log)))
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        except OSError as exc:
-            raise RuntimeError(f"run-quiet: cannot open the log {path}: {exc.strerror}") from exc
-    else:
-        fd, name = tempfile.mkstemp(prefix="nogg-run-quiet.", suffix=".log")
-        path = Path(name)
-    where = shlex.quote(str(path))
-    child, pending = None, []
-    def forward(signum, _frame):
-        if child is None:
-            pending.append(signum)   # arrived before the command started
-            return
-        try:
-            child.send_signal(signum)
-        except ProcessLookupError:
-            pass
-    # A signal ignored on entry (SIGINT for a `&` job of a non-interactive
-    # shell) stays ignored, so the command inherits the same disposition.
-    previous = {signum: signal.signal(signum, forward) for signum in RUN_QUIET_SIGNALS
-                if signal.getsignal(signum) is not signal.SIG_IGN}
-    try:
-        start = time.monotonic()
-        with os.fdopen(fd, "wb") as out:
-            try:
-                child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out,
-                                         stderr=subprocess.STDOUT,
-                                         preexec_fn=(lambda: os.nice(nice)) if nice > 0 else None)
-            except OSError as exc:
-                missing = isinstance(exc, FileNotFoundError)
-                reason = "command not found" if missing else (exc.strerror or str(exc))
-                out.write(f"nogg run-quiet: cannot start {shown}: {reason}\n".encode())
-                rc = 127 if missing else 126
-                print(f"FAIL (exit {rc}): {shown} (cannot start: {reason}; log {where})")
-                return rc
-            for signum in pending:
-                child.send_signal(signum)
-            rc = child.wait()
-        elapsed = time.monotonic() - start
-        if rc < 0:
-            rc = 128 - rc
-        if rc == 0:
-            if log:
-                print(f"ok: {shown} ({elapsed:.1f} s; log {where})")
-            else:   # a passing run's default log would only pile up in $TMPDIR
-                path.unlink(missing_ok=True)
-                print(f"ok: {shown} ({elapsed:.1f} s)")
-            return 0
-        print(f"FAIL (exit {rc}): {shown} ({elapsed:.1f} s; log {where})")
-        for line in log_tail(path, tail):
-            print(line)
-        return rc
-    finally:
-        sys.stdout.flush()
-        for signum, handler in previous.items():
-            if handler is not None:
-                signal.signal(signum, handler)
 
-# `test`: one entry point per testing moment. The decisions live in
-# scripts/lib/testing_*.py; this is only the wiring and the effects. Commands go
-# through run_quiet as argv, under the deny rules of `run-quiet`, because the
-# strings come from a file a Lead can edit. A budget reports and never kills.
-TEST_STAGES = ("changed", "commit", "bead", "full")
-TEST_COMMANDS = TEST_STAGES + ("report", "integrity", "nightly")
-TEST_EXIT_REFUSED, TEST_EXIT_NO_SLOT = 77, 75
-TEST_LOGS_KEPT = 20
 TEST_STATE = ORCHESTRATOR_HOME / ".nogging/state/testing"
 def testing_modules():
     """Load the `nogg test` logic from scripts/lib beside this script."""
@@ -20053,135 +20067,6 @@ def test_git(*args):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return os.fsdecode(result.stdout) if result.returncode == 0 else None
-def test_changed_paths(stage, settings, base):
-    """(paths, notes) of a stage's change set: tracked changes and untracked
-    files against HEAD, plus for `bead` the diff from its merge-base. --no-renames
-    and --diff-filter=d leave a moved or deleted path's old name out."""
-    diff = ("diff", "--name-only", "-z", "--no-renames", "--diff-filter=d")
-    outputs, notes = [test_git(*diff, "HEAD"), test_git("ls-files", "--others", "--exclude-standard", "-z")], []
-    if stage == "bead":
-        ref = base or f"origin/{settings['ci']['branch']}"
-        point = test_git("merge-base", ref, "HEAD")
-        if point:
-            outputs.append(test_git(*diff, point.strip(), "HEAD"))
-        elif base:
-            raise RuntimeError(f"test: no merge-base with --base {base}")
-        else:
-            notes.append(f"note: no merge-base with {ref}; the change set is the uncommitted work only")
-    return [path for output in outputs if output for path in output.split("\0") if path], notes
-def test_merge_point(settings, base):
-    """The merge-base of --base (default origin/<testing.ci.branch>) with HEAD, or None."""
-    point = test_git("merge-base", base or f"origin/{settings['ci']['branch']}", "HEAD")
-    return point.strip() if point else None
-def test_bead_labels(bead):
-    """The labels of a Bead, or None where the tracker cannot be reached. A quiet
-    read: integrity runs where `bd` may be absent, and that is no failure."""
-    try:
-        res = run(CFG["beads_command"], "show", bead, "--json", check=False, timeout=30)
-        decoded = json.loads(res.stdout.strip() or "[]") if res.returncode == 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
-    records = [records] if isinstance(records, dict) else records
-    if not isinstance(records, list):
-        return None
-    for record in records:
-        if isinstance(record, dict) and str(issue_id(record)) == str(bead):
-            labels = record.get("labels")
-            return {str(label) for label in labels} if isinstance(labels, list) else set()
-    return None
-def test_integrity_check(settings, base):
-    """(exit code, unresolved) of the integrity rule over `<base>...HEAD`: the
-    rule script, then the `discovery` label of each Bead whose commit carries a
-    `Test-Integrity:` trailer where `bd` is reachable. Findings print. At
-    `testing.integrity: enforce` an uncleared finding is code 1; at `report`
-    nothing changes the code. unresolved: the base did not resolve (script exit 2)."""
-    enforce = settings["integrity"] == "enforce"
-    ref = base or f"origin/{settings['ci']['branch']}"
-    script = Path(__file__).resolve().parent / "check-test-integrity"
-    try:
-        result = subprocess.run([str(script), ref, *(["--enforce"] if enforce else [])], cwd=ROOT,
-                                capture_output=True, text=True, errors="replace", timeout=300)
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f"test integrity: not run: {exc}", file=sys.stderr)
-        return 0, True
-    for line in (result.stdout + result.stderr).splitlines():
-        print(line)
-    if result.returncode == 2:
-        return 2, True
-    code = 1 if result.returncode == 1 else 0
-    log = test_git("log", "--format=%H%x1f%s%x1f%(trailers:key=Test-Integrity,valueonly,unfold)%x1e", f"{ref}..HEAD")
-    report = testing_report_module()
-    gaps = report.discovery_gaps(report.parse_trailer_log(log or ""), test_bead_labels)
-    for gap in gaps:
-        print(gap)
-    if gaps and enforce:
-        print(f"test integrity: {len(gaps)} justification{'s' if len(gaps) != 1 else ''} without a discovery note")
-        code = 1
-    return code, False
-def test_bead_extras(settings, base, bead):
-    """What the `bead` stage adds after its commands: the Bead's test-line count
-    against task_sizing.bead_test_lines, then the integrity rule. Returns the exit
-    code the integrity rule adds (0 or 1); every line is advice otherwise."""
-    report = testing_report_module()
-    point = test_merge_point(settings, base)
-    numstat = test_git("diff", "--numstat", "-M", point) if point else None
-    if numstat is not None:
-        counts = report.line_counts(numstat)
-        limits = task_sizing()[0]["bead_test_lines"]
-        message = report.budget_message(bead, counts, limits)
-        print(f"NOTE: {message}" if message else
-              f"test lines: {counts['test']} (task_sizing.bead_test_lines {limits[0]}-{limits[1]})")
-    code, unresolved = test_integrity_check(settings, base)
-    if unresolved:
-        print(f"test integrity: not checked: {base or 'origin/' + settings['ci']['branch']} did not resolve; "
-              "pass --base <ref> or fetch it")
-        return 0
-    return code
-def test_report(args):
-    """`nogg test report`: the daily rows, the trend, the slowest tests, the full
-    runs and the Beads outside bead_test_lines. No record is a message and exit 0."""
-    _, runs, _ = testing_modules()
-    report = testing_report_module()
-    now = dt.datetime.now(dt.timezone.utc)
-    days = args.days or report.DEFAULT_DAYS
-    records = runs.read_records(TEST_STATE)
-    start = report.window_start(now, days)
-    beads = sorted({r["bead"] for r in report.runs_between(records, start, now + dt.timedelta(seconds=1)) if r.get("bead")})
-    found = report.bead_findings(usage_report_module().bead_git_lines(ROOT, beads, timeout=60), task_sizing()[0]["bead_test_lines"]) if beads else []
-    doc = report.build_report(records, now, days, found, current=test_current_provenance())
-    if args.candidates:
-        lines = usage_report_module().bead_git_lines(ROOT, beads, timeout=60) if beads else {}
-        doc["candidates"] = report.build_candidates(records, now, days, lines,
-                                                    lambda path: (ROOT / path).is_file(), args.ratio)
-        if not args.json:
-            print("\n".join(report.render_candidates(doc["candidates"])))
-            return
-    print(json.dumps(doc, indent=2, sort_keys=True) if args.json else "\n".join(report.render_report(doc)))
-def test_provenance(stage, state, settings=None):
-    """The comparison facts of a run of `stage` here: the opaque host discriminator,
-    commit, clean tree and the digest of the stage's command strings (#399)."""
-    stages, runs, _ = testing_modules()
-    settings = settings or testing_settings()
-    try:
-        commands = stages.stage_commands(stage, settings, ci_configured=bool(stages.ci_files(ROOT)),
-                                         test_changed=os.access(ROOT / "scripts/test-changed", os.X_OK))
-    except (OSError, KeyError, ValueError):
-        commands = None
-    config = runs.config_digest(commands, {"stage": stage}) if commands is not None else None
-    return runs.provenance(state=state, host=runs.host_id(), config=config)
-def test_current_provenance():
-    """This checkout's facts for a full-run comparison; never runs a test."""
-    try:
-        return test_provenance("full", testing_state_module().fingerprint(ROOT, test_state_bound()))
-    except (OSError, ValueError, KeyError):
-        return None
-def test_integrity(args):
-    """`nogg test integrity [--base REF]`: the integrity rule alone, at the configured level."""
-    settings = testing_modules()[0].parse_testing(CFG.get("testing"))[0]
-    os.chdir(ROOT)
-    code, _ = test_integrity_check(settings, args.base)
-    sys.exit(code)
 def test_last_nightly():
     """When the last nightly record was written, in epoch seconds, or None."""
     try:
@@ -20246,171 +20131,9 @@ def test_ci_diagnostics():
         return line
     except Exception as exc:
         return ("NOTE", f"CI reality check unavailable: {exc.__class__.__name__}")
-def test_log_dir():
-    """The main checkout's log directory, or None for run-quiet's default log
-    when a fenced session cannot write there: no log place stops a test."""
-    logs = TEST_STATE / "logs"
-    try:
-        logs.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return None
-    return logs if os.access(logs, os.W_OK) else None
-def test_bead(explicit, rec, settings, runs):
-    """--bead, then the session's Bead, then the newest token on this branch."""
-    if explicit or (rec or {}).get("bead_id"):
-        return explicit or rec["bead_id"]
-    subjects = test_git("log", "--format=%s", "-n", "200", f"origin/{settings['ci']['branch']}..HEAD")
-    return runs.bead_from_subjects(subjects.splitlines()) if subjects else None
-TEST_SLOT_HELD = "NOGG_TEST_SLOT_HELD"   # set for the children of a run that holds a slot
-TEST_NICE = 10
-def test_slot(slots, settings, stage, refused):
-    """Take a test slot for this run: (descriptor, seconds waited). It stays held
-    until this process exits, however it exits. The run's tests get
-    NOGG_TEST_JOBS = cores / slots unless the caller set it. No slot in time calls
-    `refused(seconds waited)`, which ends the run. A run inside one that already
-    holds a slot takes none, so a nested call never waits on its own parent."""
-    if os.environ.get(TEST_SLOT_HELD):
-        return None, 0.0
-    root, count = slots.slot_root(), settings["max_parallel_heavy"]
-    wait = settings["slot_wait_seconds"]
-    os.environ.setdefault("NOGG_TEST_JOBS", str(slots.jobs_per_slot(os.cpu_count(), count)))
-    try:
-        capacity = testing_capacity_line()
-    except (OSError, ValueError, ImportError):
-        capacity = f"max_parallel_heavy={count}, slot_wait_seconds={wait}"
-    def waiting(held, place):
-        print(f"waiting for a test slot (position {place}), held by {', '.join(held) or 'another run'}; "
-              f"up to {wait} s [{capacity}]", flush=True)
-    try:
-        fd, waited = slots.acquire(root, count, stage, wait, waiting, slots.poll_seconds())
-    except slots.SlotsUnusable as exc:
-        print(f"running without a test slot: {exc}", flush=True)
-        return None, 0.0
-    if fd is None:
-        print(f"no test slot after {waited:.0f} s (testing.slot_wait_seconds), held by "
-              f"{', '.join(slots.holders(root, count)) or 'another run'} [{capacity}]", file=sys.stderr)
-        refused(waited)
-    os.environ[TEST_SLOT_HELD] = "1"
-    return fd, waited
-def run_quiet_slot(argv):
-    """`run-quiet` of a suite or a build takes a test slot as a stage does, and
-    runs it niced: (descriptor or None, nice). Any other command runs as before."""
-    slots = testing_modules()[2]
-    if not slots.suite_command(argv):
-        return None, 0
-    settings = testing_settings()
-    def refused(_waited):
-        sys.exit(TEST_EXIT_NO_SLOT)
-    return test_slot(slots, settings, "run-quiet", refused)[0], TEST_NICE
-def fast_lane_stage_finding(bead_id):
-    """The `needs-spec` finding `nogg test commit|bead` prints for a fast-lane Bead over a
-    limit. Advice: it never changes the stage's exit code, and no tracker means no line."""
-    try:
-        issue = bead_record(bead_id)
-        return fast_lane_finding(bead_id)[0] if issue is not None and fast_lane_bead(issue) else None
-    except (OSError, subprocess.SubprocessError):
-        return None
-def test_stage(args):
-    """Run one stage and leave one record. A stage's own exit code is the result;
-    nothing after the commands (detail, budget, record, logs) can change it."""
-    stages, runs, slots = testing_modules()
-    settings = testing_settings()
-    sys.stdout.reconfigure(errors="backslashreplace")   # a path need not be valid UTF-8
-    os.chdir(ROOT)
-    stage, run_id = args.stage, runs.new_id()
-    budget = settings["budgets"][stage]
-    rec, session, role, refusal = None, os.environ.get("NOGG_SESSION_NAME"), os.environ.get("NOGG_SESSION_ROLE"), None
-    rules = []
-    try:
-        rec = run_quiet_session_record()
-        rules = run_quiet_deny_rules(rec)
-        session, role = (rec or {}).get("name") or session, (rec or {}).get("role") or role
-    except RuntimeError as exc:   # a named session with no readable rules fails closed
-        refusal = str(exc)
-    identity = dict(session=session, role=role, bead=test_bead(args.bead, rec, settings, runs),
-                    branch=(test_git("branch", "--show-current") or "").strip() or None,
-                    head=(test_git("rev-parse", "HEAD") or "").strip() or None,
-                    state=testing_state_module().fingerprint(ROOT, test_state_bound()))
-    if stage in ("commit", "bead") and identity["bead"] and ceremony_mode() != "always-full":
-        finding = fast_lane_stage_finding(identity["bead"])
-        if finding:
-            print(finding)
-    trigger, reason = "stage", None
-    def finish(status, code, **fields):
-        fields = {"trigger": trigger, "reason": reason, **fields}
-        record = runs.build_record(stage=stage, status=status, exit_code=code, budget_seconds=budget,
-                                   run_id=run_id, provenance=test_provenance(stage, identity["state"], settings),
-                                   **identity, **fields)
-        try:
-            runs.append_record(TEST_STATE, record)
-        except OSError as exc:
-            print(f"nogg test: run record not written: {exc.strerror or exc}", file=sys.stderr)
-        sys.exit(code)
-    if refusal:
-        print(refusal, file=sys.stderr)
-        finish("refused", TEST_EXIT_REFUSED, trigger="none")
-    ci_configured = bool(stages.ci_files(ROOT))
-    if stage == "full":
-        last = test_last_nightly()
-        decision = stages.full_decision(settings, ci_configured, stages.nightly_in_use(last, time.time()),
-                                        release=args.release, nightly=args.nightly, allow_full=args.allow_full,
-                                        role=role, supervised=bool(session or role))
-        if not decision["allowed"]:
-            print(decision["message"], file=sys.stderr)
-            finish("refused", TEST_EXIT_REFUSED, trigger=decision["trigger"])
-        trigger, reason = decision["trigger"], decision["reason"]
-    commands = stages.stage_commands(stage, settings, ci_configured=ci_configured,
-                                     test_changed=os.access("scripts/test-changed", os.X_OK))
-    needs_files = stage != "full" and any("{files}" in c or "{test_files}" in c for c in commands)
-    paths, notes = test_changed_paths(stage, settings, args.base) if needs_files else ([], [])
-    files, test_files = stages.change_set(paths)
-    results = tempfile.mkdtemp(prefix="nogg-test.")
-    try:
-        steps, skipped = stages.plan_stage(commands, files, test_files,
-                                           lambda i: (f"{results}/junit.{i}.xml", f"{results}/timings.{i}.tsv"))
-        if not steps:
-            print(stages.skip_line(stage, skipped))
-            for note in notes:
-                print(note)
-            code = test_bead_extras(settings, args.base, identity["bead"]) if stage == "bead" else 0
-            finish("failed" if code else "skipped", code)
-        denied = next(filter(None, (run_quiet_denied(step["argv"], rules) for step in steps)), None)
-        if denied:
-            print(f"refusing: the wrapped command could run {denied}, which this session's deny rules or the "
-                  "command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it", file=sys.stderr)
-            finish("refused", TEST_EXIT_REFUSED)
-        gated = stage in settings["heavy_stages"]
-        slot, waited = test_slot(slots, settings, stage, lambda waited: finish(
-            "refused", TEST_EXIT_NO_SLOT, wait_seconds=waited)) if gated else (None, 0.0)
-        logs, ran, code = test_log_dir(), [], 0
-        start = time.monotonic()
-        for number, step in enumerate(steps):
-            ran.append(step)
-            code = run_quiet(step["argv"], str(logs / f"{stage}-{run_id}.{number}.log") if logs else None,
-                             nice=TEST_NICE if gated else 0)
-            if code:
-                break
-        seconds = time.monotonic() - start
-        detail = runs.read_detail(ran)
-        over = stages.over_budget(seconds, budget)
-        for note in notes:
-            print(note)
-        if over:
-            print(stages.budget_line(stage, seconds, budget))
-        if over or stage in ("bead", "full"):
-            for test in detail["slowest"][:runs.SLOWEST_PRINTED]:
-                print(f"slowest: {test['seconds']:.1f} s {test['name']}")
-        if logs:
-            runs.prune_logs(logs, TEST_LOGS_KEPT)
-        if stage == "bead":   # advice, and the rule at `enforce`; the stage's own failure keeps its code
-            code = code or test_bead_extras(settings, args.base, identity["bead"])
-        finish("failed" if code else "passed", code, seconds=seconds, wait_seconds=waited,
-               over_budget=over, detail=detail)
-    finally:
-        shutil.rmtree(results, ignore_errors=True)
 
-# `test nightly`: the fallback where no CI runs tests (Decision 12). The gates and the
-# record live in scripts/lib/testing_nightly.py; this is only the effects.
+# `test nightly` readers: the fallback where no CI runs tests (Decision 12). The gates
+# and the record live in scripts/lib/testing_nightly.py, the firing in testing_cli.py.
 def testing_nightly_module():
     testing_modules()
     import testing_nightly
@@ -20442,144 +20165,6 @@ def test_nightly_diagnostics():
                                                      f"nogg-nightly-{slugify(ORCHESTRATOR_HOME.name)}")
     except Exception:
         return [], []
-def test_nightly_lock():
-    """A descriptor held until this process exits, or None when a run holds it: a run
-    started by hand must not reset the worktree under the timer's."""
-    fd = os.open(data_dir(TEST_STATE) / "nightly.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        os.close(fd)
-        return None
-    return fd
-def test_nightly_git(*args, cwd=None):
-    """The output of one Git call, or None when it fails. It never prompts, and it runs
-    none of the repository's hooks: this is no Lead's checkout to act on."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    try:
-        result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd or ORCHESTRATOR_HOME,
-                                env=env, capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return result.stdout if result.returncode == 0 else None
-def test_nightly_target(branch):
-    """(commit to test or None, offline). A failed fetch tests the last known commit."""
-    ref = f"refs/remotes/origin/{branch}"
-    offline = test_nightly_git("fetch", "--quiet", "origin", f"+refs/heads/{branch}:{ref}") is None
-    head = test_nightly_git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
-    return head.strip() if head else None, offline
-def test_nightly_host():
-    """(1-minute load, cores, local hour): the facts of a firing."""
-    try:
-        load = os.getloadavg()[0]
-    except OSError:
-        load = 0.0
-    return load, os.cpu_count() or 1, dt.datetime.now().hour
-def test_nightly_worktree(path, head):
-    """Put the retained worktree at `head`, detached first so no branch can move. Ignored
-    files survive, so `node_modules` stays. Raises RuntimeError with what went wrong."""
-    known = str(path.resolve()) in canonical_repository_state(ORCHESTRATOR_HOME)["checkout_roots"]
-    if path.exists() and not known:
-        raise RuntimeError(f"{path} exists and is no worktree of this repository")
-    steps = [(("checkout", "--quiet", "--force", "--detach", head), path), (("clean", "-ffdq"), path)] \
-        if path.exists() else [(("worktree", "add", "--quiet", "--force", "--detach", str(path), head), None)]
-    for step, cwd in steps:
-        if test_nightly_git(*step, cwd=cwd) is None:
-            raise RuntimeError(f"git {step[0]} failed for {path}")
-def test_nightly_run(nightly, runs, settings, head, offline):
-    """Steps 5 to 7 of a firing: the exit code, or None when the run never got a slot
-    and so tested nothing. Any other end, a killed suite included, leaves a record."""
-    run_id, start, log = runs.new_id(), time.monotonic(), TEST_STATE / nightly.LOG_FILE
-    def finish(code, step, failed=()):
-        at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
-        atomic_json_state(TEST_STATE / nightly.RECORD_FILE, nightly.build_record(
-            run_id=run_id, at=at, status=nightly.FAILED if code else nightly.PASSED, head=head,
-            seconds=time.monotonic() - start, log=nightly.LOG_PATH, failed=failed, offline=offline, step=step))
-        return code
-    def refuse(message, step):
-        print(f"nogg test nightly: {message}", file=sys.stderr)
-        log.write_text(message + "\n")
-        return finish(1, step)
-    path = nightly.worktree_path(ORCHESTRATOR_HOME)
-    try:
-        test_nightly_worktree(path, head)
-    except RuntimeError as exc:
-        return refuse(str(exc), nightly.WORKTREE_STEP)
-    os.chdir(path)
-    os.environ["NOGGING_ROOT"] = str(path)   # the suite and its config are those of the tested commit
-    for command in settings["nightly"]["setup"]:
-        argv = shlex.split(command)
-        denied = run_quiet_denied(argv, run_quiet_deny_rules())
-        if denied:
-            return refuse(f"testing.nightly.setup could run {denied}, which the command floor denies; allowed instead: replace that setup step with a command the floor allows, or run it by hand",
-                          nightly.SETUP_STEP)
-        code = run_quiet(argv, str(log))
-        if code:
-            return finish(code, nightly.SETUP_STEP)
-    code = run_quiet([str(Path(__file__).resolve()), "test", "full", "--nightly"], str(log))
-    if code == TEST_EXIT_NO_SLOT:
-        return None
-    return finish(code, nightly.FULL_STEP, test_nightly_failed(nightly, runs, head, log) if code else ())
-def test_nightly_failed(nightly, runs, head, log):
-    """The failed test names, and the run's whole log kept beside the record: the
-    stage's own log is pruned with the newest 20, so a digest could outlive it."""
-    record = next((row for row in reversed(runs.read_records(TEST_STATE))
-                   if row["stage"] == "full" and row["trigger"] == "nightly" and row["head"] == head), None)
-    names = record["failed_names"] if record else []
-    try:
-        kept = sorted((TEST_STATE / "logs").glob(f"full-{record['id']}.*.log"), key=lambda path: path.stat().st_mtime) \
-            if record else []
-        if kept:
-            shutil.copyfile(kept[-1], log)
-        with open(log, encoding="utf-8", errors="replace") as lines:
-            return names or nightly.failed_from_log(lines)
-    except OSError:
-        return names
-def test_nightly():
-    """One firing of the nightly timer, gates in Decision 12's order. A gate that stops
-    the run exits 0; a run exits with its own code, so the unit shows a failure."""
-    stages, runs, slots = testing_modules()
-    nightly = testing_nightly_module()
-    settings = testing_settings()
-    done = nightly.quiet_exit(settings["nightly"]["enabled"], supervised_caller("nogg test nightly"))
-    if done:
-        print(f"nogg test nightly: {done}")
-        return
-    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
-        os.environ.pop(key, None)   # a run with these set would act on the wrong repository
-    lock = test_nightly_lock()
-    if lock is None:
-        print("nogg test nightly: another nightly run is in progress")
-        return
-    def skip(reason, head=None):
-        print(f"nogg test nightly: skipped: {reason}")
-        try:
-            runs.append_record(TEST_STATE, runs.build_record(stage=nightly.STAGE, trigger="nightly", status="skipped",
-                                                             exit_code=0, reason=reason, head=head))
-        except OSError as exc:
-            print(f"nogg test nightly: run record not written: {exc.strerror or exc}", file=sys.stderr)
-    branch = settings["ci"]["branch"]
-    testing_ci, ci, configured, gh, now_seconds = test_ci_inputs()
-    result, entry = testing_ci.current(ci, configured, gh, now_seconds, cache=test_ci_cache())
-    test_ci_store(entry)
-    reason = nightly.ci_skip(result["result"])
-    if reason:
-        return skip(reason)
-    head, offline = test_nightly_target(branch)
-    if head is None:
-        return skip(f"no origin/{branch} to test")
-    reason = nightly.tested_skip(test_nightly_record(), head)
-    if reason:
-        return skip(reason, head)
-    load, cores, hour = test_nightly_host()
-    reason = nightly.deferral(load, cores, slots.holders(slots.slot_root(), settings["max_parallel_heavy"]), hour)
-    if reason:
-        return skip(f"deferred: {reason}", head)
-    code = test_nightly_run(nightly, runs, settings, head, offline)
-    if code is None:
-        return skip("deferred: no heavy test slot in time", head)
-    print(f"nogg test nightly: {'failed' if code else 'passed'} at {head[:12]}")
-    sys.exit(code)
 
 def main():
     p = argparse.ArgumentParser(); sub = p.add_subparsers(dest="command", required=True)
@@ -20592,6 +20177,10 @@ def main():
     tusub = tu.add_subparsers(dest="usage_command", required=True)
     tuc = tusub.add_parser("collect", help="explicit catch-up collection of supervised sessions")
     tuc.add_argument("--session"); tuc.add_argument("--json", action="store_true")
+    tuc.add_argument("--drain", action="store_true",
+                     help="import every spooled batch, compacting as it goes (operator or orchestrator only)")
+    tucp = tusub.add_parser("compact", help="compact the usage store (dolt gc) and print its size before and after")
+    tucp.add_argument("--json", action="store_true")
     tur = tusub.add_parser("report", help="UTC half-open window report (default: current UTC day, daily)")
     tur.add_argument("--from", dest="from_"); tur.add_argument("--to")
     tur.add_argument("--group-by", choices=("hour", "day", "session", "bead"), default="day",
@@ -20884,81 +20473,10 @@ def main():
     sub.add_parser("writer-check",
         help="pre-commit: verify the live planning or sync authority behind a NOGGING_WRITER claim"
     ).add_argument("writer", choices=("planning", "sync"))
-    sub.add_parser("task-sizing",
-        help="print the configured Bead and commit line ranges (task_sizing)")
-    sub.add_parser("ceremony",
-        help="print the ceremony mode in effect and its limits (ceremony)")
-    flc = sub.add_parser("fast-lane-check",
-        help="refuse with needs-spec when a fast-lane Bead's branch outgrew its limits",
-        description="Exit 1 with the needs-spec refusal when the Bead carries ceremony:fast and the "
-                    "branch changes more production files or lines than ceremony.fast_lane allows. "
-                    "Used by the commit hook; silent under always-full.")
-    flc.add_argument("bead_id")
-    tr = sub.add_parser("triage",
-        help="pick a lane (full, lite, fast) for a description by fixed rules",
-        description="Pick the rules' lane from the description and the stated facts, map it "
-                    "through ceremony.mode to the effective lane, and print every rule that fired.")
-    tr.add_argument("description")
-    tr.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
-    tr.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
-    tr.add_argument("--public-interface", action="store_true", help="a public interface changes")
-    tr.add_argument("--security", action="store_true", help="the task touches security")
-    tr.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
-    tr.add_argument("--bead", metavar="BEAD_ID", help="append the triage line to this Bead's note")
-    tr.add_argument("--json", action="store_true")
-    qk = sub.add_parser("quick",
-        help="create one fast-lane Bead (ceremony:fast) without an OpenSpec change",
-        description="Run the triage on the title and the stated facts and, when the effective lane "
-                    "is fast, create one Bead labelled ceremony:fast with the acceptance criteria and "
-                    "the triage line. Refuses under ceremony.mode always-full, for another lane, and "
-                    "with fewer than 3 or more than 5 criteria. Prints the Bead ID.")
-    qk.add_argument("title")
-    qk.add_argument("--accept", action="append", metavar="CRITERION",
-                    help="one acceptance criterion; give 3 to 5")
-    qk.add_argument("--kind", choices=("bug", "refactor", "test", "config", "feature", "pipeline"))
-    qk.add_argument("--files", type=int, metavar="N", help="estimated number of production files")
-    qk.add_argument("--public-interface", action="store_true", help="a public interface changes")
-    qk.add_argument("--security", action="store_true", help="the task touches security")
-    qk.add_argument("--unclear", action="store_true", help="the task is highly ambiguous")
-
-    li = sub.add_parser("lite",
-        help="write a lite change from the shipped template (planning session only)",
-        description="Write openspec/changes/<change>/ with a lite proposal.md, .openspec.yaml and "
-                    "tasks.md. Refuses under ceremony.mode always-full, without the planning lock "
-                    "and on an OpenSpec that cannot validate a lite change.")
-    li.add_argument("change", help="the change name: lower-case words joined by hyphens")
-    rq = sub.add_parser("run-quiet", usage=RUN_QUIET_USAGE,
-        help="run one long command blocking; print one summary line (plus the log tail on failure)",
-        description="Run <command> as one blocking call (no shell, stdin from /dev/null), its stdout "
-                    "and stderr merged into a log file. Prints one summary line, plus the last N log "
-                    "lines on failure, and exits with the command's exit code.")
-    rq.add_argument("--log", metavar="PATH",
-        help="log file for the command's merged output (default: a new nogg-run-quiet.*.log in $TMPDIR)")
-    rq.add_argument("--tail", metavar="N", type=run_quiet_tail_count, default=40,
-        help="log lines printed on failure (default 40)")
-    rq.add_argument("stray", nargs="*", help=argparse.SUPPRESS)   # a command given without --
-    te = sub.add_parser("test", help="run one test stage under its budget and leave a run record",
-        description="Run the commands of one test stage through run-quiet: changed and commit over the "
-                    "uncommitted work, bead over the branch as well, full over everything. Budgets report and "
-                    "never kill. Exits with the stage's own code, 77 when refused and 75 with no test slot. "
-                    "`bead` ends with the integrity rule; `integrity` runs it alone; `report` prints the "
-                    "daily trend of the run records. nightly is one firing of the nightly timer: it decides "
-                    "whether to run the full stage in a retained worktree, for repositories whose CI runs no tests.")
-    te.add_argument("stage", choices=TEST_COMMANDS, metavar="{changed,commit,bead,full,report,integrity,nightly}")
-    te.add_argument("--bead", metavar="ID", help="the Bead this run belongs to (default: the session's, "
-                    "then the newest [<id>] commit on the branch)")
-    te.add_argument("--base", metavar="REF", help="bead, integrity: diff from the merge-base with REF "
-                    "(default: origin/<testing.ci.branch>)")
-    te.add_argument("--days", metavar="N", type=int, help="report: the window in days (default 14)")
-    te.add_argument("--json", action="store_true", help="report: print the JSON document")
-    te.add_argument("--candidates", action="store_true", help="report: list costly test areas for human "
-                    "review (read-only; never a verdict of redundancy)")
-    te.add_argument("--ratio", metavar="R", type=float, help="report --candidates: an advisory test to "
-                    "production line ratio to mark (opt-in; no default)")
-    te.add_argument("--release", action="store_true", help="full: a release run; operator shell or "
-                    "Orchestration Agent only")
-    te.add_argument("--nightly", action="store_true", help="full: the nightly run; refused in any supervised session")
-    te.add_argument("--allow-full", metavar="REASON", help="full: run despite the lock; the reason is recorded")
+    ceremony_cli = ceremony_module_cli()
+    ceremony_parsers = ceremony_cli.register(sub) if ceremony_cli else {}
+    testing_cli = testing_module_cli()
+    testing_parsers = testing_cli.register(sub) if testing_cli else {}
     shk = sub.add_parser("session-hooks", help="manage the user-level Codex Stop hook behind the stop guard")
     shk.add_argument("action", choices=("status", "install", "remove"))
     shk.add_argument("--agent", choices=("codex",), required=True)
@@ -21263,6 +20781,12 @@ def main():
             record = None
             if args.loop_command in {"add", "approve", "remove", "pause", "resume", "run-now", "tick"}:
                 record = calling_session_record(canonical_sessions, purpose="loop management")
+                # The systemd timer's tick keeps its behaviour (feature freeze); it already
+                # refuses every supervised session below.
+                if record is None and args.loop_command != "tick":
+                    require_host_operator(orchestrator_sessions_dir(), "loop management")
+                elif args.loop_command != "tick":
+                    refuse_fenced_orchestrator(record, "loop management")
             if args.loop_command == "tick":
                 if record is not None:
                     raise RuntimeError("nogg loop tick is refused inside every supervised session")
@@ -21300,54 +20824,10 @@ def main():
     elif args.command == "task-done": task_done(args.bead_id)
     elif args.command == "task-tick-check": task_tick_check()
     elif args.command == "writer-check": writer_check(args.writer)
-    elif args.command == "task-sizing": task_sizing_cmd()
-    elif args.command == "ceremony": ceremony_cmd()
-    elif args.command == "fast-lane-check": fast_lane_check_cmd(args)
-    elif args.command == "triage":
-        try: triage_cmd(args)
-        except ValueError as exc: tr.error(str(exc))
-    elif args.command == "quick":
-        try: quick_cmd(args)
-        except ValueError as exc: qk.error(str(exc))
-
-    elif args.command == "lite": lite_cmd(args)
-    elif args.command == "run-quiet":
-        if args.stray or run_quiet_command is None:
-            rq.error("separate the command with --, e.g. nogg run-quiet -- scripts/test")
-        if not run_quiet_command:
-            rq.error("a command is required after --")
-        denied = run_quiet_denied(run_quiet_command, run_quiet_deny_rules(run_quiet_session_record()))
-        if denied:
-            rq.error(f"refusing: the wrapped command could run {denied}, which this session's deny "
-                     "rules or the command floor deny; a wrapper never lifts them; allowed instead: run the command directly without the wrapper if its own rules allow it, use a narrower command, or signal blocked naming it")
-        slot, nice = run_quiet_slot(run_quiet_command)
-        sys.exit(run_quiet(run_quiet_command, args.log, args.tail, nice=nice))
-    elif args.command == "test":
-        if args.stage != "full" and (args.release or args.nightly or args.allow_full is not None):
-            te.error("--release, --nightly and --allow-full apply only to the full stage")
-        if args.base is not None and (args.stage not in ("bead", "integrity") or not args.base
-                                      or args.base.startswith("-")):
-            te.error("--base applies only to the bead and integrity commands and takes a ref")
-        if (args.days is not None or args.json) and args.stage != "report":
-            te.error("--days and --json apply only to the report command")
-        if (args.candidates or args.ratio is not None) and args.stage != "report":
-            te.error("--candidates and --ratio apply only to the report command")
-        if args.ratio is not None and not args.candidates:
-            te.error("--ratio applies only with --candidates")
-        if args.ratio is not None and not args.ratio > 0:
-            te.error("--ratio must be a positive number")
-        if args.days is not None and args.days < 1:
-            te.error("--days must be a positive number of days")
-        if args.stage == "nightly" and args.bead:
-            te.error("--bead does not apply to the nightly run")
-        if args.stage == "report":
-            test_report(args)
-        elif args.stage == "integrity":
-            test_integrity(args)
-        elif args.stage == "nightly":
-            test_nightly()
-        else:
-            test_stage(args)
+    elif ceremony_cli and args.command in ceremony_cli.COMMANDS:
+        ceremony_cli.dispatch(args, ceremony_cli_host(), ceremony_parsers)
+    elif testing_cli and args.command in testing_cli.COMMANDS:
+        testing_cli.dispatch(args, testing_cli_host(), testing_parsers, run_quiet_command)
     elif args.command == "codex-prompts-link": codex_prompts_link(args.unlink)
     elif args.command == "pi-ext":
         if args.action == "list":

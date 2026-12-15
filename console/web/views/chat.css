@@ -27,7 +27,9 @@
 .chat-code-command { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; }
 .chat-code-command > .chat-code-inline { overflow-x: auto; min-width: 0; }
 .chat-copy { flex: none; min-width: var(--target); min-height: var(--target); }
-.chat-message.is-unread { border-inline-start: var(--space-1) solid var(--accent); }
+/* TASK-CCC-003: an unread message carries a small accent dot before its sender, not a side bar. */
+.chat-message.is-unread .chat-message-meta::before { content: ''; flex: none; align-self: center;
+  width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
 .chat-unread-marker { padding: var(--space-2); text-align: center; color: var(--text-2); border-block: 1px solid var(--border); }
 .detail-chat-link { margin: 0 0 var(--space-3); }
 
@@ -48,14 +50,21 @@
 .chat-switcher-selected { margin: 0; color: var(--text-2); }
 
 /* TASK-CCU-005: sender-aligned text bubbles with sender and source time, sticky jump controls. */
-.chat-message { max-width: min(42rem, 88%); border: 1px solid var(--border); color: var(--text); }
-.chat-message-agent { justify-self: start; }
-.chat-message-owner { justify-self: end; background: var(--emphasis-bg); border-color: var(--emphasis-border); color: var(--emphasis-text); }
+/* TASK-CCC-003: agent messages read as plain full-width text (no border, no bar, no card); owner
+   messages are compact right-aligned bubbles. A comfortable measure keeps long lines readable. */
+.chat-message { color: var(--text); line-height: var(--leading-body); }
+.chat-message-agent { justify-self: stretch; max-width: none; padding: var(--space-1) 0; background: none; border: 0; border-radius: 0; }
+.chat-message-agent .chat-message-text { max-width: 72ch; }
+.chat-message-owner { justify-self: end; max-width: min(36rem, 80%); padding: var(--space-2) var(--space-3);
+  background: var(--emphasis-bg); border: 1px solid color-mix(in srgb, var(--emphasis-border) 45%, transparent); color: var(--emphasis-text);
+  border-radius: calc(var(--radius) * 3); border-end-end-radius: var(--radius); }
 .chat-message:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
-.chat-message-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin: 0 0 var(--space-1); }
-.chat-message-meta .chat-message-sender { margin: 0; }
-.chat-message-time { font-size: var(--type-2); color: var(--text-2); }
-.chat-message-owner .chat-message-time { color: inherit; }
+.chat-message-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; margin: 0 0 var(--space-1);
+  font-size: var(--type-1); color: var(--text-2); }
+.chat-message-meta .chat-message-sender { margin: 0; font-weight: var(--weight-bold); color: var(--text); }
+.chat-message-time { font-size: inherit; color: inherit; }
+.chat-message-owner .chat-message-meta { justify-content: flex-end; color: inherit; }
+.chat-message-owner .chat-message-meta .chat-message-sender { color: inherit; }
 .chat-message-time.is-unavailable { font-style: italic; }
 .chat-unread-marker { font-weight: var(--weight-bold); color: var(--text); border-block-color: var(--accent); }
 .chat-unread-marker { display: grid; justify-items: center; gap: var(--space-1); }
@@ -65,11 +74,7 @@
 .chat-unread-marker .chat-read-status .ds-btn { min-height: 2rem; padding: var(--space-1) var(--space-2); }
 .chat-jumps { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .chat-jump-status { margin: 0; color: var(--text-2); }
-/* Phone-app feel: rounded bubbles with a squared corner on the sender's side, wider on a phone. */
-.chat-message { border-radius: calc(var(--radius) * 3); line-height: var(--leading-body); }
-.chat-message-agent { border-end-start-radius: var(--radius); }
-.chat-message-owner { border-end-end-radius: var(--radius); }
-@media (max-width: 767px) { .chat-message { max-width: 92%; } .chat-pane { height: min(70dvh, 40rem); } }
+@media (max-width: 767px) { .chat-message-owner { max-width: 88%; } .chat-pane { height: min(70dvh, 40rem); } }
 
 /* TASK-CCU-006: the chat dock keeps Reply (and, after step-up, the composer) at the bottom edge while
    the transcript scrolls, above the phone's safe area; the viewport resizes for an open on-screen keyboard. */
@@ -103,12 +108,13 @@
 .chat-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .chat-header { display: grid; gap: var(--space-1); flex: 0 0 auto; }
 .chat-header-top { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); }
-.chat-header-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 1.5rem; }
+.chat-header-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--target); }
 .chat-heading { margin: 0; font-size: var(--type-3); }
-.chat-details-link { display: inline-flex; align-items: center; min-height: 1.5rem; font-size: var(--type-1); }
-.chat-view .chat-status { min-height: 0; margin: 0; font-size: var(--type-1); line-height: 1.2; }
+/* SPEC-nvcvi: every header control and the jump controls are --target (44 px) touch targets. */
+.chat-details-link { display: inline-flex; align-items: center; flex: 0 0 auto; min-height: var(--target); min-width: var(--target); font-size: var(--type-1); white-space: nowrap; }
+.chat-view .chat-status { min-width: 0; min-height: 0; margin: 0; font-size: var(--type-1); line-height: 1.2; }
 .chat-switcher-compact { min-width: 0; max-width: none; display: block; }
-.chat-switcher-compact .chat-switcher-select { width: 100%; min-width: 0; min-height: 2.5rem; padding-block: var(--space-1); font-size: var(--type-2); }
+.chat-switcher-compact .chat-switcher-select { width: 100%; min-width: 0; min-height: var(--target); padding-block: var(--space-1); font-size: var(--type-2); }
 .chat-notices { flex: 0 0 auto; }
 .chat-notices:empty { display: none; }
 .chat-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
@@ -118,14 +124,14 @@
    change the header's height and pull the transcript off the message the jump just reached. */
 .chat-view .chat-jump-status { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
-.chat-jump-slot { margin-inline-start: auto; min-width: 0; }
+.chat-jump-slot { margin-inline-start: auto; flex: 0 0 auto; }
 .chat-jump-slot:empty { display: none; }
-.chat-jump-start { min-height: 1.5rem; padding: 0 var(--space-2); font-size: var(--type-1); }
+.chat-jump-start { min-height: var(--target); padding: 0 var(--space-2); font-size: var(--type-1); white-space: nowrap; }
 .chat-pane-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
 .chat-view .chat-pane { width: 100%; height: 100%; }
 /* TASK-CCC-002: the pane reserves a gutter at its inline end; the small round latest control sits
    in that gutter's lower corner, so it never covers a bubble, and only away from the bottom. */
-.chat-pane-wrap { --chat-jump-size: 2.5rem; }
+.chat-pane-wrap { --chat-jump-size: var(--target); }
 .chat-pane { padding-inline-end: calc(var(--chat-jump-size) + var(--space-2)); }
 .chat-pane-wrap .chat-jump-latest { position: absolute; right: var(--space-1); bottom: var(--space-2); z-index: var(--z-bar);
   width: var(--chat-jump-size); height: var(--chat-jump-size); min-height: 0; padding: 0; border-radius: 50%;

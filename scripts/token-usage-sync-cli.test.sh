@@ -87,8 +87,40 @@ record sf-trusted trusted $$
 NOGG_SESSION_NAME=sf-trusted "$nogg" token-usage sync >"$out" 2>&1 && bad "sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "trusted session (ancestry) passes authority" || bad "trusted text"; }
 rm "$root/.nogging/state/sessions/sf-trusted.json"
+# Decision 3: an unproven caller outside the recorded host PID namespace is no operator.
+# A live host launch (a keeper process its record verifies) vouches for this namespace. A runner
+# inside a fence (a nested user namespace) is never the operator, whatever the records say
+# (SPEC-u2xgj), so it checks that refusal and skips the operator's sync steps; CI runs them.
+host_runner=false
+[[ "$(tr -s ' \n' ' ' </proc/self/uid_map 2>/dev/null)" == " 0 0 4294967295 " ]] && host_runner=true
+sleep 600 & keeper=$!
+previous_trap=$(trap -p EXIT | sed -E "s/^trap -- '(.*)' EXIT\$/\1/")
+trap "kill $keeper 2>/dev/null; $previous_trap" EXIT  # chained: the keeper first, then the cleanup
+python3 - "$root/.nogging/state/sessions/sf-host.json" "$keeper" <<'PY'
+import json, os, sys
+path, pid = sys.argv[1:3]
+start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+ns = os.readlink("/proc/self/ns/pid")
+json.dump({"name": "sf-host", "role": "lead", "agent": "claude", "state": "running", "profile": "restricted",
+           "session_pid": int(pid), "session_pid_start": start, "session_pid_ns": ns, "launcher_pid_ns": ns,
+           "started_at": "2026-10-11T10:00:00+00:00", "working_dir": "/nonexistent"}, open(path, "w"))
+os.chmod(path, 0o644)  # a host-owned record nobody else may write
+PY
+if unshare --user --map-current-user --pid --fork true 2>/dev/null; then
+  if env -u NOGG_SESSION_NAME unshare --user --map-current-user --pid --fork "$nogg" token-usage sync >"$out" 2>&1; then
+    bad "unproven caller in another PID namespace should be refused"
+  else grep -qF "not the host's" "$out" && ok "unproven caller in another PID namespace refused" || bad "namespace refusal text"; fi
+  [[ ! -e "$root/.nogging/state/sync-status.json" ]] && ok "foreign-namespace refusal writes no sync status" || bad "sync status written"
+else
+  ok "foreign-namespace case skipped: this host allows no unprivileged PID namespace"
+fi
+if $host_runner; then
 "$nogg" token-usage sync >"$out" 2>&1 && bad "operator sync without a store should fail" \
   || { grep -qF "no local usage store yet" "$out" && ok "operator passes authority" || bad "operator text"; }
+else
+  "$nogg" token-usage sync >"$out" 2>&1 && bad "a fenced runner was taken for the operator" \
+    || { grep -qF "nested user namespace" "$out" && ok "fenced runner: not the operator" || bad "fenced runner text"; }
+fi
 
 # --- collect/report never contact the remote --------------------------------------
 python3 - "$root" <<'PY'
@@ -109,6 +141,7 @@ mkdir "$work/unreachable"; chmod 000 "$work/unreachable"   # fetch and push cann
   && expect "report is local-only before any sync" "$(j 'd["sync"]["state"], d["sync"]["local_only"], d["rows"][0]["tokens"]["input_tokens"]')" \
        "('not_configured', True, 7)" || bad "report"
 [[ ! -e "$usage/sync-status.json" ]] && ok "no remote contact or sync status from collect/report" || bad "sync status appeared"
+if ! $host_runner; then ok "operator sync steps skipped: fenced runner"; exit "$fail"; fi
 "$nogg" token-usage sync --json >"$out" 2>"$err" && bad "unreachable sync should exit non-zero" \
   || expect "unreachable remote leaves sync pending" "$(j 'd["state"], d["local_only"]')" "('pending', True)"
 "$nogg" doctor >"$out" 2>&1 || true

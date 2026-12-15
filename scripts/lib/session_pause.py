@@ -273,3 +273,98 @@ def resumed_item(state: dict[str, Any], rows: list[dict[str, Any]], now: datetim
     key = dedupe_key(HOST_SESSION, "resumed", state["started_at"])
     return {"key": key, "kind": "resumed", "session": HOST_SESSION, "bead": None, "pr": None, "ci": None,
             "diff": None, "head": None, "reason": reason, "next": "./scripts/nogg session inbox", "sticky": True}
+
+
+ACTIVE_STATES = {"starting", "running", "idle"}
+
+
+def trusted_host_namespaces(records: list[dict[str, Any]], lock: dict[str, Any] | None,
+                            probe: Any) -> set[str]:
+    """The host PID namespaces a launch or the orchestrator lock vouches for (Decision 3).
+
+    `probe(pid)` returns the live process's `(start, namespace)`, or `(None, None)`. A record
+    counts only if it is active, was written by a launcher that read the session process
+    itself (no wrapper receipt, no herdr reference), names that launcher's own namespace in
+    `launcher_pid_ns`, and its session process is alive with the recorded start time and in
+    that same namespace. The lock counts only if its holder is alive with the recorded start
+    time and namespace. A stale, reused or planted entry pointing nowhere proves nothing."""
+    trusted = set()
+
+    def live(pid: Any, start: Any, ns: Any) -> bool:
+        if type(pid) is not int or not start or not ns:
+            return False
+        return tuple(probe(pid)) == (start, ns)
+
+    for rec in records:
+        ns = rec.get("launcher_pid_ns")
+        if (rec.get("state") in ACTIVE_STATES and rec.get("session_pid_identity_source") != "wrapper"
+                and rec.get("backend") != "herdr"
+                and live(rec.get("session_pid"), rec.get("session_pid_start"), ns)):
+            trusted.add(ns)
+    if lock and live(lock.get("pid"), lock.get("pid_start"), lock.get("pid_ns")):
+        trusted.add(lock["pid_ns"])
+    return trusted
+
+
+def unproven_caller_refusal(own_ns: str | None, recorded: list[str | None], init_ns: str | None,
+                            purpose: str, session_name: str | None = None,
+                            namespaces: bool = True, initial_userns: bool = True) -> str | None:
+    """Why a caller that ancestry proves no session for is not the operator, or None when it is
+    (architecture-improvements-2, design Decision 3). The operator runs in the host's PID
+    namespace, which `trusted_host_namespaces` derives from live launches and the orchestrator
+    lock. A caller in any other namespace, such as the OpenSpec fence, is an unproven session,
+    whether or not it names one. With no namespace trusted, it fails closed when the caller's
+    namespace differs from that of its process tree's root. An unreadable own namespace fails
+    closed too; only a platform without PID namespaces at all (`namespaces` False) is exempt.
+
+    Session records and the lock live in a directory a same-uid fenced caller can write, so a
+    fence could plant a host-owned 0644 record naming its own live process and namespace
+    (SPEC-u2xgj). What the fence cannot forge is its user namespace: every fence enters a nested
+    one and cannot leave it. A caller outside the initial user namespace (`initial_userns`
+    False) is therefore never the operator, whatever the records say."""
+    named = f" (session environment names {session_name})" if session_name else ""
+    remedy = (f"; refusing {purpose}. Run it from a login shell on the host, outside any supervised "
+              "session; a host that has recorded no namespace yet records one when the orchestrator starts")
+    if namespaces and not initial_userns:
+        return (f"this process runs in a nested user namespace (a fence){named}, which no session "
+                "record can vouch for, so it is not the host's") + remedy
+    if own_ns is None:
+        if not namespaces:
+            return None
+        return f"this process's PID namespace cannot be read{named}, so it cannot be proven the host's" + remedy
+    known = {ns for ns in recorded if ns}
+    if own_ns in known or (not known and own_ns == init_ns):
+        return None
+    return (f"this process runs in PID namespace {own_ns}, not the host's{named}, and no supervised "
+            "session is proven for it") + remedy
+
+
+OVERFLOW_GID = 65534
+
+
+def initial_userns_evidence(uid_map: Any, self_link: Any, pid: int, has_ns_dir: bool,
+                            own_userns: Any, init_userns: Any, groups: Any) -> bool:
+    """Whether the readings agree this process runs in the initial user namespace (SPEC-u2xgj).
+
+    Defence in depth, not a boundary: a same-uid fence can write scripts/nogg and
+    .nogging/state directly. Each reading is its value, None (absent) or False (unreadable).
+    /proc readings can be masked by a fence that owns a mount namespace, so the kernel's
+    getgroups() is the cross-check: in a nested user namespace every supplementary group the
+    fence did not map reads as the overflow gid, and no mount can hide that. PID 1's user
+    namespace inode is compared too; it differs for a nested caller that sees the host's
+    /proc. A fence that mounts its own /proc shows its own root as PID 1, so equality proves
+    nothing. A host user who really is in group 65534 is refused (fail closed)."""
+    if self_link is not None and self_link != str(pid):
+        return False  # a /proc that is not this process's own
+    if groups is False or (groups and OVERFLOW_GID in groups):
+        return False
+    if own_userns and init_userns and own_userns != init_userns:
+        return False
+    if own_userns is False:
+        return False
+    if uid_map is None:
+        # A real procfs without uid_map: a kernel built without user namespaces.
+        return has_ns_dir and own_userns is None
+    if uid_map is False:
+        return False
+    return uid_map.split() == ["0", "0", "4294967295"]

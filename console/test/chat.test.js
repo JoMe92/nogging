@@ -1495,3 +1495,24 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
     } finally { run.restore(); }
   });
 }
+
+test('TASK-CCC-003: owner and agent messages keep order, text, sender, time and unread state', () => {
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 20, clock });
+  const long = 'word '.repeat(400).trim();
+  const messages = [
+    { cursor: 10, sender: 'agent', text: 'first', time: STAMP },
+    { cursor: 20, sender: 'owner', text: 'second', time: STAMP },
+    { cursor: 30, sender: 'agent', text: long, time: STAMP },
+    { cursor: 40, sender: 'owner', text: 'fourth', time: STAMP }];
+  panel.apply({ identity, first: messages[0], latest: messages[3], messages, cursor: 40, floor: 10 });
+  const items = bubbles(panel.pane);
+  assert.deepEqual(items.map((n) => n.getAttribute('data-message-cursor')), ['10', '20', '30', '40']);
+  assert.deepEqual(items.map((n) => /chat-message-(owner|agent)/.exec(n.className)[1]), ['agent', 'owner', 'agent', 'owner']);
+  assert.deepEqual(items.map((n) => n.className.includes('is-unread')), [false, false, true, true]);
+  for (const item of items) {
+    assert.equal(findAll(item, hasCls('chat-message-meta')).length, 1);
+    assert.equal(findAll(item, (n) => n.tag === 'time').length, 1);
+  }
+  assert.ok(textOf(items[2]).includes(long), 'a long message keeps its whole text');
+});
