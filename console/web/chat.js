@@ -1,8 +1,9 @@
-// Reusable, text-only transcript component. Runtime adapters use the same sender/text/cursor shape;
+// Reusable transcript component; message text renders as safe Markdown DOM (chat-markdown.js). Runtime adapters use the same sender/text/cursor shape;
 // the reader owns its unread cursor in this Console's local storage and never writes to the agent.
 import { el, clear } from './dom.js';
 import { button } from './components.js';
 import { message as msg } from './messages.js';
+import { renderChatMarkdown } from './chat-markdown.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
@@ -120,7 +121,7 @@ function messageNode(message, agent, unread, clock) {
   return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : ''),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   byline(message, agent, clock),
-  el('p', { class: 'chat-message-text' }, safeChatText(message.text)));
+  renderChatMarkdown(safeChatText(message.text)));
 }
 
 /**
