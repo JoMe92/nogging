@@ -1516,15 +1516,3 @@ test('TASK-CCC-003: owner and agent messages keep order, text, sender, time and 
   }
   assert.ok(textOf(items[2]).includes(long), 'a long message keeps its whole text');
 });
-
-test('TASK-CCC-003: the stylesheet frames only owner messages and marks unread without a side bar', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const css = await readFile(new URL('../web/views/chat.css', import.meta.url), 'utf8');
-  const rule = (sel) => [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter((m) => m[1].trim() === sel).map((m) => m[2]).join(';');
-  assert.match(rule('.chat-message-agent'), /border:\s*0/);
-  assert.match(rule('.chat-message-agent'), /background:\s*none/);
-  assert.match(rule('.chat-message-owner'), /justify-self:\s*end/);
-  assert.match(rule('.chat-message-owner'), /max-width:/);
-  assert.doesNotMatch(css, /border-inline-start:[^;]*--accent/, 'no unread side bar');
-  assert.match(rule('.chat-message-meta'), /font-size:\s*var\(--type-1\)/);
-});

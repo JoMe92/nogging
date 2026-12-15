@@ -74,7 +74,10 @@ try {
     ownerRight: owners.every((m) => Math.abs(m.getBoundingClientRect().right - list.right) < 1),
     ownerCompact: Math.max(...owners.map((m) => m.getBoundingClientRect().width)) / list.width,
     metaSmall: bubbles.every((m) => { const meta = m.querySelector('.chat-message-meta');
-      return meta.getBoundingClientRect().height > 0 && parseFloat(getComputedStyle(meta).fontSize) < bodySize; }) });
+      return meta.getBoundingClientRect().height > 0 && parseFloat(getComputedStyle(meta).fontSize) < bodySize; }),
+    senderBold: bubbles.every((m) => Number(getComputedStyle(m.querySelector('.chat-message-sender')).fontWeight) >= 600),
+    opaque: bubbles.every((m) => [m, ...m.querySelectorAll('*')].every((n) => getComputedStyle(n).opacity === '1')),
+    ownerBorderLight: owners.every((m) => /rgba?\(.*,\s*0?\.\d+\)|color\(srgb .* \/ 0?\.\d+\)/.test(getComputedStyle(m).borderTopColor)) });
   await new Promise((resolve) => { window.__shot = resolve; });
   latest.click();
   await frame();
@@ -164,6 +167,8 @@ async function main() {
       assert.ok(r.agentFull && r.agentFrameless, `agent messages are full width without a frame: ${JSON.stringify(r)}`);
       assert.ok(r.ownerRight && r.ownerCompact <= 0.9, `owner messages are compact and right-aligned: ${JSON.stringify(r)}`);
       assert.ok(r.metaSmall, 'sender and time stay visible in smaller text');
+      assert.ok(r.senderBold && r.opaque, `the sender is clear and no message text is faded: ${JSON.stringify(r)}`);
+      assert.ok(r.ownerBorderLight, `owner bubbles have a light, translucent border: ${JSON.stringify(r)}`);
       console.log(`ok   - chat layout render at ${size} (screenshot ${join(shotsDir, `chat-${size}.png`)})`);
     }
     ws.close();
