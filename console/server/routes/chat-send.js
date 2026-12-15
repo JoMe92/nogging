@@ -1,13 +1,16 @@
 // The orchestrator message routes (console-chat-send-and-voice Decision 2, TASK-CVS-002):
 //
 //   POST /api/v1/planner/chat-send/step-up   {code}   a fresh step-up grant for this session and device
-//   POST /api/v1/planner/chat-send/<session> {step_up, idempotency_key, text, confirmed, agent, conversation}
+//   POST /api/v1/planner/chat-send/<session> {idempotency_key, text, confirmed, agent, conversation}
 //
 // They live under the planner path so that the enrolled device's owner cookie (Path=/api/v1/planner)
 // reaches them. server.js has checked the Host, the Origin (required on a POST), the JSON content
 // type, the body size and the login session. Here, in this order: the CSRF token, the enrolled
 // device, then for a send the idempotency key (a repeat returns the first result and sends nothing),
-// the body, and the step-up grant. Nothing reaches nogg before every check has passed.
+// and the body with its explicit confirmation. Since TASK-CCC-004 (console-chat-copyable-commands
+// Decision 5) a send needs no step-up grant: the valid login on an enrolled device plus the in-app
+// confirmation suffice. The step-up endpoint stays for dictation. Nothing reaches nogg before every
+// check has passed.
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter, redeemLoginCode } from '../login-codes.js';
 import { secretsFor } from './actions.js';
@@ -107,12 +110,6 @@ export default {
     if (prior) {
       const repeated = await prior.done;
       return ctx.sendJson(repeated.status, repeated.status === 200 ? { ...repeated.body, repeat: true } : repeated.body, { 'Cache-Control': 'no-store' });
-    }
-    const granted = stepUps.consume(request.stepUp, { sessionId, device: identity.device, origin });
-    if (!granted.ok) {
-      audit(ctx, { act: 'chat-send', sessionHash: sessionHash(sessionId), device: deviceHash(identity.device), target, agent: request.agent,
-        outcome: 'step_up_required' });
-      return refuse(401, 'step_up_required', 'confirm it is you again: step up with a fresh code from `nogg console login`');
     }
     const sent = await sender.send({ sessionId, device: identity.device, key: request.key, target, agent: request.agent,
       conversation: request.conversation, text: request.text });

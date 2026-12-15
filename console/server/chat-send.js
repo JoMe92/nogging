@@ -2,11 +2,12 @@
 // (console-chat-send-and-voice design Decision 2, TASK-CVS-002) or to a recorded Planner or Lead
 // session (console-agent-chat design Decision 2, TASK-CAG-002) through the same protected flow.
 //
-// Step-up. A send needs, besides the login session and the enrolled device's owner cookie, a fresh
-// step-up grant: the owner redeems a new one-time code from `nogg console login` through a dedicated
-// step-up request. The grant lives only in this process's memory, lasts STEP_UP_TTL_MS, is bound to
-// the browser session (by hash), the enrolled device and the request Origin, authorizes one send and
-// nothing else, and is consumed by the first send that presents it, whatever that send's outcome.
+// Authority (console-chat-copyable-commands Decision 5, TASK-CCC-004). A send needs the valid login
+// session, the enrolled device's owner cookie, the CSRF token, the same Origin and the owner's explicit
+// in-app confirmation of this one message (`confirmed: true`); it no longer needs a terminal-code
+// step-up. The step-up grants below remain for the other privileged acts that use them (dictation).
+// A grant lives only in this process's memory, lasts STEP_UP_TTL_MS, is bound to the browser session
+// (by hash), the enrolled device and the request Origin.
 //
 // Sending. The single-use file grant of grants.js (0600, removed after the call) holds the target,
 // the length and SHA-256 of the text and the idempotency key, never the text. The text travels to nogg
@@ -123,7 +124,7 @@ function same(a, b) {
 /**
  * The fields of a send request, or a refusal.
  * @param {Buffer | null} body
- * @returns {{ok: true, stepUp: string, key: string, text: string, agent: string, conversation: string}
+ * @returns {{ok: true, key: string, text: string, agent: string, conversation: string}
  *         | {ok: false, status: number, code: string, message: string}}
  */
 export function parseSendBody(body) {
@@ -134,7 +135,7 @@ export function parseSendBody(body) {
     return bad('a message takes a JSON object');
   }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('a message takes a JSON object');
-  const allowed = ['step_up', 'idempotency_key', 'text', 'confirmed', 'agent', 'conversation'];
+  const allowed = ['idempotency_key', 'text', 'confirmed', 'agent', 'conversation'];
   if (Object.keys(doc).some((key) => !allowed.includes(key))) return bad(`a message takes only ${allowed.join(', ')}`);
   if (doc.confirmed !== true) return { ok: false, status: 400, code: 'confirmation_required', message: 'confirm this message before it is sent' };
   if (typeof doc.idempotency_key !== 'string' || !IDEMPOTENCY_KEY.test(doc.idempotency_key)) return bad('idempotency_key must be a lower-case UUID');
@@ -152,7 +153,7 @@ export function parseSendBody(body) {
   if (COMMAND_PREFIX.test(text)) {
     return { ok: false, status: 400, code: 'command_prefix', message: 'a message may not start with ! or /: the agent would run it as a command, not read it' };
   }
-  return { ok: true, stepUp: typeof doc.step_up === 'string' ? doc.step_up : '', key: doc.idempotency_key, text,
+  return { ok: true, key: doc.idempotency_key, text,
     agent: doc.agent, conversation: doc.conversation };
 }
 

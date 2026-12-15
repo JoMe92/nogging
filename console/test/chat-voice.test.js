@@ -253,6 +253,9 @@ async function composer(where, media, confirm = () => true) {
   assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before Reply and step-up');
   await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
   assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before the step-up');
+  // TASK-CCC-004: a typed send needs no step-up; dictation still does, offered from the composer.
+  const unlock = findAll(flow.node, hasCls('chat-reply-voice-unlock'))[0];
+  if (unlock) await click(unlock);
   const { code } = createLoginCode(where.stateDir, { now: () => NOW });
   findAll(flow.node, hasCls('chat-reply-code'))[0].value = code;
   await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
@@ -272,6 +275,8 @@ test('dictation fills an editable draft and the confirmed send uses the same pro
   assert.equal(existsSync(readFileSync(fx.seen, 'utf8')), false, 'no audio file remains');
   text.value += '.';
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(where.sends.length, 0, 'Send… only opens the in-app confirmation');
+  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.deepEqual(where.sends, ['chat-send'], 'the edited draft goes through the ordinary confirmed send');
   assert.equal(cloudCalls.length, 0);
   const stored = readdirSync(where.stateDir).map((f) => { try { return readFileSync(join(where.stateDir, f), 'utf8'); } catch { return ''; } }).join('\n');
@@ -408,33 +413,34 @@ test('stale voice temporary directories are swept at startup; fresh and foreign 
   assert.equal(sweepVoiceTemp({ tmp: join(tmp, 'missing') }), 0);
 });
 
-test('TASK-CCU-006: a dictated draft goes only through the confirmed send route, and a spent grant is refused as before', async () => {
+test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send route; the dictation grant ends with the message', async () => {
   const fx = fixture();
   const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [] });
   const confirms = [];
-  let accept = false;
-  const { flow, text } = await composer(where, stubMedia(), (shown) => { confirms.push(shown); return accept; });
+  const { flow, text } = await composer(where, stubMedia(), (shown) => { confirms.push(shown); return true; });
   assert.equal(flow.state, 'ready');
   await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
   await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
   assert.equal(text.value, SPOKEN, 'the dictated text is the draft');
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
   assert.equal(where.sends.length, 0, 'no request before the explicit confirmation');
-  assert.ok(confirms[0].includes(SPOKEN), 'the confirmation shows the dictated message');
-  accept = true;
+  assert.equal(flow.state, 'confirm');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-confirm-text'))[0].textContent, SPOKEN, 'the confirmation shows the dictated message');
+  await click(findAll(flow.node, hasCls('chat-reply-confirm-back'))[0]);
+  assert.equal(where.sends.length, 0, 'Back sends nothing');
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.deepEqual(where.sends, ['chat-send'], 'the dictated draft is sent once, by the confirmed route');
-  assert.equal(flow.state, 'consumed', 'the grant is spent; the composer is gated again');
+  assert.deepEqual(confirms, [], 'no browser dialog for a send');
+  assert.equal(flow.state, 'sent');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0);
-
-  // Refusals are unchanged: a grant spent behind the composer's back is refused with step_up_required.
-  const again = await composer(where, stubMedia(), () => true);
-  const grant = again.flow.stepUp;
-  const body = (key) => JSON.stringify({ step_up: grant, idempotency_key: key, text: 'x', confirmed: true, agent: 'claude', conversation: 'conv-1' });
-  assert.equal((await where.fetchAs('/api/v1/planner/chat-send/' + TARGET, { method: 'POST', body: body('2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d') })).status, 200);
-  again.text.value = 'Zweite Nachricht';
-  await click(findAll(again.flow.node, hasCls('chat-reply-send'))[0]);
-  assert.equal(where.sends.length, 2, 'the replayed grant reaches no agent');
-  assert.equal(again.flow.state, 'consumed');
-  assert.equal(findAll(again.flow.node, hasCls('chat-reply-result')).length, 1, 'the refusal is shown once, not retried');
+  assert.equal(flow.stepUp, null, 'a dictation grant covers one message: the next dictation needs a fresh code');
+  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone after a send without a new step-up');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 1);
+  // A repeated request with the same key returns the first result and sends nothing again.
+  const body = JSON.stringify({ idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: SPOKEN, confirmed: true, agent: 'claude', conversation: 'conv-1' });
+  const repeat = await where.fetchAs('/api/v1/planner/chat-send/' + TARGET, { method: 'POST', body });
+  assert.equal((await repeat.json()).repeat, true);
+  assert.equal(where.sends.length, 1, 'the repeat reaches no agent');
 });
