@@ -11,7 +11,7 @@ exec python3 "$0" "$@"
 # It intentionally contains no LLM call and makes no semantic product decision.
 from __future__ import annotations
 
-import argparse, base64, contextlib, datetime as dt, errno, fcntl, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
+import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
 import urllib.parse, urllib.request
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
@@ -167,7 +167,12 @@ def call_reads():
     finally:
         _CALL_READS.pop()
 def json_copy(value):
-    """A caller's own copy of a JSON-shaped value (dicts, lists, tuples, scalars)."""
+    """A caller's own copy of a JSON-shaped value (dicts, lists, tuples, scalars):
+    through `marshal` where it can carry the value, the fastest whole copy."""
+    try:
+        return marshal.loads(marshal.dumps(value))
+    except ValueError:
+        pass
     if isinstance(value, dict):
         return {k: json_copy(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -175,16 +180,27 @@ def json_copy(value):
     if isinstance(value, tuple):
         return tuple(json_copy(v) for v in value)
     return value
-def shared_read(key, read):
+class _FailedRead:
+    def __init__(self, error): self.error = error
+def shared_read(key, read, keep_errors=False):
     """`read()` once per call scope under `key` (a tuple whose first item names the
     source), a copy for each caller; outside a scope it simply reads. A failed read
-    is not kept."""
+    is read again by the next caller, unless `keep_errors` shares the failure too (a
+    probe whose failure every caller reports alike)."""
     if not _CALL_READS:
         return read()
     store = _CALL_READS[-1]
     if key not in store:
-        store[key] = read()
-    return json_copy(store[key])
+        try:
+            store[key] = read()
+        except Exception as exc:
+            if keep_errors:
+                store[key] = _FailedRead(exc)
+            raise
+    value = store[key]
+    if isinstance(value, _FailedRead):
+        raise value.error
+    return json_copy(value)
 def forget_reads(*sources):
     """Drop the shared values of `sources` after a write, so the next read reads again."""
     for store in _CALL_READS:
@@ -10900,7 +10916,10 @@ def loop_runner_module():
 
 def orchestrator_target():
     """The canonical orchestrator and its state: the one target of every send run
-    and every wake digest. Send only in `loop_runner.SEND_STATES`."""
+    and every wake digest. Send only in `loop_runner.SEND_STATES`. Read once per call
+    scope, with the orchestrator's live session."""
+    return shared_read(("orchestrator_live", "target"), _orchestrator_target, keep_errors=True)
+def _orchestrator_target():
     records = [rec for _, rec in session_records(orchestrator_sessions_dir())
                if rec.get("role") == "orchestrator"]
     if not records:
@@ -17169,7 +17188,7 @@ def orchestrator_live_session():
     """`(path, record)` of a live orchestrator session, or None. Live = the
     record's role is `orchestrator`, its tmux session exists, and its
     reconciled state is active. Read once per call scope."""
-    return shared_read(("orchestrator_live",), _orchestrator_live_session)
+    return shared_read(("orchestrator_live",), _orchestrator_live_session, keep_errors=True)
 def _orchestrator_live_session():
     live = tmux_sessions()
     for path, rec in session_records(orchestrator_sessions_dir()):
@@ -17978,7 +17997,8 @@ def orchestrator_status_document(live_detail=True):
     Claude/native without one, or Claude/native with the state named unusable), its
     exact-trust preflight, the lock, and the live record's authority, IDs and readiness.
     Read-only; with `live_detail` False the live Happier remote is not asked."""
-    return shared_read(("orchestrator_status", live_detail), lambda: _orchestrator_status_document(live_detail))
+    return shared_read(("orchestrator_status", live_detail), lambda: _orchestrator_status_document(live_detail),
+                       keep_errors=True)
 def _orchestrator_status_document(live_detail):
     module, status = orchestrator_selection_module(), orchestrator_status_module()
     state, problem = module.read_state(orchestrator_state_path())

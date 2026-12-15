@@ -50,6 +50,15 @@ with m.call_reads():
     m.forget_reads("demo")
     m.shared_read(("demo",), read)
     check(len(reads) == 2, "A forgotten value is read again")
+def broken():
+    reads.append(1)
+    raise RuntimeError("pane vanished")
+with m.call_reads():
+    for keep in (False, False, True, True):
+        try: m.shared_read(("broken", keep), broken, keep_errors=keep)
+        except RuntimeError: pass
+check(len(reads) == 5, "A failed read is read again, unless its failure is shared")
+reads[:] = [1, 1]
 m.shared_read(("demo",), read); m.shared_read(("demo",), read)
 check(len(reads) == 4, "Outside a call nothing is shared")
 
