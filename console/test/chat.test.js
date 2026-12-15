@@ -1062,7 +1062,7 @@ test('TASK-CCU-005: the unread divider precedes the first unread message and is 
   assert.equal(divider.getAttribute('aria-label'), 'Ungelesene Nachrichten beginnen hier');
 });
 
-test('TASK-CCU-005: jump controls report latest only after reaching the scroll end', async () => {
+test('TASK-CCU-005: sticky jump controls move focus to the start or latest message and announce it', async () => {
   const source = fakeTranscript(150);
   const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
     loadPage: async (before) => source.page(before) });
