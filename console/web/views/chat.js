@@ -9,6 +9,7 @@ import { createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '
 import { message } from '../messages.js';
 import { createReplyFlow } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
+import { createChatSwitcher } from '../chat-switcher.js';
 import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
@@ -82,8 +83,16 @@ registerView('chat', {
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
     const body = el('div', { class: 'chat-body' });
     const notices = el('div', { class: 'chat-notices' });
+    // The selector reads only the session list; choosing changes the route, and the route's own
+    // render does the existing bounded transcript read with that conversation's own unread cursor.
+    const switcher = createChatSwitcher({ current: name,
+      sessions: async () => {
+        const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
+        return response.ok ? (await response.json())?.data ?? null : null;
+      },
+      navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     container.append(el('p', { class: 'detail-back' }, el('a', { href: '#/session/' + encodeURIComponent(name) }, message('chat.back'))),
-      pageHeading(message('chat.title')), el('p', { class: 'chat-read-only-note' }, message('chat.readOnly')),
+      pageHeading(message('chat.title')), switcher.node, el('p', { class: 'chat-read-only-note' }, message('chat.readOnly')),
       status, ...[transportNotice()].filter(Boolean), notices, body);
     let closed = false;
     let timer = null;
@@ -154,6 +163,7 @@ registerView('chat', {
         }
         show(null);
         identity = result.data.identity;
+        switcher.setIdentity(identity);
         let storage = null;
         try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
         const stored = readChatCursor(storage, identity);

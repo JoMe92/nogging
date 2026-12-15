@@ -228,6 +228,7 @@ test('chat polling pauses while hidden and refreshes when the document becomes v
   document.removeEventListener = (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); };
   globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
   globalThis.fetch = async (path) => {
+    if (String(path) === '/api/v1/sessions') return { ok: true, json: async () => ({ data: { groups: {} } }) };
     calls.push(String(path));
     return { ok: true, json: async () => ({ data: String(path).includes('/events?') ? gap : snapshot }) };
   };
@@ -631,7 +632,7 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
     await click(findAll(run.container, hasCls('chat-state-action'))[0]);
     await run.settle();
     assert.deepEqual(run.states(), [], 'a successful retry clears the notice');
-    assert.equal(run.calls.length, 2);
+    assert.equal(run.calls.filter((path) => path.startsWith('/api/v1/chat/')).length, 2);
   } finally { run.restore(); }
   const none = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
   try {
@@ -690,5 +691,133 @@ test('TASK-CCU-009: a step-up from an unenrolled device points to Devices; a bad
     assert.deepEqual(states, state ? [state] : [], code);
     assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0, `${code}: no composer without a grant`);
     assert.deepEqual(posts, ['/api/v1/planner/chat-send/step-up'], `${code}: nothing is sent`);
+  }
+});
+
+// TASK-CCU-003: the Chat selector among recorded Orchestrator, Planner and Lead conversations.
+const ccuSession = (name, role, harness, startedAt, state = 'running') => ({ name, role, harness, started_at: startedAt, state });
+const ccuGroups = {
+  orchestrator: [ccuSession('nogg-orchestrator-old', 'orchestrator', 'claude', '2026-12-01T00:00:00Z', 'ended'),
+    ccuSession('nogg-orchestrator-new', 'orchestrator', 'codex', '2026-12-10T00:00:00Z')],
+  planning: [ccuSession('plan-a', 'planning', 'pi', '2026-12-05T00:00:00Z'), ccuSession('plan-gemini', 'planning', 'agy', '2026-12-06T00:00:00Z')],
+  execution: [ccuSession('lead-a', 'lead', 'claude', '2026-12-07T00:00:00Z'), ccuSession('spec-a', 'specialist:architect', 'claude', '2026-12-08T00:00:00Z')],
+  loop: [ccuSession('loop-a', 'loop', 'claude', '2026-12-09T00:00:00Z')],
+};
+
+test('TASK-CCU-003: the selector offers only supported Orchestrator, Planner and Lead sessions, Orchestrators first', async () => {
+  const { chatChoices } = await import('../web/chat.js');
+  assert.deepEqual(chatChoices(ccuGroups), [
+    { name: 'nogg-orchestrator-new', role: 'orchestrator', agent: 'codex', ended: false },
+    { name: 'nogg-orchestrator-old', role: 'orchestrator', agent: 'claude', ended: true },
+    { name: 'plan-a', role: 'planning', agent: 'pi', ended: false },
+    { name: 'lead-a', role: 'lead', agent: 'claude', ended: false },
+  ]);
+  assert.deepEqual(chatChoices(null), []);
+  assert.deepEqual(chatChoices({ orchestrator: 'bad', execution: [null, { role: 'lead' }] }), []);
+});
+
+test('TASK-CCU-003: rendered options, selected state and agent/role identification', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const navigations = [];
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: (hash) => navigations.push(hash) });
+  await switcher.ready;
+  const options = findAll(switcher.node, (n) => n.tag === 'option');
+  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
+  assert.match(textOf(options[1]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
+  assert.deepEqual(options.filter((n) => n.getAttribute('selected') === '').map((n) => n.getAttribute('value')), ['plan-a']);
+  assert.match(textOf(findAll(switcher.node, hasCls('chat-switcher-selected'))[0]), /Planer · Pi · plan-a/);
+  assert.equal(findAll(switcher.node, (n) => n.tag === 'label').length, 1, 'the selector has a visible label');
+  switcher.control.value = 'lead-a';
+  for (const listener of switcher.control.listeners.change) listener();
+  switcher.control.value = 'spec-a';
+  for (const listener of switcher.control.listeners.change) listener();
+  assert.deepEqual(navigations, ['#/chat/lead-a'], 'only a listed conversation changes the route; nothing else happens');
+});
+
+test('TASK-CCU-003: a failed or empty session list keeps the current conversation and offers nothing else', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const failed = createChatSwitcher({ current: 'spec-a', sessions: async () => { throw new Error('offline'); }, navigate: () => assert.fail('no navigation') });
+  await failed.ready;
+  failed.setIdentity({ session: 'spec-a', agent: 'claude', conversation: 'c', role: 'specialist:architect' });
+  assert.deepEqual(findAll(failed.node, (n) => n.tag === 'option').map((n) => n.getAttribute('value')), ['spec-a']);
+  assert.match(textOf(failed.node), /Sitzung · Claude · spec-a/);
+  const empty = createChatSwitcher({ current: 'x', sessions: async () => null, navigate: () => assert.fail('no navigation') });
+  await empty.ready;
+  assert.deepEqual(empty.choices, []);
+});
+
+test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
+  const values = new Map();
+  const storage = { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v) };
+  const orchestrator = { session: 'nogg-orchestrator-new', agent: 'codex', conversation: 'o' };
+  const lead = { session: 'lead-a', agent: 'claude', conversation: 'l' };
+  const messages = [{ cursor: 1, sender: 'agent', text: 'a' }, { cursor: 2, sender: 'agent', text: 'b' }, { cursor: 3, sender: 'agent', text: 'c' }];
+  writeChatCursor(storage, orchestrator, 3);
+  writeChatCursor(storage, lead, 1);
+  const read = createChatPanel({ identity: orchestrator, readCursor: readChatCursor(storage, orchestrator), onRead: (c) => writeChatCursor(storage, orchestrator, c) });
+  read.apply({ messages, cursor: 3 });
+  const unread = createChatPanel({ identity: lead, readCursor: readChatCursor(storage, lead), onRead: (c) => writeChatCursor(storage, lead, c) });
+  unread.apply({ messages, cursor: 3 });
+  assert.match(textOf(read.node), /Keine ungelesenen Nachrichten/);
+  assert.match(textOf(unread.node), /2 ungelesene Nachrichten/);
+  unread.markRead(3);
+  assert.equal(readChatCursor(storage, lead), 3);
+  assert.equal(readChatCursor(storage, orchestrator), 3, 'reading one conversation leaves the other untouched');
+  writeChatCursor(storage, orchestrator, 2);
+  assert.equal(readChatCursor(storage, lead), 3);
+});
+
+test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead uses only the bounded read path', async () => {
+  const verbs = [];
+  const transcript = (session, agent) => ({ identity: { session, agent, conversation: session + '-c' },
+    first: null, latest: null, messages: [], cursor: 0, floor: 0, truncated: false });
+  const agents = { 'nogg-orchestrator-new': 'codex', 'plan-a': 'pi', 'lead-a': 'claude' };
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: {
+    sessionsSource: { current: async () => ({ at: Date.now(), stale: false, error: null, data: { groups: ccuGroups, unmanaged: [] } }) },
+    nogg: { call: async (verb, args) => { verbs.push([verb, ...args]); return transcript(args[0], agents[args[0]]); } } } });
+  const bound = await server.listen();
+  servers.push(server);
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    add: document.addEventListener, remove: document.removeEventListener };
+  const requests = [];
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.clearInterval = () => {};
+  globalThis.window = { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, localStorage: { getItem: () => null, setItem: () => {} },
+    matchMedia: () => ({ matches: false }), sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } };
+  globalThis.fetch = async (path, init = {}) => {
+    requests.push([init.method ?? 'GET', String(path)]);
+    const answer = await send({ port: bound.port, method: init.method ?? 'GET', path: String(path), headers: { Host: `127.0.0.1:${bound.port}` } });
+    return { ok: answer.status >= 200 && answer.status < 300, status: answer.status, json: async () => JSON.parse(answer.body) };
+  };
+  const view = getView('chat');
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 2)); };
+  try {
+    let name = 'nogg-orchestrator-new';
+    for (const next of ['plan-a', 'lead-a', 'nogg-orchestrator-new']) {
+      const container = new FakeNode('main');
+      view.render(container, { name });
+      await settle();
+      assert.match(textOf(container), new RegExp(name), name + ' is shown');
+      const select = findAll(container, hasCls('chat-switcher-select'))[0];
+      assert.deepEqual(findAll(select, (n) => n.tag === 'option').map((n) => n.getAttribute('value')),
+        ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
+      select.value = next;
+      for (const listener of select.listeners.change) listener();
+      assert.equal(globalThis.window.location.hash, '#/chat/' + next);
+      view.leave();
+      name = next;
+    }
+    assert.ok(requests.every(([method]) => method === 'GET'), 'only reads are sent');
+    assert.deepEqual([...new Set(requests.map(([, path]) => path))].sort(),
+      ['/api/v1/chat/lead-a', '/api/v1/chat/nogg-orchestrator-new', '/api/v1/chat/plan-a', '/api/v1/sessions']);
+    assert.ok(verbs.every(([verb]) => verb === 'chat'), 'nogg sees only the chat read: ' + JSON.stringify(verbs));
+  } finally {
+    view.leave();
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
   }
 });

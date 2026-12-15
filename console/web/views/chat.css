@@ -30,5 +30,10 @@
 .chat-reply-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chat-reply-text { width: 100%; min-height: 6rem; }
 .chat-reply .ds-problem:empty { display: none; }
-.chat-voice { display: flex; flex-wrap: wrap; gap: var(--space-2, 0.5rem); align-items: center; }
+.chat-voice { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .chat-voice-status { flex-basis: 100%; margin: 0; }
+
+/* TASK-CCU-003: the conversation selector sits above the transcript and keeps the selected role visible. */
+.chat-switcher { display: grid; gap: var(--space-2); margin-block: var(--space-3); max-width: 40rem; }
+.chat-switcher-select { width: 100%; }
+.chat-switcher-selected { margin: 0; color: var(--text-2); }

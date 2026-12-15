@@ -26,6 +26,33 @@ export function chatEligible(session) {
     && (CHAT_ROLES.has(role) || role.startsWith('specialist'));
 }
 
+const SWITCH_ORDER = ['orchestrator', 'planning', 'lead'];
+
+/** The conversations the Chat selector offers (TASK-CCU-003): recorded Orchestrator, Planning and
+ * Lead sessions of a supported runtime, read from the session list's `groups`. Specialists and any
+ * other role are left out. Orchestrators come first, then Planners, then Leads; newest first within
+ * a role. Each entry is `{name, role, agent, ended}`. Building the list reads nothing else. */
+export function chatChoices(groups) {
+  const seen = new Set();
+  const choices = [];
+  for (const key of ['orchestrator', 'planning', 'execution']) {
+    const list = Array.isArray(groups?.[key]) ? groups[key] : [];
+    for (const session of list) {
+      const role = typeof session?.role === 'string' ? session.role : '';
+      if (!SWITCH_ORDER.includes(role) || !chatEligible(session) || seen.has(session.name)) continue;
+      seen.add(session.name);
+      choices.push({ name: session.name, role, agent: session.harness ?? 'claude', ended: session.state === 'ended',
+        started: Date.parse(session.started_at ?? '') || 0 });
+    }
+  }
+  return choices.sort((a, b) => SWITCH_ORDER.indexOf(a.role) - SWITCH_ORDER.indexOf(b.role) || b.started - a.started)
+    .map(({ started, ...choice }) => choice);
+}
+
+export function agentName(agent) {
+  return agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude';
+}
+
 export function chatHref(name) {
   return '#/chat/' + encodeURIComponent(String(name));
 }
@@ -66,7 +93,7 @@ export function chatAtBottom(node, slack = 3) {
 
 function senderName(sender, agent) {
   if (sender === 'owner') return msg('chat.you');
-  return agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude';
+  return agentName(agent);
 }
 
 function messageNode(message, agent, unread) {
