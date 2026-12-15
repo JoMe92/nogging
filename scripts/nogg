@@ -21,9 +21,26 @@ from pathlib import Path
 # script lives in; NOGGING_ROOT overrides it so the test suite can point the
 # bridge at a scratch repository.
 ROOT = Path(os.environ.get("NOGGING_ROOT") or Path(__file__).resolve().parents[1]).resolve()
+_CANONICAL_STATE = {}
+def _worktrees_signature(common_dir):
+    """What changes when a worktree is added or removed: the common dir's `worktrees` entry."""
+    try:
+        info = os.stat(Path(common_dir) / "worktrees")
+        return (info.st_mtime_ns, info.st_ino)
+    except OSError:
+        return None
 def canonical_repository_state(cwd):
-    """Read Git metadata to resolve durable state without assuming .git layout."""
+    """Read Git metadata to resolve durable state without assuming .git layout.
+    Resolved once per starting directory within a call and resolved again when a
+    worktree is added or removed (architecture-improvements-3 Decision 3)."""
     cwd = Path(cwd).resolve()
+    cached = _CANONICAL_STATE.get(str(cwd))
+    if cached is not None and cached[0] == _worktrees_signature(cached[1]["common_dir"]):
+        return {**cached[1], "checkout_roots": list(cached[1]["checkout_roots"])}
+    state = _canonical_repository_state(cwd)
+    _CANONICAL_STATE[str(cwd)] = (_worktrees_signature(state["common_dir"]), state)
+    return {**state, "checkout_roots": list(state["checkout_roots"])}
+def _canonical_repository_state(cwd):
     env = os.environ.copy()
     for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
         env.pop(key, None)
@@ -5081,9 +5098,19 @@ def session_log_capture(log_path):
         str(log_path), str((ROOT / "scripts/session-log-writer").resolve()),
         int(scfg("session_log_max_bytes", 1048576)),
         int(scfg("session_log_rotation_depth", 3)))
+_SECRET_VALUES = [None, []]
+def _environment_state():
+    """A cheap snapshot of the environment: the raw mapping when the platform exposes it."""
+    raw = getattr(os.environ, "_data", None)
+    return tuple(raw.items()) if isinstance(raw, dict) else tuple(os.environ.items())
 def secret_values():
-    return [v for k, v in os.environ.items()
-            if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
+    """The secret environment values, built once for each state of the environment: a
+    variable added or changed during the call is redacted afterwards."""
+    state = _environment_state()
+    if _SECRET_VALUES[0] != state:
+        _SECRET_VALUES[:] = [state, [v for k, v in os.environ.items()
+                                     if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]]
+    return list(_SECRET_VALUES[1])
 def redact(text):
     for v in secret_values(): text = text.replace(v, "***REDACTED***")
     return redact_assignments(text, "***REDACTED***")
@@ -5129,10 +5156,14 @@ def session_records(directory=None):
     (a `name` and a `bead_id`). `session list`, both `session cleanup`
     variants, and the `session_launch` collision guard all read through here."""
     out = []
-    for p in sorted((directory if directory is not None else sessions_dir()).glob("*.json")):
+    directory = directory if directory is not None else sessions_dir()
+    known = _SESSION_RECORDS.setdefault(str(directory), {})
+    seen = set()
+    for p in sorted(directory.glob("*.json")):
         if p.name.endswith((".settings.json", ".checks.json")): continue
-        try: rec = json.loads(p.read_text())
-        except (ValueError, OSError): continue
+        seen.add(p.name)
+        rec = _session_record(p, known)
+        if rec is None: continue
         # A true record has a `name` and a `bead_id` key (the orchestrator's is
         # null, so test presence, not truthiness) or a `role`. The per-session
         # `<name>.settings.json` is a bare permissions dict — no name, no role,
@@ -5140,7 +5171,29 @@ def session_records(directory=None):
         if not (isinstance(rec, dict) and rec.get("name")
                 and ("bead_id" in rec or rec.get("role"))): continue
         out.append((p, rec))
+    for name in set(known) - seen:
+        known.pop(name, None)
     return out
+# Parsed session records of one call, per directory and file name, kept with the file's
+# identity, so a record is read again only after it is written, created or removed
+# (architecture-improvements-3 Decision 3). Each caller gets its own freshly parsed copy.
+_SESSION_RECORDS = {}
+def _session_record(path, known):
+    try:
+        info = path.stat()
+    except OSError:
+        known.pop(path.name, None)
+        return None
+    signature = (info.st_ino, info.st_mtime_ns, info.st_size, info.st_ctime_ns)
+    entry = known.get(path.name)
+    if entry is None or entry[0] != signature:
+        try: entry = (signature, path.read_text())
+        except OSError:
+            known.pop(path.name, None)
+            return None
+        known[path.name] = entry
+    try: return json.loads(entry[1])
+    except ValueError: return None
 def load_session(name):
     p = session_store(name) / f"{name}.json"
     if not p.exists(): raise RuntimeError(f"no managed session named {name}")
@@ -8682,7 +8735,7 @@ def console_ticket_sources(api, records, signals, now_fn):
     return tickets.Sources(
         beads=lambda: bd_json("list", "--status", "all", "--limit", "0", "--json"),
         ready=lambda: bd_json("ready", "--limit", "0", "--json"),
-        records=lambda: records, classify=classify_api, latest_signal=signal_api,
+        records=records if callable(records) else (lambda: records), classify=classify_api, latest_signal=signal_api,
         planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
         changes=changes, planned_at=planned_at, planned_times=planned_times, on_develop=on_develop, archived=archived,
         redact=redact_once, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
@@ -10814,7 +10867,14 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
     now_fn = lambda: dt.datetime.now(dt.timezone.utc)
     if verb == "work-record":
         return console_work_record_command(api, signals, name, now_fn)
-    records = [rec for _, rec in session_records(canonical_sessions_dir())]
+    # The version read needs no session record (architecture-improvements-3 Decision 3).
+    # `graph` and `discoveries` read Beads only: their ticket sources get a reader that is never asked.
+    loaded = []
+    def all_records():
+        if not loaded:
+            loaded.append([rec for _, rec in session_records(canonical_sessions_dir())])
+        return loaded[0]
+    records = all_records if verb in ("version", "graph", "discoveries") else all_records()
     if verb == "version":
         data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),

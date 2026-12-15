@@ -59,9 +59,18 @@ _SECRET_SHAPES_RE = re.compile(
 _FIELD_RE = re.compile(r"[^A-Za-z0-9_.:\-]")
 
 
+# A pattern is skipped only on text it cannot match (architecture-improvements-3 Decision 3):
+# every name-and-value match holds one of these key words, every key block this marker.
+_SECRET_PAIR_WORD_RE = re.compile(
+    r"token|secret|password|passwd|api[_-]?key|private[_-]?key|credential|authorization", re.I)
+_PRIVATE_KEY_MARK = "-----BEGIN "
+
+
 def scrub_secrets(text: str) -> str:
-    text = _PRIVATE_KEY_RE.sub("***REDACTED***", text)
-    text = _SECRET_PAIR_RE.sub(lambda match: match.group(1) + "***REDACTED***", text)
+    if _PRIVATE_KEY_MARK in text:
+        text = _PRIVATE_KEY_RE.sub("***REDACTED***", text)
+    if _SECRET_PAIR_WORD_RE.search(text):
+        text = _SECRET_PAIR_RE.sub(lambda match: match.group(1) + "***REDACTED***", text)
     return _SECRET_SHAPES_RE.sub("***REDACTED***", text)
 
 
