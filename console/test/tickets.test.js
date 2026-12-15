@@ -3,7 +3,7 @@
 // calls): the board, the roadmap and the ticket detail as the API answers them.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
@@ -96,6 +96,34 @@ test('a failing read keeps the last good answer and marks it stale', async () =>
   assert.deepEqual(stale.data, { tickets: [{ id: 'SPEC-a' }] }, 'the last good answer stays');
   assert.equal(snapshotBody({ at: null, data: null, stale: true, error: { code: 'weird <b>' } }, 'nogg could not read the board').error.message,
     'nogg could not read the board', 'a failure code with no text of its own gets the fallback, never the raw text');
+  source.stop();
+});
+
+// TASK-AIV-005 (Decision 5): the ticket-family refreshers wait, up to 5 s, after an idle period.
+test('after the idle window the board refresher answers with the read it starts', async () => {
+  const time = clock();
+  const nogg = fakeNogg((n) => ({ n }));
+  const source = createTicketsSource({ nogg, now: time.now, timers: time.timers });
+  await source.current();
+  await time.advance(11 * 60_000); // the refresher went idle; its last good read is old
+  const answer = await source.current();
+  assert.equal(answer.data.n, nogg.calls.length, 'the refreshed data, not the old snapshot');
+  assert.equal(answer.stale, false);
+  source.stop();
+});
+
+test('after the idle window a hung board read gives the old snapshot marked stale after 5 s', async () => {
+  const time = clock();
+  const nogg = fakeNogg((n) => (n === 1 ? { n } : new Promise(() => {})));
+  const source = createTicketsSource({ nogg, now: time.now, timers: time.timers });
+  await source.current();
+  await time.advance(6 * 60_000);
+  let answer = null;
+  source.current().then((value) => { answer = value; });
+  await time.advance(4_900);
+  assert.equal(answer, null);
+  await time.advance(200);
+  assert.deepEqual([answer.data.n, answer.stale], [1, true]);
   source.stop();
 });
 
@@ -196,4 +224,25 @@ test('The roadmap shows task progress', async () => {
   assert.deepEqual(shown.tasks.map((t) => t.bead_status), ['closed', 'closed', 'open', 'open', 'open']);
   assert.equal(body.data.archived.length, 3);
   assert.equal(calls('roadmap').length, 1);
+});
+
+test('The first ticket read after the idle window carries the new data', async () => {
+  let now = Date.now();
+  const made = makeRoot({ tickets: { stdout: JSON.stringify({ ...example('tickets'), data: { ...example('tickets').data, tickets: [] } }) } });
+  const nogg = createNoggClient({ root: made.root, env: stubEnv() });
+  const ticketsSource = createTicketsSource({ nogg, now: () => now });
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets, sessionCheck: fixedSession, deps: { nogg, ticketsSource } });
+  const bound = await server.listen();
+  cleanups.push(async () => {
+    ticketsSource.stop();
+    await server.close();
+    made.remove();
+  });
+  const get = () => send({ port: bound.port, path: '/api/v1/tickets', headers: { Host: `127.0.0.1:${bound.port}` } });
+  assert.deepEqual(JSON.parse((await get()).body).data.tickets, []);
+  writeFileSync(join(made.root, 'stub.json'), '{}'); // the shared example: a board with tickets
+  now += 6 * 60_000; // nobody looked for six minutes
+  const body = JSON.parse((await get()).body);
+  assert.deepEqual(body.data, example('tickets').data);
+  assert.equal(body.stale, false);
 });

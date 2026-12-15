@@ -20,6 +20,8 @@ export const GRAPH_MS = 60_000;
 export const RELEASE_MS = 120_000;
 export const CAPABILITIES_MS = 60_000;
 export const IDLE_MS = 5 * 60_000;
+/** How long `current()` waits for the read it starts after an idle period (Decision 5). */
+export const WAKE_WAIT_MS = 5_000;
 
 /**
  * @typedef {object} Snapshot
@@ -40,7 +42,7 @@ export const IDLE_MS = 5 * 60_000;
  * @param {{setTimeout: typeof setTimeout, clearTimeout: typeof clearTimeout}} [deps.timers]
  */
 export function createRefresher({
-  nogg, verb, intervalMs, now = Date.now, idleMs = IDLE_MS, timers = { setTimeout, clearTimeout },
+  nogg, verb, intervalMs, now = Date.now, idleMs = IDLE_MS, wakeWaitMs = WAKE_WAIT_MS, timers = { setTimeout, clearTimeout },
 }) {
   let lastSeen = null;   // when a browser last asked
   let good = null;       // {at, data}: the last successful read
@@ -82,6 +84,19 @@ export function createRefresher({
     return inflight;
   }
 
+  /** Wait for the read in progress up to `wakeWaitMs`; past it, the old snapshot marked stale. */
+  async function waitBounded(read) {
+    let bound;
+    const late = new Promise((resolve) => {
+      bound = timers.setTimeout(() => resolve(true), wakeWaitMs);
+      bound.unref?.();
+    });
+    const timedOut = await Promise.race([read.then(() => false), late]);
+    timers.clearTimeout(bound);
+    const shown = snapshot();
+    return timedOut && shown ? { ...shown, stale: true } : shown;
+  }
+
   function snapshot() {
     if (good === null && failure === null) return null;
     return { at: good?.at ?? null, data: good?.data ?? null, stale: failure !== null, error: failure };
@@ -96,9 +111,11 @@ export function createRefresher({
      */
     async current() {
       lastSeen = now();
+      const old = good !== null && now() - good.at > idleMs; // nobody looked for a while
       if (!stopped && due()) refresh();
       else if (!timer && !inflight) schedule();
       if (good === null && inflight) await inflight;
+      else if (old && inflight) return waitBounded(inflight);
       return snapshot();
     },
     /**
