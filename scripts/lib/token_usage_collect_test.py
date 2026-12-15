@@ -550,6 +550,28 @@ class DoltCollectionTests(unittest.TestCase):
         beats = store.query("SELECT COUNT(*) AS n FROM current_lifecycle_events WHERE event_id='liveness'")
         self.assertEqual(int(beats[0]['n']), 1)
 
+    def test_a_multi_pass_backlog_imports_exactly_once(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        transcript = tmp / 'conv.jsonl'
+        transcript.write_text(''.join(claude_line(f'm{i}', 'claude-a', '2026-10-11T10:30:00.000Z') + '\n'
+                                      for i in range(120)))
+        store = Store(tmp, lambda _: {'state_dir': str(tmp / 'state')})
+        collector = tc.Collector(store)
+        target = {'record': record('a', T0, state='stopped', ended_at=T1), 'live': False,
+                  'segments': [('seg-a', T0)], 'source': {'runtime': 'claude', 'id': 'conv', 'path': str(transcript)}}
+        backlog = collector.collect([target], now=NOW, budget_seconds=0)['spooled_batches']
+        self.assertEqual(backlog, 3)
+        passes = 0
+        while collector.pending()['spooled_batches'] and passes < 20:
+            collector.collect([target], now=NOW, budget_seconds=4)  # a short pass: about one batch each
+            passes += 1
+        self.assertEqual(collector.pending()['spooled_batches'], 0)
+        rows = lambda: int(store.query('SELECT COUNT(*) AS n FROM usage_events')[0]['n'])
+        self.assertEqual(rows(), 120)
+        collector.collect([target], now=NOW, budget_seconds=20)  # a re-run adds no rows
+        self.assertEqual(rows(), 120)
+
 
 if __name__ == '__main__':
     unittest.main()

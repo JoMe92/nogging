@@ -7996,7 +7996,10 @@ def usage_context():
     collector = read(state / "collector/status.json")
     spool = state / "collector/spool"
     quarantine = state / "collector/quarantine"
+    oldest, age = usage_spool_oldest(spool)
     pending = {"spooled_batches": len(list(spool.glob("*.json"))) if spool.is_dir() else 0,
+               "oldest_pending_at": oldest.isoformat().replace("+00:00", "Z") if oldest else None,
+               "oldest_pending_age_seconds": age,
                "quarantined_batches": len(list(quarantine.glob("*.json"))) if quarantine.is_dir() else 0,
                "last_collection_at": collector.get("last_collection_at"),
                "last_success_at": collector.get("last_success_at"),
@@ -8192,7 +8195,10 @@ def token_usage_command(args):
             print(f"  project {doc['project_id'] or '-'}  device {device or '-'}  schema {doc['schema_version'] or '-'}")
             print("  current facts: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
             print(f"  collection: last {pending['last_collection_at'] or 'never'}, last success "
-                  f"{pending['last_success_at'] or 'never'}, pending {pending['spooled_batches']}, "
+                  f"{pending['last_success_at'] or 'never'}, pending {pending['spooled_batches']}"
+                  + (f" (oldest {pending['oldest_pending_at']}, waiting "
+                     f"{usage_age_text(pending['oldest_pending_age_seconds'])})"
+                     if pending.get("oldest_pending_at") else "") + ", "
                   f"quarantined {pending['quarantined_batches']}"
                   + (f", error: {pending['last_error']}" if pending.get("last_error") else ""))
             print(f"  sync: {sync.get('state')}" + (f", last success {sync['last_success_at']}"
@@ -13020,6 +13026,38 @@ def reconciled_state(rec, live):
     if state in SESSION_ACTIVE_STATES and rec.get("name") not in live:
         return "failed"
     return state
+USAGE_STALL_WARN_SECONDS = 24 * 3600
+def usage_spool_oldest(spool):
+    """(UTC time, age in whole seconds) of the oldest pending spool batch, from
+    its time_ns file-name prefix; (None, None) when nothing is pending."""
+    try:
+        names = sorted(p.name for p in Path(spool).glob("*.json"))
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            when = dt.datetime.fromtimestamp(int(name.split("-", 1)[0]) / 1e9, dt.timezone.utc)
+        except (ValueError, OverflowError, OSError):
+            continue
+        return when, max(0, int((dt.datetime.now(dt.timezone.utc) - when).total_seconds()))
+    return None, None
+def usage_age_text(seconds):
+    hours = seconds // 3600
+    return f"{hours // 24}d {hours % 24}h" if hours >= 24 else f"{hours}h {seconds % 3600 // 60}m"
+def usage_collection_warnings():
+    """WARN when the oldest spooled usage batch has waited past 24 hours: the
+    import is stalled and usage reports undercount. Read-only."""
+    try:
+        state = Path(canonical_repository_state(ROOT)["state_dir"]) / "token-usage/collector"
+    except (KeyError, RuntimeError, ToolError):
+        return []
+    oldest, age = usage_spool_oldest(state / "spool")
+    if age is None or age <= USAGE_STALL_WARN_SECONDS:
+        return []
+    count = len(list((state / "spool").glob("*.json")))
+    return [f"usage import stalled: the oldest of {count} spooled batch(es) has waited {usage_age_text(age)} "
+            f"(since {oldest.isoformat(timespec='seconds').replace('+00:00', 'Z')}); usage reports undercount "
+            "until it imports — run `nogg token-usage collect` and check `nogg token-usage status`"]
 def usage_collection_notes():
     """Advisory usage-collection health from the local collector status file:
     a store outage, pending spool or quarantined conflicts. Never a FAIL, and
@@ -13038,8 +13076,11 @@ def usage_collection_notes():
         notes.append(f"usage collection: {status['last_error']} (last pass {status.get('last_collection_at')}, "
                      f"last success {status.get('last_success_at') or 'never'}); facts stay spooled and import "
                      "on the next host pass")
-    if status.get("spooled_batches"):
-        notes.append(f"usage collection: {status['spooled_batches']} spooled batch(es) pending import under {state}/spool")
+    oldest, age = usage_spool_oldest(state / "spool")
+    spooled = len(list((state / "spool").glob("*.json"))) if (state / "spool").is_dir() else 0
+    if spooled and (age is None or age <= USAGE_STALL_WARN_SECONDS):
+        notes.append(f"usage collection: {spooled} spooled batch(es) pending import under {state}/spool"
+                     + (f", oldest waiting {usage_age_text(age)}" if age is not None else ""))
     if status.get("quarantined_batches"):
         notes.append(f"usage collection: {status['quarantined_batches']} conflicting batch(es) retained under "
                      f"{state}/quarantine for owner review; they are never imported automatically")
@@ -19485,6 +19526,7 @@ def doctor(audit=False, with_recover=False, with_sandbox=False, refuse_task_form
         warnings.append(ci_line[1])
     nightly_warnings, nightly_notes = test_nightly_diagnostics()
     warnings.extend(nightly_warnings)
+    warnings.extend(usage_collection_warnings())
     for name, ok in checks: print(f"{'OK' if ok else 'FAIL'}  {name}")
     # Warnings are advisory (a committed-but-open Bead and the like): shown
     # distinctly from FAIL, and they never change doctor's exit code.
