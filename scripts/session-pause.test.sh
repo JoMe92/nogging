@@ -36,6 +36,7 @@ json.dump({"name": name, "role": role, "agent": "claude", "state": "running", "p
            "session_pid": int(pid), "session_pid_start": start, "session_pid_ns": ns,
            "launcher_pid_ns": os.readlink("/proc/self/ns/pid"),
            "started_at": "2026-12-15T10:00:00+00:00", "working_dir": "/nonexistent"}, open(path, "w"))
+os.chmod(path, 0o644)  # a host-owned record nobody else may write
 PY
 }
 record sf-host lead "$keeper"
@@ -76,7 +77,25 @@ for env_name in "" "NOGG_SESSION_NAME=sf-ghost"; do
 done
 [[ "$(snap)" == "$before" ]] && ok "refusals wrote nothing" || { echo "  wrote: $(snap)" >"$work/out"; bad "a refusal wrote state"; }
 fenced "$nogg" loop list >"$work/out" 2>&1 && ok "foreign namespace: loop list answers" || bad "loop list"
-fenced timeout 120 "$nogg" loop tick >"$work/out" 2>&1 || true
-if grep -qE "not the host's|cannot be read" "$work/out"; then bad "loop tick refused by the namespace rule"
-else ok "loop tick is not refused by the namespace rule"; fi
+# A planted record: its session process is the caller itself, live and verifiable, and its
+# launcher namespace the foreign one; a world-writable file in the store must not vouch.
+plant="$state/sessions/sf-planted.json"
+if fenced python3 - "$plant" "$nogg" >"$work/out" 2>&1 <<'PY'
+import json, os, sys
+path, nogg = sys.argv[1:3]
+pid = int(os.readlink("/proc/self"))  # the host-visible PID this process keeps across exec
+start = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[19]
+ns = os.readlink("/proc/self/ns/pid")
+json.dump({"name": "sf-planted", "role": "lead", "agent": "claude", "state": "running",
+           "session_pid": pid, "session_pid_start": start, "session_pid_ns": ns,
+           "launcher_pid_ns": ns, "started_at": "2026-12-15T10:00:00+00:00"}, open(path, "w"))
+os.chmod(path, 0o666)
+os.execv(nogg, [nogg, "pause", "--days", "1"])
+PY
+then bad "a planted world-writable record admitted a foreign-namespace caller"
+elif grep -qF "not the host's" "$work/out" && [[ ! -f "$state/pause.json" ]]; then ok "a planted record naming the caller and its namespace is refused"
+else bad "planted record refusal text"; fi
+rm -f "$plant"
+if fenced timeout 120 "$nogg" loop tick >"$work/out" 2>&1; then ok "foreign namespace: the timer's loop tick succeeds"
+else bad "loop tick failed (exit $?)"; fi
 exit "$fail"

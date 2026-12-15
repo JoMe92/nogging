@@ -91,7 +91,8 @@ rm "$root/.nogging/state/sessions/sf-trusted.json"
 # A live host launch (a keeper process its record verifies) vouches for this namespace, so the
 # operator below passes even when the suite itself runs fenced.
 sleep 600 & keeper=$!
-trap 'kill "$keeper" 2>/dev/null; chmod -R u+rwx "$work" 2>/dev/null || true; rm -f "$out" "$err"; rm -r "$work"' EXIT
+previous_trap=$(trap -p EXIT | sed -E "s/^trap -- '(.*)' EXIT\$/\1/")
+trap "kill $keeper 2>/dev/null; $previous_trap" EXIT  # chained: the keeper first, then the cleanup
 python3 - "$root/.nogging/state/sessions/sf-host.json" "$keeper" <<'PY'
 import json, os, sys
 path, pid = sys.argv[1:3]
@@ -100,6 +101,7 @@ ns = os.readlink("/proc/self/ns/pid")
 json.dump({"name": "sf-host", "role": "lead", "agent": "claude", "state": "running", "profile": "restricted",
            "session_pid": int(pid), "session_pid_start": start, "session_pid_ns": ns, "launcher_pid_ns": ns,
            "started_at": "2026-10-11T10:00:00+00:00", "working_dir": "/nonexistent"}, open(path, "w"))
+os.chmod(path, 0o644)  # a host-owned record nobody else may write
 PY
 if unshare --user --map-current-user --pid --fork true 2>/dev/null; then
   if env -u NOGG_SESSION_NAME unshare --user --map-current-user --pid --fork "$nogg" token-usage sync >"$out" 2>&1; then
