@@ -90,12 +90,14 @@ class ChatCliTests(unittest.TestCase):
         for record in self.records:
             (directory / f"{record['name']}.json").write_text(json.dumps(record))
 
-    def chat(self, name: str, cursor: int | None = None) -> tuple[int, dict]:
+    def chat(self, name: str, cursor: int | None = None, before: str | None = None) -> tuple[int, dict]:
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "CODEX_HOME": str(self.home / ".codex"),
                "NOGGING_ROOT": str(self.work), "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
         args = [str(self.work / "scripts" / "nogg"), "api", "chat", name]
         if cursor is not None:
             args += ["--cursor", str(cursor)]
+        if before is not None:
+            args += ["--before", before]
         done = subprocess.run(args, cwd=self.work, env=env, capture_output=True, text=True, timeout=60)
         return done.returncode, json.loads(done.stdout)
 
@@ -134,6 +136,19 @@ class ChatCliTests(unittest.TestCase):
                 self.assertEqual(again["data"]["messages"], [])
                 _, stale = self.chat(name, gap["data"]["cursor"] + 10_000)
                 self.assertTrue(stale["data"]["reset"])
+        self.assert_no_session_action()
+
+    def test_history_pages_through_the_cli_and_refuses_bad_boundaries(self):
+        name = self.add("claude", "lead", 70)
+        _, snap = self.chat(name)
+        last = snap["data"]["messages"][-1]["cursor"]
+        code, page = self.chat(name, before=str(last - 1))
+        self.assertEqual(code, 0, page)
+        self.assertTrue(page["data"]["page"])
+        self.assertEqual([m["text"] for m in page["data"]["messages"]], [f"{name} message {n}" for n in range(2)])
+        for bad in ("-1", "01", "x"):
+            code, refused = self.chat(name, before=bad)
+            self.assertEqual((code, refused["error"]["code"]), (1, "bad_cursor"))
         self.assert_no_session_action()
 
     def test_unsupported_sources_are_refused_without_transcript_data(self):

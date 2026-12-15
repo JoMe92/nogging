@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
+import { createChatHistory } from '../web/chat-history.js';
 import { chatAtBottom, chatCursorKey, createChatPanel, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
@@ -159,6 +160,9 @@ test('the transcript route is authenticated and read-only', () => {
   assert.deepEqual(chatRoute.match('/api/v1/chat/nogg-orchestrator-codex/events'), {
     name: 'nogg-orchestrator-codex', events: true,
   });
+  assert.deepEqual(chatRoute.match('/api/v1/chat/nogg-orchestrator-codex/history'), {
+    name: 'nogg-orchestrator-codex', events: false, history: true,
+  });
   for (const path of ['/api/v1/chat/../x', '/api/v1/chat/a/b/c', '/api/v1/chat/-bad', '/api/v1/chat/x/send']) {
     assert.equal(chatRoute.match(path), null, path);
   }
@@ -209,6 +213,22 @@ test('unrecorded sessions and invalid cursors return bounded errors', async () =
   assert.equal(badCursor.status, 400);
   const duplicateCursor = await send({ ...endpoint, path: '/api/v1/chat/not-recorded/events?cursor=1&cursor=2' });
   assert.equal(duplicateCursor.status, 400);
+});
+
+test('TASK-CCU-004: history pages call only nogg api chat --before and refuse invalid boundaries', async () => {
+  const calls = [];
+  const page = { page: true, identity: { session: 'nogg-orchestrator-claude', agent: 'claude', conversation: 'c' },
+    before: 500, older: 120, messages: [{ cursor: 300, sender: 'owner', text: 'older' }] };
+  const endpoint = await serverFor({ authorized: true, call: async (verb, args) => { calls.push([verb, args]); return page; } });
+  const ok = await send({ ...endpoint, path: '/api/v1/chat/nogg-orchestrator-claude/history?before=500' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(JSON.parse(ok.body).data, page);
+  for (const query of ['', '?before=-1', '?before=01', '?before=1&before=2', '?before=99999999999999999']) {
+    const refused = await send({ ...endpoint, path: '/api/v1/chat/nogg-orchestrator-claude/history' + query });
+    assert.equal(refused.status, 400, query);
+    assert.equal(JSON.parse(refused.body).error.code, 'bad_cursor');
+  }
+  assert.deepEqual(calls, [['chat', ['nogg-orchestrator-claude', '--before', '500']]]);
 });
 
 test('chat polling pauses while hidden and refreshes when the document becomes visible', async () => {
@@ -820,4 +840,176 @@ test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead
     document.addEventListener = old.add;
     document.removeEventListener = old.remove;
   }
+});
+
+// --- TASK-CCU-004: history pages and gap recovery ---------------------------------------------
+
+/** A synthetic transcript served with the API's semantics: messages at cursors 10, 20, …; a
+ * snapshot holds the newest `window`, a page the newest `size` at or below `before`. */
+function fakeTranscript(count, { window = 100, size = 50 } = {}) {
+  const all = Array.from({ length: count }, (_, i) => ({ cursor: (i + 1) * 10, sender: i % 2 ? 'owner' : 'agent', text: `m${i}` }));
+  const identity = { session: 'nogg-orchestrator-x', agent: 'claude', conversation: 'c-1' };
+  return {
+    all, identity,
+    add(n) { for (let i = 0; i < n; i += 1) all.push({ cursor: (all.length + 1) * 10, sender: 'agent', text: `m${all.length}` }); },
+    snapshot() {
+      const messages = all.slice(-window);
+      return { identity, first: all[0] ?? null, latest: all.at(-1) ?? null, messages, cursor: all.at(-1)?.cursor ?? 0,
+        floor: messages[0]?.cursor ?? 0, older: all.length > window ? all.at(-window - 1).cursor : null, truncated: all.length > window };
+    },
+    events(cursor) {
+      const snap = this.snapshot();
+      if (cursor > snap.cursor) return { reset: true, gap: false, ...snap };
+      if (snap.older !== null && cursor < snap.older) return { reset: false, gap: true, ...snap };
+      return { reset: false, gap: false, identity, messages: all.filter((m) => m.cursor > cursor), cursor: snap.cursor, floor: snap.floor };
+    },
+    page(before) {
+      const below = all.filter((m) => m.cursor <= before);
+      const messages = below.slice(-size);
+      return { page: true, identity, before, older: below.length > size ? below.at(-size - 1).cursor : null, messages };
+    },
+  };
+}
+
+test('TASK-CCU-004: the history model orders by cursor, suppresses duplicates and ignores invalid cursors', () => {
+  const history = createChatHistory();
+  history.snapshot({ messages: [{ cursor: 30, sender: 'agent', text: 'c' }, { cursor: 10, sender: 'owner', text: 'a' }], cursor: 30, older: 5 });
+  history.resume({ messages: [{ cursor: 30, sender: 'agent', text: 'c' }, { cursor: 40, sender: 'agent', text: 'd' },
+    { cursor: -1, sender: 'agent', text: 'bad' }, { cursor: 1.5, sender: 'agent', text: 'bad' }, { cursor: 50, sender: 'system', text: 'bad' }], cursor: 40 });
+  history.resume({ messages: [{ cursor: 40, sender: 'agent', text: 'd' }, { cursor: 20, sender: 'owner', text: 'late' }], cursor: 40 });
+  assert.deepEqual(history.messages.map((m) => m.text), ['a', 'c', 'd'], 'a resume never inserts below its cursor or twice');
+  history.page(null, { page: true, older: null, messages: [{ cursor: 5, sender: 'owner', text: 'zero' }, { cursor: 10, sender: 'owner', text: 'a' },
+    { cursor: 99, sender: 'agent', text: 'above the boundary' }] });
+  assert.deepEqual(history.messages.map((m) => m.cursor), [5, 10, 30, 40]);
+  assert.equal(history.older, null);
+  assert.equal(history.cursor, 40);
+});
+
+test('TASK-CCU-004: a gap holds the unread limit until its pages fill it; memory stays bounded', () => {
+  const history = createChatHistory({ max: 4 });
+  history.snapshot({ messages: [{ cursor: 10, sender: 'agent', text: 'a' }], cursor: 10, older: null });
+  history.resume({ gap: true, older: 60, messages: [{ cursor: 70, sender: 'agent', text: 'g' }], cursor: 70 });
+  assert.deepEqual(history.gaps, [{ after: 10, before: 60 }]);
+  assert.equal(history.readLimit(10), 10, 'no read past the start of a missing range');
+  history.page(history.gaps[0], { page: true, older: 40, messages: [{ cursor: 50, sender: 'agent', text: 'e' }, { cursor: 60, sender: 'agent', text: 'f' }] });
+  assert.deepEqual(history.gaps, [{ after: 10, before: 40 }]);
+  history.page(history.gaps[0], { page: true, older: 5, messages: [{ cursor: 20, sender: 'agent', text: 'b' }, { cursor: 40, sender: 'agent', text: 'd' }] });
+  assert.deepEqual(history.gaps, []);
+  assert.equal(history.readLimit(10), Infinity);
+  assert.deepEqual(history.messages.map((m) => m.cursor), [40, 50, 60, 70], 'newer reads push the oldest out');
+  assert.equal(history.older, 20, 'what was pushed out stays reachable as older history');
+  history.page(null, { page: true, older: null, messages: [{ cursor: 10, sender: 'agent', text: 'a' }, { cursor: 20, sender: 'agent', text: 'b' }] });
+  assert.deepEqual(history.messages.map((m) => m.cursor), [10, 20, 40, 50]);
+  assert.deepEqual(history.gaps, [{ after: 50, before: 70 }], 'an older page pushes the newest out into a loadable gap');
+});
+
+test('TASK-CCU-004: Load older pages back through a multi-page transcript to its first message, in order', async () => {
+  const source = fakeTranscript(237);
+  const requested = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: null,
+    loadPage: async (before) => { requested.push(before); return source.page(before); } });
+  panel.apply(source.snapshot());
+  assert.equal(panel.messages.length, 100);
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 1);
+  while (panel.older !== null) assert.equal(await panel.loadOlder(), true);
+  assert.deepEqual(panel.messages.map((m) => m.text), source.all.map((m) => m.text));
+  assert.equal(requested.length, 3);
+  assert.equal(findAll(panel.node, hasCls('chat-history-start')).length, 1);
+  assert.equal(new Set(panel.messages.map((m) => m.cursor)).size, 237);
+});
+
+test('TASK-CCU-004: a reconnect across a gap recovers the missed range once before anything is marked read', async () => {
+  const source = fakeTranscript(30);
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => true,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const seen = panel.requestCursor;
+  source.add(180);
+  panel.apply(source.events(seen));
+  assert.ok(panel.gaps.length, 'the missed range is recorded, not skipped');
+  panel.markRead();
+  assert.equal(panel.cursor, seen, 'mark read stops at the start of the missing range');
+  source.add(3);
+  panel.apply(source.events(panel.requestCursor));
+  assert.equal(await panel.recover(), true);
+  assert.deepEqual(panel.gaps, []);
+  assert.deepEqual(panel.messages.filter((m) => m.cursor > seen).map((m) => m.text), source.all.filter((m) => m.cursor > seen).map((m) => m.text));
+  panel.apply(source.events(panel.requestCursor));
+  assert.equal(new Set(panel.messages.map((m) => m.cursor)).size, panel.messages.length, 'newer messages arrive once');
+  panel.markRead();
+  assert.equal(panel.cursor, source.all.at(-1).cursor);
+  assert.ok(reads.every((cursor, i) => i === 0 || cursor >= reads[i - 1]));
+});
+
+test('TASK-CCU-004: a failed or reset page shows a source error and never advances past the gap', async () => {
+  const source = fakeTranscript(10);
+  let fail = true;
+  const panel = createChatPanel({ identity: source.identity, readCursor: null,
+    loadPage: async (before) => { if (fail) throw new Error('the recorded conversation cannot be read safely'); return source.page(before); } });
+  panel.apply(source.snapshot());
+  const seen = panel.requestCursor;
+  source.add(150);
+  panel.apply(source.events(seen));
+  assert.equal(await panel.recover(), false);
+  assert.match(textOf(panel.node), /cannot be read safely/);
+  assert.equal(findAll(panel.node, hasCls('chat-gap')).length, 1);
+  panel.markRead();
+  assert.equal(panel.cursor, seen);
+  fail = false;
+  assert.equal(await panel.recover(), true);
+  assert.equal(findAll(panel.node, hasCls('chat-gap')).length, 0);
+  const shrunk = fakeTranscript(2);
+  const reset = createChatPanel({ identity: shrunk.identity, readCursor: null,
+    loadPage: async () => ({ reset: true, ...shrunk.snapshot() }) });
+  reset.apply({ ...fakeTranscript(150).snapshot() });
+  assert.equal(await reset.loadOlder(), false);
+  assert.deepEqual(reset.messages.map((m) => m.text), ['m0', 'm1'], 'a reset page replaces the stale window');
+});
+
+test('TASK-CCU-004: a gap answer in the view reads history pages and keeps the source error visible until it completes', async () => {
+  const source = fakeTranscript(20);
+  const first = source.snapshot();
+  source.add(150);
+  let pages = 'fail';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path.includes('/history?')) {
+      return pages === 'fail' ? chatError(503, 'transcript_unavailable') : chatOk(source.page(Number(path.split('before=')[1])));
+    }
+    if (path.includes('/events?')) return chatOk(source.events(Number(path.split('cursor=')[1])));
+    return chatOk(first);
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.ok(run.calls.some((path) => /\/history\?before=\d+$/.test(path)));
+    assert.deepEqual(run.states(), ['unavailable']);
+    assert.match(textOf(run.container), /Verpasste Nachrichten/);
+    pages = 'ok';
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    await run.settle();
+    assert.deepEqual(run.states(), []);
+    assert.equal(findAll(run.container, hasCls('chat-gap')).length, 0);
+  } finally { run.restore(); }
+});
+
+test('TASK-CCU-004: after a reload, a stored read cursor below the snapshot stops at the unseen range', async () => {
+  const source = fakeTranscript(300);
+  const stored = source.all[9].cursor;
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: stored, isPhone: () => true,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  assert.deepEqual(panel.gaps, [{ after: stored, before: source.snapshot().older }]);
+  assert.equal(findAll(panel.node, hasCls('chat-gap')).length, 1, 'the unseen range is rendered as a gap');
+  await click(findAll(panel.node, (n) => n.tag === 'button' && textOf(n) === 'Neueste Nachricht als gelesen markieren')[0]);
+  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 100; panel.pane.scrollTop = 0;
+  for (const listener of panel.pane.listeners.scroll ?? []) listener({});
+  assert.equal(panel.cursor, stored, 'mark read and phone follow stop at the gap');
+  assert.ok(reads.every((cursor) => cursor <= stored));
+  assert.equal(await panel.recover(), true);
+  panel.markRead();
+  assert.equal(panel.cursor, source.all.at(-1).cursor);
+  assert.deepEqual(panel.messages.filter((m) => m.cursor > stored).map((m) => m.text), source.all.slice(10).map((m) => m.text));
 });

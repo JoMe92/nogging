@@ -10697,7 +10697,7 @@ def console_ticket_link(ticket, change, via, session):
                          change_exists=exists)
     return ct.link_ticket(facts, ct.LinkEffects(labels=labels,
                                                 note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via)))
-def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
+def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = console_api_modules()
@@ -10774,7 +10774,11 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
                 if not isinstance(cursor, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", cursor):
                     raise chat.ChatUnavailable("bad_cursor")
                 cursor = int(cursor)
-            data = chat.chat_data(records, name, cursor=cursor, home=Path.home(), codex_home=codex_home(),
+            if before is not None:
+                if not isinstance(before, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", before):
+                    raise chat.ChatUnavailable("bad_cursor")
+                before = int(before)
+            data = chat.chat_data(records, name, cursor=cursor, before=before, home=Path.home(), codex_home=codex_home(),
                                  redact=redact, scrub_secrets=signals.scrub_secrets)
         except chat.ChatUnavailable as refused:
             messages = {
@@ -10852,10 +10856,10 @@ def console_loops_data(api, signals):
     config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
     entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
     return api.loops_data(entries, redact, signals.scrub_secrets)
-def console_api_command(verb, name=None, lines=None, extra=None, cursor=None):
+def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
     """Convert source failures to the API's one-document error contract."""
     try:
-        return _console_api_command(verb, name, lines, extra, cursor)
+        return _console_api_command(verb, name, lines, extra, cursor, before)
     except Exception as exc:
         api = console_api_modules()
         import session_signals as signals
@@ -20624,6 +20628,7 @@ def main():
     api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
+    api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
     api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
     bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
@@ -21171,7 +21176,7 @@ def main():
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
-    if args.command == "api" and args.cursor is not None and args.verb != "chat":
+    if args.command == "api" and (args.cursor is not None or args.before is not None) and args.verb != "chat":
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
@@ -21206,7 +21211,7 @@ def main():
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
-        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor)
+        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor, args.before)
         if code:
             sys.exit(code)
     elif args.command == "ticket":
