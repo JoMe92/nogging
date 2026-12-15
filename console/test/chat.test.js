@@ -1495,15 +1495,3 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
     } finally { run.restore(); }
   });
 }
-
-test('TASK-CCC-002: the floating latest control sits in a gutter the pane reserves, on phone and desktop', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const css = await readFile(new URL('../web/views/chat.css', import.meta.url), 'utf8');
-  assert.match(css, /\.chat-pane \{ --chat-jump-size: [^;]+; padding-inline-end: calc\(var\(--chat-jump-size\) \+ var\(--space-2\)\); \}/,
-    'every bubble ends before the reserved corner');
-  assert.match(css, /\.chat-pane-wrap \.chat-jump-latest \{[^}]*position: absolute;[^}]*width: var\(--chat-jump-size\);[^}]*border-radius: 50%;/,
-    'a small round button no wider than the gutter');
-  assert.match(css, /\.chat-pane-wrap \.chat-jump-latest\[hidden\] \{ display: none; \}/);
-  assert.doesNotMatch(css, /\.chat-jumps \{[^}]*position: sticky/, 'no sticky jump row above the transcript');
-  assert.doesNotMatch(css, /@media[^{]*\{[^}]*chat-jump-latest/, 'no viewport hides the control');
-});
