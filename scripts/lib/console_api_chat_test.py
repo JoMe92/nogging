@@ -288,6 +288,74 @@ class ChatApiTests(unittest.TestCase):
         self.assertLessEqual(max(len(m["text"].encode()) for m in data["messages"]), chat.MAX_MESSAGE_BYTES)
 
 
+class ChatSourceTimeTests(unittest.TestCase):
+    """TASK-CCU-005: each supported adapter carries the recorded source time, or none."""
+
+    def test_source_time_normalizes_recorded_values_and_refuses_guesses(self):
+        self.assertEqual(chat.source_time("2026-12-14T20:01:02.345Z"), "2026-12-14T20:01:02.345Z")
+        self.assertEqual(chat.source_time("2026-12-14T21:01:02+01:00"), "2026-12-14T20:01:02.000Z")
+        self.assertEqual(chat.source_time(1797278462345), "2026-12-14T20:01:02.345Z")
+        for value in (None, "", "yesterday", "2026-12-14T20:01:02", True, -1, 10 ** 15, "x" * 80, [], {}):
+            self.assertIsNone(chat.source_time(value), value)
+        self.assertEqual(chat.source_time(None, "bad", "2026-01-01T00:00:00Z"), "2026-01-01T00:00:00.000Z")
+
+    def test_each_adapter_keeps_its_row_time(self):
+        stamp = "2026-12-14T20:01:02.345Z"
+        self.assertEqual(chat.claude_message({**claude("user", "hi"), "timestamp": stamp})["time"], stamp)
+        self.assertIsNone(chat.claude_message(claude("assistant", "hi"))["time"])
+        self.assertEqual(chat.codex_message({**codex_user("q"), "timestamp": stamp})["time"], stamp)
+        self.assertEqual(chat.codex_message({**codex_assistant("a"), "timestamp": stamp})["time"], stamp)
+        self.assertIsNone(chat.codex_message(codex_user("q"))["time"])
+        self.assertEqual(chat.pi_message({**pi_msg("user", "p"), "timestamp": stamp})["time"], stamp)
+        nested = pi_msg("assistant", "p")
+        nested["message"]["timestamp"] = 1797278462345
+        self.assertEqual(chat.pi_message(nested)["time"], stamp)
+        self.assertIsNone(chat.pi_message(pi_msg("user", "p"))["time"])
+
+    def test_times_survive_snapshot_resume_and_pages_for_every_runtime(self):
+        with tempfile.TemporaryDirectory(prefix="nogg-chat-time-") as temp:
+            home = Path(temp)
+            stamps = [f"2026-12-14T20:00:{index:02d}.000Z" for index in range(3)]
+            claude_path = home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            claude_path.parent.mkdir(parents=True)
+            claude_path.write_bytes(row({**claude("user", "c0"), "timestamp": stamps[0]})
+                                    + row({**claude("assistant", "c1"), "timestamp": stamps[1]})
+                                    + row(claude("user", "c2")))
+            rollout = home / ".codex" / "sessions" / "2026" / "12" / "14" / f"rollout-{CODEX_ID}.jsonl"
+            rollout.parent.mkdir(parents=True)
+            rollout.write_bytes(row(codex_meta(CODEX_ID)) + row({**codex_user("x0"), "timestamp": stamps[0]})
+                                + row({**codex_assistant("x1"), "timestamp": stamps[1]}) + row(codex_user("x2")))
+            pi_dir = home / ".pi" / "agent" / "sessions" / "--tmp-project--"
+            pi_dir.mkdir(parents=True)
+            pi_path = pi_dir / f"2026-12-14T20-00-00-000Z_{PI_ID}.jsonl"
+            pi_path.write_bytes(row({"type": "session", "id": PI_ID, "cwd": "/tmp/project"})
+                                + row({**pi_msg("user", "p0"), "timestamp": stamps[0]})
+                                + row({**pi_msg("assistant", "p1"), "timestamp": stamps[1]}) + row(pi_msg("user", "p2")))
+            records = [
+                {"name": "o-claude", "role": "orchestrator", "agent": "claude", "working_dir": "/tmp/project",
+                 "claude_session_id": CLAUDE_ID},
+                {"name": "o-codex", "role": "orchestrator", "agent": "codex", "working_dir": "/tmp/project",
+                 "codex_thread_id": CODEX_ID},
+                {"name": "l-pi", "role": "lead", "agent": "pi", "working_dir": "/tmp/project",
+                 "pi_session_id": PI_ID, "pi_session_file": str(pi_path)},
+            ]
+            expected = [stamps[0], stamps[1], None]
+            for record in records:
+                def read(**kw):
+                    return chat.chat_data(records, record["name"], home=home, codex_home=home / ".codex",
+                                          redact=lambda value: value, scrub_secrets=lambda value: value, **kw)
+                snapshot = read()
+                self.assertEqual([m["time"] for m in snapshot["messages"]], expected, record["agent"])
+                self.assertEqual(snapshot["first"]["time"], stamps[0])
+                self.assertIsNone(snapshot["latest"]["time"])
+                first_cursor = snapshot["messages"][0]["cursor"]
+                resumed = read(cursor=first_cursor)
+                self.assertEqual([m["time"] for m in resumed["messages"]], expected[1:], record["agent"])
+                page = read(before=snapshot["cursor"])
+                self.assertEqual([m["time"] for m in page["messages"]], expected, record["agent"])
+                self.assertEqual(json.loads(json.dumps(page))["messages"][0]["time"], stamps[0])
+
+
 class ChatHistoryPageTests(unittest.TestCase):
     """TASK-CCU-004: bounded pages toward older messages, gap answers and cursor refusals."""
 

@@ -5,7 +5,7 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
 import { createChatHistory } from '../web/chat-history.js';
-import { chatAtBottom, chatCursorKey, createChatPanel, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
+import { chatAtBottom, chatCursorKey, createChatPanel, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
@@ -846,12 +846,15 @@ test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead
 
 /** A synthetic transcript served with the API's semantics: messages at cursors 10, 20, …; a
  * snapshot holds the newest `window`, a page the newest `size` at or below `before`. */
+/** A source time per cursor; every third message has none, as a transcript without times would. */
+const STAMP_FOR = (cursor) => (cursor % 30 === 0 ? null : new Date(Date.UTC(2026, 11, 14) + cursor * 1000).toISOString());
+
 function fakeTranscript(count, { window = 100, size = 50 } = {}) {
-  const all = Array.from({ length: count }, (_, i) => ({ cursor: (i + 1) * 10, sender: i % 2 ? 'owner' : 'agent', text: `m${i}` }));
+  const all = Array.from({ length: count }, (_, i) => ({ cursor: (i + 1) * 10, sender: i % 2 ? 'owner' : 'agent', text: `m${i}`, time: STAMP_FOR((i + 1) * 10) }));
   const identity = { session: 'nogg-orchestrator-x', agent: 'claude', conversation: 'c-1' };
   return {
     all, identity,
-    add(n) { for (let i = 0; i < n; i += 1) all.push({ cursor: (all.length + 1) * 10, sender: 'agent', text: `m${all.length}` }); },
+    add(n) { for (let i = 0; i < n; i += 1) all.push({ cursor: (all.length + 1) * 10, sender: 'agent', text: `m${all.length}`, time: STAMP_FOR((all.length + 1) * 10) }); },
     snapshot() {
       const messages = all.slice(-window);
       return { identity, first: all[0] ?? null, latest: all.at(-1) ?? null, messages, cursor: all.at(-1)?.cursor ?? 0,
@@ -1012,4 +1015,104 @@ test('TASK-CCU-004: after a reload, a stored read cursor below the snapshot stop
   panel.markRead();
   assert.equal(panel.cursor, source.all.at(-1).cursor);
   assert.deepEqual(panel.messages.filter((m) => m.cursor > stored).map((m) => m.text), source.all.slice(10).map((m) => m.text));
+});
+
+const STAMP = '2026-12-14T20:01:02.345Z';
+const clock = { locale: 'en-GB', timeZone: 'UTC' };
+const bubbles = (root) => findAll(root, (n) => n.tag === 'li' && n.className.includes('chat-message'));
+const byText = (root, label) => findAll(root, (n) => n.tag === 'button' && textOf(n) === label)[0];
+
+test('TASK-CCU-005: bubbles show sender and localized source time; a missing time is labelled unavailable', () => {
+  assert.equal(formatChatTime(STAMP, clock), '14 Dec 2026, 20:01');
+  for (const bad of [null, '', 'yesterday', '2026-12-14T20:01:02', 17e11]) assert.equal(formatChatTime(bad, clock), null);
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 10, clock });
+  const one = { cursor: 10, sender: 'owner', text: 'hello <b>x</b>', time: STAMP };
+  const two = { cursor: 20, sender: 'agent', text: 'reply', time: 'not a time' };
+  panel.apply({ identity, first: one, latest: two, messages: [one, two], cursor: 20, floor: 10 });
+  const [owner, agent] = bubbles(panel.pane);
+  assert.ok(owner.className.includes('chat-message-owner') && agent.className.includes('chat-message-agent'));
+  assert.equal(textOf(findAll(owner, hasCls('chat-message-sender'))[0]), 'Du');
+  const time = findAll(owner, (n) => n.tag === 'time')[0];
+  assert.equal(time.getAttribute('datetime'), STAMP);
+  assert.equal(textOf(time), '14 Dec 2026, 20:01');
+  assert.equal(textOf(findAll(agent, hasCls('chat-message-sender'))[0]), 'Pi');
+  assert.equal(findAll(agent, (n) => n.tag === 'time').length, 0, 'no time is invented');
+  assert.equal(textOf(findAll(agent, hasCls('is-unavailable'))[0]), 'Zeit nicht verfügbar');
+  assert.equal(findAll(panel.node, (n) => n.tag === 'b').length, 0, 'message content stays inert text');
+  const firstBox = findAll(panel.node, hasCls('chat-first'))[0];
+  const latestBox = findAll(panel.node, hasCls('chat-latest'))[0];
+  assert.match(textOf(firstBox), /Erste Nachricht.*Du.*14 Dec 2026, 20:01.*hello <b>x<\/b>/s);
+  assert.match(textOf(latestBox), /Neueste Nachricht.*Pi.*Zeit nicht verfügbar.*reply/s);
+});
+
+test('TASK-CCU-005: the unread divider precedes the first unread message and is a labelled separator', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 20, clock });
+  const messages = [10, 20, 30, 40].map((cursor) => ({ cursor, sender: 'agent', text: 'm' + cursor, time: STAMP }));
+  panel.apply({ identity, first: messages[0], latest: messages[3], messages, cursor: 40, floor: 10 });
+  const items = panel.pane.children[0].children;
+  const marker = items.findIndex((n) => n.className.includes('chat-unread-marker'));
+  assert.equal(items[marker + 1].getAttribute('data-message-cursor'), '30');
+  assert.equal(items[marker - 1].getAttribute('data-message-cursor'), '20');
+  assert.equal(items[marker].getAttribute('role'), 'separator');
+  assert.equal(items[marker].getAttribute('aria-label'), 'Ungelesene Nachrichten beginnen hier');
+});
+
+test('TASK-CCU-005: sticky jump controls move focus to the start or latest message and announce it', async () => {
+  const source = fakeTranscript(150);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  const start = byText(panel.node, 'Zum Anfang');
+  const latest = byText(panel.node, 'Zur neuesten Nachricht');
+  assert.ok(start.hasAttribute('disabled') && latest.hasAttribute('disabled'), 'nothing to jump to before messages load');
+  panel.apply(source.snapshot());
+  assert.ok(!start.hasAttribute('disabled') && !latest.hasAttribute('disabled'));
+  const nav = findAll(panel.node, (n) => n.tag === 'nav')[0];
+  assert.ok(nav.className.includes('chat-jumps') && nav.getAttribute('aria-label'));
+  for (const item of bubbles(panel.pane)) assert.equal(item.getAttribute('tabindex'), '-1', 'a jump target can take focus');
+  const focused = [];
+  for (const item of bubbles(panel.pane)) item.focus = () => focused.push(item.getAttribute('data-message-cursor'));
+  const scrolls = [];
+  panel.pane.scrollHeight = 900; panel.pane.clientHeight = 100;
+  panel.pane.scrollTo = (value) => scrolls.push(value);
+  await click(start);
+  assert.equal(panel.pane.scrollTop, 0);
+  assert.equal(focused.at(-1), String(panel.messages[0].cursor));
+  assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /ältesten geladenen/);
+  await click(latest);
+  assert.equal(panel.pane.scrollTop, 900);
+  assert.equal(focused.at(-1), String(panel.messages.at(-1).cursor));
+  assert.deepEqual(scrolls.map((s) => s.behavior), ['smooth', 'smooth']);
+  assert.equal(findAll(panel.node, hasCls('chat-jump-status'))[0].getAttribute('role'), 'status');
+  while (panel.older !== null) await panel.loadOlder();
+  for (const item of bubbles(panel.pane)) item.focus = () => {};
+  await click(byText(panel.node, 'Zum Anfang'));
+  assert.match(textOf(findAll(panel.node, hasCls('chat-jump-status'))[0]), /ersten Nachricht des Gesprächs/);
+});
+
+test('TASK-CCU-005: older and newer pages keep the reading anchor, times and unread boundary', async () => {
+  const source = fakeTranscript(180);
+  const readAt = source.all[120].cursor;
+  const panel = createChatPanel({ identity: source.identity, readCursor: readAt, isPhone: () => false, clock,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 5000; panel.pane.scrollTop = 1200;
+  const scrollHeight = Object.getOwnPropertyDescriptor(panel.pane, 'scrollHeight');
+  let grow = 0;
+  Object.defineProperty(panel.pane, 'scrollHeight', { configurable: true, get: () => 5000 + grow });
+  const older = panel.loadOlder();
+  grow = 2000;
+  await older;
+  assert.equal(panel.pane.scrollTop, 3200, 'the same message stays in view after older history arrives');
+  Object.defineProperty(panel.pane, 'scrollHeight', scrollHeight ?? { value: 7000, writable: true });
+  source.add(5);
+  panel.pane.scrollTop = 3200;
+  panel.apply(source.events(panel.requestCursor));
+  assert.equal(panel.pane.scrollTop, 3200, 'a newer page never pulls a reader away from the anchor');
+  assert.equal(panel.cursor, readAt, 'paging never advances the unread boundary');
+  const items = panel.pane.children[0].children;
+  const marker = items.findIndex((n) => n.className.includes('chat-unread-marker'));
+  assert.equal(Number(items[marker + 1].getAttribute('data-message-cursor')), source.all[121].cursor);
+  assert.ok(panel.messages.every((m) => m.time === STAMP_FOR(m.cursor)));
 });

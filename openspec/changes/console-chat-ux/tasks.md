@@ -44,7 +44,7 @@
 
 ## 7. Present a timestamped, navigable transcript
 
-- [ ] TASK-CCU-005 [complex] [~800 loc] The transcript presents sender and source time in readable message bubbles with clear conversation and unread navigation.
+- [x] TASK-CCU-005 [complex] [~800 loc] The transcript presents sender and source time in readable message bubbles with clear conversation and unread navigation.
   Extend the supported transcript adapters and common message response with each message's source timestamp when available. Render owner and agent bubbles as inert text with sender and localized time; label missing source time as unavailable. Keep first/latest message and sender clearly visible, place an unread divider before the first unread message, and provide sticky Jump to start and Jump to latest controls. Preserve the reader's anchor when pages arrive; smoothly follow only when already at the latest message. Meet accessible contrast, visible focus, keyboard and screen-reader status requirements on desktop and phone. Update docs/console.md.
   Tests: small (rendered message sender/time, missing-time label, first/latest summary, unread divider, jump controls, inert content and keyboard/focus behavior); medium (each supported transcript adapter preserves source times through parsing and API responses; paging updates keep the selected reading anchor and unread boundary).
   Check: scripts/lib/console_api_chat_test.py; console/test/chat.test.js; scripts/console-chat.test.sh.

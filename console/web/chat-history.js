@@ -14,9 +14,16 @@ export const MAX_RECOVERY_PAGES = 10;
 
 const whole = (value) => Number.isSafeInteger(value) && value >= 0;
 
+const SOURCE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+
+/** The recorded source time (UTC ISO 8601 from the API), or null: never derived or guessed. */
+export function sourceTime(value) {
+  return typeof value === 'string' && SOURCE_TIME.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
 function clean(item, safeText) {
   if (!item || !whole(item.cursor) || (item.sender !== 'owner' && item.sender !== 'agent')) return null;
-  return { cursor: item.cursor, sender: item.sender, text: safeText(item.text) };
+  return { cursor: item.cursor, sender: item.sender, text: safeText(item.text), time: sourceTime(item.time) };
 }
 
 export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (text) => String(text ?? '') } = {}) {

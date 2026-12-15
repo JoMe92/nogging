@@ -3,7 +3,7 @@
 import { el, clear } from './dom.js';
 import { button, panel } from './components.js';
 import { message as msg } from './messages.js';
-import { createChatHistory, MAX_RECOVERY_PAGES } from './chat-history.js';
+import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
@@ -97,18 +97,36 @@ function senderName(sender, agent) {
   return agentName(agent);
 }
 
-function messageNode(message, agent, unread) {
+/** A source time in the reader's locale and zone, or null when the transcript recorded none. */
+export function formatChatTime(value, { locale, timeZone } = {}) {
+  const time = sourceTime(value);
+  if (!time) return null;
+  try {
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(time));
+  } catch { return null; }
+}
+
+/** Sender and time as one line; a missing source time says so instead of guessing one. */
+function byline(record, agent, clock) {
+  const time = sourceTime(record.time);
+  const shown = time ? formatChatTime(time, clock) : null;
+  return el('p', { class: 'chat-message-meta' },
+    el('span', { class: 'chat-message-sender' }, senderName(record.sender, agent)),
+    shown ? el('time', { class: 'chat-message-time', datetime: time }, shown)
+      : el('span', { class: 'chat-message-time is-unavailable' }, msg('chat.timeUnavailable')));
+}
+
+function messageNode(message, agent, unread, clock) {
   return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : ''),
-    'data-message-cursor': message.cursor },
-  el('p', { class: 'chat-message-sender' }, senderName(message.sender, agent)),
+    'data-message-cursor': message.cursor, tabindex: '-1' },
+  byline(message, agent, clock),
   el('p', { class: 'chat-message-text' }, safeChatText(message.text)));
 }
 
-function summary(label, record, agent, className) {
+function summary(label, record, agent, className, clock) {
   return el('section', { class: 'chat-boundary ' + className },
     el('h3', null, label),
-    record ? el('div', null,
-      el('p', { class: 'chat-message-sender' }, senderName(record.sender, agent)),
+    record ? el('div', null, byline(record, agent, clock),
       el('p', { class: 'chat-boundary-text' }, safeChatText(record.text)))
       : el('p', { class: 'chat-boundary-text' }, msg('chat.noMessages')));
 }
@@ -119,7 +137,7 @@ function summary(label, record, agent, className) {
  * past a range that is known to be missing.
  */
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null }) {
+  loadPage = null, clock = {} }) {
   let cursor = readCursor;
   let first = null;
   let latest = null;
@@ -132,9 +150,34 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const boundaries = el('div', { class: 'chat-boundaries' });
   const pane = el('div', { class: 'chat-pane', tabindex: '0', role: 'region', 'aria-label': msg('chat.paneLabel') });
   const list = el('ol', { class: 'chat-messages' });
+  // TASK-CCU-005: sticky jump controls stay above the scrolling messages; each jump moves focus to
+  // the message it reached and says so in a polite status.
+  const jumpStatus = el('p', { class: 'chat-jump-status', role: 'status', 'aria-live': 'polite' });
+  const jumpStart = button({ label: msg('chat.jumpStart'), variant: 'quiet', disabled: true, class: 'chat-jump-start', on: { click: () => jump('start') } });
+  const jumpLatest = button({ label: msg('chat.jumpLatest'), variant: 'quiet', disabled: true, class: 'chat-jump-latest', on: { click: () => jump('latest') } });
+  const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpLatest, jumpStatus);
   pane.appendChild(list);
   const node = el('div', { class: 'chat-panel' },
-    panel({ title: msg('chat.title'), level: 2, class: 'chat-summary' }, boundaries, unread, markRead, historyStatus), pane);
+    panel({ title: msg('chat.title'), level: 2, class: 'chat-summary' }, boundaries, unread, markRead, historyStatus), jumps, pane);
+
+  function jump(where) {
+    const messages = history.messages;
+    if (!messages.length) { jumpStatus.textContent = msg('chat.noMessages'); return; }
+    const target = where === 'start' ? messages[0] : messages.at(-1);
+    const item = findMessage(target.cursor);
+    if (where === 'start') pane.scrollTo?.({ top: 0, behavior: 'smooth' });
+    else pane.scrollTo?.({ top: pane.scrollHeight, behavior: 'smooth' });
+    pane.scrollTop = where === 'start' ? 0 : pane.scrollHeight;
+    item?.focus?.({ preventScroll: true });
+    jumpStatus.textContent = where === 'start'
+      ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart')
+      : msg('chat.jumpedLatest');
+    if (where === 'latest' && isPhone()) advanceRead(target.cursor);
+  }
+
+  function findMessage(at) {
+    return Array.from(list.children ?? []).find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
+  }
 
   function advanceRead(value = latest?.cursor ?? 0) {
     const target = Math.min(value, history.readLimit(cursor ?? 0));
@@ -157,7 +200,11 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     }) : msg('chat.noUnread');
     markRead.hidden = pending.length === 0;
     clear(boundaries);
-    boundaries.append(summary(msg('chat.first'), first, identity.agent, 'chat-first'), summary(msg('chat.latest'), latest, identity.agent, 'chat-latest'));
+    boundaries.append(summary(msg('chat.first'), first, identity.agent, 'chat-first', clock),
+      summary(msg('chat.latest'), latest, identity.agent, 'chat-latest', clock));
+    for (const control of [jumpStart, jumpLatest]) {
+      if (messages.length) control.removeAttribute('disabled'); else control.setAttribute('disabled', '');
+    }
     clear(list);
     if (history.older !== null) {
       list.appendChild(el('li', { class: 'chat-history-older' }, pageButton(msg('chat.loadOlder'), () => loadOlder())));
@@ -173,10 +220,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) list.appendChild(gapNode(gaps[gapIndex++]));
       const isUnread = message.cursor > (cursor ?? 0);
       if (isUnread && !marked) {
-        list.appendChild(el('li', { class: 'chat-unread-marker', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')));
+        list.appendChild(el('li', { class: 'chat-unread-marker', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')));
         marked = true;
       }
-      list.appendChild(messageNode(message, identity.agent, isUnread));
+      list.appendChild(messageNode(message, identity.agent, isUnread, clock));
     }
     while (gapIndex < gaps.length) list.appendChild(gapNode(gaps[gapIndex++]));
     if (missing && !historyStatus.textContent) historyStatus.textContent = msg('chat.recoveryIncomplete');
