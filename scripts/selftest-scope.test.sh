@@ -95,8 +95,9 @@ rm -f "$only/ran.log"
 rc=0; in_only scripts/test --only scripts/own_test.py >/dev/null 2>&1 || rc=$?
 check "--only runs a *_test.py with python3" test "$(ran "$only")" = "own_test.py "
 rm -f "$only/ran.log"
-rc=0; out=$(in_only scripts/test --only scripts/broken.test.sh 2>&1) || rc=$?
+rc=0; out=$(in_only scripts/test --only scripts/broken.test.sh --timings "$work/fail.tsv" 2>&1) || rc=$?
 check "--only keeps a failure" test "$rc" -eq 1
+check "--timings marks a failed suite" grep -Eq $'\tscripts/broken\\.test\\.sh\tfail$' "$work/fail.tsv"
 rc=0; out=$(in_only scripts/test --only README.md scripts/absent.test.sh ../outside.test.sh 2>&1) || rc=$?
 check "--only exits 0 with nothing runnable" test "$rc" -eq 0
 check "--only reports a path of another kind" grep -q "not runnable: README.md" <<<"$out"
@@ -140,7 +141,7 @@ check "an unknown option is a usage error" test "$rc" -eq 2
 # An option survives test-env.sh, which clears every NOGG_* variable.
 rc=0; in_only scripts/test --only scripts/own.test.sh --timings "$work/t.tsv" >/dev/null 2>&1 || rc=$?
 check "--timings writes one line per test" test "$(wc -l <"$work/t.tsv" | tr -d ' ')" -eq 1
-check "--timings writes <seconds><TAB><name>" grep -Eq '^[0-9]+\.[0-9]{3}'$'\t''scripts/own\.test\.sh$' "$work/t.tsv"
+check "--timings writes <seconds><TAB><name><TAB><outcome>" grep -Eq '^[0-9]+\.[0-9]{3}'$'\t''scripts/own\.test\.sh'$'\t''pass$' "$work/t.tsv"
 rm -f "$only/ran.log" "$only/scripts/broken.test.sh" "$only/scripts/own_test.py"
 in_only scripts/test --timings "$work/all.tsv" >/dev/null 2>&1
 check "--timings covers a whole run" test "$(wc -l <"$work/all.tsv" | tr -d ' ')" -eq 3

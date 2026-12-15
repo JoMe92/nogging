@@ -15,7 +15,8 @@
 #                      python3, and any file under console/test/ through
 #                      scripts/console.test.sh (once). Any other path is reported
 #                      as not runnable, and the self-test exclusion still applies.
-#   --timings <file>   write one `<seconds><TAB><test>` line per test run.
+#   --timings <file>   write one `<seconds><TAB><test><TAB><pass|fail>` line per
+#                      test run, so `nogg test` records which suites failed.
 #   --jobs <n>         run up to <n> tests at once (default: NOGG_TEST_JOBS, else
 #                      the number of CPUs). 1 runs them one after another and
 #                      streams their output; with more, each test's output is
@@ -179,7 +180,7 @@ run_test() { # <path>
 # line and a blank line go to stdout; its timing line to <index>.time and a
 # failure mark to <index>.failed in $results. Never fails itself.
 run_one() { # <index> <path>
-  local index=$1 t=$2 name=${2#"$root"/} started
+  local index=$1 t=$2 name=${2#"$root"/} started outcome=pass
   local home="$usage_home/$index"
   mkdir -p "$home/codex" "$home/cache"
   echo "=== $name"
@@ -188,10 +189,11 @@ run_one() { # <index> <path>
     echo "PASS - $name"
   else
     echo "FAIL - $name"
+    outcome=fail
     : >"$results/$index.failed"
   fi
-  awk -v from="$started" -v to="$(clock)" -v name="$name" \
-    'BEGIN { printf "%.3f\t%s\n", to - from, name }' >"$results/$index.time" 2>/dev/null || true
+  awk -v from="$started" -v to="$(clock)" -v name="$name" -v outcome="$outcome" \
+    'BEGIN { printf "%.3f\t%s\t%s\n", to - from, name, outcome }' >"$results/$index.time" 2>/dev/null || true
   echo
 }
 is_serial() { # <path>: the test asks to run alone
