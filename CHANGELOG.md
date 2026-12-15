@@ -16,6 +16,10 @@ and GitHub Releases for that history.
 - Send messages from Console chat to Planner and Lead sessions with the existing protections, and choose recorded Orchestrator, Planner or Lead conversations. (CAG-002, CCU-003, PRs #778, #788)
 - Open Orchestrator chat from desktop navigation and the Console home page, with clear access states and safe next steps. (CCU-008, CCU-009, PRs #785, #786)
 
+### Documentation
+
+- Add a partial, unsigned session-stability re-acceptance report; the tmux host checks remain unavailable and the namespace probe defect is unresolved. (PR #781)
+
 ### Fixed
 
 - Pass chat text to `nogg` through stdin without persisting it, and add coverage that scans logs for message text. (CCU-001, PRs #784, #787)
