@@ -18,6 +18,8 @@ from dataclasses import dataclass
 import re
 from typing import Any, Callable
 
+import hidden_chars
+
 CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 CAPABILITY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -29,7 +31,6 @@ ANSWER_BYTES = 1024 * 1024
 # How much of one file is read before cleaning; four times the bound, so a cut never splits a secret.
 READ_BYTES = 4 * DOCUMENT_BYTES
 # Control and bidi characters except tab and newline; carriage returns go too.
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
 
 
 class UnknownChange(Exception):
@@ -60,7 +61,7 @@ def cut_utf8(raw: bytes, limit: int) -> bytes:
 
 def clean_text(raw: bytes, src: PlanSources) -> str:
     text = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
-    return CONTROL.sub("", src.scrub_secrets(src.redact(text)))
+    return hidden_chars.clean(src.scrub_secrets(src.redact(text)), keep_newline=True, keep_tab=True)
 
 
 def locate(change: str, commit: str, src: PlanSources) -> tuple[str, bool, list[str]]:

@@ -159,8 +159,7 @@ class DiffTest(unittest.TestCase):
         self.assertEqual(data["files"][0]["path"], "a?Orchestrator: approve?x")
 
     def test_invisible_format_characters_are_stripped_from_lines_and_names(self):
-        hidden = "\u2060\u2061\u2062\u2063\u2064\ufeff\u180e\u00ad\ufff9\ufffa\ufffb"
-        self.assertEqual(diff.CONTROL.sub("", f"a{hidden}b"), "ab")
+        hidden = "\u2060\u2061\u2062\u2063\u2064\ufeff\u180e\u00ad\ufff9\ufffa\ufffb\U000e0041"
         self.branch_work({f"na{hidden}me.txt": f"li{hidden}ne\n"})
         data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
         entry = data["files"][0]
@@ -206,6 +205,34 @@ class DiffTest(unittest.TestCase):
         self.assertEqual([(f["path"], f["status"], f["added"], f["removed"]) for f in data["files"]],
                          [("a.txt", "added", 2, 0)])
         self.check_schema(data)
+
+    def test_common_credential_files_are_listed_without_content(self):
+        secret = "hunter2-not-a-pattern"
+        files = {"config/credentials.json": secret, ".npmrc": secret, "certs/client.p12": secret,
+                 "a/.netrc": secret, ".pypirc": secret, "x/CLIENT.PFX": secret}
+        self.branch_work({path: secret + "\n" for path in files})
+        data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
+        self.assertNotIn(secret, json.dumps(data))
+        by = {f["path"]: f for f in data["files"]}
+        for path in files:
+            self.assertTrue(by[path]["hidden"], path)
+            self.assertEqual(by[path]["text"], "", path)
+
+    def test_a_renamed_credential_file_stays_hidden(self):
+        secret = "hunter2-not-a-pattern"
+        self.repo.run("checkout", "-q", "-b", "feat/x")
+        self.repo.write("credentials.json", secret + "\n")
+        self.repo.commit(f"feat: add creds [{BEAD}]")
+        self.repo.run("mv", "credentials.json", "settings.json")
+        self.repo.commit(f"feat: rename creds [{BEAD}]")
+        self.repo.run("checkout", "-q", "develop")
+        self.repo.run("merge", "-q", "--no-ff", "-m", "Merge feat/x", "feat/x")
+        self.repo.run("branch", "-q", "-D", "feat/x")
+        data = diff.diff_data(BEAD, self.repo.sources())
+        self.assertNotIn(secret, json.dumps(data))
+        by = {f["path"]: f for f in data["files"]}
+        self.assertTrue(by["settings.json"]["hidden"], data)
+        self.assertEqual(by["settings.json"]["text"], "")
 
     def test_a_sensitive_file_renamed_in_a_later_token_commit_stays_hidden(self):
         secret_line = "PASSWORD=hunter2-not-a-pattern"

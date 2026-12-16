@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
+
+import hidden_chars
 
 PLAN_LABEL = "nogging:roadmap-plan"
 PLAN_KEY = "nogg_roadmap"
@@ -270,8 +271,7 @@ def clean_reason(text: Any, clean: Callable[[str], str] = lambda value: value) -
     most 200 characters. An empty reason is refused."""
     if not isinstance(text, str):
         raise PlanRefused("usage", "a conflict needs a --reason")
-    flat = "".join(ch for ch in text.replace("\n", " ").replace("\t", " ")
-                   if unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp"))
+    flat = hidden_chars.clean(text.replace("\n", " ").replace("\t", " "))
     flat = " ".join(clean(EMAIL.sub("<address>", flat)).split())[:REASON_LIMIT].rstrip()
     if not flat:
         raise PlanRefused("usage", "a conflict needs a --reason")

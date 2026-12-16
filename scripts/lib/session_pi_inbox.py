@@ -25,6 +25,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
+import hidden_chars
+
 INBOX_SUFFIX = ".pi-inbox"
 MAX_BYTES = 64 * 1024
 READY_MARKER = "ready.json"
@@ -49,7 +51,6 @@ EXPIRY_MARGIN_SECONDS = 5.0
 # has no reader behind it (for instance a reload that failed to load the extension).
 HEARTBEAT_STALE_SECONDS = 15.0
 MAX_PID = 2 ** 22   # Linux's highest possible process ID
-CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 class Outcome(NamedTuple):
@@ -166,7 +167,7 @@ class InboxFiles:
             return None
         reason = found.get("reason")
         # Printed to the operator's terminal: no control characters or escapes.
-        reason = CONTROL_RE.sub("", reason)[:200] if isinstance(reason, str) else ""
+        reason = hidden_chars.clean(reason)[:200] if isinstance(reason, str) else ""
         return reason or "no reason given"
 
     def ledger_state(self, msg_id: str) -> str | None:

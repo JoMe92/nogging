@@ -38,6 +38,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 
+import hidden_chars
+
 # The tools the readers extension registers, and the only names `--tools` allows.
 READER_TOOLS = ("project_list", "project_read", "project_search")
 # The commands this adapter ever sends, and the fields each may carry beside `id` and `type`.
@@ -72,7 +74,6 @@ SYSTEM_PROMPT = (
 
 _ESCAPE_SEQ = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
 # C0 and C1 controls except tab and line feed, bidi overrides and isolates, zero-width joiners kept.
-_UNSAFE_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩﻿]")
 
 
 class Refused(Exception):
@@ -103,7 +104,7 @@ def sanitise_text(text: Any, scrub: Callable[[str], str] = lambda s: s, limit: i
     if not isinstance(text, str):
         return ""
     text = text[:limit * 2].replace("\r\n", "\n")
-    text = _UNSAFE_CHARS.sub("", _ESCAPE_SEQ.sub("", text))
+    text = hidden_chars.clean(_ESCAPE_SEQ.sub("", text), keep_newline=True, keep_tab=True)
     return scrub(text)[:limit]
 
 

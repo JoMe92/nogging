@@ -13,6 +13,8 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+import hidden_chars
+
 LIMITS = {"entries": 300, "search_dirs": 30, "search_files": 100, "search_bytes": 1024 * 1024, "search_file_bytes": 128 * 1024,
           "search_results": 20, "lines": 400, "read_bytes": 1024 * 1024, "text_chars": 48 * 1024, "path_chars": 300}
 # The same private paths planner_pi_readers.ts never reads.
@@ -22,7 +24,6 @@ DENIED = [re.compile(p, re.I if i in (0, 1, 2, 6, 7, 8, 9, 10) else 0) for i, p 
     r"(^|/)\.(netrc|npmrc|pgpass|git-credentials|envrc|pypirc|htpasswd)$", r"(^|/)\.(ssh|aws|gnupg)(/|$)", r"(^|/)\.kube/config$",
     r"(^|/)\.docker/config\.json$"))]
 COMMIT = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f‪-‮⁦-⁩]")
 
 
 class Refused(Exception):
@@ -40,7 +41,7 @@ def check_path(raw: Any, allow_empty: bool) -> str:
         if allow_empty:
             return ""
         raise Refused("bad_path", "name a path in the project")
-    if (len(path) > LIMITS["path_chars"] or "\\" in path or re.search(r"[\x00-\x1f]", path) or path.startswith("/")
+    if (len(path) > LIMITS["path_chars"] or "\\" in path or hidden_chars.has_hidden(path) or path.startswith("/")
             or any(part in ("", ".", "..") for part in path.split("/"))):
         raise Refused("bad_path", "only a plain path inside the project can be read")
     if any(rule.search(path) for rule in DENIED):
@@ -71,7 +72,7 @@ def read_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, raw_
             name = name.decode("utf-8", "replace")
             full = f"{path}/{name}" if path else name
             # Links (120000) and submodules (160000) are never offered.
-            if mode in (b"120000", b"160000") or _CONTROL.search(name):
+            if mode in (b"120000", b"160000") or hidden_chars.has_hidden(name, keep_newline=True, keep_tab=True):
                 continue
             try:
                 check_path(full, False)
@@ -108,7 +109,7 @@ def read_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, raw_
         raise Refused("bad_range", f"that file has {len(lines)} lines")
     chosen = lines[first - 1:first - 1 + many]
     # Scrubbed whole, then clipped: a secret cut at the limit is still recognised and removed.
-    numbered = scrub("\n".join(f"{first + i}: {_CONTROL.sub('', line)}" for i, line in enumerate(chosen)))
+    numbered = scrub("\n".join(f"{first + i}: {hidden_chars.clean(line, keep_newline=True, keep_tab=True)}" for i, line in enumerate(chosen)))
     clipped = len(numbered) > LIMITS["text_chars"]
     return {"commit": commit, "blob": blob, "path": path, "kind": "blob", "start": first, "end": first + len(chosen) - 1,
             "total_lines": len(lines), "text": numbered[:LIMITS["text_chars"]], "clipped": clipped}
@@ -137,7 +138,7 @@ def search_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, ra
         raise Refused("unavailable", "the project has no commit to search")
     path = check_path(raw_path, True)
     query = raw_query.strip() if isinstance(raw_query, str) else ""
-    if len(query) < 2 or len(query) > 120 or _CONTROL.search(query):
+    if len(query) < 2 or len(query) > 120 or hidden_chars.has_hidden(query, keep_newline=True, keep_tab=True):
         raise Refused("bad_query", "search needs 2 to 120 plain characters")
     tree = f"{commit}:{path}" if path else f"{commit}^{{tree}}"
     status, kind = git(["cat-file", "-t", tree])
@@ -203,7 +204,7 @@ def search_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, ra
                 continue
             first = max(0, index - 1)
             last = min(len(lines), index + 2)
-            excerpt = scrub("\n".join(f"{n + 1}: {_CONTROL.sub('', lines[n])}" for n in range(first, last)))
+            excerpt = scrub("\n".join(f"{n + 1}: {hidden_chars.clean(lines[n], keep_newline=True, keep_tab=True)}" for n in range(first, last)))
             hits.append({"path": full, "start": first + 1, "end": last, "text": excerpt,
                          "commit": commit, "blob": object_id})
             break
