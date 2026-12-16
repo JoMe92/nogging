@@ -818,6 +818,28 @@ Console may serve actions.
 `.nogging/state/console/`, and what stays a residual risk, is in
 [Console actions](#console-actions) below.
 
+### Console notifications
+
+Off by default (`console.notifications`). When on, the push sender (`console/server/notifications/push.js`)
+is the one Console module that opens an outbound connection; a contract test keeps every other module
+off `node:https`.
+
+- **The push service learns timing only.** A push has an empty body (`Content-Length: 0`), a TTL,
+  the VAPID authorisation and a timeout. The browser vendor's push service learns that one
+  subscription got a message at a time, nothing about what waits; the count is fetched by the
+  device from the Console itself over the tailnet, and the summary holds counts only.
+- **The endpoint allow-list.** A subscription is accepted, and a push sent, only to an `https`
+  endpoint on the default port of `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `*.push.apple.com` or `*.notify.windows.com`, without user info, so a crafted subscription cannot
+  make the host call an address on the tailnet or the internet of an attacker's choosing. A
+  subscription answered 404 or 410 is dropped.
+- **The key.** The VAPID key pair is generated on the host and stored in
+  `<console state>/notifications/vapid.json`, mode `0600` in a `0700` directory; a key file others
+  may read is refused. Only the public key appears in an answer; the private key never leaves the
+  host and is never written to an answer or the audit.
+- **No act.** A notification has no action button and the notifier only reads the attention read;
+  it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
+
 ### Orchestrator messages from the Console
 
 A Console message is an agent instruction, so it has its own gates (the
