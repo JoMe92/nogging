@@ -54,7 +54,6 @@ export function resultText(answer) {
   if (answer?.result === 'queued') return { kind: 'success', text: msg('reply.queued') };
   if (answer?.result === 'unverified') return { kind: 'warning', text: msg('reply.unverified') };
   const code = answer?.error?.code;
-  if (code === 'step_up_required') return { kind: 'warning', text: msg('reply.stepUpAgain') };
   // A device without an owner cookie on this origin (never enrolled here, or revoked) needs enrolment or
   // pairing, not a login: the result carries the same link the Waiting-for-you list offers.
   if (code === 'owner_required') return { kind: 'danger', text: msg('reply.notEnrolled'), action: { href: '#/devices', label: msg('waiting.enrol') } };

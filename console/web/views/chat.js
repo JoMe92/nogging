@@ -4,7 +4,7 @@
 // every send check stays as it was.
 // A read-only view over the selected recorded Claude, Codex or exactly matched Pi session transcript
 // (Orchestrator, Planning, Lead or specialist). Below it, the
-// separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
+// separate Reply flow (chat-reply.js) sends one confirmed message from an enrolled, logged-in device; no other
 // session page has a composer.
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
