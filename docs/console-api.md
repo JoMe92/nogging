@@ -665,6 +665,35 @@ a failing source leaves only its own section unavailable and the verb exits 0:
 The page derives each check's level and "N of M checks pass" from these facts. No author, owner,
 e-mail address or token is returned. Schema: `release.schema.json`.
 
+## plan
+
+`nogg api plan <change>` returns a change's plan as plain text for the Console's plan reader: its
+`proposal.md`, `design.md`, `tasks.md` and each `specs/<capability>/spec.md`, in that order. It
+reads the Git objects of local `develop` in the canonical checkout, never a working tree, so a
+planner's uncommitted edits never show; Git runs without optional locks, with a timeout, and never
+fetches. The `data` holds:
+
+- `change` and `archived`: the name asked for, and whether it was found as an archived change. An
+  active change is `openspec/changes/<change>/`; an archived one is named by its archived directory,
+  like `2026-09-02-end-to-end-acceptance`.
+- `commit`: the full id of local `develop` the documents were read from.
+- `documents`: one entry per file with `kind` (`proposal`, `design`, `tasks` or `spec`),
+  `capability` (the spec's directory, else `null`), `path` (inside the change), `text` and
+  `truncated`. A missing file has no entry.
+- `spec_files`: how many spec files the change has; `truncated`: whether anything was cut or left
+  out.
+
+Bounds: a change name is kebab case only (`[a-z0-9]` words joined by `-`); at most 50 spec files,
+256 KiB per document and 1 MiB for every text together (counted in UTF-8 bytes of the texts,
+without the JSON around them); each text is cleaned before it is cut, so a secret at the cut is
+scrubbed whole; a document cut short is marked
+`truncated`, and once the answer's budget is spent later documents keep their entry with empty
+text. Every text passes the redactor and the secret scrubber, keeps newlines and tabs and loses
+every other control and bidi character; markup is returned as text and never interpreted. A
+malformed name, `archive`, or a name with no change on `develop` answers the error document
+`unknown_change` with exit 1; a `develop` that cannot be read answers `source_error`. Schema:
+`plan.schema.json`.
+
 ## health
 
 `nogg api health` reports the system's health for the health panel of the Cockpit's "Today" page. It

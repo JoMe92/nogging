@@ -431,3 +431,110 @@ test('a phone ticket at plan review shows the card above the fold at 360 × 800 
   assert.deepEqual(releaseConfirmation(atReview('plan-review'), board, null, null, null), dialog, 'the confirmation is the section\'s own');
   assert.match(dialog.lines.join('\n'), /abc1234/);
 });
+
+// TASK-CAX-004: GET /api/v1/plans/<change> checks the name before any process and maps
+// `unknown_change` to 404.
+test('the plan route reads a kebab-case change and refuses anything else before a process', async () => {
+  const { default: planRoute } = await import('../server/routes/plan.js');
+  const calls = [];
+  const nogg = { call: async (verb, args) => {
+    calls.push([verb, ...args]);
+    if (args[0] === 'gone') throw Object.assign(new Error('x'), { code: 'unknown_change' });
+    return { change: args[0], documents: [] };
+  } };
+  const answers = [];
+  const run = async (path) => {
+    const params = planRoute.match(path);
+    await planRoute.handle({ params, deps: { nogg }, req: { method: 'GET' }, sendJson: (status, body) => answers.push({ status, body }) });
+    return answers.at(-1);
+  };
+  assert.equal((await run('/api/v1/plans/board-filters')).status, 200);
+  for (const bad of ['/api/v1/plans/..%2Fx', '/api/v1/plans/Board', '/api/v1/plans/archive', '/api/v1/plans/a_b', '/api/v1/plans/%E0']) {
+    const answer = await run(bad);
+    assert.equal(answer.status, 404, bad);
+    assert.equal(answer.body.error.code, 'unknown_change');
+  }
+  assert.equal((await run('/api/v1/plans/gone')).status, 404);
+  assert.deepEqual(calls, [['plan', 'board-filters'], ['plan', 'gone']]);
+  assert.equal(planRoute.match('/api/v1/plans/a/b'), null);
+});
+
+// TASK-CAX-004: the plan reader's page and "Kommentar an Planner".
+const { planNodes } = await import('../web/views/plan.js');
+const { commentHref, commentText, planHref, PLAN_TABS } = await import('../web/plan-reader.js');
+const { parseRoute } = await import('../web/router.js');
+const PLAN = {
+  change: 'board-filters', archived: false, commit: '0123456789abcdef0123456789abcdef01234567', spec_files: 2, truncated: false,
+  documents: [
+    { kind: 'proposal', capability: null, path: 'proposal.md', text: '## Why\n\nThe Board needs filters.', truncated: false },
+    { kind: 'design', capability: null, path: 'design.md', text: '## Decisions\n\n### 1. One bar\n\nA bar <img src=x onerror=alert(1)>.', truncated: true },
+    { kind: 'tasks', capability: null, path: 'tasks.md', text: '- [ ] TASK-BF-001 A bar.', truncated: false },
+    { kind: 'spec', capability: 'board', path: 'specs/board/spec.md', text: '### Requirement: Filters', truncated: false },
+    { kind: 'spec', capability: 'cards', path: 'specs/cards/spec.md', text: '### Requirement: Cards', truncated: false },
+  ],
+};
+const linksOf = (nodes) => {
+  const out = [];
+  for (const node of nodes) walk(node, (n) => { if (n.tag === 'a') out.push(n); });
+  return out;
+};
+
+test('the Console page shows four tabs and the commit for a fixture change at 360 × 800 without horizontal scroll', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const entry of PLAN_TABS) {
+    const nodes = planNodes(PLAN, entry.id);
+    const tabLinks = linksOf(nodes).filter((a) => 'data-plan-tab' in a.attrs);
+    assert.deepEqual(tabLinks.map((a) => texts([a]).join('')), ['Vorschlag', 'Design', 'Aufgaben', 'Anforderungen']);
+    assert.deepEqual(tabLinks.filter((a) => a.attrs['aria-current'] === 'page').map((a) => a.attrs['data-plan-tab']), [entry.id]);
+    assert.match(allText(nodes), /0123456789ab/, 'the page names the commit');
+  }
+  const specs = planNodes(PLAN, 'specs');
+  assert.deepEqual(tags(specs).filter((t) => t === 'article').length, 2, 'each spec file is its own document');
+  const design = planNodes(PLAN, 'design');
+  assert.match(allText(design), /<img src=x onerror=alert\(1\)>/, 'markup stays text');
+  assert.ok(!tags(design).includes('img'));
+  assert.match(allText(design), /gekürzt/, 'a cut document says so');
+  const css = readFileSync(new URL('../web/views/plan.css', import.meta.url), 'utf8');
+  assert.match(css, /\.plan-reader\s*\{[^}]*overflow-wrap:\s*anywhere/, 'long words wrap');
+  assert.match(css, /\.plan-reader pre\s*\{[^}]*overflow-x:\s*auto/, 'a code block scrolls inside itself');
+  assert.ok(!/(?:^|[^-])(?:min-)?width:\s*(?:[4-9]\d{2}|\d{4,})px/.test(css), 'no width wider than a 360 px phone');
+});
+
+test('a comment opens the prefill with the passage and sends nothing', async () => {
+  const calls = [];
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = (...args) => { calls.push(args); return Promise.reject(new Error('no request expected')); };
+  try {
+    const nodes = planNodes(PLAN, 'design');
+    const comments = linksOf(nodes).filter((a) => 'data-plan-comment' in a.attrs);
+    assert.deepEqual(comments.map((a) => texts([a]).join('')), ['Kommentar an Planner', 'Kommentar an Planner']);
+    assert.ok(comments.every((a) => a.listeners.length === 0), 'a comment is a plain link with no handler');
+    const route = parseRoute(comments[1].attrs.href);
+    assert.equal(route.view, 'planner');
+    assert.equal(route.params.new, '1');
+    assert.match(route.params.q, /board-filters/);
+    assert.match(route.params.q, /Design/);
+    assert.match(route.params.q, /^> 1\. One bar$/m);
+    assert.match(route.params.q, /^> A bar <img src=x onerror=alert\(1\)>\.$/m);
+    assert.equal(calls.length, 0, 'commenting sent no request');
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+  const long = commentText({ change: 'x', document: 'Design', heading: 'H', body: 'y'.repeat(5000) });
+  assert.ok([...long].length <= 2000);
+  assert.match(long, /> …/);
+  assert.ok(commentHref({ change: 'x', document: 'D', heading: 'H', body: 'b' }).startsWith('#/planner/new?q='));
+  assert.equal(planHref('../x'), null);
+});
+
+test('the ticket plan section, the next-step card at plan review and the Roadmap link to the reader', () => {
+  const shown = atReview('plan-review');
+  const nodes = ticketNodes(shown, { onRelease: () => {} });
+  const hrefs = linksOf(nodes).filter((a) => /plan-read-link/.test(a.attrs.class ?? '')).map((a) => a.attrs.href);
+  assert.deepEqual(hrefs, ['#/plan/a-change', '#/plan/a-change'], 'the card and the plan section');
+  assert.ok(linksOf([cardOf(nodes)]).some((a) => a.attrs.href === '#/plan/a-change'));
+  const roadmap = roadmapNodes({ changes: [{ name: 'a-change', state: 'open', tasks: [] }],
+    archived: [{ name: 'old-change', date: '2026-09-02' }] });
+  const reader = linksOf(roadmap).filter((a) => /plan-read-link/.test(a.attrs.class ?? '')).map((a) => a.attrs.href);
+  assert.deepEqual(reader, ['#/plan/a-change', '#/plan/2026-09-02-old-change']);
+});

@@ -1829,6 +1829,32 @@ becomes *Plan review*. Only the ticket's own planner, proven from its session re
 ancestry, or the operator at a login terminal may link: `nogg ticket link <id> --change <name>`.
 Any other session, the Console and the Orchestration Agent are refused.
 
+## Reading a plan
+
+`#/plan/<change>` shows a change's plan in four tabs: **Vorschlag** (`proposal.md`), **Design**
+(`design.md`), **Aufgaben** (`tasks.md`) and **Anforderungen** (each `specs/<capability>/spec.md`
+under its capability's name). The page reads `GET /api/v1/plans/<change>`, which runs
+`nogg api plan <change>` ([Console API](console-api.md#plan)): the documents come from the Git
+objects of local `develop`, never a working tree, so a planner's unfinished edits never show, and
+the page names the `develop` commit it shows. An archived change is read by its archived directory,
+like `#/plan/2026-09-02-end-to-end-acceptance`. A document cut at the reader's bounds (256 KiB per
+document, 1 MiB per answer, 50 spec files) says so.
+
+The text goes through the chat's safe Markdown renderer: paragraphs, lists, emphasis and code, as
+text nodes only. A heading in a document is shown as a heading; HTML in a plan stays visible
+characters. Lines wrap and code blocks scroll inside themselves, so a phone at 360 CSS pixels never
+scrolls the page sideways.
+
+The reader is linked from the ticket's plan section (once the change is on `develop`), from the
+*Nächster Schritt* card at *Plan review*, beside the release control, and from each change and
+recently archived change on the Roadmap.
+
+**Kommentar an Planner.** Each heading offers *Kommentar an Planner*. It is a plain link to the
+"Neue Idee" form (`#/planner/new?q=`, see [Neue Idee](#neue-idee)) with the change and the document
+named and the heading and its passage quoted, cut to the prefill's 2,000 characters. Commenting
+sends nothing: you add your own words there and choose "Mit dem Planer ausarbeiten" or "Direkt als
+Ticket anlegen", and only that choice creates anything.
+
 ## Releasing a plan
 
 At *Plan review* nothing has started: no Lead runs for the change until you release it. The

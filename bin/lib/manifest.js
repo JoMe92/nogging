@@ -41,6 +41,7 @@ module.exports = {
     'scripts/lib/console_api_graph.py',
     'scripts/lib/console_api_health.py',
     'scripts/lib/console_api_release.py',
+    'scripts/lib/console_api_plan.py',
     'scripts/lib/console_api_usage.py',
     'scripts/lib/console_api_chat.py',
     'scripts/lib/console_api_insights.py',

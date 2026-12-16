@@ -204,3 +204,21 @@ test('a search beginning with a dash travels as one option argument, never as an
   // The stub logs argv joined by spaces: the query is glued to its option, not a bare argument.
   assert.deepEqual(calls(), ['planner source --path docs --search=--dry run']);
 });
+
+// TASK-CAX-004: the plan reader reads `nogg api plan <change>`; a verb outside the allow-list
+// (here the later `diff`, or a made-up one) is refused before any process starts.
+test('the Console reads `nogg api plan <change>` and refuses a verb outside its allow-list', async () => {
+  const { nogg, calls } = client({ plan: { stdout: doc({ data: { change: 'board-filters', documents: [] } }) } });
+  assert.deepEqual(await nogg.call('plan', ['board-filters']), { change: 'board-filters', documents: [] });
+  assert.deepEqual(calls(), ['api plan board-filters']);
+  for (const verb of ['diff', 'plans', 'ticket-write']) {
+    await assert.rejects(nogg.call(verb, ['x']), { code: 'not_allowed' }, verb);
+  }
+  await assert.rejects(nogg.ticket('plan-read'), { code: 'not_allowed' });
+  assert.deepEqual(calls(), ['api plan board-filters'], 'a refused verb starts no process');
+});
+
+test('an unknown change answers the error document as its code', async () => {
+  const { nogg } = client({ plan: { stdout: doc({ error: { code: 'unknown_change', message: 'no change' } }), code: 1 } });
+  await assert.rejects(nogg.call('plan', ['nope']), { code: 'unknown_change' });
+});

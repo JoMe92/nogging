@@ -14,11 +14,13 @@
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
 //   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)
 //   #/planner/new[?q=<text>]  planner {new, q} (the "Neue Idee" form, prefilled by cleanPrefill(); TASK-CAX-002)
+//   #/plan/<change>[?tab=<tab>]  plan {change, tab} (the plan reader, a kebab-case change; TASK-CAX-004)
 // parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
 // are the route metadata of the shell: which parent section a route keeps selected.
 
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
 import { cleanPrefill } from './new-idea.js';
+import { CHANGE_NAME, planTab } from './plan-reader.js';
 
 /**
  * Desktop destinations retain their established order. Chat also appears in the phone bar; the
@@ -59,7 +61,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  board: 'features', ticket: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
+  board: 'features', ticket: 'features', plan: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', chat: 'chat', devices: 'devices', settings: 'settings', planner: 'planner', design: 'design', dashboard: 'dashboard',
 });
 
@@ -171,6 +173,14 @@ export function parseRoute(hash) {
   }
   const draft = /^\/planner\/([0-9a-f]{32})$/.exec(path);
   if (draft) return { view: 'planner', params: { id: draft[1], archived: '0' } };
+  const plan = /^\/plan\/([^/]+)$/.exec(path);
+  if (plan) {
+    const change = decoded(plan[1]);
+    if (CHANGE_NAME.test(change) && change !== 'archive' && change.length <= 120) {
+      const tab = new URLSearchParams(fragment.slice(path.length + 1)).get('tab');
+      return { view: 'plan', params: { change, tab: planTab(tab).id } };
+    }
+  }
   if (path === '/roadmap') return { view: 'roadmap', params: {} };
   if (path === '/queue') return { view: 'queue', params: {} };
   if (path === '/automation') return { view: 'automation', params: {} };

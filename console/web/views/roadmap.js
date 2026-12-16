@@ -15,6 +15,7 @@ import { badge, button, card, chip, emptyState, notice, pageHeading } from '../c
 import { browserDeps, runAction } from '../actions.js';
 import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
+import { planHref } from '../plan-reader.js';
 import { createViewPoller } from '../view-poller.js';
 import {
   createMover, moveChoices, moveContext, orderModel, orderText, rowFacts, targetCheck, targetLabel,
@@ -112,7 +113,9 @@ export function changeSection(change, index, selection = null) {
   const name = plainText(String(change.name ?? ''), 120);
   const picked = Boolean(selection) && selection.selected === name;
   const facts = selection?.facts ? rowFactsText(selection.facts(name)) : '';
+  const reader = planHref(name);
   const more = [
+    reader ? el('p', { class: 'roadmap-plan-link' }, el('a', { href: reader, class: 'plan-read-link' }, message('plan.read'))) : null,
     change.summary ? el('p', { class: 'roadmap-summary' }, plainText(change.summary, 400)) : null,
     linked.length
       ? el('p', { class: 'ticket-counts' }, message('roadmap.tickets'), linked.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(String(id), 80))]))
@@ -148,7 +151,14 @@ function archivedSection(archived) {
     el('h2', { id: 'roadmap-archived', class: 'group-title' }, message('roadmap.archived'), badge(list.length)),
     el('ul', { class: 'archived-list' }, list.map((entry) =>
       el('li', null, el('span', { class: 'archived-name' }, plainText(String(entry.name ?? ''), 120)), ' ',
-        el('time', { datetime: plainText(String(entry.date ?? ''), 20) }, plainText(String(entry.date ?? ''), 20))))));
+        el('time', { datetime: plainText(String(entry.date ?? ''), 20) }, plainText(String(entry.date ?? ''), 20)),
+        archivedPlan(entry)))));
+}
+
+/** The reader's link of an archived change: its archived directory is `<date>-<name>`. */
+function archivedPlan(entry) {
+  const href = /^\d{4}-\d{2}-\d{2}$/.test(String(entry?.date)) ? planHref(`${entry.date}-${entry.name}`) : null;
+  return href ? [' ', el('a', { href, class: 'plan-read-link' }, message('plan.read'))] : null;
 }
 
 /**

@@ -8772,6 +8772,30 @@ def console_release_data(api, records, signals, now_fn):
         delivery=gate, tag=tag, changelog=changelog, archive=archive,
         changes=lambda: [item["name"] for item in base.changes()], acceptance=acceptance,
         clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=release.LINE_LIMIT)))
+def console_plan_data(api, change, signals):
+    """`nogg api plan <change>` (TASK-CAX-004): the change's proposal, design, tasks and spec deltas
+    from the Git objects of local `develop` in the canonical checkout, never a working tree. Git runs
+    read-only with a timeout and without optional locks; nothing is fetched or written."""
+    import console_api_plan as plan
+    home = ORCHESTRATOR_HOME
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    def git(*args, limit=1 << 20, whole=False):
+        done = subprocess.run(["git", "-C", str(home), *args], env=env, capture_output=True,
+                              timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("git could not answer")
+        if whole and len(done.stdout) > limit:
+            raise RuntimeError("the change's file list is too long")
+        return done.stdout[:limit]
+    def commit():
+        return git("rev-parse", "--verify", "--quiet", "refs/heads/develop^{commit}").decode().strip()
+    def names(rev, prefix):
+        out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", prefix + "/", limit=4 << 20, whole=True)
+        return [item for item in out.decode("utf-8", errors="replace").split("\0") if item]
+    def blob(rev, path, limit):
+        return git("cat-file", "blob", f"{rev}:{path}", limit=limit)
+    return plan.plan_data(change, plan.PlanSources(commit=commit, names=names, blob=blob,
+                                                   redact=redact, scrub_secrets=signals.scrub_secrets))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -9839,6 +9863,17 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
             return 1
     elif verb == "release":
         data = console_release_data(api, records, signals, now_fn)
+    elif verb == "plan":
+        import console_api_plan as plan
+        try:
+            data = console_plan_data(api, name, signals)
+        except plan.UnknownChange:
+            print(json.dumps(api.envelope(error=plan.error_document(name), now=now_fn), ensure_ascii=False))
+            return 1
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": "local develop could not be read"},
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -19354,7 +19389,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket")
+    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
@@ -19808,7 +19843,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights", "work-record"):
+                                                  "graph", "health", "question", "insights", "work-record", "plan"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

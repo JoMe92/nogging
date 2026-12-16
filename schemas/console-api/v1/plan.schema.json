@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api plan",
+  "type": "object",
+  "required": ["api_version", "generated_at"],
+  "properties": {
+    "api_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "data": {
+      "type": "object",
+      "required": ["change", "archived", "commit", "documents", "spec_files", "truncated"],
+      "additionalProperties": false,
+      "properties": {
+        "change": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
+        "archived": {"type": "boolean"},
+        "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+        "spec_files": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"},
+        "documents": {
+          "type": "array",
+          "maxItems": 53,
+          "items": {
+            "type": "object",
+            "required": ["kind", "capability", "path", "text", "truncated"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"enum": ["proposal", "design", "tasks", "spec"]},
+              "capability": {"type": ["string", "null"]},
+              "path": {"type": "string"},
+              "text": {"type": "string", "maxLength": 262144},
+              "truncated": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["unknown_change", "source_error"]},
+        "message": {"type": "string"}
+      }
+    }
+  }
+}
