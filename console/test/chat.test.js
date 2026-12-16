@@ -2606,6 +2606,10 @@ test('TASK-CPY-001: an oversized or /-prefixed text is refused before the confir
   }
   assert.equal(posts.length, 0);
   const { CATALOGS } = await import('../web/messages.js');
+  for (const key of ['reply.gatedReason', 'reply.textHint']) {
+    assert.doesNotMatch(CATALOGS.en[key], /confirm/i, `${key}: one-tap send, no confirm step`);
+    assert.doesNotMatch(CATALOGS.de[key], /bestätig/i, key);
+  }
   for (const key of ['reply.confirmTo', 'reply.cannotAnswer', 'reply.gatedReason']) {
     assert.ok(CATALOGS.en[key] && CATALOGS.de[key], key);
   }

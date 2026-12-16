@@ -260,46 +260,48 @@ export function createReplyFlow({ target, identity, deps }) {
   /** One confirmed send of `shown`: the tap that called this is the owner's confirmation. */
   async function sendNow(voice, shown) {
     sending = true;
-    // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
-    const key = deps.randomUUID().toLowerCase();
-    // The token step comes first and outside the "may have reached" handling: a failure here sent nothing.
-    const got = await formToken();
-    if (got.failed !== undefined) {
-      const login = got.failed === 401 ? resultText({ error: { code: 'login_required' } }) : null;
-      const text = login ? login.text : msg('reply.nothingSent');
-      const link = login ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: login.action.href }, login.action.label) : null;
-      sending = false;
-      showComposer(voice, notice({ kind: login ? 'danger' : 'warning', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])),
-        { refocus: false });
-      return;
-    }
-    let answer;
     try {
-      answer = (await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
-        idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
-      }, got)).body;
-    } catch {
-      answer = { result: 'unverified' };
+      // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
+      const key = deps.randomUUID().toLowerCase();
+      // The token step comes first and outside the "may have reached" handling: a failure here sent nothing.
+      const got = await formToken();
+      if (got.failed !== undefined) {
+        const login = got.failed === 401 ? resultText({ error: { code: 'login_required' } }) : null;
+        const text = login ? login.text : msg('reply.nothingSent');
+        const link = login ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: login.action.href }, login.action.label) : null;
+        showComposer(voice, notice({ kind: login ? 'danger' : 'warning', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])),
+          { refocus: false });
+        return;
+      }
+      let answer;
+      try {
+        answer = (await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
+          idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
+        }, got)).body;
+      } catch {
+        answer = { result: 'unverified' };
+      }
+      const result = resultText(answer);
+      // TASK-CPX-007: a started, queued or unverified send hands its text to the transcript as a
+      // pending owner message (page memory only); a refusal hands nothing.
+      if (['started', 'queued', 'unverified'].includes(answer?.result)) {
+        try { deps.onPending?.({ text: shown, result: answer.result }); } catch { /* the transcript is a courtesy */ }
+      }
+      // The field stayed editable: only the text that was sent is cleared.
+      if (answer?.result && draft === shown) draft = '';
+      kept = answer?.result === 'unverified' ? shown : answer?.result ? '' : kept;
+      const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
+        on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
+      const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
+      // TASK-CPY-001: started or queued is shown by the pending message alone; unverified and refusals keep their notice.
+      const quiet = answer?.result === 'started' || answer?.result === 'queued';
+      idle(quiet ? null : notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
+        { refocus: false, blur: Boolean(answer?.result) });
+      try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
+    } finally {
+      sending = false; // a throw never leaves the send icon stuck
     }
-    const result = resultText(answer);
-    // TASK-CPX-007: a started, queued or unverified send hands its text to the transcript as a
-    // pending owner message (page memory only); a refusal hands nothing.
-    if (['started', 'queued', 'unverified'].includes(answer?.result)) {
-      try { deps.onPending?.({ text: shown, result: answer.result }); } catch { /* the transcript is a courtesy */ }
-    }
-    sending = false;
-    // The field stayed editable: only the text that was sent is cleared.
-    if (answer?.result && draft === shown) draft = '';
-    kept = answer?.result === 'unverified' ? shown : answer?.result ? '' : kept;
-    const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
-      on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
-    const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
-    // TASK-CPY-001: started or queued is shown by the pending message alone; unverified and refusals keep their notice.
-    const quiet = answer?.result === 'started' || answer?.result === 'queued';
-    idle(quiet ? null : notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
-      { refocus: false, blur: Boolean(answer?.result) });
-    try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
-    }
+  }
 
   openComposer(null, { refocus: false });
   return { node, get draft() { return draft; }, get kept() { return kept; }, get stepUp() { return stepUp; }, get state() { return node.getAttribute('data-reply-state'); } };

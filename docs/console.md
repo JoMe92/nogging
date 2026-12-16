@@ -374,8 +374,7 @@ composer, and no other page (a session detail, the planner chat) has one.
    message, however many lines it has.
    The draft lives only in the page's memory; it is never written to browser storage.
 3. The **explicit tap on the send icon is the confirmation** (Product Owner decision
-   2026-12-16): there is no separate confirm step. The recipient ("Sendet an Claude in
-   nogg-orchestrator-…") and the reason (you reply from this enrolled, logged-in device and
+   2026-12-16): there is no separate confirm step. The recipient (the agent and session the message goes to) and the reason (you reply from this enrolled, logged-in device and
    confirm each message with its send tap) are the icon's accessible description; the text you
    send is the text in the field. While a send is in flight a second tap posts nothing. Only
    that tap posts `POST /api/v1/planner/chat-send/<session>` with a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
