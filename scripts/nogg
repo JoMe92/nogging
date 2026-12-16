@@ -13,9 +13,8 @@ exec python3 -I -B "$0" "$@"
 # It intentionally contains no LLM call and makes no semantic product decision.
 from __future__ import annotations
 
-import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
+import argparse, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, stat as stat_module, subprocess, sys, tempfile, time
 from contextlib import contextmanager, redirect_stdout
-from dataclasses import dataclass, field
 from pathlib import Path
 
 # ROOT is the repository the bridge operates on. It defaults to the checkout the
@@ -282,6 +281,7 @@ def ensure_worktree_config_extension(path):
     if current.stdout.strip() != "true":
         run("git", "-C", str(path), "config", "extensions.worktreeConfig", "true")
 def github_app_jwt(app, slug):
+    import base64
     app_id = str(app.get("app_id", ""))
     if not app_id.isdecimal() or int(app_id) <= 0:
         raise ValueError("invalid app ID")
@@ -290,6 +290,7 @@ def github_app_jwt(app, slug):
     if not key_path.is_file():
         raise ValueError("missing private key")
     def b64(data):
+        import base64
         return base64.urlsafe_b64encode(data).rstrip(b"=")
     now_ts = int(time.time())
     unsigned = b".".join(b64(json.dumps(value, separators=(",", ":")).encode())
@@ -805,11 +806,13 @@ def task_done(bead_id):
     execution commit. Never writes `execution-log.md` — that stays `sync()`'s
     job (design.md, Decision 2).
     """
+    import socket
     _refuse_specialist_tick("task-done")
     broker = os.environ.get("NOGG_TASK_DONE_SOCKET")
     if broker:
         checkout = canonical_repository_state(Path.cwd())["checkout_root"]
         def _send_broker(req):
+            import socket
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.settimeout(30)
                 client.connect(broker)
@@ -1295,6 +1298,7 @@ def codex_prompts_link(unlink=False):
     if unresolved:
         print(f"{unresolved} file(s) need operator action (see SKIP above)")
 def release_planning_lock(force=False, session_record=None):
+    import socket
     if session_record is not None and session_record.get("role") != "planning":
         return False
     directory = Path(canonical_repository_state(ROOT)["locks_dir"])
@@ -1342,9 +1346,11 @@ def release_planning_lock(force=False, session_record=None):
         return True
 
 def lock(name, ttl, force=False):
+    import socket
     directory = Path(canonical_repository_state(ROOT)["locks_dir"]) if name == "planning" else LOCKS
     path = data_dir(directory) / f"{name}.lock"
     def acquire():
+        import socket
         context = planning_session_context(ROOT, require_workdir=True) if name == "planning" else None
         if name == "planning" and path.exists():
             existing = json.loads(path.read_text())
@@ -1408,6 +1414,7 @@ class OrchestratorLockClassification:
 def classify_orchestrator_lock(info=None, path=None, ttl=None, now_dt=None):
     """Shared classifier for orchestrator.lock state (design.md Decision 3).
     Used by orchestrator run, orchestrator status, recover, and doctor."""
+    import socket
     if path is None:
         path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
     if info is None:
@@ -1523,6 +1530,7 @@ def acquire_orchestrator_lock(force=False):
     naming the holder, when held by a live verified holder, unverifiable holder,
     or fresh remote holder. Stale locks are reclaimable without `--force`.
     `--force` reclaims unconditionally."""
+    import socket
     path = data_dir(ORCHESTRATOR_LOCKS) / "orchestrator.lock"
     if path.exists() and not force:
         try:
@@ -1683,23 +1691,57 @@ def reconciliation_plan(tasks, issues, diagnostics):
             continue
         plans.setdefault(classified.change, []).append(issue)
     return plans, quarantined
-@dataclass(frozen=True)
-class ChangeCompletion:
-    complete: bool
-    blocking_ids: tuple[str, ...] = ()
-    reason: str = ""
+class _Value:
+    """A plain immutable value class: fields in `_fields`, keyword or positional
+    construction, field-wise equality, no assignment after construction. Kept
+    instead of `dataclasses`, whose import cost ~15 ms of every call's start."""
+    __slots__ = ()
+    _fields = ()
+    _defaults = {}
 
-@dataclass(frozen=True)
-class CompletionIndex:
+    def __init__(self, *args, **kwargs):
+        if len(args) > len(self._fields):
+            raise TypeError(f"{type(self).__name__} takes at most {len(self._fields)} arguments")
+        values = dict(zip(self._fields, args))
+        for key, value in kwargs.items():
+            if key not in self._fields or key in values:
+                raise TypeError(f"{type(self).__name__}: bad argument {key!r}")
+            values[key] = value
+        for name in self._fields:
+            if name not in values:
+                if name not in self._defaults:
+                    raise TypeError(f"{type(self).__name__}: missing argument {name!r}")
+                values[name] = self._defaults[name]
+            object.__setattr__(self, name, values[name])
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"cannot assign to field {name!r}")
+
+    def __delattr__(self, name):
+        raise AttributeError(f"cannot delete field {name!r}")
+
+    def _astuple(self):
+        return tuple(getattr(self, name) for name in self._fields)
+
+    def __eq__(self, other):
+        return self._astuple() == other._astuple() if type(other) is type(self) else NotImplemented
+
+    def __hash__(self):
+        return hash(self._astuple())
+
+    def __repr__(self):
+        return f"{type(self).__name__}(" + ", ".join(f"{n}={getattr(self, n)!r}" for n in self._fields) + ")"
+
+class ChangeCompletion(_Value):
+    __slots__ = _fields = ("complete", "blocking_ids", "reason")
+    _defaults = {"blocking_ids": (), "reason": ""}
+
+class CompletionIndex(_Value):
     """Each Bead classified once for every completion check of one call
     (architecture-improvements-8 Decision 4): the first unusable Bead identity,
     the invalid mappings, the mapped Beads by change and by task, all with their
     position so a check still reports the reason the issue-order walk would."""
-    first_bad_id: int | None
-    by_id: dict
-    invalid: tuple
-    by_change: dict
-    by_task: dict
+    __slots__ = _fields = ("first_bad_id", "by_id", "invalid", "by_change", "by_task")
 
 def completion_index(issues):
     by_id, invalid, by_change, by_task, first_bad = {}, [], {}, {}, None
@@ -3326,27 +3368,39 @@ def sync_now():
 # predecessor's false-positive problem — every Claude pane permanently
 # showing `Auto-update failed: no write permission to npm prefix`, which a
 # bare `failed` keyword match flagged as needing attention forever (#23).
-@dataclass
 class Adapter:
-    name: str
-    ignore: list = field(default_factory=list)
-    working: list = field(default_factory=list)
-    waiting_bg: list = field(default_factory=list)
-    needs_input: list = field(default_factory=list)
-    limit: list = field(default_factory=list)
-    # A stale limit message can stay visible below a resumed turn's first lines
-    # (the pane has no scrollback), so `limit` counts only with the idle composer
-    # showing and no working marker. Codex-only.
-    limit_idle_only: bool = False
-    # A limit line is stale once a newer turn follows it: a line matching
-    # `limit_newer_turn`, or a second `prompt` line (a submitted prompt above the
-    # composer). Claude-only.
-    limit_newer_turn: list = field(default_factory=list)
-    prompt: list = field(default_factory=list)
-    idle: list = field(default_factory=list)
-    # Checked only when `idle` would otherwise be reported (Claude-only — no
-    # equivalent permission-mode status line exists for Codex).
-    manual_mode: list = field(default_factory=list)
+    """Pane patterns of one agent. A plain class instead of a dataclass (start-up
+    cost); each list field defaults to a fresh empty list per adapter.
+    `limit` counts only with the idle composer showing and no working marker when
+    `limit_idle_only` (Codex-only: a stale limit message can stay visible below a
+    resumed turn's first lines). A limit line is stale once a newer turn follows
+    it: a line matching `limit_newer_turn`, or a second `prompt` line (Claude-only).
+    `manual_mode` is checked only when `idle` would otherwise be reported
+    (Claude-only)."""
+    _fields = ("ignore", "working", "waiting_bg", "needs_input", "limit", "limit_idle_only",
+               "limit_newer_turn", "prompt", "idle", "manual_mode")
+    __slots__ = ("name",) + _fields
+
+    def __init__(self, name, ignore=None, working=None, waiting_bg=None, needs_input=None,
+                 limit=None, limit_idle_only=False, limit_newer_turn=None, prompt=None,
+                 idle=None, manual_mode=None):
+        self.name = name
+        self.limit_idle_only = limit_idle_only
+        for key, value in (("ignore", ignore), ("working", working), ("waiting_bg", waiting_bg),
+                           ("needs_input", needs_input), ("limit", limit),
+                           ("limit_newer_turn", limit_newer_turn), ("prompt", prompt),
+                           ("idle", idle), ("manual_mode", manual_mode)):
+            setattr(self, key, [] if value is None else value)
+
+    def __eq__(self, other):
+        if type(other) is not type(self):
+            return NotImplemented
+        return all(getattr(self, k) == getattr(other, k) for k in self.__slots__)
+
+    __hash__ = None
+
+    def __repr__(self):
+        return "Adapter(" + ", ".join(f"{k}={getattr(self, k)!r}" for k in self.__slots__) + ")"
 
 def _pats(*patterns, flags=0):
     return [re.compile(p, flags) for p in patterns]
@@ -3923,6 +3977,7 @@ def session_log_capture(log_path):
         int(scfg("session_log_rotation_depth", 3)))
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
+    import getpass
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
     conn = os.environ.get("SSH_CONNECTION", "").split()
     return f"{user} (ssh {conn[0]})" if conn else user
@@ -6441,6 +6496,7 @@ def preflight_session_helpers(argv, agent):
         raise RuntimeError("session-log-writer contract must accept three arguments and support byte-stream; run Nogging update")
 
 def validate_codex_resume_id(value):
+    import uuid
     try:
         if not isinstance(value, str) or str(uuid.UUID(value)) != value:
             raise ValueError()
@@ -10556,6 +10612,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     the read-only `bd show` inside bead_records(); it never claims, starts, or
     otherwise changes a Bead. Claiming stays a deliberate in-session action
     the operator directs (see .nogging/launch-prompts/)."""
+    import socket, uuid
     loop = loop_launch_request(
         role, loop, bead=bead, cwd=cwd, profile=profile, prompt=prompt, full_access=full_access,
         resume=resume, planning_id=planning_id, description=description,
@@ -11803,6 +11860,7 @@ def session_stop(name, reason, expected_instance=None):
     """Interrupt the Claude process, terminate the pane/session after a grace
     period, and record a terminal state. Idempotent: a second stop on an
     already-terminal record is a reported no-op."""
+    import socket
     path, rec = load_session(name)
     effect_started = False
     def verify_expected_instance():
@@ -12001,6 +12059,7 @@ def session_pane_text(name, escapes=False):
 def session_events_path(name):
     return session_store(name) / f"{name}.events.jsonl"
 def validate_antigravity_conversation_id(value):
+    import uuid
     try:
         if not isinstance(value, str) or str(uuid.UUID(value)) != value:
             raise ValueError()
@@ -15823,6 +15882,7 @@ def is_inside_orchestrator_session():
 def _systemctl(*args):
     return run("systemctl", "--user", *args, check=False)
 def _linger_on():
+    import getpass
     res = run("loginctl", "show-user", getpass.getuser(), "--property=Linger", check=False)
     return res.returncode == 0 and res.stdout.strip().endswith("=yes")
 def orchestrator_live_session():
@@ -16076,6 +16136,7 @@ def happier_attribute(rec):
     owned process identities, so a stop and the next start can still find a session
     registered while Happier was unreachable. Only `none-registered` means that Happier
     was asked and knows no session of this launch."""
+    import socket, uuid
     if rec.get("happier_session_id") or not rec.get("name"):
         return rec
     module = orchestrator_happier_module()
@@ -16274,6 +16335,7 @@ def happier_send(name, rec, message, timing):
     through the daemon, outside the owned tmux session); the receipt is read from the
     recorded Codex conversation. An accepted send without a receipt, or an answer that
     never came, is reported unverified and is never sent again."""
+    import uuid
     module = orchestrator_happier_module()
     remote_id = rec.get("happier_session_id")
     if not remote_id:
@@ -16310,6 +16372,7 @@ def orchestrator_start(agent=None, control=None):
     """Record the operator's runtime selection in the canonical state and start the
     service that supervises it (design Decision 2). Every refusal comes before the
     selection, a checkpoint, a lock holder or a process changes."""
+    import getpass
     module = orchestrator_selection_module()
     if not tool_on_path("systemctl"):
         raise RuntimeError("systemctl is not available; the orchestrator runs only as a systemd user "
@@ -16529,6 +16592,7 @@ def orchestrator_run(force=False):
     exactly, refuse before the lock and any spawn. Keep the checkpoint current; block
     until the tmux session exits; release the lock; exit non-zero so `Restart=always`
     brings it back unless `orchestrator stop` disabled the unit."""
+    import uuid
     if ROOT != ORCHESTRATOR_HOME:
         raise RuntimeError(f"orchestrator run must be invoked from the main checkout: {ORCHESTRATOR_HOME}")
     selection = orchestrator_selection()
@@ -16993,6 +17057,7 @@ def recover_scan():
     empty ones dropped, `attention` the human-readable reasons a resume needs a
     decision. Strictly read-only: mutates no Bead and writes no file. Shared by
     `recover` (full report + exit code) and `doctor` (summary line)."""
+    import socket
     attention = []          # human-readable reasons for a non-zero exit
     sections = []
     def section(title, body_lines):

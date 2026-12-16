@@ -776,6 +776,45 @@ class LazyImportTests(unittest.TestCase):
             self.assertEqual(list((copy / "lib").rglob("__pycache__")), [])  # the harness compiles nogg itself
 
 
+class ValueClassTests(unittest.TestCase):
+    """scripts/nogg's start-up imports and plain value classes (architecture-improvements-15
+    TASK-AIH-004): no dataclasses import of its own, the four network/identity modules imported
+    only where used, value equality and immutability kept."""
+
+    SCRIPT = (
+        "import ast, importlib.machinery, importlib.util, sys\n"
+        "tree = ast.parse(open(sys.argv[1]).read())\n"
+        "top = set()\n"
+        "for node in tree.body:\n"
+        "    if isinstance(node, ast.Import): top |= {a.name for a in node.names}\n"
+        "    if isinstance(node, ast.ImportFrom): top.add(node.module)\n"
+        "print(sorted(top & {'dataclasses', 'socket', 'uuid', 'getpass', 'base64', 'inspect'}))\n"
+        "loader = importlib.machinery.SourceFileLoader('nogg_cli', sys.argv[1])\n"
+        "spec = importlib.util.spec_from_loader('nogg_cli', loader)\n"
+        "nogg = sys.modules['nogg_cli'] = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(nogg)\n"
+        "print(sorted({'dataclasses', 'socket', 'uuid', 'getpass', 'base64'} & set(vars(nogg))))\n"
+        "c = nogg.ChangeCompletion(False, reason='x')\n"
+        "print(c == nogg.ChangeCompletion(False, (), 'x'), c != nogg.ChangeCompletion(True), c.blocking_ids)\n"
+        "try:\n"
+        "    c.reason = 'y'\n"
+        "    print('assigned')\n"
+        "except AttributeError:\n"
+        "    print('refused')\n"
+        "a, b = nogg.Adapter('one'), nogg.Adapter('two')\n"
+        "a.working.append(1)\n"
+        "print(b.working, b.ignore, b.limit_idle_only, nogg.Adapter('z') == nogg.Adapter('z'))\n")
+
+    def test_no_dataclasses_and_plain_values_keep_their_behaviour(self):
+        import subprocess
+        nogg = Path(__file__).resolve().parents[1] / "nogg"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", self.SCRIPT, str(nogg)],
+                                env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ["[]", "[]", "True True ()", "refused", "[] [] False True"])
+
 
 class ReaderTests(unittest.TestCase):
     """The Console's reader (architecture-improvements-12 Decision 1), against a stand-in script."""
