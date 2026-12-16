@@ -27,7 +27,10 @@ search approval refuses private-use, unassigned and non-space whitespace charact
 
 `nogg api version` reports `supported` API versions, the Nogging package
 version, canonical repository `root`, `console_state_dir`, and `notifications`
-(`true` only when `console.notifications` is literally `true`). The Console
+(`true` only when `console.notifications` is literally `true`), and
+`notifications_contact` (`console.notifications_contact` when it is a `mailto:`
+address or an `https:` URL without credentials, at most 256 characters, with no
+space or control character; else `null`). The Console
 stores its own state only under that directory. In an installed repository the
 version is the one the installer recorded as `nogging_version` in
 `.nogging/config.json` (`unknown` when none is recorded); a `package.json` of

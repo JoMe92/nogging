@@ -341,8 +341,21 @@ class ConsoleApiTests(unittest.TestCase):
         # word "unknown", and the Console shows an unknown version as unknown, not as current.
         data = api.version_data("/repo", "/repo/.nogging/state/console", "unknown")
         self.assertEqual(data["nogging_version"], "unknown")
-        self.assertEqual(set(data), {"supported", "nogging_version", "root", "console_state_dir", "notifications"})
+        self.assertEqual(set(data), {"supported", "nogging_version", "root", "console_state_dir", "notifications",
+                                         "notifications_contact"})
         self.assertIs(data["notifications"], False)
+        self.assertIsNone(data["notifications_contact"])
+
+    def test_version_reports_only_a_valid_notifications_contact(self):
+        contact = lambda value: api.version_data("/repo", "/repo/s", "3.6.0", notifications_contact=value)["notifications_contact"]
+        self.assertEqual(contact("mailto:ops@example.org"), "mailto:ops@example.org")
+        self.assertEqual(contact("https://example.org/ops"), "https://example.org/ops")
+        self.assertEqual(contact("https://example.org/" + "a" * 236), "https://example.org/" + "a" * 236)
+        for value in (None, "", "http://example.org", "https://user:pw@example.org/", "https://u@example.org",
+                      "mailto:ops @example.org", "mailto:ops@example.org\n", "https://example.org/\x07",
+                      "https://example.org/\x85", 42, ["mailto:a@b"], "https://example.org/" + "a" * 237,
+                      "mailto:", "https://", "javascript:alert(1)", "MAILTO-ish"):
+            self.assertIsNone(contact(value), repr(value))
 
     def test_version_reports_notifications_only_when_literally_true(self):
         on = lambda value: api.version_data("/repo", "/repo/s", "3.6.0", notifications=value)["notifications"]

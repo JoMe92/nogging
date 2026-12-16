@@ -93,7 +93,7 @@ class Reader:
                     if identity(path) != now:
                         continue  # changed while read: the child compiles it
                     known = (now, compile(source, path, "exec", dont_inherit=True))
-            except (OSError, SyntaxError, ValueError):
+            except Exception:  # unreadable or uncompilable, MemoryError and RecursionError too
                 continue
             modules[path] = known
             codes[path] = codes[os.path.join(real, name)] = known[1]
@@ -136,7 +136,7 @@ class Reader:
             return
         try:
             code = self.compiled()
-        except (OSError, SyntaxError, ValueError) as exc:
+        except Exception as exc:  # any compile failure refuses this read only
             self.answer(ident, error="refused", output=f"cannot compile: {exc}".encode())
             return
         self.launcher.INHERITED = self.library()
@@ -167,7 +167,7 @@ class Reader:
         os.set_blocking(read, False)
         self.children[read] = {"id": ident, "pid": pid, "chunks": [], "size": 0, "cap": cap,
                                "deadline": deadline, "error": None,
-                               "drain": None}
+                               "drain": None, "ended": False}
 
     def end_group(self, entry):
         try:
@@ -198,7 +198,10 @@ class Reader:
         except BlockingIOError:
             return
         if not data:
-            self.finish(fd)
+            if exited(entry["pid"]):
+                self.finish(fd)
+            else:  # output closed, child still runs: tick waits for its exit or deadline
+                entry["ended"] = True
             return
         entry["size"] += len(data)
         if entry["size"] > entry["cap"]:
@@ -212,7 +215,9 @@ class Reader:
         for fd, entry in list(self.children.items()):
             if entry["drain"] is None and exited(entry["pid"]):
                 entry["drain"] = now + DRAIN_SECONDS
-            if entry["drain"] is not None and now >= entry["drain"]:
+            if entry["ended"] and entry["drain"] is not None:
+                self.finish(fd)
+            elif entry["drain"] is not None and now >= entry["drain"]:
                 self.finish(fd)  # something the child started still holds the pipe
             elif now >= entry["deadline"]:
                 self.fail(fd, "timeout")
@@ -222,8 +227,13 @@ class Reader:
         while open_input or self.queue or self.children:
             while self.queue and len(self.children) < MAX_CHILDREN:
                 self.fork(*self.queue.pop(0))
-            fds = list(self.children) + ([stdin] if open_input and len(self.queue) < MAX_CHILDREN * 4 else [])
-            ready, _, _ = select.select(fds, [], [], 0.05) if fds else ([], [], [])
+            fds = [fd for fd, entry in self.children.items() if not entry["ended"]] + ([stdin] if open_input and len(self.queue) < MAX_CHILDREN * 4 else [])
+            if fds:
+                ready, _, _ = select.select(fds, [], [], 0.05)
+            else:
+                ready = []
+                if self.children:
+                    time.sleep(0.05)  # only ended outputs left: wait for exits or deadlines
             for fd in ready:
                 if fd == stdin:
                     data = os.read(stdin, 65536)
@@ -322,7 +332,7 @@ def main(launcher, path, env=os.environ):
     try:
         reader.compiled()
         reader.library()
-    except (OSError, SyntaxError, ValueError) as exc:
+    except Exception as exc:
         print(f"nogg reader: cannot compile {path}: {exc}", file=sys.stderr)
         return 1
     return reader.serve()

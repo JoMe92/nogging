@@ -141,6 +141,12 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let alignmentGeneration = 0;
   const alignmentFrames = new Set();
   let fontWait = null;
+  // TASK-CPX-002: read means seen. `seen` holds the cursors of messages that have been fully inside
+  // the pane; `dividerAfter` keeps the unread divider where it was at the open while the reader reads.
+  const seen = new Set();
+  let dividerAfter = readCursor;
+  let openTarget = null;
+  let openAtDivider = false;
   const history = createChatHistory({ safeText: safeChatText });
   const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
   const historyStatus = el('p', { class: 'chat-history-status', role: 'status', 'aria-live': 'polite' });
@@ -156,19 +162,77 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   // a small round button in a corner the pane reserves for it, shown only away from the bottom.
   const jumpStatus = el('p', { class: 'chat-jump-status', role: 'status', 'aria-live': 'polite' });
   const jumpStart = button({ label: msg('chat.jumpStart'), variant: 'quiet', disabled: true, class: 'chat-jump-start', on: { click: () => jump('start') } });
+  const latestCount = el('span', { class: 'chat-jump-count', 'aria-hidden': 'true', hidden: true });
   const jumpLatest = button({ label: el('span', { 'aria-hidden': 'true' }, '\u2193'), variant: 'quiet', disabled: true,
     class: 'chat-jump-latest', 'aria-label': msg('chat.jumpLatest'), title: msg('chat.jumpLatest'), hidden: true,
     on: { click: () => jump('latest') } });
   const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpStatus);
+  jumpLatest.appendChild(latestCount);
   pane.appendChild(list);
   const paneWrap = el('div', { class: 'chat-pane-wrap' }, pane, jumpLatest);
   // The transcript is the panel; unread controls live at the unread divider inside the messages.
   const node = el('div', { class: 'chat-panel' }, historyStatus, paneWrap);
 
-  /** Show the floating latest control only while there are messages and the reader is above the end. */
+  const rectOf = (node) => (typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null);
+  const messageNodes = () => Array.from(list.children ?? []).filter((child) => child.getAttribute?.('data-message-cursor') !== null);
+
+  /** Record each message fully inside the pane (or covering it, when taller) as seen. Without layout
+   * geometry (no getBoundingClientRect) only the end of the transcript counts as everything seen. */
+  function markSeen() {
+    const box = rectOf(pane);
+    if (!box) {
+      if (chatAtBottom(pane)) for (const message of history.messages) seen.add(message.cursor);
+      return;
+    }
+    for (const item of messageNodes()) {
+      const r = rectOf(item);
+      if (!r || r.bottom <= r.top) continue;
+      const inside = r.top >= box.top - 1 && r.bottom <= box.bottom + 1;
+      const covers = r.top <= box.top + 1 && r.bottom >= box.bottom - 1;
+      if (inside || covers) seen.add(Number(item.getAttribute('data-message-cursor')));
+    }
+  }
+
+  /** The newest cursor reachable without passing an unseen message. */
+  function seenThrough() {
+    let reached = cursor ?? 0;
+    for (const message of history.messages) {
+      if (message.cursor <= reached) continue;
+      if (!seen.has(message.cursor)) break;
+      reached = message.cursor;
+    }
+    return reached;
+  }
+
+  /** Phone: advance the cursor to what has been seen (advanceRead also stops at an open gap). */
+  function readSeen() {
+    markSeen();
+    if (isPhone()) advanceRead(seenThrough());
+  }
+
+  /** Unread messages not yet seen that lie below the visible area. */
+  function unreadBelow() {
+    const box = rectOf(pane);
+    const nodes = new Map(messageNodes().map((item) => [Number(item.getAttribute('data-message-cursor')), item]));
+    return history.messages.filter((message) => {
+      if (message.cursor <= (cursor ?? 0) || seen.has(message.cursor)) return false;
+      const r = box && rectOf(nodes.get(message.cursor));
+      return !r || r.top >= box.bottom - 1;
+    }).length;
+  }
+
+  /** Show the floating latest control only while there are messages and the reader is above the end;
+   * it carries the number of unread messages below the visible area, also in its accessible name. */
   function syncLatest() {
     if (!history.messages.length || chatAtBottom(pane)) jumpLatest.setAttribute('hidden', '');
     else jumpLatest.removeAttribute('hidden');
+    const count = unreadBelow();
+    latestCount.textContent = count ? String(count) : '';
+    if (count) latestCount.removeAttribute('hidden'); else latestCount.setAttribute('hidden', '');
+    const name = count ? msg('chat.jumpLatestCount', { count, messages: msg(count === 1 ? 'chat.newMessage' : 'chat.newMessages') })
+      : msg('chat.jumpLatest');
+    jumpLatest.setAttribute('aria-label', name);
+    jumpLatest.setAttribute('title', name);
   }
 
   function jump(where) {
@@ -185,12 +249,17 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     jumpStatus.textContent = reached
       ? (where === 'start' ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
       : msg('chat.jumpLatestFailed');
+    if (where === 'latest' && reached) readSeen();
     syncLatest();
-    if (where === 'latest' && reached && isPhone()) advanceRead(target.cursor);
   }
 
+  /** The open position: the end, or (phone, an unread run taller than the pane) the unread divider near the top. */
   function alignLatest() {
-    pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const marker = openAtDivider && openTarget && Array.from(list.children ?? []).find((child) => child === openTarget);
+    const box = marker && rectOf(pane);
+    const r = box && rectOf(marker);
+    pane.scrollTop = r ? Math.min(end, Math.max(0, (pane.scrollTop ?? 0) + r.top - box.top - 8)) : end;
   }
 
   function cancelAlignment() {
@@ -262,6 +331,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     const wasAtBottom = chatAtBottom(pane);
     cursor = target;
     onRead(cursor);
+    if (!isPhone() || !history.messages.some((message) => message.cursor > cursor)) dividerAfter = cursor;
     paint();
     pane.scrollTop = wasAtBottom ? Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0)) : before;
   }
@@ -278,6 +348,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       count: pending.length, messages: msg(pending.length === 1 ? 'chat.unreadMessage' : 'chat.unreadMessages'),
     }) : msg('chat.noUnread');
     markRead.hidden = pending.length === 0;
+    if (!pending.length || dividerAfter === null || dividerAfter > (cursor ?? 0)) dividerAfter = cursor;
+    openTarget = null;
     for (const control of [jumpStart, jumpLatest]) {
       if (messages.length) control.removeAttribute('disabled'); else control.setAttribute('disabled', '');
     }
@@ -295,8 +367,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     for (const message of messages) {
       while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) list.appendChild(gapNode(gaps[gapIndex++]));
       const isUnread = message.cursor > (cursor ?? 0);
-      if (isUnread && !marked) {
-        list.appendChild(el('li', { class: 'chat-unread-marker' },
+      if (pending.length && message.cursor > (dividerAfter ?? 0) && !marked) {
+        openTarget = list.appendChild(el('li', { class: 'chat-unread-marker' },
           el('span', { class: 'chat-unread-divider', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')),
           readStatus));
         marked = true;
@@ -335,6 +407,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!loaded || data.reset || view !== painted) paint();
     painted = view;
     if (!loaded) {
+      openAtDivider = isPhone() && tallerThanPane();
       alignLatest();
       alignAfterLayout();
       loaded = true;
@@ -342,11 +415,19 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     } else if (messages.length !== known && wasAtBottom && isPhone()) {
       pane.scrollTo?.({ top: pane.scrollHeight, behavior: 'smooth' });
       pane.scrollTop = pane.scrollHeight;
-      advanceRead(latest?.cursor ?? cursor);
+      readSeen();
     } else {
       pane.scrollTop = before;
     }
     syncLatest();
+  }
+
+  /** Whether the unread run, from the divider to the end, is taller than the pane. */
+  function tallerThanPane() {
+    const box = rectOf(pane);
+    const top = openTarget && rectOf(openTarget);
+    const last = rectOf(messageNodes().at(-1));
+    return Boolean(box && top && last && last.bottom - top.top > box.bottom - box.top);
   }
 
   /** Read one page for `range` (null: the older end); the reading position stays where it was. */
@@ -390,8 +471,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const onPaneScroll = () => {
     if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
     scrollIntent = false;
+    readSeen();
     syncLatest();
-    if (isPhone() && chatAtBottom(pane)) advanceRead(latest?.cursor ?? cursor);
   };
   const onScrollIntent = () => { if (alignmentPending) scrollIntent = true; };
   const onPaneKeyDown = (event) => {

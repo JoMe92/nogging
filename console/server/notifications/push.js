@@ -46,9 +46,12 @@ const b64url = (buffer) => Buffer.from(buffer).toString('base64url');
 /**
  * The host's VAPID key pair: read, or generated once and stored 0600. A key file that is not a
  * private regular file of this user is refused, never used or rewritten.
+ * @param {string} stateDir
+ * @param {string|null} [contact] the validated `console.notifications_contact`; else the project URL
  * @returns {{publicKey: string, authorization: (endpoint: string, nowMs: number) => string}}
  */
-export function loadVapid(stateDir) {
+export function loadVapid(stateDir, contact = null) {
+  const subject = typeof contact === 'string' && contact ? contact : VAPID_SUBJECT;
   const dir = join(stateDir, 'notifications');
   ensurePrivateDir(dir);
   const path = join(dir, VAPID_FILE);
@@ -75,7 +78,7 @@ export function loadVapid(stateDir) {
     publicKey,
     authorization(endpoint, nowMs) {
       const header = b64url(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
-      const claims = b64url(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(nowMs / 1000) + 12 * 60 * 60, sub: VAPID_SUBJECT }));
+      const claims = b64url(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(nowMs / 1000) + 12 * 60 * 60, sub: subject }));
       const signature = sign('sha256', Buffer.from(`${header}.${claims}`), { key, dsaEncoding: 'ieee-p1363' });
       return `vapid t=${header}.${claims}.${b64url(signature)}, k=${publicKey}`;
     },

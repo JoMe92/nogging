@@ -170,13 +170,21 @@ export async function main(argv, io = {}) {
 }
 
 /**
+ * The reader option for a command's client: only `serve` (also as `service run`) starts the
+ * one reader; `login` and the service's own checks and actions are one-shot reads without one.
+ */
+export function readerFor(command) {
+  return command === 'serve' ? {} : { reader: null };
+}
+
+/**
  * `nogg console service <action>`. `run` is what the enabled unit starts: it serves the
  * recorded address without the caller gate, which service.run() replaces with its own
  * (no supervised caller, the unit's own cgroup, a valid record); a refusal exits 78, on which
  * the unit does not restart.
  */
 async function serviceCommand({ action, bind, port, servePort }, { root, out, err, isTTY, now, env, readCgroup, signals }) {
-  const nogg = createNoggClient({ root, env });
+  const nogg = createNoggClient({ root, env, ...readerFor('service') });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const ctx = {
     root, stateDir, env, out, isTTY, now, readCgroup,
@@ -215,7 +223,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     err(`nogg console: ${allowed.message}`);
     return 1;
   }
-  const nogg = createNoggClient({ root, env });
+  const nogg = createNoggClient({ root, env, ...readerFor('serve') });
   const version = await nogg.checkVersion(); // refuses before anything is bound
   const stateDir = stateDirOf(version);
   let admitted = null;
@@ -257,7 +265,8 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     assets,
     sessionCheck: auth,
     // The planner binds its private state to the canonical root `nogg api version` names.
-    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: canonicalRoot, notifications: version?.notifications === true },
+    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: canonicalRoot, notifications: version?.notifications === true,
+      notificationsContact: typeof version?.notifications_contact === 'string' ? version.notifications_contact : null },
   });
   let bound;
   try {
@@ -310,7 +319,7 @@ async function login({ bind, port, rotate }, { root, out, err, isTTY, now, env }
     err(`nogg console: ${allowed.message}`);
     return 1;
   }
-  const nogg = createNoggClient({ root, env });
+  const nogg = createNoggClient({ root, env, ...readerFor('login') });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const recordedService = service.readRecord(stateDir);
   const throughServe = Boolean(recordedService?.serveHost && recordedService.bind === allowed.address && recordedService.port === port);

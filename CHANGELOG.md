@@ -9,6 +9,21 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.35.0] - 2026-12-16
+
+### Added
+
+- The Console chat shows a 44 px mark-read control and the latest count badge; on a phone a message counts as read once it was fully shown, never past an unseen message or an open gap. (CPX-002)
+- `nogg api version` reports a validated `console.notifications_contact`, and push authorisations are signed with it. (AIH-005)
+
+### Changed
+
+- The Console chat composer is shown at once as one compact row, with no Reply step for a ready conversation. (CPX-001)
+
+### Fixed
+
+- The Console starts its one reader only while serving; the reader leaves any compile failure to the child and waits out closed outputs. (AIH-002)
+
 ## [3.34.0] - 2026-12-16
 
 ### Added

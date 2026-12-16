@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
-import notificationsRoute, { notifierFor, readsOf } from '../server/routes/notifications.js';
+import notificationsRoute, { notifierFor, readsOf, vapidFor } from '../server/routes/notifications.js';
 import { allowedEndpoint, loadVapid, pushHeaders, sendPush } from '../server/notifications/push.js';
 import { DEVICE_GAP_MS, READ_MS, createNotifier, rowsOf, summaryOf } from '../server/notifications/notifier.js';
 
@@ -389,6 +389,15 @@ test('the key file is created with mode 0600 and never appears in an answer or t
   const { chmodSync } = await import('node:fs');
   chmodSync(path, 0o644);
   assert.throws(() => loadVapid(where.stateDir), /private/);
+});
+
+test('the push authorisation names the configured contact as sub, else the project URL', () => {
+  const claims = (vapid) => JSON.parse(Buffer.from(vapid.authorization(FCM, NOW).split(' ')[1].slice(2).split('.')[1], 'base64url').toString());
+  const where = project();
+  assert.equal(claims(loadVapid(where.stateDir, 'mailto:ops@example.org')).sub, 'mailto:ops@example.org');
+  assert.equal(claims(loadVapid(where.stateDir)).sub, 'https://github.com/JoMe92/nogging');
+  assert.equal(claims(loadVapid(where.stateDir, null)).sub, 'https://github.com/JoMe92/nogging');
+  assert.equal(claims(vapidFor({ stateDir: where.stateDir, notificationsContact: 'https://example.org/ops' })).sub, 'https://example.org/ops');
 });
 
 // --- small: the worker's push handler and the Mehr control ----------------------------------------

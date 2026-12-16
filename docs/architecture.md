@@ -115,7 +115,13 @@ without one (it failed to compile, or is new to the child) is compiled from
 source in the child as before. Before each fork it compares the device, inode,
 size, modification time and change time of the script and of every library
 module and compiles a changed one again, so a same-size edit with its old
-modification time is still seen. A failed pipe or fork refuses only that read. It serves only the Console's `api` read verbs without `caller` and
+modification time is still seen. A failed pipe or fork, or any failure to
+compile `scripts/nogg`, refuses only that read; a library module that fails to
+compile in any way is left to the child. A read whose output closed while its
+child still runs waits in the tick loop for the exit or its deadline and holds
+no other read. There is one reader, and only while serving: `serve` and
+`service run` start it, while `login` and the other service actions read
+without one. It serves only the Console's `api` read verbs without `caller` and
 `watch`, at most four children at once, each ended with its group at its
 deadline or past its output cap. It reads and writes no cache entry.
 
