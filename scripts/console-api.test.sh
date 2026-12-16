@@ -814,6 +814,9 @@ echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest
   chmod +x "$work/bin/git"
   printf '## Why\n\nCommitted <img src=x onerror=alert(1)>.\n' >"$work/openspec/changes/board-filters/proposal.md"
   printf '### Requirement: Filters\n' >"$work/openspec/changes/board-filters/specs/board/spec.md"
+  # A design far over the read bound (TASK-AIL-006): the answer cuts and marks it, as before.
+  mkdir -p "$work/openspec/changes/big-design"
+  python3 -c 'import sys; sys.stdout.write("design line\n" * 300000)' >"$work/openspec/changes/big-design/design.md"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
   "$real_git" init -q -b develop "$work"
   "$real_git" -C "$work" add -A
@@ -824,10 +827,19 @@ echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest
   export STUB_LOG="$work/log" PATH="$work/bin:$PATH"
   before="$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)"
   doc="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan board-filters)"
+  big="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan big-design)"
   set +e
   bad="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan ../x)"; code=$?
   set -e
   [[ "$code" -eq 1 ]]
+  # The big answer goes through stdin: one argument is capped at 128 KiB.
+  printf '%s' "$big" | python3 -c '
+import json, sys
+big = json.load(sys.stdin)["data"]
+assert big["truncated"] and [(d["kind"], d["truncated"]) for d in big["documents"]] == [("design", True)], big["truncated"]
+text = big["documents"][0]["text"]
+assert 0 < len(text.encode()) <= 256 * 1024 and text.startswith("design line\n")
+'
   python3 - "$here" "$head" "$doc" "$bad" <<'PY'
 import importlib.util, json, sys
 from pathlib import Path
@@ -847,7 +859,7 @@ PY
   [[ ! -e "$work/log" ]] || ! grep -q '^refused' "$work/log"
   [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
 )
-echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, no fetch, repository unchanged"
+echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, a huge design cut, no fetch, repository unchanged"
 # `nogg api diff` in a temporary repository whose Bead has a worktree record and branch (TASK-CAX-005):
 # the answer is the branch against its merge base with develop, a malformed id is `invalid_bead` and
 # a Bead without work `no_work`, both with exit 1, Git never fetches, and nothing changes.
@@ -876,6 +888,11 @@ echo "ok   - nogg api plan: develop's objects and commit, not the working tree, 
   "$real_git" -C "$work" checkout -q -b feat/x
   printf 'one\n<b>two</b>\n' >"$work/a.txt"
   "$real_git" -C "$work" commit -q -am "feat: two [SPEC-ab12]"
+  printf 'password=hunter2-not-a-pattern\n' >"$work/credentials.json"
+  "$real_git" -C "$work" add credentials.json
+  "$real_git" -C "$work" commit -q -m "feat: creds [SPEC-ab12]"
+  "$real_git" -C "$work" mv credentials.json settings.json
+  "$real_git" -C "$work" commit -q -m "feat: rename creds [SPEC-ab12]"
   head="$("$real_git" -C "$work" rev-parse HEAD)"
   "$real_git" -C "$work" checkout -q develop
   printf '{"bead_id": "SPEC-ab12", "branch": "feat/x", "path": "%s/gone"}\n' "$work" >"$work/.nogging/state/worktrees/implementation--spec-ab12.json"
@@ -887,10 +904,15 @@ echo "ok   - nogg api plan: develop's objects and commit, not the working tree, 
   none="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff SPEC-none)"; code2=$?
   set -e
   [[ "$code" -eq 1 && "$code2" -eq 1 ]]
-  python3 - "$here" "$head" "$doc" "$bad" "$none" <<'PY'
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
+  # After a fast-forward merge with the branch deleted, the token-commit read hides the file too.
+  "$real_git" -C "$work" merge -q --ff-only feat/x
+  "$real_git" -C "$work" branch -q -D feat/x
+  merged="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff SPEC-ab12)"
+  python3 - "$here" "$head" "$doc" "$bad" "$none" "$merged" <<'PY'
 import importlib.util, json, sys
 from pathlib import Path
-here, head, raw, bad, none = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+here, head, raw, bad, none, merged = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
 spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
 helpers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helpers)
@@ -899,15 +921,20 @@ doc = json.loads(raw)
 assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
 data = doc["data"]
 assert (data["source"]["kind"], data["source"]["branch"], data["source"]["head"]) == ("branch", "feat/x", head), data
-assert [(f["path"], f["added"], f["removed"]) for f in data["files"]] == [("a.txt", 1, 0)], data
+assert [(f["path"], f["added"], f["removed"], f["hidden"]) for f in data["files"]] == [
+    ("a.txt", 1, 0, False), ("settings.json", 1, 0, True)], data
 assert "+<b>two</b>\n" in data["files"][0]["text"], data
+for answer in (raw, merged):
+    assert "hunter2" not in answer, answer
+after = json.loads(merged)["data"]
+assert after["source"]["kind"] == "commits", after
+assert {f["path"]: f["hidden"] for f in after["files"]}.get("settings.json") is True, after
 assert json.loads(bad)["error"]["code"] == "invalid_bead", bad
 assert json.loads(none)["error"]["code"] == "no_work", none
 PY
   [[ ! -e "$work/log" ]] || ! grep -q '^refused' "$work/log"
-  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
 )
-echo "ok   - nogg api diff: worktree branch against the merge base, invalid_bead, no_work, no fetch, repository unchanged"
+echo "ok   - nogg api diff: worktree branch against the merge base, a renamed credential file hidden before and after the merge, invalid_bead, no_work, no fetch, repository unchanged"
 # `nogg api usage` in a temporary repository with empty provider caches (TASK-CKP-003): one valid
 # document, every harness said as it is (never zero), no provider started (`agy`, `pi` and `curl`
 # are stubs that record a call and fail), and nothing in the repository changed.

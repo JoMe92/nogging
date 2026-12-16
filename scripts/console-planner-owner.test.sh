@@ -140,6 +140,12 @@ expect "$got" 200 "the paired device reads the draft"
 [[ -z "$(ls "$alpha/.nogging/state/console/grants" 2>/dev/null)" ]]
 echo "ok   - planner owner: a paired device resumes the same draft, and no ticket grant is written"
 
+before="$(call "$port" "$phone" GET /api/v1/planner/owner/waiting)"
+far="$(node -e 'console.log(new Date(Date.now() + 8 * 864e5).toISOString())')"
+expect "$(call "$port" "$phone" POST /api/v1/planner/owner/waiting/dismiss "{\"key\":\"far\",\"revision\":\"1\",\"until\":\"$far\"}")" 400 "a return time eight days ahead"
+[[ "$(call "$port" "$phone" GET /api/v1/planner/owner/waiting)" == "$before" ]]
+echo "ok   - planner owner: a deferral beyond seven days is refused and the record is unchanged"
+
 tablet="$work/tablet.jar"
 login "$alpha" "$port" "$tablet"
 expect "$(call "$port" "$tablet" POST /api/v1/planner/owner/pair "{\"code\":\"$code\"}")" 401 "a used code again"
@@ -289,5 +295,18 @@ expect "$(call "$eport" "$ejar" POST /api/v1/planner/owner/enrol '{"label":"Phon
 expect "$(call "$eport" "$ejar" GET /api/v1/planner/owner/notifications)" 503 "notifications off: status unavailable"
 expect "$(call "$eport" "$ejar" POST /api/v1/planner/owner/notifications/subscribe '{"endpoint":"https://fcm.googleapis.com/x","kind":"all"}')" 503 "notifications off: subscribe unavailable"
 [[ -z "$(find "$echo_repo" -name vapid.json)" ]] || { echo "FAIL - a VAPID key was made while notifications are off" >&2; exit 1; }
+got="$(call "$eport" "$ejar" POST /api/v1/planner/drafts '{"title":"Hidden \u202ebidi\udb40\udc41 tag"}')"
+expect "$got" 201 "a draft whose title holds a bidi override and a tag character"
+[[ "$(field "$got" 'd.draft.title')" == "Hidden bidi tag" ]]
+got="$(call "$eport" "$ejar" GET /api/v1/planner/drafts)"
+[[ "$(field "$got" '/[\u202e\u{e0041}]/u.test(JSON.stringify(d))')" == false ]]
+edraft="$(field "$(call "$eport" "$ejar" POST /api/v1/planner/drafts '{"title":"Plan"}')" 'd.draft.id')"
+got="$(call "$eport" "$ejar" GET "/api/v1/planner/drafts/$edraft/plan")"
+version="$(field "$got" 'd.plan.version')"
+got="$(call "$eport" "$ejar" POST "/api/v1/planner/drafts/$edraft/plan/edit" "{\"version\":$version,\"sections\":{\"goals\":\"Ship \\u202ethe\\udb40\\udc41 board\\nfast\"}}")"
+expect "$got" 200 "a plan artifact whose goals hold a bidi override and a tag character"
+got="$(call "$eport" "$ejar" GET "/api/v1/planner/drafts/$edraft/plan")"
+[[ "$(field "$got" 'JSON.stringify(d.plan.current.sections.goals)')" == '"Ship  the  board\nfast"' ]]
 stop_console
 echo "ok   - planner owner: with notifications off every notification route answers unavailable"
+echo "ok   - planner owner: a draft title and a plan artifact reach the owner without a bidi override or a tag character"

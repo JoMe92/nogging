@@ -9,6 +9,19 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.31.0] - 2026-12-16
+
+### Fixed
+
+- Every Console server module and Console script takes hidden characters from the one Console rule (Unicode `Cc`, `Cf`, `Zl`, `Zp`), each keeping its own line-feed, tab, replace-or-refuse and length choices. (AIX-001)
+- The diff read hides a branch file whose earlier name in the branch's commits is sensitive, or whose history could not be read; it finds copies, weak and merge renames and runs Git in the C locale. (AIX-002)
+- A push notification counts the rows the phone bar shows beside "Wartet auf dich", and only a new or changed waiting row triggers one. (AIL-001)
+- A quiet Chat page reads at most every 15 s and at once on news; browsers asking for the same session and cursor share one read. (AIL-002)
+- A dismissal that could not be saved shows its row again; return times are bounded to seven days and expired deferrals are dropped first; a notification tap reaches the list beside an uncontrolled window. (AIL-003)
+- Diff comments lose hidden characters, so a quoted reject note passes its check; the changes page says why comments are unavailable. (AIL-004)
+- An unverified send offers its exact text back to the composer; first-run guide links name their page as the phone bar does. (AIL-005)
+- `nogg api plan` reads each Git answer only up to its bound, so a very large file on `develop` no longer passes through memory. (AIL-006)
+
 ## [3.30.0] - 2026-12-16
 
 ### Added

@@ -27,6 +27,7 @@ import { AUDIT_FILE } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
 import { removeGrant, writeGrant } from './grants.js';
 import { automationFields } from './automation-rules.js';
+import { cleanHidden, hasFormat, hasHidden } from '../web/hidden-chars.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
@@ -77,8 +78,6 @@ export const POSITIONS = Object.freeze(['top', 'bottom', 'before', 'after']);
 /** Codes of the client itself: the call did not reach a verdict, so the action failed. */
 const CLIENT_FAILURES = new Set(['timeout', 'spawn_failed', 'bad_output', 'output_too_large', 'api_version_mismatch',
   'usage', 'exited', 'grant_unavailable', 'internal']);
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 /** The audit name of a browser session: a hash of its id, never the id itself. */
 export function sessionHash(sessionId) {
@@ -86,11 +85,8 @@ export function sessionHash(sessionId) {
 }
 
 const isText = (limit) => (value) => typeof value === 'string' && value.length <= limit;
-/** Format characters (bidi overrides and isolates, zero-width marks, the byte-order mark) hide or reorder text. */
-const INVISIBLE = /\p{Cf}/u;
-/** A note keeps line feeds and tabs; any other control character or line separator is refused. */
-// eslint-disable-next-line no-control-regex
-const NOTE_CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
+/** A note keeps line feeds and tabs; any other hidden character (console/web/hidden-chars.js) is refused. */
+const NOTE_HIDDEN = (v) => hasHidden(v, { keepNewline: true, keepTab: true });
 
 /**
  * Each action's body rule (console-board-actions Decision 2): whether `ticket` is required, and
@@ -118,8 +114,8 @@ export const BODY_RULES = Object.freeze({
     fields: {
       // Characters are code points, as nogg counts them: an emoji is one.
       title: (v) => isText(FIELD_LIMITS.titleChars * 4)(v) && [...v.trim()].length >= 1 && [...v.trim()].length <= FIELD_LIMITS.titleChars
-        && !INVISIBLE.test(v),
-      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !INVISIBLE.test(v),
+        && !hasFormat(v),
+      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !hasFormat(v),
       type: (v) => TICKET_TYPES.includes(v),
       priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
     },
@@ -129,7 +125,7 @@ export const BODY_RULES = Object.freeze({
     required: ['to'],
     fields: {
       to: (v) => MOVE_TARGETS.includes(v),
-      reason: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.reasonBytes && !INVISIBLE.test(v),
+      reason: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.reasonBytes && !hasFormat(v),
     },
   },
   'ticket.order': {
@@ -208,7 +204,7 @@ export const BODY_RULES = Object.freeze({
       kind: (v) => ANSWER_KINDS.includes(v),
       option: (v) => Number.isInteger(v) && v >= 1 && v <= ANSWER_LIMITS.options,
       text: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= ANSWER_LIMITS.textBytes
-        && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
+        && !NOTE_HIDDEN(v),
     },
   },
   // Same-task guidance and explicit stop share one action slot. The launch, Bead and task are
@@ -232,7 +228,7 @@ export const BODY_RULES = Object.freeze({
     required: ['note'],
     fields: {
       note: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.noteBytes
-        && !INVISIBLE.test(v) && !NOTE_CONTROL.test(v),
+        && !NOTE_HIDDEN(v),
       return_path: (v) => ['later', 'planner', 'leads'].includes(v),
     },
   },
@@ -338,7 +334,7 @@ export function appendActionAudit(stateDir, entry, { now = Date.now } = {}) {
 }
 
 function text(value, limit) {
-  return typeof value === 'string' && value ? value.replace(CONTROL, ' ').slice(0, limit) : null;
+  return typeof value === 'string' && value ? cleanHidden(value, { replace: ' ' }).slice(0, limit) : null;
 }
 
 /** The session names an answer reports as launched, for the audit line and the result. */
@@ -437,7 +433,7 @@ export function createActions({ handlers, audit, now = Date.now, limits = {} }) 
     const state = STATES.includes(outcome?.state) && outcome.state !== 'running' ? outcome.state : 'failed';
     action.state = state;
     action.code = typeof outcome?.code === 'string' ? outcome.code : (state === 'done' ? 'ok' : 'internal');
-    action.message = typeof outcome?.message === 'string' ? outcome.message.replace(CONTROL, ' ').slice(0, 500) : '';
+    action.message = typeof outcome?.message === 'string' ? cleanHidden(outcome.message, { replace: ' ' }).slice(0, 500) : '';
     action.result = outcome?.result ?? null;
     action.launched = Array.isArray(outcome?.launched) ? outcome.launched : [];
     action.endedAt = now();

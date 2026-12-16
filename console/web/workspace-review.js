@@ -3,9 +3,10 @@
 // keeps evidence, acceptance gaps and the human verdict as separate facts.
 import { planComparison } from './ticket-release.js';
 import { message } from './messages.js';
+import { cleanHidden } from './hidden-chars.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
-const safeText = (value, max = 500) => typeof value === 'string' ? value.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, max) : '';
+const safeText = (value, max = 500) => typeof value === 'string' ? cleanHidden(value, { replace: ' ' }).slice(0, max) : '';
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 /** Reviewable board tickets, capped to keep detail reads bounded and stable. */

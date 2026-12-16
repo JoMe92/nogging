@@ -1565,3 +1565,196 @@ test('the guide shows only without tickets and drafts and stays hidden after the
   assert.equal(await loadGuide(none), null, 'hidden in this browser');
   assert.equal(await loadGuide({ ...none, storage: null }) !== null, true, 'another browser still shows it');
 });
+
+// --- TASK-AIL-005: an unverified send offers its text back; the guide names pages as the bar does --
+
+test('TASK-AIL-005: a failed send offers the exact text back without sending; started or queued offers nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const answers = [];
+  const posts = [];
+  const deps = {
+    confirm: () => true, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push(JSON.parse(init.body));
+      const next = answers.shift();
+      if (next === 'fail') throw new Error('network');
+      return { status: 200, json: async () => ({ result: next }) };
+    },
+  };
+  const writes = [];
+  const storage = { setItem: (k) => writes.push(k), getItem: () => null };
+  globalThis.localStorage = storage; globalThis.sessionStorage = storage;
+  try {
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    const send = async (text) => {
+      if (!findAll(flow.node, (n) => n.tag === 'textarea')[0]) await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+      findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
+      await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+      await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
+    };
+    answers.push('fail');
+    await send('Bitte  prüfe\n<b>das</b>');
+    assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /Unbestätigt/);
+    assert.equal(flow.draft, '', 'the composer stays empty');
+    const [restore] = findAll(flow.node, hasCls('chat-reply-restore'));
+    assert.equal(textOf(restore), 'Text wieder einsetzen');
+    await click(restore);
+    assert.equal(posts.length, 1, 'taking the text back sends nothing');
+    assert.equal(flow.state, 'ready');
+    assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, 'Bitte  prüfe\n<b>das</b>', 'the exact text');
+    assert.equal(flow.kept, '');
+    for (const result of ['started', 'queued']) {
+      answers.push('unverified');
+      await send('again');
+      assert.equal(flow.kept, 'again');
+      answers.push(result);
+      await send('next');
+      assert.equal(findAll(flow.node, hasCls('chat-reply-restore')).length, 0, `${result} offers nothing`);
+      assert.equal(flow.kept, '', `${result} drops the kept text`);
+    }
+    answers.push('unverified');
+    await send('kept');
+    assert.equal(flow.kept, 'kept');
+    const left = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    assert.equal(left.kept, '', 'a page opened anew keeps nothing');
+    assert.equal(findAll(left.node, hasCls('chat-reply-restore')).length, 0);
+    assert.deepEqual(writes, [], 'no storage is written');
+  } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
+});
+
+test('TASK-AIL-005: each guide link names and opens its page as the phone bar or the drawer does', async () => {
+  const { GUIDE_STEPS, guideNodes } = await import('../web/onboarding.js');
+  const { BOTTOM_BAR, SECTIONS } = await import('../web/router.js');
+  const links = findAll(guideNodes({ onHide: () => {} }), (n) => n.tag === 'a').map((a) => [textOf(a), a.getAttribute('href')]);
+  const bar = (id) => BOTTOM_BAR.find((e) => e.id === id).href;
+  assert.deepEqual(links, [
+    ['Neue Idee', '#/planner/new'], ['Ideen öffnen', bar('ideas')], ['Arbeit öffnen', bar('work')],
+    ['Agenten öffnen', SECTIONS.find((e) => e.id === 'agents').href], ['Wartet auf dich öffnen', bar('attention')]]);
+  assert.equal(GUIDE_STEPS.at(-1).href, '#/cockpit', 'the acceptance link opens the waiting list');
+});
+
+// --- TASK-AIL-002: the read pace and the shared read ------------------------------------------
+
+function routeCtx(name, cursor, nogg) {
+  const sent = [];
+  return { sent, ctx: { deps: { nogg }, params: { name, events: true }, req: { url: `/api/v1/chat/${name}/events?cursor=${cursor}` },
+    sendJson: (status, body) => sent.push([status, body]) } };
+}
+
+test('TASK-AIL-002: same session and cursor at once share one read; different cursors read twice; a failure refuses both', async () => {
+  let release = null;
+  const calls = [];
+  const nogg = { call: (verb, args) => { calls.push(args); return new Promise((resolve, reject) => { release = { resolve, reject }; }); } };
+  const a = routeCtx('lead-a', 5, nogg);
+  const b = routeCtx('lead-a', 5, nogg);
+  const pa = chatRoute.handle(a.ctx);
+  const pb = chatRoute.handle(b.ctx);
+  assert.equal(calls.length, 1, 'one stand-in nogg call');
+  release.resolve({ cursor: 5, messages: [] });
+  await Promise.all([pa, pb]);
+  assert.deepEqual(a.sent, [[200, { data: { cursor: 5, messages: [] } }]]);
+  assert.deepEqual(b.sent, a.sent);
+
+  const c = routeCtx('lead-a', 5, nogg);
+  const d = routeCtx('lead-a', 6, nogg);
+  const pc = chatRoute.handle(c.ctx);
+  const first = release;
+  const pd = chatRoute.handle(d.ctx);
+  assert.equal(calls.length, 3, 'different cursors start two reads');
+  first.resolve({}); release.resolve({});
+  await Promise.all([pc, pd]);
+
+  const e = routeCtx('lead-a', 7, nogg);
+  const f = routeCtx('lead-a', 7, nogg);
+  const pe = chatRoute.handle(e.ctx);
+  const pf = chatRoute.handle(f.ctx);
+  assert.equal(calls.length, 4);
+  release.reject(Object.assign(new Error('x'), { code: 'transcript_missing' }));
+  await Promise.all([pe, pf]);
+  assert.equal(e.sent[0][0], 503);
+  assert.equal(e.sent[0][1].error.code, 'transcript_missing');
+  assert.deepEqual(f.sent, e.sent);
+});
+
+test('TASK-AIL-002: shared reads count once against the in-flight bound', async () => {
+  const pending = [];
+  const nogg = { call: () => new Promise((resolve) => pending.push(resolve)) };
+  const runs = [];
+  for (let i = 0; i < 4; i += 1) runs.push(chatRoute.handle(routeCtx('lead-b', i, nogg).ctx));
+  const joined = routeCtx('lead-b', 0, nogg);
+  runs.push(chatRoute.handle(joined.ctx));
+  const extra = routeCtx('lead-b', 9, nogg);
+  chatRoute.handle(extra.ctx);
+  assert.equal(pending.length, 4);
+  assert.equal(extra.sent[0][0], 429);
+  for (const resolve of pending) resolve({});
+  await Promise.all(runs);
+  assert.equal(joined.sent[0][0], 200);
+});
+
+test('TASK-AIL-002: the Chat page reads every 3 s while the talk moves, then at most every 15 s; events restore 3 s', async () => {
+  const old = { hidden: document.hidden, hadHidden: Object.hasOwn(document, 'hidden'),
+    addEventListener: document.addEventListener, removeEventListener: document.removeEventListener,
+    window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval, now: Date.now };
+  const listeners = new Map();
+  let clock = 1_000_000;
+  let events = 0;
+  let fresh = false;
+  let cursor = 10;
+  let tick = null;
+  const name = 'nogg-orchestrator-pace';
+  const identity = { session: name, agent: 'claude', conversation: 'pace-id' };
+  const snapshot = { identity, first: null, latest: null, messages: [], cursor: 10, floor: 0, truncated: false };
+  Date.now = () => clock;
+  document.hidden = false;
+  document.addEventListener = (type, listener) => listeners.set(type, listener);
+  document.removeEventListener = () => {};
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.fetch = async (path) => {
+    const p = String(path);
+    if (p === '/api/v1/sessions') return { ok: true, json: async () => ({ data: { groups: {} } }) };
+    if (!p.includes('/events?')) return { ok: true, json: async () => ({ data: snapshot }) };
+    events += 1;
+    if (fresh) { fresh = false; cursor += 1; }
+    return { ok: true, json: async () => ({ data: { reset: false, identity, messages: [], cursor, floor: 0 } }) };
+  };
+  globalThis.setInterval = (callback) => { tick = callback; return { unref() {} }; };
+  globalThis.clearInterval = () => {};
+  const flush = async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r)); };
+  const run = async (ms) => { const start = events; for (let t = 0; t < ms; t += 3000) { clock += 3000; tick(); await flush(); } return events - start; };
+  const view = getView('chat');
+  try {
+    view.render(new FakeNode('div'), { name });
+    await flush();
+    assert.equal(await run(117000), 39, 'every 3 s for the first two minutes');
+    assert.ok(await run(60000) <= 4, 'at most four reads a minute once quiet');
+    fresh = true;
+    await run(15000);
+    assert.equal(await run(30000), 10, 'a new message restores 3 s');
+    await run(120000);
+    let before = events;
+    listeners.get('visibilitychange')();
+    await flush();
+    assert.equal(events, before + 1, 'a return to the page reads at once');
+    assert.equal(await run(30000), 10, 'and restores 3 s');
+    document.hidden = true;
+    assert.equal(await run(30000), 0, 'a hidden page reads nothing');
+  } finally {
+    view.leave();
+    Date.now = old.now;
+    document.addEventListener = old.addEventListener;
+    document.removeEventListener = old.removeEventListener;
+    if (old.hadHidden) document.hidden = old.hidden; else delete document.hidden;
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+  }
+});
+
+test('TASK-AIL-002: a finished send calls onSent so the Chat page reads at once', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../web/chat-reply.js', import.meta.url), 'utf8');
+  assert.match(src, /sent: true, refocus: true \}\);\n\s*try \{ deps\.onSent\?\.\(\);/);
+  const view = (await import('node:fs')).readFileSync(new URL('../web/views/chat.js', import.meta.url), 'utf8');
+  assert.match(view, /onSent: wake/);
+});

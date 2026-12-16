@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { validateQuery, ResearchRefused } from './planner/public-research.js';
 import { ensurePrivateDir } from './secret.js';
+import { hasHidden } from '../web/hidden-chars.js';
 
 export const LIMITS = Object.freeze({ requestBytes: 4096, readMs: 5_000, ttlMs: 120_000, pending: 8, perSession: 2 });
 export const SOCKET_NAME = 'pi-search.sock';
@@ -24,8 +25,10 @@ export const PROTOCOL = 1;
 const SESSION = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 // The model writes this query, so nothing in it may be invisible to the owner who approves it:
 // no control, format (zero-width, bidi), private-use, surrogate or unassigned character, and no
-// whitespace but the plain space.
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cs}\p{Cn}\p{Zl}\p{Zp}]|[^\S ]/u;
+// whitespace but the plain space: the one Console rule (console/web/hidden-chars.js) and, on top of
+// it, private-use, surrogate, unassigned and non-space whitespace characters.
+const STRICTER = /[\p{Co}\p{Cs}\p{Cn}]|[^\S ]/u;
+const HIDDEN = { test: (text) => hasHidden(text) || STRICTER.test(text) };
 
 export class ApprovalRefused extends Error {
   constructor(status, code, message) {

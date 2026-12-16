@@ -216,7 +216,10 @@ test('extraction touches nothing but its buffer: no file, process, network or wo
   const { readFileSync } = await import('node:fs');
   const source = readFileSync(new URL('../server/planner/extract.js', import.meta.url), 'utf8');
   const imports = [...source.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]);
-  assert.deepEqual(imports, ['node:zlib']);
+  assert.deepEqual(imports, ['node:zlib', '../../web/hidden-chars.js']);
+  // The one hidden-character rule is pure: it imports nothing.
+  const rule = readFileSync(new URL('../web/hidden-chars.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(rule, /^import /m);
 });
 
 // ---- the attachment store ---------------------------------------------------------------------

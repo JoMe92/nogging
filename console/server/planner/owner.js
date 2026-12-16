@@ -22,6 +22,7 @@
 // short owner and device ids. It never holds a key, a code, a label or a draft title.
 import { closeSync, rmSync, constants, fstatSync, openSync, writeSync } from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
+import { cleanHidden } from '../../web/hidden-chars.js';
 import {
   LOOKUP, OPAQUE_ID, PlannerUnavailable, createDoc, withFileLock, namesIn, newId, readDoc, removeDoc, writeDoc, lookupOf,
 } from './store.js';
@@ -42,8 +43,6 @@ const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const CODE_LENGTH = 10;
 const CODE_PATTERN = new RegExp(`^[${CODE_ALPHABET}]{${CODE_LENGTH}}$`);
 export const AUDIT_ACTS = Object.freeze(['enrol', 'pair-code', 'pair', 'pair-refused', 'revoke']);
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 /** A refusal the route answers with `status` and `code`; the message never echoes a secret. */
 export class OwnerRefused extends Error {
@@ -57,7 +56,7 @@ export class OwnerRefused extends Error {
 /** A device label: printable, trimmed, at most LABEL_MAX characters, or the fallback. */
 export function cleanLabel(value, fallback = 'Device') {
   if (typeof value !== 'string') return fallback;
-  const text = value.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX);
+  const text = cleanHidden(value, { replace: ' ' }).replace(/\s+/g, ' ').trim().slice(0, LABEL_MAX);
   return text || fallback;
 }
 

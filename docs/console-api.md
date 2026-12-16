@@ -11,14 +11,17 @@ requires a new API version; release version bumps follow the repository's releas
 ## Hidden characters
 
 Every verb cleans text it answers with one rule, held in `scripts/lib/hidden_chars.py` (and, for the
-Console scripts, in `console/web/hidden-chars.js`): a hidden character is any character of Unicode
+Console scripts and the Console server, in `console/web/hidden-chars.js`): a hidden character is any character of Unicode
 category `Cc` (control), `Cf` (format: bidi marks, embeddings, overrides and isolates, zero-width
 marks, the soft hyphen U+00AD, U+180E, U+2060-2064, the byte-order mark, U+FFF9-FFFB and the tag
 characters), `Zl` or `Zp` (line and paragraph separator). Each place keeps its own choices: whether a
 line feed or a tab survives, whether a hidden character is removed, replaced by a space or refuses
 the input (a chat message, guidance or an answer is refused), and its length limits. A zero-width
 joiner is a format character too, so a joined emoji shows as its parts. A Console script cleans
-before it sends, and `nogg` cleans again.
+before it sends, and `nogg` cleans again. The Console server takes the same rule for what only it
+cleans (planner artifacts and context, interview answers, drafts, device labels, audit lines) and for
+what it refuses (a chat message, a reject note, an automation reason, a search query); the local
+search approval refuses private-use, unassigned and non-space whitespace characters on top of it.
 
 ## version
 
@@ -687,7 +690,8 @@ e-mail address or token is returned. Schema: `release.schema.json`.
 `proposal.md`, `design.md`, `tasks.md` and each `specs/<capability>/spec.md`, in that order. It
 reads the Git objects of local `develop` in the canonical checkout, never a working tree, so a
 planner's uncommitted edits never show; Git runs without optional locks, with a timeout, and never
-fetches. The `data` holds:
+fetches. Each Git answer is read through a pipe only up to its bound, and Git is then ended, so a
+very large file on `develop` never passes through memory whole. The `data` holds:
 
 - `change` and `archived`: the name asked for, and whether it was found as an archived change. An
   active change is `openspec/changes/<change>/`; an archived one is named by its archived directory,
@@ -737,7 +741,15 @@ file, each cut marked `truncated`; once the budget is spent later files keep the
 text. A binary file is listed without content. A sensitive path — a file named `.env*`, `*.pem`,
 `*.key`, `id_*`, `credentials.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.p12` or `*.pfx` in any
 directory, or anything under `.nogging/state/` or `.beads/` — is listed with its counts and
-`hidden: true`, and its diff is never read, also when a later commit renames it. Every text passes
+`hidden: true`, and its diff is never read, also when a later commit renames it. Renames and copies, also of unchanged files, are found
+down to 10% similarity within a bounded search (`-l1000`); when Git warns that it skipped that search,
+every file of the read is hidden. A large change (more than about 1,000 added or deleted files
+against the candidates) can trip that bound; the whole diff is then listed without content, which
+fails closed. Git runs in the C locale, so its warning is read untranslated. When the work deletes a sensitive file in any commit, every file it
+adds counts as a possible rename and is hidden. On a
+branch the read follows the earlier names: one bounded `git log` over the merge base and head (at
+most 200 commits, merge commits read against each parent) gathers every name a file had, and a file
+is hidden when any of them is sensitive, or when that history could not be read or parsed whole. Every text passes
 the redactor and the secret scrubber before it is cut and loses every hidden character (see
 [Hidden characters](#hidden-characters)) but newlines and tabs; markup stays text. A malformed id answers `invalid_bead`, a Bead with neither a branch nor a token commit
 `no_work`, an unreadable repository `source_error`, each with exit 1. Schema: `diff.schema.json`.

@@ -52,7 +52,9 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ### First steps
 
 While the project has no human ticket and the owner no draft, Chat and Ideen show a short guide:
-**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. "Anleitung
+**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the phone bar or the
+More drawer does ("Ideen öffnen", "Arbeit öffnen", "Agenten öffnen", "Wartet auf dich öffnen"); the
+first opens the "Neue Idee" form. "Anleitung
 ausblenden" hides it in this browser (local storage); another browser still shows it until the first
 ticket or draft exists. Ideen also offers three starter ideas, each ending in its acceptance check
 ("Fertig, wenn: …"). A starter only fills the idea field; nothing is sent, and no draft or ticket is
@@ -272,7 +274,11 @@ it is left out.
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
-its bounded message window, and pauses polling when the page is hidden. The named chat route remains
+its bounded message window, and pauses polling when the page is hidden. A new message appears within about 3 seconds while the
+conversation moved in the last two minutes; in a quieter conversation the page reads at most every
+15 seconds, so a new message can take up to 15 seconds to appear. A new message, a finished send
+or a return to the page reads at once and restores the 3-second pace. Browsers asking for the same
+session and cursor at the same moment share one read on the Console. The named chat route remains
 available for links from sessions and external bookmarks.
 
 ### Markdown and copying code
@@ -334,7 +340,11 @@ composer, and no other page (a session detail, the planner chat) has one.
 4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
    (`queued`: Codex took it into its queue) or **Unverified** (`unverified`: the transport could
    not confirm it). An unverified message is **never retried**; read the transcript before you
-   write again. A refusal is shown once and not retried; the next message is confirmed again.
+   write again. The composer stays empty, but an unverified result offers **Text wieder
+   einsetzen** (*Put the text back*), which puts the exact unsent text back into the composer
+   without sending it. That text lives in the page's memory only, like the draft: it is never
+   written to storage and is dropped when you leave the page or a later send ends delivered or
+   queued. A refusal is shown once and not retried; the next message is confirmed again.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
@@ -461,12 +471,17 @@ A device that is not enrolled is asked to enrol under Ideen first. On an iPhone 
 on the home screen before the browser offers notifications.
 
 While at least one subscription exists, the Console reads the attention read at most once a minute
-and pushes for rows that are new since its last read, at most once per device every five minutes;
-rows that arrive in between are folded into the next push. A push carries no payload. On a push the
-service worker asks the Console, over the tailnet with the device's cookies, for a summary of
-counts only (`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`) and shows
-"Wartet auf dich: N", or "Neuigkeiten in Nogging" when nothing needs the owner or the Console
-cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
+and builds the rows of "Wartet auf dich" with the list's own model (`web/waiting-model.js`), using
+the delivery and tickets answers the Console already holds and waking no further read. A row that
+is new since its last read, or whose revision changed, triggers a push: a new row that asks the
+owner to act for **Braucht dich**, any new row for **Braucht dich und Info**; an attention record
+that adds no row notifies nobody. At most one push per device every five minutes; rows that arrive
+in between are folded into the next push. A push carries no payload. On a push the service worker
+asks the Console, over the tailnet with the device's cookies, for a summary of counts only
+(`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`, the calling owner's rows
+left visible after that owner's own dismissals and deferrals) and shows "Wartet auf dich: N" with N
+their sum, the number the phone bar shows beside "Wartet auf dich", or "Neuigkeiten in Nogging"
+when no row waits or the Console cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
 approves, answers, releases or acts. The notifier writes no Bead, signals no session and is no part
 of dispatch, loops or session wake.
 
@@ -2230,7 +2245,7 @@ cookie, and takes the owner only from it. The shapes are in
 | `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
 | `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
 | `GET /api/v1/planner/owner/waiting` | `{"entries": [{"key", "revision", "until", "at"}]}`, the owner's dismissed (`until` null) and deferred rows of Wartet auf dich, oldest first |
-| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, the oldest dropped first; `400 bad_request`, `413 too_large` store nothing |
+| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, expired deferrals dropped first, then the oldest; a deferral's `until` lies after now and at most seven days ahead (entries stored before keep a farther time and stay readable); `400 bad_request`, `413 too_large` store nothing |
 | `POST /api/v1/planner/owner/waiting/restore` `{"key"}` | `{"entries"}` without that row |
 | `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
 | `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |

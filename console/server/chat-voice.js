@@ -27,6 +27,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createRecognizerRunner } from './nogg-client.js';
+import { cleanHidden } from '../web/hidden-chars.js';
 
 export const VOICE_FILE = 'voice.json';
 /** The documented acceptance gate: representative German phrases, CPU of the delivery host. */
@@ -143,8 +144,7 @@ export function wavOf(pcm) {
 
 /** Recognized text made safe for a draft: one bounded line set, no control or invisible characters. */
 export function draftText(raw) {
-  // eslint-disable-next-line no-control-regex
-  let text = String(raw ?? '').replace(/[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]|\p{Cf}/gu, ' ').replace(/[ ]{2,}/g, ' ').trim();
+  let text = cleanHidden(raw, { keepNewline: true, replace: ' ' }).replace(/[ ]{2,}/g, ' ').trim();
   while (Buffer.byteLength(text, 'utf8') > TEXT_MAX_BYTES) text = text.slice(0, -1);
   return text;
 }

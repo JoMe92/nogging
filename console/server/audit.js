@@ -8,6 +8,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { ensurePrivateDir } from './secret.js';
+import { cleanHidden } from '../web/hidden-chars.js';
 
 export const AUDIT_FILE = 'audit.jsonl';
 export const AUDIT_ACTS = Object.freeze(['bind', 'service-enable', 'service-disable', 'tailscale-serve-enable',
@@ -15,8 +16,6 @@ export const AUDIT_ACTS = Object.freeze(['bind', 'service-enable', 'service-disa
 const CLASSES = ['operator', 'orchestrator'];
 /** The last lines read back are taken from at most this many trailing bytes. */
 const TAIL_BYTES = 64 * 1024;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 export class AuditRefused extends Error {}
 
@@ -141,5 +140,5 @@ function text(value, limit) {
 }
 
 function clean(value) {
-  return String(value ?? '?').replace(CONTROL, ' ').slice(0, 200);
+  return cleanHidden(value ?? '?', { replace: ' ' }).slice(0, 200);
 }

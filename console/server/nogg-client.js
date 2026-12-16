@@ -14,6 +14,7 @@
 // turn's cancel channel.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { hasHidden } from '../web/hidden-chars.js';
 
 /** The `nogg api` version this Console speaks. */
 export const API_VERSION = 1;
@@ -295,7 +296,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
 
   /** Scrub a candidate query with the host's shared secret scrubber before the consent preview. */
   function plannerResearchPreview({ query }) {
-    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)) {
+    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || hasHidden(query)) {
       return Promise.reject(new NoggError('bad_request', 'public research needs a bounded query'));
     }
     return run('planner', 'web-search', ['--preview'], { anyVersion: false, inheritStdin: false,
@@ -304,7 +305,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
 
   /** Public research runs in the narrow host adapter; the exact public query travels on stdin. */
   function plannerResearch({ query, grant, signal, timeoutMs = 45_000 }) {
-    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || /[\0-\x1f\x7f]/.test(query)
+    if (typeof query !== 'string' || Buffer.byteLength(query, 'utf8') > 500 || hasHidden(query)
         || !/^[0-9a-f]{32}$/.test(grant ?? '')) {
       return Promise.reject(new NoggError('bad_request', 'public research needs a bounded query and one-use grant'));
     }
@@ -329,7 +330,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     }
     const args = ['--path', path];
     if (typeof search === 'string') {
-      if (search.length < 2 || search.length > 120 || /[\0-\x1f]/.test(search)) return Promise.reject(new NoggError('bad_query', 'search needs 2 to 120 plain characters'));
+      if (search.length < 2 || search.length > 120 || hasHidden(search)) return Promise.reject(new NoggError('bad_query', 'search needs 2 to 120 plain characters'));
       args.push(`--search=${search}`); // one argument: a leading dash stays query text
     }
     if (typeof commit === 'string') {

@@ -4,6 +4,7 @@
 // as text, and how an action's progress reads. No DOM here; the view puts every string in as text.
 import { plainText } from './ticket-format.js';
 import { message as t } from './messages.js';
+import { hasControl, hasFormat } from './hidden-chars.js';
 
 export const NOTE_MAX_BYTES = 4096;
 /** Accept shows at these stages; reject only at `review`. */
@@ -12,9 +13,6 @@ export const REJECT_STAGES = Object.freeze(['review']);
 /** The one line under "Accept": a verdict is not the signed acceptance of the change. */
 export const NOT_SIGNED = t('tkrev.notSigned');
 
-// eslint-disable-next-line no-control-regex
-const NOTE_BAD = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
-const INVISIBLE = /\p{Cf}/u;
 const VERDICTS = Object.freeze({ accepted: t('tkrev.accepted'), rejected: t('tkrev.rejected') });
 const BY = Object.freeze({ console: t('tkrev.byConsole'), operator: t('tkrev.byOperator') });
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -63,8 +61,8 @@ export function noteFacts(note) {
   let problem = '';
   if (!text.trim()) problem = t('tkrev.noteNeeded');
   else if (size > NOTE_MAX_BYTES) problem = t(size - NOTE_MAX_BYTES === 1 ? 'tkrev.noteTooLongOne' : 'tkrev.noteTooLong', { max: NOTE_MAX_BYTES, over: size - NOTE_MAX_BYTES });
-  else if (NOTE_BAD.test(text)) problem = t('tkrev.noteControl');
-  else if (INVISIBLE.test(text)) problem = t('tkrev.noteInvisible');
+  else if (hasControl(text, { keepNewline: true, keepTab: true })) problem = t('tkrev.noteControl');
+  else if (hasFormat(text)) problem = t('tkrev.noteInvisible');
   return { count: t('answer.counter', { bytes: size, max: NOTE_MAX_BYTES }), problem, ready: problem === '' };
 }
 

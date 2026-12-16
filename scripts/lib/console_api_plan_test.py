@@ -150,5 +150,36 @@ class DevelopObjectsTest(unittest.TestCase):
         self.assertEqual([(d["kind"], d["text"]) for d in data["documents"]], [("proposal", "committed\n")])
 
 
+class ReadBoundedTest(unittest.TestCase):
+    """TASK-AIL-006: the plan read's Git reader stops at its bound and ends the process."""
+
+    def run_py(self, code, limit, timeout=8):
+        return plan.read_bounded([sys.executable, "-c", code], dict(os.environ), limit, timeout)
+
+    def test_large_output_is_cut_at_bound_plus_one_and_process_ended(self):
+        import time
+        start = time.monotonic()
+        out, cut = self.run_py("import sys,time\nw=sys.stdout.buffer\nwhile True: w.write(b'x'*65536)", 1000)
+        self.assertTrue(cut)
+        self.assertEqual(out, b"x" * 1001)
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_output_within_bound_is_whole(self):
+        self.assertEqual(self.run_py("print('ok', end='')", 1000), (b"ok", False))
+
+    def test_non_zero_exit_refuses(self):
+        with self.assertRaises(RuntimeError):
+            self.run_py("import sys; sys.stdout.write('a'); sys.exit(3)", 1000)
+
+    def test_outliving_the_timeout_is_ended_and_refuses(self):
+        with self.assertRaises(RuntimeError):
+            self.run_py("import time; time.sleep(30)", 1000, timeout=0.5)
+
+    def test_list_over_bound_is_reported_cut(self):
+        out, cut = self.run_py("import sys; sys.stdout.write('a\\0' * 600)", 1000)
+        self.assertTrue(cut)
+        self.assertEqual(len(out), 1001)
+
+
 if __name__ == "__main__":
     unittest.main()

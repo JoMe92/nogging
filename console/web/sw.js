@@ -44,7 +44,9 @@ const GENERIC = 'Neuigkeiten in Nogging';
 const WAITING = '/#/inbox';
 
 function notificationText(summary) {
-  const count = Number.isInteger(summary?.needs_you) && summary.needs_you > 0 ? summary.needs_you : 0;
+  // The number the phone bar shows beside "Wartet auf dich": every row the owner still sees.
+  const part = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
+  const count = part(summary?.needs_you) + part(summary?.info);
   return count > 0 ? `Wartet auf dich: ${count}` : GENERIC;
 }
 
@@ -59,7 +61,11 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
     const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-    if (open) return open.navigate(WAITING).then((client) => (client ?? open).focus());
+    // navigate() refuses a window this worker does not control: focus it, or open the list instead.
+    if (open) {
+      return Promise.resolve().then(() => open.navigate(WAITING))
+        .then((client) => (client ?? open).focus(), () => open.focus().catch(() => self.clients.openWindow(WAITING)));
+    }
     return self.clients.openWindow(WAITING);
   }));
 });

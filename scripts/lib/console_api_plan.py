@@ -32,6 +32,46 @@ ANSWER_BYTES = 1024 * 1024
 READ_BYTES = 4 * DOCUMENT_BYTES
 
 
+def read_bounded(argv: list[str], env: dict, limit: int, timeout: float) -> tuple[bytes, bool]:
+    """Run `argv` and read its standard output through a pipe up to `limit + 1` bytes, never more
+    (TASK-AIL-006). Returns `(output, cut)`: on a cut the process is ended and the output is the
+    bound plus one byte. A process that exits non-zero, or outlives `timeout` seconds and is ended,
+    raises RuntimeError. Standard error is discarded, so a chatty process cannot stall the pipe."""
+    import subprocess
+    import threading
+    proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL)
+    expired = threading.Event()
+    def expire():
+        expired.set()
+        proc.kill()
+    timer = threading.Timer(timeout, expire)
+    timer.start()
+    chunks, size = [], 0
+    try:
+        while size <= limit:
+            chunk = proc.stdout.read(min(65536, limit + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        cut = size > limit
+        if cut:
+            proc.kill()
+        proc.stdout.close()
+        code = proc.wait()
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    if expired.is_set():
+        raise RuntimeError("git did not answer in time")
+    if code and not cut:
+        raise RuntimeError("git could not answer")
+    return b"".join(chunks), cut
+
+
 class UnknownChange(Exception):
     """The name is malformed or names no change at the commit read."""
 

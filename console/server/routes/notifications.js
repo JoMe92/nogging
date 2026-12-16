@@ -7,15 +7,16 @@
 //   GET  /api/v1/planner/owner/notifications              {available, public_key, subscribed, kind}
 //   POST /api/v1/planner/owner/notifications/subscribe    {endpoint, kind}  this device opts in
 //   POST /api/v1/planner/owner/notifications/unsubscribe  {}                this device opts out
-//   GET  /api/v1/planner/owner/notifications/summary      {needs_you, info}: counts only, for the service worker
+//   GET  /api/v1/planner/owner/notifications/summary      {needs_you, info}: this owner's visible waiting rows, counts only
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { identityOf } from './planner.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { sourcesOf } from '../tickets-source.js';
+import { createWaiting } from '../planner/waiting.js';
 import { SubscriptionRefused, createSubscriptions } from '../notifications/subscriptions.js';
-import { READ_MS, createNotifier, summaryOf } from '../notifications/notifier.js';
+import { READ_MS, createNotifier, rowsOf, summaryOf } from '../notifications/notifier.js';
 import { loadVapid, sendPush } from '../notifications/push.js';
 
 const PATH = /^\/api\/v1\/planner\/owner\/notifications(?:\/(subscribe|unsubscribe|summary))?$/;
@@ -28,6 +29,17 @@ export function vapidFor(deps) {
   return vapids.get(deps);
 }
 
+/**
+ * The answers the rows are built from: the attention read (asked, so it reads while someone
+ * listens) and the delivery and tickets answers the Console already holds, never woken.
+ */
+export async function readsOf(deps) {
+  const sources = sourcesOf(deps);
+  const attention = sources.attention ? (await sources.attention.current())?.data ?? null : null;
+  const held = (source) => source?.snapshot?.()?.data ?? null;
+  return { attention, delivery: held(sources.delivery), tickets: held(sources.tickets) };
+}
+
 const stateOf = (deps) => openPlannerState({ stateDir: deps.stateDir, root: deps.root });
 
 /** The notifier of one server; its ticks are driven by start() or by a test. */
@@ -36,10 +48,7 @@ export function notifierFor(deps) {
   return createNotifier({
     now,
     list: () => createSubscriptions(stateOf(deps), { now }).all(),
-    read: async () => {
-      const source = sourcesOf(deps).attention;
-      return source ? (await source.current())?.data ?? null : null;
-    },
+    read: () => readsOf(deps),
     send: (endpoint) => sendPush(endpoint, vapidFor(deps), { request: deps.pushRequest, now }),
     drop: (sub) => createSubscriptions(stateOf(deps), { now }).remove(sub),
   });
@@ -110,10 +119,10 @@ export default {
           subs.remove(identity);
           return ctx.sendJson(200, { subscribed: false, kind: null });
         default: {
-          const source = sourcesOf(ctx.deps).attention;
-          const snap = source ? await source.current() : null;
-          if (!snap?.data) return refuse(503, 'unavailable', 'the Console cannot count what waits right now');
-          return ctx.sendJson(200, summaryOf(snap.data));
+          const reads = await readsOf(ctx.deps);
+          if (!reads.attention) return refuse(503, 'unavailable', 'the Console cannot count what waits right now');
+          const hidden = new Map(createWaiting(state, { now }).list(identity.owner).map((entry) => [entry.key, entry]));
+          return ctx.sendJson(200, summaryOf(rowsOf(reads, now()), hidden, now()));
         }
       }
     } catch (error) {

@@ -18,6 +18,7 @@
 import { sourcesOf } from '../tickets-source.js';
 import { ContextRefused, createContext } from './context.js';
 import { createHash } from 'node:crypto';
+import { cleanHidden } from '../../web/hidden-chars.js';
 import { namesIn, openPlannerState, readDoc } from './store.js';
 
 export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
@@ -154,7 +155,7 @@ export async function referenceOf(ctx, body, owner, chat) {
     const data = await source(ctx, { path: body.path, start: body.start, count: body.count, ...(body.commit ? { commit: body.commit } : {}) });
     if (data.kind !== 'blob') throw new ContextRefused(400, 'bad_request', 'attach a file\'s lines, not a directory');
     const id = `${data.path}:${data.start}-${data.end}`;
-    const claim = typeof body.claim === 'string' ? body.claim.replace(/[\0-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/ {2,}/g, ' ').trim() : '';
+    const claim = typeof body.claim === 'string' ? cleanHidden(body.claim, { replace: ' ' }).replace(/ {2,}/g, ' ').trim() : '';
     if (!claim || claim.length > 240) throw new ContextRefused(400, 'bad_request', 'name the claim this excerpt supports in 1 to 240 characters');
     return { reference: { kind, id, revision: data.commit, blob: data.blob, path: data.path, start: data.start, end: data.end, claim },
       title: `${data.path}, lines ${data.start}-${data.end} of ${data.total_lines}`, text: data.text };

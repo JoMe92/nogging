@@ -4,6 +4,7 @@
 // its progress reads. No DOM here, so the node tests run it directly.
 import { plainText } from './ticket-format.js';
 import { message as t } from './messages.js';
+import { hasControl, hasFormat } from './hidden-chars.js';
 
 export const TITLE_MAX_CHARS = 200;
 export const DESCRIPTION_MAX_BYTES = 8 * 1024;
@@ -11,12 +12,6 @@ export const TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
 export const PRIORITIES = Object.freeze([0, 1, 2, 3, 4].map((value) => ({ value, label: t(`ticketCreate.priority${value}`) })));
 export const DEFAULTS = Object.freeze({ title: '', description: '', type: 'task', priority: 2 });
 
-// eslint-disable-next-line no-control-regex
-const TITLE_BAD = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
-// eslint-disable-next-line no-control-regex
-const DESCRIPTION_BAD = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
-/** Format characters (bidi overrides and isolates, zero-width marks, the byte-order mark). */
-export const INVISIBLE = /\p{Cf}/u;
 
 const bytes = (text) => new TextEncoder().encode(text).length;
 
@@ -34,13 +29,13 @@ export function formFacts(values) {
   const problems = {};
   if (titleChars === 0) problems.title = t('ticketCreate.titleNeeded');
   else if (/[\r\n]/.test(title)) problems.title = t('ticketCreate.titleOneLine');
-  else if (TITLE_BAD.test(title)) problems.title = t('ticketCreate.titleControl');
-  else if (INVISIBLE.test(title)) problems.title = t('ticketCreate.titleInvisible');
+  else if (hasControl(title)) problems.title = t('ticketCreate.titleControl');
+  else if (hasFormat(title)) problems.title = t('ticketCreate.titleInvisible');
   else if (titleChars > TITLE_MAX_CHARS) problems.title = t('ticketCreate.titleTooLong', { max: TITLE_MAX_CHARS });
   const descriptionBytes = bytes(description);
   if (descriptionBytes > DESCRIPTION_MAX_BYTES) problems.description = t('ticketCreate.descriptionTooLong');
-  else if (DESCRIPTION_BAD.test(description)) problems.description = t('ticketCreate.descriptionControl');
-  else if (INVISIBLE.test(description)) problems.description = t('ticketCreate.descriptionInvisible');
+  else if (hasControl(description, { keepNewline: true, keepTab: true })) problems.description = t('ticketCreate.descriptionControl');
+  else if (hasFormat(description)) problems.description = t('ticketCreate.descriptionInvisible');
   if (!TYPES.includes(type)) problems.type = t('ticketCreate.pickType');
   if (!Number.isInteger(priority) || priority < 0 || priority > 4) problems.priority = t('ticketCreate.pickPriority');
   return {
