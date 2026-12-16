@@ -1834,3 +1834,24 @@ test('TASK-AID-001: a recognized or spent dictation offers the step-up again wit
   await click(findAll(cancelled.flow.node, hasCls('chat-reply-open'))[0]);
   assert.deepEqual(counts(cancelled.flow), [0, 1], 'cancel drops the grant');
 });
+
+test('TASK-AIG-001: a poll with nothing new keeps the list; new messages and a moved read cursor repaint', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 10, isPhone: () => false });
+  const one = { cursor: 10, sender: 'owner', text: 'one' };
+  const two = { cursor: 20, sender: 'agent', text: 'two' };
+  panel.apply({ identity, first: one, latest: two, messages: [one, two], cursor: 20, floor: 10 });
+  const items = () => findAll(panel.node, (n) => n.tag === 'li');
+  const before = items();
+  const focused = before.at(-1);
+  panel.apply({ messages: [], cursor: 20 });
+  assert.deepEqual(items(), before, 'an empty poll keeps the same list elements');
+  assert.ok(items().includes(focused), 'the focused element survives');
+  panel.pane.scrollTop = 7;
+  panel.apply({ messages: [{ cursor: 30, sender: 'agent', text: 'three' }], cursor: 30 });
+  assert.match(textOf(panel.node), /three/);
+  assert.equal(panel.pane.scrollTop, 7, 'a reader above the end stays put');
+  assert.match(textOf(panel.node), /2 ungelesene Nachrichten/);
+  panel.markRead(30);
+  assert.match(textOf(panel.readStatus), /Keine ungelesenen Nachrichten/, 'a moved read cursor alone updates the unread line');
+});
