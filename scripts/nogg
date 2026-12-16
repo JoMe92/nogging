@@ -8861,6 +8861,8 @@ def console_diff_data(api, bead, signals):
                               capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
         if done.returncode:
             raise RuntimeError("git could not answer")
+        if diff.LIMIT_WARNING.search(done.stderr):
+            raise diff.RenameLimit(done.stdout[:limit])
         return done.stdout[:limit]
     def branch(bead_id):
         try:

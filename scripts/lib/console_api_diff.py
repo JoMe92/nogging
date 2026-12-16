@@ -45,12 +45,25 @@ STATUS = {"A": "added", "C": "added", "D": "deleted", "M": "modified", "T": "mod
 # Options every diff call carries: no colour, no external diff or textconv driver, renames found.
 # Renames and copies (also from unchanged files) are found down to 10% similarity, so a file built
 # from a sensitive one keeps that name; a pair Git still misses is caught by the per-commit join.
-DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M10%", "-C10%", "--find-copies-harder")
+# `-l` bounds that search (never `-l0`, which is unbounded); past it Git skips the search, says so
+# only on stderr and the runner raises RenameLimit, so every file of that read is hidden.
+DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M10%", "-C10%", "--find-copies-harder",
+        "-l1000")
+# What Git prints on stderr when it skipped inexact rename or copy detection.
+LIMIT_WARNING = re.compile(rb"rename detection was skipped|renameLimit", re.I)
 STATUS_CODE = re.compile(r"^[ACDMRTUXB][0-9]{0,3}$")
 
 
 class InvalidBead(Exception):
     """The id is not a Bead id."""
+
+
+class RenameLimit(RuntimeError):
+    """Git answered but warned it skipped rename or copy detection; `stdout` is what it printed."""
+
+    def __init__(self, stdout: bytes = b""):
+        super().__init__("rename detection skipped")
+        self.stdout = stdout
 
 
 class NoWork(Exception):
@@ -60,7 +73,8 @@ class NoWork(Exception):
 @dataclass
 class DiffSources:
     """`git(args, limit)` stdout bytes of one read-only Git call in the canonical checkout (at
-    most `limit` of them), raising RuntimeError when Git fails; `branch(bead)` the branch the
+    most `limit` of them), raising RuntimeError when Git fails and RenameLimit (with the stdout)
+    when its stderr matches LIMIT_WARNING; `branch(bead)` the branch the
     Bead's worktree record names, or None."""
     git: Callable[[list, int], bytes]
     branch: Callable[[str], Any]
@@ -129,20 +143,20 @@ def _join(groups: dict[str, set[str]], names: set[str]) -> None:
 def branch_names(src: DiffSources, base: str, head: str) -> dict[str, set[str]] | None:
     """Every name a file had in the branch's commits, keyed by each name, or None when that history
     could not be read whole: the read failed, filled its byte limit, held a record it could not
-    parse or reached `TOKEN_COMMITS` commits. A rename or copy joins its two names; a commit's
-    deleted sensitive files and its added files are joined too, so a rename Git did not pair still
+    parse or reached `TOKEN_COMMITS` commits. A rename or copy joins its two names; the
+    branch's deleted sensitive files and its added files (in any commit) are joined too, so a rename Git did not pair still
     links. Merge commits are read against each parent (`-m`)."""
     limit = 4 << 20
     try:
         out = src.git(["log", *DIFF[1:], "-m", "--name-status", "-z", "--format=%H",
                        f"-n{TOKEN_COMMITS}", "--end-of-options", f"{base}..{head}"], limit)
-    except RuntimeError:
+    except RuntimeError:  # RenameLimit included: the history is not whole
         return None
     if len(out) >= limit:
         return None
     groups: dict[str, set[str]] = {}
-    gone: set[str] = set()   # the sensitive names the commit being read deletes
-    added: set[str] = set()  # and the names it adds
+    gone: set[str] = set()   # the sensitive names any commit of the branch deletes
+    added: set[str] = set()  # and the names any commit adds
     commits, items, i = 0, out.decode("utf-8", errors="replace").split("\0"), 0
     while i < len(items):
         item = items[i].lstrip("\n")
@@ -151,9 +165,6 @@ def branch_names(src: DiffSources, base: str, head: str) -> dict[str, set[str]] 
             continue
         if COMMIT.fullmatch(item):
             commits += 1
-            if gone:
-                _join(groups, gone | added)
-            gone, added = set(), set()
             continue
         if not STATUS_CODE.fullmatch(item):
             return None
@@ -221,22 +232,26 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
         raise InvalidBead(bead)
     source, pairs = _pairs(src, bead)
     merged: dict[str, dict[str, Any]] = {}
+    blind = lost = False  # Git skipped rename detection; a sensitive file was deleted
     for old, new in pairs:
         listing = [*DIFF, "-z", "--end-of-options", old, new]
-        changes = parse_changes(src.git([*listing[:-3], "--name-status", *listing[-3:]], 4 << 20),
-                                src.git([*listing[:-3], "--numstat", *listing[-3:]], 4 << 20))
-        # A sensitive file deleted where another is added may be an unpaired rename: the added hide.
-        lost = any(c["status"] == "deleted" and sensitive(c["path"]) for c in changes)
+        reads = []
+        for kind in ("--name-status", "--numstat"):
+            try:
+                reads.append(src.git([*listing[:-3], kind, *listing[-3:]], 4 << 20))
+            except RenameLimit as warned:
+                reads.append(warned.stdout)
+                blind = True
+        changes = parse_changes(*reads)
+        lost = lost or any(c["status"] == "deleted" and sensitive(c["path"]) for c in changes)
         for item in changes:
             item["pairs"] = [(old, new, item.pop("source"))]
-            item["linked"] = lost and item["status"] == "added"
             seen = merged.get(item["path"])
             if seen is None:
                 merged[item["path"]] = item
                 continue
             # Every pair keeps its own old path, so a later rename from a sensitive file still hides.
             seen["pairs"].extend(item["pairs"])
-            seen["linked"] = seen["linked"] or item["linked"]
             seen["old_path"] = seen["old_path"] or item["old_path"]
             seen["binary"] = seen["binary"] or item["binary"]
             if not (seen["status"] == "added" and item["status"] != "deleted"):
@@ -253,7 +268,8 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
     budget, files, truncated = ANSWER_BYTES, [], len(ordered) > MAX_FILES
     deadline = src.clock() + READ_SECONDS
     for item in ordered[:MAX_FILES]:
-        hidden = (history is None or item["linked"] or sensitive(item["path"])
+        # A sensitive file deleted anywhere in the work may be an unpaired rename: every add hides.
+        hidden = (history is None or blind or (lost and item["status"] == "added") or sensitive(item["path"])
                   or any(prior and sensitive(prior) for _o, _n, prior in item["pairs"])
                   or any(sensitive(name) for name in history.get(item["path"], ())))
         text, cut, lines = "", False, 0
@@ -263,7 +279,11 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
             chunks = []
             for old, new, prior in item["pairs"]:
                 spec = [item["path"]] + ([prior] if prior else [])
-                raw = src.git([*DIFF, "--end-of-options", old, new, "--", *spec], READ_BYTES)
+                try:
+                    raw = src.git([*DIFF, "--end-of-options", old, new, "--", *spec], READ_BYTES)
+                except RenameLimit:
+                    hidden, chunks = True, []
+                    break
                 if len(raw) >= READ_BYTES:
                     # Cut at the last whole line before cleaning, so the scrubber sees no half secret.
                     raw, cut = raw[:raw.rfind(b"\n") + 1], True

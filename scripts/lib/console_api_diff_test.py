@@ -55,6 +55,8 @@ class Repo:
                               capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
         if done.returncode:
             raise RuntimeError("git could not answer")
+        if diff.LIMIT_WARNING.search(done.stderr):
+            raise diff.RenameLimit(done.stdout[:limit])
         return done.stdout[:limit]
 
     def sources(self, branch=None, clock=None):
@@ -360,6 +362,44 @@ class DiffTest(unittest.TestCase):
             src = self.repo.sources("feat/x")
             src.git = git
             self.assertEqual(self.hidden_of(diff.diff_data(BEAD, src), "ok.txt"), (True, ""), out)
+
+    def test_a_skipped_rename_search_hides_every_file(self):
+        self.branch_history([({"ok.txt": "fine\n", "b.txt": "b\n"}, [])])
+        real = self.repo.git
+        warning = b"warning: inexact rename detection was skipped due to too many files.\n"
+        for which in ("log", "listing", "file"):
+            def git(args, limit, which=which):
+                out = real(args, limit)
+                hit = {"log": args[0] == "log" and "--name-status" in args,
+                       "listing": args[0] == "diff" and "--name-status" in args,
+                       "file": args[0] == "diff" and args[-1] == "ok.txt"}[which]
+                if hit:
+                    self.assertTrue(diff.LIMIT_WARNING.search(warning))
+                    raise diff.RenameLimit(out)
+                return out
+            src = self.repo.sources("feat/x")
+            src.git = git
+            data = diff.diff_data(BEAD, src)
+            by = {f["path"]: (f["hidden"], f["text"]) for f in data["files"]}
+            self.assertEqual(by["ok.txt"], (True, ""), which)
+            self.assertEqual(by["b.txt"][0], which != "file", which)
+            self.check_schema(data)
+        self.assertTrue(all("-l1000" in c for c in self.repo.calls if "-M10%" in c))
+        self.assertFalse(any("-l0" in c for c in self.repo.calls))
+
+    def test_a_sensitive_delete_and_a_later_add_on_the_branch_are_linked(self):
+        self.repo.write(".env", "".join(f"SECRET_{i}=v{i}\n" for i in range(10)))
+        self.repo.commit("chore: env")
+        self.repo.run("checkout", "-q", "-b", "feat/x")
+        self.repo.run("rm", "-q", ".env")
+        self.repo.commit(f"feat: drop env [{BEAD}]")
+        self.repo.write("plain.txt", "".join(f"other {i}\n" for i in range(10)))
+        self.repo.commit(f"feat: add plain [{BEAD}]")
+        self.repo.run("checkout", "-q", "develop")
+        self.assertEqual(self.hidden_of(diff.diff_data(BEAD, self.repo.sources("feat/x")), "plain.txt"), (True, ""))
+        self.repo.run("merge", "-q", "--ff-only", "feat/x")
+        self.repo.run("branch", "-q", "-D", "feat/x")
+        self.assertEqual(self.hidden_of(diff.diff_data(BEAD, self.repo.sources()), "plain.txt"), (True, ""))
 
     def test_the_token_commit_read_reads_no_branch_history(self):
         self.repo.write("a.txt", "a\n")
