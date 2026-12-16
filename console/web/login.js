@@ -6,6 +6,7 @@ import { registerView } from './router.js';
 import { clear, el } from './dom.js';
 import { actionable, button } from './components.js';
 import { takeChatReturn } from './chat-access.js';
+import { message as t } from './messages.js';
 
 /** A code as `nogg console login` prints it: 43 characters of unpadded base64url. */
 const CODE = /^[A-Za-z0-9_-]{43}$/;
@@ -33,12 +34,12 @@ export function loginOutcome(status) {
   const hint = 'nogg console login';
   const make = (kind, title, why, next) => ({ kind, title, why, next, text: `${why} ${next}`, hint });
   if (status === 429) {
-    return make('warning', 'Too many attempts', 'The Console refuses logins for a minute after repeated failures.', 'Wait, then use a fresh link from');
+    return make('warning', t('login.tooMany'), t('login.tooManyWhy'), t('login.tooManyNext'));
   }
   if (status === 0) {
-    return make('danger', 'The Console did not answer', 'The request did not reach it.', 'Check that it is running, then use a fresh link from');
+    return make('danger', t('login.down'), t('login.downWhy'), t('login.downNext'));
   }
-  return make('danger', 'This link does not work', 'A login link works once and for 10 minutes.', 'Print a fresh one at your own terminal with');
+  return make('danger', t('login.bad'), t('login.badWhy'), t('login.badNext'));
 }
 
 const COMMAND = 'nogg console login';
@@ -47,15 +48,15 @@ const COMMAND = 'nogg console login';
 function copyCommand() {
   const status = el('p', { class: 'ds-hint', role: 'status' });
   const copy = button({
-    label: 'Copy command',
+    label: t('login.copy'),
     variant: 'secondary',
     on: {
       click: async () => {
         try {
           await window.navigator.clipboard.writeText(COMMAND);
-          status.textContent = 'Copied. Paste it in your own terminal.';
+          status.textContent = t('login.copied');
         } catch {
-          status.textContent = 'Could not copy. Select the command and copy it by hand.';
+          status.textContent = t('login.copyFailed');
         }
       },
     },
@@ -70,19 +71,19 @@ function copyCommand() {
  * @param {{state: 'instructions' | 'busy' | 'refused', outcome?: ReturnType<typeof loginOutcome>}} options
  */
 export function loginScreen({ state, outcome }) {
-  const heading = el('h1', { class: 'ds-auth-title', id: 'login-title' }, 'Log in to the Console');
+  const heading = el('h1', { class: 'ds-auth-title', id: 'login-title' }, t('login.heading'));
   let body;
   if (state === 'busy') {
     body = el('div', { class: 'ds-auth-busy', role: 'status', 'aria-busy': 'true' },
-      el('span', { class: 'ds-spinner', 'aria-hidden': 'true' }), el('p', null, 'Checking the one-time link…'));
+      el('span', { class: 'ds-spinner', 'aria-hidden': 'true' }), el('p', null, t('login.checking')));
   } else if (state === 'refused' && outcome) {
     body = actionable({ kind: outcome.kind, title: outcome.title, why: outcome.why, next: outcome.next, command: outcome.hint, actions: copyCommand() });
   } else {
     body = el('div', { class: 'ds-auth-steps-wrap' },
-      el('p', null, 'The Console opens with a one-time link printed on the operator’s own terminal.'),
+      el('p', null, t('login.intro')),
       el('ol', { class: 'ds-auth-steps' },
-        el('li', null, 'Run ', el('code', null, COMMAND), ' on that terminal.'),
-        el('li', null, 'Open the link it prints in this browser.')),
+        el('li', null, t('login.stepRun'), el('code', null, COMMAND), t('login.stepRunAfter')),
+        el('li', null, t('login.stepOpen'))),
       el('div', { class: 'ds-actions' }, copyCommand()));
   }
   return el('section', { class: 'ds-auth', 'aria-labelledby': 'login-title' },
@@ -111,7 +112,7 @@ async function redeem(code) {
 }
 
 registerView('login', {
-  title: 'Log in',
+  title: t('login.title'),
   render(container) {
     const token = {};
     active = token;

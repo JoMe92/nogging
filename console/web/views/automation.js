@@ -39,7 +39,7 @@ export function policyForm(model, { busy = false, onSave = null } = {}) {
     quota: input({ type: 'number', name: 'quota', min: '1', max: '100', value: p.quotaPercent ?? '', disabled: busy }),
     capacity: input({ type: 'number', name: 'capacity', min: '1', max: '5', value: p.capacity ?? '', disabled: busy }),
   };
-  const days = DAYS.map((day) => box('days', day, (p.window?.days ?? DAYS).includes(day), day, busy));
+  const days = DAYS.map((day) => box('days', day, (p.window?.days ?? DAYS).includes(day), t(`automation.day.${day}`), busy));
   const agents = AGENTS.map((agent) => box('agents', agent, p.agents.includes(agent), agent, busy));
   const problem = el('p', { class: 'ds-problem', role: 'alert' });
   const read = () => policyFromForm({

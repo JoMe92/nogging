@@ -417,7 +417,7 @@ test('the login screen: no link shows the steps and a copy button, no request is
   const { findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
   const { container } = await renderLogin('#/login', 200);
   assert.ok(findAll(container, (n) => hasClass(n, 'ds-auth-card')).length === 1);
-  assert.match(textOf(container), /Log in to the Console/);
+  assert.match(textOf(container), /Bei der Console anmelden/);
   assert.match(textOf(container), /nogg console login/);
   const copy = findAll(container, (n) => n.tag === 'button');
   assert.equal(copy.length, 1);
@@ -433,7 +433,7 @@ test('the login screen: a good link opens the Cockpit and the code leaves the ad
 
 test('the login screen: a refusal says what happened, why and what to do, in the right role', async () => {
   const { findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
-  for (const [answer, kind, title] of [[401, 'danger', /does not work/], [429, 'warning', /Too many/], ['down', 'danger', /did not answer/]]) {
+  for (const [answer, kind, title] of [[401, 'danger', /funktioniert nicht/], [429, 'warning', /Zu viele/], ['down', 'danger', /hat nicht geantwortet/]]) {
     const code = `${String(answer).padEnd(21, 'x')}-_${'e'.repeat(20)}`;
     const { container } = await renderLogin(`#login=${code}`, answer);
     const message = findAll(container, (n) => hasClass(n, 'ds-actionable'));
@@ -453,10 +453,10 @@ test('the login screen: the copy button says whether it copied', async () => {
   const status = findAll(container, (n) => n.tag === 'p' && n.getAttribute('role') === 'status')[0];
   globalThis.window.navigator = { clipboard: { writeText: async (text) => assert.equal(text, 'nogg console login') } };
   await copy.listeners.click[0]();
-  assert.match(textOf(status), /Copied/);
+  assert.match(textOf(status), /Kopiert/);
   globalThis.window.navigator = { clipboard: { writeText: async () => { throw new Error('denied'); } } };
   await copy.listeners.click[0]();
-  assert.match(textOf(status), /Could not copy/);
+  assert.match(textOf(status), /Kopieren hat nicht geklappt/);
   assert.ok(!hasClass(status, 'ds-problem'));
 });
 

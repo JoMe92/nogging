@@ -76,3 +76,95 @@ test('the page declares German', async () => {
   const missing = Object.keys(CATALOGS.en).filter((key) => !Object.hasOwn(CATALOGS.de, key));
   assert.deepEqual(missing, [], 'every English entry has a German one');
 });
+
+// TASK-CAX-009: what the Console itself says on a route comes from the German table; only the
+// data of an answer (names, titles, ids, server text) may be anything else.
+test("every route's loaded, empty, stale and error fixtures render no Console-owned text outside the message table", async () => {
+  const { walk } = await import('./helpers/fake-dom.js');
+  const { CATALOGS } = await import('../web/messages.js');
+  const { agentsNodes } = await import('../web/views/agents.js');
+  const { developmentNodes, eligibleNodes, resultNodes } = await import('../web/views/cockpit-overview.js');
+  const { automationModel } = await import('../web/automation-model.js');
+  const { automationNodes } = await import('../web/views/automation.js');
+  const { guideNodes, starterNodes } = await import('../web/onboarding.js');
+  const { plannerClient } = await import('../web/planner-client.js');
+  const NOW = Date.parse('2026-12-11T12:00:00Z');
+  const AT = '2026-12-11T11:59:00Z';
+
+  // The fixtures: every string in them is answer data, never Console copy.
+  const session = { name: 'lead-a', role: 'lead', bead_id: 'SPEC-a', harness: 'claude', backend: 'tmux', state: 'idle', status: 'limit',
+    limit_reset_at: null, status_source: 'event', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' };
+  const groups = (execution) => ({ groups: { orchestrator: [], planning: [], loop: [], execution }, unmanaged: [] });
+  const agents = {
+    loaded: { fetched_at: AT, stale: false, live: false, data: groups([session]), error: null },
+    empty: { fetched_at: AT, stale: false, live: false, data: groups([]), error: null },
+    stale: { fetched_at: '2026-12-11T11:40:00Z', stale: true, live: false, data: groups([session]), error: null },
+    error: { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } },
+  };
+  const task = (id, extra = {}) => ({ id, done: false, text: `Task ${id}.`, size: 600, bead_id: `SPEC-${id.toLowerCase()}`,
+    bead_status: 'open', ready: true, blockers: [], ...extra });
+  const roadmap = { changes: [{ name: 'alpha', summary: 'About alpha.', state: 'open', tasks_done: 1, tasks_total: 3, in_work: 1,
+    tasks: [task('A1', { done: true, bead_status: 'closed' }), task('A2', { bead_status: 'in_progress', ready: false }), task('A3')] }],
+  flow: { closed_7d: 4 } };
+  const read = (data, failure = null) => ({ reply: data ? { fetched_at: AT, stale: false, data } : null, failure, loaded: true });
+  const delivery = { sections: { merged: { state: 'ok', items: [] } } };
+  const check = (name) => ({ check: name, ok: name !== 'enabled', reason: `${name} reason`, action: name === 'enabled' ? 'enable it' : null });
+  const automation = { version: 1, state: 'enabled', policy: { enabled: false }, errors: [], paused: null,
+    checks: ['enabled', 'configured', 'not_paused', 'setup', 'window', 'budget', 'quota', 'capacity'].map(check),
+    enrolments: [], withdrawn: [], candidates: [], next: null, explanation: 'No automatic start.', merges: 'Never merges.', audit: [] };
+  const refused = await plannerClient(async () => ({ status: 409, json: async () => ({ error: { code: 'turn_running', message: 'busy' } }) }))
+    .context('a'.repeat(32));
+
+  const renders = {
+    'agents loaded': agentsNodes(agents.loaded, NOW), 'agents empty': agentsNodes(agents.empty, NOW),
+    'agents stale': agentsNodes(agents.stale, NOW), 'agents error': agentsNodes(agents.error, NOW),
+    'development loaded': developmentNodes(read(roadmap), NOW), 'development empty': developmentNodes(read({ changes: [] }), NOW),
+    'development error': developmentNodes(read(null, 'The Console did not answer.'), NOW),
+    'next loaded': eligibleNodes(read(roadmap), NOW), 'next empty': eligibleNodes(read({ changes: [] }), NOW),
+    'next stale': eligibleNodes({ ...read(roadmap), failure: 'The Console did not answer.' }, NOW),
+    'results loaded': resultNodes(read(delivery), { reply: { data: roadmap } }, NOW), 'results error': resultNodes(read(null, 'down'), null, NOW),
+    'automation loaded': automationNodes(automationModel(automation), { onEnrol: () => {} }), 'automation unavailable': automationNodes(null),
+    guide: guideNodes({ onHide: () => {} }), starters: starterNodes({ onPick: () => {} }),
+    'planner refusal': [document.createTextNode(refused.text)],
+  };
+
+  // Product and agent names are names, not copy.
+  const data = new Set(['Claude Code', 'tmux', 'claude', 'codex', 'pi', 'antigravity']);
+  const collect = (value) => {
+    if (typeof value === 'string') data.add(value);
+    else if (value && typeof value === 'object') Object.values(value).forEach(collect);
+  };
+  collect([agents, roadmap, delivery, automation]);
+  const dataStrings = [...data].filter((value) => value.length > 1).sort((a, b) => b.length - a.length);
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const PLACEHOLDER = /\{[a-zA-Z][a-zA-Z0-9_]*\}/;
+  const templates = Object.values(CATALOGS.de).map((value) => String(value).trim())
+    .filter((value) => /[A-Za-zÄÖÜäöüß]{3,}/.test(value.split(PLACEHOLDER).join('')))
+    .map((value) => new RegExp(`^${value.split(PLACEHOLDER).map((piece) => escape(piece.trim())).join('[\\s\\S]*?')}$`));
+  const german = new Set(Object.values(CATALOGS.de));
+  const englishOnly = Object.values(CATALOGS.en).filter((value) => !PLACEHOLDER.test(value) && value.length >= 16
+    && value.includes(' ') && !german.has(value));
+  const dataPatterns = dataStrings.map((value) => new RegExp(`(?<![\\p{L}\\d])${escape(value)}(?![\\p{L}\\d])`, 'gu'));
+  // A command name stays a command (`nogg api roadmap`); a label may end in a colon.
+  const owned = (raw) => {
+    const part = raw.replace(/:$/, '').trim();
+    return /^[\s\d.,:;·()\-–—/+%#?!…|→✓✗]*$/.test(part) || /^(\.\/scripts\/)?nogg [a-z -]+$/.test(part)
+      || german.has(part) || templates.some((template) => template.test(part));
+  };
+
+  const strays = [];
+  for (const [route, nodes] of Object.entries(renders)) {
+    for (const root of [nodes].flat()) {
+      walk(root, (node) => {
+        if (node.tag !== '#text' || !node.text) return;
+        let rest = node.text;
+        for (const pattern of dataPatterns) rest = rest.replace(pattern, ' ');
+        for (const english of englishOnly) if (rest.includes(english)) strays.push(`${route}: English "${english}"`);
+        for (const part of rest.split(' · ').map((piece) => piece.replace(/\s+/g, ' ').trim())) {
+          if (!owned(part)) strays.push(`${route}: "${part}"`);
+        }
+      });
+    }
+  }
+  assert.deepEqual(strays, []);
+});

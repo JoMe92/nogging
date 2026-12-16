@@ -7,18 +7,17 @@
 import { plainText } from './ticket-format.js';
 import { message as uiMessage } from './messages.js';
 
-export const ORDER_NOTE = "The order is the Product Owner's recorded intent. It does not yet steer which work starts.";
+export const ORDER_NOTE = uiMessage('order.note');
 /** What a chart edit never does: the roadmap and the graph show work, they do not authorise it. */
-export const AUTHORITY_NOTE = 'Ordering a change here does not approve, release or start it. A start needs its own release and passes '
-  + "the queue's checks; moving a change, in the chart or with the Move menu, only records intent.";
+export const AUTHORITY_NOTE = uiMessage('order.authority');
 
 /** The legend of the chart: what a step and each mark mean, in words (never colour alone). */
 export const ORDER_LEGEND = Object.freeze([
-  { term: 'Step N', text: 'Changes in one step may run side by side; a later step follows the earlier ones.' },
-  { term: 'Suggested', text: 'Placed by nogg from the dependencies, not yet recorded by the Product Owner.' },
-  { term: 'Waits on', text: 'The change depends on another one, with the Beads that show it.' },
-  { term: 'Warning', text: 'The recorded order disagrees with a dependency; move the change.' },
-  { term: 'Conflicts with', text: 'Two changes touch the same files and must not share a step.' },
+  { term: uiMessage('roadmap.legend.step'), text: uiMessage('roadmap.legend.stepText') },
+  { term: uiMessage('roadmap.legend.suggested'), text: uiMessage('roadmap.legend.suggestedText') },
+  { term: uiMessage('roadmap.legend.waits'), text: uiMessage('roadmap.legend.waitsText') },
+  { term: uiMessage('roadmap.legend.warning'), text: uiMessage('roadmap.legend.warningText') },
+  { term: uiMessage('roadmap.legend.conflicts'), text: uiMessage('roadmap.legend.conflictsText') },
 ]);
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -187,7 +186,7 @@ export function targetCheck(context, change, placement, step) {
 
 /** The words of one target: "Join step 2", "New step before step 1", "New step after step 3". */
 export function targetLabel(placement, step) {
-  return placement === 'join' ? `Join step ${step}` : `New step ${placement === 'before' ? 'before' : 'after'} step ${step}`;
+  return uiMessage(`order.target.${placement === 'join' ? 'join' : placement === 'before' ? 'before' : 'after'}`, { step });
 }
 
 /**

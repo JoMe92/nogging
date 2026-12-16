@@ -305,16 +305,16 @@ test('the Inbox panel shows the session and exact query and sends back exactly w
   const panel = createApprovalPanel({ fetch: fetchFn, setInterval: () => 1, clearInterval: () => {} });
   await panel.read();
   const text = textOf(panel.node);
-  assert.match(text, /requested by sf-plan-x/);
+  assert.match(text, /angefragt von sf-plan-x/);
   assert.match(text, /pi extension api/);
-  assert.match(text, /Expires at /);
-  const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Approve this search')[0];
+  assert.match(text, /Läuft ab um /);
+  const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Diese Suche erlauben')[0];
   await approve.listeners.click[0]();
   const post = requests.find((row) => row.method === 'POST');
   assert.equal(post.url, `/api/v1/pi-search/${id}/approve`);
   assert.equal(post.headers['X-Nogg-Csrf'], 't'.repeat(43));
   assert.deepEqual(JSON.parse(post.body), { session: 'sf-plan-x', query: 'pi extension api' });
-  assert.match(textOf(panel.node), /Approved\. The host sends only this query/);
+  assert.match(textOf(panel.node), /Erlaubt\. Der Host sendet nur diese Anfrage/);
   assert.equal(findAll(panel.node, (node) => node.tag === 'button').length, 0, 'a decided request leaves the panel');
 });
 

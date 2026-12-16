@@ -116,8 +116,8 @@ export function turnNodes(turn, on) {
     el('div', { class: 'planner-turn-answer' },
       el('span', { class: 'planner-turn-who' }, `Planner${model}`),
       el('p', { class: 'planner-text' }, turn.text || (turn.status === 'sending' || turn.status === 'streaming' ? '…' : '')),
-      turn.tool ? el('p', { class: 'planner-chat-meta' }, `Reading the project: ${turn.tool}`) : null,
-      turn.retry ? el('p', { class: 'planner-chat-meta' }, `The provider asked to retry (attempt ${turn.retry.attempt ?? '?'} of ${turn.retry.max ?? '?'}).`) : null,
+      turn.tool ? el('p', { class: 'planner-chat-meta' }, message('plannerChat.readingProject', { tool: turn.tool })) : null,
+      turn.retry ? el('p', { class: 'planner-chat-meta' }, message('plannerChat.providerRetry', { attempt: turn.retry.attempt ?? '?', max: turn.retry.max ?? '?' })) : null,
       turn.status === 'completed' || !turn.error ? null : el('p', { class: 'ds-problem' }, turn.error),
       turn.usage?.tokens?.total != null ? el('p', { class: 'planner-chat-meta' }, `${turn.usage.tokens.total} tokens${turn.usage.cost != null ? `, $${turn.usage.cost.toFixed(4)}` : ''}${turn.usage.contextPercent != null ? `, context ${turn.usage.contextPercent} %` : ''}`) : null,
       actionsOf(turn, on)));

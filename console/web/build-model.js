@@ -4,6 +4,8 @@
 // its own state and is never read as "current", and an unknown latest release is never read as
 // "up to date". The view (views/settings-build.js) puts every string in as text.
 
+import { message as t } from './messages.js';
+
 export const BUILD_META = 'nogging-console-build';
 const ID = /^[0-9a-f]{12}$/;
 
@@ -16,7 +18,8 @@ export function pageBuildId(doc) {
   return id(doc?.querySelector?.(`meta[name="${BUILD_META}"]`)?.getAttribute('content'));
 }
 
-const short = (value) => (value ? value : 'unknown');
+const short = (value) => (value ? value : t('common.unknown'));
+const pageRow = (page) => ({ label: t('bld.thisPage'), value: page ? t('bld.build', { id: page }) : t('bld.pageUnknown') });
 
 /**
  * What the diagnostics row shows.
@@ -26,22 +29,22 @@ const short = (value) => (value ? value : 'unknown');
  */
 export function diagnose({ pageId, read }) {
   const page = id(pageId);
-  const rows = [{ label: 'This page', value: page ? `build ${page}` : 'unknown: the service that sent it did not name its build' }];
+  const rows = [pageRow(page)];
   if (read.state === 'login') {
-    return { state: 'login', tone: 'warning', headline: 'Sign in again to compare this page with the service.', rows, reload: false,
-      guidance: ['Get a new link with `nogg console login` at your terminal on the host.'] };
+    return { state: 'login', tone: 'warning', headline: t('bld.login'), rows, reload: false,
+      guidance: [t('bld.loginNext')] };
   }
   if (read.state === 'old-server') {
     return { state: 'old-server', tone: 'warning', reload: false,
-      headline: 'The service predates build diagnostics, so this page cannot be compared with it.',
+      headline: t('bld.oldServer'),
       rows,
-      guidance: ['The service is older than the installed files. Restart it at your terminal on the host (docs/console.md, Service); the Console never restarts itself.'] };
+      guidance: [t('bld.oldServerNext')] };
   }
   if (read.state !== 'ok') {
     return { state: 'offline', tone: 'warning', reload: false,
-      headline: read.data ? 'The service did not answer; showing the last answer.' : 'The service did not answer, so the build is unknown.',
+      headline: read.data ? t('bld.offlineLast') : t('bld.offline'),
       rows: read.data ? rowsOf(page, asObject(read.data)) : rows,
-      guidance: ['Nothing was changed. The page tries again on its own; check `nogg console service status` at the host if it does not.'] };
+      guidance: [t('bld.offlineNext')] };
   }
   const data = asObject(read.data);
   const service = asObject(data.service);
@@ -57,42 +60,42 @@ export function diagnose({ pageId, read }) {
   const filesDiffer = serviceId !== null && filesId !== null && serviceId !== filesId;
   const staleService = versionsDiffer || filesDiffer;
   const missing = [];
-  if (page === null) missing.push('the build of this page');
-  if (serviceId === null) missing.push('the build the service runs');
-  if (cliVersion === null) missing.push('the installed CLI version');
-  if (serviceVersion === null) missing.push('the version the service started with');
-  if (filesId === null) missing.push('the installed Console files');
+  if (page === null) missing.push(t('bld.missing.page'));
+  if (serviceId === null) missing.push(t('bld.missing.service'));
+  if (cliVersion === null) missing.push(t('bld.missing.cli'));
+  if (serviceVersion === null) missing.push(t('bld.missing.serviceVersion'));
+  if (filesId === null) missing.push(t('bld.missing.files'));
 
   const guidance = [];
   if (staleService) {
     guidance.push(versionsDiffer
-      ? `The installed CLI is ${cliVersion}, but the service started on ${serviceVersion} and still serves it.`
-      : `The service and the installed files report the same version${serviceVersion ? ` (${serviceVersion})` : ''}, but their files differ.`);
-    guidance.push('Restart the Console service at your terminal on the host to run the installed build (docs/console.md, Service). The Console never restarts itself.');
+      ? t('bld.versionsDiffer', { cli: cliVersion, service: serviceVersion })
+      : t('bld.filesDiffer', { version: serviceVersion ? ` (${serviceVersion})` : '' }));
+    guidance.push(t('bld.restart'));
   }
   if (stalePage) {
-    guidance.push('This tab was loaded from an earlier build than the one the service serves now. Reload to get the current page.');
-    guidance.push('Reloading drops what you typed in an open form and nothing is saved for you; finish or copy a draft first.');
+    guidance.push(t('bld.stalePage'));
+    guidance.push(t('bld.reloadDrops'));
   }
   if (missing.length) {
-    guidance.push(`Not known: ${missing.join(', ')}. To inspect, run \`nogg api version\` and \`nogg console service status\` at the host.`);
+    guidance.push(t('bld.notKnown', { list: missing.join(', ') }));
   }
 
   let state = 'current';
   let tone = 'success';
-  let headline = 'This page, the service and the installed files are one build.';
+  let headline = t('bld.current');
   if (staleService) {
     state = 'stale-service';
     tone = 'warning';
-    headline = 'The service runs an earlier build than the one installed.';
+    headline = t('bld.staleService');
   } else if (stalePage) {
     state = 'stale-page';
     tone = 'warning';
-    headline = 'This tab shows an earlier build than the service serves.';
+    headline = t('bld.stalePageHeadline');
   } else if (missing.length) {
     state = 'unknown';
     tone = 'info';
-    headline = 'The build cannot be fully checked: some of it is unknown.';
+    headline = t('bld.unknown');
   }
   return { state, tone, headline, rows: rowsOf(page, data), guidance, reload: stalePage };
 }
@@ -106,13 +109,13 @@ function rowsOf(page, data) {
   const serviceVersion = version(service.version);
   const latest = version(release.latest);
   return [
-    { label: 'This page', value: page ? `build ${page}` : 'unknown: the service that sent it did not name its build' },
-    { label: 'Serving build', value: [`build ${short(id(service.build_id))}`, serviceVersion ? `version ${serviceVersion}` : 'version unknown', started ? `started ${started}` : null].filter(Boolean).join(' · ') },
-    { label: 'Installed files', value: `build ${short(id(files.build_id))}` },
-    { label: 'Installed CLI', value: `version ${short(version(cli.version))}` },
-    { label: 'Latest release', value: latest
-      ? `${latest} (${typeof release.source === 'string' ? release.source : 'cached'}${typeof release.checked_at === 'string' ? `, checked ${release.checked_at}` : ''})`
-      : 'unknown: no release is looked up from here, so this says nothing about being up to date' },
+    pageRow(page),
+    { label: t('bld.serving'), value: [t('bld.build', { id: short(id(service.build_id)) }), serviceVersion ? t('bld.version', { version: serviceVersion }) : t('bld.versionUnknown'), started ? t('bld.started', { at: started }) : null].filter(Boolean).join(' · ') },
+    { label: t('bld.files'), value: t('bld.build', { id: short(id(files.build_id)) }) },
+    { label: t('bld.cli'), value: t('bld.version', { version: short(version(cli.version)) }) },
+    { label: t('bld.latest'), value: latest
+      ? `${latest} (${typeof release.source === 'string' ? release.source : t('bld.cached')}${typeof release.checked_at === 'string' ? t('bld.checked', { at: release.checked_at }) : ''})`
+      : t('bld.latestUnknown') },
   ];
 }
 
