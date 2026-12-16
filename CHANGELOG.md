@@ -9,6 +9,22 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.29.0] - 2026-12-16
+
+### Added
+
+- Read one Bead's changed files in the Console at `#/ticket/<id>/changes/<bead>`, each diff scrolling in its own box, through the new read-only `nogg api diff <bead>` and `GET /api/v1/diffs/<bead>`; the verb is bounded, cuts at a whole line and hides sensitive and credential files, even when renamed later. (CAX-005)
+- Comment on diff lines in the Console and quote them into the reject note. (CAX-006)
+
+### Changed
+
+- The Console watch reads session liveness once per rebuild, and `doctor` and `recover` read worktree integrity, the upstream tree and the session store once per call. (AIN-001, AIN-002)
+- The write guards start isolated with `python3 -I -B`; `update` carries the isolated Antigravity guard command.
+
+### Fixed
+
+- One hidden-character rule now covers owner-facing Python text, Console scripts, the diff reader, stored diff-comment paths and planner deltas, so invisible format characters such as U+2028 never reach the owner; file names in comments and diffs stay on one line. (AIN-004)
+
 ## [3.28.0] - 2026-12-15
 
 ### Added
