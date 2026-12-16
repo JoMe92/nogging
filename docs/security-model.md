@@ -948,10 +948,11 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   text exists on the host only in the memory of the two processes for the duration of the call
   and in the agent's own conversation, which is its purpose. The
   browser keeps the draft only in page memory.
-- **Dictation.** The microphone opens only on an explicit Dictate inside the composer, which
-  of a logged-in owner on an enrolled, unrevoked device; a dictation or consent request needs the
+- **Dictation.** The microphone opens only on an explicit Dictate inside the composer of a
+  logged-in owner on an enrolled, unrevoked device. A dictation or consent request needs the
   login session, the CSRF token, the exact Origin and an unambiguous owner cookie, all checked
-  before any recognizer runs, and no terminal step-up. One dictation runs at a time. The utterance goes to a
+  before any recognizer runs; no terminal step-up is asked for. One dictation runs at a time per
+  Console, and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
@@ -961,6 +962,14 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   device, Origin and provider; a declined, missing, replayed, expired or mismatched consent sends
   no audio, and a failed local recognition never falls back to the cloud on its own. See
   [Console › Dictating a message](console.md#dictating-a-message).
+
+  Residual risk of dictation: the cloud consent is an in-app confirmation plus a one-use server
+  nonce bound to the session, device, Origin and provider, so anything that holds this browser's
+  session, CSRF token and device cookie (a stolen or left-open session, a malicious script on the
+  Console origin) could mint a consent and send one utterance to the provider without the owner's
+  tap. Cloud recognition stays off unless the Product Owner enables a provider, which is the main
+  mitigation. Dictation has no per-device or per-session rate limit: the bounds are single flight
+  (one recognition at a time per Console) and the 30 s / 960 KB cap per utterance.
 
 Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
 in-app confirmation; the confirmation does not protect against a person holding that phone. Login
