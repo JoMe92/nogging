@@ -2396,3 +2396,44 @@ test('TASK-CPX-007: the reply flow hands started, queued and unverified texts to
     assert.deepEqual(writes, [], 'no storage is written');
   } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
 });
+
+// TASK-CPX-008: an append keeps the shown elements; a cursor change only updates markers; one smooth follow.
+test('a read that appends keeps every shown message element, and only a reset rebuilds', () => {
+  const identity = { session: 's', agent: 'codex', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 10, isPhone: () => false });
+  const items = () => findAll(panel.node, (n) => n.getAttribute('data-message-cursor') !== null);
+  const first = { cursor: 10, sender: 'owner', text: 'one' };
+  panel.apply({ messages: [first, { cursor: 11, sender: 'agent', text: 'two' }], first, cursor: 10 });
+  const before = items();
+  let focused = before[1];
+  before[1].focus = () => { focused = before[1]; };
+  panel.apply({ messages: [{ cursor: 12, sender: 'agent', text: 'three' }], cursor: 12 });
+  const after = items();
+  assert.equal(after.length, 3);
+  assert.equal(after[0], before[0]);
+  assert.equal(after[1], before[1]);
+  assert.equal(focused, after[1]);
+  assert.ok(panel.node.contains(focused));
+
+  panel.markRead(12);
+  const read = items();
+  assert.deepEqual(read, after);
+  assert.equal(read.some((n) => n.className.includes('is-unread')), false);
+  assert.equal(findAll(panel.node, (n) => n.className === 'chat-unread-marker').length, 0);
+
+  panel.apply({ messages: [first], first, cursor: 10, reset: true });
+  assert.notEqual(items()[0], before[0]);
+});
+
+test('following the latest message is one smooth scroll the position does not cancel', () => {
+  const panel = createChatPanel({ identity: { session: 's', agent: 'codex', conversation: 'c' }, readCursor: 10, isPhone: () => true });
+  const first = { cursor: 10, sender: 'owner', text: 'one' };
+  panel.apply({ messages: [first], first, cursor: 10 });
+  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 600; panel.pane.scrollTop = 500;
+  const scrolls = [];
+  panel.pane.scrollTo = (value) => scrolls.push(value);
+  panel.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
+  panel.showPending({ text: 'hi', result: 'started' });
+  assert.deepEqual(scrolls, [{ top: 600, behavior: 'smooth' }, { top: 500, behavior: 'smooth' }]);
+  assert.equal(panel.pane.scrollTop, 500);
+});
