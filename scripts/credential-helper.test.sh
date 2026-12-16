@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory() as tmp:
         if fails:
             assert out.getvalue() == '' and err.getvalue() == 'nogg: credential-helper failed; no credential returned\n'
         return out.getvalue()
-    with patch.object(m.subprocess, 'run', run), patch.object(m.urllib.request, 'build_opener', return_value=Opener()):
+    with patch.object(m.subprocess, 'run', run), patch.object(importlib.import_module('urllib.request'), 'build_opener', return_value=Opener()):
         for _ in range(2):
             assert invoke() == 'username=x-access-token\npassword=synthetic-test-value\n\n'
         assert len(requests) == 4

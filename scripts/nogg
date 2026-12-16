@@ -14,7 +14,7 @@ exec python3 -I -B "$0" "$@"
 from __future__ import annotations
 
 import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
-import concurrent.futures, urllib.parse, urllib.request
+import concurrent.futures, urllib.parse
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -300,9 +300,6 @@ def github_app_jwt(app, slug):
     if signed.returncode or not signed.stdout:
         raise ValueError("signing failed")
     return (unsigned + b"." + b64(signed.stdout)).decode("ascii")
-class GitHubAppNoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
 def github_api_base_url():
     base = os.environ.get("NOGGING_GITHUB_API_URL")
     if not base:
@@ -312,6 +309,11 @@ def github_api_base_url():
         return f"http://{parsed.hostname}:{parsed.port}"
     raise ValueError("invalid GitHub API target")
 def github_app_api(jwt, path, data=None):
+    # Imported here, the one place a web request is made: start-up skips it (TASK-AID-005).
+    import urllib.request
+    class GitHubAppNoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
     opener = urllib.request.build_opener(GitHubAppNoRedirect())
     api_base = github_api_base_url()
     request = urllib.request.Request(api_base + path, data=data,
