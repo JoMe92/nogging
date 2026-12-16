@@ -2532,3 +2532,117 @@ test('a chat read whose source throws and one whose read rejects answer the same
     assert.equal(thrown[0].body.error.code, code === 'strange_code' ? 'source_error' : code);
   }
 });
+
+// TASK-CPY-001: the composer is part of the view and confirms in one tap.
+test('TASK-CPY-001: the dock is drawn before the first read, inactive, then enabled or replaced by a short line', async () => {
+  let answer = null;
+  const gate = new Promise((resolve) => { answer = resolve; });
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path.startsWith('/api/v1/chat/') ? gate : chatOk(chatSnapshot)));
+  try {
+    const dock = findAll(run.container, hasCls('chat-dock'))[0];
+    assert.ok(dock, 'the dock is there before the read answers');
+    const [field] = findAll(dock, (n) => n.tag === 'textarea');
+    assert.ok(field && field.hasAttribute('disabled'), 'the field is there and inactive');
+    assert.ok(findAll(dock, (n) => n.tag === 'button').every((n) => n.hasAttribute('disabled')), 'the icon is inactive');
+    answer(chatOk(chatSnapshot));
+    await run.settle();
+    assert.equal(findAll(dock, hasCls('chat-reply-inactive')).length, 0);
+    assert.equal(findAll(dock, (n) => n.tag === 'textarea' && !n.hasAttribute('disabled')).length, 1, 'answerable: the field is active');
+  } finally { run.restore(); }
+  const pi = await renderChat('nogg-orchestrator-x', () => chatOk({ ...chatSnapshot, identity: { ...chatIdentity, agent: 'pi' } }));
+  try {
+    const { message: m } = await import('../web/messages.js');
+    const dock = findAll(pi.container, hasCls('chat-dock'))[0];
+    assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 0);
+    assert.equal(textOf(findAll(dock, hasCls('chat-reply-none'))[0]), m('reply.cannotAnswer'), 'one short line instead');
+  } finally { pi.restore(); }
+});
+
+test('TASK-CPY-001: the icon is disabled while blank, Enter sends nothing, and the confirmation is one in-place row', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const { posts, deps } = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps });
+  const field = () => findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  const send = () => findAll(flow.node, hasCls('chat-reply-send'))[0];
+  const type = (value) => { field().value = value; for (const l of field().listeners.input ?? []) l({}); };
+  assert.ok(send().hasAttribute('disabled'), 'empty: disabled');
+  type('   \n ');
+  assert.ok(send().hasAttribute('disabled'), 'blank: disabled');
+  type('Zeile 1');
+  assert.ok(!send().hasAttribute('disabled'), 'text: enabled');
+  assert.equal((field().listeners.keydown ?? []).length, 0, 'no key handler: Enter adds a new line');
+  type('Zeile 1\nZeile 2');
+  assert.equal(posts.length, 0, 'typing sends nothing');
+  await click(send());
+  assert.equal(flow.state, 'confirm');
+  assert.equal(posts.length, 0, 'the icon only opens the confirmation');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'h2').length, 0, 'no heading');
+  const group = findAll(flow.node, hasCls('chat-reply-confirm'))[0];
+  assert.match(textOf(findAll(group, hasCls('chat-reply-confirm-to'))[0]), /Codex.*nogg-orchestrator-x/);
+  assert.equal(group.getAttribute('aria-describedby'), 'chat-reply-reason', 'the reason is the accessible description');
+  assert.ok(field().hasAttribute('readonly'));
+  assert.equal(field().value, 'Zeile 1\nZeile 2', 'the exact text, read-only');
+  await click(findAll(flow.node, hasCls('chat-reply-confirm-back'))[0]);
+  assert.equal(flow.state, 'ready');
+  assert.equal(field().value, 'Zeile 1\nZeile 2', 'Zurück returns the same text');
+  await click(send());
+  const confirm = findAll(flow.node, hasCls('chat-reply-confirm-send'))[0];
+  await Promise.all([click(confirm), click(confirm)]);
+  assert.equal(posts.length, 1, 'a second tap posts nothing more');
+  assert.equal(posts[0].body.confirmed, true);
+});
+
+test('TASK-CPY-001: after started the field is empty and blurred with no notice; a refusal keeps the text', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const proto = FakeNode.prototype;
+  const focused = [];
+  const blurred = [];
+  const saved = { focus: proto.focus, blur: proto.blur };
+  proto.focus = function focus() { focused.push(this); };
+  proto.blur = function blur() { blurred.push(this); };
+  try {
+    const pending = [];
+    const { deps } = ccu6Deps({ result: 'started' });
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' },
+      deps: { ...deps, onPending: (sent) => pending.push(sent) } });
+    findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Los.';
+    await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+    await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
+    const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+    assert.equal(field.value, '');
+    assert.ok(blurred.includes(field), 'the field is blurred, so the keyboard closes');
+    assert.ok(!focused.includes(field), 'and not refocused');
+    assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'no notice above the row');
+    assert.deepEqual(pending, [{ text: 'Los.', result: 'started' }], 'the transcript gets the pending message');
+
+    const refused = ccu6Deps({ error: { code: 'stale_target', message: 'nothing was sent' } });
+    const again = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: refused.deps });
+    findAll(again.node, (n) => n.tag === 'textarea')[0].value = 'Behalten.';
+    await click(findAll(again.node, hasCls('chat-reply-send'))[0]);
+    focused.length = 0;
+    await click(findAll(again.node, hasCls('chat-reply-confirm-send'))[0]);
+    const kept = findAll(again.node, (n) => n.tag === 'textarea')[0];
+    assert.equal(kept.value, 'Behalten.', 'a refusal keeps the text');
+    assert.match(textOf(findAll(again.node, hasCls('chat-reply-result'))[0]), /nothing was sent/, 'and shows its reason');
+    assert.ok(!focused.includes(kept), 'the field does not take the focus back');
+  } finally { Object.assign(proto, saved); }
+});
+
+test('TASK-CPY-001: an oversized or /-prefixed text is refused before the confirmation; every new text is in both catalogs', async () => {
+  const { createReplyFlow, REPLY_MAX_BYTES } = await import('../web/chat-reply.js');
+  const { posts, deps } = ccu6Deps();
+  for (const text of ['/compact', 'x'.repeat(REPLY_MAX_BYTES + 1)]) {
+    const flow = createReplyFlow({ target: 'sf-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
+    await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+    assert.equal(flow.state, 'ready', 'no confirmation');
+    assert.notEqual(textOf(findAll(flow.node, hasCls('ds-problem'))[0]), '');
+  }
+  assert.equal(posts.length, 0);
+  const { CATALOGS } = await import('../web/messages.js');
+  for (const key of ['reply.confirmTo', 'reply.confirmSend', 'reply.confirmBack', 'reply.cannotAnswer', 'reply.gatedReason']) {
+    assert.ok(CATALOGS.en[key] && CATALOGS.de[key], key);
+  }
+  assert.equal(CATALOGS.de['reply.confirmSend'], 'Senden');
+  assert.equal(CATALOGS.de['reply.confirmBack'], 'Zurück');
+});
