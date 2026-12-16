@@ -13,7 +13,7 @@ import { chatChoices, chatHref, createChatPanel, readChatCursor, replyAllowed, w
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
-import { createReplyFlow } from '../chat-reply.js';
+import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { createChatSwitcher, choiceLabel } from '../chat-switcher.js';
 import { runningStrip } from '../running-strip.js';
@@ -61,10 +61,8 @@ function transportNotice() {
   return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
 }
 
-registerView('chat', {
-  title: message('chat.title'),
-  render(container, params) {
-    if (!params.name) {
+/** The landing page: finds the newest readable orchestrator conversation, or lists the others. */
+function renderLanding(container) {
       const status = el('p', { role: 'status' }, message('chat.finding'));
       container.append(pageHeading(message('chat.heading')), status);
       let closed = false;
@@ -108,9 +106,10 @@ registerView('chat', {
         });
       leaveChat?.();
       leaveChat = () => { closed = true; };
-      return;
-    }
-    const name = params.name;
+}
+
+/** One conversation: its header, transcript panel, reply dock and polling. */
+function renderConversation(container, name) {
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
     const body = el('div', { class: 'chat-body' });
     const notices = el('div', { class: 'chat-notices' });
@@ -234,6 +233,11 @@ registerView('chat', {
     const placeholder = el('div', { class: 'chat-placeholder', 'aria-hidden': 'true' },
       ...['is-agent', 'is-owner', 'is-agent'].map((kind) => el('div', { class: 'chat-placeholder-row ' + kind })));
     body.appendChild(placeholder);
+    // TASK-CPY-001: the dock is drawn with the view, its field and icon inactive until the read names
+    // an answerable conversation; the transcript and any error card go above it.
+    const dock = el('div', { class: 'chat-dock' }, inactiveComposer());
+    body.appendChild(dock);
+    const above = (node) => body.insertBefore(node, dock);
     const dropPlaceholder = () => { if (body.contains(placeholder)) body.removeChild(placeholder); };
     let errorCard = null;
     const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
@@ -253,7 +257,7 @@ registerView('chat', {
           if (failed(result, retryLoad) === 'unavailable') {
             dropCard();
             errorCard = errorState({ title: message('chat.unavailable'), text: result.error, hint: message('chat.hint') });
-            body.appendChild(errorCard);
+            above(errorCard);
           }
           return;
         }
@@ -273,14 +277,14 @@ registerView('chat', {
             if (page.error) throw new Error(page.error);
             return page.data;
           } });
-        body.appendChild(panel.node);
+        above(panel.node);
         jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void panel.recover();
-        if (replyAllowed(identity)) {
-          const dock = el('div', { class: 'chat-dock' });
-          body.appendChild(dock);
+        clear(dock);
+        if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
+        else {
           dock.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
@@ -303,7 +307,7 @@ registerView('chat', {
       }
     };
     /** Retry of a first read that failed: nothing was shown, so it starts over. */
-    const retryLoad = () => { if (closed) return; show(null); dropCard(); body.appendChild(placeholder); say(message('chat.loading'), 'loading'); void load(); };
+    const retryLoad = () => { if (closed) return; show(null); dropCard(); above(placeholder); say(message('chat.loading'), 'loading'); void load(); };
     leaveChat?.();
     leaveChat = () => {
       closed = true;
@@ -316,6 +320,13 @@ registerView('chat', {
     readSessions()
       .then((data) => { const strip = !closed && data ? runningStrip(data, { hideIdle: true }) : null; if (strip) stripSlot.appendChild(strip); })
       .catch(() => { /* without the read the strip is left out */ });
+}
+
+registerView('chat', {
+  title: message('chat.title'),
+  render(container, params) {
+    if (params.name) renderConversation(container, params.name);
+    else renderLanding(container);
   },
   leave() {
     leaveChat?.();

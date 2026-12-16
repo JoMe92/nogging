@@ -59,23 +59,25 @@ CONTACT_LIMIT = 256
 
 
 _HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\Z")
+_LOCAL_PART = re.compile(r"[A-Za-z0-9._+-]{1,64}\Z")
 _PORT = re.compile(r"[0-9]{1,5}\Z")
 
 
 def valid_contact(value: Any) -> str | None:
     """The push contact (RFC 8292 `sub`, architecture-improvements-16 Decision 3), else None.
 
-    Either `mailto:` with a local part free of `@`, `/`, `?` and backslash, one `@` and a host
-    name; or `https://` with a host name, an optional port 1-65535 and an optional path, with no
-    `@` and no backslash anywhere. At most 256 characters, no space or control character. The
+    Only printable ASCII without space or backslash (architecture-improvements-17 Decision 3).
+    Either `mailto:` with a local part of 1-64 letters, digits, `.`, `_`, `+` or `-`, one `@` and
+    a host name; or `https://` with a host name, an optional port 1-65535 and an optional path,
+    with no `@` anywhere. At most 256 characters. The
     Console applies the same rule (console/server/notifications/push.js `validContact`)."""
     if not isinstance(value, str) or not value or len(value) > CONTACT_LIMIT:
         return None
-    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value) or "\\" in value:
+    if any(not 0x21 <= ord(ch) <= 0x7e for ch in value) or "\\" in value:
         return None
     if value.startswith("mailto:"):
         local, at, host = value[len("mailto:"):].partition("@")
-        if not at or not local or any(ch in local for ch in "/?") or not _HOST_NAME.match(host):
+        if not at or not _LOCAL_PART.match(local) or not _HOST_NAME.match(host):
             return None
         return value
     if value.startswith("https://"):

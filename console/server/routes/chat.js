@@ -27,6 +27,15 @@ function cursorFrom(url, key = 'cursor', fallback = 0) {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+/** The one error answer of a chat read, whether its source threw or its read rejected. */
+function sendReadError(ctx, error) {
+  const code = typeof error?.code === 'string' ? error.code : 'source_error';
+  const known = Object.hasOwn(ERROR_TEXT, code);
+  ctx.sendJson(code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503, {
+    error: { code: known ? code : 'source_error', message: known ? ERROR_TEXT[code] : ERROR_TEXT.source_error },
+  }, { 'Cache-Control': 'no-store' });
+}
+
 export default {
   name: 'chat',
   auth: true,
@@ -70,19 +79,9 @@ export default {
       }
       return read.then((data) => {
         ctx.sendJson(200, { data }, { 'Cache-Control': 'no-store' });
-      }, (error) => {
-        const code = typeof error?.code === 'string' ? error.code : 'source_error';
-        const known = Object.hasOwn(ERROR_TEXT, code);
-        ctx.sendJson(code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503, {
-          error: { code: known ? code : 'source_error', message: known ? ERROR_TEXT[code] : ERROR_TEXT.source_error },
-        }, { 'Cache-Control': 'no-store' });
-      });
+      }, (error) => sendReadError(ctx, error));
     } catch (error) {
-      const code = typeof error?.code === 'string' ? error.code : 'source_error';
-      const known = Object.hasOwn(ERROR_TEXT, code);
-      ctx.sendJson(code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503, {
-        error: { code: known ? code : 'source_error', message: known ? ERROR_TEXT[code] : ERROR_TEXT.source_error },
-      }, { 'Cache-Control': 'no-store' });
+      sendReadError(ctx, error);
     }
   },
 };

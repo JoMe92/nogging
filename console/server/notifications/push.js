@@ -25,8 +25,9 @@ export const VAPID_SUBJECT = 'https://github.com/JoMe92/nogging';
 const VAPID_FILE = 'vapid.json';
 export const CONTACT_MAX = 256;
 const CONTACT_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
-// eslint-disable-next-line no-control-regex
-const CONTACT_BAD_CHAR = /[\s\u0000-\u001f\u007f-\u009f\\]/;
+/** Anything but printable ASCII without space, and a backslash (architecture-improvements-17 Decision 3). */
+const CONTACT_BAD_CHAR = /[^\x21-\x7e]|\\/;
+const CONTACT_LOCAL = /^[A-Za-z0-9._+-]{1,64}$/;
 
 /**
  * The push contact (RFC 8292 `sub`) when `value` passes the rule `nogg api version` applies
@@ -39,7 +40,7 @@ export function validContact(value) {
     const at = rest.indexOf('@');
     if (at < 1) return null;
     const local = rest.slice(0, at);
-    return /[/?]/.test(local) || !CONTACT_HOST.test(rest.slice(at + 1)) ? null : value;
+    return !CONTACT_LOCAL.test(local) || !CONTACT_HOST.test(rest.slice(at + 1)) ? null : value;
   }
   if (value.startsWith('https://')) {
     if (value.includes('@')) return null;

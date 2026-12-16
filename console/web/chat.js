@@ -98,12 +98,21 @@ function senderName(sender, agent) {
   return agentName(agent);
 }
 
+// TASK-AIK-001: one formatter per language, zone and format, built the first time it is needed.
+const FORMATTERS = new Map();
+function formatter(locale, options) {
+  const key = JSON.stringify([locale, options]);
+  let made = FORMATTERS.get(key);
+  if (!made) { made = new Intl.DateTimeFormat(locale, options); FORMATTERS.set(key, made); }
+  return made;
+}
+
 /** A source time's full date and time in the Console's language and the reader's zone, or null when the transcript recorded none. */
 export function formatChatTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}) {
   const time = sourceTime(value);
   if (!time) return null;
   try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(time));
+    return formatter(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(time));
   } catch { return null; }
 }
 
@@ -111,12 +120,12 @@ export function formatChatTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}
 export function formatChatShortTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}) {
   const time = sourceTime(value);
   if (!time) return null;
-  try { return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone }).format(new Date(time)); } catch { return null; }
+  try { return formatter(locale, { hour: '2-digit', minute: '2-digit', timeZone }).format(new Date(time)); } catch { return null; }
 }
 
 /** The local calendar day of an epoch time as YYYY-MM-DD in the reader's zone. */
 function dayKey(ms, timeZone) {
-  try { return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(new Date(ms)); }
+  try { return formatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(new Date(ms)); }
   catch { return null; }
 }
 
@@ -125,16 +134,24 @@ export function chatDayLabel(value, { locale = DEFAULT_LOCALE, timeZone, now = D
   const time = sourceTime(value);
   if (!time) return null;
   const at = Date.parse(time);
-  const day = dayKey(at, timeZone);
-  if (!day) return null;
-  if (day === dayKey(now, timeZone)) return msg('chat.today');
-  // Noon of today's key minus a day stays on yesterday across a daylight-saving change.
+  return dayLabel(at, dayKey(at, timeZone), todayKeys(now, timeZone), locale, timeZone);
+}
+
+/** Today's and yesterday's day keys, computed once per repaint. */
+function todayKeys(now, timeZone) {
   const today = dayKey(now, timeZone);
-  const yesterday = dayKey(Date.parse(today + 'T12:00:00Z') - 86_400_000, 'UTC');
+  // Noon of today's key minus a day stays on yesterday across a daylight-saving change.
+  const yesterday = today && dayKey(Date.parse(today + 'T12:00:00Z') - 86_400_000, 'UTC');
+  return { today, yesterday };
+}
+
+function dayLabel(at, day, { today, yesterday }, locale, timeZone) {
+  if (!day) return null;
+  if (day === today) return msg('chat.today');
   if (day === yesterday) return msg('chat.yesterday');
-  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  const sameYear = day.slice(0, 4) === today?.slice(0, 4);
   try {
-    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), timeZone }).format(new Date(at));
+    return formatter(locale, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), timeZone }).format(new Date(at));
   } catch { return day; }
 }
 
@@ -202,7 +219,7 @@ function messageNode(message, agent, unread, clock, grouped = false) {
   return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   grouped ? null : byline(message, agent, clock),
-  renderChatMarkdown(safeChatText(message.text)));
+  renderChatMarkdown(message.text));
 }
 
 /**
@@ -265,7 +282,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const node = el('div', { class: 'chat-panel' }, historyStatus, paneWrap);
 
   const rectOf = (node) => (typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null);
-  const messageNodes = () => Array.from(list.children ?? []).filter((child) => child.getAttribute?.('data-message-cursor') !== null);
+  /** The pane's scroll end and the list's children, named once. */
+  const scrollEnd = () => Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+  const listChildren = () => Array.from(list.children ?? []);
+  const messageNodes = () => listChildren().filter((child) => child.getAttribute?.('data-message-cursor') !== null);
 
   /** Record each message fully inside the pane (or covering it, when taller) as seen. Without layout
    * geometry (no getBoundingClientRect) only the end of the transcript counts as everything seen. */
@@ -331,7 +351,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!messages.length) { jumpStatus.textContent = msg('chat.noMessages'); return; }
     const target = where === 'start' ? messages[0] : messages.at(-1);
     const item = findMessage(target.cursor);
-    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const end = scrollEnd();
     const destination = where === 'start' ? 0 : end;
     pane.scrollTo?.({ top: destination, behavior: 'instant' });
     pane.scrollTop = destination;
@@ -346,8 +366,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   /** The open position: the end, or (phone, an unread run taller than the pane) the unread divider near the top. */
   function alignLatest() {
-    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
-    const marker = openAtDivider && openTarget && Array.from(list.children ?? []).find((child) => child === openTarget);
+    const end = scrollEnd();
+    const marker = openAtDivider && openTarget && listChildren().find((child) => child === openTarget);
     const box = marker && rectOf(pane);
     const r = box && rectOf(marker);
     pane.scrollTop = r ? Math.min(end, Math.max(0, (pane.scrollTop ?? 0) + r.top - box.top - 8)) : end;
@@ -412,7 +432,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   }
 
   function findMessage(at) {
-    return Array.from(list.children ?? []).find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
+    return listChildren().find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
   }
 
   function advanceRead(value = latest?.cursor ?? 0) {
@@ -424,7 +444,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     onRead(cursor);
     if (!isPhone() || !history.messages.some((message) => message.cursor > cursor)) dividerAfter = cursor;
     paint();
-    pane.scrollTop = wasAtBottom ? Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0)) : before;
+    pane.scrollTop = wasAtBottom ? scrollEnd() : before;
   }
 
   function pageButton(label, onClick) {
@@ -437,7 +457,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   /** Order `list` as `next`, moving only elements out of place and removing the ones no longer shown. */
   function place(next) {
     const keep = new Set(next);
-    for (const child of Array.from(list.children ?? [])) if (!keep.has(child)) list.removeChild(child);
+    for (const child of listChildren()) if (!keep.has(child)) list.removeChild(child);
     next.forEach((item, at) => {
       const here = list.children[at];
       if (here === item) return;
@@ -479,14 +499,16 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     let gapIndex = 0;
     let previous = null;
     let lastDay = null;
-    const dayClock = { ...clock, now: typeof clock.now === 'function' ? clock.now() : clock.now ?? Date.now() };
+    const now = typeof clock.now === 'function' ? clock.now() : clock.now ?? Date.now();
+    const days = todayKeys(now, clock.timeZone);
     const gapNode = (gap) => add(`gap:${gap.after}:${gap.before}:${paging}`, () => el('li', { class: 'chat-gap', 'data-gap-after': gap.after, 'data-gap-before': gap.before },
       el('p', null, msg('chat.gap')), pageButton(msg('chat.loadGap'), () => fillGap(gap))));
     for (const message of messages) {
       while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) { gapNode(gaps[gapIndex++]); previous = null; }
       // TASK-CPX-006: a day label precedes each local day's first message; a message without a time keeps the day.
-      const day = chatDayLabel(message.time, dayClock);
-      const dayAt = sourceTime(message.time) ? dayKey(Date.parse(sourceTime(message.time)), clock.timeZone) : null;
+      const at = message.time ? Date.parse(message.time) : NaN;
+      const dayAt = Number.isFinite(at) ? dayKey(at, clock.timeZone) : null;
+      const day = dayAt ? dayLabel(at, dayAt, days, clock.locale ?? DEFAULT_LOCALE, clock.timeZone) : null;
       if (day && dayAt !== lastDay) {
         add(`day:${dayAt}:${day}`, () => el('li', { class: 'chat-day', role: 'separator', 'aria-label': day }, day));
         lastDay = dayAt;
@@ -555,8 +577,11 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     cancelAlignment();
     paint();
     painted = shown();
-    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const end = scrollEnd();
     follow(end);
+    // TASK-CPY-001 (PO 2026-12-16): the page itself goes to the transcript's end too, so the sent
+    // message is in sight at once, not the top of the page.
+    try { pane.scrollIntoView?.({ block: 'end' }); } catch { /* best effort */ }
     readSeen();
     syncLatest();
   }
