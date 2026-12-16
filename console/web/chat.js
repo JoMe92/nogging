@@ -187,6 +187,14 @@ function systemNode(message, open, toggle) {
 
 const countsAsUnread = (message, cursor) => message.sender !== 'system' && message.cursor > (cursor ?? 0);
 
+/** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
+function pendingNode(sent) {
+  return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
+    el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
+      el('span', { class: 'chat-message-state' }, msg(sent.state === 'unconfirmed' ? 'chat.unconfirmed' : 'chat.pending'))),
+    renderChatMarkdown(sent.text));
+}
+
 function messageNode(message, agent, unread, clock, grouped = false) {
   return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : ''),
     'data-message-cursor': message.cursor, tabindex: '-1' },
@@ -222,6 +230,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     paint();
     pane.scrollTop = before;
   };
+  // TASK-CPX-007: sent texts not yet in the transcript, shown at its end; page memory only, never stored.
+  let pendings = [];
   let dividerAfter = readCursor;
   let openTarget = null;
   let openAtDivider = false;
@@ -468,8 +478,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       previous = message;
     }
     while (gapIndex < gaps.length) list.appendChild(gapNode(gaps[gapIndex++]));
+    for (const sent of pendings) list.appendChild(pendingNode(sent));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
-    if (!messages.length && history.older === null && !gaps.length) {
+    if (!messages.length && !pendings.length && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
       list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages'),
         canReply ? el('span', { class: 'chat-empty-hint' }, ' ' + msg('chat.emptyReply')) : null));
@@ -480,13 +491,40 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   let painted = null;
   /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
-  const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor]);
+  const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor,
+    pendings.map((p) => p.state)]);
+
+  /** Drop the first pending message for each newly read owner message with the same text. */
+  function settlePending(fresh) {
+    for (const message of fresh) {
+      if (message.sender !== 'owner') continue;
+      const text = safeChatText(message.text).trim();
+      const at = pendings.findIndex((p) => p.text === text);
+      if (at >= 0) pendings = pendings.filter((_, i) => i !== at);
+    }
+  }
+
+  /** TASK-CPX-007: show a sent text at the end as a pending owner message and scroll to it. */
+  function showPending({ text, result } = {}) {
+    const clean = safeChatText(text).trim();
+    if (!clean || !['started', 'queued', 'unverified'].includes(result)) return;
+    pendings.push({ text: clean, state: result === 'unverified' ? 'unconfirmed' : 'pending' });
+    cancelAlignment();
+    paint();
+    painted = shown();
+    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    pane.scrollTo?.({ top: end, behavior: 'smooth' });
+    pane.scrollTop = end;
+    readSeen();
+    syncLatest();
+  }
 
   function apply(data) {
     if (!data || !Array.isArray(data.messages)) return;
     const before = pane.scrollTop ?? 0;
     const wasAtBottom = loaded && chatAtBottom(pane);
     const known = history.messages.length;
+    const lastKnown = history.messages.at(-1)?.cursor ?? -1;
     if (Number.isSafeInteger(data.cursor) && data.cursor >= 0) {
       if (cursor === null) cursor = data.cursor;
       else if (!loaded || data.reset) cursor = Math.min(cursor, data.cursor);
@@ -496,6 +534,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else history.resume(data);
     const messages = history.messages;
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
+    if (pendings.length) settlePending(messages.filter((message) => message.cursor > lastKnown));
     // TASK-AIG-001: a poll that brings nothing new keeps the list, so selection, focus and "Copied" survive.
     const view = shown();
     if (!loaded || data.reset || view !== painted) paint();
@@ -592,7 +631,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }
