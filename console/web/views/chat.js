@@ -284,6 +284,7 @@ registerView('chat', {
           dock.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
+            onPending: (sent) => panel?.showPending(sent),
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
           } }).node);
