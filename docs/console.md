@@ -358,8 +358,8 @@ appears only near the 4096-byte limit. The dock is drawn with the view, before t
 answers; its field and send icon stay inactive until the read names a conversation you can answer,
 and a conversation you cannot answer (a Pi orchestrator, a specialist) shows one short line instead.
 The send icon is disabled while the field is empty or blank. **Enter adds a new line** on every
-width; nothing sends from the keyboard. Focus moves to the confirmation; after a send it does not
-return to the field, which empties and lets go of the focus so a phone keyboard closes. The field
+width; nothing sends from the keyboard. The field stays editable at all times. After a send the
+focus does not return to the field, which empties and lets go of the focus so a phone keyboard closes. The field
 takes the focus only when you tap it. The dock changes placement only; every check below is unchanged.
 A specialist, a Researcher or any other session has no
 composer, and no other page (a session detail, the planner chat) has one.
@@ -373,12 +373,12 @@ composer, and no other page (a session detail, the planner chat) has one.
    slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
    message, however many lines it has.
    The draft lives only in the page's memory; it is never written to browser storage.
-3. The send icon opens the in-app confirmation **in place**: one line above the field names the
-   recipient ("An Claude in nogg-orchestrator-… senden?") with **Senden** and **Zurück**, and the
-   field keeps the exact message, shown as text and read-only. The reason (you reply from this
-   enrolled, logged-in device and confirm each message here) is the confirmation's accessible
-   description. **Zurück** sends nothing and returns the same text for editing. Only one tap on
-   **Senden** posts `POST /api/v1/planner/chat-send/<session>` with a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
+3. The **explicit tap on the send icon is the confirmation** (Product Owner decision
+   2026-12-16): there is no separate confirm step. The recipient ("Sendet an Claude in
+   nogg-orchestrator-…") and the reason (you reply from this enrolled, logged-in device and
+   confirm each message with its send tap) are the icon's accessible description; the text you
+   send is the text in the field. While a send is in flight a second tap posts nothing. Only
+   that tap posts `POST /api/v1/planner/chat-send/<session>` with a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
    conversation.
 4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
    (`queued`: Codex took it into its queue) — both shown only by the pending message in the
@@ -389,7 +389,7 @@ composer, and no other page (a session detail, the planner chat) has one.
    without sending it. That text lives in the page's memory only, like the draft: it is never
    written to storage and is dropped when you leave the page or a later send ends delivered or
    queued. A refusal is shown once with its reason, keeps the text in the field and is not retried; the next
-   message is confirmed again.
+   message needs its own send tap again.
    A send that failed before it left — the phone is offline, or the Console did not hand out the
    form token — reads **Nothing was sent** and keeps the draft in the composer; nothing is kept for
    *Put the text back*. When the login has ended there, the login notice is shown instead. Only a

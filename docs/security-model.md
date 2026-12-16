@@ -917,15 +917,16 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
 - **Who.** A login session alone is not enough: the request must carry the owner cookie of an
   enrolled or paired device. A chat send needs
   **no per-message terminal-code step-up**: a valid, unexpired Console login on an enrolled,
-  unrevoked device plus the in-app confirmation suffice. Login expiry and device revocation stay
+  unrevoked device plus the explicit send tap suffice. Login expiry and device revocation stay
   the controls. Every other privileged act keeps its step-up; dictation still redeems a fresh
   one-time code from `nogg console login` for a grant that lives three minutes in the Console's
   memory, bound to the session (by hash), the device and the Origin. A failed step-up counts
   against a per-session limiter (five per ten minutes).
-- **What.** Each message is confirmed in the Console's own confirmation, one in-place step above
-  the composer field: the recipient line, and the exact text kept in the field, read-only, both
-  shown as text; **Zurück** sends nothing. Only the one tap on **Senden** sends it, with
-  `confirmed: true`, a CSRF
+- **What.** Each message is confirmed by the owner's explicit tap on the send icon (Product
+  Owner decision 2026-12-16; there is no separate confirm step): the exact text in the field, shown
+  as text, is what is sent, and the recipient is the icon's accessible description. Nothing sends
+  from the keyboard, and a second tap while a send is in flight posts nothing. Only that tap sets
+  `confirmed: true`; the message goes with it, a CSRF
   token, a same-origin JSON request and a fresh idempotency key. Text is at most 4096 bytes,
   non-empty, without control or invisible format characters, and may not begin (after blanks)
   with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
@@ -954,7 +955,7 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
-  audited or stored. Recognition produces draft text only; the send keeps its own confirmation.
+  audited or stored. Recognition produces draft text only; the send keeps its own explicit send tap.
   A cloud provider exists only with a recorded Product Owner enablement and then needs the
   owner's consent naming that provider, per utterance; without both no audio leaves the host. See
   [Console › Dictating a message](console.md#dictating-a-message).
