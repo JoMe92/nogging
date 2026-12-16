@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -445,6 +446,86 @@ class ChatHistoryPageTests(unittest.TestCase):
             with self.subTest(kw=kw), self.assertRaises(chat.ChatUnavailable) as caught:
                 self.read(**kw)
             self.assertEqual(caught.exception.code, "bad_cursor")
+
+
+class ChatResumeCostTests(unittest.TestCase):
+    """TASK-AIK-002: a resume redacts only what its answer needs and opens the transcript once."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-cost-")
+        self.home = Path(self.temp.name)
+        self.records = [{"name": "nogg-orchestrator-claude", "role": "orchestrator", "agent": "claude",
+                         "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}]
+        self.path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        self.path.parent.mkdir(parents=True)
+        self.calls = 0
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, texts, mode="wb"):
+        with self.path.open(mode) as handle:
+            for index, text in enumerate(texts):
+                handle.write(row(claude("user" if index % 2 else "assistant", text)))
+
+    def redact(self, value):
+        self.calls += 1
+        return "" if value.startswith("SECRET") else value
+
+    def read(self, **kw):
+        self.calls = 0
+        return chat.chat_data(self.records, self.records[0]["name"], home=self.home, codex_home=self.home,
+                              redact=self.redact, scrub_secrets=lambda value: value, **kw)
+
+    def test_a_resume_with_nothing_new_redacts_at_most_two_messages(self):
+        self.write([f"m{n}" for n in range(80)])
+        snap = self.read()
+        resumed = self.read(cursor=snap["cursor"])
+        self.assertLessEqual(self.calls, 2)
+        self.assertEqual(resumed, {"reset": False, "gap": False, "identity": snap["identity"], "messages": [],
+                                   "cursor": snap["cursor"], "floor": snap["floor"]})
+
+    def test_a_resume_returns_exactly_the_new_messages(self):
+        self.write([f"m{n}" for n in range(10)])
+        cursor = self.read()["cursor"]
+        self.write(["n1", "n2", "n3"], mode="ab")
+        resumed = self.read(cursor=cursor)
+        self.assertEqual([m["text"] for m in resumed["messages"]], ["n1", "n2", "n3"])
+        self.assertLessEqual(self.calls, 4)
+        self.assertEqual(resumed["floor"], self.read()["floor"])
+
+    def test_a_newest_message_that_redacts_to_nothing_keeps_the_cursor_at_text(self):
+        self.write(["SECRET 0", "m1", "m2", "SECRET 3"])
+        snap = self.read()
+        self.assertEqual(snap["latest"]["text"], "m2")
+        resumed = self.read(cursor=snap["cursor"])
+        self.assertEqual((resumed["cursor"], resumed["floor"], resumed["messages"]),
+                         (snap["cursor"], snap["floor"], []))
+
+    def test_gap_and_reset_carry_the_full_snapshot_with_the_first_message(self):
+        self.write([f"m{n}" for n in range(150)])
+        snap = self.read()
+        self.assertEqual(snap["first"]["text"], "m0")
+        gap = self.read(cursor=0)
+        reset = self.read(cursor=snap["cursor"] + 1)
+        self.assertTrue(gap["gap"])
+        self.assertTrue(reset["reset"])
+        for answer in (gap, reset):
+            self.assertEqual({k: v for k, v in answer.items() if k not in ("gap", "reset")}, snap)
+
+    def test_every_read_opens_the_transcript_once(self):
+        self.write([f"m{n}" for n in range(120)])
+        snap = self.read()
+        real_open, opened = os.open, []
+        def counting(path, *args, **kw):
+            if str(path) == str(self.path):
+                opened.append(path)
+            return real_open(path, *args, **kw)
+        for kw in ({}, {"cursor": snap["cursor"]}, {"cursor": 0}, {"before": snap["floor"]}):
+            with self.subTest(kw=kw), patch.object(chat.os, "open", counting):
+                opened.clear()
+                self.read(**kw)
+                self.assertEqual(len(opened), 1)
 
 
 class SenderClassifierTests(unittest.TestCase):

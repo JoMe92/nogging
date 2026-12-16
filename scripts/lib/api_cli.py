@@ -532,6 +532,24 @@ def console_ticket_data(api, verb, name, records, signals, now_fn):
         return detail.ticket_data(src, name)
     return tickets.roadmap_data(src)
 
+def chat_records(name, all_records, directory=None):
+    """The records a chat read needs (architecture-improvements-17 Decision 2).
+
+    A Claude or Codex record stored as ``<name>.json`` under its own name is read alone; a Pi
+    record (whose transcript must not be claimed by another record), a missing file or any
+    mismatch falls back to every record, as before."""
+    import console_api_chat as chat
+    if isinstance(name, str) and chat.SESSION_NAME.fullmatch(name):
+        path = (directory if directory is not None else h.canonical_sessions_dir()) / f"{name}.json"
+        try:
+            rec = json.loads(path.read_text()) if not path.is_symlink() else None
+        except (OSError, ValueError):
+            rec = None
+        if (isinstance(rec, dict) and rec.get("name") == name and ("bead_id" in rec or rec.get("role"))
+                and (rec.get("agent") or "claude") in ("claude", "codex")):
+            return [rec]
+    return all_records()
+
 def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
@@ -547,7 +565,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
         if not loaded:
             loaded.append([rec for _, rec in h.session_records(h.canonical_sessions_dir())])
         return loaded[0]
-    records = all_records if verb in ("version", "graph", "discoveries") else all_records()
+    records = all_records if verb in ("version", "graph", "discoveries", "chat") else all_records()
     if verb == "version":
         data = api.version_data(str(h.ORCHESTRATOR_HOME.resolve()),
                                 str((h.ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
@@ -629,7 +647,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                 if not isinstance(before, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", before):
                     raise chat.ChatUnavailable("bad_cursor")
                 before = int(before)
-            data = chat.chat_data(records, name, cursor=cursor, before=before, home=Path.home(), codex_home=h.codex_home(),
+            data = chat.chat_data(chat_records(name, all_records), name, cursor=cursor, before=before, home=Path.home(), codex_home=h.codex_home(),
                                  redact=h.redact, scrub_secrets=signals.scrub_secrets)
         except chat.ChatUnavailable as refused:
             messages = {
