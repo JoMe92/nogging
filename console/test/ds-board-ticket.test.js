@@ -232,7 +232,7 @@ test('Technical tasks are a separate filter, hidden until the owner asks for the
   const bar = filterBar(tickets, () => {});
   const kind = find(bar, (n) => n.tag === 'select' && n.getAttribute('name') === 'kind');
   assert.deepEqual(findAll(kind, (n) => n.tag === 'option').map(textOf),
-    ['Hide technical tasks', 'Show with requests', 'Only technical tasks']);
+    ['Technische Aufgaben ausblenden', 'Mit Anfragen anzeigen', 'Nur technische Aufgaben']);
   assert.ok(textOf(bar).includes('Technische Aufgaben'), 'the filter is named for what it hides');
   try {
     kind.value = 'all';

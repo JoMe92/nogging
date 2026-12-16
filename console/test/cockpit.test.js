@@ -259,7 +259,7 @@ test('Nothing running says so and points at the next work', () => {
   assert.deepEqual(overviewModel.developmentRows(data), []);
   const text = textOf(developmentNodes({ reply: { fetched_at: '2026-12-11T11:59:50Z', data }, failure: null, loaded: true }, NOW));
   assert.match(text, /No change has work running right now\./);
-  assert.match(text, /Nothing is running/);
+  assert.match(text, /Gerade läuft nichts/);
 });
 
 test('Next work keeps the roadmap order, skips blocked and finished tasks and explains an empty list', () => {
@@ -275,7 +275,7 @@ test('Next work keeps the roadmap order, skips blocked and finished tasks and ex
   assert.match(overviewModel.eligibleSummary(waiting, []), /Nothing is ready: 3 tasks wait for another task or a decision\./);
   assert.equal(overviewModel.eligibleSummary({ changes: [] }, []), 'No change is planned.');
   const text = textOf(eligibleNodes({ reply: { fetched_at: '2026-12-11T11:59:50Z', data: waiting }, failure: null, loaded: true }, NOW));
-  assert.match(text, /Nothing is ready/);
+  assert.match(text, /Nichts ist bereit/);
   const many = { changes: [change('big', Array.from({ length: 8 }, (_, i) => task(`T${i}`, { ready: true })))] };
   assert.equal(findAll(eligibleNodes({ reply: { data: many }, failure: null, loaded: true }, NOW), (n) => n.tag === 'tr').length, 1 + overviewModel.SECTION_LIMIT, 'the head and at most five rows');
 });
@@ -286,9 +286,9 @@ test('A stale or missing roadmap is dated or named, never shown as empty', () =>
   for (const build of [developmentNodes, eligibleNodes]) {
     assert.match(textOf(build(kept, NOW)), /Roadmap read 10 min ago · the last refresh failed; showing the last good reading/);
   }
-  assert.match(textOf(developmentNodes({ reply: null, failure: null, loaded: false }, NOW)), /Reading what is in development/);
+  assert.match(textOf(developmentNodes({ reply: null, failure: null, loaded: false }, NOW)), /Lese, was gerade in Entwicklung ist/);
   const failed = textOf(eligibleNodes({ reply: null, failure: 'The Console did not answer.', loaded: true }, NOW));
-  assert.match(failed, /The next work is not available/);
+  assert.match(failed, /Die nächste Arbeit ist nicht verfügbar/);
   assert.match(failed, /nogg api roadmap/);
 });
 
@@ -300,7 +300,7 @@ test('Recent results come from the merged pull requests, and an unreadable sourc
   assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((a) => a.getAttribute('href')), ['https://github.com/example-org/example-repo/pull/120', '#/ticket/SPEC-ef56']);
   const broken = { ...delivery, sections: { ...delivery.sections, merged: { state: 'unavailable', error: 'gh_unavailable' } } };
   const text = textOf(resultNodes({ reply: { ...reply, data: broken }, failure: null, loaded: true }, null, NOW));
-  assert.match(text, /Results are unknown/);
+  assert.match(text, /Ergebnisse sind unbekannt/);
   assert.match(text, /`gh` ist nicht installiert/);
 });
 
@@ -332,7 +332,7 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.render(container, { page: 'today' });
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
-    for (const heading of ['Wartet auf dich', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
+    for (const heading of ['Wartet auf dich', 'In Entwicklung', 'Als Nächstes', 'Letzte Ergebnisse', 'Mehr Details']) assert.match(text, new RegExp(heading), heading);
     assert.match(text, /Systemzustand ist nicht verfügbar/, 'the failing source is said in words');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');

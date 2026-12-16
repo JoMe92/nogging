@@ -732,27 +732,27 @@ test('the panel shows each attachment with its revision, preview and limits, and
   const node = attachmentNode(image, { previewHref: (id) => `/p/${id}`, remove: (item) => removed.push(item.id) });
   assert.equal(find(node, (n) => n.tag === 'img').attrs.src, `/p/${image.id}`);
   assert.match(textOf(node), /10×5 px/);
-  assert.match(textOf(node), /goes with your next message/);
+  assert.match(textOf(node), /geht mit deiner nächsten Nachricht mit/);
   assert.match(textOf(node), /reads text only/);
   find(node, (n) => n.tag === 'button').listeners.click[0]();
   assert.deepEqual(removed, [image.id]);
   const hostile = { ...image, kind: 'source', preview: '<img src=x onerror=alert(1)>', reference: { kind: 'source', id: 'a.md:1-2', revision: 'abc' }, state: 'sent', limits: [] };
   const sent = attachmentNode(hostile, { previewHref: () => '', remove() {} });
   assert.equal(findAll(sent, (n) => n.tag === 'img').length, 0, 'text is a text node, never markup');
-  assert.deepEqual(findAll(sent, (n) => n.tag === 'button').map((b) => textOf(b)), ['Propose refresh', 'Remove'], 'a sent citation stays fixed, but its pin can be removed');
-  assert.match(textOf(sent), /source at abc/);
+  assert.deepEqual(findAll(sent, (n) => n.tag === 'button').map((b) => textOf(b)), ['Aktualisierung vorschlagen', 'Entfernen'], 'a sent citation stays fixed, but its pin can be removed');
+  assert.match(textOf(sent), /source bei abc/);
   const picks = [];
   const on = { open: (path) => picks.push(['open', path]), attach: (ref) => picks.push(['attach', ref]) };
   const blob = choiceNodes({ choices: { kind: 'blob', path: 'docs/a.md', start: 2, end: 3, total_lines: 4, revision: 'abc', text: '2: b\n3: c' } }, on);
-  findAll({ children: blob }, (n) => n.tag === 'button').find((b) => textOf(b) === 'Pin these lines').listeners.click[0]();
+  findAll({ children: blob }, (n) => n.tag === 'button').find((b) => textOf(b) === 'Diese Zeilen anheften').listeners.click[0]();
   assert.deepEqual(picks, [['attach', { kind: 'source', path: 'docs/a.md', start: 2, count: 2, commit: undefined }]]);
   const records = choiceNodes({ choices: { kind: 'bead', fetched_at: 'now', stale: true, items: [{ id: 'SPEC-ab12', title: 'Import', revision: 'open' }] } }, on);
-  assert.match(textOf(records), /out of date/);
+  assert.match(textOf(records), /vielleicht veraltet/);
   const panelNodes = contextNodes({ attachments: [image], limits: { attachments: 10, file_bytes: 5242880, prompt_bytes: 40960 }, kind: 'bead', query: '', choices: null, problem: null, progress: null }, { ...on, file() {}, kind() {}, find() {}, previewHref: () => '', remove() {} });
   const all = { children: panelNodes.filter(Boolean) };
   assert.equal(find(all, (n) => n.tag === 'input' && n.attrs.type === 'file').attrs.accept, '.txt,.md,.markdown,.pdf,.png,.jpg,.jpeg');
-  assert.match(textOf(all.children), /Up to 10 attachments, 5\.0 MiB each/);
-  assert.match(textOf(all.children), /never obeys/);
+  assert.match(textOf(all.children), /Bis zu 10 Anhänge, je 5\.0 MiB/);
+  assert.match(textOf(all.children), /aber nie befolgen darf/);
 });
 
 test('a deletion preview names the project records it keeps', async () => {

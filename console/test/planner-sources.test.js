@@ -72,9 +72,9 @@ test('a changed source keeps its pinned excerpt visible and offers a refresh act
     limits: [], source_state: 'changed', reference: { kind: 'source', revision: COMMIT, claim: 'the old claim' } };
   const actions = [];
   const node = attachmentNode(item, { previewHref: () => '', remove() {}, refreshSource: (source) => actions.push(source) });
-  assert.match(textOf(node), /Source changed since this excerpt was pinned/);
+  assert.match(textOf(node), /Die Quelle hat sich geändert, seit dieser Auszug angeheftet wurde/);
   assert.match(textOf(node), /2: old/);
-  find(node, (child) => child.tag === 'button' && textOf(child) === 'Propose refresh').listeners.click[0]();
+  find(node, (child) => child.tag === 'button' && textOf(child) === 'Aktualisierung vorschlagen').listeners.click[0]();
   assert.deepEqual(actions, [item]);
 });
 

@@ -15,6 +15,7 @@ import { ticketHref } from '../ticket-format.js';
 import {
   AGENTS, DAYS, MANUAL_NOTE, automationModel, createAutomationWriter, enrolLines, headline, policyChanges, policyFromForm,
 } from '../automation-model.js';
+import { message as t } from '../messages.js';
 
 export const POLL_MS = 60_000;
 
@@ -54,24 +55,24 @@ export function policyForm(model, { busy = false, onSave = null } = {}) {
     if (policy) onSave?.(policy);
   };
   const errors = new Map(model.errors.map((error) => [error.field, error.message]));
-  const node = card({ tag: 'section', class: 'automation-policy', 'aria-label': 'Automation policy' },
-    el('h2', null, 'Policy'),
-    el('label', { class: 'automation-choice' }, controls.enabled, ' Allow automatic starts for enrolled releases'),
-    field({ id: 'automation-timezone', label: 'Time zone', control: controls.timezone, problem: errors.get('timezone'),
-      hint: 'The start window follows this zone’s clock, daylight saving included.' }),
+  const node = card({ tag: 'section', class: 'automation-policy', 'aria-label': t('automation.policy.aria') },
+    el('h2', null, t('automation.policy.title')),
+    el('label', { class: 'automation-choice' }, controls.enabled, t('automation.policy.enabled')),
+    field({ id: 'automation-timezone', label: t('automation.policy.timezone'), control: controls.timezone, problem: errors.get('timezone'),
+      hint: t('automation.policy.timezoneHint') }),
     el('div', { class: 'automation-row' },
-      field({ id: 'automation-start', label: 'Window opens', control: controls.start, problem: errors.get('window') }),
-      field({ id: 'automation-end', label: 'Window closes', control: controls.end })),
-    el('fieldset', { class: 'automation-days' }, el('legend', null, 'Days the window opens'), ...days),
-    field({ id: 'automation-budget', label: 'Daily token budget', control: controls.budget, problem: errors.get('budget_tokens'),
-      hint: 'Counted per UTC day (00:00 UTC), not in the window’s time zone. Unknown metering denies automatic starts; it is never read as zero.' }),
-    el('fieldset', { class: 'automation-agents' }, el('legend', null, 'Harnesses automatic Leads may use'), ...agents,
+      field({ id: 'automation-start', label: t('automation.policy.start'), control: controls.start, problem: errors.get('window') }),
+      field({ id: 'automation-end', label: t('automation.policy.end'), control: controls.end })),
+    el('fieldset', { class: 'automation-days' }, el('legend', null, t('automation.policy.days')), ...days),
+    field({ id: 'automation-budget', label: t('automation.policy.budget'), control: controls.budget, problem: errors.get('budget_tokens'),
+      hint: t('automation.policy.budgetHint') }),
+    el('fieldset', { class: 'automation-agents' }, el('legend', null, t('automation.policy.agents')), ...agents,
       errors.get('agents') ? el('p', { class: 'ds-problem' }, errors.get('agents')) : null),
-    field({ id: 'automation-quota', label: 'Quota ceiling (percent used)', control: controls.quota, problem: errors.get('quota_percent') }),
-    field({ id: 'automation-capacity', label: 'Lead capacity for automatic starts', control: controls.capacity,
-      problem: errors.get('capacity'), hint: 'Every live Lead counts, manual ones too.' }),
+    field({ id: 'automation-quota', label: t('automation.policy.quota'), control: controls.quota, problem: errors.get('quota_percent') }),
+    field({ id: 'automation-capacity', label: t('automation.policy.capacity'), control: controls.capacity,
+      problem: errors.get('capacity'), hint: t('automation.policy.capacityHint') }),
     problem,
-    onSave ? button({ label: 'Save the policy', variant: 'primary', class: 'automation-save', disabled: busy, on: { click: save } }) : null);
+    onSave ? button({ label: t('automation.policy.save'), variant: 'primary', class: 'automation-save', disabled: busy, on: { click: save } }) : null);
   return { node, read };
 }
 
@@ -80,14 +81,14 @@ function checkList(model) {
     class: `automation-check ${check.ok ? 'automation-ok' : 'automation-held'}`, 'data-check': check.check,
   }, el('span', { class: 'automation-mark', 'aria-hidden': 'true' }, check.ok ? '✓ ' : '✗ '),
   el('strong', null, `${check.label}: `), check.reason,
-  check.action ? el('span', { class: 'automation-next' }, ` Next: ${check.action}.`) : null)));
+  check.action ? el('span', { class: 'automation-next' }, t('automation.next', { action: check.action })) : null)));
 }
 
 function entryNode(entry, actionNode) {
   return el('li', { class: 'automation-entry', 'data-ticket': entry.ticket },
-    el('a', { href: ticketHref(entry.ticket) }, entry.ticket), ` · ${entry.change} · plan ${entry.planCommit.slice(0, 12)}`,
-    entry.reason ? el('p', { class: 'automation-reason' }, `Why not now: ${entry.reason}.`, entry.action ? ` Next: ${entry.action}.` : '') : null,
-    entry.revokedAt ? el('p', { class: 'automation-reason' }, `${entry.revokedReason ?? 'withdrawn'} at ${entry.revokedAt}`) : null,
+    el('a', { href: ticketHref(entry.ticket) }, entry.ticket), t('automation.planAt', { change: entry.change, commit: entry.planCommit.slice(0, 12) }),
+    entry.reason ? el('p', { class: 'automation-reason' }, t('automation.whyNot', { reason: entry.reason }), entry.action ? t('automation.next', { action: entry.action }) : '') : null,
+    entry.revokedAt ? el('p', { class: 'automation-reason' }, t('automation.revoked', { reason: entry.revokedReason ?? t('automation.withdrawnDefault'), at: entry.revokedAt })) : null,
     actionNode);
 }
 
@@ -98,40 +99,40 @@ function entryNode(entry, actionNode) {
  */
 export function automationNodes(model, ctx = {}) {
   if (!model) {
-    return [emptyState({ title: 'Automation is not available', text: 'This Console has no automation state to show; every start stays manual.',
+    return [emptyState({ title: t('automation.headline.unavailable'), text: t('automation.unavailableText'),
       hint: 'nogg api roadmap' })];
   }
   const busy = Boolean(ctx.busy);
-  const reason = input({ name: 'pause-reason', maxlength: '200', placeholder: 'Why (optional)', disabled: busy });
+  const reason = input({ name: 'pause-reason', maxlength: '200', placeholder: t('automation.pauseReason'), disabled: busy });
   const pauseControl = model.paused
-    ? (ctx.onResume ? button({ label: 'Resume automatic starts', class: 'automation-resume', disabled: busy, on: { click: () => ctx.onResume() } }) : null)
+    ? (ctx.onResume ? button({ label: t('automation.resume'), class: 'automation-resume', disabled: busy, on: { click: () => ctx.onResume() } }) : null)
     : (ctx.onPause ? el('div', { class: 'automation-row' }, reason,
-      button({ label: 'Pause new automatic starts', variant: 'danger', class: 'automation-pause', disabled: busy,
+      button({ label: t('automation.pause'), variant: 'danger', class: 'automation-pause', disabled: busy,
         on: { click: () => ctx.onPause(valueOf(reason)) } })) : null);
   return [
     notice({ kind: model.next ? 'success' : 'info', class: 'automation-headline', title: headline(model) }, el('p', null, model.explanation)),
     ctx.note ? notice({ kind: ctx.note.kind, class: 'automation-note' }, el('p', null, ctx.note.text)) : null,
-    card({ tag: 'section', class: 'automation-gate', 'aria-label': 'What holds automatic starts' },
-      el('h2', null, 'What holds automatic starts'),
-      el('p', { class: 'automation-hint' }, 'A preview only: it starts nothing. Pausing stops the next automatic start; running Leads continue.'),
+    card({ tag: 'section', class: 'automation-gate', 'aria-label': t('automation.gate.title') },
+      el('h2', null, t('automation.gate.title')),
+      el('p', { class: 'automation-hint' }, t('automation.gate.hint')),
       checkList(model), pauseControl),
-    card({ tag: 'section', class: 'automation-enrolled', 'aria-label': 'Enrolled releases' },
-      el('h2', null, `Enrolled for automatic starts (${model.enrolments.length})`),
+    card({ tag: 'section', class: 'automation-enrolled', 'aria-label': t('automation.enrolled.aria') },
+      el('h2', null, t('automation.enrolled.title', { count: model.enrolments.length })),
       model.enrolments.length ? el('ul', null, model.enrolments.map((entry) => entryNode(entry,
-        ctx.onWithdraw ? button({ label: `Withdraw ${entry.ticket}`, class: 'automation-withdraw', disabled: busy,
+        ctx.onWithdraw ? button({ label: t('automation.withdraw', { ticket: entry.ticket }), class: 'automation-withdraw', disabled: busy,
           on: { click: () => ctx.onWithdraw(entry) } }) : null)))
-        : el('p', { class: 'automation-hint' }, 'Nothing is enrolled; every start is manual.')),
-    card({ tag: 'section', class: 'automation-candidates', 'aria-label': 'Released and not enrolled' },
-      el('h2', null, 'Released, not enrolled'),
+        : el('p', { class: 'automation-hint' }, t('automation.enrolled.none'))),
+    card({ tag: 'section', class: 'automation-candidates', 'aria-label': t('automation.candidates.aria') },
+      el('h2', null, t('automation.candidates.title')),
       model.candidates.length ? el('ul', null, model.candidates.map((entry) => entryNode(entry,
-        ctx.onEnrol ? button({ label: `Enrol ${entry.ticket}`, class: 'automation-enrol', disabled: busy,
+        ctx.onEnrol ? button({ label: t('automation.enrol', { ticket: entry.ticket }), class: 'automation-enrol', disabled: busy,
           on: { click: () => ctx.onEnrol(entry) } }) : null)))
-        : el('p', { class: 'automation-hint' }, 'No released ticket with a reviewed scope waits to be enrolled.')),
+        : el('p', { class: 'automation-hint' }, t('automation.candidates.none'))),
     policyForm(model, { busy, onSave: ctx.onSave }).node,
     model.withdrawn.length || model.audit.length ? el('details', { class: 'automation-history' },
-      el('summary', null, 'History'),
+      el('summary', null, t('automation.history')),
       model.withdrawn.length ? el('ul', null, model.withdrawn.map((entry) => entryNode(entry, null))) : null,
-      el('ol', { class: 'automation-audit' }, model.audit.map((entry) => el('li', null, `${entry.at} · ${entry.detail} (via ${entry.via})`)))) : null,
+      el('ol', { class: 'automation-audit' }, model.audit.map((entry) => el('li', null, t('automation.audit', { at: entry.at, detail: entry.detail, via: entry.via }))))) : null,
     el('p', { class: 'automation-hint' }, MANUAL_NOTE),
     el('p', { class: 'automation-hint automation-merges' }, model.merges),
   ].filter(Boolean);
@@ -142,9 +143,9 @@ let stopPolling = null;
 registerView('automation', {
   render(container) {
     stopPolling?.();
-    const status = el('p', { class: 'freshness', role: 'status' }, 'Loading…');
+    const status = el('p', { class: 'freshness', role: 'status' }, t('automation.loading'));
     const body = el('div', { class: 'automation' });
-    container.append(pageHeading('Automation', { actions: el('a', { href: '#/queue', class: 'ds-btn ds-btn-quiet' }, 'Open the queue') }),
+    container.append(pageHeading(t('automation.title'), { actions: el('a', { href: '#/queue', class: 'ds-btn ds-btn-quiet' }, t('automation.openQueue')) }),
       status, body);
     let closed = false;
     let good = null;
@@ -156,19 +157,19 @@ registerView('automation', {
       clear(body);
       body.append(...automationNodes(model, {
         busy: writer.state.busy, note: writer.state.note,
-        onPause: (reason) => confirmed('Pause new automatic starts?', ['Running Leads continue; only the next automatic start is held.',
-          reason ? `Reason: ${reason}` : 'No reason given.']) && writer.pause(reason),
-        onResume: () => confirmed('Resume automatic starts?', ['Enrolled releases may start again when every check passes.']) && writer.resume(),
-        onEnrol: (entry) => confirmed(`Enrol ${entry.ticket} for automatic starts?`, enrolLines(entry)) && writer.enrol(entry),
-        onWithdraw: (entry) => confirmed(`Withdraw ${entry.ticket}?`, ['It stays released; only automatic starts of it end.']) && writer.withdraw(entry.ticket),
+        onPause: (reason) => confirmed(t('automation.confirm.pause'), [t('automation.confirm.pauseText'),
+          reason ? t('automation.confirm.reason', { reason }) : t('automation.confirm.noReason')]) && writer.pause(reason),
+        onResume: () => confirmed(t('automation.confirm.resume'), [t('automation.confirm.resumeText')]) && writer.resume(),
+        onEnrol: (entry) => confirmed(t('automation.confirm.enrol', { ticket: entry.ticket }), enrolLines(entry)) && writer.enrol(entry),
+        onWithdraw: (entry) => confirmed(t('automation.confirm.withdraw', { ticket: entry.ticket }), [t('automation.confirm.withdrawText')]) && writer.withdraw(entry.ticket),
         onSave: (policy) => {
           const lines = policyChanges(model, policy);
           if (!lines.length) {
-            writer.state.note = { kind: 'info', text: 'Nothing to change.' };
+            writer.state.note = { kind: 'info', text: t('automation.outcome.nothing') };
             paint();
             return;
           }
-          if (confirmed('Save this automation policy?', lines)) writer.savePolicy(policy);
+          if (confirmed(t('automation.confirm.save'), lines)) writer.savePolicy(policy);
         },
       }));
     };
@@ -177,12 +178,12 @@ registerView('automation', {
       const result = await readJson('/api/v1/roadmap');
       if (closed) return;
       if (result.failure || !result.body.data) {
-        const message = result.failure ?? `${result.body.error?.message ?? 'The Console has no automation state to show yet'}.`;
+        const message = result.failure ?? `${result.body.error?.message ?? t('automation.noState')}.`;
         status.className = 'freshness freshness-stale';
         status.textContent = good ? `${freshnessText(good, Date.now(), 'automation')} · ${message}` : message;
         if (!good) {
           clear(body);
-          body.appendChild(emptyState({ title: 'Automation is not available', text: `${message} The Console tries again shortly.`, hint: 'nogg api roadmap' }));
+          body.appendChild(emptyState({ title: t('automation.headline.unavailable'), text: t('automation.retry', { message }), hint: 'nogg api roadmap' }));
         }
         return;
       }
