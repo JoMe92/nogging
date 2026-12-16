@@ -642,7 +642,12 @@ registerView('ticket', {
       }
       const current = body.querySelector?.('[data-release]');
       if (!current) return;
-      const next = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
+      const section = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
+      if (!section) return;
+      // Keep the disclosure: same summary, id and link target, and its open or closed state.
+      const disclosed = current.tagName?.toLowerCase?.() === 'details' || current.tag === 'details';
+      const next = disclosed ? collapsibleSection(section) : section;
+      if (disclosed) next.open = Boolean(current.open);
       current.replaceWith(next);
       disableIfActing(next);
     };

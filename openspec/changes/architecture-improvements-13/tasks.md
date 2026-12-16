@@ -27,7 +27,7 @@ visible change.
 
 ## 4. Live updates keep the release section collapsed
 
-- [ ] TASK-AID-004 [standard] [~30 loc: UX bug fix below the range; one redraw on the phone ticket page] A live update redraws the ticket's release section inside its disclosure, keeping its summary, id, in-page link target and open or closed state, while its content follows the live state.
+- [x] TASK-AID-004 [standard] [~30 loc: UX bug fix below the range; one redraw on the phone ticket page] A live update redraws the ticket's release section inside its disclosure, keeping its summary, id, in-page link target and open or closed state, while its content follows the live state.
   Scope: `console/web/views/ticket.js` (the live redraw of the release section). No change to the section's content rules, the card redraw, the reads or the poll pace.
   Evidence: sections become native disclosures that take over the section's `data-release` mark (`console/web/views/ticket.js:557`, `:562-580`), and the live redraw replaces that disclosure with a plain section (`:643-647`), so a collapsed section opens and loses its summary (SPEC-h5zus; design Evidence 3, Decision 3).
   Tests: small (a ticket page with the release section collapsed receives a live update that changes the live state: the section is still a closed disclosure with the same summary and id, and opening it shows the new content; an open section stays open; the in-page link still opens it; a redraw during a running action keeps its controls disabled). Check: console/test/ticket-view.test.js, console/test/ticket-release.test.js
