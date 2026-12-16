@@ -447,5 +447,67 @@ class ChatHistoryPageTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "bad_cursor")
 
 
+class SenderClassifierTests(unittest.TestCase):
+    """TASK-CPX-003: machine-made user rows become system; owner and agent rows stay as before."""
+
+    MACHINE = [
+        "[nogg wake] SPEC-abc is ready",
+        '[nogg keepwarm] No action. Answer "ok" and nothing else.',
+        "<system-reminder>\nremember the rules\n</system-reminder>",
+        "<system-reminder>a</system-reminder>\n<task-notification>b</task-notification>\n",
+        "<command-name>/clear</command-name><command-message>clear</command-message>",
+        "<local-command-stdout>done</local-command-stdout>",
+        "# AGENTS.md instructions for /tmp/project\n\nrules",
+        "<environment_context>\n<cwd>/tmp</cwd>\n</environment_context>",
+        "<user_instructions>do this</user_instructions>",
+    ]
+    OWNER = [
+        "please look at the build",
+        "what does [nogg wake] mean?",
+        "<system-reminder>x</system-reminder> and please also fix the test",
+        "see # AGENTS.md instructions",
+        "<system-reminder>unclosed",
+    ]
+
+    def test_each_adapter_maps_machine_rows_to_system(self):
+        for text in self.MACHINE:
+            with self.subTest(text=text):
+                self.assertEqual(chat.claude_message(claude("user", text))["sender"], "system")
+                self.assertEqual(chat.codex_message(codex_user(text))["sender"], "system")
+                self.assertEqual(chat.pi_message(pi_msg("user", text))["sender"], "system")
+
+    def test_owner_lines_and_assistant_rows_unchanged(self):
+        for text in self.OWNER:
+            with self.subTest(text=text):
+                self.assertEqual(chat.claude_message(claude("user", text))["sender"], "owner")
+                self.assertEqual(chat.codex_message(codex_user(text))["sender"], "owner")
+                self.assertEqual(chat.pi_message(pi_msg("user", text))["sender"], "owner")
+        for text in self.MACHINE + self.OWNER:
+            with self.subTest(assistant=text):
+                self.assertEqual(chat.claude_message(claude("assistant", text))["sender"], "agent")
+                self.assertEqual(chat.codex_message(codex_assistant(text))["sender"], "agent")
+                self.assertEqual(chat.pi_message(pi_msg("assistant", text))["sender"], "agent")
+
+    def test_claude_meta_and_compaction_flags(self):
+        for flag in ("isMeta", "isCompactSummary"):
+            with self.subTest(flag=flag):
+                value = {**claude("user", "This session is being continued"), flag: True}
+                self.assertEqual(chat.claude_message(value)["sender"], "system")
+                self.assertEqual(chat.claude_message({**value, "message": {"role": "assistant", "content": "x"}})["sender"], "agent")
+        self.assertEqual(chat.claude_message({**claude("user", "hi"), "isMeta": "true"})["sender"], "owner")
+
+    def test_codex_response_item_instruction_block(self):
+        value = {"type": "response_item", "payload": {"type": "message", "role": "user",
+                 "content": [{"type": "input_text", "text": "# AGENTS.md instructions for /x\n..."}]}}
+        self.assertEqual(chat.codex_message(value)["sender"], "system")
+
+    def test_system_text_still_redacted_and_bounded(self):
+        message = chat.claude_message(claude("user", "[nogg wake] mail owner@example.com " + "x" * 100000))
+        safe = chat._sanitize_messages([message], redact=lambda t: t, scrub_secrets=lambda t: t)
+        self.assertEqual(safe[0]["sender"], "system")
+        self.assertNotIn("owner@example.com", safe[0]["text"])
+        self.assertLessEqual(len(safe[0]["text"].encode()), chat.MAX_MESSAGE_BYTES)
+
+
 if __name__ == "__main__":
     unittest.main()
