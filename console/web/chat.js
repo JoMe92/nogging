@@ -631,12 +631,14 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
 
   /** Read one page for `range` (null: the older end); the reading position stays where it was. */
+  // The distance from the end while a page is read; the reader's scrolls during the read update it.
+  let fromBottom = 0;
   async function readPage(range) {
     const boundary = range === null ? history.older : range.before;
     if (!loadPage || paging || boundary === null) return false;
     paging = true;
     historyStatus.textContent = msg('chat.loadingOlder');
-    const fromBottom = (pane.scrollHeight ?? 0) - (pane.scrollTop ?? 0);
+    fromBottom = (pane.scrollHeight ?? 0) - (pane.scrollTop ?? 0);
     try {
       const data = await loadPage(boundary);
       if (data?.reset) { historyStatus.textContent = ''; paging = false; apply(data); return false; }
@@ -646,6 +648,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       return true;
     } catch (error) {
       historyStatus.textContent = msg('chat.historyError', { error: error?.message ?? String(error) });
+      if (range === null) olderFailed = true;
       return false;
     } finally {
       paging = false;
@@ -656,7 +659,20 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     }
   }
 
-  const loadOlder = () => readPage(null);
+  /** The button (pointer or keyboard) reads the next older page, also after a failed read. */
+  const loadOlder = () => { olderFailed = false; return readPage(null); };
+  // A failed automatic read waits for the reader's button; it is never retried by scrolling.
+  let olderFailed = false;
+  let lastTop = pane.scrollTop ?? 0;
+  /** The reader's own upward scroll within one pane height of the top reads one older page. */
+  const olderOnScroll = () => {
+    const top = pane.scrollTop ?? 0;
+    const upward = top < lastTop;
+    lastTop = top;
+    if (paging) fromBottom = (pane.scrollHeight ?? 0) - top;
+    if (!upward || !readerScrolling() || paging || olderFailed || history.older === null) return;
+    if (top <= (pane.clientHeight ?? 0)) readPage(null);
+  };
   const fillGap = (gap) => readPage(gap);
 
   /** Fill missing ranges above the unread cursor, at most `pages` reads; true when none remain. */
@@ -675,6 +691,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     // Programmatic scrolls never unpin; only the reader's own scroll ending above the end does.
     if (chatAtBottom(pane)) pinned = true;
     else if (readerScrolling()) pinned = false;
+    olderOnScroll();
     readSeen();
     syncLatest();
   };
