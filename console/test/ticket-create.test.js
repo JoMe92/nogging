@@ -155,10 +155,10 @@ test('the browser sends a create without asking and with its fields', async () =
 test('the create form counts what it sends and holds it within the limits', () => {
   const empty = formFacts({});
   assert.equal(empty.ready, false);
-  assert.equal(empty.titleCount, '0 / 200 characters');
-  assert.deepEqual([formFacts({ title: '🎉'.repeat(200) }).ready, formFacts({ title: '🎉'.repeat(200) }).titleCount], [true, '200 / 200 characters']);
+  assert.equal(empty.titleCount, '0 / 200 Zeichen');
+  assert.deepEqual([formFacts({ title: '🎉'.repeat(200) }).ready, formFacts({ title: '🎉'.repeat(200) }).titleCount], [true, '200 / 200 Zeichen']);
   const fine = formFacts({ title: '  Dark mode  ', description: 'é\n\tok', type: 'feature', priority: 1 });
-  assert.deepEqual([fine.ready, fine.titleCount, fine.descriptionCount], [true, '9 / 200 characters', `6 / ${DESCRIPTION_MAX_BYTES} bytes`]);
+  assert.deepEqual([fine.ready, fine.titleCount, fine.descriptionCount], [true, '9 / 200 Zeichen', `6 / ${DESCRIPTION_MAX_BYTES} Bytes`]);
   for (const [values, field] of [[{ title: 'a\nb' }, 'title'], [{ title: 'x'.repeat(201) }, 'title'],
     [{ title: 't', description: 'é'.repeat(4097) }, 'description'], [{ title: 't', description: 'bell\u0007' }, 'description'],
     [{ title: 't\u202e' }, 'title'], [{ title: 't', description: 'a\u200bb' }, 'description'],
@@ -168,7 +168,7 @@ test('the create form counts what it sends and holds it within the limits', () =
     assert.ok(facts.problems[field], `${field}: ${JSON.stringify(values)}`);
   }
   assert.deepEqual(createFields({ title: ' T ', description: '  ', type: 'bug', priority: '3' }), { title: 'T', type: 'bug', priority: 3 });
-  assert.equal(createProgress({ state: 'refused', code: 'bad_field', message: 'a title is one line' }), 'Refused: a title is one line.');
+  assert.equal(createProgress({ state: 'refused', code: 'bad_field', message: 'a title is one line' }), 'Abgelehnt: a title is one line.');
   assert.equal(createdTicket({ state: 'refused', result: { ticket: 'SPEC-x' } }), '');
 });
 

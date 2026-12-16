@@ -3,17 +3,12 @@
 // (the same limits as `nogg ticket create`, which stays the rule), the action's fields, and how
 // its progress reads. No DOM here, so the node tests run it directly.
 import { plainText } from './ticket-format.js';
+import { message as t } from './messages.js';
 
 export const TITLE_MAX_CHARS = 200;
 export const DESCRIPTION_MAX_BYTES = 8 * 1024;
 export const TYPES = Object.freeze(['feature', 'bug', 'task', 'chore', 'epic']);
-export const PRIORITIES = Object.freeze([
-  { value: 0, label: 'P0 (critical)' },
-  { value: 1, label: 'P1 (high)' },
-  { value: 2, label: 'P2 (medium)' },
-  { value: 3, label: 'P3 (low)' },
-  { value: 4, label: 'P4 (backlog)' },
-]);
+export const PRIORITIES = Object.freeze([0, 1, 2, 3, 4].map((value) => ({ value, label: t(`ticketCreate.priority${value}`) })));
 export const DEFAULTS = Object.freeze({ title: '', description: '', type: 'task', priority: 2 });
 
 // eslint-disable-next-line no-control-regex
@@ -37,20 +32,20 @@ export function formFacts(values) {
   const type = String(values?.type ?? DEFAULTS.type);
   const priority = Number(values?.priority ?? DEFAULTS.priority);
   const problems = {};
-  if (titleChars === 0) problems.title = 'A title is needed.';
-  else if (/[\r\n]/.test(title)) problems.title = 'A title is one line.';
-  else if (TITLE_BAD.test(title)) problems.title = 'A title holds no control character.';
-  else if (INVISIBLE.test(title)) problems.title = 'A title holds no invisible formatting character.';
-  else if (titleChars > TITLE_MAX_CHARS) problems.title = `A title is at most ${TITLE_MAX_CHARS} characters.`;
+  if (titleChars === 0) problems.title = t('ticketCreate.titleNeeded');
+  else if (/[\r\n]/.test(title)) problems.title = t('ticketCreate.titleOneLine');
+  else if (TITLE_BAD.test(title)) problems.title = t('ticketCreate.titleControl');
+  else if (INVISIBLE.test(title)) problems.title = t('ticketCreate.titleInvisible');
+  else if (titleChars > TITLE_MAX_CHARS) problems.title = t('ticketCreate.titleTooLong', { max: TITLE_MAX_CHARS });
   const descriptionBytes = bytes(description);
-  if (descriptionBytes > DESCRIPTION_MAX_BYTES) problems.description = 'A description is at most 8 KiB.';
-  else if (DESCRIPTION_BAD.test(description)) problems.description = 'Only line breaks and tabs are allowed as control characters.';
-  else if (INVISIBLE.test(description)) problems.description = 'A description holds no invisible formatting character.';
-  if (!TYPES.includes(type)) problems.type = 'Pick a type.';
-  if (!Number.isInteger(priority) || priority < 0 || priority > 4) problems.priority = 'Pick a priority.';
+  if (descriptionBytes > DESCRIPTION_MAX_BYTES) problems.description = t('ticketCreate.descriptionTooLong');
+  else if (DESCRIPTION_BAD.test(description)) problems.description = t('ticketCreate.descriptionControl');
+  else if (INVISIBLE.test(description)) problems.description = t('ticketCreate.descriptionInvisible');
+  if (!TYPES.includes(type)) problems.type = t('ticketCreate.pickType');
+  if (!Number.isInteger(priority) || priority < 0 || priority > 4) problems.priority = t('ticketCreate.pickPriority');
   return {
-    titleCount: `${titleChars} / ${TITLE_MAX_CHARS} characters`,
-    descriptionCount: `${descriptionBytes} / ${DESCRIPTION_MAX_BYTES} bytes`,
+    titleCount: t('ticketCreate.titleCount', { count: titleChars, max: TITLE_MAX_CHARS }),
+    descriptionCount: t('ticketCreate.descriptionCount', { count: descriptionBytes, max: DESCRIPTION_MAX_BYTES }),
     problems,
     ready: Object.keys(problems).length === 0,
   };
@@ -106,11 +101,11 @@ export function createProgress(action) {
   const a = action && typeof action === 'object' ? action : {};
   const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
   switch (a.state) {
-    case 'running': return 'Creating the ticket…';
-    case 'done': return message ? `Done: ${message}.` : 'Done.';
-    case 'refused': return `Refused: ${message || a.code || 'nogg refused the ticket'}.`;
-    case 'failed': return `Failed: ${message || a.code || 'the create failed'}.`;
-    case 'error': return `Not sent: ${message || a.code || 'the Console refused the ticket'}.`;
+    case 'running': return t('ticketCreate.running');
+    case 'done': return message ? t('ticketCreate.doneWith', { message }) : t('ticketCreate.done');
+    case 'refused': return t('ticketCreate.refused', { reason: message || a.code || t('ticketCreate.refusedDefault') });
+    case 'failed': return t('ticketCreate.failed', { reason: message || a.code || t('ticketCreate.failedDefault') });
+    case 'error': return t('ticketCreate.error', { reason: message || a.code || t('ticketCreate.errorDefault') });
     default: return '';
   }
 }
