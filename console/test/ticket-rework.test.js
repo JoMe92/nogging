@@ -123,27 +123,27 @@ test('the rework sentence names the Bead and its Lead', () => {
 test("the dialog's destination choice and confirmation lines", () => {
   assert.deepEqual(DESTINATIONS.map((d) => [d.value, d.action]), [['planner', 'ticket.plan'], ['leads', 'ticket.rework'], ['later', null]]);
   const leads = rejectSendBackConfirmation(ticket('review'), 'The filter forgets its value', 'leads', board(), routing);
-  assert.equal(leads.title, 'Reject the result of SPEC-ab12 and send it back to the leads?');
-  assert.ok(leads.lines.includes('Note (28 bytes): The filter forgets its value'), 'the reject lines come first');
-  assert.ok(leads.lines.some((l) => l.startsWith('Then: back to the Leads.') && l.includes('Role: Lead')));
-  assert.ok(leads.lines.includes('Routing order for lead: codex (tmux); the first one the usage gate admits starts.'));
-  assert.ok(leads.lines.some((l) => l.startsWith('Access: default')));
-  assert.ok(leads.lines.includes('Lead cap: 2, running now: 1, room: 1.'));
+  assert.equal(leads.title, 'Ergebnis von SPEC-ab12 ablehnen und zurück an die Leads schicken?');
+  assert.ok(leads.lines.includes('Notiz (28 Bytes): The filter forgets its value'), 'the reject lines come first');
+  assert.ok(leads.lines.some((l) => l.startsWith('Danach: zurück an die Leads.') && l.includes('Rolle: Lead')));
+  assert.ok(leads.lines.includes('Routing-Reihenfolge für lead: codex (tmux); es startet der erste, den die Nutzungsgrenze zulässt.'));
+  assert.ok(leads.lines.some((l) => l.startsWith('Zugriff: Standard')));
+  assert.ok(leads.lines.includes('Lead-Obergrenze: 2, laufen gerade: 1, frei: 1.'));
   const full = sendBackLines('leads', ticket('rejected'), board(2, { settings: { max_leads: 2, lead_access: 'full-access' } }), routing);
-  assert.ok(full.some((l) => l.includes('no room: the rework Bead is made, but no Lead starts')));
-  assert.ok(full.some((l) => l.startsWith('Access: FULL ACCESS')));
+  assert.ok(full.some((l) => l.includes('kein Platz: Der Nacharbeits-Bead entsteht, aber kein Lead startet')));
+  assert.ok(full.some((l) => l.startsWith('Zugriff: VOLLZUGRIFF')));
   const planner = rejectSendBackConfirmation(ticket('review'), 'x', 'planner',
     board(0, { planning_lock: { held: true, session: 'sf-planning-other' } }), routing);
-  assert.equal(planner.title, 'Reject the result of SPEC-ab12 and send it back to the planner?');
-  assert.ok(planner.lines.some((l) => l.includes('Role: revision planner of change board-filters')));
-  assert.ok(planner.lines.includes('Routing order for planning: claude; the first one the usage gate admits starts.'));
-  assert.ok(planner.lines.some((l) => l.includes('held by sf-planning-other')));
+  assert.equal(planner.title, 'Ergebnis von SPEC-ab12 ablehnen und zurück an die Planung schicken?');
+  assert.ok(planner.lines.some((l) => l.includes('Rolle: Überarbeitungs-Planer der Änderung board-filters')));
+  assert.ok(planner.lines.includes('Routing-Reihenfolge für planning: claude; es startet der erste, den die Nutzungsgrenze zulässt.'));
+  assert.ok(planner.lines.some((l) => l.includes('gehalten von sf-planning-other')));
   const later = rejectSendBackConfirmation(ticket('review'), 'x', 'later', null, null);
-  assert.equal(later.title, 'Reject the result of SPEC-ab12?');
-  assert.ok(later.lines.at(-1).startsWith('Then: nothing is sent back yet.'));
+  assert.equal(later.title, 'Ergebnis von SPEC-ab12 ablehnen?');
+  assert.ok(later.lines.at(-1).startsWith('Danach: Noch wird nichts zurückgeschickt.'));
   assert.deepEqual(sendBackConfirmation('leads', ticket('rejected'), board(), routing).name, 'ticket.rework');
   assert.deepEqual(sendBackConfirmation('planner', ticket('rejected'), board(), routing).title,
-    'Send the rejected result of SPEC-ab12 back to the planner?');
+    'Abgelehntes Ergebnis von SPEC-ab12 zurück an die Planung schicken?');
 });
 
 function chainDeps(answers, confirmed = true) {
@@ -164,7 +164,7 @@ test('A refused reject sends nothing back', async () => {
   const ended = await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', key: KEY, confirmation }, deps, run);
   assert.deepEqual(seen.filter((s) => !Array.isArray(s)).map((r) => r.name), ['ticket.reject'], 'no ticket.rework is posted');
   assert.equal(ended.sendBack, null);
-  assert.equal(chainProgress(ended), 'Refused: no.');
+  assert.equal(chainProgress(ended), 'Abgelehnt: no.');
 });
 
 test('a done reject posts the chosen send-back after it, once confirmed', async () => {
@@ -180,7 +180,7 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
     { name: 'ticket.rework', ticket: 'SPEC-ab12', key: null, confirm: false }]);
   assert.deepEqual(progress, [['reject', 'running'], ['sendBack', 'running']]);
   assert.equal(chainProgress(ended),
-    'Done: rejected. Sent back: sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw.');
+    'Fertig: rejected. Zurückgeschickt: sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw.');
   // To the planner the send-back is `ticket.plan`; "decide later" posts only the reject.
   const planner = chainDeps({ 'ticket.reject': { state: 'done' }, 'ticket.plan': { state: 'done' } });
   await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'planner', confirmation }, planner.deps, planner.run);
@@ -195,10 +195,10 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
 });
 
 test('the send-back progress lines', () => {
-  assert.match(sendBackProgress({ state: 'running' }), /^Sending the result back/);
+  assert.match(sendBackProgress({ state: 'running' }), /^Das Ergebnis wird zurückgeschickt/);
   assert.equal(sendBackProgress({ state: 'refused', code: 'lead_cap_reached', message: '2 Leads already run' }),
-    'No Lead started: 2 Leads already run.');
-  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Not sent back: held.');
+    'Kein Lead gestartet: 2 Leads already run.');
+  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Nicht zurückgeschickt: held.');
 });
 
 test('the reject dialog asks where the result goes and hands the choice on', () => {
@@ -206,7 +206,7 @@ test('the reject dialog asks where the result goes and hands the choice on', () 
   const section = reviewSection(ticket('review'), { onReject: (note, destination) => pressed.push([note, destination]) });
   const radios = find(section, (n) => n.tag === 'input' && n.attrs.type === 'radio');
   assert.deepEqual(radios.map((r) => [r.attrs.value, r.attrs.checked]), [['planner', undefined], ['leads', undefined], ['later', '']]);
-  assert.ok(textOf(section).includes('Back to the Leads'));
+  assert.ok(textOf(section).includes('Zurück an die Leads'));
   const [note] = find(section, (n) => n.tag === 'textarea');
   const [reject] = find(section, (n) => n.attrs['data-action'] === 'ticket.reject');
   note.value = 'Wrong colour';
@@ -275,7 +275,7 @@ test('A second press reuses the rework Bead: Back to Leads stays while it waits 
   assert.deepEqual(pressed, ['leads']);
   assert.ok(textOf(section).includes('Der Nacharbeits-Bead SPEC-rw01 wartet auf einen Lead'));
   const dialog = sendBackConfirmation('leads', waiting(), board(), routing);
-  assert.ok(dialog.lines[0].startsWith('Then: back to the Leads. Rework Bead SPEC-rw01 of this round (Rework for SPEC-ab12: Board) gets one Lead'));
+  assert.ok(dialog.lines[0].startsWith('Danach: zurück an die Leads. Der Nacharbeits-Bead SPEC-rw01 dieser Runde (Rework for SPEC-ab12: Board) bekommt einen Lead'));
   // Held by a live Lead, closed, an older round's Bead or an accepted round: nothing waits.
   const live = [{ name: 'lead-rw', lifecycle_state: 'running', status: 'working' }];
   for (const shown of [waiting('open', live), waiting('closed'),

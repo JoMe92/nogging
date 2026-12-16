@@ -97,4 +97,16 @@ check "an empty trailer clears nothing" test "$code" -eq 1
 out=$(run no-such-ref) && code=0 || code=$?
 check "an unresolvable base exits 2" test "$code" -eq 2
 
+# A line or paragraph separator inside an added line hides no removed assertion.
+reset
+printf '#!/usr/bin/env bash\nset -u\nset -e\nset -o pipefail\ncheck "one" true\ncheck "two" true\n' > tests/sep.test.sh
+git_ add tests/sep.test.sh
+git_ commit -q -m "test: shell base"
+git_ branch -f sepbase
+printf '#!/usr/bin/env bash\n# a\xe2\x80\xa8b\nset -u\nset -e\nset -o pipefail\n' > tests/sep.test.sh
+git_ commit -q -am "test: separator"
+out=$(run sepbase --enforce) && code=0 || code=$?
+check "a U+2028 line does not hide removed checks" test "$code" -ne 0
+check "the removed checks are reported" grep -q 'sep.test.sh' <<<"$out"
+
 exit "$fail"

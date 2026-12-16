@@ -114,7 +114,7 @@ export function reviewsNodes(state) {
   if (state.failure && state.tickets.length === 0) return [errorState({ title: message('review.unavailable'), text: state.failure })];
   if (state.tickets.length === 0) return [
     state.notice ? el('p', { class: 'review-notice', role: 'status' }, state.notice) : null,
-    emptyState({ title: message('review.emptyTitle'), text: message('review.emptyText') }),
+    emptyState({ title: message('review.emptyTitle'), text: message('review.emptyText'), action: { label: message('guide.release.link'), href: '#/board' } }),
   ].filter(Boolean);
   return [
     state.notice ? el('p', { class: 'review-notice', role: 'status' }, state.notice) : null,

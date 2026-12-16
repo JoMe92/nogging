@@ -10,25 +10,26 @@
 import { el, clear } from './dom.js';
 import { button, field, notice, setBusy, setField, textarea } from './components.js';
 import { hasHidden } from './hidden-chars.js';
+import { message as t } from './messages.js';
 
 export const ANSWER_BYTES = 4096;
 export const ANSWER_ACTION = 'ticket.answer';
 
 export const REASON_TEXT = Object.freeze({
-  ended: 'The session has ended. Nothing is sent from here, and a replacement worker receives nothing it did not ask.',
-  not_lead: 'Only a Lead\'s question is answered here. A planner or a specialist is answered in its own session.',
-  no_bead: 'This session holds no Bead, so an answer has no task to belong to.',
-  unsupported_agent: 'This agent has no verified way to take an answer. Answer it at its terminal.',
-  dialog_question: 'This is a dialog of the agent, such as a permission prompt. The Console never types into a dialog: answer it at the terminal.',
-  no_question: 'There is no open question right now.',
-  unreadable: 'The question could not be read just now, so nothing can be sent. The Inbox tries again with its next reading.',
+  ended: t('answer.reason.ended'),
+  not_lead: t('answer.reason.not_lead'),
+  no_bead: t('answer.reason.no_bead'),
+  unsupported_agent: t('answer.reason.unsupported_agent'),
+  dialog_question: t('answer.reason.dialog_question'),
+  no_question: t('answer.reason.no_question'),
+  unreadable: t('answer.reason.unreadable'),
 });
 
 export const RECEIPT_TEXT = Object.freeze({
-  queued: { label: 'Queued', text: 'The worker has the answer and runs it after its current turn.', kind: 'info' },
-  started: { label: 'Received', text: 'The worker took the answer and started a turn. The question is not resolved yet.', kind: 'info' },
-  unknown: { label: 'Delivery unknown', text: 'The transport did not confirm the answer. It is never sent again: read the session\'s output to see whether it arrived.', kind: 'warning' },
-  resolved: { label: 'Resolved', text: 'The worker moved on after the answer: its question is no longer open.', kind: 'success' },
+  queued: { label: t('answer.receipt.queued'), text: t('answer.receipt.queuedText'), kind: 'info' },
+  started: { label: t('answer.receipt.started'), text: t('answer.receipt.startedText'), kind: 'info' },
+  unknown: { label: t('answer.receipt.unknown'), text: t('answer.receipt.unknownText'), kind: 'warning' },
+  resolved: { label: t('answer.receipt.resolved'), text: t('answer.receipt.resolvedText'), kind: 'success' },
 });
 
 const bytes = (text) => new TextEncoder().encode(text).length;
@@ -57,28 +58,28 @@ export function answerModel(data) {
 export function checkDraft(model, draft) {
   if (draft.kind === 'option') {
     const index = Number(draft.option);
-    if (!Number.isInteger(index) || index < 1 || index > model.options.length) return { ok: false, problem: 'Choose one of the options.' };
+    if (!Number.isInteger(index) || index < 1 || index > model.options.length) return { ok: false, problem: t('answer.chooseOption') };
     return { ok: true, answer: `Option ${index}: ${model.options[index - 1]}` };
   }
   const text = String(draft.text ?? '');
-  if (!text.trim()) return { ok: false, problem: 'Write an answer, or choose an option.' };
-  if (bytes(text) > ANSWER_BYTES) return { ok: false, problem: `An answer holds at most ${ANSWER_BYTES} bytes; this one has ${bytes(text)}.` };
-  if (hasHidden(text, { keepNewline: true, keepTab: true })) return { ok: false, problem: 'The answer holds a control or invisible character. Retype it.' };
+  if (!text.trim()) return { ok: false, problem: t('answer.writeOrChoose') };
+  if (bytes(text) > ANSWER_BYTES) return { ok: false, problem: t('answer.tooLong', { max: ANSWER_BYTES, bytes: bytes(text) }) };
+  if (hasHidden(text, { keepNewline: true, keepTab: true })) return { ok: false, problem: t('answer.hidden') };
   return { ok: true, answer: text.trim() };
 }
 
 /** The lines the confirmation shows: target, launch, task, question and the quoted answer. */
 export function confirmation(model, answer) {
   return {
-    title: 'Answer this worker\'s question',
+    title: t('answer.confirmTitle'),
     lines: [
-      `Worker: ${model.session} (launch ${model.instance})`,
-      `Task: ${model.task ?? 'not known'} on ${model.bead}`,
-      `Question (${model.question?.asked_at ?? 'time unknown'}): ${model.question?.text || '(no text)'}`,
-      `Your answer: “${answer}”`,
-      'It goes to this launch of this worker only, once. If its question has changed by then, nothing is sent.',
+      t('answer.confirmWorker', { session: model.session, instance: model.instance }),
+      t('answer.confirmTask', { task: model.task ?? t('answer.notKnown'), bead: model.bead }),
+      t('answer.confirmQuestion', { at: model.question?.asked_at ?? t('answer.timeUnknown'), text: model.question?.text || t('answer.noText') }),
+      t('answer.confirmAnswer', { answer }),
+      t('answer.confirmOnce'),
     ],
-    ask: 'Send this answer now?',
+    ask: t('answer.confirmAsk'),
   };
 }
 
@@ -90,11 +91,11 @@ export function actionFields(model, draft) {
 
 /** The sentence after an ended action. */
 export function outcomeText(ended) {
-  if (ended?.state === 'cancelled') return 'Nothing was sent.';
-  if (ended?.state === 'done') return ended.message || 'The answer was handed to the worker.';
-  if (ended?.code === 'stale') return 'Nothing was sent: the question or the worker changed. Read it again before answering.';
-  if (ended?.code === 'already_answered') return 'Nothing was sent: this question already has another answer.';
-  return `Nothing was sent: ${ended?.message || ended?.code || 'the Console did not answer'}.`;
+  if (ended?.state === 'cancelled') return t('answer.cancelled');
+  if (ended?.state === 'done') return ended.message || t('answer.done');
+  if (ended?.code === 'stale') return t('answer.stale');
+  if (ended?.code === 'already_answered') return t('answer.alreadyAnswered');
+  return t('answer.failed', { reason: ended?.message || ended?.code || t('answer.noReply') });
 }
 
 /**
@@ -107,9 +108,9 @@ export function outcomeText(ended) {
 export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'answer' }) {
   const id = `${idPrefix}-${name.replace(/[^A-Za-z0-9_-]/g, '-')}`;
   const node = el('section', { class: 'inbox-answer', 'aria-labelledby': `${id}-title`, 'data-session': name });
-  const text = textarea({ rows: 3, 'aria-label': 'Your own answer' });
-  const textField = field({ id: `${id}-text`, label: 'Or answer in your own words', control: text, live: true, counter: `0 / ${ANSWER_BYTES} bytes` });
-  const send = button({ label: 'Review and send answer', variant: 'primary' });
+  const text = textarea({ rows: 3, 'aria-label': t('answer.ownAnswer') });
+  const textField = field({ id: `${id}-text`, label: t('answer.ownWords'), control: text, live: true, counter: t('answer.counter', { bytes: 0, max: ANSWER_BYTES }) });
+  const send = button({ label: t('answer.review'), variant: 'primary' });
   const result = el('p', { class: 'inbox-note', role: 'status' });
   // The completion of a sent answer (TASK-CUX-007): it names this session and stays when the reading
   // that follows shows the question resolved, until the owner starts another answer here.
@@ -117,7 +118,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
   let completed = null;
   const showCompletion = () => {
     clear(completion);
-    if (completed) completion.append(notice({ kind: 'success', title: `Answer sent to ${name}` }, completed));
+    if (completed) completion.append(notice({ kind: 'success', title: t('answer.sentTo', { name }) }, completed));
   };
   let model = answerModel(null);
   let observation = null;
@@ -127,7 +128,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
   const sync = () => {
     draft.text = text.value;
     const checked = draft.kind === 'free' ? checkDraft(model, draft) : null;
-    setField(textField, { counter: `${bytes(text.value)} / ${ANSWER_BYTES} bytes`, problem: checked && !checked.ok && text.value ? checked.problem : '' });
+    setField(textField, { counter: t('answer.counter', { bytes: bytes(text.value), max: ANSWER_BYTES }), problem: checked && !checked.ok && text.value ? checked.problem : '' });
   };
   text.addEventListener('input', () => {
     if (text.value) draft.kind = 'free';
@@ -144,7 +145,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
     const fields = actionFields(model, draft);
     const keyOf = JSON.stringify(fields);
     if (!keys.has(keyOf)) keys.set(keyOf, randomUUID().toLowerCase());
-    setBusy(send, true, 'Sending…');
+    setBusy(send, true, t('answer.sending'));
     try {
       const ended = await run({ name: ANSWER_ACTION, fields, key: keys.get(keyOf), ...confirmation(model, checked.answer) });
       result.textContent = outcomeText(ended);
@@ -163,7 +164,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
   });
 
   const optionList = () => el('fieldset', { class: 'inbox-answer-options' },
-    el('legend', null, 'Choose an option'),
+    el('legend', null, t('answer.chooseLegend')),
     ...model.options.map((option, index) => {
       const radio = el('input', { type: 'radio', name: `${id}-option`, value: String(index + 1), id: `${id}-o${index + 1}`,
         checked: draft.kind === 'option' && Number(draft.option) === index + 1 });
@@ -185,7 +186,7 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
       observation = current;
     }
     clear(node);
-    node.append(el('h4', { id: `${id}-title`, class: 'inbox-answer-title' }, 'Answer the worker'));
+    node.append(el('h4', { id: `${id}-title`, class: 'inbox-answer-title' }, t('answer.heading')));
     if (model.question?.text) node.append(el('blockquote', { class: 'inbox-answer-question' }, model.question.text));
     if (model.receipt) {
       node.append(notice({ kind: model.receipt.kind, title: model.receipt.label }, model.receipt.text));
@@ -199,8 +200,8 @@ export function createAnswerPanel({ name, run, reload, randomUUID, idPrefix = 'a
     }
     node.append(completion, result);
     if (model.discussion) {
-      node.append(el('p', { class: 'inbox-note' }, el('a', { href: model.discussion }, 'Discuss this in a new private draft'),
-        ' — a new Planner chat. Nothing from this question is copied into it.'));
+      node.append(el('p', { class: 'inbox-note' }, el('a', { href: model.discussion }, t('answer.discuss')),
+        t('answer.discussNote')));
     }
   }
 

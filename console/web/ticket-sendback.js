@@ -13,14 +13,15 @@ import { leadAccessLine, progressRows, roomLeft } from './ticket-release.js';
 import { rejectConfirmation, reviewProgress } from './ticket-review.js';
 import { confirmationText } from './actions.js';
 import { createKeys } from './ticket-create.js';
+import { message as t } from './messages.js';
 
 /** The stage at which the send-back controls stay on the ticket. */
 export const SENDBACK_STAGE = 'rejected';
 /** The reject dialog's choices, in the order shown; `later` sends nothing back. */
 export const DESTINATIONS = Object.freeze([
-  Object.freeze({ value: 'planner', label: 'Back to the planner', action: 'ticket.plan' }),
-  Object.freeze({ value: 'leads', label: 'Back to the Leads', action: 'ticket.rework' }),
-  Object.freeze({ value: 'later', label: 'Decide later', action: null }),
+  Object.freeze({ value: 'planner', label: t('sendBack.planner'), toward: t('sendBack.towardPlanner'), action: 'ticket.plan' }),
+  Object.freeze({ value: 'leads', label: t('sendBack.leads'), toward: t('sendBack.towardLeads'), action: 'ticket.rework' }),
+  Object.freeze({ value: 'later', label: t('sendBack.later'), toward: '', action: null }),
 ]);
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
@@ -92,12 +93,11 @@ export function createSendBackKeys(randomUUID) {
  * planning lock, live Leads), `routing` the data of /api/v1/routing; either may be missing.
  */
 export function sendBackLines(destination, ticket, board, routing, liveState = null) {
-  const change = typeof ticket?.plan?.change === 'string' ? plainText(ticket.plan.change, 120) : 'the linked change';
+  const change = typeof ticket?.plan?.change === 'string' ? plainText(ticket.plan.change, 120) : t('sendBack.linkedChange');
   const settings = asObject(asObject(board).settings);
   if (destination === 'planner') {
     return [
-      `Then: back to the planner. Role: revision planner of change ${change}. It is told that you rejected the result, `
-        + 'that your note is in the ticket\'s notes as data, and to revise the plan; it is not shown the note itself.',
+      t('sendBack.thenPlanner', { change }),
       planningRoute(routing),
       accessLine(settings),
       lockLine(asObject(board).planning_lock),
@@ -108,19 +108,16 @@ export function sendBackLines(destination, ticket, board, routing, liveState = n
     const waiting = pendingRework(ticket, liveState);
     return [
       waiting
-        ? `Then: back to the Leads. Rework Bead ${waiting.id} of this round (${plainText(waiting.title, 120)}) gets one Lead; `
-          + 'no second rework Bead is made. Role: Lead, told to implement the rework Bead for this ticket.'
-        : 'Then: back to the Leads. One rework Bead is made for this round, holding your note as quoted data, '
-          + 'and one Lead is started on it. Role: Lead, told to implement the rework Bead for this ticket.',
-      roleRoute(routing, 'lead', 'the Lead'),
+        ? t('sendBack.thenLeadsWaiting', { id: waiting.id, title: plainText(waiting.title, 120) })
+        : t('sendBack.thenLeads'),
+      roleRoute(routing, 'lead', t('sendBack.theLead')),
       leadAccessLine(settings),
       room > 0
-        ? `Lead cap: ${cap}, running now: ${running}, room: ${room}.`
-        : `Lead cap: ${cap}, running now: ${running}, no room: the rework Bead is made, but no Lead starts; `
-          + 'press "Back to Leads" again once a Lead has ended.',
+        ? t('sendBack.room', { cap, running, room })
+        : t('sendBack.noRoom', { cap, running }),
     ];
   }
-  return ['Then: nothing is sent back yet. "Back to planner" and "Back to Leads" stay on the ticket.'];
+  return [t('sendBack.thenLater')];
 }
 
 /** The confirmation of a reject with its chosen send-back: one dialog for both actions. */
@@ -129,7 +126,7 @@ export function rejectSendBackConfirmation(ticket, note, destination, board, rou
   const chosen = destinationOf(destination);
   const id = plainText(String(ticket?.id ?? ''), 64);
   return {
-    title: chosen.action ? `Reject the result of ${id} and send it ${chosen.label.toLowerCase()}?` : reject.title,
+    title: chosen.action ? t('sendBack.rejectTitle', { id, toward: chosen.toward }) : reject.title,
     lines: [...reject.lines, ...sendBackLines(chosen.value, ticket, board, routing)],
   };
 }
@@ -140,7 +137,7 @@ export function sendBackConfirmation(destination, ticket, board, routing, liveSt
   const id = plainText(String(ticket?.id ?? ''), 64);
   return {
     name: chosen.action,
-    title: `Send the rejected result of ${id} ${chosen.label.toLowerCase()}?`,
+    title: t('sendBack.sendTitle', { id, toward: chosen.toward }),
     lines: sendBackLines(chosen.value, ticket, board, routing, liveState),
   };
 }
@@ -174,13 +171,13 @@ export function sendBackProgress(action) {
   const a = asObject(action);
   const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
   switch (a.state) {
-    case 'running': return 'Sending the result back… starting a session can take a minute.';
-    case 'done': return message ? `Sent back: ${message}.` : 'Sent back.';
+    case 'running': return t('sendBack.running');
+    case 'done': return message ? t('sendBack.doneWith', { message }) : t('sendBack.done');
     case 'refused':
-      if (a.code === 'lead_cap_reached') return `No Lead started: ${message || 'the Lead cap is full'}.`;
-      return `Not sent back: ${message || a.code || 'nogg refused the action'}.`;
-    case 'failed': return `Send-back failed: ${message || a.code || 'the action failed'}.`;
-    case 'error': return `Send-back not sent: ${message || a.code || 'the Console refused the action'}.`;
+      if (a.code === 'lead_cap_reached') return t('sendBack.noLead', { reason: message || t('sendBack.capFull') });
+      return t('sendBack.refused', { reason: message || a.code || t('sendBack.refusedDefault') });
+    case 'failed': return t('sendBack.failed', { reason: message || a.code || t('sendBack.failedDefault') });
+    case 'error': return t('sendBack.error', { reason: message || a.code || t('sendBack.errorDefault') });
     default: return '';
   }
 }

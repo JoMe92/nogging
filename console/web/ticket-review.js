@@ -3,19 +3,20 @@
 // counter and limits (the same as `nogg ticket reject`, which stays the rule), the review rounds
 // as text, and how an action's progress reads. No DOM here; the view puts every string in as text.
 import { plainText } from './ticket-format.js';
+import { message as t } from './messages.js';
 
 export const NOTE_MAX_BYTES = 4096;
 /** Accept shows at these stages; reject only at `review`. */
 export const ACCEPT_STAGES = Object.freeze(['review', 'rejected']);
 export const REJECT_STAGES = Object.freeze(['review']);
 /** The one line under "Accept": a verdict is not the signed acceptance of the change. */
-export const NOT_SIGNED = "Accepting closes only this ticket. It does not sign the change's acceptance report; that stays your own signed commit.";
+export const NOT_SIGNED = t('tkrev.notSigned');
 
 // eslint-disable-next-line no-control-regex
 const NOTE_BAD = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
 const INVISIBLE = /\p{Cf}/u;
-const VERDICTS = Object.freeze({ accepted: 'accepted', rejected: 'rejected' });
-const BY = Object.freeze({ console: 'from the Console', operator: 'by the operator' });
+const VERDICTS = Object.freeze({ accepted: t('tkrev.accepted'), rejected: t('tkrev.rejected') });
+const BY = Object.freeze({ console: t('tkrev.byConsole'), operator: t('tkrev.byOperator') });
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -25,15 +26,15 @@ const bytes = (text) => new TextEncoder().encode(text).length;
 export function roundLines(ticket) {
   return asArray(ticket?.review?.rounds).filter((round) => round && VERDICTS[round.verdict]).map((round, index) => {
     const number = Number.isInteger(round.round) ? round.round : index + 1;
-    const parts = [`Round ${number}: ${VERDICTS[round.verdict]}`];
+    const parts = [t('tkrev.round', { number, verdict: VERDICTS[round.verdict] })];
     if (BY[round.by]) parts.push(BY[round.by]);
-    if (typeof round.at === 'string' && round.at) parts.push(`at ${plainText(round.at, 40)}`);
+    if (typeof round.at === 'string' && round.at) parts.push(t('tkrev.at', { at: plainText(round.at, 40) }));
     let line = parts.join(' ');
     if (typeof round.plan_commit === 'string' && /^[0-9a-f]{7,64}$/.test(round.plan_commit)) {
-      line += `, plan commit ${round.plan_commit.slice(0, 12)}`;
+      line += t('tkrev.planCommit', { commit: round.plan_commit.slice(0, 12) });
     }
     const rework = asArray(round.rework).filter((id) => typeof id === 'string' && ID.test(id));
-    if (rework.length) line += `; rework ${rework.join(', ')}`;
+    if (rework.length) line += t('tkrev.rework', { ids: rework.join(', ') });
     return `${line}.`;
   });
 }
@@ -60,11 +61,11 @@ export function noteFacts(note) {
   const text = String(note ?? '');
   const size = bytes(text);
   let problem = '';
-  if (!text.trim()) problem = 'A rejection needs a note.';
-  else if (size > NOTE_MAX_BYTES) problem = `A note is at most ${NOTE_MAX_BYTES} bytes; remove ${size - NOTE_MAX_BYTES} ${size - NOTE_MAX_BYTES === 1 ? 'byte' : 'bytes'} before sending.`;
-  else if (NOTE_BAD.test(text)) problem = 'Only line breaks and tabs are allowed as control characters.';
-  else if (INVISIBLE.test(text)) problem = 'A note holds no invisible formatting character.';
-  return { count: `${size} / ${NOTE_MAX_BYTES} bytes`, problem, ready: problem === '' };
+  if (!text.trim()) problem = t('tkrev.noteNeeded');
+  else if (size > NOTE_MAX_BYTES) problem = t(size - NOTE_MAX_BYTES === 1 ? 'tkrev.noteTooLongOne' : 'tkrev.noteTooLong', { max: NOTE_MAX_BYTES, over: size - NOTE_MAX_BYTES });
+  else if (NOTE_BAD.test(text)) problem = t('tkrev.noteControl');
+  else if (INVISIBLE.test(text)) problem = t('tkrev.noteInvisible');
+  return { count: t('answer.counter', { bytes: size, max: NOTE_MAX_BYTES }), problem, ready: problem === '' };
 }
 
 const changeOf = (ticket) => (typeof ticket?.plan?.change === 'string' ? plainText(ticket.plan.change, 120) : '');
@@ -74,12 +75,12 @@ export function acceptConfirmation(ticket) {
   const id = plainText(String(ticket?.id ?? ''), 64);
   const change = changeOf(ticket);
   return {
-    title: `Accept the result of ${id}?`,
+    title: t('tkrev.acceptTitle', { id }),
     lines: [
-      change ? `Change: ${change}` : null,
-      'The ticket is closed with the reason "accepted" and a review record that names no person.',
-      "The Beads of the change and the change itself are not touched.",
-      `This does not sign the acceptance report of ${change ? `change ${change}` : 'the change'}: that stays your own signed commit.`,
+      change ? t('tkrel.change', { change }) : null,
+      t('tkrev.acceptCloses'),
+      t('tkrev.acceptUntouched'),
+      t('tkrev.acceptNotSigned', { change: change ? t('tkrev.changeNamed', { change }) : t('tkrev.theChange') }),
     ].filter(Boolean),
   };
 }
@@ -90,12 +91,12 @@ export function rejectConfirmation(ticket, note) {
   const first = plainText(String(note ?? '').split('\n').find((line) => line.trim()) ?? '', 120);
   const change = changeOf(ticket);
   return {
-    title: `Reject the result of ${id}?`,
+    title: t('tkrev.rejectTitle', { id }),
     lines: [
-      change ? `Change: ${change}` : null,
-      `Note (${bytes(String(note ?? ''))} bytes): ${first}`,
-      'The note goes on the ticket, quoted as data from you, with a review record that names no person.',
-      'The ticket stays open at stage "rejected"; you can still accept it later.',
+      change ? t('tkrel.change', { change }) : null,
+      t('tkrev.noteLine', { bytes: bytes(String(note ?? '')), first }),
+      t('tkrev.rejectNote'),
+      t('tkrev.rejectOpen'),
     ].filter(Boolean),
   };
 }
@@ -105,11 +106,11 @@ export function reviewProgress(action) {
   const a = action && typeof action === 'object' ? action : {};
   const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
   switch (a.state) {
-    case 'running': return 'Recording the verdict…';
-    case 'done': return message ? `Done: ${message}.` : 'Done.';
-    case 'refused': return `Refused: ${message || a.code || 'nogg refused the verdict'}.`;
-    case 'failed': return `Failed: ${message || a.code || 'the action failed'}.`;
-    case 'error': return `Not sent: ${message || a.code || 'the Console refused the action'}.`;
+    case 'running': return t('tkrev.running');
+    case 'done': return message ? t('tkrel.doneWith', { message }) : t('tkrel.done');
+    case 'refused': return t('tkrel.refused', { message: message || a.code || t('tkrev.refusedReason') });
+    case 'failed': return t('tkrel.failed', { message: message || a.code || t('tkrel.failedReason') });
+    case 'error': return t('tkrel.error', { message: message || a.code || t('tkrel.errorReason') });
     default: return '';
   }
 }

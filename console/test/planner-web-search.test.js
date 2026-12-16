@@ -57,10 +57,10 @@ test('owner preview is an exact-query consent gate; citations can be removed', a
 test('citation panel renders snippets and pages separately and exposes removal', () => {
   const removed = [];
   const nodes = publicResearchNodes({ publicCitations: [{ id: '1', title: 'Example', url: 'https://example.org', provider: 'Brave', accessed_at: 'today', search_snippet: 'snippet', retrieved_text: '<script>quoted text</script>' }] }, { removeWebSource: (s) => removed.push(s) });
-  assert.match(textOf(nodes), /Search snippet/);
-  assert.match(textOf(nodes), /Retrieved page text/);
+  assert.match(textOf(nodes), /Suchausschnitt/);
+  assert.match(textOf(nodes), /Abgerufener Seitentext/);
   assert.equal(findAll(nodes, (node) => node.tag === 'script').length, 0);
-  find(nodes, (node) => node.tag === 'button' && textOf(node) === 'Remove citation').listeners.click[0]();
+  find(nodes, (node) => node.tag === 'button' && textOf(node) === 'Zitat entfernen').listeners.click[0]();
   assert.equal(removed.length, 1);
 });
 

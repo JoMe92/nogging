@@ -215,6 +215,9 @@ time.ds-time { text-decoration: underline dotted; text-underline-offset: var(--s
 .ds-state-loading { color: var(--text-2); }
 .ds-state-error { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger-text); }
 .ds-state-hint code { display: inline-block; padding: var(--space-1) var(--space-2); background: var(--surface-2); border-radius: var(--radius); color: var(--text); overflow-wrap: anywhere; }
+.ds-state-hint summary { cursor: pointer; color: var(--text-2); }
+.ds-state-hint[open] code { margin-top: var(--space-1); }
+.ds-state-action { margin: var(--space-2) 0; }
 
 /* ---- the reference page (#/design): swatches and one row of states per component ---- */
 .ds-swatches { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-4); padding: 0; list-style: none; }

@@ -49,6 +49,19 @@ and prints the address it serves.
 The installer copies `console/` on `init` and `update`. It stays unused until someone runs
 `nogg console`, and `nogg doctor` says nothing about the Console until then.
 
+### First steps
+
+While the project has no human ticket and the owner no draft, Chat and Ideen show a short guide:
+**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. "Anleitung
+ausblenden" hides it in this browser (local storage); another browser still shows it until the first
+ticket or draft exists. Ideen also offers three starter ideas, each ending in its acceptance check
+("Fertig, wenn: …"). A starter only fills the idea field; nothing is sent, and no draft or ticket is
+made until you choose "Mit dem Planer ausarbeiten" or the ticket form.
+
+An empty page or panel (Agents, the Overview panels, the Board, Ideen, Roadmap, Graph, Reviews and
+the rest) offers the Console action that fills it, most often "Neue Idee". A terminal command, where
+one helps, stays in a collapsed "Im Terminal" detail below it.
+
 ## Login
 
 Every data request and event stream needs a login, on loopback too. A browser logs in
@@ -174,7 +187,9 @@ The phone entries map to these destinations:
 | Ideen | `#/planner` | `#/planner?archived=1`, `#/planner/<id>` drafts and the `#/planner/new?q=` new-idea form |
 | Mehr | Opens the navigation drawer | Design, Devices, Settings, Delivery and usage, Dashboard and other secondary pages |
 
-Console-owned labels and messages use the shared German catalog by default. A missing German
+The Console is German first: `index.html` declares `lang="de"`, and every Console-owned label,
+message, empty state and refusal comes from the shared message table (`console/web/messages.js`),
+which holds a German entry for each English one. A missing German
 message falls back to English; user and repository content such as task titles, Bead names, pull
 request titles, transcript text and command output stays unchanged. The phone's waiting-list count
 matches its visible rows. Dismissing or deferring a row is held for an enrolled owner on the host and

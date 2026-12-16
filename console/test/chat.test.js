@@ -46,7 +46,9 @@ test('root Chat shows a safe empty selection when no recorded orchestrator conve
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(textOf(container), /Kein aufgezeichnetes Gespräch verfügbar/);
     assert.match(textOf(container), /startet keine Sitzung/);
-    assert.deepEqual(calls, ['/api/v1/sessions'], 'empty selection does not call chat or start an agent');
+    assert.equal(calls[0], '/api/v1/sessions');
+    assert.deepEqual(calls.slice(1).sort(), ['/api/v1/planner/drafts', '/api/v1/tickets'],
+      'empty selection only reads what the guide needs: it does not call chat or start an agent');
   } finally {
     view.leave();
     globalThis.fetch = oldFetch;
@@ -1533,4 +1535,33 @@ test('the strip is collapsed and control-free when nothing runs', async () => {
   const open = runningStrip({ groups });
   assert.equal(open.open, true);
   assert.ok(!nodes(open).some((n) => ['button', 'input', 'select', 'textarea', 'form'].includes(n.tagName?.toLowerCase?.() ?? n.tag)), 'no control');
+});
+
+// TASK-CAX-009: the five-step guide of a new owner, on Chat and Ideen.
+test('the guide shows only without tickets and drafts and stays hidden after the owner hides it', async () => {
+  const { GUIDE_STEPS, guideVisible, loadGuide } = await import('../web/onboarding.js');
+  assert.equal(guideVisible({ tickets: false, drafts: false, hidden: false }), true);
+  assert.equal(guideVisible({ tickets: true, drafts: false, hidden: false }), false, 'a human ticket ends the guide');
+  assert.equal(guideVisible({ tickets: false, drafts: true, hidden: false }), false, 'a draft ends the guide');
+  assert.equal(guideVisible({ tickets: null, drafts: false, hidden: false }), false, 'an unread board shows nothing');
+  assert.equal(guideVisible({ tickets: false, drafts: false, hidden: true }), false);
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
+  const none = { readTickets: () => ({ tickets: [{ kind: 'execution', id: 'SPEC-x' }] }), readDrafts: () => ({ ok: true, body: { drafts: [] } }), storage };
+  assert.equal(await loadGuide({ ...none, readTickets: () => ({ tickets: [{ kind: 'ticket', id: 'SPEC-t' }] }) }), null);
+  assert.equal(await loadGuide({ ...none, readDrafts: () => ({ ok: true, body: { drafts: [{ id: 'd1' }] } }) }), null);
+  assert.equal(await loadGuide({ ...none, readTickets: () => { throw new Error('down'); } }), null);
+  const guide = await loadGuide(none);
+  assert.ok(guide, 'a technical Bead alone is not a human ticket; the guide shows');
+  const steps = findAll(guide, (n) => n.tag === 'li');
+  assert.deepEqual(steps.map((li) => textOf(findAll(li, (n) => n.tag === 'strong')[0])), ['Idee', 'Plan', 'Freigabe', 'Umsetzung', 'Abnahme']);
+  assert.deepEqual(steps.map((li) => findAll(li, (n) => n.tag === 'a').map((a) => a.getAttribute('href'))), GUIDE_STEPS.map((s) => [s.href]));
+  assert.ok(steps.every((li) => findAll(li, (n) => n.tag === 'span').length === 1), 'one sentence per step');
+  const unenrolled = await loadGuide({ ...none, readDrafts: () => ({ ok: false, code: 'owner_required' }) });
+  assert.ok(unenrolled, 'a device without an owner has no draft yet');
+  const [hide] = findAll(guide, (n) => n.tag === 'button');
+  assert.equal(textOf(hide), 'Anleitung ausblenden');
+  for (const listener of hide.listeners.click) listener({});
+  assert.equal(await loadGuide(none), null, 'hidden in this browser');
+  assert.equal(await loadGuide({ ...none, storage: null }) !== null, true, 'another browser still shows it');
 });

@@ -294,43 +294,43 @@ test('A slow token store does not hold the ticket back', async () => {
   // The fields are on the page and the Work record waits in its loading state.
   assert.equal(body.children.length, before + 1);
     assert.ok(allText(body.children.slice(0, before)).includes('Felder'));
-  assert.match(allText([section]), /Still loading\./);
+  assert.match(allText([section]), /Wird noch geladen\./);
   await new Promise((resolve) => setImmediate(resolve));
   answer({ body: { data: { ...record, tokens: { state: 'stale', as_of: at, reason: 'busy', usage: null, events: null, tokens: null, unknown: null } } } });
   await done;
-  assert.match(allText([section]), /the data may be stale/);
-  assert.doesNotMatch(allText([section]), /Still loading/);
+  assert.match(allText([section]), /die Daten sind vielleicht veraltet/);
+  assert.doesNotMatch(allText([section]), /Wird noch geladen/);
 });
 
 test('An execution Bead shows its commits, oldest first, with totals; markup in a subject stays text', () => {
   const nodes = workRecord.workRecordNodes({ data: record });
   const text = allText(nodes);
   assert.ok(text.indexOf('feat:') < text.indexOf('docs: two'));
-  assert.match(text, /Total \(2\) \|  \| 132 \| 80/);
+  assert.match(text, /Summe \(2\) \|  \| 132 \| 80/);
   assert.ok(texts(nodes).includes(`feat: ${HOSTILE} [SPEC-ab12]`));
   assert.ok(!tags(nodes).includes('img'));
-  assert.match(text, /Running \(1 h 01 min\)/);
-  assert.match(text, /No usage event/);
+  assert.match(text, /Läuft \(1 h 01 min\)/);
+  assert.match(text, /Kein Nutzungsereignis/);
   assert.doesNotMatch(text, /assignee/i);
 });
 
 test('each block says why it is empty and shows no list', () => {
   const loading = allText(workRecord.workRecordNodes({ loading: true }));
-  assert.equal(loading.match(/Still loading\./g).length, 4);
+  assert.equal(loading.match(/Wird noch geladen\./g).length, 4);
   const empty = workRecord.workRecordNodes({ data: {
     commits: { state: 'unavailable', as_of: at, reason: 'git_unavailable', items: [], totals: null },
     sessions: { state: 'absent', as_of: at, host_local: true, items: [] },
     tokens: { state: 'absent', as_of: at, usage: null, events: null, tokens: null, unknown: null },
     tests: { state: 'absent', as_of: at, stages: [] } } });
   const text = allText(empty);
-  assert.match(text, /Could not be read\./);
-  assert.match(text, /Session records are local to the host/);
-  assert.match(text, /Not available here/);
+  assert.match(text, /Konnte nicht gelesen werden\./);
+  assert.match(text, /Sitzungseinträge liegen nur auf dem Host/);
+  assert.match(text, /Hier nicht verfügbar/);
   assert.ok(!tags(empty).includes('table'), 'no list without data');
   assert.doesNotMatch(text, /\b0\b/, 'empty never reads as zero');
   const partial = workRecord.workRecordNodes({ data: { ...record, commits: { ...record.commits, state: 'partial', counted: 1200, total: 3400 } } });
-  assert.match(allText(partial), /Counted 1,200 of 3,400 commits so far/);
-  assert.match(allText(workRecord.workRecordNodes({ failure: 'The Console did not answer.' })), /Press Refresh to try again/);
+  assert.match(allText(partial), /Bisher 1,200 von 3,400 Commits gezählt/);
+  assert.match(allText(workRecord.workRecordNodes({ failure: 'The Console did not answer.' })), /um es noch einmal zu versuchen/);
 });
 
 test('the fifth parallel work-record read is told to try again', async () => {

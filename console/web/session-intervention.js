@@ -3,19 +3,20 @@
 import { el, clear } from './dom.js';
 import { button, field, notice, setBusy, setField, textarea } from './components.js';
 import { hasHidden } from './hidden-chars.js';
+import { message as t } from './messages.js';
 
 export const GUIDANCE_BYTES = 2048;
 export const ACTION = 'session.intervene';
 const bytes = (text) => new TextEncoder().encode(text).length;
 
 export const REASONS = Object.freeze({
-  unknown_session: 'This session is not known here, so no action is available.',
-  ended: 'This Lead has ended. Nothing is sent and it will not be restarted here.',
-  not_lead: 'Only a Lead with one known task can be guided or stopped here.',
-  unknown_task: 'The Bead or its planned task is unknown. Nothing can be sent safely.',
-  unknown_ownership: 'Ownership could not be verified. Nothing can be sent or stopped.',
-  unsupported_transport: 'This Lead has no verified delivery path for guidance.',
-  worktree_unknown: 'The worktree state could not be read, so stop is unavailable.',
+  unknown_session: t('intervene.reason.unknown_session'),
+  ended: t('intervene.reason.ended'),
+  not_lead: t('intervene.reason.not_lead'),
+  unknown_task: t('intervene.reason.unknown_task'),
+  unknown_ownership: t('intervene.reason.unknown_ownership'),
+  unsupported_transport: t('intervene.reason.unsupported_transport'),
+  worktree_unknown: t('intervene.reason.worktree_unknown'),
 });
 const BEAD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const TASK = /^TASK-[A-Z0-9-]{1,40}$/;
@@ -37,49 +38,49 @@ export function interventionModel(data) {
 export function checkGuidance(model, text) {
   text = typeof text === 'string' ? text : '';
   if (!model.active) return { ok: false, problem: model.reason };
-  if (!text.trim()) return { ok: false, problem: 'Write guidance for the current task.' };
-  if (bytes(text) > GUIDANCE_BYTES) return { ok: false, problem: `Guidance is limited to ${GUIDANCE_BYTES} bytes.` };
-  if (hasHidden(text)) return { ok: false, problem: 'Guidance cannot contain control or invisible characters.' };
+  if (!text.trim()) return { ok: false, problem: t('intervene.empty') };
+  if (bytes(text) > GUIDANCE_BYTES) return { ok: false, problem: t('intervene.tooLong', { max: GUIDANCE_BYTES }) };
+  if (hasHidden(text)) return { ok: false, problem: t('intervene.hidden') };
   return { ok: true, text: text.trim() };
 }
 
 export function guidanceConfirmation(model, text) {
   return {
-    title: 'Guide this Lead on its current task',
+    title: t('intervene.guideTitle'),
     target: { session: model.session, instance: model.instance, bead: model.bead, task: model.task, text },
     lines: [
-      `Worker: ${model.session} (launch ${model.instance})`,
-      `Task: ${model.task} on ${model.bead}`,
-      `Guidance: “${text}”`,
-      'This goes to this launch only. If the agreed scope changes, take that decision to a new private Planner draft.',
+      t('answer.confirmWorker', { session: model.session, instance: model.instance }),
+      t('answer.confirmTask', { task: model.task, bead: model.bead }),
+      t('intervene.guidanceLine', { text }),
+      t('intervene.guideOnce'),
     ],
-    ask: 'Send this guidance now?',
+    ask: t('intervene.guideAsk'),
   };
 }
 
 export function stopConfirmation(model) {
-  const paths = model.worktree.paths.length ? model.worktree.paths.join(', ') : 'No uncommitted paths';
+  const paths = model.worktree.paths.length ? model.worktree.paths.join(', ') : t('intervene.noPaths');
   return {
-    title: 'Stop this Lead and preserve its work',
+    title: t('intervene.stopTitle'),
     target: { session: model.session, instance: model.instance, bead: model.bead, task: model.task,
       worktree: { state: model.worktree.state, paths: [...model.worktree.paths], fingerprint: model.worktree.fingerprint } },
     lines: [
-      `Worker: ${model.session} (launch ${model.instance})`,
-      `Task: ${model.task} on ${model.bead}`,
-      `Worktree: ${model.worktree.state}; ${paths}`,
-      'The session will stop after its normal grace period. No cleanup or automatic restart occurs. A later start uses ordinary release and eligibility checks.',
+      t('answer.confirmWorker', { session: model.session, instance: model.instance }),
+      t('answer.confirmTask', { task: model.task, bead: model.bead }),
+      t('intervene.worktreeLine', { state: model.worktree.state, paths }),
+      t('intervene.stopNote'),
     ],
-    ask: 'Stop this Lead now?',
+    ask: t('intervene.stopAsk'),
   };
 }
 
 /** Only the identifiers enter the new private draft; no worker text is accepted here. */
 export function scopeHandoff(model) {
   if (!model.active || !BEAD.test(model.bead ?? '') || !TASK.test(model.task ?? '')) {
-    return { ok: false, problem: model.reason ?? 'The Bead or task identity is unavailable.' };
+    return { ok: false, problem: model.reason ?? t('intervene.noIdentity') };
   }
   const title = `${model.bead} ${model.task}`;
-  if ([...title].length > 120) return { ok: false, problem: 'The Bead and task identifiers exceed the Planner title limit.' };
+  if ([...title].length > 120) return { ok: false, problem: t('intervene.titleLimit') };
   return { ok: true, bead: model.bead, task: model.task, title };
 }
 
@@ -90,21 +91,21 @@ export function actionFields(model, action, text = '') {
 }
 
 export function resultText(action) {
-  if (action?.state === 'cancelled') return 'Nothing was sent or stopped.';
-  if (action?.state === 'done') return action.message || 'The action is complete.';
-  if (action?.code === 'stale' || action?.code === 'stale_worktree') return 'Nothing changed. The worker or worktree changed after preview; refresh and review it again.';
-  if (action?.code === 'unknown_ownership') return 'Nothing changed. Ownership could not be verified.';
-  return `Nothing was confirmed: ${action?.message || action?.code || 'the Console did not answer'}.`;
+  if (action?.state === 'cancelled') return t('intervene.cancelled');
+  if (action?.state === 'done') return action.message || t('intervene.done');
+  if (action?.code === 'stale' || action?.code === 'stale_worktree') return t('intervene.stale');
+  if (action?.code === 'unknown_ownership') return t('intervene.ownership');
+  return t('intervene.failed', { reason: action?.message || action?.code || t('answer.noReply') });
 }
 
 export function createInterventionPanel({ name, run, randomUUID, reload, createDraft, confirmScope, navigate }) {
   const node = el('section', { class: 'session-intervention', 'aria-labelledby': 'intervention-title' });
-  const input = textarea({ rows: 3, maxlength: GUIDANCE_BYTES, 'aria-label': 'Guidance for the current task' });
-  const inputField = field({ id: 'intervention-guidance', label: 'Bounded guidance for the current task', control: input,
-    live: true, counter: `0 / ${GUIDANCE_BYTES} bytes` });
-  const guide = button({ label: 'Review and send guidance', variant: 'primary' });
-  const stop = button({ label: 'Review and stop Lead', variant: 'danger' });
-  const handoff = button({ label: 'Create Planner draft for scope decision', variant: 'quiet' });
+  const input = textarea({ rows: 3, maxlength: GUIDANCE_BYTES, 'aria-label': t('intervene.inputLabel') });
+  const inputField = field({ id: 'intervention-guidance', label: t('intervene.fieldLabel'), control: input,
+    live: true, counter: t('answer.counter', { bytes: 0, max: GUIDANCE_BYTES }) });
+  const guide = button({ label: t('intervene.guide'), variant: 'primary' });
+  const stop = button({ label: t('intervene.stop'), variant: 'danger' });
+  const handoff = button({ label: t('intervene.handoff'), variant: 'quiet' });
   const status = el('p', { class: 'session-intervention-status', role: 'status' });
   const controls = el('div', { class: 'session-intervention-controls' });
   let model = interventionModel(null);
@@ -114,7 +115,7 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
   const sync = () => {
     const value = typeof input.value === 'string' ? input.value : '';
     const checked = checkGuidance(model, value);
-    setField(inputField, { counter: `${bytes(value)} / ${GUIDANCE_BYTES} bytes`,
+    setField(inputField, { counter: t('answer.counter', { bytes: bytes(value), max: GUIDANCE_BYTES }),
       problem: value && !checked.ok ? checked.problem : '' });
   };
   input.addEventListener('input', sync);
@@ -122,13 +123,13 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
   async function submit(action, text = '') {
     const checked = action === 'steer' ? checkGuidance(model, text) : { ok: model.active && Boolean(model.worktree.fingerprint) };
     if (!checked.ok) {
-      status.textContent = action === 'steer' ? checked.problem : (model.reason ?? 'The worktree preview is unavailable.');
+      status.textContent = action === 'steer' ? checked.problem : (model.reason ?? t('intervene.noPreview'));
       return;
     }
     const fields = actionFields(model, action, text);
     const keyOf = JSON.stringify(fields);
     if (!keys.has(keyOf)) keys.set(keyOf, randomUUID().toLowerCase());
-    setBusy(action === 'steer' ? guide : stop, true, action === 'steer' ? 'Sending…' : 'Stopping…');
+    setBusy(action === 'steer' ? guide : stop, true, action === 'steer' ? t('answer.sending') : t('intervene.stopping'));
     try {
       const ended = await run({ name: ACTION, fields, key: keys.get(keyOf),
         ...(action === 'steer' ? guidanceConfirmation(model, text) : stopConfirmation(model)) });
@@ -150,7 +151,7 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
   handoff.addEventListener('click', async () => {
     const decision = scopeHandoff(model);
     if (!decision.ok || typeof createDraft !== 'function') {
-      status.textContent = decision.problem ?? 'Planner draft creation is unavailable.';
+      status.textContent = decision.problem ?? t('intervene.draftUnavailable');
       return;
     }
     if (!handoffRequest || handoffTarget !== `${decision.bead}\0${decision.task}`) {
@@ -158,19 +159,19 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
       handoffRequest = randomUUID().toLowerCase();
     }
     if (typeof confirmScope !== 'function' || !confirmScope(decision)) {
-      status.textContent = 'No Planner draft was created.';
+      status.textContent = t('intervene.noDraft');
       return;
     }
-    setBusy(handoff, true, 'Creating draft…');
+    setBusy(handoff, true, t('intervene.creating'));
     try {
       const made = await createDraft(decision.title, handoffRequest);
       const id = made?.body?.draft?.id;
       if (!made?.ok || typeof id !== 'string' || !/^[0-9a-f]{32}$/.test(id)) {
-        status.textContent = made?.text || 'The Planner draft was not created.';
+        status.textContent = made?.text || t('intervene.draftFailed');
         return;
       }
       handoffRequest = null;
-      status.textContent = 'A private Planner draft was created with the Bead and task IDs.';
+      status.textContent = t('intervene.draftMade');
       navigate?.(id);
     } finally {
       setBusy(handoff, false);
@@ -181,21 +182,21 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
     model = interventionModel(data);
     node.hidden = !model.active;
     clear(node);
-    node.append(el('h2', { id: 'intervention-title' }, 'Intervene in this task'));
+    node.append(el('h2', { id: 'intervention-title' }, t('intervene.heading')));
     if (model.active) {
       const explanation = el('details', { class: 'session-intervention-explanation' },
-        el('summary', null, 'About these actions'),
-        el('p', { class: 'ds-hint' }, `Lead ${model.session}, task ${model.task} on ${model.bead}. Guidance is limited to this task.`),
-        el('p', { class: 'ds-hint' }, 'A scope decision opens a new private draft using only these IDs. ',
-          el('a', { href: '#/planner' }, 'Open Planner')));
+        el('summary', null, t('intervene.about')),
+        el('p', { class: 'ds-hint' }, t('intervene.aboutLead', { session: model.session, task: model.task, bead: model.bead })),
+        el('p', { class: 'ds-hint' }, t('intervene.aboutScope'),
+          el('a', { href: '#/planner' }, t('intervene.openPlanner'))));
       node.append(explanation);
       node.append(inputField, controls);
       controls.append(guide, stop);
       node.append(handoff);
       if (model.worktree.state === 'dirty') {
-        node.append(notice({ kind: 'warning', title: 'Uncommitted work will be preserved' }, model.worktree.paths.join(', ') || 'Changed files are present.'));
+        node.append(notice({ kind: 'warning', title: t('intervene.dirty') }, model.worktree.paths.join(', ') || t('intervene.changedFiles')));
       } else if (model.worktree.state === 'clean') {
-        node.append(el('p', { class: 'ds-hint' }, 'The worktree is clean. Stop still preserves the worktree and does not restart the Lead.'));
+        node.append(el('p', { class: 'ds-hint' }, t('intervene.clean')));
       }
       node.append(status);
       sync();

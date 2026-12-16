@@ -5,6 +5,7 @@
 // directly; the view puts every string in as text.
 import { isActive, stateText } from './format.js';
 import { plainText, progressOf, taskLine } from './ticket-format.js';
+import { message as t } from './messages.js';
 
 /** The stages at which a human ticket can be handed to a planner. */
 export const PLANNABLE_STAGES = Object.freeze(['none', 'planner-ended']);
@@ -38,26 +39,26 @@ export function canHandToPlanner(ticket) {
  * `lead`), or the fallback; `noun` names who starts ("the planner", "each Lead").
  */
 export function roleRoute(routing, role, noun) {
-  if (!routing || typeof routing !== 'object') return `Routing order for ${role}: not known (the routing view did not answer).`;
+  if (!routing || typeof routing !== 'object') return t('tkplan.routeUnknown', { role });
   const file = asObject(routing.routing_file);
   const fallback = plainText(String(routing.default_harness ?? 'claude'), 40);
   const entries = file.status === 'present' ? asArray(asObject(routing.roles)[role]) : [];
   if (entries.length === 0) {
     return file.status === 'invalid'
-      ? `Routing order for ${role}: the routing file is invalid, so the launch is refused until it is fixed.`
-      : `Routing order for ${role}: none set, so ${noun} runs on ${fallback}.`;
+      ? t('tkplan.routeInvalid', { role })
+      : t('tkplan.routeNone', { role, noun, fallback });
   }
   const names = entries.map((entry) => {
     const e = asObject(entry);
     const agent = plainText(String(e.agent ?? '?'), 40);
     return e.backend ? `${agent} (${plainText(String(e.backend), 20)})` : agent;
   });
-  return `Routing order for ${role}: ${names.join(' → ')}; the first one the usage gate admits starts.`;
+  return t('tkplan.route', { role, names: names.join(' → ') });
 }
 
 /** The planning routing order of `nogg api routing`, or the fallback. */
 export function planningRoute(routing) {
-  return roleRoute(routing, 'planning', 'the planner');
+  return roleRoute(routing, 'planning', t('tkplan.thePlanner'));
 }
 
 /**
@@ -67,17 +68,16 @@ export function planningRoute(routing) {
  */
 export function accessLine(settings) {
   return asObject(settings).planning_access === 'full-access'
-    ? 'Access: FULL ACCESS (the trusted profile, --full-access). The planner acts on the ticket\'s text without asking first: '
-      + 'whoever wrote or edited this ticket can steer it. Confirm only if you trust everything in the ticket.'
-    : 'Access: default (the restricted profile; the planner asks before running commands).';
+    ? t('tkplan.accessFull')
+    : t('tkplan.accessDefault');
 }
 
 /** The planning lock line: who holds it, and that nothing starts while it is held. */
 export function lockLine(lock) {
   const l = asObject(lock);
-  if (!l.held) return 'The planning lock is free.';
-  const owner = typeof l.session === 'string' && l.session ? plainText(l.session, 120) : 'another session';
-  return `The planning lock is held by ${owner}: nothing will start; try again once it is free.`;
+  if (!l.held) return t('tkplan.lockFree');
+  const owner = typeof l.session === 'string' && l.session ? plainText(l.session, 120) : t('tkplan.anotherSession');
+  return t('tkplan.lockHeld', { owner });
 }
 
 /**
@@ -89,10 +89,10 @@ export function planConfirmation(ticket, board, routing) {
   const id = plainText(String(ticket?.id ?? ''), 64);
   const title = plainText(String(ticket?.title ?? ''), 120);
   return {
-    title: `Hand ${id} to a planner?`,
+    title: t('tkplan.title', { id }),
     lines: [
-      title ? `Ticket: ${title}` : null,
-      'Role: planner. It is told to read the ticket, plan it as an OpenSpec change and link the change to the ticket.',
+      title ? t('tkplan.ticket', { title }) : null,
+      t('tkplan.role'),
       planningRoute(routing),
       accessLine(asObject(board).settings),
       lockLine(asObject(board).planning_lock),
@@ -106,11 +106,11 @@ export function planProgress(action) {
   const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
   switch (a.state) {
     case 'cancelled': return '';
-    case 'running': return 'Starting the planner… this can take a minute.';
-    case 'done': return message ? `Done: ${message}.` : 'Done.';
-    case 'refused': return `Refused: ${message || a.code || 'nogg refused the action'}.`;
-    case 'failed': return `Failed: ${message || a.code || 'the action failed'}.`;
-    case 'error': return `Not sent: ${message || a.code || 'the Console refused the action'}.`;
+    case 'running': return t('tkplan.running');
+    case 'done': return message ? t('tkrel.doneWith', { message }) : t('tkrel.done');
+    case 'refused': return t('tkrel.refused', { message: message || a.code || t('tkrel.refusedReason') });
+    case 'failed': return t('tkrel.failed', { message: message || a.code || t('tkrel.failedReason') });
+    case 'error': return t('tkrel.error', { message: message || a.code || t('tkrel.errorReason') });
     default: return '';
   }
 }
@@ -140,7 +140,7 @@ export function planPanel(ticket) {
     validation: (() => {
       const v = asObject(rawIntegration.validation);
       return { status: v.status === 'recorded' ? 'recorded' : 'not_recorded',
-        evidence: typeof v.evidence === 'string' ? plainText(v.evidence, 240) : 'Validation evidence is not recorded.' };
+        evidence: typeof v.evidence === 'string' ? plainText(v.evidence, 240) : t('tkplan.noEvidence') };
     })(),
     baseRef: typeof rawIntegration.base_ref === 'string' ? plainText(rawIntegration.base_ref, 40) : 'origin/develop',
     baseCommit: typeof rawIntegration.base_commit === 'string' && /^[0-9a-f]{40,64}$/.test(rawIntegration.base_commit)

@@ -7,6 +7,7 @@
 import { el, clear } from './dom.js';
 import { chip, notice, table } from './components.js';
 import { plainText } from './ticket-format.js';
+import { message as t } from './messages.js';
 
 export const SECTION_ID = 'ticket-work-record';
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -15,14 +16,14 @@ const number = (value) => count(value).toLocaleString('en-US');
 
 /** Why a block shows no list, by its source state. */
 export const UNREAD = Object.freeze({
-  loading: 'Still loading.',
-  unavailable: 'Could not be read.',
-  absent: 'Not available here.',
+  loading: t('record.unread.loading'),
+  unavailable: t('record.unread.unavailable'),
+  absent: t('record.unread.absent'),
 });
 
 /** "1 h 05 min", "42 s": a duration as text. */
 export function durationText(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return 'Not recorded';
+  if (!Number.isFinite(seconds) || seconds < 0) return t('record.notRecorded');
   const whole = Math.round(seconds);
   if (whole < 60) return `${whole} s`;
   const minutes = Math.floor(whole / 60);
@@ -33,9 +34,9 @@ export function durationText(seconds) {
 /** The source line of a block: its state and the time of its read. */
 function sourceLine(block, what) {
   const state = ['fresh', 'partial', 'stale', 'unavailable', 'absent'].includes(block?.state) ? block.state : 'unavailable';
-  const at = typeof block?.as_of === 'string' ? ` at ${plainText(block.as_of, 40)}` : '';
-  const stale = state === 'stale' ? '; the data may be stale' : '';
-  return el('p', { class: 'work-record-source' }, chip({ text: state }), ` ${what}, read${at}${stale}.`);
+  const at = typeof block?.as_of === 'string' ? t('record.readAt', { at: plainText(block.as_of, 40) }) : '';
+  const stale = state === 'stale' ? t('record.mayBeStale') : '';
+  return el('p', { class: 'work-record-source' }, chip({ text: state }), t('record.sourceLine', { what, at, stale }));
 }
 
 function block(title, children) {
@@ -48,23 +49,23 @@ function unread(title, state, extra = null) {
 }
 
 export function commitsBlock(commits) {
-  const title = 'Commits';
+  const title = t('record.commits');
   if (!commits || commits.state === 'unavailable' || commits.state === 'absent' || !commits.totals) {
     return unread(title, commits?.state ?? 'unavailable');
   }
   const items = asArray(commits.items);
   const totals = commits.totals;
   const partial = commits.state === 'partial'
-    ? el('p', { class: 'detail-none' }, `Counted ${number(commits.counted)} of ${number(commits.total)} commits so far; press Refresh to count on.`)
+    ? el('p', { class: 'detail-none' }, t('record.partial', { counted: number(commits.counted), total: number(commits.total) }))
     : null;
   return block(title, [
-    sourceLine(commits, 'Git history'),
+    sourceLine(commits, t('record.gitHistory')),
     partial,
     items.length === 0
-      ? el('p', { class: 'detail-none' }, 'No commit subject carries this ticket\'s id.')
+      ? el('p', { class: 'detail-none' }, t('record.noCommits'))
       : table({
-        caption: 'Commits, oldest first',
-        head: ['SHA', 'Subject', 'Production lines', 'Test lines'],
+        caption: t('record.commitsCaption'),
+        head: ['SHA', t('record.subject'), t('record.productionLines'), t('record.testLines')],
         rows: [
           ...items.map((item) => [
             el('code', null, plainText(String(item.sha ?? ''), 12).slice(0, 12)),
@@ -72,69 +73,69 @@ export function commitsBlock(commits) {
             number(item.production_lines),
             number(item.test_lines),
           ]),
-          [`Total (${number(totals.commits)})`, '', number(totals.production_lines), number(totals.test_lines)],
+          [t('record.total', { count: number(totals.commits) }), '', number(totals.production_lines), number(totals.test_lines)],
         ],
       }),
   ]);
 }
 
 export function sessionsBlock(sessions) {
-  const title = 'Sessions on this host';
+  const title = t('record.sessions');
   if (!sessions || sessions.state === 'unavailable') return unread(title, 'unavailable');
   const items = asArray(sessions.items);
   if (sessions.state === 'absent' || items.length === 0) {
-    return unread(title, 'absent', 'No session record on this host. Session records are local to the host they ran on, so work from another machine is not listed here.');
+    return unread(title, 'absent', t('record.noSessions'));
   }
   return block(title, [
-    sourceLine(sessions, 'Session records'),
+    sourceLine(sessions, t('record.sessionRecords')),
     table({
-      caption: 'Sessions on this host',
-      head: ['Session', 'Agent', 'Model', 'Role', 'Started', 'Duration'],
+      caption: t('record.sessions'),
+      head: [t('record.session'), t('record.agent'), t('record.model'), t('record.role'), t('record.started'), t('record.duration')],
       rows: items.map((item) => [
         plainText(item.name ?? '', 100),
         plainText(item.agent ?? '—', 64),
         plainText(item.requested_model ?? '—', 100),
         plainText(item.role ?? '—', 32),
-        plainText(item.started_at ?? 'Not recorded', 40),
-        item.duration_word === 'Running' ? `Running (${durationText(item.duration_seconds)})`
-          : item.duration_word ? 'Not recorded' : durationText(item.duration_seconds),
+        plainText(item.started_at ?? t('record.notRecorded'), 40),
+        item.duration_word === 'Running' ? t('record.running', { duration: durationText(item.duration_seconds) })
+          : item.duration_word ? t('record.notRecorded') : durationText(item.duration_seconds),
       ]),
     }),
   ]);
 }
 
 export function tokensBlock(tokens) {
-  const title = 'Tokens';
+  const title = t('record.tokens');
   if (!tokens || tokens.state === 'unavailable') return unread(title, 'unavailable');
-  if (tokens.state === 'absent') return unread(title, 'absent', 'Not available here: this host has no token store.');
+  if (tokens.state === 'absent') return unread(title, 'absent', t('record.noTokenStore'));
   if (tokens.state === 'stale') {
-    return block(title, [sourceLine(tokens, 'Token store'),
-      el('p', { class: 'detail-none' }, 'The token store is busy; the data may be stale. Press Refresh to read again.')]);
+    return block(title, [sourceLine(tokens, t('record.tokenStore')),
+      el('p', { class: 'detail-none' }, t('record.tokenBusy'))]);
   }
   if (tokens.usage !== 'known' || !tokens.tokens) {
-    return block(title, [sourceLine(tokens, 'Token store'), el('p', { class: 'detail-none' }, 'No usage event')]);
+    return block(title, [sourceLine(tokens, t('record.tokenStore')), el('p', { class: 'detail-none' }, t('record.noUsage'))]);
   }
   const rows = Object.entries(tokens.tokens).map(([name, value]) => [plainText(name.replace(/_/g, ' '), 60), `${number(value)}${tokens.unknown ? ' +?' : ''}`]);
   return block(title, [
-    sourceLine(tokens, 'Token store'),
-    el('p', null, `Known from ${number(tokens.events)} usage event${count(tokens.events) === 1 ? '' : 's'}${tokens.unknown ? '; some counters are unknown (+?)' : ''}.`),
-    table({ caption: 'Known tokens', head: ['Counter', 'Known'], rows, rowHeader: true }),
+    sourceLine(tokens, t('record.tokenStore')),
+    el('p', null, t(count(tokens.events) === 1 ? 'work.knownFromOne' : 'work.knownFrom', { count: number(tokens.events), unknown: tokens.unknown ? t('record.someUnknown') : '' })),
+    table({ caption: t('record.knownTokens'), head: [t('record.counter'), t('record.known')], rows, rowHeader: true }),
   ]);
 }
 
 export function testsBlock(tests) {
-  const title = 'Test time';
+  const title = t('record.testTime');
   if (!tests || tests.state === 'unavailable') return unread(title, 'unavailable');
   const stages = asArray(tests.stages);
-  if (tests.state === 'absent' || stages.length === 0) return unread(title, 'absent', 'No test run is recorded for this ticket here.');
+  if (tests.state === 'absent' || stages.length === 0) return unread(title, 'absent', t('record.noTests'));
   return block(title, [
-    sourceLine(tests, 'Test run records'),
+    sourceLine(tests, t('record.testRecords')),
     table({
-      caption: 'Test seconds per stage',
-      head: ['Stage', 'Seconds', 'Runs'],
+      caption: t('record.testCaption'),
+      head: [t('record.stage'), t('record.seconds'), t('record.runs')],
       rowHeader: true,
       rows: stages.map((row) => [plainText(String(row.stage ?? ''), 16),
-        Number.isFinite(row.seconds) ? row.seconds.toFixed(1) : 'Not recorded', number(row.runs)]),
+        Number.isFinite(row.seconds) ? row.seconds.toFixed(1) : t('record.notRecorded'), number(row.runs)]),
     }),
   ]);
 }
@@ -142,12 +143,12 @@ export function testsBlock(tests) {
 /** The blocks of the Work record for one read state: `{loading: true}`, `{failure}` or `{data}`. */
 export function workRecordNodes(read) {
   if (!read || read.loading) {
-    return ['Commits', 'Sessions on this host', 'Tokens', 'Test time'].map((title) => unread(title, 'loading'));
+    return [t('record.commits'), t('record.sessions'), t('record.tokens'), t('record.testTime')].map((title) => unread(title, 'loading'));
   }
   if (read.failure || !read.data) {
-    return [notice({ kind: 'warning', title: 'The work record could not be read' },
-      el('p', null, plainText(read.failure ?? 'The Console did not send it.', 300)),
-      el('p', null, 'The ticket above is complete. Press Refresh to try again.'))];
+    return [notice({ kind: 'warning', title: t('record.failed') },
+      el('p', null, plainText(read.failure ?? t('record.notSent'), 300)),
+      el('p', null, t('record.failedHint')))];
   }
   const data = read.data;
   return [commitsBlock(data.commits), sessionsBlock(data.sessions), tokensBlock(data.tokens), testsBlock(data.tests)];
@@ -162,7 +163,7 @@ export function attachWorkRecord(container, read, isCurrent = () => true) {
   const section = el('section', { class: 'detail-section work-record', 'aria-labelledby': SECTION_ID, 'data-work-record': '' });
   const show = (state) => {
     clear(section);
-    section.append(el('h2', { id: SECTION_ID }, 'Work record'), ...workRecordNodes(state));
+    section.append(el('h2', { id: SECTION_ID }, t('record.heading')), ...workRecordNodes(state));
   };
   show({ loading: true });
   container.append(section);

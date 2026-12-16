@@ -5,92 +5,13 @@
 // `{ok: true, body}` or `{ok: false, status, code, text, body}`, with a sentence for the owner.
 
 import { createLineSplitter } from './planner-chat.js';
+import { message } from './messages.js';
 
 const BASE = '/api/v1/planner';
 
 /** What a refusal means to the owner, by its code; the server's own message is not shown raw. */
-export const REFUSAL_TEXT = Object.freeze({
-  owner_required: 'This device is not enrolled. Enrol it, or pair it with a code from a device that is.',
-  already_enrolled: 'This device is enrolled already.',
-  owner_ambiguous: 'This browser holds the keys of two owners. Clear its cookies for this Console, then pair it again.',
-  bad_code: 'That pairing code was used, has expired or was never issued. Make a new one on an enrolled device.',
-  too_many_attempts: 'Too many wrong pairing codes. Wait a minute, then try again.',
-  device_limit: 'This owner has the most devices it can pair. Revoke one first.',
-  owner_limit: 'This project has the most owners it can enrol.',
-  stale_version: 'This draft changed on another device. The page now shows the newer version; try again.',
-  stale_suggestion: 'This suggestion was prepared from an earlier plan. Review the saved versions before accepting sections.',
-  rebase_conflict: 'This section changed while the suggestion was being prepared. Review the owner text and suggestion before editing.',
-  comment_anchor_missing: 'That text no longer matches the comment anchor. Select the current text and add the comment again.',
-  bad_plan: 'The plan has an unsupported section or is too large.',
-  missing_evidence: 'A source ID in the plan is missing from Sources. Attach the evidence again before saving.',
-  unknown_revision: 'That plan revision is no longer available.',
-  unknown_proposal: 'That plan suggestion is no longer available.',
-  unknown_draft: 'There is no such draft for this owner.',
-  consent_required: 'Confirm that this exact brief may leave the private chat first.',
-  digest_mismatch: 'The plan changed since you reviewed it. Review the fresh preview and confirm again.',
-  target_mismatch: 'The preview was made for another ticket. Review it again.',
-  project_mismatch: 'This preview was made for another project.',
-  scope_blocked: 'The preview still has open issues. Resolve them before handing it over.',
-  no_revision: 'Save a plan revision before handing it over.',
-  brief_too_large: 'The brief is too large to hand over. Narrow the scope.',
-  idempotency_conflict: 'This confirmation was already used for another preview. Confirm the current one again.',
-  unknown_receipt: 'That hand-over is no longer available.',
-  bad_title: 'A title is 1 to 120 characters of text.',
-  draft_limit: 'This owner has the most drafts it can keep.',
-  project_mismatch: 'The planner state on the host belongs to another project, so nothing is shown.',
-  state_too_new: 'The planner state was written by a newer Console. Update this one to read it.',
-  state_unsafe: 'The planner state on the host is not private, so nothing is shown. Ask the operator to check it.',
-  login_required: 'Your login has ended. Log in again with a new link from `nogg console login`.',
-  unavailable: 'The planning chat is not available on this host right now.',
-  turn_running: 'This chat already has an answer running. Stop it or wait for it.',
-  too_many_turns: 'Two planning answers are already running for you. Wait for one to finish.',
-  planner_busy: 'The planner is busy with other planning answers right now. Try again in a moment.',
-  model_unavailable: 'That model is not offered for planning on this host. Pick another one.',
-  too_large: 'That message is too long to send.',
-  no_turn: 'That answer has already finished.',
-  question_open: 'Answer the open question or choose Decide later before the next one.',
-  no_answer: 'Pick a suggestion or write your own answer; nothing is answered by default.',
-  interview_full: 'The interview record is full. You can still switch the view, leave a question for later or reopen one, but not ask, answer or revise.',
-  contradiction: 'This answer contradicts an earlier decision. Revise that one, or confirm that this one replaces it.',
-  advice_only: 'A suggestion is advice only; only you can answer.',
-  already_answered: 'This question has an answer already; revise it instead.',
-  bad_language: 'A language is a tag such as en, de or pt-BR.',
-  request_mismatch: 'That message was already sent with other text. Reload the chat and send it again.',
-  turn_unknown: 'The last reply was interrupted and may have finished. Resolve it before you send again.',
-  nothing_unresolved: 'That reply needs nothing more.',
-  model_pinned: 'This chat continues with the client and model it started with. Fork it to use another one.',
-  consent_required: 'Confirm the model, the context it carries and the possible charges before forking.',
-  chat_full: 'This chat holds the most messages it can. Fork it to continue.',
-  preview_stale: 'The chat changed since the preview. Check the new preview before deleting.',
-  deleted: 'This chat was deleted permanently.',
-  busy: 'This chat is being changed on another device. Try again in a moment.',
-  // Attachments (TASK-NCW-010).
-  attachment_limit: 'This draft holds the most attachments it can (10). Remove one first.',
-  bad_name: 'That file name cannot be used. Rename the file without slashes or special characters.',
-  unsupported_type: 'Only text (.txt), Markdown (.md), PDF, PNG and JPEG files can be attached.',
-  type_mismatch: 'That file is not what its name says. Check the file and its extension.',
-  active_content: 'That PDF contains scripts, actions, forms, embedded files or a password. Print it to a plain PDF or attach its text.',
-  image_invalid: 'That image is damaged, uses an unknown feature or is larger than 16384 pixels a side.',
-  empty: 'That file is empty.',
-  unreadable: 'That file could not be read.',
-  digest_mismatch: 'The file changed while it was uploaded. Upload it again.',
-  chunk_gap: 'Part of the upload went missing. Upload the file again.',
-  chunk_conflict: 'Part of the upload arrived twice with different content. Upload the file again.',
-  unknown_upload: 'That upload expired. Upload the file again.',
-  upload_incomplete: 'The upload did not finish. Upload the file again.',
-  unknown_attachment: 'That attachment was removed already.',
-  unknown_record: 'That project record no longer exists. Refresh the list.',
-  bad_path: 'Only a plain path inside the project can be attached.',
-  private_path: 'That path is private and is never given to the planner.',
-  not_found: 'There is no such file at the current commit.',
-  not_text: 'That entry is not a text file (a link, a submodule or a binary file).',
-  bad_range: 'Those lines are not in the file.',
-  metering_missing: 'This provider cannot report reliable spend, so no cost-bounded request was sent.',
-  deep_confirmation_required: 'Confirm the Deep research ceilings separately before it starts.',
-  spend_ceiling_required: 'Set a maximum spend before choosing Deep research.',
-  opt_in_required: 'Opt in to Auto for this comparison before previewing public queries.',
-  call_limit: 'The comparison reached its aggregate call ceiling. Saved findings remain available.',
-});
+const REFUSAL_CODES = Object.freeze(['owner_required', 'already_enrolled', 'owner_ambiguous', 'bad_code', 'too_many_attempts', 'device_limit', 'owner_limit', 'stale_version', 'stale_suggestion', 'rebase_conflict', 'comment_anchor_missing', 'bad_plan', 'missing_evidence', 'unknown_revision', 'unknown_proposal', 'unknown_draft', 'consent_required', 'digest_mismatch', 'target_mismatch', 'project_mismatch', 'scope_blocked', 'no_revision', 'brief_too_large', 'idempotency_conflict', 'unknown_receipt', 'bad_title', 'draft_limit', 'state_too_new', 'state_unsafe', 'login_required', 'unavailable', 'turn_running', 'too_many_turns', 'planner_busy', 'model_unavailable', 'too_large', 'no_turn', 'question_open', 'no_answer', 'interview_full', 'contradiction', 'advice_only', 'already_answered', 'bad_language', 'request_mismatch', 'turn_unknown', 'nothing_unresolved', 'model_pinned', 'chat_full', 'preview_stale', 'deleted', 'busy', 'attachment_limit', 'bad_name', 'unsupported_type', 'type_mismatch', 'active_content', 'image_invalid', 'empty', 'unreadable', 'chunk_gap', 'chunk_conflict', 'unknown_upload', 'upload_incomplete', 'unknown_attachment', 'unknown_record', 'bad_path', 'private_path', 'not_found', 'not_text', 'bad_range', 'metering_missing', 'deep_confirmation_required', 'spend_ceiling_required', 'opt_in_required', 'call_limit']);
+export const REFUSAL_TEXT = Object.freeze(Object.fromEntries(REFUSAL_CODES.map((code) => [code, message(`refusal.${code}`)])));
 
 /** What the Console accepts as an attachment, checked in the browser before anything is sent. */
 export const ATTACH_LIMITS = Object.freeze({ fileBytes: 5 * 1024 * 1024, attachments: 10, extensions: Object.freeze(['txt', 'text', 'md', 'markdown', 'pdf', 'png', 'jpg', 'jpeg']) });
@@ -101,7 +22,7 @@ export function fileProblem(file, attached = 0) {
   if (attached >= ATTACH_LIMITS.attachments) return REFUSAL_TEXT.attachment_limit;
   if (!ext || !ATTACH_LIMITS.extensions.includes(ext)) return REFUSAL_TEXT.unsupported_type;
   if (!(file.size > 0)) return REFUSAL_TEXT.empty;
-  if (file.size > ATTACH_LIMITS.fileBytes) return `That file is ${(file.size / 1048576).toFixed(1)} MiB; a file is at most 5 MiB.`;
+  if (file.size > ATTACH_LIMITS.fileBytes) return message('refusal.fileTooLarge', { size: (file.size / 1048576).toFixed(1) });
   return null;
 }
 
@@ -118,9 +39,9 @@ export function plannerClient(fetchFn) {
     }
     if (response.status >= 200 && response.status < 300 && body && typeof body === 'object') return { ok: true, body };
     const code = typeof body?.error?.code === 'string' ? body.error.code : 'failed';
-    return { ok: false, status: response.status, code, body, text: REFUSAL_TEXT[code] ?? `The Console answered ${response.status}.` };
+    return { ok: false, status: response.status, code, body, text: REFUSAL_TEXT[code] ?? message('refusal.answered', { status: response.status }) };
   }
-  const unreachable = { ok: false, status: 0, code: 'unreachable', body: null, text: 'The Console did not answer.' };
+  const unreachable = { ok: false, status: 0, code: 'unreachable', body: null, text: message('refusal.unreachable') };
 
   async function get(path) {
     try {
@@ -141,7 +62,7 @@ export function plannerClient(fetchFn) {
         body: JSON.stringify(body),
       }));
     } catch {
-      if (signal?.aborted) return { ok: false, status: 0, code: 'cancelled', body: null, text: 'Public research was cancelled.' };
+      if (signal?.aborted) return { ok: false, status: 0, code: 'cancelled', body: null, text: message('refusal.cancelled') };
       return unreachable;
     }
   }
@@ -208,7 +129,7 @@ export function plannerClient(fetchFn) {
       }
       return { ok: true };
     } catch {
-      return { ...unreachable, code: 'interrupted', text: 'The connection to the Console was lost during the answer.' };
+      return { ...unreachable, code: 'interrupted', text: message('refusal.interrupted') };
     }
   }
 

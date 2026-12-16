@@ -5,6 +5,7 @@
 // browser never causes a process. Every agent string goes in as text (dom.js), never as markup.
 // Below the groups, "What each agent may do" shows /api/v1/capabilities (TASK-PPR-001): per agent
 // the isolation answer in words and the answers that are not `yes` with their enforcing control.
+import { newIdeaAction } from '../onboarding.js';
 import { registerView } from '../router.js';
 import { DEFAULT_LOCALE, message, relativeAgeText, statusMessage } from '../messages.js';
 import { createLiveClient } from '../live.js';
@@ -39,9 +40,9 @@ function card(session, nowMs, { nested = false } = {}) {
   const ended = sessionState(session) === 'ended';
   const age = formatAge(ended ? session.ended_at : session.started_at, nowMs);
   const facts = [
-    session.backend ? `on ${session.backend}` : null,
+    session.backend ? message('agents.on', { backend: session.backend }) : null,
     workId(session) || null,
-    age ? (ended ? `ended ${age} ago` : `up ${age}`) : null,
+    age ? (ended ? message('agents.endedAgo', { age }) : message('agents.up', { age })) : null,
   ].filter(Boolean);
   return cardBox({ nested, class: 'session-card' },
     el('div', { class: 'card-head' },
@@ -168,7 +169,8 @@ export function agentsNodes(answer, nowMs) {
   if (isEmpty(answer.data) && !(answer.loops?.loops?.length > 0)) {
     nodes.push(emptyState({
       title: message('work.noAgent'),
-      text: message('work.noAgentsText'),
+      text: message('work.noAgentsAction'),
+      action: newIdeaAction(),
       hint: 'nogg session launch',
     }));
     return [...nodes, capabilitiesSection(answer.capabilities)].filter(Boolean);

@@ -188,7 +188,7 @@ export function columnsNodes(tickets, onPick, onAct = null, progress = null) {
     el('h2', { id: `column-${column.status}`, class: 'group-title' }, column.title,
       badge(column.tickets.length)),
     column.tickets.length === 0
-      ? el('p', { class: 'group-empty' }, message('work.none'))
+      ? el('p', { class: 'group-empty' }, message('work.none'), ...(column.status === 'open' ? [' ', el('a', { href: '#/planner/new' }, message('idea.title'))] : []))
       : el('div', { class: 'ticket-cards' }, column.tickets.map((ticket) => card(ticket, { column: column.tickets, onAct, progress: progress?.get(ticket.id) ?? null }))))));
   const scrollHint = el('p', { class: 'board-scroll-hint' }, message('board.scroll'));
   return [strip, scrollHint, grid];

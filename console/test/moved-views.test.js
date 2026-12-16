@@ -176,3 +176,33 @@ test('The active phone tab is distinguishable', () => {
   assert.match(phoneRules(), /\.settings-tabs \.ds-tab\[aria-current="page"\] \{[^}]*border-bottom-color: currentColor/, 'the current tab is underlined on a phone');
   assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'components.css'), 'utf8'), /\.ds-tab\[aria-current="page"\] \{[^}]*font-weight: var\(--weight-bold\)/, 'and bold');
 });
+
+// TASK-CAX-009: a starter idea of Ideen only fills the idea field.
+test('a starter idea fills the field and creates nothing', async () => {
+  const { newIdeaNodes } = await import('../web/views/planner.js');
+  const { STARTER_IDEAS, starterText } = await import('../web/onboarding.js');
+  const calls = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => { calls.push(['fetch', ...args]); return response(500, {}); };
+  try {
+    const typed = [];
+    const node = newIdeaNodes({ idea: '', enrolled: true, starters: true }, {
+      input: (text) => typed.push(text), plan: () => calls.push(['plan']), ticket: () => calls.push(['ticket']),
+    });
+    const starters = findAll(node, (n) => hasClass(n, 'starter-pick'));
+    assert.equal(starters.length, 3);
+    assert.equal(STARTER_IDEAS.length, 3);
+    const list = findAll(node, (n) => n.getAttribute('data-starter') !== null);
+    assert.ok(list.every((li) => /Fertig, wenn: /.test(textOf(li))), 'each starter names its acceptance check');
+    const field = findAll(node, (n) => n.tag === 'textarea')[0];
+    for (const listener of starters[1].listeners.click) listener({});
+    assert.equal(field.value, starterText(STARTER_IDEAS[1]));
+    assert.match(field.value, /Fertig, wenn: /);
+    assert.deepEqual(typed, [field.value], 'the caller keeps the filled text');
+    assert.deepEqual(calls, [], 'no draft, no ticket and no request');
+    const plan = findAll(node, (n) => hasClass(n, 'new-idea-plan'))[0];
+    assert.equal(plan.disabled, false, 'the owner may now choose what happens with it');
+  } finally {
+    globalThis.fetch = oldFetch;
+  }
+});

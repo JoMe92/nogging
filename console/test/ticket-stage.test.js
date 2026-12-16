@@ -109,7 +109,7 @@ test('the card says where the next step is, or what it waits for', () => {
 
 test('the labels are in one vocabulary and say what moving a card does', () => {
   assert.deepEqual(TECHNICAL_FILTER.map((o) => o.value), ['ticket', 'all', 'execution']);
-  assert.match(BOARD_NOTES.moving, /never starts a planner or a Lead/);
-  assert.match(BOARD_NOTES.rank, /Priority \(P0 to P4\) is the execution priority/);
-  assert.match(BOARD_NOTES.routine, /no plan, release or review step/);
+  assert.match(BOARD_NOTES.moving, /startet weder eine Planung noch einen Lead/);
+  assert.match(BOARD_NOTES.rank, /Priorität \(P0 bis P4\) ist die Ausführungspriorität/);
+  assert.match(BOARD_NOTES.routine, /ohne Plan, Freigabe oder Prüfung/);
 });

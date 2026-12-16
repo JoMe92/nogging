@@ -9,7 +9,8 @@ import { el, clear } from '../dom.js';
 import {
   button, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel, row, textarea, time,
 } from '../components.js';
-import { ideaRequests, ideaTitle, leaveForTicket } from '../new-idea.js';
+import { cleanPrefill, ideaRequests, ideaTitle, leaveForTicket } from '../new-idea.js';
+import { loadGuide, localStore, starterNodes } from '../onboarding.js';
 import { composerKeeper } from '../planner-resume.js';
 import { deviceLabel, plannerClient } from '../planner-client.js';
 import { readJson } from '../ticket-read.js';
@@ -52,11 +53,11 @@ export function enrolNodes({ problem = null, onEnrol, onPair }) {
  * reports the text (`on.input`); a draft or the New ticket form follows only a press. A device that
  * is not enrolled gets the enrol and pair controls inside the form, and the planner choice waits
  * for them; the field keeps what was typed because the caller paints it from its own state.
- * @param {{idea?: string, enrolled: boolean, busy?: boolean}} state
+ * @param {{idea?: string, enrolled: boolean, busy?: boolean, starters?: boolean}} state
  * @param {{input: (text: string) => void, plan: (text: string) => void, ticket: (text: string) => void,
  *          onEnrol?: () => void, onPair?: (code: string) => void}} on
  */
-export function newIdeaNodes({ idea = '', enrolled, busy = false }, on) {
+export function newIdeaNodes({ idea = '', enrolled, busy = false, starters = false }, on) {
   const text = textarea({ name: 'idea', rows: '4', value: idea });
   text.value = idea; // as text, never as markup
   const plan = button({ label: message('idea.plan'), variant: 'primary', class: 'new-idea-plan', on: { click: () => on.plan(text.value) } });
@@ -67,9 +68,12 @@ export function newIdeaNodes({ idea = '', enrolled, busy = false }, on) {
   };
   sync();
   text.addEventListener('input', () => { on.input(text.value); sync(); });
+  // A starter idea only fills the field, as text; the owner still chooses what happens with it.
+  const pick = (raw) => { const idea = cleanPrefill(raw); text.value = idea; on.input(idea); sync(); text.focus?.(); };
   return panel({ title: message('idea.title'), class: 'new-idea' },
     field({ id: 'new-idea-text', label: message('idea.field'), hint: message('idea.hint'), control: text }),
     el('div', { class: 'ds-actions' }, plan, ticket),
+    starters ? starterNodes({ onPick: pick }) : null,
     enrolled ? null : el('div', { class: 'new-idea-enrol' },
       el('p', null, message('idea.enrolFirst')),
       ...enrolPanels({ onEnrol: on.onEnrol, onPair: on.onPair })));
@@ -215,7 +219,10 @@ registerView('planner', {
     const paintList = async () => {
       const [list, retention] = await Promise.all([api.list({ q: state.query, archived: state.archived }), api.retention()]);
       if (!list.ok) return list.code === 'owner_required' ? start() : fail(list);
-      show([...listNodes({ list: list.body, ...state, top: ideaNode(true) }, listOn),
+      const drafts = (list.body?.drafts?.length ?? 0) > 0 || Boolean(state.query) || state.archived;
+      const guide = await guideFor(drafts);
+      const [heading, ...rest] = listNodes({ list: list.body, ...state, top: ideaNode(true) }, listOn);
+      show([heading, guide, ...rest,
         retention.ok ? retentionNodes({ retention: retention.body.retention }, listOn) : null]);
     };
 
@@ -254,12 +261,19 @@ registerView('planner', {
         window.location.hash = '#/board';
       },
     });
-    const ideaNode = (enrolled) => newIdeaNodes({ idea: state.idea, enrolled, busy: state.busy }, ideaOn(enrolled));
+    const ideaNode = (enrolled, starters = true) => newIdeaNodes({ idea: state.idea, enrolled, busy: state.busy, starters }, ideaOn(enrolled));
+    // The five-step guide, while the project has no human ticket and the owner no draft.
+    const guideFor = (drafts) => loadGuide({
+      readTickets: async () => (await readJson('/api/v1/tickets')).body?.data ?? null,
+      readDrafts: () => ({ ok: true, body: { drafts: drafts ? [null] : [] } }),
+      storage: localStore(),
+    });
     const start = async () => {
       const owner = await api.owner();
       if (!owner.ok) return fail(owner);
       if (!owner.body.enrolled) {
-        return show([pageHeading(message('nav.planner')), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null, ideaNode(false)]);
+        return show([pageHeading(message('nav.planner')), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
+          await guideFor(false), ideaNode(false)]);
       }
       if (!params.id) return paintList();
       const one = await api.get(params.id);

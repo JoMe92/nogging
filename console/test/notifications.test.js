@@ -4,6 +4,7 @@
 // CSRF check and a stub push service in place of the outbound HTTPS request; nothing sleeps.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { message } from '../web/messages.js';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createPublicKey, verify } from 'node:crypto';
@@ -355,18 +356,18 @@ test('a push shows a German count from the counts-only summary, or the generic t
   const ok = (body) => async () => ({ ok: true, json: async () => body });
   let worker = pushWorker(ok({ needs_you: 3, info: 2 }));
   await worker.fire('push', { data: null });
-  assert.equal(worker.shown[0].title, 'Wartet auf dich: 3');
+  assert.equal(worker.shown[0].title, message('notify.push.count', { count: 3 }), 'the message table\'s text');
   assert.equal(worker.shown[0].options.actions, undefined, 'no action buttons');
   assert.deepEqual(worker.fetched[0][0], '/api/v1/planner/owner/notifications/summary');
   worker = pushWorker(ok({ needs_you: 0, info: 2 }));
   await worker.fire('push');
-  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging');
+  assert.equal(worker.shown[0].title, message('notify.push.generic'));
   worker = pushWorker(async () => { throw new TypeError('offline'); });
   await worker.fire('push');
-  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging', 'unreachable: the generic text');
+  assert.equal(worker.shown[0].title, message('notify.push.generic'), 'unreachable: the generic text');
   worker = pushWorker(async () => ({ ok: false, json: async () => ({}) }));
   await worker.fire('push');
-  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging', 'login expired: the generic text');
+  assert.equal(worker.shown[0].title, message('notify.push.generic'), 'login expired: the generic text');
   let closed = 0;
   await worker.fire('notificationclick', { notification: { close: () => { closed += 1; } }, action: '' });
   assert.equal(closed, 1);

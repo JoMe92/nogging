@@ -67,11 +67,11 @@ test('the panel sends guidance and stop only for the previewed target and tree',
     worktree: { state: 'dirty', paths: ['src/change.js'], fingerprint: 'b'.repeat(64) } });
   const input = find(root, (node) => node.tag === 'textarea');
   input.value = 'finish this task';
-  const guide = find(root, (node) => node.tag === 'button' && textOf(node) === 'Review and send guidance');
+  const guide = find(root, (node) => node.tag === 'button' && textOf(node) === 'Hinweis prüfen und senden');
   await guide.listeners.click[0]();
   assert.deepEqual(calls[0].fields, { action: 'steer', session: 'sf-lead-a', instance: 'a'.repeat(16),
     bead: 'SPEC-abc', task: 'TASK-NCW-025', confirmed: true, text: 'finish this task' });
-  const stop = find(root, (node) => node.tag === 'button' && textOf(node) === 'Review and stop Lead');
+  const stop = find(root, (node) => node.tag === 'button' && textOf(node) === 'Lead prüfen und stoppen');
   await stop.listeners.click[0]();
   assert.equal(calls[1].name, 'session.intervene');
   assert.deepEqual(calls[1].fields, { action: 'stop', session: 'sf-lead-a', instance: 'a'.repeat(16),
@@ -85,8 +85,8 @@ test('the intervention panel is absent without a current authorized action and v
     worktree: { state: 'clean', paths: [], fingerprint: 'b'.repeat(64) } });
   assert.equal(panel.node.hidden, false);
   assert.ok(find(panel.node, (node) => node.tag === 'summary'), 'secondary action explanations can be opened by keyboard');
-  assert.ok(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Review and send guidance'));
-  assert.ok(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Review and stop Lead'));
+  assert.ok(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Hinweis prüfen und senden'));
+  assert.ok(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Lead prüfen und stoppen'));
   panel.update({ active: false, reason: 'unknown_ownership' });
   assert.equal(panel.node.hidden, true);
 });
@@ -106,7 +106,7 @@ test('scope handoff confirms and creates a private draft with only Bead and task
     worktree: { state: 'clean', paths: [], fingerprint: 'b'.repeat(64) } });
   const input = find(root, (node) => node.tag === 'textarea');
   input.value = 'private agent text must not be copied';
-  const button = find(root, (node) => node.tag === 'button' && textOf(node) === 'Create Planner draft for scope decision');
+  const button = find(root, (node) => node.tag === 'button' && textOf(node) === 'Planer-Entwurf für eine Umfangsentscheidung anlegen');
   await button.listeners.click[0]();
   assert.deepEqual(confirmed, [{ ok: true, bead: 'SPEC-abc', task: 'TASK-NCW-025', title: 'SPEC-abc TASK-NCW-025' }]);
   assert.deepEqual(made, [{ title: 'SPEC-abc TASK-NCW-025', requestId: 'e'.repeat(32) }]);

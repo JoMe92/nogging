@@ -200,3 +200,24 @@ test('The Agents page says what is active now and what is history', async () => 
   const summaries = findAll(live, (node) => node.tag === 'summary').map(textOf);
   assert.ok(summaries.length > 0 && summaries.every((text) => /^Verlauf: in den letzten 24 Stunden beendet \(\d+\), derzeit nicht aktiv$/.test(text)), summaries.join('|'));
 });
+
+// TASK-CAX-009: an empty state offers the Console action that fills it; the command waits folded.
+test('the Agents empty state offers Neue Idee and keeps the command in the collapsed detail', async () => {
+  const { FakeNode, find, findAll, textOf } = await import('./helpers/fake-dom.js');
+  FakeNode.prototype.querySelector = function querySelector() { return null; };
+  const { agentsNodes } = await import('../web/views/agents.js');
+  const empty = { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] };
+  const nodes = agentsNodes({ fetched_at: '2026-12-08T11:59:30Z', stale: false, error: null, data: empty }, NOW);
+  const state = find(nodes, (node) => /ds-state-empty/.test(node.className));
+  const action = find(state, (node) => node.tag === 'a');
+  assert.equal(textOf(action), 'Neue Idee');
+  assert.equal(action.getAttribute('href'), '#/planner/new', 'a link to the form, never a start');
+  const detail = find(state, (node) => node.tag === 'details');
+  assert.ok(detail, 'the command sits in a details element');
+  assert.equal(detail.getAttribute('open'), null, 'collapsed by default');
+  assert.equal(textOf(find(detail, (node) => node.tag === 'summary')), 'Im Terminal');
+  const codes = findAll(state, (node) => node.tag === 'code');
+  assert.deepEqual(codes.map(textOf), ['nogg session launch']);
+  assert.ok(codes.every((code) => findAll(detail, (node) => node === code).length === 1), 'no command outside the detail');
+  assert.doesNotMatch(textOf(state), /Starte einen Agenten mit$/);
+});

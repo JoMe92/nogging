@@ -64,15 +64,15 @@ test('A report listed twice is one report, and groups hold what the server group
   const model = buildInbox(reply([item(), item(), blocked(), item({ kind: 'bead-blocked', ref: 'SPEC-w', group: 'watch', risk: 'low', level: 'watch' })]), emptyStore(), NOW);
   assert.deepEqual(model.groups.map((group) => [group.id, group.rows.length]), [['decision', 1], ['review', 0], ['problem', 1], ['watch', 1]]);
   assert.equal(model.groups[1].empty, 'Nichts wartet auf deine Prüfung.');
-  assert.match(model.summary, /^Waiting for you: 1 decision, 1 problem, 1 to watch\.$/);
+  assert.match(model.summary, /^Wartet auf dich: 1 Entscheidung, 1 Problem, 1 zum Beobachten\.$/);
 });
 
 test('Age comes from the evidence; with none it comes from the first reading; with neither it is unknown', () => {
   const store = read(emptyStore(), reply([item({ since: null, observation: '' })]), NOW - 3 * HOUR);
   const [row] = rowsOf(buildInbox(reply([item({ since: null, observation: '' })]), store, NOW));
-  assert.equal(row.ageText, 'first seen 3 h ago');
-  assert.equal(rowsOf(buildInbox(reply([item({ since: null, observation: '' })]), emptyStore(), NOW))[0].ageText, 'unknown');
-  assert.equal(rowsOf(buildInbox(reply([item({ since: ago(2) })]), emptyStore(), NOW))[0].ageText, '2 h ago');
+  assert.equal(row.ageText, 'zuerst gesehen vor 3 h');
+  assert.equal(rowsOf(buildInbox(reply([item({ since: null, observation: '' })]), emptyStore(), NOW))[0].ageText, 'unbekannt');
+  assert.equal(rowsOf(buildInbox(reply([item({ since: ago(2) })]), emptyStore(), NOW))[0].ageText, 'vor 2 h');
 });
 
 test('An old report is one step more urgent, a high one and a watch item are not, and the order is urgency then age', () => {
@@ -90,9 +90,9 @@ test('An old report is one step more urgent, a high one and a watch item are not
 
 test('Each report names source, impact, explanation, recommendation, affected work and safe actions', () => {
   const [row] = rowsOf(buildInbox(reply([item()]), emptyStore(), NOW));
-  assert.equal(row.sourceText, 'Pull request checks');
+  assert.equal(row.sourceText, 'Pull-Request-Prüfungen');
   assert.deepEqual(row.affected, [{ label: 'SPEC-ab12', href: '#/ticket/SPEC-ab12' }]);
-  assert.deepEqual(row.actions, [{ label: 'Open delivery', href: '#/cockpit/delivery' }, { label: 'Open the pull request', href: 'https://github.com/o/r/pull/12' }]);
+  assert.deepEqual(row.actions, [{ label: 'Open delivery', href: '#/cockpit/delivery' }, { label: 'Pull Request öffnen', href: 'https://github.com/o/r/pull/12' }]);
   const unsafe = rowsOf(buildInbox(reply([item({ target: { kind: 'console', href: 'javascript:alert(1)' }, resolution: { label: 'Go', target: { kind: 'console', href: '//evil.example/x' }, instruction: null },
     affected: [{ label: 'X', href: 'https://evil.example' }] })]), emptyStore(), NOW))[0];
   assert.deepEqual(unsafe.actions, []);
@@ -117,9 +117,9 @@ test('A source that cannot be read keeps its last known report, marked stale, an
   const model = buildInbox(down, store, NOW);
   const kept = rowsOf(model).find((row) => row.kind === 'session-blocked');
   assert.equal(kept.stale, true);
-  assert.match(kept.staleText, /Sessions could not be read\. Last known since 2 h ago; it is not confirmed\./);
+  assert.match(kept.staleText, /Sitzungen konnten nicht gelesen werden\. Zuletzt bekannt vor 2 h; das ist nicht bestätigt\./);
   assert.equal(rowsOf(model).find((row) => row.kind === 'ci-failing').stale, false);
-  assert.match(model.unavailable, /Could not read Sessions; their reports stay as last known and are marked stale\./);
+  assert.match(model.unavailable, /Sitzungen konnten nicht gelesen werden; ihre Berichte bleiben auf dem letzten Stand und sind als veraltet markiert\./);
 });
 
 test('A stale or failed feed marks every report and changes no state; a cut-off list changes none either', () => {
@@ -129,12 +129,12 @@ test('A stale or failed feed marks every report and changes no state; a cut-off 
   }
   const model = buildInbox(reply([item()], { stale: true }), first, NOW);
   assert.ok(rowsOf(model).every((row) => row.stale), 'the last good list is shown as stale');
-  assert.match(model.freshness.text, /the last refresh failed/);
+  assert.match(model.freshness.text, /die letzte Aktualisierung ist fehlgeschlagen/);
   const cut = reply([item()], {}, { total: 5 });
   assert.deepEqual(read(first, cut).history, [], 'an item missing from a cut-off list is not resolved');
-  assert.match(rowsOf(buildInbox(cut, read(first, cut), NOW)).find((row) => row.kind === 'session-blocked').staleText, /The list was cut off\./);
+  assert.match(rowsOf(buildInbox(cut, read(first, cut), NOW)).find((row) => row.kind === 'session-blocked').staleText, /Die Liste wurde abgeschnitten\./);
   assert.equal(buildInbox(null, first, NOW).rows.length, 2, 'no reading at all still shows what was last known');
-  assert.match(buildInbox(null, first, NOW).rows[0].staleText, /has not been read yet/);
+  assert.match(buildInbox(null, first, NOW).rows[0].staleText, /wurde noch nicht gelesen/);
 });
 
 // ---- small: history -----------------------------------------------------------------------------------------
@@ -152,7 +152,7 @@ test('A fact its source stops reporting is resolved, a worker that moved on is l
   assert.equal(again.seen['ci-failing/pr-12'].firstSeen, new Date(NOW - HOUR).toISOString(), 'the new observation is a new report');
   const entries = buildInbox(reply([]), store, NOW).history;
   assert.deepEqual(entries.map((entry) => entry.stateText).sort(), ['Erledigt', 'Spätere Aktivität']);
-  assert.match(entries.find((entry) => entry.state === 'activity').note, /not marked resolved/);
+  assert.match(entries.find((entry) => entry.state === 'activity').note, /nicht als erledigt markiert/);
   assert.match(entries.find((entry) => entry.state === 'resolved').note, /nichts beantwortet/);
 });
 
@@ -185,12 +185,12 @@ test('Deferring hides a report until its time, then it comes back as a reminder;
   assert.deepEqual(model.deferred.map((row) => row.key), ['ci-failing/pr-12']);
   assert.equal(model.deferred[0].deferredUntil, new Date(NOW + 4 * HOUR).toISOString());
   assert.equal(model.counts.problem, 0);
-  assert.match(model.summary, /1 report is deferred\./);
+  assert.match(model.summary, /1 Bericht ist zurückgestellt\./);
   model = buildInbox(reply([item(), blocked()]), store, NOW + 5 * HOUR);
   assert.deepEqual(model.deferred, []);
   const back = rowsOf(model).find((row) => row.key === 'ci-failing/pr-12');
   assert.equal(back.reminder, true);
-  assert.match(back.reminderText, /the time is up/);
+  assert.match(back.reminderText, /die Zeit ist um/);
   store = restore(defer(read(emptyStore(), reply([item()]), NOW), 'ci-failing/pr-12', '1d', NOW), 'ci-failing/pr-12');
   assert.deepEqual(store.deferred, {});
   assert.equal(restore(store, 'ci-failing/pr-12'), store);
@@ -266,7 +266,7 @@ test('A session that becomes active after a blocker keeps its report inspectable
   assert.deepEqual(model.history.map((entry) => [entry.key, entry.stateText]), [['session-blocked/sf-lead-a', 'Spätere Aktivität']]);
   const stale = rowsOf(model).find((row) => row.kind === 'ci-failing');
   assert.equal(stale.stale, true);
-  assert.match(stale.staleText, /Pull request checks could not be read/);
+  assert.match(stale.staleText, /Pull-Request-Prüfungen konnten nicht gelesen werden/);
   store = defer(store, 'ci-failing/pr-12', '1h', NOW);
   assert.equal(findReport(buildInbox(body, store, NOW), 'ci-failing', 'pr-12').where, 'deferred', 'a deferred report is still inspectable');
   assert.equal(findReport(buildInbox(body, store, NOW), 'session-blocked', 'sf-lead-a').where, 'history');
@@ -287,7 +287,7 @@ test('The shared feed keeps the last good answer and the Inbox shows it as stale
   assert.equal(state.failure, 'The Console did not answer.');
   const model = buildInbox(state.reply, read(emptyStore(), state.reply, NOW, state.failure), NOW, { failure: state.failure });
   assert.ok(rowsOf(model).every((row) => row.stale));
-  assert.match(model.freshness.text, /the last refresh failed/);
+  assert.match(model.freshness.text, /die letzte Aktualisierung ist fehlgeschlagen/);
 });
 
 // ---- TASK-NCW-024: answering a blocked Lead from its report ----
@@ -345,7 +345,7 @@ test('an unreadable question offers nothing to send, and the read never throws',
   const node = slots.nodeFor(row);
   await settle();
   assert.equal(find(node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
-  assert.match(textOf(node), /could not be read/);
+  assert.match(textOf(node), /ließ sich gerade nicht lesen/);
   const urls = [];
   const ok = await readQuestion('sf-lead-a', async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => ({ data: QUESTION }) }; });
   assert.deepEqual([urls, ok], [['/api/v1/sessions/sf-lead-a/question'], { data: QUESTION }]);

@@ -180,10 +180,10 @@ test('comparison panel shows scope, separate Deep confirmation and saved source 
     limits: { max_calls: 2, max_elapsed_seconds: 30, max_spend_usd: 1 }, queries: [{ name: 'A', query: 'public query' }] },
     comparisons: [{ id: 'c', mode: 'research', status: 'partial', calls: 1, elapsed_seconds: 4, spent_usd: 0,
       results: [{ name: 'A', status: 'complete', citations: [source] }] }] }, { confirmDeep() {}, runComparison() {}, cancelComparisonPreview() {} });
-  assert.match(textOf(nodes), /Project only/);
-  assert.match(textOf(nodes), /These exact queries will leave this host/);
-  assert.match(textOf(nodes), /Confirm Deep research ceilings/);
-  assert.match(textOf(nodes), /Observed source report/);
+  assert.match(textOf(nodes), /Nur Projekt/);
+  assert.match(textOf(nodes), /Genau diese Suchanfragen verlassen diesen Host/);
+  assert.match(textOf(nodes), /Grenzen der tiefen Recherche bestätigen/);
+  assert.match(textOf(nodes), /Beobachteter Quellenbericht/);
   assert.equal(findAll(nodes, (node) => node.tag === 'a').length, 1);
 });
 

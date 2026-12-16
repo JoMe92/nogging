@@ -145,7 +145,7 @@ test('The browser check follows the rules of nogg', () => {
   // The order after a move is nogg's: a new step before step 1, the rest following, no gap left.
   assert.deepEqual([...proposedSteps(context.steps, 'delta', 'before', 1)], [['alpha', 2], ['beta', 2], ['gamma', 3], ['delta', 1]]);
   assert.deepEqual(moveTargets(context).map((t) => t.label),
-    ['New step before step 1', 'Join step 1', 'New step before step 2', 'Join step 2', 'New step after step 2']);
+    ['Neuer Schritt vor Schritt 1', 'In Schritt 1', 'Neuer Schritt vor Schritt 2', 'In Schritt 2', 'Neuer Schritt nach Schritt 2']);
   assert.equal(moveContext(undefined), null);
 });
 
@@ -184,7 +184,7 @@ test('The target is marked before the drop', () => {
   assert.ok(!hasClass(stepNode(chart, 1), 'order-target-forbidden'));
   assert.equal(reasonIn(stepNode(chart, 1)), '');
   assert.ok(hasClass(gapNode(chart, 'after', 2), 'order-target-ok'));
-  assert.equal(reasonIn(gapNode(chart, 'after', 2)), 'Zum Verschieben ablegen: gamma, New step after step 2');
+  assert.equal(reasonIn(gapNode(chart, 'after', 2)), 'Zum Verschieben ablegen: gamma, Neuer Schritt nach Schritt 2');
   // Dropping on the forbidden step moves nothing and says why.
   drag.over(stepNode(chart, 1));
   drag.drop();
@@ -214,8 +214,8 @@ test('The menu moves without a drag', () => {
   const menu = find(itemNode(chart, 'd'), (n) => n.tag === 'details' && hasClass(n, 'order-move'));
   assert.equal(textOf(find(menu, (n) => n.tag === 'summary')), 'Verschieben', 'a disclosure the keyboard opens');
   assert.deepEqual(findAll(menu, (n) => n.tag === 'button').map(textOf),
-    ['New step before step 1', 'Join step 1', 'New step before step 2', 'New step after step 2'], 'a choice that changes nothing is left out');
-  buttonLabelled(menu, 'New step before step 1').listeners.click[0]();
+    ['Neuer Schritt vor Schritt 1', 'In Schritt 1', 'Neuer Schritt vor Schritt 2', 'Neuer Schritt nach Schritt 2'], 'a choice that changes nothing is left out');
+  buttonLabelled(menu, 'Neuer Schritt vor Schritt 1').listeners.click[0]();
   assert.deepEqual(controls.calls, [['d', 'before', 1]]);
   assert.deepEqual([...proposedSteps(controls.context.steps, 'd', 'before', 1)].sort(), [['a', 2], ['b', 2], ['c', 3], ['d', 1]],
     'd is alone in the new step 1 and the others follow it');
@@ -229,13 +229,13 @@ test('The menu moves without a drag', () => {
 test('A forbidden choice of the menu is disabled and says why', () => {
   const controls = controlsFor(order());
   const menu = moveMenu({ name: 'gamma' }, controls);
-  const join = buttonLabelled(menu, 'Join step 1');
+  const join = buttonLabelled(menu, 'In Schritt 1');
   assert.equal(join.getAttribute('aria-disabled'), 'true');
   assert.ok(!join.hasAttribute('disabled'), 'still focusable, so a keyboard user can try it and hear the reason');
   const reason = find(menu, (n) => n.getAttribute('id') === join.getAttribute('aria-describedby'));
   assert.equal(textOf(reason), 'Nicht erlaubt: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
-  assert.ok(!buttonLabelled(menu, 'New step after step 2').hasAttribute('aria-disabled'));
-  assert.deepEqual(moveChoices(controls.context, 'gamma').filter((c) => c.allowed).map((c) => c.label), ['New step before step 2', 'New step after step 2']);
+  assert.ok(!buttonLabelled(menu, 'Neuer Schritt nach Schritt 2').hasAttribute('aria-disabled'));
+  assert.deepEqual(moveChoices(controls.context, 'gamma').filter((c) => c.allowed).map((c) => c.label), ['Neuer Schritt vor Schritt 2', 'Neuer Schritt nach Schritt 2']);
 });
 
 test('A busy control says so', () => {
@@ -368,7 +368,7 @@ test('A keyboard move into a conflicting step names the conflicting change and s
   const theOrder = order();
   const controls = controlsFor(theOrder);
   const menu = moveMenu({ name: 'beta' }, controls);
-  const forbidden = buttonLabelled(menu, 'Join step 2');
+  const forbidden = buttonLabelled(menu, 'In Schritt 2');
   assert.equal(forbidden.getAttribute('aria-disabled'), 'true');
   const reason = find(menu, (n) => n.getAttribute('id') === forbidden.getAttribute('aria-describedby'));
   assert.match(textOf(reason), /beta must not run in parallel with gamma: both rewrite the router/);

@@ -7,6 +7,7 @@
 // answer goes in as text (dom.js).
 import { el, clear } from './dom.js';
 import { button, notice, panel } from './components.js';
+import { message as t } from './messages.js';
 
 export const POLL_MS = 3000;
 const ID = /^[0-9a-f]{32}$/;
@@ -25,10 +26,10 @@ export function approvalRows(reply, nowMs = Date.now()) {
 /** The text a decision's answer leaves on the panel. */
 export function decisionText(verb, status, error) {
   if (status === 200) return verb === 'approve'
-    ? { kind: 'success', text: 'Approved. The host sends only this query to the search provider, once.' }
-    : { kind: 'info', text: 'Declined. No search request was made.' };
-  if (status === 404) return { kind: 'info', text: 'This request expired, was cancelled or was already decided. Nothing was sent.' };
-  return { kind: 'warning', text: error?.message ? `Not sent: ${error.message}` : `Not sent: the Console answered ${status}.` };
+    ? { kind: 'success', text: t('pisearch.approved') }
+    : { kind: 'info', text: t('pisearch.declined') };
+  if (status === 404) return { kind: 'info', text: t('pisearch.gone') };
+  return { kind: 'warning', text: t('pisearch.notSent', { reason: error?.message ? error.message : t('pisearch.answered', { status }) }) };
 }
 
 /** Post one decision for a displayed row: the CSRF token first, then exactly that row's facts. */
@@ -49,21 +50,21 @@ export async function decide(fetchFn, row, verb) {
 }
 
 function requestCard(row, onDecide) {
-  return el('li', null, el('article', { class: 'ds-card inbox-report', 'aria-label': `Public search for ${row.session}`, 'data-pi-search': row.id },
-    el('h3', { class: 'inbox-report-title' }, 'Public web search requested by ', el('code', null, row.session)),
-    el('p', null, 'Query that leaves the host: ', el('q', { class: 'pi-search-query' }, row.query)),
-    el('p', { class: 'inbox-note' }, 'Only this secret-scrubbed query goes to the configured search provider. ',
-      'Project files, chat and keys stay local; results return to the planner as untrusted snippets.',
-      row.expiresAt === null ? '' : ` Expires at ${new Date(row.expiresAt).toLocaleTimeString()}.`),
+  return el('li', null, el('article', { class: 'ds-card inbox-report', 'aria-label': t('pisearch.cardLabel', { session: row.session }), 'data-pi-search': row.id },
+    el('h3', { class: 'inbox-report-title' }, t('pisearch.requestedBy'), el('code', null, row.session)),
+    el('p', null, t('pisearch.query'), el('q', { class: 'pi-search-query' }, row.query)),
+    el('p', { class: 'inbox-note' }, t('pisearch.scrubbed'),
+      t('pisearch.local'),
+      row.expiresAt === null ? '' : t('pisearch.expires', { time: new Date(row.expiresAt).toLocaleTimeString() })),
     el('div', { class: 'inbox-actions' },
-      button({ label: 'Approve this search', variant: 'primary', on: { click: () => onDecide(row, 'approve') } }),
-      button({ label: 'Decline', on: { click: () => onDecide(row, 'decline') } }))));
+      button({ label: t('pisearch.approve'), variant: 'primary', on: { click: () => onDecide(row, 'approve') } }),
+      button({ label: t('pisearch.decline'), on: { click: () => onDecide(row, 'decline') } }))));
 }
 
 /** The panel's nodes for one reading and the last decision's message. */
 export function approvalNodes(rows, message, onDecide) {
   if (rows.length === 0 && !message) return [];
-  return [panel({ title: 'Pi search approvals', id: 'inbox-pi-search' },
+  return [panel({ title: t('pisearch.title'), id: 'inbox-pi-search' },
     message ? notice({ kind: message.kind }, message.text) : null,
     rows.length === 0 ? null : el('ul', { class: 'inbox-list' }, ...rows.map((row) => requestCard(row, onDecide))))];
 }
@@ -101,7 +102,7 @@ export function createApprovalPanel({ fetch: fetchFn, setInterval: every = globa
     paint(force);
   }
   async function onDecide(row, verb) {
-    message = await decide(fetchFn, row, verb).catch(() => decisionText(verb, 0, { message: 'the Console could not be reached' }));
+    message = await decide(fetchFn, row, verb).catch(() => decisionText(verb, 0, { message: t('pisearch.unreachable') }));
     await read({ force: true });
   }
   return {
