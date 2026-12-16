@@ -29,10 +29,11 @@ export function isShellFile(url) {
  */
 export function shellList(assets) {
   const files = [...assets.keys()].filter(isShellFile).sort();
-  // A stamped page loads its scripts and styles under its build's prefix (see scopedPath), so the
-  // offline shell keeps those; the plain paths stay listed for a page without the prefix.
-  const scoped = typeof assets.buildId === 'string' ? files.filter(isScoped).map((url) => scopedPath(assets.buildId, url)) : [];
-  return ['/', ...files, ...scoped];
+  // A stamped page loads its scripts and styles only under its build's prefix (see scopedPath), so
+  // the offline shell keeps just those; without a build id the plain paths stay listed.
+  if (typeof assets.buildId !== 'string') return ['/', ...files];
+  const id = assets.buildId;
+  return ['/', ...files.filter((url) => !isScoped(url)), ...files.filter(isScoped).map((url) => scopedPath(id, url))];
 }
 
 /** A script or style of the shell: these are the files a page loads under its build's prefix. */
