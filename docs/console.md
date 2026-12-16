@@ -315,29 +315,33 @@ current conversation.
 ### Replying to the orchestrator, a Planner or a Lead
 
 Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex
-or Pi** Planning or Lead session's transcript, the Chat view offers one action: **Reply**. The
-landing itself stays transcript-only. The Reply area sits in a **chat dock** at the bottom edge of
+or Pi** Planning or Lead session's transcript, the Chat view shows the **composer** at once. The
+landing itself stays transcript-only. The composer sits in a **chat dock** at the bottom edge of
 the Chat view, so it stays reachable while the transcript scrolls; on a phone it rests above the
 bottom bar and, while you type, on the on-screen keyboard (the bar steps aside and the viewport
-resizes), clear of the safe area. Until you press **Reply** the dock shows only **Reply** and the
-reason (you reply from this enrolled, logged-in device and confirm each message here), never an
-active composer. After a send it returns to that state with the result. Focus moves to the
-composer, the confirmation and back to **Reply** with each step, so the flow works by keyboard
+resizes), clear of the safe area. The composer is **one compact row**: a text field that grows with
+its text to a bounded height (less while the keyboard is open, so **Send** stays visible and the
+transcript keeps a readable height), a clear control while there is a draft, dictation as a
+microphone icon when it is offered, and a 44 px **Send** control. There is no heading, visible
+label or hint in the row; the field keeps "Message" as its accessible name. The byte counter
+appears only near the 4096-byte limit. After a send the row stays, with the result above it. Focus
+moves to the confirmation and back to the field with each step, so the flow works by keyboard
 alone. The dock changes placement only; every check below is unchanged.
 A specialist, a Researcher or any other session has no
 composer, and no other page (a session detail, the planner chat) has one.
 
-1. **Reply** opens the composer straight away when this browser has a valid Console login on an
-   enrolled or paired device (see Devices). A chat send needs **no terminal code**: the per-message
+1. The composer is ready when this browser has a valid Console login on an enrolled or paired
+   device (see Devices). A chat send needs **no terminal code**: the per-message
    step-up was removed for chat sends only. Dictation and every other privileged action keep their
    step-up.
-2. The separate **message composer** appears: plain text, at most 4096 bytes, with a byte counter.
+2. Type the message: plain text, at most 4096 bytes. The clear control (**×**) empties the row.
    A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
    slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
    message, however many lines it has.
    The draft lives only in the page's memory; it is never written to browser storage.
-3. **Send…** opens the in-app confirmation: the recipient (agent and session), the byte count and
-   the exact message, shown as text. **Back to editing** sends nothing and keeps the draft. Only
+3. **Send…** opens the in-app confirmation: the recipient (agent and session), the byte count,
+   the exact message, shown as text, and the reason (you reply from this enrolled, logged-in device
+   and confirm each message here). **Back to editing** sends nothing and returns the draft to the row. Only
    **Send now** posts `POST /api/v1/planner/chat-send/<session>` with a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
    conversation.
 4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
@@ -351,7 +355,7 @@ composer, and no other page (a session detail, the planner chat) has one.
    A send that failed before it left — the phone is offline, or the Console did not hand out the
    form token — reads **Nothing was sent** and keeps the draft in the composer; nothing is kept for
    *Put the text back*. When the login has ended there, the login notice is shown instead. Only a
-   failure after the send request was made reads **Unverified**. Reply draws the composer at once;
+   failure after the send request was made reads **Unverified**. The composer is drawn at once;
    the dictation control appears when its status arrives.
 
 The server checks, in this order and before anything reaches the agent: the login session, the

@@ -182,6 +182,12 @@ test('cancel, a refused permission and a failed recognition leave nothing behind
 
 const hasCls = (name) => (node) => String(node.className ?? '').split(/\s+/).includes(name);
 const click = async (node) => { for (const listener of node.listeners.click ?? []) await listener({}); };
+// TASK-CPX-001: the composer is drawn at once; its dictation slot fills when the status read answers.
+async function until(check, what, { required = true } = {}) {
+  for (let i = 0; i < 200; i += 1) { if (check()) return true; await new Promise((r) => setTimeout(r, 10)); }
+  if (required) assert.fail(`timed out waiting for ${what}`);
+  return false;
+}
 
 test('the cloud fallback names the provider and asks per utterance; declining sends no audio and keeps the draft', async () => {
   const posts = [];
@@ -250,8 +256,9 @@ async function startConsole({ voice, cloudCalls, recognize = undefined }) {
 async function composer(where, media, confirm = () => true) {
   const flow = createReplyFlow({ target: TARGET, identity: { agent: 'claude', conversation: 'conv-1' },
     deps: { fetch: where.fetchAs, confirm, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', media } });
-  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before Reply and step-up');
-  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  assert.equal(flow.state, 'ready', 'the composer is drawn at once, with no Reply step');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-open')).length, 0, 'no Reply button');
+  await until(() => findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 'the dictation slot', { required: false });
   assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before the step-up');
   // TASK-CCC-004: a typed send needs no step-up; dictation still does, offered from the composer.
   const unlock = findAll(flow.node, hasCls('chat-reply-voice-unlock'))[0];
@@ -438,10 +445,11 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.deepEqual(where.sends, ['chat-send'], 'the dictated draft is sent once, by the confirmed route');
   assert.deepEqual(confirms, [], 'no browser dialog for a send');
-  assert.equal(flow.state, 'sent');
-  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 0);
+  assert.equal(flow.state, 'ready', 'after a send the composer row is back');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'the result stands above the row');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, '', 'the sent draft is cleared');
   assert.equal(flow.stepUp, null, 'a dictation grant covers one message: the next dictation needs a fresh code');
-  await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+  await until(() => findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 'the dictation slot after a send');
   assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone after a send without a new step-up');
   assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 1);
   // A repeated request with the same key returns the first result and sends nothing again.

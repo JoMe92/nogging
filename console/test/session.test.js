@@ -388,10 +388,13 @@ test('TASK-CAG-001: the rendered session list links each supported conversation 
   try {
     view.render(container, route.params);
     await new Promise((resolve) => setImmediate(resolve));
-    // The transcript read plus the Chat selector's session-list read (TASK-CCU-003); both GET only.
-    assert.deepEqual(calls.sort(), [['/api/v1/chat/sf-lead-pi', 'GET'], ['/api/v1/sessions', 'GET']]);
+    // The transcript read, the Chat selector's session-list read (TASK-CCU-003) and, since the composer
+    // is drawn at once (TASK-CPX-001), its dictation status read; all GET only.
+    assert.deepEqual(calls.sort(), [['/api/v1/chat/sf-lead-pi', 'GET'], ['/api/v1/planner/chat-voice/status', 'GET'],
+      ['/api/v1/sessions', 'GET']]);
     assert.match(textOf(container), /lead says hi/);
-    assert.equal(find(container, (node) => node.tag === 'form' || node.tag === 'textarea'), null, 'no composer for a Lead read');
+    // TASK-CPX-001: the Lead's composer row is drawn at once, but opening the read sends nothing (GET only above).
+    assert.equal(find(container, (node) => node.tag === 'form'), null, 'no form for a Lead read');
   } finally {
     view.leave();
     Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });

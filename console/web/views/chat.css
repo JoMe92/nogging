@@ -37,6 +37,19 @@
 .chat-reply { margin-top: var(--space-4); display: grid; gap: var(--space-2); }
 .chat-reply-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chat-reply-text { width: 100%; min-height: 6rem; }
+/* TASK-CPX-001: one compact row; the field grows with its text up to a bounded height. */
+.chat-reply .chat-reply-row { display: flex; align-items: flex-end; gap: var(--space-2); }
+.chat-reply .chat-reply-row .chat-reply-text { flex: 1 1 auto; min-width: 0; width: auto; min-height: var(--target);
+  max-height: 9rem; resize: none; overflow-y: auto; box-sizing: border-box; field-sizing: content; }
+.chat-reply-row > .ds-btn { flex: 0 0 auto; min-width: var(--target); min-height: var(--target); padding: 0; }
+.chat-reply-send { width: var(--target); height: var(--target); border-radius: 50%; }
+.chat-reply-row .chat-reply-voice { display: flex; flex: 0 1 auto; gap: var(--space-1); }
+.chat-reply-row .chat-reply-voice .ds-btn { min-width: var(--target); min-height: var(--target); }
+.chat-reply-row .chat-voice-start { font-size: 0; padding: 0; }
+.chat-reply-row .chat-voice-start::before { content: '\1F3A4'; font-size: var(--type-3); }
+.chat-reply-row .chat-voice-status:empty { display: none; }
+.chat-reply [hidden] { display: none; }
+.chat-reply-counter { margin: 0; text-align: end; }
 .chat-reply .ds-problem:empty { display: none; }
 .chat-reply-confirm-to { margin: 0; }
 .chat-reply-confirm-text { margin: 0; max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
@@ -86,6 +99,8 @@
   border-top: 1px solid var(--border);
   max-height: 85dvh; overflow: auto; overscroll-behavior: contain;
 }
+/* TASK-CPX-001: the composer row needs a slim dock. */
+.chat-dock:has(.chat-reply[data-reply-state="ready"]) { padding-block: var(--space-2); }
 .chat-dock .chat-reply { margin-top: 0; }
 .chat-reply-reason { margin: 0; }
 .chat-reply :is(button, input, textarea):focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
@@ -95,8 +110,13 @@
   .chat-dock { bottom: var(--bottom-bar); margin-inline: calc(-1 * var(--space-3));
     padding-bottom: calc(var(--space-3)); }
   .app-shell[data-keyboard="open"] .chat-dock { bottom: 0; padding-bottom: calc(var(--space-3) + var(--safe-bottom)); }
+  .chat-dock:has(.chat-reply[data-reply-state="ready"]) { padding-bottom: var(--space-2); }
+  /* With the keyboard open the field grows less, so send stays visible and the transcript readable. */
+  .app-shell[data-keyboard="open"] .chat-dock { max-height: 50dvh; }
+  .app-shell[data-keyboard="open"] .chat-reply .chat-reply-row .chat-reply-text { max-height: 5.5rem; }
   .chat-pane { height: min(55dvh, 36rem); }
   .chat-reply-text { min-height: 4.5rem; }
+  .chat-reply .chat-reply-row .chat-reply-text { min-height: var(--target); }
 }
 
 /* TASK-CCL-001: chat first. While Chat is shown, the shell is exactly one viewport tall and every

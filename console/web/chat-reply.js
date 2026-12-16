@@ -1,16 +1,17 @@
 // Replying to the recorded orchestrator, Planner or Lead from the chat view (console-chat-send-and-voice Decision 2,
 // TASK-CVS-002; console-agent-chat Decision 2, TASK-CAG-002). The transcript stays read-only; this flow sits below it and has four steps:
 //
-//   idle     a Reply button only
+//   compose  one compact row at once (TASK-CPX-001): a text field that grows with its text to a
+//            bounded height, a 44 px send control, dictation as an icon when offered, and the byte
+//            counter only near the limit; no Reply step, no heading, no visible label or hint
 //   step-up  the owner pastes a fresh code (or link) from `nogg console login`; the Console answers
 //            with a short grant bound to this browser session, device and origin
-//   compose  the separate message composer: bounded text, a byte counter, Send
+//   confirm  the exact text, its target and the gated reason; Back returns the draft to the row
 //   result   started / queued / unverified, or the refusal; the grant is used up either way
 //
 // TASK-CCU-006: the flow lives in the chat dock, which stays at the edge of the chat view while the
-// transcript scrolls. `data-reply-state` names the step: `gated` (Reply and the reason, no composer),
-// `step-up`, `ready` (the composer) and `consumed` (a send spent the grant: gated again until the
-// next step-up). Focus follows the step, and the composer stays above an open phone keyboard.
+// transcript scrolls. `data-reply-state` names the step: `ready` (the composer row, also
+// after a send, with its result above the row), `step-up` and `confirm`. Focus follows the step, and the composer stays above an open phone keyboard.
 //
 // Send asks for an explicit confirmation of this one message first. The draft lives only in this
 // page's memory: it is never written to storage, and it is cleared after a send. After an unverified
@@ -24,6 +25,8 @@ import { createDictateControl } from './chat-voice.js';
 import { chatAccessState, chatStateNotice } from './chat-access.js';
 
 export const REPLY_MAX_BYTES = 4096;
+/** The byte counter shows only from this many bytes on (TASK-CPX-001). */
+export const REPLY_COUNTER_FROM = REPLY_MAX_BYTES - 512;
 const CODE = /^[A-Za-z0-9_-]{43}$/;
 
 /** The code in what the owner pasted: a bare code, or a login link with `#login=<code>`. */
@@ -93,20 +96,16 @@ export function createReplyFlow({ target, identity, deps }) {
   const reveal = (control) => { try { control?.scrollIntoView?.({ block: 'nearest' }); } catch { /* best effort */ } };
   const who = () => (identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude');
 
-  function idle(note = null, { sent = false, refocus = false } = {}) {
+  /** The composer row again, with an optional result above it; focus only when asked (not on first draw). */
+  function idle(note = null, { refocus = false } = {}) {
     // A dictation grant covers one recognized utterance; a send or cancel drops it too.
     stepUp = null;
-    clear(node);
-    node.setAttribute('data-reply-state', sent ? 'sent' : 'gated');
-    const open = button({ label: msg('reply.open'), variant: 'primary', class: 'chat-reply-open', on: { click: () => openComposer() } });
-    node.append(...(note ? [note] : []), el('p', { class: 'ds-hint chat-reply-reason' }, msg('reply.gatedReason')), open);
-    if (refocus) focus(open);
+    return openComposer(note, { refocus });
   }
 
   // TASK-AIG-003: the composer is drawn at once; the dictation slot fills when its one status read answers.
-  function openComposer(note = null) {
-    if (node.getAttribute('data-reply-state') === 'ready') return Promise.resolve(); // a second tap draws no second composer
-    return showComposer(deps.media ? voiceStatus() : null, note);
+  function openComposer(note = null, { refocus = true } = {}) {
+    return showComposer(deps.media ? voiceStatus() : null, note, { refocus });
   }
 
   /** Dictation's step-up; on success it returns to the composer with the draft and the microphone. */
@@ -162,24 +161,39 @@ export function createReplyFlow({ target, identity, deps }) {
   }
 
   /** `voice` is the status, null, or a pending status read whose answer fills the dictation slot. */
-  function showComposer(voice = null, note = null) {
+  function showComposer(voice = null, note = null, { refocus = true } = {}) {
     const mine = ++drawn; // a late status answer fills only the composer that asked for it
     clear(node);
     node.setAttribute('data-reply-state', 'ready');
-    const text = textarea({ rows: 5, value: draft, class: 'chat-reply-text', maxlength: String(REPLY_MAX_BYTES) });
+    // No visible label or hint: the label stays the field's accessible name (TASK-CPX-001).
+    const text = textarea({ rows: 1, value: draft, class: 'chat-reply-text', maxlength: String(REPLY_MAX_BYTES),
+      'aria-label': msg('reply.textLabel'), placeholder: msg('reply.placeholder', { target }) });
     text.value = draft; // Back from the confirmation returns to the same draft
-    const counter = el('p', { class: 'ds-counter' });
+    const counter = el('p', { class: 'ds-counter chat-reply-counter', 'aria-live': 'polite' });
     const problem = el('p', { class: 'ds-problem', role: 'alert' });
-    const sendButton = button({ label: msg('reply.send'), variant: 'primary', class: 'chat-reply-send' });
+    const sendButton = button({ label: '\u27A4', variant: 'primary', class: 'chat-reply-send', 'aria-label': msg('reply.send'), title: msg('reply.send') });
+    const clearButton = button({ label: '\u00D7', variant: 'quiet', class: 'chat-reply-cancel', 'aria-label': msg('reply.cancel'), title: msg('reply.cancel'),
+      on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } });
+    // The field grows with its text; CSS bounds the height (field-sizing where supported, else this).
+    const grow = () => {
+      if (!text.style || typeof text.scrollHeight !== 'number') return;
+      text.style.height = 'auto';
+      text.style.height = `${text.scrollHeight}px`;
+    };
     const count = () => {
       draft = text.value ?? '';
-      counter.textContent = `${byteLength(draft)} / ${REPLY_MAX_BYTES}`;
+      const bytes = byteLength(draft);
+      counter.textContent = `${bytes} / ${REPLY_MAX_BYTES}`;
+      if (bytes >= REPLY_COUNTER_FROM) counter.removeAttribute('hidden'); else counter.setAttribute('hidden', '');
+      if (draft) clearButton.removeAttribute('hidden'); else clearButton.setAttribute('hidden', '');
+      grow();
     };
     text.addEventListener('input', count);
     text.addEventListener('focus', () => reveal(text));
     count();
     // Dictation keeps its step-up: without a grant the composer offers a way to get one, not a microphone.
-    const unlockButton = () => button({ label: msg('reply.voiceUnlock'), variant: 'quiet', class: 'chat-reply-voice-unlock',
+    const unlockButton = () => button({ label: '\u{1F3A4}', variant: 'quiet', class: 'chat-reply-voice-unlock',
+      'aria-label': msg('reply.voiceUnlock'), title: msg('reply.voiceUnlock'),
       on: { click: () => { count(); showStepUp(); } } });
     // Once the server spent the grant, swap the microphone for the step-up in place; the draft stays.
     const voiceSlot = el('div', { class: 'chat-reply-voice' });
@@ -202,13 +216,10 @@ export function createReplyFlow({ target, identity, deps }) {
       dictate?.capture.cancel();
       showConfirm(known);
     });
-    node.append(el('h2', null, msg('reply.composeTitle', { target })),
-      field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
-      ...(voice ? [voiceSlot] : []), ...(note ? [note] : []), problem,
-      el('div', { class: 'chat-reply-actions' }, sendButton,
-        button({ label: msg('reply.cancel'), variant: 'quiet', class: 'chat-reply-cancel',
-          on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } })));
-    focus(text);
+    text.setAttribute('id', 'chat-reply-text');
+    node.append(...(note ? [note] : []), problem, counter,
+      el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), sendButton));
+    if (refocus) focus(text);
     if (known) fill(known);
     // The returned promise settles once the slot is filled, for a caller that wants to wait for it.
     else if (voice) return voice.then((status) => { if (drawn === mine) fill(status); });
@@ -222,7 +233,7 @@ export function createReplyFlow({ target, identity, deps }) {
     const shown = draft;
     const sendNow = button({ label: msg('reply.confirmSend'), variant: 'primary', class: 'chat-reply-confirm-send' });
     const back = button({ label: msg('reply.confirmBack'), variant: 'quiet', class: 'chat-reply-confirm-back',
-      on: { click: () => showComposer(voice) } });
+      on: { click: () => showComposer(voice, null) } });
     sendNow.addEventListener('click', async () => {
       sendNow.setAttribute('disabled', '');
       back.setAttribute('disabled', '');
@@ -252,7 +263,7 @@ export function createReplyFlow({ target, identity, deps }) {
         on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
       const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
       idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
-        { sent: true, refocus: true });
+        { refocus: true });
       try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
     });
     // textContent only: the message is shown exactly as typed, never as markup.
@@ -260,10 +271,10 @@ export function createReplyFlow({ target, identity, deps }) {
     exact.textContent = shown;
     node.append(el('h2', null, msg('reply.confirmTitle')),
       el('p', { class: 'ds-hint chat-reply-confirm-to' }, msg('reply.confirmTo', { agent: who(), target, bytes: byteLength(shown) })),
-      exact, el('div', { class: 'chat-reply-actions' }, sendNow, back));
+      exact, el('p', { class: 'ds-hint chat-reply-reason' }, msg('reply.gatedReason')), el('div', { class: 'chat-reply-actions' }, sendNow, back));
     focus(sendNow);
   }
 
-  idle();
+  openComposer(null, { refocus: false });
   return { node, get draft() { return draft; }, get kept() { return kept; }, get stepUp() { return stepUp; }, get state() { return node.getAttribute('data-reply-state'); } };
 }
