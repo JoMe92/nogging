@@ -272,7 +272,11 @@ it is left out.
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
-its bounded message window, and pauses polling when the page is hidden. The named chat route remains
+its bounded message window, and pauses polling when the page is hidden. A new message appears within about 3 seconds while the
+conversation moved in the last two minutes; in a quieter conversation the page reads at most every
+15 seconds, so a new message can take up to 15 seconds to appear. A new message, a finished send
+or a return to the page reads at once and restores the 3-second pace. Browsers asking for the same
+session and cursor at the same moment share one read on the Console. The named chat route remains
 available for links from sessions and external bookmarks.
 
 ### Markdown and copying code
