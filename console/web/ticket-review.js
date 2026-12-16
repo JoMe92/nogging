@@ -61,7 +61,7 @@ export function noteFacts(note) {
   const size = bytes(text);
   let problem = '';
   if (!text.trim()) problem = 'A rejection needs a note.';
-  else if (size > NOTE_MAX_BYTES) problem = `A note is at most ${NOTE_MAX_BYTES} bytes.`;
+  else if (size > NOTE_MAX_BYTES) problem = `A note is at most ${NOTE_MAX_BYTES} bytes; remove ${size - NOTE_MAX_BYTES} bytes before sending.`;
   else if (NOTE_BAD.test(text)) problem = 'Only line breaks and tabs are allowed as control characters.';
   else if (INVISIBLE.test(text)) problem = 'A note holds no invisible formatting character.';
   return { count: `${size} / ${NOTE_MAX_BYTES} bytes`, problem, ready: problem === '' };

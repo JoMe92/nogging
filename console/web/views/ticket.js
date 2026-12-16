@@ -36,6 +36,7 @@ import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import { planHref } from '../plan-reader.js';
 import { changesHref } from '../diff-reader.js';
+import { clearComments, clearsComments, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
@@ -329,6 +330,9 @@ export function releaseSection(ticket, { onRelease = null, onKeep = null, liveSt
   return section;
 }
 
+/** The browser key of a ticket's diff comments: per ticket and plan commit. */
+export const commentsKey = (ticket) => storageKey(String(ticket?.id ?? ''), ticket?.plan?.integration?.plan_commit);
+
 /** The reject dialog's choice of where the result goes; `onChange(value)` follows it. */
 function destinationChoice(onChange) {
   return el('fieldset', { class: 'ds-field ds-choices review-destination' },
@@ -347,7 +351,7 @@ function destinationChoice(onChange) {
  * are what pressing them does; each confirms first. Null when there is nothing to offer and
  * nothing recorded.
  */
-export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null, liveState = null } = {}) {
+export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null, liveState = null, comments = [] } = {}) {
   const panel = reviewPanel(ticket);
   const offer = sendBackOffer(ticket, liveState);
   if (!panel.shown && !offer.leads) return null;
@@ -380,7 +384,14 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
     reject.addEventListener('click', (event) => {
       if (check().ready && onReject) onReject(note.value, destination, event);
     });
+    // The owner's diff comments (TASK-CAX-006): pressing quotes them under the owner's own text.
+    // It only fills the field; the reject below, its confirmation and limits stay as they are.
+    const quote = comments.length
+      ? el('p', { class: 'plan-offer' }, button({ label: message('ticket.quoteComments', { count: comments.length }), class: 'review-quote-comments',
+        on: { click: () => { note.value = quoteComments(note.value, comments); check(); note.focus?.(); } } }))
+      : null;
     section.append(
+      quote,
       noteField,
       destinationChoice((value) => { destination = value; }),
       el('p', { class: 'plan-offer' }, reject));
@@ -534,7 +545,7 @@ export function ticketNodes(ticket, actions = {}) {
     planSection(ticket, actions),
     releaseSection(ticket, actions),
     resultsSection(ticket),
-    reviewSection(ticket, actions),
+    reviewSection(ticket, { ...actions, comments: actions.comments ?? loadComments(commentsKey(ticket)) }),
   ].filter(Boolean);
   // A human ticket opens only the section that holds its next step; an execution Bead keeps all open.
   const human = ticket?.kind === 'ticket';
@@ -758,6 +769,7 @@ registerView('ticket', {
       }
       if (closed) return;
       if (ended.reject.state === 'done') rejectKeys.done();
+      if (clearsComments(ended.reject)) clearComments(commentsKey(shown));
       if (ended.sendBack) sendBackKeys.ended(ended.sendBack);
       actionStatus.textContent = chainProgress(ended);
       if (ended.reject.state !== 'cancelled') load();
