@@ -30,7 +30,7 @@ def process_start(pid):
     return pathlib.Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
 
 def owner_lock(repo, name, proc):
-    return {"session_name": name, "session_root": str(repo), "host": nogg.socket.gethostname(),
+    return {"session_name": name, "session_root": str(repo), "host": __import__("socket").gethostname(),
             "pid": proc.pid, "pid_start": process_start(proc.pid), "pid_ns": nogg.pid_namespace(proc.pid),
             "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
 
@@ -38,7 +38,7 @@ def setup(grace):
     tmp, repo, sessions, lock_path = fixture(grace)
     owner = subprocess.Popen(["sleep", "30"])
     name = "planner-fixture"
-    record = {"name": name, "bead_id": None, "role": "planning", "host": nogg.socket.gethostname(),
+    record = {"name": name, "bead_id": None, "role": "planning", "host": __import__("socket").gethostname(),
               "state": "running", "session_pid": owner.pid, "session_pid_start": process_start(owner.pid),
               "session_pid_ns": nogg.pid_namespace(owner.pid), "backend": "tmux", "backend_ref": {"name": name},
               "usage_gate": {}, "usage_started_at": None}
@@ -102,7 +102,7 @@ locks.mkdir(parents=True)
 sessions.mkdir(parents=True)
 (state / "config.json").write_text(json.dumps({"session_state_dir": ".nogging/state/sessions"}))
 name = "plan-end-fixture"
-owner = {"session_name": name, "session_root": str(main), "host": nogg.socket.gethostname(),
+owner = {"session_name": name, "session_root": str(main), "host": __import__("socket").gethostname(),
          "pid": os.getpid(), "pid_start": process_start(os.getpid()), "pid_ns": nogg.pid_namespace(),
          "working_dir": str(linked), "planning_id": "fixture",
          "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
@@ -135,7 +135,7 @@ tmp.cleanup()
 tmp, repo, sessions, lock, owner, path, name = setup(0)
 owner.terminate(); owner.wait()
 lock.write_text(json.dumps({"session_name": name, "session_root": str(repo),
-    "host": nogg.socket.gethostname(), "pid": 99999999, "pid_start": "missing",
+    "host": __import__("socket").gethostname(), "pid": 99999999, "pid_start": "missing",
     "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}))
 nogg.CFG = {"planning_lock_ttl_seconds": 7200, "session_state_dir": ".nogging/state/sessions"}
 nogg.STATE = repo / ".nogging/state"
