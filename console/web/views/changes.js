@@ -82,6 +82,13 @@ export function commentsPanel(key, ticketId, storage) {
   return { section, open: (path, line) => { target = { path, line }; render(); } };
 }
 
+/** In place of the comments panel when comments are unavailable: why, and no commentable line.
+ * `reason` is `noPlan` (no plan commit) or `ticketFailed` (the ticket read failed). */
+export function commentsUnavailable(reason) {
+  const text = message(reason === 'ticketFailed' ? 'comments.unavailableTicket' : 'comments.unavailablePlan');
+  return { section: el('p', { class: 'ds-hint comments-unavailable', 'data-comments-unavailable': reason }, text), open: null };
+}
+
 /** The page for one answer of /api/v1/diffs/<bead> under ticket `ticketId`; `comments` is the
  * comments panel or null. */
 export function changesNodes(data, ticketId, comments = null) {
@@ -121,7 +128,8 @@ registerView('changes', {
         return;
       }
       const key = storageKey(params.id, ticket.body?.data?.plan?.integration?.plan_commit);
-      body.append(...changesNodes(answer.body.data, params.id, key ? commentsPanel(key, params.id) : null));
+      const panel = key ? commentsPanel(key, params.id) : commentsUnavailable(ticket.failure ? 'ticketFailed' : 'noPlan');
+      body.append(...changesNodes(answer.body.data, params.id, panel));
     });
   },
 });

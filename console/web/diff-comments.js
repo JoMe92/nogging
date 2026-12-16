@@ -12,6 +12,7 @@ export const MAX_TEXT = 2000;
 export const QUOTE_HEADING = 'Comments on the changes:';
 
 import { oneLine } from './diff-reader.js';
+import { cleanHidden } from './hidden-chars.js';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
@@ -61,7 +62,11 @@ export function numberLines(lines) {
 /** The `path:line` reference of a comment. */
 export const commentRef = (comment) => `${oneLine(String(comment.path))}:${comment.line}`;
 
-const clean = (value) => String(value ?? '').replace(/\r\n?/g, '\n').slice(0, MAX_TEXT);
+// A carriage return and a line or paragraph separator become a line feed (each a new quoted line);
+// every other hidden character but the line feed and the tab is removed, so the quoted reject
+// note passes its check. A comment stored before this rule is cleaned the same way on read.
+const clean = (value) => cleanHidden(String(value ?? '').replace(/\r\n?/g, '\n'),
+  { keepNewline: true, keepTab: true, separator: '\n' }).slice(0, MAX_TEXT);
 
 /** One stored comment, or null when it is malformed. */
 function commentOf(value) {
