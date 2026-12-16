@@ -35,7 +35,9 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
   let gaps = [];
   let cursor = null;
 
-  const sorted = () => [...byCursor.values()].sort((a, b) => a.cursor - b.cursor);
+  // TASK-AIK-001: the ordered list is rebuilt only after a change and handed out frozen.
+  let ordered = null;
+  const sorted = () => ordered ??= Object.freeze([...byCursor.values()].sort((a, b) => a.cursor - b.cursor));
 
   function merge(items, keep = () => true) {
     let added = 0;
@@ -43,6 +45,7 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
       const message = clean(item, safeText);
       if (!message || !keep(message.cursor)) continue;
       if (!byCursor.has(message.cursor)) added += 1;
+      ordered = null;
       byCursor.set(message.cursor, message);
     }
     return added;
@@ -66,11 +69,13 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
     if (direction === 'older') {
       const kept = list.slice(0, max);
       for (const message of list.slice(max)) byCursor.delete(message.cursor);
+      ordered = null;
       gaps = gaps.filter((gap) => gap.after < kept.at(-1).cursor);
       addGap(kept.at(-1).cursor, list.at(-1).cursor);
     } else {
       const dropped = list.slice(0, list.length - max);
       for (const message of dropped) byCursor.delete(message.cursor);
+      ordered = null;
       older = Math.max(older ?? 0, dropped.at(-1).cursor);
       gaps = gaps.filter((gap) => gap.before > older).map((gap) => ({ after: Math.max(gap.after, older), before: gap.before }))
         .filter((gap) => gap.before > gap.after);
@@ -83,6 +88,7 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
      * it is recorded as a gap and holds the unread cursor until it is read back. */
     snapshot(data, readFrom = null) {
       byCursor = new Map();
+      ordered = null;
       gaps = [];
       merge(data?.messages);
       older = whole(data?.older) ? data.older : null;

@@ -2437,3 +2437,23 @@ test('following the latest message is one smooth scroll the position does not ca
   assert.deepEqual(scrolls, [{ top: 600, behavior: 'smooth' }, { top: 500, behavior: 'smooth' }]);
   assert.equal(panel.pane.scrollTop, 500);
 });
+
+test('TASK-AIK-001: the history hands out one frozen ordered list that keeps its order through every change', () => {
+  const history = createChatHistory({ max: 4 });
+  const m = (cursor) => ({ cursor, sender: 'agent', text: String(cursor) });
+  history.snapshot({ messages: [m(30), m(10)], cursor: 30, older: 5 });
+  const list = history.messages;
+  assert.equal(history.messages, list, 'unchanged history reuses its list');
+  assert.throws(() => list.push(m(1)));
+  assert.throws(() => list.sort((a, b) => b.cursor - a.cursor));
+  assert.deepEqual(history.messages.map((x) => x.cursor), [10, 30]);
+  history.resume({ gap: true, older: 60, messages: [m(70), m(40)], cursor: 70 });
+  assert.notEqual(history.messages, list);
+  assert.deepEqual(history.messages.map((x) => x.cursor), [10, 30, 40, 70]);
+  history.page(null, { older: null, messages: [m(5), m(8)] });
+  assert.deepEqual(history.messages.map((x) => x.cursor), [5, 10, 30, 40], 'an older page trims the newest');
+  history.page(history.gaps[0], { older: null, messages: [m(50)] });
+  assert.deepEqual(history.messages.map((x) => x.cursor), [10, 30, 40, 50], 'a gap fill keeps the order');
+  history.resume({ messages: [m(80)], cursor: 80 });
+  assert.deepEqual(history.messages.map((x) => x.cursor), [30, 40, 50, 80]);
+});
