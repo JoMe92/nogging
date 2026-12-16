@@ -18,6 +18,18 @@ import { REPO_DIR } from './helpers/root.js';
 const NEW = '\u00ad\u180e\u2060\ufeff\ufff9\u{e0041}';
 const HIDDEN = `${NEW}\u0000\u0007\u001b\u007f\u0085\u009f\u061c\u200b\u200d\u202e\u2066\u2028\u2029`;
 
+const FIXTURE = JSON.parse(readFileSync(join(REPO_DIR, 'scripts/fixtures/hidden-chars/cases.json'), 'utf8'));
+const OPTION = { keep_newline: 'keepNewline', keep_tab: 'keepTab', replace: 'replace', separator: 'separator' };
+
+test('the shared fixture: the Console rule agrees with scripts/lib/hidden_chars.py', () => {
+  for (const ch of FIXTURE.hidden) assert.ok(hasHidden(ch), ch.codePointAt(0).toString(16));
+  for (const ch of FIXTURE.visible) assert.ok(!hasHidden(ch), ch.codePointAt(0).toString(16));
+  for (const { input, options, output } of FIXTURE.cases) {
+    const mapped = Object.fromEntries(Object.entries(options).map(([key, value]) => [OPTION[key], value]));
+    assert.equal(cleanHidden(input, mapped), output, JSON.stringify(input));
+  }
+});
+
 test('the rule removes every Cc, Cf, Zl and Zp character and keeps a line feed or tab only when asked', () => {
   assert.equal(cleanHidden(`a${HIDDEN}\n\tb`), 'ab');
   assert.equal(cleanHidden('a\nb\tc', { keepNewline: true }), 'a\nbc');

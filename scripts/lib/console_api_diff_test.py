@@ -14,6 +14,7 @@ LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 
 import console_api_diff as diff  # noqa: E402
+import hidden_chars  # noqa: E402
 import session_signals as signals  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("console_api_test_helpers", LIB / "console_api_test.py")
@@ -160,6 +161,7 @@ class DiffTest(unittest.TestCase):
 
     def test_invisible_format_characters_are_stripped_from_lines_and_names(self):
         hidden = "\u2060\u2061\u2062\u2063\u2064\ufeff\u180e\u00ad\ufff9\ufffa\ufffb\U000e0041"
+        self.assertEqual(hidden_chars.clean(f"a{hidden}b"), "ab")
         self.branch_work({f"na{hidden}me.txt": f"li{hidden}ne\n"})
         data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
         entry = data["files"][0]

@@ -1,5 +1,6 @@
 """Tests for the one hidden-character rule (TASK-AIN-004) and the owner-facing cleaners that use it."""
 import ast
+import json
 import re
 import sys
 import unittest
@@ -21,6 +22,11 @@ USERS = ("console_api.py", "console_api_chat.py", "console_api_detail.py", "cons
          "console_decision.py", "planner_source.py", "planner_pi.py", "session_pi_inbox.py",
          "console_api_tickets.py", "console_roadmap_plan.py", "console_ticket_evidence.py",
          "console_ticket_board.py", "console_automation.py")
+
+
+FIXTURE = json.loads((LIB.parent / "fixtures/hidden-chars/cases.json").read_text())
+CONSOLE = ("chat.js", "session-intervention.js", "ticket-format.js", "worker-answer.js", "new-idea.js",
+           "diff-reader.js", "diff-comments.js")
 
 
 def same(value):
@@ -54,6 +60,20 @@ class RuleTest(unittest.TestCase):
         self.assertFalse(hidden_chars.is_format("\x07"))
 
 
+class SharedFixtureTest(unittest.TestCase):
+    """The cases console/test/hidden-chars.test.js reads too."""
+
+    def test_hidden_and_visible(self):
+        for ch in FIXTURE["hidden"]:
+            self.assertTrue(hidden_chars.is_hidden(ch), hex(ord(ch)))
+        for ch in FIXTURE["visible"]:
+            self.assertFalse(hidden_chars.is_hidden(ch), hex(ord(ch)))
+
+    def test_cases(self):
+        for case in FIXTURE["cases"]:
+            self.assertEqual(hidden_chars.clean(case["input"], **case["options"]), case["output"], case)
+
+
 class ModuleCleanersTest(unittest.TestCase):
     """Each listed module's cleaner drops the newly covered characters and keeps its own shape."""
 
@@ -65,6 +85,14 @@ class ModuleCleanersTest(unittest.TestCase):
     def test_chat_keeps_lines(self):
         import console_api_chat
         self.assertEqual(console_api_chat._safe_text(f"a{NEW}\nb\tc", same, same), "a\nb\tc")
+
+    def test_chat_normalises_carriage_returns_as_before(self):
+        import console_api_chat
+        self.assertEqual(console_api_chat._safe_text("a\r\nb\rc\u2028d", same, same), "a\nb\ncd")
+
+    def test_planner_shows_a_separator_as_a_space(self):
+        import planner_pi
+        self.assertEqual(planner_pi.sanitise_text("Hello\u2028world\u2029!\u200b"), "Hello world !")
 
     def test_detail_keeps_lines(self):
         import console_api_detail
@@ -123,6 +151,12 @@ class OneDefinitionTest(unittest.TestCase):
                     self.assertNotIn(node.value, ("Cc", "Cf"), f"{name}:{node.lineno} decides by category itself")
             self.assertIn("import hidden_chars", source, name)
             self.assertNotIn("unicodedata", source, name)
+
+    def test_no_console_script_has_a_private_set(self):
+        marker = re.compile(r"\\u0000|\\u001f|\\u007f|\\u009f|\\u200b|\\u202a|\\u2066|\\ufeff|\\u00ad|\\p\{C[cf]\}", re.I)
+        for name in CONSOLE:
+            source = (LIB.parents[1] / "console/web" / name).read_text()
+            self.assertIsNone(marker.search(source), name)
 
 
 if __name__ == "__main__":
