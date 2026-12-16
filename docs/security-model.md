@@ -919,10 +919,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   **no per-message terminal-code step-up**: a valid, unexpired Console login on an enrolled,
   unrevoked device plus the explicit send tap suffice. Login expiry and device revocation stay
   the controls. Dictation follows the same rule (console-chat-voice-direct): no terminal code.
-  Every other privileged act keeps its step-up; a step-up redeems a fresh one-time code from
-  `nogg console login` for a grant that lives three minutes in the Console's memory, bound to the
-  session (by hash), the device and the Origin. A failed step-up counts against a per-session
-  limiter (five per ten minutes).
+  No Console act asks for a step-up: the Console keeps no step-up grant, and the only redemption
+  of a one-time code from `nogg console login` is the login itself.
 - **What.** Each message is confirmed by the owner's explicit tap on the send icon (Product
   Owner decision 2026-12-16; there is no separate confirm step): the exact text in the field, shown
   as text, is what is sent, and the recipient is the icon's accessible description. Nothing sends
@@ -978,8 +976,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
 Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
 in-app confirmation; the confirmation does not protect against a person holding that phone. Login
 expiry, device revocation (Devices, or `nogg console login --rotate`) and the text-free send audit
-are the mitigations; the same holds for dictation, which only fills a draft. A step-up code
-(for the remaining privileged acts) comes from the same login-code source as a login link. Create it
+are the mitigations; the same holds for dictation, which only fills a draft. A login code
+comes from `nogg console login`. Create it
 at your own terminal; a code the Orchestration Agent prints passes through its transcript (see
 above), and an agent that already runs as your user could reach the agent directly anyway. The
 gate protects against a stolen or left-open browser session and against cross-site requests,
