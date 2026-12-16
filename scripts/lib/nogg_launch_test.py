@@ -654,5 +654,53 @@ class CommitCheckTests(unittest.TestCase):
         self.assertEqual(len(sys.modules["task_tick"].CALLS), 1)
 
 
+class LazyImportTests(unittest.TestCase):
+    """scripts/nogg's one lazy-import rule (architecture-improvements-12 Decision 6), loaded as a
+    module from another working directory."""
+
+    SCRIPT = (
+        "import importlib.machinery, importlib.util, sys\n"
+        "sys.path.insert(0, '.')\n"
+        "import ceremony as planted\n"
+        "loader = importlib.machinery.SourceFileLoader('nogg_cli', sys.argv[1])\n"
+        "spec = importlib.util.spec_from_loader('nogg_cli', loader)\n"
+        "nogg = sys.modules['nogg_cli'] = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(nogg)\n"
+        "print(nogg.ceremony_module().__file__)\n"
+        "print(nogg.bead_context_module().__file__)\n"
+        "try:\n"
+        "    nogg._lib_import('no_such_library_module')\n"
+        "except ModuleNotFoundError as exc:\n"
+        "    print(exc)\n")
+
+    def test_a_module_load_imports_its_own_copys_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            source = Path(__file__).resolve().parents[1]
+            copy = tmp / "copy/scripts"
+            copy.mkdir(parents=True)
+            shutil.copy2(source / "nogg", copy / "nogg")
+            shutil.copytree(source / "lib", copy / "lib",
+                            ignore=shutil.ignore_patterns("__pycache__", "*_test.py"))
+            (tmp / "copy/.nogging").mkdir()
+            shutil.copy2(source.parent / ".nogging/config.json", tmp / "copy/.nogging/config.json")
+            work = tmp / "work"
+            work.mkdir()
+            for name in ("ceremony", "bead_context"):
+                (work / f"{name}.py").write_text("PLANTED = True\n")
+            import subprocess
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+            env["NOGGING_ROOT"] = str(tmp / "copy")
+            result = subprocess.run([sys.executable, "-c", self.SCRIPT, str(copy / "nogg")],
+                                    cwd=work, env=env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = result.stdout.splitlines()
+            lib = (copy / "lib").resolve()
+            self.assertEqual(lines[0], str(lib / "ceremony.py"))
+            self.assertEqual(lines[1], str(lib / "bead_context.py"))
+            self.assertIn("no_such_library_module", lines[2])
+            self.assertEqual(list((copy / "lib").rglob("__pycache__")), [])  # the harness compiles nogg itself
+
+
 if __name__ == "__main__":
     unittest.main()
