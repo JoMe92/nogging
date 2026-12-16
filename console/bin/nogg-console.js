@@ -257,7 +257,8 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     assets,
     sessionCheck: auth,
     // The planner binds its private state to the canonical root `nogg api version` names.
-    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: canonicalRoot, notifications: version?.notifications === true },
+    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: canonicalRoot, notifications: version?.notifications === true,
+      notificationsContact: typeof version?.notifications_contact === 'string' ? version.notifications_contact : null },
   });
   let bound;
   try {

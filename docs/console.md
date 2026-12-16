@@ -481,6 +481,8 @@ owner: a decision, a review, a problem) or **Braucht dich und Info** (also rows 
 The browser asks for permission and makes a push subscription with the host's public VAPID key;
 only its endpoint and the choice go to the Console, stored with the device in the owner's private
 state (`planner/owners/<owner>/push/<device>.json`). Opting out or revoking the device removes it.
+Each push names a contact for the push service (RFC 8292): `console.notifications_contact` when it
+is a valid `mailto:` address or `https:` URL, else the project URL.
 A device that is not enrolled is asked to enrol under Ideen first. On an iPhone the Console must be
 on the home screen before the browser offers notifications.
 

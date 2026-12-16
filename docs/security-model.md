@@ -858,6 +858,10 @@ off `node:https`.
   the VAPID authorisation and a timeout. The browser vendor's push service learns that one
   subscription got a message at a time, nothing about what waits; the count is fetched by the
   device from the Console itself over the tailnet, and the summary holds counts only.
+- **The contact.** The signed authorisation names a contact as its `sub`: the operator's
+  `console.notifications_contact` when `nogg api version` reports it valid (`mailto:` or `https:`
+  without credentials, at most 256 characters, no space or control character), else the project
+  URL. The push service sees that contact; nothing else of the configuration reaches the Console.
 - **The endpoint allow-list.** A subscription is accepted, and a push sent, only to an `https`
   endpoint on the default port of `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `*.push.apple.com` or `*.notify.windows.com`, without user info, so a crafted subscription cannot
