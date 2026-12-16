@@ -6,6 +6,7 @@
 import { runAction } from './actions.js';
 import { plainText } from './ticket-format.js';
 import { message } from './messages.js';
+import { hasHidden } from './hidden-chars.js';
 
 /** The stages at which "Later" and "Drop" show, as the allow-list of Decision 1 has them. */
 export const LATER_STAGES = Object.freeze(['none', 'planner-ended', 'plan-review', 'review']);
@@ -13,9 +14,6 @@ export const DROP_STAGES = Object.freeze(['none', 'planner-ended']);
 export const REASON_MAX_BYTES = 1024;
 
 const bytes = (text) => new TextEncoder().encode(text).length;
-// eslint-disable-next-line no-control-regex
-const REASON_BAD = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/;
-const INVISIBLE = /\p{Cf}/u;
 
 const move = (id, label, to, extra = {}) => ({ id, label, name: 'ticket.move', fields: { to }, ...extra });
 const order = (id, label, fields, extra = {}) => ({ id, label, name: 'ticket.order', fields, ...extra });
@@ -64,7 +62,7 @@ export function reasonProblem(reason) {
   const text = typeof reason === 'string' ? reason : '';
   if (!text.trim()) return message('board.dropReasonNeeded');
   if (bytes(text) > REASON_MAX_BYTES) return message('board.dropReasonBytes', { bytes: REASON_MAX_BYTES });
-  if (REASON_BAD.test(text) || INVISIBLE.test(text)) return message('board.dropReasonChars');
+  if (hasHidden(text, { keepNewline: true, keepTab: true })) return message('board.dropReasonChars');
   return '';
 }
 

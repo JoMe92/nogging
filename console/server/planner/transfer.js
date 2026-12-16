@@ -18,6 +18,7 @@ import {
   OPAQUE_ID, PlannerUnavailable, createDoc, lookupOf, newId, namesIn, readDoc, withFileLock, writeDoc,
 } from './store.js';
 import { removeGrant, writeGrant } from '../grants.js';
+import { cleanHidden } from '../../web/hidden-chars.js';
 
 export const GRANT_ACTION = 'ticket.transfer';
 export const DIGEST = /^[0-9a-f]{64}$/;
@@ -34,15 +35,13 @@ export const PERMANENT = Object.freeze(['digest_mismatch', 'target_mismatch', 'p
   'ticket_closed', 'not_a_ticket', 'unknown_ticket']);
 const NO_VERDICT = new Set(['timeout', 'spawn_failed', 'bad_output', 'output_too_large', 'api_version_mismatch', 'exited',
   'internal', 'grant_unavailable', 'unreachable']);
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g;
 // One run per receipt in this Console process: a second press while nogg runs joins the first.
 const inflight = new Map();
 
 export class TransferRefused extends DraftRefused {}
 
 const refuse = (status, code, message, extra = {}) => { throw new TransferRefused(status, code, message, extra); };
-const text = (value, max) => (typeof value === 'string' ? value.replace(CONTROL, ' ').slice(0, max) : null);
+const text = (value, max) => (typeof value === 'string' ? cleanHidden(value, { keepNewline: true, keepTab: true, replace: ' ' }).slice(0, max) : null);
 
 /**
  * The brief that leaves the private chat: the preview's exact shared text, its tasks, dependency

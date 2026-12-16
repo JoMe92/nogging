@@ -18,6 +18,7 @@
 // (`contradiction`, with that decision) until the owner says it supersedes it. Every change names
 // the version it was made against, so two devices never overwrite each other silently.
 import { OPAQUE_ID, STATE_VERSION, newId, readDoc, writeDoc } from './store.js';
+import { cleanHidden } from '../../web/hidden-chars.js';
 
 export const MODES = Object.freeze(['explore', 'design', 'prepare']);
 export const DEFAULT_LANGUAGE = 'en';
@@ -35,8 +36,6 @@ const LANGUAGE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/;
 const TOPIC = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const SUGGESTION_ID = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const ADVISORS = new Set(['skill', 'planner', 'suggestion', 'default', 'agent']);
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 /** A refusal of one interview request. */
 export class InterviewRefused extends Error {
@@ -51,7 +50,7 @@ export class InterviewRefused extends Error {
 /** Text in any script: printable, trimmed, at most `max` characters, or null when empty. */
 export function cleanText(value, max = TEXT_MAX) {
   if (typeof value !== 'string') return null;
-  const text = value.replace(CONTROL, ' ').trim();
+  const text = cleanHidden(value, { keepNewline: true, keepTab: true, replace: ' ' }).trim();
   if (!text) return null;
   return [...text].slice(0, max).join('');
 }

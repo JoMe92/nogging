@@ -1,3 +1,5 @@
+import { hasHidden } from '../../web/hidden-chars.js';
+
 // Bounded local graph and screen alternatives stored in an immutable plan revision.
 // Rendering is deliberately a separate, fixed SVG vocabulary in the browser.
 export const DIAGRAM_LIMITS = Object.freeze({
@@ -17,7 +19,7 @@ function bad(message) {
 
 function text(value, max, field, required = false) {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim())) bad(`${field} must be ${required ? 'non-empty ' : ''}text of at most ${max} characters`);
-  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(value)) bad(`${field} contains unsupported control characters`);
+  if (hasHidden(value, { keepNewline: true, keepTab: true })) bad(`${field} contains unsupported control characters`);
   return value.trim();
 }
 

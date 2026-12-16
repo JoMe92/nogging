@@ -10,14 +10,13 @@
 // MAX_ENTRIES entries and MAX_BYTES bytes. All reads and writes are synchronous, so one Console
 // process never interleaves two changes of one owner's record.
 import { STATE_VERSION, readDoc, writeDoc } from './store.js';
+import { hasHidden } from '../../web/hidden-chars.js';
 
 export const MAX_ENTRIES = 500;
 export const MAX_BYTES = 64 * 1024;
 export const KEY_MAX = 200;
 export const REVISION_MAX = 4096;
 const KEY = /^[A-Za-z0-9][A-Za-z0-9:._|-]*$/;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/;
 
 /** A refusal of one waiting-list request. */
 export class WaitingRefused extends Error {
@@ -36,7 +35,7 @@ function keyOf(value) {
 }
 
 function revisionOf(value) {
-  if (typeof value !== 'string' || CONTROL.test(value)) {
+  if (typeof value !== 'string' || hasHidden(value)) {
     throw new WaitingRefused(400, 'bad_request', 'a source revision is a string without control characters');
   }
   if (value.length > REVISION_MAX) throw new WaitingRefused(413, 'too_large', `a source revision has at most ${REVISION_MAX} characters`);

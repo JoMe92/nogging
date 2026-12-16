@@ -2,11 +2,12 @@
 // Every label becomes text; this module has no URL, HTML, style or dynamic tag path.
 import { el, svg } from './dom.js';
 import { message } from './messages.js';
+import { hasHidden } from './hidden-chars.js';
 
 const MAX = Object.freeze({ alternatives: 6, nodes: 24, edges: 40, dimension: 1200, coordinate: 1200, label: 120, description: 600, rationale: 1000 });
 const ID = /^[a-z][a-z0-9-]{0,31}$/;
 const safeText = (value, limit, required = false) => typeof value === 'string' && value.length <= limit
-  && (!required || Boolean(value.trim())) && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(value);
+  && (!required || Boolean(value.trim())) && !hasHidden(value);
 
 function acyclic(nodes, edges) {
   const links = new Map(nodes.map((node) => [node.id, []]));
