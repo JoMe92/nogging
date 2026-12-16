@@ -418,3 +418,22 @@ test('A POST elsewhere is refused', async () => {
   }
   assert.deepEqual(ticketCalls(), [], 'no process starts');
 });
+
+const body = (doc) => Buffer.from(JSON.stringify(doc));
+
+// TASK-AIC-002: a create title, description and move reason refuse every hidden character of the
+// one Console rule before any nogg call; a description and a reason keep line feeds and tabs.
+test('ticket.create and ticket.move refuse hidden characters, keeping line feed and tab where nogg does', () => {
+  const create = (fields) => parseActionBody(body({ idempotency_key: KEY, title: 'T', ...fields }), 'ticket.create');
+  const move = (reason) => parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, to: 'closed', reason }), 'ticket.move');
+  for (const ch of ['\u0007', '\u0085', '\u007f', '\u2028', '\u200b', '\u202e']) {
+    const name = ch.codePointAt(0).toString(16);
+    assert.equal(create({ title: `a${ch}b` }).ok, false, name);
+    assert.equal(create({ description: `a${ch}b` }).ok, false, name);
+    assert.equal(move(`a${ch}b`).ok, false, name);
+  }
+  assert.equal(create({ description: 'line\nnext\tcol' }).ok, true);
+  assert.equal(move('line\nnext\tcol').ok, true);
+  assert.equal(create({ title: 'a\nb' }).ok, false);
+  assert.equal(create({ title: 'a\tb' }).ok, false);
+});

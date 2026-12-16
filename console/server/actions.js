@@ -27,7 +27,7 @@ import { AUDIT_FILE } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
 import { removeGrant, writeGrant } from './grants.js';
 import { automationFields } from './automation-rules.js';
-import { cleanHidden, hasFormat, hasHidden } from '../web/hidden-chars.js';
+import { cleanHidden, hasHidden } from '../web/hidden-chars.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
@@ -114,8 +114,9 @@ export const BODY_RULES = Object.freeze({
     fields: {
       // Characters are code points, as nogg counts them: an emoji is one.
       title: (v) => isText(FIELD_LIMITS.titleChars * 4)(v) && [...v.trim()].length >= 1 && [...v.trim()].length <= FIELD_LIMITS.titleChars
-        && !hasFormat(v),
-      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !hasFormat(v),
+        && !hasHidden(v),
+      // A description and a move reason keep line feeds and tabs, as nogg does (console_ticket_board.py).
+      description: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.descriptionBytes && !NOTE_HIDDEN(v),
       type: (v) => TICKET_TYPES.includes(v),
       priority: (v) => Number.isInteger(v) && v >= 0 && v <= 4,
     },
@@ -125,7 +126,7 @@ export const BODY_RULES = Object.freeze({
     required: ['to'],
     fields: {
       to: (v) => MOVE_TARGETS.includes(v),
-      reason: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.reasonBytes && !hasFormat(v),
+      reason: (v) => typeof v === 'string' && Buffer.byteLength(v, 'utf8') <= FIELD_LIMITS.reasonBytes && !NOTE_HIDDEN(v),
     },
   },
   'ticket.order': {

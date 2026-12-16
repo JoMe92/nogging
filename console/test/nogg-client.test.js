@@ -231,3 +231,16 @@ test('the Console reads `nogg api diff <bead>` and a Bead without work rejects a
   const gone = client({ diff: { stdout: doc({ error: { code: 'no_work', message: 'no work' } }), code: 1 } });
   await assert.rejects(gone.nogg.call('diff', ['SPEC-ab12']), { code: 'no_work' });
 });
+
+// TASK-AIC-002: the planner path and query refuse every hidden character of the one Console rule,
+// as `bad_path` / `bad_query`, before any process starts.
+test('plannerSource refuses a hidden character in the path or the search without a spawn', async () => {
+  const { nogg, calls } = client({});
+  for (const ch of ['\u007f', '\u0085', '\u2028', '\u200b', '\u0001']) {
+    await assert.rejects(nogg.plannerSource({ path: `docs${ch}x` }), { code: 'bad_path' }, ch.codePointAt(0).toString(16));
+    await assert.rejects(nogg.plannerSource({ path: 'docs', search: `ab${ch}c` }), { code: 'bad_query' });
+  }
+  assert.deepEqual(calls(), []);
+  await nogg.plannerSource({ path: 'docs/plain name.md' }).catch(() => {});
+  assert.deepEqual(calls(), ['planner source --path docs/plain name.md']);
+});
