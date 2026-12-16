@@ -181,5 +181,32 @@ class ReadBoundedTest(unittest.TestCase):
         self.assertEqual(len(out), 1001)
 
 
+class ReadBoundedErrorTest(unittest.TestCase):
+    """TASK-AID-002: the diff read's bounded reader keeps a bounded part of standard error."""
+
+    def run_py(self, code, limit, timeout=8, error_limit=100):
+        return plan.read_bounded([sys.executable, "-c", code], dict(os.environ), limit, timeout,
+                                 error_limit=error_limit)
+
+    def test_fifty_megabytes_are_read_to_bound_plus_one_with_warning(self):
+        code = ("import sys\nsys.stderr.write('warning: renameLimit ' + 'e' * 500000); sys.stderr.flush()\n"
+                "w=sys.stdout.buffer\nfor _ in range(800): w.write(b'x'*65536)")
+        out, cut, err = self.run_py(code, 2 << 20)
+        self.assertTrue(cut)
+        self.assertEqual(len(out), (2 << 20) + 1)
+        self.assertEqual(len(err), 100)
+        self.assertTrue(err.startswith(b"warning: renameLimit"))
+
+    def test_chatty_stderr_never_stalls_stdout(self):
+        code = "import sys\nsys.stderr.write('e' * 4000000); sys.stderr.flush(); print('ok', end='')"
+        self.assertEqual(self.run_py(code, 1000), (b"ok", False, b"e" * 100))
+
+    def test_non_zero_exit_and_timeout_refuse(self):
+        with self.assertRaises(RuntimeError):
+            self.run_py("import sys; sys.stderr.write('x'); sys.exit(3)", 1000)
+        with self.assertRaises(RuntimeError):
+            self.run_py("import time; time.sleep(30)", 1000, timeout=0.5)
+
+
 if __name__ == "__main__":
     unittest.main()

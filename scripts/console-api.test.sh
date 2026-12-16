@@ -893,6 +893,10 @@ echo "ok   - nogg api plan: develop's objects and commit, not the working tree, 
   "$real_git" -C "$work" commit -q -m "feat: creds [SPEC-ab12]"
   "$real_git" -C "$work" mv credentials.json settings.json
   "$real_git" -C "$work" commit -q -m "feat: rename creds [SPEC-ab12]"
+  # A 30 MB text file (TASK-AID-002): read only to the bound, cut and marked as before.
+  python3 -c 'import sys; sys.stdout.write("".join("line of text %08d\n" % i for i in range(1500000)))' >"$work/big.txt"
+  "$real_git" -C "$work" add big.txt
+  "$real_git" -C "$work" commit -q -m "feat: big [SPEC-ab12]"
   head="$("$real_git" -C "$work" rev-parse HEAD)"
   "$real_git" -C "$work" checkout -q develop
   printf '{"bead_id": "SPEC-ab12", "branch": "feat/x", "path": "%s/gone"}\n' "$work" >"$work/.nogging/state/worktrees/implementation--spec-ab12.json"
@@ -922,7 +926,9 @@ assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
 data = doc["data"]
 assert (data["source"]["kind"], data["source"]["branch"], data["source"]["head"]) == ("branch", "feat/x", head), data
 assert [(f["path"], f["added"], f["removed"], f["hidden"]) for f in data["files"]] == [
-    ("a.txt", 1, 0, False), ("settings.json", 1, 0, True)], data
+    ("a.txt", 1, 0, False), ("big.txt", 1500000, 0, False), ("settings.json", 1, 0, True)], data
+big = data["files"][1]
+assert big["truncated"] and data["truncated"] and 0 < len(big["text"]) <= 4 << 20, big["lines"]
 assert "+<b>two</b>\n" in data["files"][0]["text"], data
 for answer in (raw, merged):
     assert "hunter2" not in answer, answer
