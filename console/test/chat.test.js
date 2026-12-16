@@ -347,22 +347,11 @@ test('TASK-CCC-004: Reply opens the composer without a code; an in-app confirmat
   const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
   assert.ok(text, 'the composer is drawn at once');
   text.value = 'Bitte stoppe die <b>Schleife</b>.';
+  assert.equal(minted, 0, 'no key is minted before the send tap');
+  assert.match(findAll(flow.node, hasCls('chat-reply-reason'))[0].textContent, /Codex.*nogg-orchestrator-x/, 'the recipient is the icon\'s description');
+  text.value = 'Bitte stoppe die Schleife.';
+  // PO decision 2026-12-16: the send tap is the confirmation.
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-  assert.equal(flow.state, 'confirm');
-  assert.equal(posts.length, 0, 'the confirmation itself sends nothing');
-  assert.equal(minted, 0, 'no key is minted before the confirmation');
-  assert.match(textOf(findAll(flow.node, hasCls('chat-reply-confirm-to'))[0]), /Codex.*nogg-orchestrator-x/);
-  const exact = findAll(flow.node, hasCls('chat-reply-confirm-text'))[0];
-  assert.equal(exact.textContent, 'Bitte stoppe die <b>Schleife</b>.', 'the exact text, as text');
-  assert.equal(findAll(exact, (n) => n.tag === 'b').length, 0, 'never as markup');
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-back'))[0]);
-  assert.equal(flow.state, 'ready');
-  assert.equal(posts.length, 0, 'Back sends nothing');
-  const again = findAll(flow.node, (n) => n.tag === 'textarea')[0];
-  assert.equal(flow.draft, 'Bitte stoppe die <b>Schleife</b>.', 'the draft survives Back');
-  again.value = 'Bitte stoppe die Schleife.';
-  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].body, { idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
     text: 'Bitte stoppe die Schleife.', confirmed: true, agent: 'codex', conversation: 'thread-1' });
@@ -370,7 +359,7 @@ test('TASK-CCC-004: Reply opens the composer without a code; an in-app confirmat
   assert.equal(posts[0].path, '/api/v1/planner/chat-send/nogg-orchestrator-x');
   assert.equal(minted, 1, 'each confirmed attempt mints its own idempotency key');
   assert.equal(flow.draft, '', 'the sent draft is cleared');
-  assert.deepEqual(confirms, [], 'no browser dialog: the confirmation is in the page');
+  assert.deepEqual(confirms, [], 'no browser dialog: the send tap is the confirmation');
   assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /nicht erneut gesendet/);
   assert.equal(flow.state, 'ready', 'the composer row is back below the result');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, '', 'with an empty draft');
@@ -457,7 +446,6 @@ test('TASK-CAG-002: a Lead reply starting with ! or / is refused before confirma
   assert.match(textOf(findAll(flow.node, hasCls('ds-problem'))[0]), /[!/]/);
   text.value = 'Bitte weiter mit Schritt 2.';
   await click(send);
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.equal(confirms, 0);
   assert.deepEqual(posts[0], { path: '/api/v1/planner/chat-send/sf-lead-x', body: {
     idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: 'Bitte weiter mit Schritt 2.', confirmed: true, agent: 'pi', conversation: 'p-1' } });
@@ -1334,13 +1322,10 @@ test('TASK-CCU-006, TASK-CCC-004, TASK-CPX-001: ready, confirm and ready-with-re
   assert.equal(replyStates(flow.node), 'ready');
   assert.equal(flow.state, 'ready', 'the composer row is there at once');
   const { message: m } = await import('../web/messages.js');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-reason')).length, 0, 'the gated reason is not in the row');
+  assert.match(textOf(findAll(flow.node, hasCls('chat-reply-reason'))[0]), new RegExp(m('reply.gatedReason').slice(0, 20)), 'the gated reason is the send icon\'s description');
   assert.equal(posts.length, 0, 'drawing the composer sends nothing');
   findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Weiter.';
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-  assert.equal(flow.state, 'confirm');
-  assert.equal(textOf(findAll(flow.node, hasCls('chat-reply-reason'))[0]), m('reply.gatedReason'), 'the gated reason is shown in the confirmation');
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].body, { idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
     text: 'Weiter.', confirmed: true, agent: 'claude', conversation: 'c' });
@@ -1370,7 +1355,6 @@ test('TASK-CCC-004: a revoked device or ended login is reported and never retrie
     const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
     findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Weiter.';
     await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-    await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
     assert.equal(posts.length, 1, `${code}: one attempt, no retry`);
     const own = code === 'owner_required' ? { key: 'reply.notEnrolled', href: '#/devices', label: 'waiting.enrol' }
       : { key: 'reply.loginEnded', href: '#/login', label: 'chat.loginAction' };
@@ -1446,10 +1430,10 @@ for (const [viewport, phone] of [['desktop', false], ['narrow phone', true]]) {
       assert.equal(findAll(dock, hasCls('chat-reply-send')).length, 1, 'Send stays in the dock');
       text.value = 'Weiter.';
       await click(findAll(dock, hasCls('chat-reply-send'))[0]);
-      const back = findAll(dock, hasCls('chat-reply-confirm-back'))[0];
-      assert.equal(focused.at(-1), findAll(dock, hasCls('chat-reply-confirm-send'))[0], 'the confirmation takes the focus');
-      await click(back);
-      assert.deepEqual(sent, [], 'a cancelled confirmation sends nothing');
+      assert.equal(sent.length, 1, 'the send tap sends once');
+      const after = findAll(dock, (n) => n.tag === 'textarea')[0];
+      assert.equal(after.value, '');
+      assert.ok(!focused.includes(after), 'after a send the field is not refocused');
     } finally {
       run.restore();
       globalThis.confirm = oldConfirm;
@@ -1761,7 +1745,6 @@ test('TASK-AIL-005: a failed send offers the exact text back without sending; st
       if (!findAll(flow.node, (n) => n.tag === 'textarea')[0]) await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
       findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
       await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-      await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
     };
     answers.push('fail');
     await send('Bitte  prüfe\n<b>das</b>');
@@ -2074,7 +2057,6 @@ test('TASK-AIG-003: a failed token step sends nothing and keeps the draft; a 401
     if (!findAll(flow.node, (n) => n.tag === 'textarea')[0]) await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
     findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
     await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-    await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   };
   await send('offline text');
   const result = () => textOf(findAll(flow.node, hasCls('chat-reply-result'))[0] ?? new FakeNode('p'));
@@ -2149,7 +2131,7 @@ test('TASK-CPX-001: a ready conversation shows one row: the text field and send,
   assert.equal(findAll(flow.node, (n) => n.tag === 'h2').length, 0, 'no heading');
   assert.equal(findAll(flow.node, (n) => n.tag === 'label').length, 0, 'no visible label');
   assert.equal(findAll(flow.node, hasCls('ds-hint')).length, 0, 'no hint');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-reason')).length, 0, 'the gated reason waits for the confirmation');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-reason'))[0].getAttribute('id'), 'chat-reply-reason', 'the gated reason is a description only (hidden by CSS)');
   assert.equal(findAll(flow.node, hasCls('chat-reply-voice')).length, 0, 'no dictation slot without a microphone');
   assert.ok(findAll(flow.node, hasCls('chat-reply-cancel'))[0].hasAttribute('hidden'), 'clear is hidden while the draft is empty');
   assert.equal(posts.length, 0);
@@ -2191,14 +2173,8 @@ test('TASK-CPX-001: empty, oversized and command-prefixed drafts are refused; a 
   const exact = 'Zeile eins\n  <i>zwei</i>';
   cpxInput(flow, exact);
   await send();
-  assert.equal(flow.state, 'confirm');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-confirm-text'))[0].textContent, exact, 'the exact text');
-  assert.equal(textOf(findAll(flow.node, hasCls('chat-reply-reason'))[0]), m('reply.gatedReason'), 'the gated reason in the confirmation');
-  assert.equal(posts.length, 0);
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-back'))[0]);
-  assert.equal(flow.state, 'ready');
-  assert.equal(findAll(findAll(flow.node, hasCls('chat-reply-row'))[0], hasCls('chat-reply-text'))[0].value, exact, 'Back returns the draft into the row');
-  assert.equal(posts.length, 0, 'Back sends nothing');
+  assert.equal(posts.length, 1, 'the send tap posts the exact text');
+  assert.equal(posts[0].body.text, exact, 'the exact text');
 });
 
 test('TASK-CPX-001: clear empties the draft and the row', async () => {
@@ -2390,7 +2366,6 @@ test('TASK-CPX-007: the reply flow hands started, queued and unverified texts to
     const send = async (text) => {
       findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
       await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-      await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
     };
     for (const answer of ['started', 'queued', 'fail', 'refused']) { answers.push(answer); await send('t-' + answer); }
     assert.deepEqual(handed, [{ text: 't-started', result: 'started' }, { text: 't-queued', result: 'queued' },
@@ -2573,23 +2548,16 @@ test('TASK-CPY-001: the icon is disabled while blank, Enter sends nothing, and t
   assert.equal((field().listeners.keydown ?? []).length, 0, 'no key handler: Enter adds a new line');
   type('Zeile 1\nZeile 2');
   assert.equal(posts.length, 0, 'typing sends nothing');
-  await click(send());
-  assert.equal(flow.state, 'confirm');
-  assert.equal(posts.length, 0, 'the icon only opens the confirmation');
-  assert.equal(findAll(flow.node, (n) => n.tag === 'h2').length, 0, 'no heading');
-  const group = findAll(flow.node, hasCls('chat-reply-confirm'))[0];
-  assert.match(textOf(findAll(group, hasCls('chat-reply-confirm-to'))[0]), /Codex.*nogg-orchestrator-x/);
-  assert.equal(group.getAttribute('aria-describedby'), 'chat-reply-reason', 'the reason is the accessible description');
-  assert.ok(field().hasAttribute('readonly'));
-  assert.equal(field().value, 'Zeile 1\nZeile 2', 'the exact text, read-only');
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-back'))[0]);
-  assert.equal(flow.state, 'ready');
-  assert.equal(field().value, 'Zeile 1\nZeile 2', 'Zurück returns the same text');
-  await click(send());
-  const confirm = findAll(flow.node, hasCls('chat-reply-confirm-send'))[0];
-  await Promise.all([click(confirm), click(confirm)]);
-  assert.equal(posts.length, 1, 'a second tap posts nothing more');
+  assert.equal(send().getAttribute('aria-describedby'), 'chat-reply-reason', 'recipient and reason describe the icon');
+  assert.match(textOf(findAll(flow.node, hasCls('chat-reply-reason'))[0]), /Codex.*nogg-orchestrator-x/);
+  // PO decision 2026-12-16: one tap sends at once; the field is never read-only.
+  const icon = send();
+  await Promise.all([click(icon), click(icon)]);
+  assert.equal(posts.length, 1, 'a second tap while in flight posts nothing more');
   assert.equal(posts[0].body.confirmed, true);
+  assert.equal(posts[0].body.text, 'Zeile 1\nZeile 2');
+  assert.equal(findAll(flow.node, (n) => n.hasAttribute?.('readonly')).length, 0, 'no read-only state');
+  assert.equal(flow.state, 'ready');
 });
 
 test('TASK-CPY-001: after started the field is empty and blurred with no notice; a refusal keeps the text', async () => {
@@ -2607,7 +2575,6 @@ test('TASK-CPY-001: after started the field is empty and blurred with no notice;
       deps: { ...deps, onPending: (sent) => pending.push(sent) } });
     findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Los.';
     await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-    await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
     const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
     assert.equal(field.value, '');
     assert.ok(blurred.includes(field), 'the field is blurred, so the keyboard closes');
@@ -2620,7 +2587,6 @@ test('TASK-CPY-001: after started the field is empty and blurred with no notice;
     findAll(again.node, (n) => n.tag === 'textarea')[0].value = 'Behalten.';
     await click(findAll(again.node, hasCls('chat-reply-send'))[0]);
     focused.length = 0;
-    await click(findAll(again.node, hasCls('chat-reply-confirm-send'))[0]);
     const kept = findAll(again.node, (n) => n.tag === 'textarea')[0];
     assert.equal(kept.value, 'Behalten.', 'a refusal keeps the text');
     assert.match(textOf(findAll(again.node, hasCls('chat-reply-result'))[0]), /nothing was sent/, 'and shows its reason');
@@ -2640,9 +2606,7 @@ test('TASK-CPY-001: an oversized or /-prefixed text is refused before the confir
   }
   assert.equal(posts.length, 0);
   const { CATALOGS } = await import('../web/messages.js');
-  for (const key of ['reply.confirmTo', 'reply.confirmSend', 'reply.confirmBack', 'reply.cannotAnswer', 'reply.gatedReason']) {
+  for (const key of ['reply.confirmTo', 'reply.cannotAnswer', 'reply.gatedReason']) {
     assert.ok(CATALOGS.en[key] && CATALOGS.de[key], key);
   }
-  assert.equal(CATALOGS.de['reply.confirmSend'], 'Senden');
-  assert.equal(CATALOGS.de['reply.confirmBack'], 'Zurück');
 });

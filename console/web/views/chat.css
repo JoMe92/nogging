@@ -65,10 +65,7 @@
 .chat-reply [hidden] { display: none; }
 .chat-reply-counter { margin: 0; text-align: end; }
 .chat-reply .ds-problem:empty { display: none; }
-.chat-reply-confirm-to { margin: 0; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-/* TASK-CPY-001: the confirmation is one row above the read-only field: recipient, Senden, Zurück. */
-.chat-reply-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.chat-reply-confirm > .ds-btn { flex: 0 0 auto; min-height: var(--target); }
+/* TASK-CPY-001: the recipient and reason are the send icon's accessible description, not shown. */
 .chat-reply .chat-reply-reason { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .chat-reply-send[disabled] { opacity: 0.5; cursor: not-allowed; }
 /* The dock before the first read names the conversation: the same row, inactive. */
@@ -76,8 +73,6 @@
 .chat-reply-inactive .chat-reply-text { flex: 1 1 auto; min-width: 0; min-height: var(--target); }
 .chat-reply-inactive .ds-btn { flex: 0 0 auto; width: var(--target); height: var(--target); padding: 0; border-radius: 50%; }
 .chat-reply-none { margin: 0; }
-.chat-reply-confirm-text { margin: 0; max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-1); font: inherit; }
 .chat-voice { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .chat-voice-status { flex-basis: 100%; margin: 0; }
 

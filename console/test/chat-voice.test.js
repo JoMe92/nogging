@@ -282,8 +282,6 @@ test('dictation fills an editable draft and the confirmed send uses the same pro
   assert.equal(existsSync(readFileSync(fx.seen, 'utf8')), false, 'no audio file remains');
   text.value += '.';
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-  assert.equal(where.sends.length, 0, 'Send… only opens the in-app confirmation');
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.deepEqual(where.sends, ['chat-send'], 'the edited draft goes through the ordinary confirmed send');
   assert.equal(cloudCalls.length, 0);
   const stored = readdirSync(where.stateDir).map((f) => { try { return readFileSync(join(where.stateDir, f), 'utf8'); } catch { return ''; } }).join('\n');
@@ -435,14 +433,9 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
   await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
   assert.equal(text.value, SPOKEN, 'the dictated text is the draft');
+  assert.equal(where.sends.length, 0, 'dictation alone sends nothing');
+  // PO decision 2026-12-16: the explicit send tap is the confirmation.
   await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-  assert.equal(where.sends.length, 0, 'no request before the explicit confirmation');
-  assert.equal(flow.state, 'confirm');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-confirm-text'))[0].textContent, SPOKEN, 'the confirmation shows the dictated message');
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-back'))[0]);
-  assert.equal(where.sends.length, 0, 'Back sends nothing');
-  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
-  await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
   assert.deepEqual(where.sends, ['chat-send'], 'the dictated draft is sent once, by the confirmed route');
   assert.deepEqual(confirms, [], 'no browser dialog for a send');
   assert.equal(flow.state, 'ready', 'after a send the composer row is back');
