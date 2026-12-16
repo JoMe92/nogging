@@ -740,7 +740,15 @@ file, each cut marked `truncated`; once the budget is spent later files keep the
 text. A binary file is listed without content. A sensitive path — a file named `.env*`, `*.pem`,
 `*.key`, `id_*`, `credentials.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.p12` or `*.pfx` in any
 directory, or anything under `.nogging/state/` or `.beads/` — is listed with its counts and
-`hidden: true`, and its diff is never read, also when a later commit renames it. Every text passes
+`hidden: true`, and its diff is never read, also when a later commit renames it. Renames and copies, also of unchanged files, are found
+down to 10% similarity within a bounded search (`-l1000`); when Git warns that it skipped that search,
+every file of the read is hidden. A large change (more than about 1,000 added or deleted files
+against the candidates) can trip that bound; the whole diff is then listed without content, which
+fails closed. Git runs in the C locale, so its warning is read untranslated. When the work deletes a sensitive file in any commit, every file it
+adds counts as a possible rename and is hidden. On a
+branch the read follows the earlier names: one bounded `git log` over the merge base and head (at
+most 200 commits, merge commits read against each parent) gathers every name a file had, and a file
+is hidden when any of them is sensitive, or when that history could not be read or parsed whole. Every text passes
 the redactor and the secret scrubber before it is cut and loses every hidden character (see
 [Hidden characters](#hidden-characters)) but newlines and tabs; markup stays text. A malformed id answers `invalid_bead`, a Bead with neither a branch nor a token commit
 `no_work`, an unreadable repository `source_error`, each with exit 1. Schema: `diff.schema.json`.
