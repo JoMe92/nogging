@@ -242,6 +242,14 @@ test('a subscription is stored per device, refused for a foreign endpoint, and n
   // Without the CSRF token nothing changes.
   const raw = await fetch(`http://127.0.0.1:${port}${N}/unsubscribe`, { method: 'POST', headers: { 'x-test-session': 'session-laptop', origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' });
   assert.equal(raw.status, 403);
+  // Without an Origin, or with a foreign one, the policy refuses the change before the route.
+  for (const origin of [undefined, 'http://evil.example']) {
+    const headers = { 'x-test-session': 'session-laptop', 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, 'session-laptop') };
+    if (origin) headers.origin = origin;
+    const refused = await fetch(`http://127.0.0.1:${port}${N}/unsubscribe`, { method: 'POST', headers, body: '{}' });
+    assert.equal(refused.status, 403, String(origin));
+  }
+  assert.equal((await laptop.get(N)).body.subscribed, true, 'still subscribed after the refused changes');
   assert.equal((await laptop.post(`${N}/unsubscribe`, {})).body.subscribed, false);
   assert.equal((await laptop.get(N)).body.subscribed, false);
 });

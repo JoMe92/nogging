@@ -425,6 +425,13 @@ is on a ticket. The code is `web/router.js` (sections), `web/shell.js` (rail and
 
 ## Notifications
 
+Two ways were weighed. Self-hosted only (the page or app open) leaves nothing on the tailnet but
+cannot reach a closed phone app. A browser push service (Web Push) reaches a closed app, at the cost
+of one HTTPS request per notification from the host to the browser vendor's service, which learns
+only that a push went to one subscription at a given time, because the payload is empty. The
+Console uses Web Push, off by default; it stays on its bind and the tailnet, and only these
+outbound requests leave the host.
+
 An enrolled device can ask to be told when something waits, without keeping the page open. It is
 off until the operator sets `console.notifications` to `true` in `.nogging/config.json` and
 restarts the Console; until then every notification route answers `unavailable`, no key is made
