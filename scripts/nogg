@@ -11748,6 +11748,10 @@ def _supervised_session_name(command):
         raise RuntimeError(
             f"{command}: NOGG_SESSION_NAME is not set (not running inside "
             "a session `scripts/nogg session launch` started)")
+    if not _lib_import("session_signals").is_session_name(name):
+        raise RuntimeError(
+            f"{command}: NOGG_SESSION_NAME is not a session name (expected "
+            f"{_lib_import('session_signals').SESSION_NAME_RULE}); nothing was read or written")
     return name
 def _bead_worktree_record(bead):
     return "implementation--" + re.sub(r"[^a-z0-9-]", "-", bead.lower()) + ".json"

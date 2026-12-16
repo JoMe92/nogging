@@ -610,7 +610,11 @@ and opens with `O_NOFOLLOW | O_NONBLOCK`, exactly as `scripts/nogg` does through
 the same module. `--guard`, help, any other option or argument, an Antigravity
 session, a Claude orchestrator's `turn_end`, a missing module, an unreadable
 configuration and a main checkout it cannot tell from the `.git` files go to the
-full CLI before anything is read or written.
+full CLI before anything is read or written. The name is checked before it reaches
+a path: a `NOGG_SESSION_NAME` not shaped like a session name (`^[a-z0-9][a-z0-9_-]{0,200}$`,
+the one rule in `scripts/lib/session_signals.py` that every launch name and the Pi
+inbox follow) goes to the full CLI, where `session emit`, `signal` and
+`completion-check` refuse it as they refuse an unset one, before any read or write.
 
 **The Console's reader.** The Console runs its `nogg api` reads through one
 reader process (`nogg_launch.py --reader`) that compiles `scripts/nogg` from

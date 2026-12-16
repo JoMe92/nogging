@@ -53,5 +53,29 @@ expect "signal: the reason is the redacted excerpt" "worktree rebase refused: ne
 if "$nogg" session signal done "x" >"$work/nosession.out" 2>&1; then bad "signal: must refuse outside a supervised session"; else
   grep -q "NOGG_SESSION_NAME" "$work/nosession.out" && ok "signal: refuses outside a supervised session, naming why" || bad "signal: refusal unclear: $(cat "$work/nosession.out")"; fi
 
+# --- a name not shaped like a session name is refused as an unset one is (TASK-AIJ-004) ---
+unset_cc=$("$nogg" session completion-check 2>&1; echo "rc=$?")
+for bad_name in "../../x" "$work/abs/x"; do
+  mkdir -p "$work/abs"
+  for cmd in "emit turn_start" "signal done x"; do
+    # shellcheck disable=SC2086
+    if NOGG_SESSION_NAME="$bad_name" NOGG_SESSION_AGENT=claude "$nogg" session $cmd </dev/null >"$work/badname.out" 2>&1; then
+      bad "session $cmd: must refuse NOGG_SESSION_NAME=$bad_name"
+    else
+      grep -q "NOGG_SESSION_NAME is not a session name" "$work/badname.out" \
+        && ok "session $cmd: refuses $bad_name, naming the rule" || bad "session $cmd: refusal unclear: $(cat "$work/badname.out")"
+    fi
+  done
+  cc=$(NOGG_SESSION_NAME="$bad_name" "$nogg" session completion-check 2>&1; echo "rc=$?")
+  [[ "$cc" == *"not a session name"* && "${cc##*rc=}" == "${unset_cc##*rc=}" ]] \
+    && ok "completion-check: $bad_name exits as an unset name does, naming the rule" || bad "completion-check: $bad_name gave: $cc"
+done
+stray=$(find "$work" "$root/.." -maxdepth 3 -name 'x.events.jsonl' 2>/dev/null | head -1)
+expect "bad names: no events file outside the sessions directory" "" "$stray"
+launch_name=sf-lead-spec-abc-20261216t120000-0a1b
+NOGG_SESSION_NAME=$launch_name NOGG_SESSION_AGENT=claude "$nogg" session emit turn_start </dev/null >/dev/null 2>&1 \
+  && [[ -s "$root/.nogging/state/sessions/$launch_name.events.jsonl" ]] \
+  && ok "a launch-shaped name still appends its event" || bad "a launch-shaped name did not append"
+
 [[ $fail -eq 0 ]] || { echo "session-signals: checks failed" >&2; exit 1; }
 echo "session-signals: ok"
