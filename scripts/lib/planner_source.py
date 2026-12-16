@@ -109,7 +109,7 @@ def read_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, raw_
         raise Refused("bad_range", f"that file has {len(lines)} lines")
     chosen = lines[first - 1:first - 1 + many]
     # Scrubbed whole, then clipped: a secret cut at the limit is still recognised and removed.
-    numbered = scrub("\n".join(f"{first + i}: {hidden_chars.clean(line, keep_newline=True, keep_tab=True)}" for i, line in enumerate(chosen)))
+    numbered = scrub("\n".join(f"{first + i}: {hidden_chars.clean(line, keep_newline=True, keep_tab=True, separator=' ')}" for i, line in enumerate(chosen)))
     clipped = len(numbered) > LIMITS["text_chars"]
     return {"commit": commit, "blob": blob, "path": path, "kind": "blob", "start": first, "end": first + len(chosen) - 1,
             "total_lines": len(lines), "text": numbered[:LIMITS["text_chars"]], "clipped": clipped}
@@ -204,7 +204,7 @@ def search_source(git: Callable[[list[str]], tuple[int, bytes]], commit: str, ra
                 continue
             first = max(0, index - 1)
             last = min(len(lines), index + 2)
-            excerpt = scrub("\n".join(f"{n + 1}: {hidden_chars.clean(lines[n], keep_newline=True, keep_tab=True)}" for n in range(first, last)))
+            excerpt = scrub("\n".join(f"{n + 1}: {hidden_chars.clean(lines[n], keep_newline=True, keep_tab=True, separator=' ')}" for n in range(first, last)))
             hits.append({"path": full, "start": first + 1, "end": last, "text": excerpt,
                          "commit": commit, "blob": object_id})
             break

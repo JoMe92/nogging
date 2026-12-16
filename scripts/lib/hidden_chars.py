@@ -45,13 +45,22 @@ def has_hidden(text: str, *, keep_newline: bool = False, keep_tab: bool = False)
     return any(m.group() not in keep and _hidden(m.group()) for m in _CANDIDATE.finditer(text))
 
 
-def clean(text: str, *, keep_newline: bool = False, keep_tab: bool = False, replace: str = "") -> str:
+SEPARATORS = ("Zl", "Zp")
+
+
+def clean(text: str, *, keep_newline: bool = False, keep_tab: bool = False, replace: str = "",
+          separator: str | None = None) -> str:
     """Remove every hidden character (or put ``replace`` in its place), keeping a line feed or
-    a tab only when asked."""
+    a tab only when asked. ``separator``, when given, replaces a line or paragraph separator
+    (``Zl``, ``Zp``) instead, for a place that shows one as a break or a space."""
     keep = _keep(keep_newline, keep_tab)
 
     def swap(m: re.Match[str]) -> str:
         char = m.group()
-        return replace if char not in keep and _hidden(char) else char
+        if char in keep or not _hidden(char):
+            return char
+        if separator is not None and unicodedata.category(char) in SEPARATORS:
+            return separator
+        return replace
 
     return _CANDIDATE.sub(swap, text)

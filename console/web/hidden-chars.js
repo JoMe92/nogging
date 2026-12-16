@@ -19,12 +19,14 @@ function pattern(keepNewline, keepTab, global) {
 
 /**
  * The text with every hidden character removed (or `replace` in its place); a line feed or a
- * tab is kept only when asked.
+ * tab is kept only when asked; `separator`, when given, replaces a line or paragraph separator.
  * @param {string} text
- * @param {{ keepNewline?: boolean, keepTab?: boolean, replace?: string }} [options]
+ * @param {{ keepNewline?: boolean, keepTab?: boolean, replace?: string, separator?: string | null }} [options]
  */
-export function cleanHidden(text, { keepNewline = false, keepTab = false, replace = '' } = {}) {
-  return String(text ?? '').replace(pattern(keepNewline, keepTab, true), replace);
+export function cleanHidden(text, { keepNewline = false, keepTab = false, replace = '', separator = null } = {}) {
+  const value = String(text ?? '');
+  const swapped = separator === null ? value : value.replace(/[\p{Zl}\p{Zp}]/gu, separator);
+  return swapped.replace(pattern(keepNewline, keepTab, true), replace);
 }
 
 /**

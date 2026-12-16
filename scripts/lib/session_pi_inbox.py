@@ -167,7 +167,7 @@ class InboxFiles:
             return None
         reason = found.get("reason")
         # Printed to the operator's terminal: no control characters or escapes.
-        reason = hidden_chars.clean(reason)[:200] if isinstance(reason, str) else ""
+        reason = hidden_chars.clean(reason, separator=" ")[:200] if isinstance(reason, str) else ""
         return reason or "no reason given"
 
     def ledger_state(self, msg_id: str) -> str | None:

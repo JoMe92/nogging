@@ -103,7 +103,7 @@ def sanitise_text(text: Any, scrub: Callable[[str], str] = lambda s: s, limit: i
     if not isinstance(text, str):
         return ""
     text = text[:limit * 2].replace("\r\n", "\n")
-    text = hidden_chars.clean(_ESCAPE_SEQ.sub("", text), keep_newline=True, keep_tab=True)
+    text = hidden_chars.clean(_ESCAPE_SEQ.sub("", text), keep_newline=True, keep_tab=True, separator=" ")
     return scrub(text)[:limit]
 
 
