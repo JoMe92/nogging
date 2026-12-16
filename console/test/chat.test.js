@@ -626,7 +626,7 @@ test('TASK-CCU-009: only a Chat route is remembered across login, and it is read
 });
 
 /** Render a named Chat with scripted answers: `answers(path, n)` returns {status, body} or throws. */
-async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name }, phone = false } = {}) {
+async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name }, phone = false, shell = null, visualViewport } = {}) {
   const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
     add: document.addEventListener, remove: document.removeEventListener };
   document.addEventListener = () => {};
@@ -634,7 +634,7 @@ async function renderChat(name, answers, { location = { protocol: 'http:', hostn
   const values = new Map();
   const calls = [];
   let tick = null;
-  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: phone }),
+  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: phone }), visualViewport,
     sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) } };
   globalThis.fetch = async (path) => {
     // TASK-CPX-001: the composer is drawn at once and reads its dictation status; that is not a chat read.
@@ -647,6 +647,7 @@ async function renderChat(name, answers, { location = { protocol: 'http:', hostn
   globalThis.clearInterval = () => {};
   const view = getView('chat');
   const container = new FakeNode('main');
+  if (shell) container.closest = (selector) => (selector === '.app-shell' ? shell : null);
   view.render(container, name ? { name } : { default: '1' });
   for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve));
   const settle = async () => { for (let i = 0; i < 4; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
@@ -1659,7 +1660,7 @@ test('TASK-CPX-004: the overflow control holds Zum Anfang and the details link, 
   } finally { run.restore(); }
 });
 
-test('TASK-CPX-004: the status word follows the state while the full sentence stays in the live region', async () => {
+test('TASK-CPX-004, TASK-CPY-003: the dot names the state while the full sentence stays in the live region', async () => {
   const events = [{ messages: [], cursor: 3 }, 'offline', 'login'];
   const run = await renderChat('nogg-orchestrator-x', (path) => {
     if (path === '/api/v1/sessions') return chatOk({ groups: {} });
@@ -1669,18 +1670,22 @@ test('TASK-CPX-004: the status word follows the state while the full sentence st
     if (next === 'login') return chatError(401, 'unauthenticated');
     return chatOk(next);
   });
-  const word = () => textOf(findAll(run.container, hasCls('chat-state-word'))[0]);
+  const dots = () => findAll(run.container, hasCls('chat-state-dot'));
+  const name = () => dots()[0].getAttribute('aria-label');
   const sentence = () => textOf(findAll(run.container, hasCls('chat-status'))[0]);
   try {
     assert.equal(findAll(run.container, hasCls('chat-status'))[0].getAttribute('role'), 'status');
-    assert.equal(word(), 'Live');
+    assert.equal(dots().length, 1, 'one dot');
+    assert.equal(dots()[0].getAttribute('role'), 'img');
+    assert.equal(findAll(run.container, hasCls('chat-state-word')).length, 0, 'no visible status word');
+    assert.equal(name(), 'Verbindung: Live');
     await run.tick(); await run.settle();
-    assert.equal(word(), 'Live');
+    assert.equal(name(), 'Verbindung: Live');
     assert.equal(sentence(), 'Verbunden. Suche alle drei Sekunden nach neuen Nachrichten.', 'the polling sentence is announced');
     await run.tick(); await run.settle();
-    assert.equal(word(), 'Offline');
+    assert.equal(name(), 'Verbindung: Offline');
     await run.tick(); await run.settle();
-    assert.equal(word(), 'Abgemeldet');
+    assert.equal(name(), 'Verbindung: Abgemeldet');
   } finally { run.restore(); }
 });
 
@@ -2760,4 +2765,99 @@ test('TASK-CPY-001 (PO 2026-12-16): after a send the page scrolls the transcript
     await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
     assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, `${result}: no success notice`);
   }
+});
+
+// TASK-CPY-003: full screen on a phone, the slim header and Back.
+const fakeViewport = (height, offsetTop = 0) => {
+  const listeners = {};
+  return { height, offsetTop, listeners,
+    addEventListener(type, fn) { (listeners[type] ??= []).push(fn); },
+    removeEventListener(type, fn) { listeners[type] = (listeners[type] ?? []).filter((f) => f !== fn); },
+    fire(type) { for (const fn of listeners[type] ?? []) fn(); } };
+};
+const cpyAnswers = (path) => (path === '/api/v1/sessions' ? chatOk({ groups: { orchestrator: [] } }) : chatOk(cclSnapshot));
+
+test('TASK-CPY-003: a phone conversation marks the shell full screen and leaving clears it', async () => {
+  const shell = new FakeNode('div');
+  const visualViewport = fakeViewport(508);
+  const styles = new WeakMap();
+  Object.defineProperty(FakeNode.prototype, 'style', { configurable: true,
+    get() { if (!styles.has(this)) styles.set(this, {}); return styles.get(this); } });
+  const run = await renderChat('nogg-orchestrator-x', cpyAnswers, { phone: true, shell, visualViewport });
+  const view = findAll(run.container, hasCls('chat-view'))[0];
+  try {
+    assert.ok(shell.hasAttribute('data-chat-full'), 'full-screen mark while the conversation is shown');
+    assert.equal(view.style.height, '508px', 'the view takes the visual viewport height');
+  } finally { run.restore(); }
+  try {
+  assert.ok(!shell.hasAttribute('data-chat-full'), 'leaving the route clears the mark');
+  assert.deepEqual([visualViewport.listeners.resize, visualViewport.listeners.scroll], [[], []], 'listeners removed on leave');
+    assert.equal(view.style.height, '', 'the inline height is dropped on leave');
+  } finally { delete FakeNode.prototype.style; }
+});
+
+test('TASK-CPY-003: a desktop conversation keeps the shell unmarked and sets no height', async () => {
+  const shell = new FakeNode('div');
+  const visualViewport = fakeViewport(508);
+  const run = await renderChat('nogg-orchestrator-x', cpyAnswers, { phone: false, shell, visualViewport });
+  try {
+    assert.ok(!shell.hasAttribute('data-chat-full'));
+    assert.equal(visualViewport.listeners.resize, undefined, 'the visual viewport is not followed');
+  } finally { run.restore(); }
+});
+
+test('TASK-CPY-003: the visual viewport sets the view height and offset, without it nothing is inline', async () => {
+  const { followVisualViewport } = await import('../web/chat-viewport.js');
+  const node = { style: {} };
+  const viewport = fakeViewport(844);
+  const stop = followVisualViewport(node, { visualViewport: viewport });
+  assert.equal(node.style.height, '844px');
+  viewport.height = 508;
+  viewport.fire('resize');
+  assert.deepEqual([node.style.height, node.style.top], ['508px', '0px'], 'resized to the keyboard');
+  viewport.offsetTop = 120;
+  viewport.fire('scroll');
+  assert.equal(node.style.top, '120px', 'the offset follows a scroll');
+  stop();
+  assert.deepEqual([viewport.listeners.resize, viewport.listeners.scroll], [[], []]);
+  assert.deepEqual([node.style.height, node.style.top], ['', '']);
+  const plain = { style: {} };
+  followVisualViewport(plain, {})();
+  assert.deepEqual(plain.style, {}, 'without visualViewport the CSS (100dvh, then 100vh) holds the view');
+});
+
+test('TASK-CPY-003: the header holds back, the agent name and one dot; the menu holds the rest', async () => {
+  const sessions = { groups: { execution: [{ name: 'lead-a', role: 'lead', active: true, bead_id: 'SPEC-a1' }] } };
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(sessions) : chatOk(cclSnapshot)));
+  try {
+    await run.settle();
+    const header = findAll(run.container, hasCls('chat-header'))[0];
+    assert.deepEqual(header.children.map((n) => String(n.className)), ['chat-back', 'chat-heading', 'chat-state', 'chat-more', 'chat-status'],
+      'back, name, dot, overflow and the hidden live sentence; nothing else');
+    assert.equal(findAll(header, hasCls('chat-back'))[0].getAttribute('aria-label'), 'Zurück');
+    assert.equal(textOf(findAll(header, hasCls('chat-heading'))[0]), 'Orchestrator · Claude', 'role and runtime');
+    const menu = findAll(header, hasCls('chat-more-menu'))[0];
+    assert.equal(findAll(menu, hasCls('chat-switcher-select')).length, 1, 'the switcher');
+    assert.equal(findAll(menu, hasCls('chat-jump-start')).length, 1, 'Zum Anfang');
+    assert.equal(findAll(menu, hasCls('chat-details-link')).length, 1, 'the details link');
+    assert.equal(findAll(menu, hasCls('chat-running')).length, 1, 'the running sessions');
+    const view = findAll(run.container, hasCls('chat-view'))[0];
+    assert.equal(findAll(view, hasCls('chat-running-slot')).filter((n) => !findAll(menu, (m) => m === n).length).length, 0,
+      'no running strip below the header');
+  } finally { run.restore(); }
+});
+
+test('TASK-CPY-003: back leads to the previous Console page, else to Wartet auf dich', async () => {
+  const { rememberConsolePage, chatBackHref } = await import('../web/views/chat.js');
+  rememberConsolePage(null);
+  assert.equal(chatBackHref(), '#/cockpit', 'no previous page: Wartet auf dich');
+  rememberConsolePage('#/board');
+  rememberConsolePage('#/chat/nogg-lead-a');
+  rememberConsolePage('#/chat');
+  rememberConsolePage('#/login');
+  assert.equal(chatBackHref(), '#/board', 'another conversation, the landing or login are not a way back');
+  const run = await renderChat('nogg-orchestrator-x', cpyAnswers);
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-back'))[0].getAttribute('href'), '#/board');
+  } finally { run.restore(); rememberConsolePage(null); }
 });

@@ -987,14 +987,28 @@ system's visible focus ring and token colours on desktop and phone.
 ### Chat-first layout
 
 On desktop and phone the selected conversation is the main surface. The
-header is one row: the **Conversation** selector, a small status dot with a
-short word (**Live**, **Offline**, **Signed out**, or **Loading** while the
-first read is open), and one overflow control (**⋯**) that holds **Jump to
-start** and the **Session details** link. The full connection sentence, such
-as "Checking for new messages every three seconds", is announced to a screen
-reader but not shown. The **Running now** strip appears only while a Lead or a
-planner runs. There is no first/latest summary card and no repeated
-explanation above the messages.
+header is the same single row on every width: a **Back** arrow, the agent's
+name (its role and runtime, for example "Orchestrator · Claude") and one small
+status dot. The dot's colour shows the connection state and its accessible
+name says it (**Live**, **Offline**, **Signed out**, or **Loading** while the
+first read is open); the full connection sentence, such as "Checking for new
+messages every three seconds", is announced to a screen reader but not shown.
+Everything else is in the overflow menu (**⋯**): the **Conversation**
+selector, **Jump to start**, the **Session details** link and, while a Lead or
+a planner runs, the **Running now** list. Notices that need you (login,
+offline, HTTPS) still appear below the header while they apply. There is no
+first/latest summary card and no repeated explanation above the messages.
+
+**Back** returns to the Console page you came from in this tab; opened
+directly (a link, a reload), it goes to **Wartet auf dich**, never to the
+Chat landing, which would open the orchestrator conversation again.
+
+On a phone (below 768 px) an open conversation fills the whole screen: the
+Console's app header and bottom bar are hidden, the view stays inside the
+top and bottom safe areas, and its height follows the visible viewport, so
+the composer sits directly on the on-screen keyboard on iOS Safari as on
+Android Chrome. Leaving the conversation brings the Console back unchanged.
+Tablet and desktop keep the rail or drawer with the same slim header.
 
 The transcript fills the remaining page height between that header and the
 docked composer, without a frame, tint or reserved gutter, so agent text uses

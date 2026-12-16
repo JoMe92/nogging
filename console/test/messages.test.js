@@ -246,3 +246,12 @@ test('TASK-CPX-007: the pending and unconfirmed words exist in German and Englis
   assert.equal(message('chat.pending', {}, 'en'), 'Sending');
   assert.equal(message('chat.unconfirmed', {}, 'en'), 'Unconfirmed');
 });
+
+test('TASK-CPY-003: the back control, the agent name and the dot name are in German and English', () => {
+  assert.equal(message('chat.backLabel', {}, 'de'), 'Zurück');
+  assert.equal(message('chat.backLabel', {}, 'en'), 'Back');
+  for (const locale of ['de', 'en']) {
+    assert.equal(message('chat.agentLabel', { role: 'Orchestrator', agent: 'Claude' }, locale), 'Orchestrator · Claude');
+    assert.match(message('chat.stateLabel', { state: 'Live' }, locale), /Live$/);
+  }
+});

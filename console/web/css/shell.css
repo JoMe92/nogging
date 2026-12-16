@@ -135,3 +135,9 @@
   .app-shell[data-rail="collapsed"] .app-rail { display: none; }
   .nav-toggle { display: inline-flex; }
 }
+
+/* ---- below 768 px: a shown conversation is full screen (views/chat.js marks the shell) ---- */
+@media (max-width: 767px) {
+  .app-shell[data-chat-full] > .app-header, .app-shell[data-chat-full] > .app-bottom { display: none; }
+  .app-shell[data-chat-full] .app-main { padding: 0; }
+}

@@ -6,16 +6,17 @@
 // (Orchestrator, Planning, Lead or specialist). Below it, the
 // separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
 // session page has a composer.
-import { registerView } from '../router.js';
+import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { chatChoices, chatHref, createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { agentName, chatChoices, chatHref, createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
-import { createChatSwitcher, choiceLabel } from '../chat-switcher.js';
+import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
+import { followVisualViewport } from '../chat-viewport.js';
 import { runningStrip } from '../running-strip.js';
 import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
@@ -25,7 +26,57 @@ const POLL_MS = 3000;
 const QUIET_AFTER_MS = 120000;
 const QUIET_POLL_MS = 15000;
 const now = () => Date.now();
+const PHONE = '(max-width: 767px)';
 let leaveChat = null;
+// TASK-CPY-003: the last Console page this tab showed before Chat; Back returns there, else to
+// "Wartet auf dich", never to the chat landing (which would open the orchestrator again).
+let previousPage = null;
+
+/** Note the page a route change leaves: a Console page other than Chat or login is kept; null forgets it. */
+export function rememberConsolePage(hash) {
+  if (hash === null) { previousPage = null; return null; }
+  const view = parseRoute(typeof hash === 'string' ? hash : '').view;
+  if (!['chat', 'login', 'not-found'].includes(view)) previousPage = hash;
+  return previousPage;
+}
+
+/** Where the header's back control leads. */
+export function chatBackHref() {
+  return previousPage ?? '#/cockpit';
+}
+
+globalThis.addEventListener?.('hashchange', (event) => {
+  try { rememberConsolePage(new URL(event.oldURL).hash || '#/'); } catch { /* no old address: nothing to keep */ }
+});
+
+/**
+ * Below 768 px a shown conversation is full screen: the shell carries a mark (CSS hides its header,
+ * bottom bar and padding) and the view follows the visual viewport. Returns the function that clears it.
+ */
+function fullScreen(container, view) {
+  const shell = container.closest?.('.app-shell') ?? globalThis.document?.querySelector?.('.app-shell') ?? null;
+  const query = globalThis.window?.matchMedia?.(PHONE) ?? null;
+  let stopViewport = null;
+  const apply = () => {
+    const phone = Boolean(query?.matches);
+    if (phone && !stopViewport) {
+      shell?.setAttribute('data-chat-full', '');
+      stopViewport = followVisualViewport(view, globalThis.window);
+    } else if (!phone && stopViewport) {
+      shell?.removeAttribute('data-chat-full');
+      stopViewport();
+      stopViewport = null;
+    }
+  };
+  apply();
+  query?.addEventListener?.('change', apply);
+  return () => {
+    query?.removeEventListener?.('change', apply);
+    shell?.removeAttribute('data-chat-full');
+    stopViewport?.();
+    stopViewport = null;
+  };
+}
 
 async function getJson(path) {
   const response = await fetch(path, { headers: { Accept: 'application/json' } });
@@ -126,34 +177,49 @@ function renderConversation(container, name) {
       compact: true,
       sessions: () => readSessions(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
-    // TASK-CPX-004: one header row: the selector, a status dot with a short word, and one overflow
-    // control holding Zum Anfang (panel.jumps, once a transcript loads) and the session details.
-    // The full status sentence stays in the live region (`status`), announced but not shown.
+    // TASK-CPY-003: one header row on every width: back, the agent's name and one status dot whose
+    // state is its accessible name. The selector, Zum Anfang (panel.jumps, once a transcript loads),
+    // the session details and what is running now are in the one overflow menu. The full status
+    // sentence stays in the live region (`status`), announced but not shown.
     const detailsLink = el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'));
     const jumpSlot = el('div', { class: 'chat-jump-slot' });
-    const stateWord = el('span', { class: 'chat-state-word' }, message('chat.state.loading'));
-    const state = el('span', { class: 'chat-state', 'data-state': 'loading', 'aria-hidden': 'true' },
-      el('span', { class: 'chat-state-dot' }), stateWord);
+    const stripSlot = el('div', { class: 'chat-running-slot' });
+    const back = el('a', { class: 'chat-back', href: chatBackHref(), 'aria-label': message('chat.backLabel'), title: message('chat.backLabel') }, '←');
+    const agentLabel = el('span', { class: 'chat-agent-name' }, name);
+    const dot = el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': message('chat.stateLabel', { state: message('chat.state.loading') }) });
+    const state = el('span', { class: 'chat-state', 'data-state': 'loading' }, dot);
     const more = el('details', { class: 'chat-more' },
       el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
-      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink));
+      el('div', { class: 'chat-more-menu' }, switcher.node, jumpSlot, detailsLink, stripSlot));
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
-    const header = el('header', { class: 'chat-header' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
-      switcher.node, state, more, status);
-    // The read-only "Läuft gerade" strip (console-agentic-ux Decision 5): one sessions read; no control.
-    const stripSlot = el('div', { class: 'chat-running-slot' });
-    container.append(el('div', { class: 'chat-view' }, header, stripSlot, ...[transportNotice()].filter(Boolean), notices, body));
+    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, more, status);
+    /** The agent's name: its role and runtime once the session list or the read names them. */
+    const nameAgent = (identity) => {
+      const choice = switcher.choices.find((item) => item.name === name);
+      // A recorded identity without a role is an orchestrator conversation, as in replyAllowed().
+      const role = choice?.role ?? identity?.role ?? (identity ? 'orchestrator' : undefined);
+      const agent = choice?.agent ?? identity?.agent;
+      if (role || agent) agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
+    };
+    switcher.ready?.then(() => { if (!closed) nameAgent(null); });
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body);
+    container.append(view);
+    const stopFullScreen = fullScreen(container, view);
     let closed = false;
     let timer = null;
     let onVisibilityChange = null;
     let panel = null;
     let identity = null;
     let reading = false;
-    /** The full sentence goes to the live region; the visible word follows its state. */
+    /** The dot shows the state and names it; the full sentence goes to the live region. */
+    const mark = (word) => {
+      state.setAttribute('data-state', word);
+      dot.setAttribute('aria-label', message('chat.stateLabel', { state: message('chat.state.' + word) }));
+    };
     const say = (text, word) => {
       status.textContent = text;
-      if (word) { state.setAttribute('data-state', word); stateWord.textContent = message('chat.state.' + word); }
+      if (word) mark(word);
     };
     /** One current notice; a later read replaces or clears it. */
     const show = (node) => { clear(notices); if (node) notices.appendChild(node); };
@@ -161,7 +227,7 @@ function renderConversation(container, name) {
     const failed = (result, onRetry) => {
       const access = chatAccessState(result);
       if (access === 'login') { stopPolling(); say(message('chat.loginNeeded'), 'login'); show(chatStateNotice('login')); toLogin(); return access; }
-      state.setAttribute('data-state', 'offline'); stateWord.textContent = message('chat.state.offline');
+      mark('offline');
       show(chatStateNotice(access, { onRetry, detail: access === 'unavailable' ? result.error : undefined }));
       return access;
     };
@@ -266,6 +332,7 @@ function renderConversation(container, name) {
         dropPlaceholder();
         identity = result.data.identity;
         switcher.setIdentity(identity);
+        nameAgent(identity);
         let storage = null;
         try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
         const stored = readChatCursor(storage, identity);
@@ -314,6 +381,7 @@ function renderConversation(container, name) {
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
       panel?.dispose();
+      stopFullScreen();
     };
     void load();
     // After the transcript read has started, so the conversation never waits for the strip.

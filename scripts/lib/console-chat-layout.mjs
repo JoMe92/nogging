@@ -39,20 +39,31 @@ try {
   await Promise.all([400, 700].map((weight) => document.fonts.load(weight + ' 16px Poppins')));
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
-  // TASK-CPX-004: the one-row header of views/chat.js; the overflow menu is opened for the target checks.
+  // TASK-CPY-003: the one-row header of views/chat.js (back, name, dot, overflow); the overflow menu
+  // holds the selector, Zum Anfang and the details link and is opened for the target checks.
   const more = el('details', { class: 'chat-more' }, el('summary', { class: 'chat-more-toggle', 'aria-label': 'Mehr' }, '⋯'),
-    el('div', { class: 'chat-more-menu' }, el('div', { class: 'chat-jump-slot' }, panel.jumps),
-      el('a', { class: 'chat-details-link', href: '#' }, '← Sitzungsdetails')));
-  const header = el('header', { class: 'chat-header' }, el('h1', { class: 'chat-heading' }, 'Gespräch'),
-    el('nav', { class: 'chat-switcher chat-switcher-compact' },
+    el('div', { class: 'chat-more-menu' }, el('nav', { class: 'chat-switcher chat-switcher-compact' },
       el('select', { class: 'ds-select chat-switcher-select' }, el('option', {}, 'nogg-lead-spec-abc'))),
-    el('span', { class: 'chat-state', 'data-state': 'connected' }, el('span', { class: 'chat-state-dot' }), el('span', { class: 'chat-state-word' }, 'Live')),
+    el('div', { class: 'chat-jump-slot' }, panel.jumps),
+      el('a', { class: 'chat-details-link', href: '#' }, '← Sitzungsdetails')));
+  const header = el('header', { class: 'chat-header' }, el('a', { class: 'chat-back', href: '#/cockpit', 'aria-label': 'Zurück' }, '←'),
+    el('h1', { class: 'chat-heading' }, 'Lead · Claude'),
+    el('span', { class: 'chat-state', 'data-state': 'connected' }, el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': 'Verbindung: Live' })),
     more, el('p', { class: 'chat-status', role: 'status' }, 'Verbunden. Suche alle drei Sekunden nach neuen Nachrichten.'));
   more.open = true;
   const body = el('div', { class: 'chat-body' }, panel.node,
     el('div', { class: 'chat-dock' }, reply.node));
-  const main = el('main', { class: 'app-main' }, el('div', { class: 'chat-view' }, header, body));
-  document.body.prepend(el('div', { class: 'app-shell' }, el('div', { class: 'app-frame' }, main)));
+  const view = el('div', { class: 'chat-view' }, header, body);
+  const main = el('main', { class: 'app-main' }, view);
+  // The real shell parts around the view; below 768 px views/chat.js marks the shell full screen.
+  const appHeader = el('header', { class: 'app-header' }, 'Nogging');
+  const rail = el('nav', { class: 'app-rail' }, el('a', { class: 'nav-link', href: '#' }, 'Overview'));
+  const bottom = el('nav', { class: 'app-bottom' }, el('a', { class: 'bottom-link', href: '#' }, 'Chat'));
+  const shellNode = el('div', { class: 'app-shell', 'data-rail': 'open', 'data-drawer': 'closed' }, appHeader, el('div', { class: 'app-frame' }, rail, main), bottom);
+  if (matchMedia('(max-width: 767px)').matches) shellNode.setAttribute('data-chat-full', '');
+  document.body.prepend(shellNode);
+  const { followVisualViewport } = await import('/chat-viewport.js');
+  if (shellNode.hasAttribute('data-chat-full')) followVisualViewport(view, window);
   panel.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: 40, floor: 1 });
   // Layout reads are synchronous; a short timer lets scroll handlers run (frames can pause headless).
   const frame = () => new Promise((resolve) => setTimeout(resolve, 50));
@@ -83,6 +94,9 @@ try {
     heading: md.querySelectorAll('[role=heading]').length };
   more.open = false;
   await frame();
+  const shown2 = (n) => getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().height > 0;
+  out.chrome = { full: shellNode.hasAttribute('data-chat-full'), appHeader: shown2(appHeader), bottom: shown2(bottom),
+    rail: shown2(rail), docScrolls: document.documentElement.scrollHeight > innerHeight + 1 };
   Object.assign(out, { headerHeight: Math.round(header.getBoundingClientRect().height),
     paneHeight: Math.round(p.height), agentText: Math.max(...agentText) / p.width,
     docScroll: document.documentElement.scrollWidth > innerWidth });
@@ -100,7 +114,7 @@ try {
   // clear of its neighbours, at every size.
   const start = header.querySelector('.chat-jump-start');
   const box = (n) => n.getBoundingClientRect();
-  const targets = ['.chat-switcher-select', '.chat-jump-start', '.chat-details-link'].map((s) => [s, header.querySelector(s)]);
+  const targets = ['.chat-back', '.chat-switcher-select', '.chat-jump-start', '.chat-details-link'].map((s) => [s, header.querySelector(s)]);
   const sr = box(start);
   const lineHeight = parseFloat(getComputedStyle(start).lineHeight) || parseFloat(getComputedStyle(start).fontSize) * 1.6;
   const range = document.createRange(); range.selectNodeContents(start);
@@ -198,7 +212,7 @@ async function main() {
   try {
     const endpoint = await new Promise((resolve, reject) => {
       let log = '';
-      const timer = setTimeout(() => reject(new Error('Chromium did not start: ' + log.slice(-400))), 20000);
+      const timer = setTimeout(() => reject(new Error('Chromium did not start: ' + log.slice(-400))), 60000);
       browser.stderr.on('data', (chunk) => {
         log += chunk;
         const found = /DevTools listening on (ws:\/\/\S+)/.exec(log);
@@ -267,9 +281,13 @@ async function main() {
       const m = r.markdown;
       assert.ok(m.code >= 0.9 && m.barFirst && m.heading === 1, `the code block spans the message with its copy row above at ${size}: ${JSON.stringify(m)}`);
       assert.ok(m.tableInside && (m.tableScrolls || width > 767), `the table scrolls inside its own box at ${size}: ${JSON.stringify(m)}`);
-      // The fixture has no app header (69 px) or phone bar (68 px); they are taken off on a phone.
-      const transcript = width <= 767 ? r.paneHeight - 137 : r.paneHeight;
-      if (size === '390x844') assert.ok(transcript >= 506, `the transcript is at least 506 px at 390x844: ${transcript}`);
+      // TASK-CPY-003: a phone conversation is full screen; desktop keeps the shell and its rail.
+      const ch = r.chrome;
+      if (width <= 767) assert.ok(ch.full && !ch.appHeader && !ch.bottom, `no app header or bottom bar at ${size}: ${JSON.stringify(ch)}`);
+      else assert.ok(!ch.full && ch.appHeader, `desktop keeps the shell at ${size}: ${JSON.stringify(ch)}`);
+      if (width >= 1024) assert.ok(ch.rail, `the rail stays at ${size}: ${JSON.stringify(ch)}`);
+      const transcript = r.paneHeight;
+      if (size === '390x844') assert.ok(transcript >= 650, `the transcript is at least 650 px at 390x844: ${transcript}`);
       if (size === '1366x860') assert.ok(transcript >= 520, `the desktop transcript is not shorter than 520 px: ${transcript}`);
       for (const [selector, w, h] of r.targets) assert.ok(w >= 44 && h >= 44, `${selector} is a 44 px target at ${size}: ${w}x${h}`);
       assert.ok(r.latestSize >= 44, `the latest control is 44 px at ${size}: ${r.latestSize}`);
