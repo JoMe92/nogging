@@ -51,7 +51,7 @@ class Repo:
 
     def git(self, args, limit):
         self.calls.append(list(args))
-        done = subprocess.run(["git", "-C", str(self.root), *args], env={**ENV, "GIT_OPTIONAL_LOCKS": "0"},
+        done = subprocess.run(["git", "-C", str(self.root), *args], env={**ENV, "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C", "LANGUAGE": "C"},
                               capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
         if done.returncode:
             raise RuntimeError("git could not answer")
@@ -386,6 +386,29 @@ class DiffTest(unittest.TestCase):
             self.check_schema(data)
         self.assertTrue(all("-l1000" in c for c in self.repo.calls if "-M10%" in c))
         self.assertFalse(any("-l0" in c for c in self.repo.calls))
+
+    def test_real_git_past_the_rename_limit_hides_everything_under_a_foreign_locale(self):
+        secret = "password=hunter2-not-a-pattern"
+        self.repo.write("credentials.json", secret + "\n")
+        self.repo.commit("chore: creds")
+        self.branch_history([({f"copy{i}.txt": secret + "\n" for i in range(4)} | {"new.txt": "n\n"}, [])])
+        real = self.repo.git
+        def git(args, limit):  # the bounded limit shrunk to 1, under a German locale
+            args = ["-c", "diff.renameLimit=1", *["-l1" if a == "-l1000" else a for a in args]]
+            return real(args, limit)
+        saved = dict(ENV)
+        ENV.pop("LC_ALL", None)
+        ENV.update(LANG="de_DE.UTF-8", LANGUAGE="de")
+        try:
+            src = self.repo.sources("feat/x")
+            src.git = git
+            data = diff.diff_data(BEAD, src)
+        finally:
+            ENV.clear()
+            ENV.update(saved)
+        self.assertNotIn(secret, json.dumps(data))
+        self.assertTrue(data["files"] and all(f["hidden"] and f["text"] == "" for f in data["files"]), data)
+        self.check_schema(data)
 
     def test_a_sensitive_delete_and_a_later_add_on_the_branch_are_linked(self):
         self.repo.write(".env", "".join(f"SECRET_{i}=v{i}\n" for i in range(10)))

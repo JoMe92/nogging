@@ -8855,7 +8855,8 @@ def console_diff_data(api, bead, signals):
     Git runs read-only with a timeout and without optional locks; nothing is fetched or written."""
     import console_api_diff as diff
     home = ORCHESTRATOR_HOME
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+    # The C locale keeps Git's warnings untranslated, so LIMIT_WARNING can match them.
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "LANGUAGE": "C"}
     def git(args, limit):
         done = subprocess.run(["git", "-C", str(home), "--literal-pathspecs", *args], env=env,
                               capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
