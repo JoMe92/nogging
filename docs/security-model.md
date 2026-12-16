@@ -598,6 +598,20 @@ from or written to a `__pycache__` under `scripts/`: library modules always
 load through the launcher, and compiled files already in the working tree are
 ignored.
 
+**The lifecycle hook path.** A plain `session emit <event>` hook, with at most
+`--runtime <claude|codex|pi>`, is answered from `scripts/lib/session_emit.py`
+without compiling `scripts/nogg`; its library modules load under the same trust
+rule as every other call, so nothing changes about who loads a cached entry. It
+appends only to the calling session's own events file (named by
+`NOGG_SESSION_NAME`, in the canonical store when that session's record is there,
+else in the checkout's), redacts with the one rule of
+`scripts/lib/session_redaction.py`, sets aside a link or other non-regular file
+and opens with `O_NOFOLLOW | O_NONBLOCK`, exactly as `scripts/nogg` does through
+the same module. `--guard`, help, any other option or argument, an Antigravity
+session, a Claude orchestrator's `turn_end`, a missing module, an unreadable
+configuration and a main checkout it cannot tell from the `.git` files go to the
+full CLI before anything is read or written.
+
 **The Console's reader.** The Console runs its `nogg api` reads through one
 reader process (`nogg_launch.py --reader`) that compiles `scripts/nogg` from
 source once and forks a child per read. The compiled code lives only in the
@@ -1381,8 +1395,9 @@ beyond the CLI itself, and it replaces:
   ends in a segment that is, `pass`, `pwd` or `passphrase` (`DB_PWD=…`) counts;
   `bypass=1` does not. The name is read as one run of name characters, so the
   rule takes linear time on any text; a run over 256 characters counts as
-  secret whole (the same bound and rule are in `scripts/lib/loop_config.py` and
-  the log, command-line and excerpt redaction). The value is kept only if it
+  secret whole (the same bound and rule are the one rule in
+  `scripts/lib/session_redaction.py` that the log, command-line, excerpt and
+  lifecycle-hook redaction and `scripts/lib/loop_config.py` share). The value is kept only if it
   is a placeholder such as `<your-token>`, `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
   an unquoted value may be several words (`password=correct horse battery`,
   `token: two words`), so the rest of its line is replaced too;

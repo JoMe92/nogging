@@ -638,6 +638,47 @@ def commit_check(path, args, env=os.environ):
     return True
 
 
+def session_hook(path, args, env=os.environ):
+    """Serve a plain `session emit <event> [--runtime R]` lifecycle hook from
+    scripts/lib/session_emit.py without compiling scripts/nogg (architecture-improvements-15
+    Decision 1), or return False for the full CLI. Help, `--guard`, any other argument, a
+    copy without the module, a configuration that cannot be read and every case the module
+    leaves go to scripts/nogg before anything is written. Library modules load under the
+    caller's trust level, as for every other call."""
+    if args[:1] != ["session"] or len(args) not in (3, 5) or help_only(args):
+        return False
+    lib = os.path.join(os.path.dirname(os.path.abspath(path)), "lib")
+    if not all(os.path.isfile(os.path.join(lib, f"{name}.py")) for name in (
+            "session_emit", "session_signals", "session_redaction", "session_pause", "read_only")):
+        return False
+    import json, pathlib
+    root = pathlib.Path(env.get("NOGGING_ROOT") or pathlib.Path(path).resolve().parents[1]).resolve()
+    try:
+        cfg = json.loads((root / ".nogging/config.json").read_text())
+    except (OSError, ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(cfg, dict):
+        return False
+    sys.dont_write_bytecode = True
+    install_finder(path)
+    for directory in (lib, os.path.realpath(lib)):
+        if directory not in sys.path:
+            sys.path.insert(0, directory)
+    try:
+        module = importlib.import_module("session_emit")
+    except ImportError:
+        return False
+    try:
+        return module.hook(root, cfg, args[1:], env)
+    except SystemExit:
+        raise
+    except Exception as exc:
+        import read_only
+        message = read_only.read_only_error(exc) or exc
+        print(f"nogg: {message}", file=sys.stderr)
+        sys.exit(1)
+
+
 def keep_unbuffered(env=os.environ):
     """`python3 -I` ignores PYTHON* variables; PYTHONUNBUFFERED still asks for output as written
     (the orchestrator supervisor's log lines), so honour it here."""
@@ -670,6 +711,8 @@ def main(argv):
         boundary()
         if commit_check(path, argv[2:]):
             sys.exit(0)
+    if argv[2:4] == ["session", "emit"] and session_hook(path, argv[2:]):
+        sys.exit(0)
     with open(path, "rb") as handle:
         source = handle.read()
     if help_only(argv[2:]) and usable_dir(path=path):

@@ -3465,57 +3465,14 @@ def classify(pane_text, adapter):
 # decision and never mutates a Bead.
 
 SESSION_TERMINAL_STATES = {"stopped", "failed", "retired"}
-# Environment variable names whose values must never reach the metadata record,
-# the tmux scrollback, or the log. Matched case-insensitively as substrings.
-SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH", re.I)
-# Names that match a secret pattern but hold no credential, compared whole and
-# case-insensitively (for a dotted `-c` key, its last segment). Their values are
-# ordinary words: NOGG_SESSION_AUTHORITY is `restricted` or `trusted`, so
-# scrubbing it blanks that word in every excerpt and signal. GIT_AUTHOR_EMAIL
-# stays scrubbed: an address is no credential, but it is private.
-NON_SECRET_NAMES = frozenset({"NOGG_SESSION_AUTHORITY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_DATE"})
-def non_secret_name(name):
-    return name.strip().rsplit(".", 1)[-1].upper() in NON_SECRET_NAMES
-# A dotted-key `= value` assignment whose key is secret-named, as it would
-# appear inside a `-c key=value` agent config override on the recorded
-# command line. The value (quoted or bare) is scrubbed even when it is a
-# literal that never passed through the environment.
-#
-# The rule is linear in the text (TASK-SRF-002): the name is one whole run of
-# name characters, found where the run starts, and the secret-name test runs on
-# that run in code rather than as a pattern wrapped around it (the old
-# `[\w.-]*(?:TOKEN|...)[\w.-]*` backtracked cubically on `tokentoken...`). A
-# run longer than SECRET_ASSIGN_MAX_NAME is treated as secret whole: nothing that
-# long is a variable name. `scripts/lib/loop_config.py` carries a copy.
-SECRET_ASSIGN_MAX_NAME = 256
-_SECRET_PASS_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:pass|pwd|passphrase)$", re.I)
-_ASSIGN_HEAD_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*=\s*")
-_ASSIGN_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
-def secret_assign_name(name):
-    """True when `name` (one run of name characters) is a secret name: it holds
-    a SECRET_NAME_RE word, is or ends in a `pass`, `pwd` or `passphrase`
-    segment (`DB_PWD`, not `bypass`), or is over the bound."""
-    return (len(name) > SECRET_ASSIGN_MAX_NAME or bool(SECRET_NAME_RE.search(name))
-            or bool(_SECRET_PASS_SEGMENT_RE.search(name)))
-def redact_assignments(text, marker):
-    """Replace the value of every secret-named `name=value` in `text`. A value
-    that follows a name that is not secret is scanned on, so `a=--token=x` is
-    still caught."""
-    out, pos, scan = [], 0, 0
-    while True:
-        head = _ASSIGN_HEAD_RE.search(text, scan)
-        if not head:
-            break
-        scan = head.end()
-        name = head.group(1)
-        if not secret_assign_name(name) or non_secret_name(name):
-            continue
-        value = _ASSIGN_VALUE_RE.match(text, scan)
-        if value:
-            out += (text[pos:scan], marker)
-            pos = scan = value.end()
-    out.append(text[pos:])
-    return "".join(out)
+# The secret-redaction rule lives once in scripts/lib/session_redaction.py
+# (architecture-improvements-15 Decision 2); these names bind it for callers and tests.
+_REDACTION = _lib_module("session_redaction", "secret-redaction")
+(SECRET_NAME_RE, NON_SECRET_NAMES, non_secret_name, SECRET_ASSIGN_MAX_NAME, secret_assign_name,
+ redact_assignments, secret_values, redact) = (
+    getattr(_REDACTION, name) for name in (
+        "SECRET_NAME_RE", "NON_SECRET_NAMES", "non_secret_name", "SECRET_ASSIGN_MAX_NAME",
+        "secret_assign_name", "redact_assignments", "secret_values", "redact"))
 
 def scfg(key, default): return CFG.get(key, default)
 def multi_machine_enabled(): return bool(scfg("multi_machine", False))
@@ -3964,22 +3921,6 @@ def session_log_capture(log_path):
         str(log_path), str((ROOT / "scripts/session-log-writer").resolve()),
         int(scfg("session_log_max_bytes", 1048576)),
         int(scfg("session_log_rotation_depth", 3)))
-_SECRET_VALUES = [None, []]
-def _environment_state():
-    """A cheap snapshot of the environment: the raw mapping when the platform exposes it."""
-    raw = getattr(os.environ, "_data", None)
-    return tuple(raw.items()) if isinstance(raw, dict) else tuple(os.environ.items())
-def secret_values():
-    """The secret environment values, built once for each state of the environment: a
-    variable added or changed during the call is redacted afterwards."""
-    state = _environment_state()
-    if _SECRET_VALUES[0] != state:
-        _SECRET_VALUES[:] = [state, [v for k, v in os.environ.items()
-                                     if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]]
-    return list(_SECRET_VALUES[1])
-def redact(text):
-    for v in secret_values(): text = text.replace(v, "***REDACTED***")
-    return redact_assignments(text, "***REDACTED***")
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
@@ -12399,42 +12340,13 @@ def warm_module():
     dispatch_module()
     import session_warm
     return session_warm
+def emit_module():
+    """Load the event append of `session emit` from scripts/lib beside this script."""
+    return _lib_import("session_emit")
 def _read_hook_stdin(limit, wait=1.0):
-    """At most `limit` bytes of hook JSON from stdin, or b'' for a terminal, a
-    closed stdin or a writer that stays silent for `wait` seconds."""
-    try:
-        fd = sys.stdin.fileno()
-        if os.isatty(fd):
-            return b""
-        chunks, size, deadline = [], 0, time.monotonic() + wait
-        while size < limit:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-                break
-            chunk = os.read(fd, limit - size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        return b"".join(chunks)
-    except (OSError, ValueError, AttributeError):
-        return b""
+    return emit_module().read_hook_stdin(limit, wait)
 def _append_session_event(name, record):
-    """Append one event line, first rotating a file that reached the cap into
-    `<name>.events.jsonl.1` so the live file stays small."""
-    path = session_events_path(name)
-    try:
-        if path.stat().st_size >= signals_module().EVENTS_ROTATE_BYTES:
-            os.replace(path, path.with_name(path.name + ".1"))
-    except OSError:
-        pass
-    # The hook may run outside the session's sandbox and this file is the session's
-    # to replace, so a symlink must never redirect the append and a FIFO must never
-    # hold a `Stop` open.
-    pause_module().set_aside(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
-    with os.fdopen(fd, "a") as fh:
-        fh.write(json.dumps(record) + "\n")
+    emit_module().append_event(session_events_path(name), record)
 def _supervised_session_name(command):
     name = os.environ.get("NOGG_SESSION_NAME")
     if not name:
@@ -12597,7 +12509,13 @@ def session_emit(event, guard=False, runtime=None):
         antigravity_stop_event(name, json.load(sys.stdin))
         return
     signals = signals_module()
-    payload = signals.read_payload(_read_hook_stdin(signals.STDIN_LIMIT))
+    raw = _read_hook_stdin(signals.STDIN_LIMIT)
+    orchestrator = event == "turn_end" and agent == "claude" and os.environ.get("NOGG_SESSION_ROLE") == "orchestrator"
+    if not ((guard and event == "turn_end") or orchestrator):
+        # The plain append: one definition, shared with the launcher's hook path.
+        emit_module().record_event(lambda: session_events_path(name), name, event, agent, raw)
+        return
+    payload = signals.read_payload(raw)
     if not signals.is_recorded(event, payload):
         return
     message = session_stop_guard(name, payload) if guard and event == "turn_end" else None
@@ -12606,7 +12524,7 @@ def session_emit(event, guard=False, runtime=None):
         print(json.dumps({"decision": "block", "reason": message}))
         return
     record = signals.build_event(name, event, payload, now(), agent, redact)
-    if event == "turn_end" and agent == "claude" and os.environ.get("NOGG_SESSION_ROLE") == "orchestrator":
+    if orchestrator:
         record["context_tokens"] = _hook_context_tokens(payload)
     _append_session_event(name, record)
 SIGNAL_NEXT_STEP = {

@@ -74,7 +74,13 @@ launcher reads or writes no `__pycache__` under `scripts/`. Entry points that
 load `scripts/nogg` as a module use `nogg_launch.load_module`, which compiles
 from source with the cache off: the Claude write guard, the sandbox broker,
 the session launcher and the Antigravity guard. `nogg task-tick-check` does
-the same. The trust argument is in
+the same. A lifecycle hook that needs no stop check (`session emit <event>`
+with at most `--runtime <claude|codex|pi>`) is answered from
+`scripts/lib/session_emit.py` without compiling `scripts/nogg`, as the commit
+checks are from their module; the main checkout is read from the `.git` files,
+and `--guard`, help, any other argument, an Antigravity session, a Claude
+orchestrator's `turn_end`, a missing module or an unreadable configuration go
+to the full CLI, whose `session emit` appends through the same module. The trust argument is in
 [security-model.md](security-model.md#where-compiled-code-lives).
 
 At start-up the CLI resolves the canonical repository state with at most
