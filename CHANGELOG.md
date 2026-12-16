@@ -17,6 +17,7 @@ and GitHub Releases for that history.
 - Add **Ideen** to the Console phone bar (Chat · Wartet auf dich · Arbeit · Ideen · Mehr) and a **Neue Idee** form that takes an idea to a planner draft or a prefilled New ticket form; `#/planner/new?q=` prefills the idea as text and never acts. (CAX-002, PR #868)
 - Install the Console as an app: a German web manifest and a service worker that caches only the running build's app shell, never `/api/` or login; offline it shows *Keine Verbindung zur Console*. The CSP adds only `manifest-src 'self'` and `worker-src 'self'`. (CAX-007, PR #870)
 - Read a plan in the Console at `#/plan/<change>` (Vorschlag, Design, Aufgaben, Anforderungen) through the new read-only `nogg api plan <change>` and `GET /api/v1/plans/<change>`; *Kommentar an Planer* opens a prefilled Neue Idee and sends nothing. (CAX-004, PR #871)
+- Opt in to Console push notifications for *Braucht dich* and *Info* on an enrolled device; off by default. A push carries no payload: the service worker fetches only counts over the tailnet, and a tap opens Wartet auf dich. Pushes go only to allow-listed push services. (CAX-008, PR #874)
 
 ### Changed
 
