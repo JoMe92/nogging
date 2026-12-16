@@ -384,3 +384,32 @@ test('/api/v1/build needs a login, answers a signed-in browser and is read-only'
     await bare.close();
   }
 });
+
+// ---- The installable Console (console-agentic-ux TASK-CAX-007) ----
+
+test('the server serves the manifest and worker with their types and the policy carries exactly the two added sources', async () => {
+  const set = copyAssets();
+  const { id } = stampBuild(set);
+  const made = await start({ assets: set });
+  try {
+    const manifest = await send({ port: made.port, path: '/manifest.webmanifest', headers: { host: made.host } });
+    assert.equal(manifest.status, 200);
+    assert.equal(manifest.headers['content-type'], 'application/manifest+json');
+    policyHeaders(manifest.headers);
+    assert.equal(JSON.parse(manifest.body).start_url, '/#/');
+    const worker = await send({ port: made.port, path: '/sw.js', headers: { host: made.host } });
+    assert.equal(worker.status, 200);
+    assert.equal(worker.headers['content-type'], 'text/javascript; charset=utf-8');
+    assert.equal(worker.headers['cache-control'], 'no-cache');
+    assert.ok(worker.body.includes(`'${id}'`));
+    const sources = worker.headers['content-security-policy'].split('; ');
+    const before = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "font-src 'self'",
+      "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'"];
+    assert.deepEqual(sources.filter((part) => !before.includes(part)), ["manifest-src 'self'", "worker-src 'self'"]);
+    assert.equal(sources.length, before.length + 2);
+    const page = await send({ port: made.port, path: '/', headers: { host: made.host } });
+    assert.ok(page.body.includes('<link rel="manifest" href="/manifest.webmanifest">'));
+  } finally {
+    await made.close();
+  }
+});

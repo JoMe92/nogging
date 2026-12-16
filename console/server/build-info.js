@@ -6,6 +6,7 @@
 // apart. Nothing here makes a request outside this host, reads Git, starts a process of its own
 // beyond the one `nogg api version` the CLI client already runs, or puts a path into the answer.
 import { createHash } from 'node:crypto';
+import { stampWorker } from './offline-shell.js';
 
 /** The meta element of the loaded page that names its build. */
 export const BUILD_META = 'nogging-console-build';
@@ -41,6 +42,7 @@ export function stampBuild(assets) {
   const stamped = html.includes('<meta charset="utf-8">') ? html.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  ${meta}`)
     : html.replace('<head>', `<head>\n  ${meta}`);
   assets.set('/index.html', { ...page, body: Buffer.from(stamped, 'utf8') });
+  stampWorker(assets, id);
   return { id, files: assets.size };
 }
 
