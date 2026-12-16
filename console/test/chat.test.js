@@ -1566,6 +1566,74 @@ test('the guide shows only without tickets and drafts and stays hidden after the
   assert.equal(await loadGuide({ ...none, storage: null }) !== null, true, 'another browser still shows it');
 });
 
+// --- TASK-AIL-005: an unverified send offers its text back; the guide names pages as the bar does --
+
+test('TASK-AIL-005: a failed send offers the exact text back without sending; started or queued offers nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const answers = [];
+  const posts = [];
+  const deps = {
+    confirm: () => true, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push(JSON.parse(init.body));
+      const next = answers.shift();
+      if (next === 'fail') throw new Error('network');
+      return { status: 200, json: async () => ({ result: next }) };
+    },
+  };
+  const writes = [];
+  const storage = { setItem: (k) => writes.push(k), getItem: () => null };
+  globalThis.localStorage = storage; globalThis.sessionStorage = storage;
+  try {
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    const send = async (text) => {
+      if (!findAll(flow.node, (n) => n.tag === 'textarea')[0]) await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+      findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
+      await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+      await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
+    };
+    answers.push('fail');
+    await send('Bitte  prüfe\n<b>das</b>');
+    assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /Unbestätigt/);
+    assert.equal(flow.draft, '', 'the composer stays empty');
+    const [restore] = findAll(flow.node, hasCls('chat-reply-restore'));
+    assert.equal(textOf(restore), 'Text wieder einsetzen');
+    await click(restore);
+    assert.equal(posts.length, 1, 'taking the text back sends nothing');
+    assert.equal(flow.state, 'ready');
+    assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, 'Bitte  prüfe\n<b>das</b>', 'the exact text');
+    assert.equal(flow.kept, '');
+    for (const result of ['started', 'queued']) {
+      answers.push('unverified');
+      await send('again');
+      assert.equal(flow.kept, 'again');
+      answers.push(result);
+      await send('next');
+      assert.equal(findAll(flow.node, hasCls('chat-reply-restore')).length, 0, `${result} offers nothing`);
+      assert.equal(flow.kept, '', `${result} drops the kept text`);
+    }
+    answers.push('unverified');
+    await send('kept');
+    assert.equal(flow.kept, 'kept');
+    const left = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    assert.equal(left.kept, '', 'a page opened anew keeps nothing');
+    assert.equal(findAll(left.node, hasCls('chat-reply-restore')).length, 0);
+    assert.deepEqual(writes, [], 'no storage is written');
+  } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
+});
+
+test('TASK-AIL-005: each guide link names and opens its page as the phone bar or the drawer does', async () => {
+  const { GUIDE_STEPS, guideNodes } = await import('../web/onboarding.js');
+  const { BOTTOM_BAR, SECTIONS } = await import('../web/router.js');
+  const links = findAll(guideNodes({ onHide: () => {} }), (n) => n.tag === 'a').map((a) => [textOf(a), a.getAttribute('href')]);
+  const bar = (id) => BOTTOM_BAR.find((e) => e.id === id).href;
+  assert.deepEqual(links, [
+    ['Neue Idee', '#/planner/new'], ['Ideen öffnen', bar('ideas')], ['Arbeit öffnen', bar('work')],
+    ['Agenten öffnen', SECTIONS.find((e) => e.id === 'agents').href], ['Wartet auf dich öffnen', bar('attention')]]);
+  assert.equal(GUIDE_STEPS.at(-1).href, '#/cockpit', 'the acceptance link opens the waiting list');
+});
+
 // --- TASK-AIL-002: the read pace and the shared read ------------------------------------------
 
 function routeCtx(name, cursor, nogg) {

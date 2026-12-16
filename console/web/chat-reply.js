@@ -13,7 +13,9 @@
 // next step-up). Focus follows the step, and the composer stays above an open phone keyboard.
 //
 // Send asks for an explicit confirmation of this one message first. The draft lives only in this
-// page's memory: it is never written to storage, and it is cleared after a send. Every browser
+// page's memory: it is never written to storage, and it is cleared after a send. After an unverified
+// send the result offers the exact unsent text back (TASK-AIL-005); that kept text lives in this
+// flow's memory only and is dropped with the page or by a later started or queued send. Every browser
 // facility is passed in, so the flow is testable without a browser.
 import { el, clear } from './dom.js';
 import { button, field, notice, textarea, input } from './components.js';
@@ -55,6 +57,7 @@ export function createReplyFlow({ target, identity, deps }) {
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
   let stepUp = null;
   let draft = '';
+  let kept = ''; // the text of an unverified send, offered back once; page memory only
 
   async function post(path, body) {
     const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
@@ -200,7 +203,11 @@ export function createReplyFlow({ target, identity, deps }) {
       }
       const result = resultText(answer);
       if (answer?.result) draft = '';
-      idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text)), { sent: true, refocus: true });
+      kept = answer?.result === 'unverified' ? shown : answer?.result ? '' : kept;
+      const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
+        on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
+      idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(restore ? [restore] : [])),
+        { sent: true, refocus: true });
       try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
     });
     // textContent only: the message is shown exactly as typed, never as markup.
@@ -213,5 +220,5 @@ export function createReplyFlow({ target, identity, deps }) {
   }
 
   idle();
-  return { node, get draft() { return draft; }, get stepUp() { return stepUp; }, get state() { return node.getAttribute('data-reply-state'); } };
+  return { node, get draft() { return draft; }, get kept() { return kept; }, get stepUp() { return stepUp; }, get state() { return node.getAttribute('data-reply-state'); } };
 }
