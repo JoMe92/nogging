@@ -373,3 +373,16 @@ test('A double press of Back to Leads runs nogg ticket rework once', async () =>
   assert.equal(calls.length, 1, 'one nogg ticket rework, so one Lead at most');
   assert.match(calls[0], /^ticket rework SPEC-ab12 --grant [0-9a-f]{32}$/);
 });
+
+// TASK-AIC-005: the send-back confirmation asks in the page's language.
+test('the send-back confirmation asks in German on a German page and in English on an English one', async () => {
+  const { rejectThenSendBack } = await import('../web/ticket-sendback.js');
+  for (const [locale, ask] of [[undefined, 'Jetzt starten?'], ['en', 'Start it now?']]) {
+    const asked = [];
+    const deps = { confirm: (text) => { asked.push(text); return false; } };
+    const result = await rejectThenSendBack({ ticket: 'T-1', note: 'n', destination: 'plan',
+      confirmation: { title: 'Send back', lines: ['T-1'], locale } }, deps, async () => assert.fail('nothing is sent'));
+    assert.deepEqual(result, { reject: { state: 'cancelled' }, sendBack: null });
+    assert.equal(asked[0], `Send back\n\nT-1\n\n${ask}`);
+  }
+});

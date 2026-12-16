@@ -147,7 +147,7 @@ export function sendBackConfirmation(destination, ticket, board, routing, liveSt
  * reject's idempotency key and `sendBackKey()` makes the send-back's, asked only once the reject is
  * done (the review round it belongs to then exists).
  * @param {{ticket: string, note: string, destination: string, key?: string | null,
- *          sendBackKey?: () => string | null, confirmation: {title: string, lines: string[]}}} request
+ *          sendBackKey?: () => string | null, confirmation: {title: string, lines: string[], locale?: string}}} request
  * @param {import('./actions.js').ActionDeps} deps
  * @param {Function} run runAction
  * @param {(step: 'reject' | 'sendBack', action: object) => void} [progress]
@@ -155,7 +155,7 @@ export function sendBackConfirmation(destination, ticket, board, routing, liveSt
  */
 export async function rejectThenSendBack({ ticket, note, destination, key = null, sendBackKey = () => null, confirmation }, deps, run,
   progress = () => {}) {
-  if (!deps.confirm(confirmationText(confirmation.title, confirmation.lines))) {
+  if (!deps.confirm(confirmationText(confirmation.title, confirmation.lines, undefined, confirmation.locale))) {
     return { reject: { state: 'cancelled' }, sendBack: null };
   }
   const step = (name) => ({ ...deps, onProgress: (action) => progress(name, action) });

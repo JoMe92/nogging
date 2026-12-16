@@ -138,7 +138,7 @@ test('the confirmation names the role, the routing order, the access level and t
   assert.match(text, /Zugriff: VOLLZUGRIFF/);
   assert.match(text, /wer dieses Ticket geschrieben oder bearbeitet hat, kann ihn steuern/);
   assert.match(text, /gehalten von sf-planning-other/);
-  assert.match(text, /Start it now\?$/);
+  assert.match(text, /Jetzt starten\?$/);
   const plain = confirmationText(...Object.values(planConfirmation(ticket('none'), { settings: {}, planning_lock: { held: false } }, null)));
   assert.match(plain, /Zugriff: Standard/);
   assert.doesNotMatch(plain, /steuern/);
