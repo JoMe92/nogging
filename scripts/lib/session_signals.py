@@ -16,6 +16,15 @@ from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
 SCHEMA = 2
+# The one shape session names take (session_backend.safe_session_name): no separator,
+# no dot, so a path built from a name never leaves the sessions directory.
+SESSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,200}$")
+SESSION_NAME_RULE = "lower-case letters, digits, `_` and `-`, starting with a letter or digit, at most 201 characters"
+
+
+def is_session_name(name: Any) -> bool:
+    """True when `name` has the shape every session launch gives a name."""
+    return isinstance(name, str) and SESSION_NAME_RE.fullmatch(name) is not None
 STDIN_LIMIT = 64 * 1024
 EVENTS_ROTATE_BYTES = 256 * 1024
 EXCERPT_LIMIT = 300

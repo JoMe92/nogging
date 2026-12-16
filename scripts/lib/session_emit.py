@@ -148,8 +148,8 @@ def hook(root, cfg, args, env=os.environ):
     decided before anything is read from stdin or written."""
     parsed = plain_args(args)
     name, agent = env.get("NOGG_SESSION_NAME"), env.get("NOGG_SESSION_AGENT")
-    if parsed is None or not name or agent == "antigravity":
-        return False
+    if parsed is None or not session_signals.is_session_name(name) or agent == "antigravity":
+        return False  # an unset or malformed name: the full CLI refuses it
     event, runtime = parsed
     if event == "turn_end" and agent == "claude" and env.get("NOGG_SESSION_ROLE") == "orchestrator":
         return False  # also records the context size
