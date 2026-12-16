@@ -61,7 +61,11 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
     const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-    if (open) return open.navigate(WAITING).then((client) => (client ?? open).focus());
+    // navigate() refuses a window this worker does not control: focus it, or open the list instead.
+    if (open) {
+      return Promise.resolve().then(() => open.navigate(WAITING))
+        .then((client) => (client ?? open).focus(), () => open.focus().catch(() => self.clients.openWindow(WAITING)));
+    }
     return self.clients.openWindow(WAITING);
   }));
 });

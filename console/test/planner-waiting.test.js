@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openPlannerState } from '../server/planner/store.js';
+import { openPlannerState, writeDoc } from '../server/planner/store.js';
 import { MAX_BYTES, MAX_ENTRIES, WaitingRefused, createWaiting } from '../server/planner/waiting.js';
 
 const OWNER = 'a'.repeat(32);
@@ -66,4 +66,43 @@ test('malformed keys, revisions and times are refused and store nothing', () => 
   }
   assert.throws(() => waiting.remove(OWNER, '/etc'), WaitingRefused);
   assert.deepEqual(waiting.list(OWNER), []);
+});
+
+// ---- TASK-AIL-003: the return time is bounded; expired deferrals leave first ------------------
+function fixed(at) {
+  const root = mkdtempSync(join(tmpdir(), 'nogg-waiting-'));
+  dirs.push(root);
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const state = openPlannerState({ root, stateDir });
+  const clock = { t: Date.parse(at) };
+  return { state, clock, waiting: createWaiting(state, { now: () => clock.t }) };
+}
+
+test('a return time in the past, now or beyond seven days is refused; one day ahead is kept', () => {
+  const { waiting, clock } = fixed('2026-12-12T12:00:00Z');
+  const iso = (ms) => new Date(clock.t + ms).toISOString();
+  for (const until of [iso(8 * 864e5), iso(-60_000), iso(0)]) {
+    assert.throws(() => waiting.put(OWNER, { key: 'k', revision: '1', until }), (e) => e instanceof WaitingRefused && e.status === 400, until);
+  }
+  assert.deepEqual(waiting.list(OWNER), []);
+  assert.equal(waiting.put(OWNER, { key: 'k', revision: '1', until: iso(864e5) })[0].until, iso(864e5));
+});
+
+test('a full record drops expired deferrals before the oldest dismissal', () => {
+  const { waiting, clock } = fixed('2026-12-12T12:00:00Z');
+  waiting.put(OWNER, { key: 'old', revision: '' });
+  waiting.put(OWNER, { key: 'gone', revision: '', until: new Date(clock.t + 60_000).toISOString() });
+  for (let i = 0; i < MAX_ENTRIES - 2; i += 1) waiting.put(OWNER, { key: `k${i}`, revision: '' });
+  clock.t += 120_000;
+  const keys = waiting.put(OWNER, { key: 'new', revision: '' }).map((e) => e.key);
+  assert.equal(keys.length, MAX_ENTRIES);
+  assert.ok(keys.includes('old') && !keys.includes('gone') && keys.includes('new'));
+});
+
+test('a record stored before the bound with a far return time is still read', () => {
+  const { state, waiting } = fixed('2026-12-12T12:00:00Z');
+  state.ensure('owners', OWNER);
+  writeDoc(state.path('owners', OWNER, 'waiting.json'), { entries: [{ key: 'far', revision: '1', until: '2027-06-01T00:00:00.000Z', at: '2026-12-01T00:00:00.000Z' }] });
+  assert.equal(waiting.list(OWNER)[0].until, '2027-06-01T00:00:00.000Z');
 });
