@@ -28,7 +28,46 @@ export function isShellFile(url) {
  * @returns {string[]}
  */
 export function shellList(assets) {
-  return ['/', ...[...assets.keys()].filter(isShellFile).sort()];
+  const files = [...assets.keys()].filter(isShellFile).sort();
+  // A stamped page loads its scripts and styles under its build's prefix (see scopedPath), so the
+  // offline shell keeps those; the plain paths stay listed for a page without the prefix.
+  const scoped = typeof assets.buildId === 'string' ? files.filter(isScoped).map((url) => scopedPath(assets.buildId, url)) : [];
+  return ['/', ...files, ...scoped];
+}
+
+/** A script or style of the shell: these are the files a page loads under its build's prefix. */
+const isScoped = (url) => /\.(?:js|css)$/.test(url) && url !== WORKER_PATH;
+const SCOPED = /^\/b\/([0-9a-f]{12})(\/.+)$/;
+
+/**
+ * TASK-CERCHAT-002: the URL of a shell script or style of one build. A page stamped by build X
+ * loads `/b/X/app.js`, a path no earlier worker ever listed, so an older installed worker passes it
+ * to the network and can never answer it with its own build's cached file.
+ */
+export const scopedPath = (id, url) => `/b/${id}${url}`;
+
+/**
+ * The asset key a request path names, or null. `/` is the page; `/b/<id>/<file>` is a script or
+ * style of the running build only: another build's prefix is not served, so builds never mix.
+ * @param {string} pathname
+ * @param {Map<string, unknown> & {buildId?: string}} assets
+ */
+export function assetPath(pathname, assets) {
+  const scoped = SCOPED.exec(pathname);
+  if (scoped) return scoped[1] === assets.buildId && isScoped(scoped[2]) && assets.has(scoped[2]) ? scoped[2] : null;
+  const key = pathname === '/' ? '/index.html' : pathname;
+  return assets.has(key) ? key : null;
+}
+
+/**
+ * Point the page's own scripts and styles at the build's prefix.
+ * @param {string} html
+ * @param {string} id
+ * @param {Map<string, unknown>} assets
+ */
+export function scopePage(html, id, assets) {
+  return html.replace(/(<(?:script type="module" src|link rel="stylesheet" href)=")(\/[^"]+)"/g,
+    (whole, head, url) => (isScoped(url) && assets.has(url) ? `${head}${scopedPath(id, url)}"` : whole));
 }
 
 /** The cache name of one build. */

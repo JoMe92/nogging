@@ -73,6 +73,7 @@ export function createReplyFlow({ target, identity, deps }) {
   let drawn = 0;
   let sending = false;
   let kept = ''; // the text of an unverified send, offered back once; page memory only
+  let capture = null; // the drawn composer's dictation, for `busy`
 
   /** The form token, or `{failed}` with the status (0 when the request never answered). */
   async function formToken() {
@@ -128,6 +129,7 @@ export function createReplyFlow({ target, identity, deps }) {
   /** `voice` is the status, null, or a pending status read whose answer fills the dictation slot. */
   function showComposer(voice = null, note = null, { refocus = true, blur = false } = {}) {
     const mine = ++drawn; // a late status answer fills only the composer that asked for it
+    capture = null;
     clear(node);
     node.setAttribute('data-reply-state', 'ready');
     // No visible label or hint: the label stays the field's accessible name (TASK-CPX-001).
@@ -167,6 +169,7 @@ export function createReplyFlow({ target, identity, deps }) {
       // TASK-CVD-001: the microphone is offered directly; the server checks login, device, CSRF and origin.
       dictate = createDictateControl({ getDraft: () => text.value ?? '', post, status,
         setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } });
+      capture = dictate.capture;
       clear(voiceSlot);
       voiceSlot.append(dictate.node);
     };
@@ -244,5 +247,7 @@ export function createReplyFlow({ target, identity, deps }) {
   }
 
   openComposer(null, { refocus: false });
-  return { node, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
+  // TASK-CERCHAT-002: a reload waits while text is unsent or a send or dictation is in flight.
+  const busy = () => sending || draft.trim() !== '' || (capture !== null && capture.state !== 'idle');
+  return { node, get busy() { return busy(); }, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
 }

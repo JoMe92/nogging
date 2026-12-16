@@ -15,6 +15,7 @@ import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
+import { holdReload } from '../build-refresh.js';
 import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { runningStrip } from '../running-strip.js';
@@ -37,6 +38,7 @@ export const chatRetryTimer = {
 };
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
+let releaseReload = null;
 // TASK-CPY-003: the last Console page this tab showed before Chat; Back returns there, else to
 // "Wartet auf dich", never to the chat landing (which would open the orchestrator again).
 let previousPage = null;
@@ -389,13 +391,17 @@ function renderConversation(container, name) {
         clear(dock);
         if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
         else {
-          dock.appendChild(createReplyFlow({ target: name, identity, deps: {
+          const reply = createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
             onPending: (sent) => panel?.showPending(sent),
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
-          } }).node);
+          } });
+          dock.appendChild(reply.node);
+          // TASK-CERCHAT-002: a Console update waits for this composer's draft and send or dictation.
+          releaseReload?.();
+          releaseReload = holdReload(() => reply.busy);
         }
         say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'), 'connected');
         onVisibilityChange = () => { if (!document.hidden) { panel?.foreground(); wake(); } };
@@ -419,6 +425,8 @@ function renderConversation(container, name) {
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
       panel?.dispose();
+      releaseReload?.();
+      releaseReload = null;
       stopFullScreen();
     };
     void load();

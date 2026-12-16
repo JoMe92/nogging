@@ -13,6 +13,8 @@ import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
 import { message } from './messages.js';
 import { bindConnection, registerWorker } from './offline.js';
+import { pageBuildId } from './build-model.js';
+import { startBuildWatch } from './build-refresh.js';
 import { buildNotificationControl, notificationApi } from './notifications.js';
 
 const THEME_LABELS = { system: message('nav.theme.system'), light: message('nav.theme.light'), dark: message('nav.theme.dark') };
@@ -97,3 +99,5 @@ bindConnection({
   },
 });
 registerWorker(navigator, window.trustedTypes);
+// TASK-CERCHAT-002: a page a restarted Console left behind offers one safe reload.
+startBuildWatch({ doc: document, win: window, nav: navigator, pageId: pageBuildId(document), fetch: (url, init) => fetch(url, init) });
