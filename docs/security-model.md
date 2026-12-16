@@ -1205,6 +1205,22 @@ of the Product Owner, and starts `gh` on their behalf. What guards it, and what 
   lets it alone print up to 8 MiB (a 5 MiB image, base64 encoded), and runs at most two such reads
   at once.
 
+### What the diff verb reads and hides
+
+`nogg api diff <bead>` (the Console's changes page) prints repository content, so it is bounded on
+both sides. It reads only the named Bead's work: the branch its worktree record names against the
+merge base with local `develop`, or the commits on `develop` whose subject carries `[<bead>]`. The
+id is checked as a Bead id before Git starts and is the only input; no path or revision comes from
+the request, and a branch name from the record that looks like an option or revision syntax is not
+read. Git runs read-only in the canonical checkout with a timeout, without optional locks, external
+diff or textconv drivers, and never fetches. A file named `.env*`, `*.pem`, `*.key` or `id_*`, or
+under `.nogging/state/` or `.beads/`, is listed with its counts only; its diff is never read. A
+binary file is listed without content. Every other line passes the redactor and the secret scrubber
+and loses control characters, and the answer is capped (300 files, 512 KiB, 4,000 lines per file).
+What it does not do: a secret a Lead committed in a shape the scrubber does not know, in a file
+that is not on the sensitive list, reaches the page; it is already in Git, and the page says the
+diff is a read of the repository.
+
 ## Beads data and privacy
 
 Beads keeps every Bead — titles, descriptions, notes, `bd remember` memories,
