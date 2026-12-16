@@ -612,6 +612,12 @@ included, without a fork. Each read runs in a fresh child with the Console's
 own user and environment, as a separate process would. A restricted or
 sandboxed environment (`NOGG_SESSION_AUTHORITY=restricted` or `CODEX_SANDBOX`)
 starts no reader: the Console does not try and the reader refuses.
+A child's deadline runs from the moment the reader receives the request, so a
+read that waited in the queue past it answers as a timeout. When the Console
+gives up on a reader it closes its input and sends SIGTERM, and the reader ends
+every child's process group before it exits. Two known differences from a
+separate process: a child's standard error is discarded (the Console never
+reads it), and it exits with `os._exit`, so `atexit` handlers do not run.
 
 **Write guard and boundary entry points compile from source.** These read and
 write no compiled file:

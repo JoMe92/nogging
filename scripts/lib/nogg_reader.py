@@ -91,9 +91,12 @@ class Reader:
                 pass
             self.answer(ident if isinstance(ident, int) else None, error="refused", output=str(exc).encode())
             return
-        self.queue.append((ident, argv, deadline, cap))
+        self.queue.append((ident, argv, self.clock() + deadline, cap))  # the deadline runs from receipt
 
     def fork(self, ident, argv, deadline, cap):
+        if self.clock() >= deadline:  # it waited in the queue past its deadline
+            self.answer(ident, error="timeout")
+            return
         try:
             code = self.compiled()
         except (OSError, SyntaxError, ValueError) as exc:
@@ -108,10 +111,14 @@ class Reader:
                 child(self.launcher, code, self.path, argv, write)
             finally:
                 os._exit(70)
+        try:
+            os.setpgid(pid, pid)  # also here, so a kill never races the child's own call
+        except OSError:
+            pass
         os.close(write)
         os.set_blocking(read, False)
         self.children[read] = {"id": ident, "pid": pid, "chunks": [], "size": 0, "cap": cap,
-                               "deadline": self.clock() + deadline, "status": None, "error": None,
+                               "deadline": deadline, "status": None, "error": None,
                                "drain": None}
 
     def end_group(self, entry):
@@ -250,6 +257,12 @@ def main(launcher, path, env=os.environ):
     launcher.boundary()  # nothing read from or written to the compiled-code cache
     sys.dont_write_bytecode = True
     reader = Reader(launcher, os.path.abspath(path))
+
+    def stop(signum, frame):  # the Console ends a reader it gave up on: its children go too
+        for entry in reader.children.values():
+            reader.end_group(entry)
+        os._exit(0)
+    signal.signal(signal.SIGTERM, stop)
     try:
         reader.compiled()
     except (OSError, SyntaxError, ValueError) as exc:

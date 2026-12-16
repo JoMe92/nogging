@@ -111,7 +111,12 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     if (current === state) current = null;
     failures += 1;
     pausedUntil = Date.now() + readerSettings.restartMs;
-    try { state.child.kill('SIGKILL'); } catch { /* already gone */ }
+    // Closing its input or SIGTERM makes the reader end its children's groups; SIGKILL is the last resort.
+    try {
+      state.child.stdin.end();
+      state.child.kill('SIGTERM');
+      setTimeout(() => { try { state.child.kill('SIGKILL'); } catch { /* already gone */ } }, settings.killGraceMs).unref();
+    } catch { /* already gone */ }
     const waiting = [...state.pending.values()];
     state.pending.clear();
     waiting.forEach((entry) => entry.fallback());

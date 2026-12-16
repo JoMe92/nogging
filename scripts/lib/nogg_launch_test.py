@@ -781,6 +781,46 @@ class ReaderTests(unittest.TestCase):
         else:
             self.fail("the grandchild outlived the deadline")
 
+    def test_a_read_queued_past_its_deadline_answers_as_a_timeout(self):
+        import json
+        self.write_script('import time\ntime.sleep(30)\n')
+        proc = self.start()
+        for ident in range(1, 6):  # four children at once; the fifth waits in the queue
+            proc.stdin.write(json.dumps({"id": ident, "argv": ["api", "version"], "deadline_ms": 1000,
+                                         "max_bytes": 100}).encode() + b"\n")
+        proc.stdin.flush()
+        started, answers = time.monotonic(), {}
+        for _ in range(5):
+            header = json.loads(proc.stdout.readline())
+            proc.stdout.read(header["length"])
+            answers[header["id"]] = header["error"]
+        self.assertEqual(answers, {i: "timeout" for i in range(1, 6)})
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_a_terminated_reader_ends_its_children(self):
+        import json, signal
+        marker = os.path.join(self.dir, "child.pid")
+        self.write_script(f'import os, time\nopen({marker!r}, "w").write(str(os.getpid()))\ntime.sleep(30)\n')
+        proc = self.start()
+        proc.stdin.write(json.dumps({"id": 1, "argv": ["api", "version"], "deadline_ms": 60000, "max_bytes": 100}).encode() + b"\n")
+        proc.stdin.flush()
+        for _ in range(100):
+            if os.path.exists(marker) and Path(marker).read_text():
+                break
+            time.sleep(0.05)
+        pid = int(Path(marker).read_text())
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)
+        for _ in range(100):
+            try:
+                if Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] == "Z":
+                    break
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the child outlived its reader")
+
     def test_refusals_happen_without_a_fork(self):
         marker = os.path.join(self.dir, "ran")
         self.write_script(f'open({marker!r}, "a").write("x")\n')
