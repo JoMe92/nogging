@@ -568,6 +568,22 @@ class SenderClassifierTests(unittest.TestCase):
         self.assertEqual(chat.user_sender(text), "owner")
         self.assertLess(time.monotonic() - start, 5.0)
 
+    def assert_fast(self, text, sender):
+        import time
+        start = time.monotonic()
+        self.assertEqual(chat.user_sender(text), sender)
+        self.assertLess(time.monotonic() - start, 5.0)
+
+    def test_long_row_of_closed_tags_with_blanks_is_fast(self):
+        unit = "<system-reminder>a</system-reminder> \n\t<task-notification>b</task-notification>\n "
+        self.assert_fast(unit * (256 * 1024 // len(unit)), "system")
+
+    def test_long_row_of_blanks_is_fast(self):
+        self.assert_fast(" \t\n" * (256 * 1024 // 3), "owner")
+
+    def test_long_unterminated_command_opener_is_fast(self):
+        self.assert_fast("<command-" + "a" * (256 * 1024), "owner")
+
     def test_claude_tool_result_only_row_is_no_message(self):
         row = {"type": "user", "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "t1", "content": "output"}]}}

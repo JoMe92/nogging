@@ -30,7 +30,7 @@ never CI timing assertions.
 
 ## 4. The long-input timing cases
 
-- [ ] TASK-AIK-004 [routine] [~0 loc: tests only, two review follow-ups] The sender classifier and the chat Markdown parser have timing tests for the long inputs the security reviews named: closed tags, blanks and an unterminated opener at 256 KiB, and a long table separator row.
+- [x] TASK-AIK-004 [routine] [~0 loc: tests only, two review follow-ups] The sender classifier and the chat Markdown parser have timing tests for the long inputs the security reviews named: closed tags, blanks and an unterminated opener at 256 KiB, and a long table separator row.
   Scope: `scripts/lib/console_api_chat_test.py`, `console/test/chat-markdown.test.js` (design Decision 4). No production change; a case that fails is a blocking discovery, not a fix in this task.
   Evidence: only unclosed openers are timed (`scripts/lib/console_api_chat_test.py:482-488`); 256 KiB of closed tags takes 0.008 s, of blanks 0.021 s, a long `<command-` opener 0.004 s today; the Markdown block has no long separator row (`console/test/chat-markdown.test.js:224-230`), `|-  ` × 25,000 takes 4 ms (SPEC-spmd0, SPEC-sj73x; design Evidence 4).
   Tests: small (a 256 KiB row of closed `<system-reminder>` and `<task-notification>` tags with blanks between is `system` within 5 s; a 256 KiB row of blanks, tabs and newlines and a `<command-` opener followed by 256 KiB of letters without `>` are `owner` within 5 s each; a pipe line followed by `|-  ` repeated 25,000 times and `x`, and one followed by `|:-:` and a tab repeated 25,000 times and `x`, each parse within 2000 ms timed on its own; the existing cases pass unchanged). Check: scripts/lib/console_api_chat_test.py, console/test/chat-markdown.test.js
