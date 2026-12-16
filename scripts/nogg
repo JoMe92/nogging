@@ -14,7 +14,7 @@ exec python3 -I -B "$0" "$@"
 from __future__ import annotations
 
 import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
-import urllib.parse, urllib.request
+import concurrent.futures, urllib.parse, urllib.request
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,7 +146,7 @@ def run(*args, check=True, env=None, timeout=None, input=None):
     if input is not None:
         run_kwargs["input"] = input
     if _CALL_READS and args and args[0] == CFG.get("beads_command") and (len(args) < 2 or args[1] not in BD_READS):
-        forget_reads("beads", "bead_owners")
+        forget_reads("beads", "bead_owners", "worktree_integrity")
     result = subprocess.run(args, **run_kwargs)
     if check and result.returncode:
         raise ToolError(f"{' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
@@ -409,18 +409,40 @@ def recorded_worktree_lines():
             attention.append("missing recorded worktree")
     return lines, attention
 def worktree_integrity_diagnostics():
-    """Read-only half-checkout and abandoned-rebase-journal diagnostics."""
+    """Read-only half-checkout and abandoned-rebase-journal diagnostics, read once per
+    call scope: `doctor` and the `recover` section it runs share one reading."""
+    lines, attention = shared_read(("worktree_integrity",), _worktree_integrity_read)
+    return lines, attention
+def _classify_all(locations):
+    """Each location's integrity result (or its OSError/RuntimeError), in input order;
+    the statuses run on a bounded pool of at most the core count."""
+    def one(location):
+        try:
+            return classify_worktree_integrity(location)
+        except (OSError, RuntimeError) as exc:
+            return exc
+    if len(locations) < 3:
+        return [one(location) for location in locations]
+    # The first runs alone, so the shared upstream tree is resolved once before the pool.
+    first = one(locations[0])
+    workers = max(1, min(os.cpu_count() or 1, len(locations) - 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return [first, *pool.map(one, locations[1:])]
+def _worktree_integrity_read():
     lines, attention = [], []
     owners = bead_owners()
+    candidates = []
     for record_path, record in worktree_records():
         if not isinstance(record, dict) or record.get("kind") != "implementation":
             continue
         location = record.get("path")
         if not isinstance(location, str) or not Path(location).is_dir():
             continue
-        try:
-            result = classify_worktree_integrity(location)
-        except (OSError, RuntimeError) as exc:
+        candidates.append((record_path, record, location))
+    results = _classify_all([location for _, _, location in candidates])
+    for (record_path, record, location), result in zip(candidates, results):
+        if isinstance(result, Exception):
+            exc = result
             lines.append(f"{record_path.name}: integrity check unavailable ({exc})")
             continue
         state = result["state"]
@@ -3156,6 +3178,26 @@ MIDOP_MARKERS = (
     ("CHERRY_PICK_HEAD", "cherry-pick in progress"),
     ("BISECT_LOG", "bisect in progress"),
 )
+def _linked_git_dirs(path):
+    """(git dir, common dir) of a worktree read from its `.git` file or directory without
+    a Git process, or None when the layout is not the plain one (Git then answers)."""
+    dot = path / ".git"
+    try:
+        if dot.is_dir():
+            return (dot, dot)
+        text = dot.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gd = Path(text[len("gitdir:"):].strip())
+    gd = gd if gd.is_absolute() else (path / gd).resolve()
+    try:
+        common_text = (gd / "commondir").read_text().strip()
+    except OSError:
+        return (gd, gd) if (gd / "HEAD").exists() else None
+    common = Path(common_text)
+    return (gd, common if common.is_absolute() else (gd / common).resolve())
 def classify_worktree_integrity(path, upstream="origin/develop"):
     """Classify dirty paths that exactly reproduce the fetched upstream tree.
 
@@ -3166,15 +3208,20 @@ def classify_worktree_integrity(path, upstream="origin/develop"):
     def git(*args):
         return subprocess.run(["git", "-C", str(path), *args], text=False,
                               capture_output=True)
-    gd = git("rev-parse", "--git-dir")
-    if gd.returncode:
-        raise RuntimeError(f"cannot inspect worktree {path}")
-    ref = git("rev-parse", "--verify", f"{upstream}^{{tree}}")
-    if ref.returncode:
+    dirs = _linked_git_dirs(path)
+    if dirs is None:
+        gd = git("rev-parse", "--git-dir", "--git-common-dir")
+        if gd.returncode:
+            raise RuntimeError(f"cannot inspect worktree {path}")
+        found = [Path(os.fsdecode(x)) for x in gd.stdout.splitlines()[:2]]
+        dirs = tuple(x if x.is_absolute() else (path / x).resolve() for x in found)
+    git_dir_path, common = dirs[0], dirs[-1]
+    # The upstream tree is resolved once per repository per call scope.
+    def resolve():
+        ref = git("rev-parse", "--verify", f"{upstream}^{{tree}}")
+        return ref.returncode == 0
+    if not shared_read(("upstream_tree", str(common), upstream), resolve):
         raise RuntimeError(f"upstream ref {upstream} does not resolve in {path}")
-    git_dir_path = Path(os.fsdecode(gd.stdout.strip()))
-    if not git_dir_path.is_absolute():
-        git_dir_path = (path / git_dir_path).resolve()
     for marker, _reason in MIDOP_MARKERS:
         if (git_dir_path / marker).exists():
             return {"state": "operation-in-progress", "paths": [], "reproducible": [], "other": []}
@@ -3986,6 +4033,10 @@ def normalize_role(role):
     raise RuntimeError(
         f"--role must be 'lead', 'planning', 'specialist:<type>' or 'orchestrator', got {role!r}")
 def session_records(directory=None):
+    """The session store, decoded once per call scope; each caller gets its own copy."""
+    directory = directory if directory is not None else sessions_dir()
+    return shared_read(("sessions", str(directory)), lambda: _session_records_read(directory))
+def _session_records_read(directory):
     """Enumerate true session-record files only.
 
     Defaults to this checkout's store; the orchestrator supplies its main store.
@@ -4052,7 +4103,8 @@ def load_session(name):
     if not p.exists(): raise RuntimeError(f"no managed session named {name}")
     return p, json.loads(p.read_text())
 def write_session(path, rec):
-    forget_reads("orchestrator_live", "orchestrator_status", "bead_owners")
+    forget_reads("orchestrator_live", "orchestrator_status", "bead_owners", "sessions",
+                 "worktree_integrity")
     rec["updated_at"] = now()
     # Hook capture and lifecycle polling run in separate processes. Replace the
     # complete record so readers never see a truncated or half-written JSON file.
@@ -18270,6 +18322,8 @@ def installer_artifacts():
     pending, backups = [], []
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = sorted(d for d in dirnames if d not in _UPSTREAM_PENDING_PRUNE)
+        if Path(dirpath) == ROOT / ".nogging" and "state" in dirnames:
+            dirnames.remove("state")   # runtime state, never an installed file
         for name in sorted(filenames):
             rel = (Path(dirpath) / name).relative_to(ROOT).as_posix()
             if name.endswith(".nogging-new"): pending.append(rel)
