@@ -37,6 +37,8 @@ import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '..
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { WaitingRefused, createWaiting } from '../planner/waiting.js';
+import { sourcesOf } from '../tickets-source.js';
+import { rowsOf } from '../notifications/notifier.js';
 import { createPlanArtifacts } from '../planner/artifacts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
 import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
@@ -109,6 +111,22 @@ export const UPLOAD_SWEEP_MS = 5 * 60 * 1000;
  * Remove every owner's expired uploads. Planner state that does not exist yet is not created;
  * a failure is left for the next sweep. @returns {number} the uploads removed
  */
+/**
+ * The row keys of the waiting list built only from the answers the Console already holds; starts
+ * no read. Null without a held attention answer, so a full record then drops its oldest entry.
+ */
+export function heldLiveKeys(deps, nowMs) {
+  try {
+    const sources = sourcesOf(deps);
+    const held = (source) => source?.snapshot?.()?.data ?? null;
+    const attention = held(sources.attention);
+    if (!attention) return null;
+    return new Set(rowsOf({ attention, delivery: held(sources.delivery), tickets: held(sources.tickets) }, nowMs).map((row) => row.key));
+  } catch {
+    return null;
+  }
+}
+
 export function sweepUploads(deps) {
   if (!existsSync(join(deps.stateDir, PLANNER_DIR))) return 0;
   try {
@@ -243,7 +261,7 @@ export default {
         case 'waiting':
           return ctx.sendJson(200, { entries: createWaiting(state, { now }).list(identity.owner) });
         case 'waiting-dismiss':
-          return ctx.sendJson(200, { entries: createWaiting(state, { now }).put(identity.owner, { key: body.key, revision: body.revision, until: body.until }) });
+          return ctx.sendJson(200, { entries: createWaiting(state, { now }).put(identity.owner, { key: body.key, revision: body.revision, until: body.until }, { live: heldLiveKeys(ctx.deps, now()) }) });
         case 'waiting-restore':
           return ctx.sendJson(200, { entries: createWaiting(state, { now }).remove(identity.owner, body.key) });
         case 'devices':

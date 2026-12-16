@@ -106,3 +106,50 @@ test('a record stored before the bound with a far return time is still read', ()
   writeDoc(state.path('owners', OWNER, 'waiting.json'), { entries: [{ key: 'far', revision: '1', until: '2027-06-01T00:00:00.000Z', at: '2026-12-01T00:00:00.000Z' }] });
   assert.equal(waiting.list(OWNER)[0].until, '2027-06-01T00:00:00.000Z');
 });
+
+// ---- TASK-AIC-004: dead keys leave before live dismissals; a return time carries a zone --------
+test('a full record of 300 live dismissals and 200 junk keys keeps every live dismissal', () => {
+  const { state, waiting } = fixed('2026-12-12T12:00:00Z');
+  const entries = [];
+  for (let i = 0; i < 300; i += 1) entries.push({ key: `live${i}`, revision: '', until: null, at: '2026-12-01T00:00:00.000Z' });
+  for (let i = 0; i < 200; i += 1) entries.push({ key: `junk${i}`, revision: '', until: null, at: '2026-12-02T00:00:00.000Z' });
+  state.ensure('owners', OWNER);
+  writeDoc(state.path('owners', OWNER, 'waiting.json'), { entries });
+  const live = new Set([...entries.slice(0, 300).map((e) => e.key), 'new']);
+  const keys = waiting.put(OWNER, { key: 'new', revision: '' }, { live }).map((e) => e.key);
+  assert.equal(keys.length, MAX_ENTRIES);
+  for (let i = 0; i < 300; i += 1) assert.ok(keys.includes(`live${i}`));
+  assert.ok(!keys.includes('junk0') && keys.includes('junk1') && keys.includes('new'));
+});
+
+test('without a held attention answer the oldest entry leaves; expired deferrals still first', () => {
+  const { waiting, clock } = fixed('2026-12-12T12:00:00Z');
+  waiting.put(OWNER, { key: 'old', revision: '' });
+  for (let i = 0; i < MAX_ENTRIES - 1; i += 1) waiting.put(OWNER, { key: `k${i}`, revision: '' });
+  let keys = waiting.put(OWNER, { key: 'new', revision: '' }, { live: null }).map((e) => e.key);
+  assert.ok(!keys.includes('old') && keys.includes('new'));
+  waiting.put(OWNER, { key: 'gone', revision: '', until: new Date(clock.t + 60_000).toISOString() });
+  clock.t += 120_000;
+  keys = waiting.put(OWNER, { key: 'n2', revision: '' }, { live: new Set(['k0']) }).map((e) => e.key);
+  assert.ok(!keys.includes('gone') && keys.includes('k1'));
+});
+
+test('a return time must be an ISO date and time with a zone', () => {
+  const { waiting } = fixed('2026-12-20T08:00:00Z');
+  for (const until of ['2026-12-20T10:00', '2026-12-20', 'Dec 20 2026']) {
+    assert.throws(() => waiting.put(OWNER, { key: 'k', revision: '1', until }), (e) => e instanceof WaitingRefused && e.status === 400 && e.code === 'bad_request', until);
+  }
+  assert.deepEqual(waiting.list(OWNER), []);
+  assert.equal(waiting.put(OWNER, { key: 'a', revision: '1', until: '2026-12-20T10:00:00Z' })[0].until, '2026-12-20T10:00:00.000Z');
+  assert.equal(waiting.put(OWNER, { key: 'b', revision: '1', until: '2026-12-20T11:00:00+01:00' })[1].until, '2026-12-20T10:00:00.000Z');
+});
+
+test('the live keys of a dismissal come from held answers and start no read', async () => {
+  const { heldLiveKeys } = await import('../server/routes/planner.js');
+  let reads = 0;
+  const source = (data) => ({ snapshot: () => (data ? { data } : null), current: async () => { reads += 1; return null; } });
+  assert.equal(heldLiveKeys({ attentionSource: source(null), deliverySource: source(null), ticketsSource: source(null) }, Date.now()), null);
+  const keys = heldLiveKeys({ attentionSource: source({ items: [] }), deliverySource: source(null), ticketsSource: source(null) }, Date.now());
+  assert.ok(keys instanceof Set);
+  assert.equal(reads, 0);
+});
