@@ -56,9 +56,10 @@ class Repo:
             raise RuntimeError("git could not answer")
         return done.stdout[:limit]
 
-    def sources(self, branch=None):
+    def sources(self, branch=None, clock=None):
+        extra = {"clock": clock} if clock else {}
         return diff.DiffSources(git=self.git, branch=lambda bead: branch if bead == BEAD else None,
-                                redact=lambda s: s, scrub_secrets=signals.scrub_secrets)
+                                redact=lambda s: s, scrub_secrets=signals.scrub_secrets, **extra)
 
 
 def envelope(data):
@@ -189,6 +190,28 @@ class DiffTest(unittest.TestCase):
         self.assertEqual([(f["path"], f["status"], f["added"], f["removed"]) for f in data["files"]],
                          [("a.txt", "added", 2, 0)])
         self.check_schema(data)
+
+    def test_a_sensitive_file_renamed_in_a_later_token_commit_stays_hidden(self):
+        secret_line = "PASSWORD=hunter2-not-a-pattern"
+        self.repo.write("a.txt", "a\n")
+        self.repo.write(".ENV", secret_line + "\n")
+        self.repo.commit("chore: start files")
+        self.repo.run("rm", "-q", "a.txt")
+        self.repo.commit(f"feat: drop a [{BEAD}]")
+        self.repo.run("mv", ".ENV", "a.txt")
+        self.repo.commit(f"feat: move the env [{BEAD}]")
+        data = diff.diff_data(BEAD, self.repo.sources())
+        self.assertNotIn(secret_line, json.dumps(data))
+        by = {f["path"]: f for f in data["files"]}
+        self.assertTrue(by["a.txt"]["hidden"], data)
+
+    def test_the_read_deadline_cuts_and_marks_the_files_left(self):
+        self.branch_work({"a.txt": "a\n", "b.txt": "b\n"})
+        ticks = iter([0.0, 0.0, diff.READ_SECONDS + 1])
+        data = diff.diff_data(BEAD, self.repo.sources("feat/x", clock=lambda: next(ticks, 99.0)))
+        by = {f["path"]: f for f in data["files"]}
+        self.assertIn("+a", by["a.txt"]["text"])
+        self.assertEqual((by["b.txt"]["text"], by["b.txt"]["truncated"], data["truncated"]), ("", True, True))
 
 
 if __name__ == "__main__":

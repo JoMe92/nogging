@@ -20,6 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import fnmatch
 import re
+import time
 from typing import Any, Callable
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -32,6 +33,8 @@ FILE_LINES = 4000
 # Bytes of one file's patch read before cleaning; a cut never splits what the scrubber must see.
 READ_BYTES = 4 * ANSWER_BYTES
 TOKEN_COMMITS = 200
+# Seconds for every per-file read together; the files left then are listed with their diff cut.
+READ_SECONDS = 12.0
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
 SENSITIVE_NAMES = (".env*", "*.pem", "*.key", "id_*")
@@ -58,9 +61,11 @@ class DiffSources:
     branch: Callable[[str], Any]
     redact: Callable[[str], str]
     scrub_secrets: Callable[[str], str]
+    clock: Callable[[], float] = time.monotonic
 
 
 def sensitive(path: str) -> bool:
+    path = path.lower()
     if any(path.startswith(d) or f"/{d}" in f"/{path}" for d in SENSITIVE_DIRS):
         return True
     name = path.rsplit("/", 1)[-1]
@@ -158,14 +163,17 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
         changes = parse_changes(src.git([*listing[:-3], "--name-status", *listing[-3:]], 4 << 20),
                                 src.git([*listing[:-3], "--numstat", *listing[-3:]], 4 << 20))
         for item in changes:
-            item["pairs"] = [(old, new)]
+            item["pairs"] = [(old, new, item["old_path"])]
             seen = merged.get(item["path"])
             if seen is None:
                 merged[item["path"]] = item
                 continue
-            seen["pairs"].append((old, new))
+            # Every pair keeps its own old path, so a later rename from a sensitive file still hides.
+            seen["pairs"].append((old, new, item["old_path"]))
+            seen["old_path"] = seen["old_path"] or item["old_path"]
             seen["binary"] = seen["binary"] or item["binary"]
-            seen["status"] = "deleted" if item["status"] == "deleted" else seen["status"]
+            if not (seen["status"] == "added" and item["status"] != "deleted"):
+                seen["status"] = item["status"]
             if not seen["binary"]:
                 seen["added"] += item["added"]
                 seen["removed"] += item["removed"]
@@ -173,15 +181,20 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
                 seen["added"] = seen["removed"] = None
     ordered = sorted(merged.values(), key=lambda item: item["path"])
     budget, files, truncated = ANSWER_BYTES, [], len(ordered) > MAX_FILES
+    deadline = src.clock() + READ_SECONDS
     for item in ordered[:MAX_FILES]:
-        hidden = sensitive(item["path"]) or bool(item["old_path"] and sensitive(item["old_path"]))
+        hidden = sensitive(item["path"]) or any(prior and sensitive(prior) for _o, _n, prior in item["pairs"])
         text, cut, lines = "", False, 0
-        if not hidden and not item["binary"]:
+        if not hidden and not item["binary"] and src.clock() >= deadline:
+            cut = truncated = True
+        elif not hidden and not item["binary"]:
             chunks = []
-            for old, new in item["pairs"]:
-                spec = [item["path"]] + ([item["old_path"]] if item["old_path"] else [])
+            for old, new, prior in item["pairs"]:
+                spec = [item["path"]] + ([prior] if prior else [])
                 raw = src.git([*DIFF, "--end-of-options", old, new, "--", *spec], READ_BYTES)
-                cut = cut or len(raw) >= READ_BYTES
+                if len(raw) >= READ_BYTES:
+                    # Cut at the last whole line before cleaning, so the scrubber sees no half secret.
+                    raw, cut = raw[:raw.rfind(b"\n") + 1], True
                 chunks.append(clean_text(raw, src))
             all_lines = "".join(chunks).splitlines(keepends=True)
             lines = len(all_lines)
