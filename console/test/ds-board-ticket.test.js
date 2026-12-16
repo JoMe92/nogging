@@ -144,14 +144,14 @@ test('A field explains its problem on a refused new ticket', async () => {
   await fire(title, 'input');
   const create = find(form, (n) => n.tag === 'button' && n.getAttribute('type') === 'submit');
   const problemOf = (id) => find(form, (n) => n.getAttribute('id') === `${id}-problem`);
-  assert.equal(textOf(problemOf('new-ticket-title')), 'A title is needed.', 'the unavailable create is explained before input');
+  assert.equal(textOf(problemOf('new-ticket-title')), 'Ein Titel fehlt.', 'the unavailable create is explained before input');
   title.value = 'x'.repeat(201);
   await fire(title, 'input');
-  assert.equal(textOf(problemOf('new-ticket-title')), 'A title is at most 200 characters.');
+  assert.equal(textOf(problemOf('new-ticket-title')), 'Ein Titel hat höchstens 200 Zeichen.');
   assert.equal(title.getAttribute('aria-invalid'), 'true');
   assert.match(title.getAttribute('aria-describedby'), /new-ticket-title-problem/);
   assert.equal(create.disabled, true, 'a refused form cannot be sent');
-  assert.equal(textOf(find(form, (n) => n.getAttribute('id') === 'new-ticket-title-counter')), '201 / 200 characters');
+  assert.equal(textOf(find(form, (n) => n.getAttribute('id') === 'new-ticket-title-counter')), '201 / 200 Zeichen');
   title.value = 'Short';
   await fire(title, 'input');
   assert.equal(textOf(problemOf('new-ticket-title')), '');
@@ -165,10 +165,10 @@ test('Opening the ticket form explains the missing title and valid fields enable
   const problem = () => textOf(find(form, (n) => n.getAttribute('id') === 'new-ticket-title-problem'));
 
   assert.ok(form.hasAttribute('hidden'));
-  assert.equal(problem(), 'A title is needed.');
+  assert.equal(problem(), 'Ein Titel fehlt.');
   assert.ok(create.disabled);
   await fire(toggle, 'click');
-  assert.equal(problem(), 'A title is needed.', 'the open form explains why creation is unavailable');
+  assert.equal(problem(), 'Ein Titel fehlt.', 'the open form explains why creation is unavailable');
   assert.equal(title.getAttribute('aria-invalid'), 'true');
   assert.ok(create.disabled);
 
@@ -190,7 +190,7 @@ test('An invalid description explains the requirement and keeps Create disabled 
 
   await fire(toggle, 'click');
   await fire(description, 'input');
-  assert.equal(textOf(problem), 'A description is at most 8 KiB.');
+  assert.equal(textOf(problem), 'Eine Beschreibung hat höchstens 8 KiB.');
   assert.equal(description.getAttribute('aria-invalid'), 'true');
   assert.ok(create.disabled);
 
@@ -232,7 +232,7 @@ test('Technical tasks are a separate filter, hidden until the owner asks for the
   const bar = filterBar(tickets, () => {});
   const kind = find(bar, (n) => n.tag === 'select' && n.getAttribute('name') === 'kind');
   assert.deepEqual(findAll(kind, (n) => n.tag === 'option').map(textOf),
-    ['Hide technical tasks', 'Show with requests', 'Only technical tasks']);
+    ['Technische Aufgaben ausblenden', 'Mit Anfragen anzeigen', 'Nur technische Aufgaben']);
   assert.ok(textOf(bar).includes('Technische Aufgaben'), 'the filter is named for what it hides');
   try {
     kind.value = 'all';

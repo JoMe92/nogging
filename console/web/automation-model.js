@@ -6,15 +6,16 @@
 // signs anything; nogg's check under the roadmap lock (`nogg ticket automation`) stays the authority.
 // No DOM: views/automation.js draws it. Every string is plain text.
 import { plainText } from './ticket-format.js';
+import { message as t } from './messages.js';
 
 export const DAYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 export const AGENTS = Object.freeze(['claude', 'codex', 'pi', 'antigravity']);
 export const CHECK_LABELS = Object.freeze({
-  readable: 'Stored state', enabled: 'Automatic starts', configured: 'Policy', not_paused: 'Pause', setup: 'Operator setup',
-  window: 'Start window', budget: 'Daily budget', quota: 'Quota', capacity: 'Capacity',
+  readable: t('automation.check.readable'), enabled: t('automation.check.enabled'), configured: t('automation.check.configured'),
+  not_paused: t('automation.check.not_paused'), setup: t('automation.check.setup'), window: t('automation.check.window'),
+  budget: t('automation.check.budget'), quota: t('automation.check.quota'), capacity: t('automation.check.capacity'),
 });
-export const MANUAL_NOTE = 'Manual release works as before and keeps its own authority. Enrolling a release only lets the '
-  + "operator's bounded admission run start it automatically; nothing here starts, merges or signs anything.";
+export const MANUAL_NOTE = t('automation.manualNote');
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const text = (value, max = 400) => plainText(typeof value === 'string' ? value : '', max);
@@ -69,14 +70,14 @@ export function automationModel(section) {
 
 /** The one-line state on top: off, held by the first failing check, or ready. */
 export function headline(model) {
-  if (!model) return 'Automation is not available';
-  if (model.state === 'unreadable') return 'Automation cannot read its stored state';
-  if (!model.policy.enabled) return 'Automatic starts are off';
-  if (model.paused) return 'New automatic starts are paused';
+  if (!model) return t('automation.headline.unavailable');
+  if (model.state === 'unreadable') return t('automation.headline.unreadable');
+  if (!model.policy.enabled) return t('automation.headline.off');
+  if (model.paused) return t('automation.headline.paused');
   const failing = model.checks.find((check) => !check.ok);
-  if (failing?.check === 'setup') return 'Awaiting operator setup';
-  if (failing) return `Automatic starts are held: ${failing.label.toLowerCase()}`;
-  return 'Automatic starts are allowed';
+  if (failing?.check === 'setup') return t('automation.headline.setup');
+  if (failing) return t('automation.headline.held', { check: failing.label });
+  return t('automation.headline.allowed');
 }
 
 const hhmm = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -85,7 +86,7 @@ function count(value, low, high, label, problems) {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
   if (!/^\d+$/.test(raw) || Number(raw) < low || Number(raw) > high) {
-    problems.push(`${label} is a whole number from ${low} to ${high}`);
+    problems.push(t('automation.problem.count', { label, low, high }));
     return null;
   }
   return Number(raw);
@@ -100,32 +101,34 @@ function count(value, low, high, label, problems) {
 export function policyFromForm(values) {
   const problems = [];
   const timezone = String(values.timezone ?? '').trim() || null;
-  if (timezone && (timezone.length > 64 || !zone.test(timezone))) problems.push('the time zone is an IANA name such as Europe/Berlin');
+  if (timezone && (timezone.length > 64 || !zone.test(timezone))) problems.push(t('automation.problem.zone'));
   const start = String(values.start ?? '').trim();
   const end = String(values.end ?? '').trim();
   const days = DAYS.filter((day) => asArray(values.days).includes(day));
   let window = null;
   if (start || end) {
-    if (!hhmm.test(start) || !hhmm.test(end) || start === end) problems.push('the window starts and ends at two different HH:MM times');
-    else if (!days.length) problems.push('the window needs at least one day');
+    if (!hhmm.test(start) || !hhmm.test(end) || start === end) problems.push(t('automation.problem.window'));
+    else if (!days.length) problems.push(t('automation.problem.days'));
     else window = { start, end, days };
   }
   const policy = {
     enabled: values.enabled === true, timezone, window,
-    budget_tokens: count(values.budget, 1, 10 ** 12, 'The daily token budget', problems),
+    budget_tokens: count(values.budget, 1, 10 ** 12, t('automation.problem.budget'), problems),
     agents: AGENTS.filter((agent) => asArray(values.agents).includes(agent)),
-    quota_percent: count(values.quota, 1, 100, 'The quota ceiling', problems),
-    capacity: count(values.capacity, 1, 5, 'The capacity', problems),
+    quota_percent: count(values.quota, 1, 100, t('automation.problem.quota'), problems),
+    capacity: count(values.capacity, 1, 5, t('automation.problem.capacity'), problems),
   };
   return problems.length ? { policy: null, problems } : { policy, problems: [] };
 }
 
-const windowText = (w) => (w ? `${w.start}–${w.end} on ${w.days.join(', ')}` : 'unset');
+const unset = () => t('automation.unset');
+const windowText = (w) => (w ? t('automation.windowText', { start: w.start, end: w.end, days: w.days.join(', ') }) : unset());
 const shownPolicy = (p) => ({
-  'Automatic starts': p.enabled ? 'on' : 'off', 'Time zone': p.timezone ?? 'unset', 'Start window': windowText(p.window),
-  'Daily token budget': p.budget_tokens ?? p.budgetTokens ?? 'unset', Harnesses: (p.agents ?? []).join(', ') || 'none',
-  'Quota ceiling': (p.quota_percent ?? p.quotaPercent) != null ? `${p.quota_percent ?? p.quotaPercent}%` : 'unset',
-  Capacity: p.capacity != null ? `${p.capacity} Leads` : 'unset',
+  [t('automation.field.enabled')]: p.enabled ? t('automation.on') : t('automation.off'), [t('automation.field.timezone')]: p.timezone ?? unset(),
+  [t('automation.field.window')]: windowText(p.window),
+  [t('automation.field.budget')]: p.budget_tokens ?? p.budgetTokens ?? unset(), [t('automation.field.agents')]: (p.agents ?? []).join(', ') || t('automation.none'),
+  [t('automation.field.quota')]: (p.quota_percent ?? p.quotaPercent) != null ? `${p.quota_percent ?? p.quotaPercent}%` : unset(),
+  [t('automation.field.capacity')]: p.capacity != null ? t('automation.leads', { count: p.capacity }) : unset(),
 });
 
 /** The lines of a policy save's confirmation: each field that changes, from and to. */
@@ -133,16 +136,16 @@ export function policyChanges(model, policy) {
   const before = shownPolicy(model.policy);
   const after = shownPolicy(policy);
   return Object.keys(after).filter((key) => String(before[key]) !== String(after[key]))
-    .map((key) => `${key}: ${before[key]} → ${after[key]}`);
+    .map((key) => t('automation.change', { field: key, before: before[key], after: after[key] }));
 }
 
 /** The lines of an enrolment's confirmation: exactly what it binds and what it does not do. */
 export function enrolLines(entry) {
   return [
-    `${entry.ticket} (${entry.change}) at plan commit ${short(entry.planCommit)}`,
-    `Tasks: ${entry.tasks.join(', ') || 'none'}`,
-    'Only this exact revision is enrolled: a changed plan or release scope stops it until you enrol again.',
-    'It releases nothing new, and automatic work never merges a pull request or signs acceptance.',
+    t('automation.enrol.target', { ticket: entry.ticket, change: entry.change, commit: short(entry.planCommit) }),
+    t('automation.enrol.tasks', { tasks: entry.tasks.join(', ') || t('automation.none') }),
+    t('automation.enrol.exact'),
+    t('automation.enrol.nothingNew'),
   ];
 }
 
@@ -150,16 +153,16 @@ export function enrolLines(entry) {
 export function automationOutcome(action) {
   if (!action || action.state === 'cancelled') return null;
   const message = text(action.message, 500);
-  if (action.state === 'done') return { kind: 'success', text: message ? `${message[0].toUpperCase()}${message.slice(1)}.` : 'Saved.' };
+  if (action.state === 'done') return { kind: 'success', text: message ? `${message[0].toUpperCase()}${message.slice(1)}.` : t('automation.outcome.saved') };
   if (action.code === 'automation_changed') {
-    return { kind: 'warning', text: 'Someone changed the automation since it was read. The newer state is shown; make your change again if you still want it.' };
+    return { kind: 'warning', text: t('automation.outcome.changed') };
   }
   if (action.code === 'scope_changed' || action.code === 'plan_changed') {
-    return { kind: 'warning', text: 'The release or its plan changed since it was shown. Review it before enrolling.' };
+    return { kind: 'warning', text: t('automation.outcome.scope') };
   }
-  if (action.code === 'unchanged') return { kind: 'info', text: 'Nothing to change.' };
-  if (action.state === 'refused') return { kind: 'warning', text: message ? `Not saved: ${message}` : 'Not saved.' };
-  return { kind: 'danger', text: `The automation write did not finish${message ? `: ${message}` : ''}.` };
+  if (action.code === 'unchanged') return { kind: 'info', text: t('automation.outcome.nothing') };
+  if (action.state === 'refused') return { kind: 'warning', text: message ? t('automation.outcome.notSavedReason', { reason: message }) : t('automation.outcome.notSaved') };
+  return { kind: 'danger', text: message ? t('automation.outcome.failedReason', { reason: message }) : t('automation.outcome.failed') };
 }
 
 /**
@@ -179,7 +182,7 @@ export function createAutomationWriter({ shown, run, show, reread, active = () =
     try {
       ended = await run(sent);
     } catch {
-      ended = { state: 'error', code: 'unreachable', message: 'the Console could not be reached' };
+      ended = { state: 'error', code: 'unreachable', message: t('automation.unreachable') };
     } finally {
       state.busy = false;
     }

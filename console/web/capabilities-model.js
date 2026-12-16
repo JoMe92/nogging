@@ -3,23 +3,24 @@
 // are not `yes` and the control that enforces each. Pure: no DOM and no fetch, so the words are
 // tested without a browser. Missing isolation is reported here, never enforced.
 import { harnessBadge } from './format.js';
+import { message as t } from './messages.js';
 
 /** The answers in the order the CLI prints them; `isolation` is said in words, not listed. */
 export const CAPABILITY_LABELS = Object.freeze({
-  launch_child_sessions: 'Launch child sessions',
-  reach_dolt: 'Reach Dolt',
-  push: 'Push',
-  open_pull_request: 'Open a pull request',
-  rebase_without_operator: 'Rebase without an operator',
-  in_process_specialists: 'Run in-process specialists',
+  launch_child_sessions: t('caps.launch_child_sessions'),
+  reach_dolt: t('caps.reach_dolt'),
+  push: t('caps.push'),
+  open_pull_request: t('caps.open_pull_request'),
+  rebase_without_operator: t('caps.rebase_without_operator'),
+  in_process_specialists: t('caps.in_process_specialists'),
 });
 
 const CONTROL_WORDS = Object.freeze({
-  profile: 'the permission profile',
-  sandbox: 'the OS sandbox',
-  guard: 'the guard',
-  launch: 'the launcher',
-  none: 'nothing',
+  profile: t('caps.control.profile'),
+  sandbox: t('caps.control.sandbox'),
+  guard: t('caps.control.guard'),
+  launch: t('caps.control.launch'),
+  none: t('caps.control.none'),
 });
 
 /** A control in words; an unknown value is `nothing`, never passed through. */
@@ -29,7 +30,7 @@ export function controlWords(control) {
 
 function list(words) {
   if (words.length <= 1) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  return t('caps.list', { first: words.slice(0, -1).join(', '), last: words[words.length - 1] });
 }
 
 /**
@@ -40,15 +41,15 @@ function list(words) {
  */
 export function isolationText(label, isolation) {
   const answer = isolation?.answer;
-  if (answer === 'yes') return `${label} runs inside an OS boundary, enforced by ${controlWords(isolation.enforced_by)}.`;
+  if (answer === 'yes') return t('caps.isolated', { label, control: controlWords(isolation.enforced_by) });
   if (answer === 'no') {
     const limits = (Array.isArray(isolation.limited_by) ? isolation.limited_by : [])
       .filter((item) => item !== 'none' && Object.hasOwn(CONTROL_WORDS, item)).map(controlWords);
     return limits.length
-      ? `${label} runs without OS isolation; its limits come from ${list(limits)}.`
-      : `${label} runs without OS isolation.`;
+      ? t('caps.limited', { label, limits: list(limits) })
+      : t('caps.unisolated', { label });
   }
-  return `Whether ${label} runs inside an OS boundary is not known.`;
+  return t('caps.unknown', { label });
 }
 
 /**
@@ -84,5 +85,5 @@ export function capabilityLines(data) {
 
 /** One gap as text: "Push: no, enforced by the guard". */
 export function gapText(gap) {
-  return `${gap.label}: ${gap.answer}, enforced by ${gap.control}`;
+  return t('caps.gap', { label: gap.label, answer: t(`caps.answer.${gap.answer === 'no' ? 'no' : 'unknown'}`), control: gap.control });
 }

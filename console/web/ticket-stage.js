@@ -40,18 +40,17 @@ export const OWNER_STAGES = Object.freeze({
 
 /** What the Board's kind filter calls the two kinds of work: requests of people and technical tasks. */
 export const TECHNICAL_FILTER = Object.freeze([
-  Object.freeze({ value: 'ticket', label: 'Hide technical tasks' }),
-  Object.freeze({ value: 'all', label: 'Show with requests' }),
-  Object.freeze({ value: 'execution', label: 'Only technical tasks' }),
+  Object.freeze({ value: 'ticket', label: message('board.filter.ticket') }),
+  Object.freeze({ value: 'all', label: message('board.filter.all') }),
+  Object.freeze({ value: 'execution', label: message('board.filter.execution') }),
 ]);
 
 /** Said once above the Board: what a card's place and the controls on it do, and do not do. */
 export const BOARD_NOTES = Object.freeze({
-  moving: 'Moving a card, putting it first or setting it aside changes this board only. It never starts a planner or a Lead.',
-  rank: 'Order in a column is your rank: "Move to top", Up and Down. Priority (P0 to P4) is the execution priority that '
-    + 'Beads and the Leads use. Rank does not change it, and priority does not change the order here.',
-  routine: 'A routine ticket (a bug, chore or task) is worked directly: it has no plan, release or review step.',
-  technical: 'Technical tasks are the execution Beads of a plan. They are hidden by default and have no controls here.',
+  moving: message('board.note.moving'),
+  rank: message('board.note.rank'),
+  routine: message('board.note.routine'),
+  technical: message('board.note.technical'),
 });
 
 /** True for a human ticket that is routine: a routine type, no change, and no planner has worked on it. */

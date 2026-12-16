@@ -8,6 +8,7 @@
 // and the page reads the roadmap again when it ends. It reads /api/v1/roadmap, which the server answers
 // from one refresher, every 60 seconds while the page is open; a browser causes no process. Every string
 // from the answer, repository text included, goes in as text (dom.js).
+import { newIdeaAction } from '../onboarding.js';
 import { registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
@@ -387,7 +388,7 @@ export function beginDrag(chart, context, change, onMove) {
 export function roadmapNodes(data, controls = null, selection = null) {
   const changes = asArray(data?.changes);
   if (changes.length === 0 && asArray(data?.archived).length === 0) {
-    return [emptyState({ title: message('work.roadmapEmpty'), text: message('work.emptyRoadmap'), hint: 'nogg api roadmap' })];
+    return [emptyState({ title: message('work.roadmapEmpty'), text: message('work.emptyRoadmap'), action: newIdeaAction(), hint: 'nogg api roadmap' })];
   }
   const model = orderModel(data?.order);
   const picker = selection ? { ...selection, facts: (name) => rowFacts(model, name) } : null;

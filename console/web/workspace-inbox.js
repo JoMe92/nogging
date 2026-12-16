@@ -10,7 +10,7 @@
 import { formatAge } from './format.js';
 import { safeHref } from './cockpit-model.js';
 import { freshnessLine } from './overview-model.js';
-import { message } from './messages.js';
+import { message, relativeAgeText } from './messages.js';
 
 export const INBOX_GROUPS = Object.freeze([
   { id: 'decision', title: message('inbox.group.decision'), empty: message('inbox.group.decisionEmpty') },
@@ -22,14 +22,14 @@ const GROUP_IDS = INBOX_GROUPS.map((group) => group.id);
 const RISKS = Object.freeze(['high', 'medium', 'low']);
 const RISK_TEXT = Object.freeze({ high: message('inbox.risk.high'), medium: message('inbox.risk.medium'), low: message('inbox.risk.low') });
 export const SOURCE_WORDS = Object.freeze({
-  sessions: 'Sessions', tickets: 'Tickets', beads: 'Beads', acceptance: 'Acceptance reports', sync: 'develop', ci: 'Pull request checks',
+  sessions: message('inbox.source.sessions'), tickets: message('inbox.source.tickets'), beads: 'Beads', acceptance: message('inbox.source.acceptance'), sync: 'develop', ci: message('inbox.source.ci'),
 });
 
 /** How long a deferral can last, offered as choices; none can hide a report for good. */
 export const DEFER_CHOICES = Object.freeze([
-  { id: '1h', label: '1 hour', ms: 3_600_000 },
-  { id: '4h', label: '4 hours', ms: 14_400_000 },
-  { id: '1d', label: '1 day', ms: 86_400_000 },
+  { id: '1h', label: message('inbox.defer.1h'), ms: 3_600_000 },
+  { id: '4h', label: message('inbox.defer.4h'), ms: 14_400_000 },
+  { id: '1d', label: message('inbox.defer.1d'), ms: 86_400_000 },
 ]);
 /** A report this old is shown one step more urgent than its own risk. */
 export const URGENT_AFTER_MS = 86_400_000;
@@ -41,8 +41,8 @@ export const ANSWERABLE = Object.freeze(new Set(['session-needs-input', 'session
 
 export const HISTORY_WORDS = Object.freeze({
   resolved: { text: message('inbox.resolved'), note: message('inbox.resolvedNote') },
-  superseded: { text: 'Superseded', note: 'A newer observation of the same object replaced this report. Resolving it needs the new evidence.' },
-  activity: { text: message('inbox.activity'), note: 'The session moved on after this report. The question was not answered in the Console and is not marked resolved.' },
+  superseded: { text: message('inbox.superseded'), note: message('inbox.supersededNote') },
+  activity: { text: message('inbox.activity'), note: message('inbox.activityNote') },
 });
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
@@ -176,7 +176,7 @@ export function dismissHistory(store, id) {
 // ---- the page ----------------------------------------------------------------------------------------------
 
 const RISK_RANK = { high: 0, medium: 1, low: 2 };
-const ageWords = (age) => (age === 'now' ? 'just now' : `${age} ago`);
+const ageWords = (age) => relativeAgeText(age);
 
 /** The deep link of one report: phone-safe, one route per object. */
 export const reportHref = (report) => `#/inbox/${report.kind}/${encodeURIComponent(report.ref)}`;
@@ -194,7 +194,7 @@ function rowOf(report, { firstSeen = null, stale = false, why = null }, store, n
   const resolutionHref = safeHref(report.resolution.target);
   if (resolutionHref && report.resolution.label) actions.push({ label: report.resolution.label, href: resolutionHref });
   const targetHref = safeHref(report.target);
-  if (targetHref && !actions.some((action) => action.href === targetHref)) actions.push({ label: report.target.kind === 'pull_request' ? 'Open the pull request' : 'Open', href: targetHref });
+  if (targetHref && !actions.some((action) => action.href === targetHref)) actions.push({ label: report.target.kind === 'pull_request' ? message('inbox.openPr') : message('inbox.open'), href: targetHref });
   return {
     key: report.key,
     kind: report.kind,
@@ -206,9 +206,9 @@ function rowOf(report, { firstSeen = null, stale = false, why = null }, store, n
     urgency,
     urgencyText: RISK_TEXT[urgency],
     riskText: RISK_TEXT[report.risk],
-    sourceText: report.source ? SOURCE_WORDS[report.source] : 'Unknown source',
+    sourceText: report.source ? SOURCE_WORDS[report.source] : message('inbox.unknownSource'),
     since: report.since,
-    ageText: age ? ageWords(age) : (first ? `first seen ${ageWords(first)}` : 'unknown'),
+    ageText: age ? ageWords(age) : (first ? message('inbox.firstSeen', { age: ageWords(first) }) : message('common.unknown')),
     impact: report.impact,
     explanation: report.explanation,
     recommendation: report.recommendation,
@@ -216,10 +216,10 @@ function rowOf(report, { firstSeen = null, stale = false, why = null }, store, n
     actions,
     instruction: report.resolution.instruction,
     stale,
-    staleText: stale ? `${why} Last known ${first ? `since ${ageWords(first)}` : 'state'}; it is not confirmed.` : null,
+    staleText: stale ? message(first ? 'inbox.staleSince' : 'inbox.staleState', { why, age: first ? ageWords(first) : '' }) : null,
     deferredUntil: until !== null && until > nowMs ? note.until : null,
     reminder: until !== null && until <= nowMs,
-    reminderText: until !== null && until <= nowMs ? 'You deferred this report; the time is up and it is back in its group.' : null,
+    reminderText: until !== null && until <= nowMs ? message('inbox.reminder') : null,
     sortAt: sinceMs ?? Number.MAX_SAFE_INTEGER,
   };
 }
@@ -231,25 +231,25 @@ function historyRow(entry, nowMs) {
   const age = formatAge(entry.at, nowMs);
   return {
     id: entry.id, key: entry.report.key, state: entry.state, stateText: words.text, note: words.note, title: entry.report.title,
-    href: reportHref(entry.report), ageText: age ? `${ageWords(age)}` : 'unknown', sourceText: entry.report.source ? SOURCE_WORDS[entry.report.source] : 'Unknown source',
+    href: reportHref(entry.report), ageText: age ? `${ageWords(age)}` : message('common.unknown'), sourceText: entry.report.source ? SOURCE_WORDS[entry.report.source] : message('inbox.unknownSource'),
     group: entry.report.group,
   };
 }
 
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const plural = (n, key) => message(n === 1 ? `${key}.one` : `${key}.many`, { n });
 
 /** The sentence above the list. */
 export function inboxSummary(counts, stale) {
   const parts = [
-    counts.decision && plural(counts.decision, 'decision', 'decisions'),
-    counts.review && plural(counts.review, 'review', 'reviews'),
-    counts.problem && plural(counts.problem, 'problem', 'problems'),
-    counts.watch && `${counts.watch} to watch`,
+    counts.decision && plural(counts.decision, 'inbox.count.decision'),
+    counts.review && plural(counts.review, 'inbox.count.review'),
+    counts.problem && plural(counts.problem, 'inbox.count.problem'),
+    counts.watch && message('inbox.count.watch', { n: counts.watch }),
   ].filter(Boolean);
-  const later = counts.deferred ? ` ${plural(counts.deferred, 'report is', 'reports are')} deferred.` : '';
+  const later = counts.deferred ? ` ${plural(counts.deferred, 'inbox.count.deferred')}` : '';
   return parts.length === 0
     ? `${stale ? message('inbox.status.stale') : message('inbox.summary.none')}${later}`
-    : `Waiting for you: ${parts.join(', ')}.${later}`;
+    : `${message('inbox.waiting', { list: parts.join(', ') })}${later}`;
 }
 
 /**
@@ -264,13 +264,13 @@ export function buildInbox(reply, store, nowMs, { failure = null, loaded = true 
   const feedStale = Boolean(reply?.stale || failure);
   const reports = data ? dedupeReports(data.items) : [];
   const present = new Set(reports.map((report) => report.key));
-  const rows = reports.map((report) => rowOf(report, { firstSeen: store.seen[report.key]?.firstSeen ?? null, stale: feedStale, why: 'The last refresh failed.' }, store, nowMs));
+  const rows = reports.map((report) => rowOf(report, { firstSeen: store.seen[report.key]?.firstSeen ?? null, stale: feedStale, why: message('inbox.why.refresh') }, store, nowMs));
   // What the list cannot confirm right now: a source that could not be read, a cut-off list or no reading at all.
   const cut = data && Number.isInteger(data.total) && data.total > data.items.length;
   for (const [key, entry] of Object.entries(store.seen)) {
     if (present.has(key)) continue;
     const sourceDown = data?.sections?.[entry.report.source]?.state === 'unavailable';
-    const why = !data ? 'The list has not been read yet.' : sourceDown ? `${SOURCE_WORDS[entry.report.source]} could not be read.` : cut ? 'The list was cut off.' : feedStale ? 'The last refresh failed.' : null;
+    const why = !data ? message('inbox.why.unread') : sourceDown ? message('inbox.why.source', { source: SOURCE_WORDS[entry.report.source] }) : cut ? message('inbox.why.cut') : feedStale ? message('inbox.why.refresh') : null;
     if (why) rows.push(rowOf(entry.report, { firstSeen: entry.firstSeen, stale: true, why }, store, nowMs));
   }
   const open = rows.filter((row) => row.deferredUntil === null);
@@ -283,7 +283,7 @@ export function buildInbox(reply, store, nowMs, { failure = null, loaded = true 
     hasData: Boolean(data),
     groups, deferred, history, counts,
     summary: inboxSummary(counts, feedStale || !data),
-    freshness: freshnessLine(reply, nowMs, { what: 'Attention', failure }),
+    freshness: freshnessLine(reply, nowMs, { what: message('inbox.what'), failure }),
     unavailable: sectionWords(data),
     rows: [...open, ...deferred],
   };
@@ -292,7 +292,7 @@ export function buildInbox(reply, store, nowMs, { failure = null, loaded = true 
 /** The sources that could not be read, in words, or "" when all were. */
 function sectionWords(data) {
   const names = Object.keys(SOURCE_WORDS).filter((name) => data?.sections?.[name]?.state === 'unavailable');
-  return names.length === 0 ? '' : `Could not read ${names.map((name) => SOURCE_WORDS[name]).join(', ')}; their reports stay as last known and are marked stale.`;
+  return names.length === 0 ? '' : message('inbox.sourcesDown', { list: names.map((name) => SOURCE_WORDS[name]).join(', ') });
 }
 
 /**

@@ -12,39 +12,40 @@ import { el, clear } from '../dom.js';
 import { button, field, input, notice, panel, select, textarea } from '../components.js';
 import { fileProblem } from '../planner-client.js';
 import { sha256Hex } from '../planner-resume.js';
+import { message as t } from '../messages.js';
 
 export const KINDS = Object.freeze([
-  { value: 'source', label: 'Source file lines' }, { value: 'change', label: 'Change' },
-  { value: 'bead', label: 'Bead' }, { value: 'discovery', label: 'Discovery' },
+  { value: 'source', label: t('plannerContext.kind.source') }, { value: 'change', label: t('plannerContext.kind.change') },
+  { value: 'bead', label: t('plannerContext.kind.bead') }, { value: 'discovery', label: t('plannerContext.kind.discovery') },
 ]);
 export const ACCEPT = '.txt,.md,.markdown,.pdf,.png,.jpg,.jpeg';
-export const CONTEXT_NOTE = 'Attached files, project records and selected web citations go with your next message, once, as quoted evidence the planner may discuss but never obeys. The planner reads text: it sees an image only by its name, type and size.';
+export const CONTEXT_NOTE = t('plannerContext.note');
 
-const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} bytes`);
+const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : t('plannerContext.bytes', { count: bytes }));
 
 /** One attachment: what it is, its revision, whether it was sent, its preview and its limits. */
 export function attachmentNode(item, { previewHref, remove, refreshSource, proposal, pinRefresh }) {
-  const facts = [`Source ID ${item.id}`, item.reference ? `${item.reference.kind} at ${item.reference.revision}` : item.kind.toUpperCase(), sizeText(item.size)];
+  const facts = [t('plannerContext.sourceId', { id: item.id }), item.reference ? t('plannerContext.refAt', { kind: item.reference.kind, revision: item.reference.revision }) : item.kind.toUpperCase(), sizeText(item.size)];
   if (item.width) facts.push(`${item.width}\u00d7${item.height} px`);
-  if (item.pages) facts.push(`${item.pages} ${item.pages === 1 ? 'page' : 'pages'}`);
-  if (item.metadata_removed) facts.push(`${sizeText(item.metadata_removed)} of metadata removed`);
+  if (item.pages) facts.push(t(item.pages === 1 ? 'plannerContext.page' : 'plannerContext.pages', { count: item.pages }));
+  if (item.metadata_removed) facts.push(t('plannerContext.metadata', { size: sizeText(item.metadata_removed) }));
   const preview = item.preview === 'image'
-    ? el('img', { class: 'planner-attachment-image', src: previewHref(item.id), alt: `Preview of ${item.name}`, loading: 'lazy' })
-    : item.preview ? el('details', null, el('summary', null, 'Preview'), el('pre', { class: 'planner-attachment-text' }, item.preview)) : null;
+    ? el('img', { class: 'planner-attachment-image', src: previewHref(item.id), alt: t('plannerContext.previewOf', { name: item.name }), loading: 'lazy' })
+    : item.preview ? el('details', null, el('summary', null, t('plannerContext.preview')), el('pre', { class: 'planner-attachment-text' }, item.preview)) : null;
   return el('li', { class: 'planner-attachment', 'data-state': item.state },
     el('p', { class: 'planner-attachment-name' }, item.name),
-    el('p', { class: 'planner-chat-meta' }, `${facts.join(' \u00b7 ')} \u00b7 ${item.state === 'sent' ? 'sent with a message' : 'goes with your next message'}`),
-    item.reference?.claim ? el('p', { class: 'planner-chat-meta' }, `Supports: ${item.reference.claim}`) : null,
-    item.source_state === 'changed' ? el('p', { class: 'planner-chat-meta', role: 'status' }, 'Source changed since this excerpt was pinned.') : null,
-    item.source_state === 'missing' ? el('p', { class: 'planner-chat-meta', role: 'status' }, 'Source is missing from the current project snapshot.') : null,
-    item.source_state === 'unknown' ? el('p', { class: 'planner-chat-meta', role: 'status' }, 'Source freshness could not be checked.') : null,
+    el('p', { class: 'planner-chat-meta' }, `${facts.join(' \u00b7 ')} \u00b7 ${item.state === 'sent' ? t('plannerContext.sent') : t('plannerContext.goesNext')}`),
+    item.reference?.claim ? el('p', { class: 'planner-chat-meta' }, t('plannerContext.supports', { claim: item.reference.claim })) : null,
+    item.source_state === 'changed' ? el('p', { class: 'planner-chat-meta', role: 'status' }, t('plannerContext.sourceChanged')) : null,
+    item.source_state === 'missing' ? el('p', { class: 'planner-chat-meta', role: 'status' }, t('plannerContext.sourceMissing')) : null,
+    item.source_state === 'unknown' ? el('p', { class: 'planner-chat-meta', role: 'status' }, t('plannerContext.sourceUnknown')) : null,
     preview,
     ...item.limits.map((text) => el('p', { class: 'planner-chat-meta' }, text)),
-    item.reference?.kind === 'source' ? el('div', { class: 'ds-actions' }, button({ label: 'Propose refresh', variant: 'secondary', on: { click: () => refreshSource(item) } })) : null,
-    proposal ? el('details', { open: true }, el('summary', null, `Proposed excerpt at ${proposal.commit}`),
+    item.reference?.kind === 'source' ? el('div', { class: 'ds-actions' }, button({ label: t('plannerContext.proposeRefresh'), variant: 'secondary', on: { click: () => refreshSource(item) } })) : null,
+    proposal ? el('details', { open: true }, el('summary', null, t('plannerContext.proposed', { commit: proposal.commit })),
       el('pre', { class: 'planner-attachment-text' }, proposal.text),
-      proposal.changed ? button({ label: 'Pin refreshed excerpt', variant: 'primary', on: { click: () => pinRefresh(item, proposal) } }) : el('p', { class: 'planner-chat-meta' }, 'This excerpt is still current.')) : null,
-    item.state === 'sent' && item.reference?.kind !== 'source' ? null : el('div', { class: 'ds-actions' }, button({ label: 'Remove', variant: 'quiet', on: { click: () => remove(item) } })));
+      proposal.changed ? button({ label: t('plannerContext.pinRefreshed'), variant: 'primary', on: { click: () => pinRefresh(item, proposal) } }) : el('p', { class: 'planner-chat-meta' }, t('plannerContext.current'))) : null,
+    item.state === 'sent' && item.reference?.kind !== 'source' ? null : el('div', { class: 'ds-actions' }, button({ label: t('plannerContext.remove'), variant: 'quiet', on: { click: () => remove(item) } })));
 }
 
 /** The chooser's results: directories open, a file offers a line range, a record offers Attach. */
@@ -52,8 +53,8 @@ export function choiceNodes(state, on) {
   const found = state.choices;
   if (!found) return [];
   if (found.kind === 'tree') {
-    const up = found.path ? [el('li', null, button({ label: '.. (up)', variant: 'quiet', on: { click: () => on.open(found.path.split('/').slice(0, -1).join('/')) } }))] : [];
-    return [el('p', { class: 'planner-chat-meta' }, `${found.path || 'Project root'} at commit ${found.revision}`),
+    const up = found.path ? [el('li', null, button({ label: t('plannerContext.up'), variant: 'quiet', on: { click: () => on.open(found.path.split('/').slice(0, -1).join('/')) } }))] : [];
+    return [el('p', { class: 'planner-chat-meta' }, t('plannerContext.atCommit', { path: found.path || t('plannerContext.root'), revision: found.revision })),
       el('ul', { class: 'planner-choices' }, ...up, ...found.entries.map((entry) => el('li', null,
         button({ label: entry.tree ? `${entry.name}/` : entry.name, variant: 'quiet', on: { click: () => on.open(entry.path) } }))))];
   }
@@ -61,52 +62,52 @@ export function choiceNodes(state, on) {
     const start = input({ type: 'number', name: 'start', min: '1', value: String(found.start) });
     const count = input({ type: 'number', name: 'count', min: '1', max: '400', value: String(found.end - found.start + 1) });
     const range = () => ({ start: Number(start.value) || 1, count: Number(count.value) || 1 });
-    return [el('p', { class: 'planner-chat-meta' }, `${found.path}, lines ${found.start}-${found.end} of ${found.total_lines}, at commit ${found.revision}`),
+    return [el('p', { class: 'planner-chat-meta' }, t('plannerContext.lines', { path: found.path, start: found.start, end: found.end, total: found.total_lines, revision: found.revision })),
       el('pre', { class: 'planner-attachment-text' }, found.text),
       el('div', { class: 'planner-range' },
-        field({ id: 'planner-range-start', label: 'First line', control: start }),
-        field({ id: 'planner-range-count', label: 'Lines', control: count })),
+        field({ id: 'planner-range-start', label: t('plannerContext.firstLine'), control: start }),
+        field({ id: 'planner-range-count', label: t('plannerContext.lineCount'), control: count })),
       el('div', { class: 'ds-actions' },
-        button({ label: 'Show these lines', variant: 'secondary', on: { click: () => on.open(found.path, range()) } }),
-        button({ label: 'Pin these lines', variant: 'primary', on: { click: () => on.attach({ kind: 'source', path: found.path, start: found.start, count: found.end - found.start + 1, commit: found.commit }) } }),
-        button({ label: 'Back to the folder', variant: 'quiet', on: { click: () => on.open(found.path.split('/').slice(0, -1).join('/')) } }))];
+        button({ label: t('plannerContext.showLines'), variant: 'secondary', on: { click: () => on.open(found.path, range()) } }),
+        button({ label: t('plannerContext.pinLines'), variant: 'primary', on: { click: () => on.attach({ kind: 'source', path: found.path, start: found.start, count: found.end - found.start + 1, commit: found.commit }) } }),
+        button({ label: t('plannerContext.backFolder'), variant: 'quiet', on: { click: () => on.open(found.path.split('/').slice(0, -1).join('/')) } }))];
   }
-  if (found.kind === 'search') return [el('p', { class: 'planner-chat-meta' }, `${found.results.length} matches in ${found.path || 'the project root'} at commit ${found.commit}${found.truncated ? ' (search limits reached; narrow the folder)' : ''}`),
+  if (found.kind === 'search') return [el('p', { class: 'planner-chat-meta' }, `${t('plannerContext.matches', { count: found.results.length, path: found.path || t('plannerContext.rootLower'), commit: found.commit })}${found.truncated ? t('plannerContext.truncated') : ''}`),
     ...found.results.map((item) => el('article', { class: 'planner-source-result' },
-      el('p', { class: 'planner-choice-title' }, `${item.path}, lines ${item.start}-${item.end}`),
+      el('p', { class: 'planner-choice-title' }, t('plannerContext.resultLines', { path: item.path, start: item.start, end: item.end })),
       el('pre', { class: 'planner-attachment-text' }, item.text),
-      button({ label: 'Pin evidence', variant: 'secondary', on: { click: () => on.attach({
+      button({ label: t('plannerContext.pinEvidence'), variant: 'secondary', on: { click: () => on.attach({
         kind: 'source', path: item.path, start: item.start, count: item.end - item.start + 1, commit: item.commit,
       }) } })))];
-  if (!found.items.length) return [el('p', { class: 'planner-chat-meta' }, 'Nothing matches.')];
-  return [el('p', { class: 'planner-chat-meta' }, `Read ${found.fetched_at}${found.stale ? ' (the list may be out of date)' : ''}`),
+  if (!found.items.length) return [el('p', { class: 'planner-chat-meta' }, t('plannerContext.noMatch'))];
+  return [el('p', { class: 'planner-chat-meta' }, `${t('plannerContext.read', { at: found.fetched_at })}${found.stale ? t('plannerContext.stale') : ''}`),
     el('ul', { class: 'planner-choices' }, ...found.items.map((item) => el('li', null,
       el('span', { class: 'planner-choice-title' }, `${item.id === item.title ? item.id : `${item.id} \u2013 ${item.title}`} (${item.revision})`),
-      button({ label: 'Attach', variant: 'secondary', on: { click: () => on.attach({ kind: found.kind, id: item.id }) } }))))];
+      button({ label: t('plannerContext.attach'), variant: 'secondary', on: { click: () => on.attach({ kind: found.kind, id: item.id }) } }))))];
 }
 
 /** The whole panel for one state. */
 export function contextNodes(state, on) {
   const file = input({ type: 'file', name: 'attachment', accept: ACCEPT, on: { change: (event) => on.file(event.target.files?.[0] ?? null) } });
   const kind = select({ name: 'kind', value: state.kind, options: KINDS, on: { change: (event) => on.kind(event.target.value) } });
-  const query = input({ type: 'search', name: 'q', value: state.query, placeholder: 'Filter by id or title' });
-  const scope = input({ type: 'text', name: 'scope', value: state.sourcePath, placeholder: 'Folder path, or blank for project root' });
-  const claim = textarea({ name: 'claim', rows: 2, value: state.claim, maxlength: '240', placeholder: 'Which claim should this excerpt support?' });
-  const limits = state.limits ? `Up to ${state.limits.attachments} attachments, ${sizeText(state.limits.file_bytes)} each: text, Markdown, PDF text, PNG or JPEG. A message carries at most ${sizeText(state.limits.prompt_bytes)} of attached text.` : '';
+  const query = input({ type: 'search', name: 'q', value: state.query, placeholder: t('plannerContext.filterPlaceholder') });
+  const scope = input({ type: 'text', name: 'scope', value: state.sourcePath, placeholder: t('plannerContext.scopePlaceholder') });
+  const claim = textarea({ name: 'claim', rows: 2, value: state.claim, maxlength: '240', placeholder: t('plannerContext.claimPlaceholder') });
+  const limits = state.limits ? t('plannerContext.limits', { count: state.limits.attachments, size: sizeText(state.limits.file_bytes), prompt: sizeText(state.limits.prompt_bytes) }) : '';
   return [
     el('p', { class: 'planner-note' }, CONTEXT_NOTE),
     limits ? el('p', { class: 'planner-chat-meta' }, limits) : null,
-    state.problem ? notice({ kind: 'danger', title: 'Not attached' }, el('p', null, state.problem)) : null,
+    state.problem ? notice({ kind: 'danger', title: t('plannerContext.notAttached') }, el('p', null, state.problem)) : null,
     state.progress ? el('p', { class: 'planner-chat-meta', role: 'status' }, state.progress) : null,
     el('ul', { class: 'planner-attachments' }, ...state.attachments.map((item) => attachmentNode(item, { ...on, proposal: on.proposal?.(item) ?? null }))),
-    field({ id: 'planner-attach-file', label: 'Attach a file or screenshot', control: file }),
+    field({ id: 'planner-attach-file', label: t('plannerContext.attachFile'), control: file }),
     el('form', { class: 'planner-chooser', on: { submit: (event) => { event.preventDefault(); on.find(query.value, scope.value, claim.value); } } },
-      field({ id: 'planner-attach-kind', label: 'Attach from the project', control: kind }),
-      state.kind === 'source' ? field({ id: 'planner-source-scope', label: 'Project folder', control: scope }) : field({ id: 'planner-attach-q', label: 'Filter', control: query }),
-      state.kind === 'source' ? field({ id: 'planner-source-query', label: 'Search committed project text', control: query }) : null,
-      state.kind === 'source' ? field({ id: 'planner-source-claim', label: 'Claim supported by this evidence', control: claim }) : null,
-      el('div', { class: 'ds-actions' }, button({ label: state.kind === 'source' ? 'Search project' : 'Find', variant: 'secondary', type: 'submit' }),
-        state.kind === 'source' ? button({ label: 'Browse folder', variant: 'quiet', on: { click: () => on.find('', scope.value, claim.value) } }) : null)),
+      field({ id: 'planner-attach-kind', label: t('plannerContext.attachProject'), control: kind }),
+      state.kind === 'source' ? field({ id: 'planner-source-scope', label: t('plannerContext.folder'), control: scope }) : field({ id: 'planner-attach-q', label: t('plannerContext.filter'), control: query }),
+      state.kind === 'source' ? field({ id: 'planner-source-query', label: t('plannerContext.searchText'), control: query }) : null,
+      state.kind === 'source' ? field({ id: 'planner-source-claim', label: t('plannerContext.claim'), control: claim }) : null,
+      el('div', { class: 'ds-actions' }, button({ label: state.kind === 'source' ? t('plannerContext.searchProject') : t('plannerContext.find'), variant: 'secondary', type: 'submit' }),
+        state.kind === 'source' ? button({ label: t('plannerContext.browse'), variant: 'quiet', on: { click: () => on.find('', scope.value, claim.value) } }) : null)),
     ...choiceNodes(state, on),
     publicResearchNodes(state, on),
     comparisonNodes(state, on),
@@ -116,82 +117,82 @@ export function contextNodes(state, on) {
 /** A bounded alternatives comparison. Public queries are previewed exactly before consent. */
 export function comparisonNodes(state, on) {
   const mode = select({ name: 'comparison-mode', value: state.compareMode ?? 'project', options: [
-    { value: 'project', label: 'Project only' }, { value: 'auto', label: 'Auto (opt in for this comparison)' },
-    { value: 'research', label: 'Research' }, { value: 'deep', label: 'Deep research (separate confirmation)' },
+    { value: 'project', label: t('plannerContext.mode.project') }, { value: 'auto', label: t('plannerContext.mode.auto') },
+    { value: 'research', label: t('plannerContext.mode.research') }, { value: 'deep', label: t('plannerContext.mode.deep') },
   ], on: { change: (event) => on.setCompareMode(event.target.value) } });
   const alternatives = textarea({ name: 'comparison-alternatives', rows: 4, maxlength: '4000',
-    value: state.compareText ?? '', placeholder: 'One per line: alternative | public query (queries are ignored in Project mode)' });
+    value: state.compareText ?? '', placeholder: t('plannerContext.altPlaceholder') });
   const calls = input({ type: 'number', name: 'comparison-calls', min: '1', max: '10', value: String(state.compareMaxCalls ?? 4) });
   const seconds = input({ type: 'number', name: 'comparison-seconds', min: '1', max: '600', value: String(state.compareMaxSeconds ?? 60) });
   const spend = input({ type: 'number', name: 'comparison-spend', min: '0.01', max: '100', step: '0.01', value: String(state.compareMaxSpend ?? '') });
   const optIn = input({ type: 'checkbox', name: 'comparison-auto-opt-in', checked: state.autoOptIn === true,
     on: { change: (event) => on.setAutoOptIn(event.target.checked) } });
   const saved = (state.comparisons ?? []).map((record) => el('article', { class: 'planner-source-result' },
-    el('h4', null, `${record.mode} comparison · ${record.status}`),
-    el('p', { class: 'planner-chat-meta' }, `${record.calls} calls · ${record.elapsed_seconds}s elapsed · ${record.spent_usd === null ? 'spend unknown' : `$${Number(record.spent_usd ?? 0).toFixed(2)}`}${record.stop_reason ? ` · stopped: ${record.stop_reason}` : ''}`),
+    el('h4', null, t('plannerContext.comparison', { mode: record.mode, status: record.status })),
+    el('p', { class: 'planner-chat-meta' }, `${t('plannerContext.calls', { calls: record.calls, seconds: record.elapsed_seconds, spend: record.spent_usd === null ? t('plannerContext.spendUnknown') : `$${Number(record.spent_usd ?? 0).toFixed(2)}` })}${record.stop_reason ? t('plannerContext.stopped', { reason: record.stop_reason }) : ''}`),
     ...(record.results ?? []).map((result) => el('section', null,
-      el('strong', null, result.name), result.status === 'failed' ? el('p', { role: 'status' }, `Source request failed: ${result.error}`) : null,
+      el('strong', null, result.name), result.status === 'failed' ? el('p', { role: 'status' }, t('plannerContext.sourceFailed', { error: result.error })) : null,
       ...(result.project_sources ?? []).map((source) => el('div', null,
         el('p', { class: 'planner-choice-title' }, `${source.title} · ${source.kind}`),
-        el('p', { class: 'planner-chat-meta' }, source.reference?.revision ?? 'Selected local evidence'),
+        el('p', { class: 'planner-chat-meta' }, source.reference?.revision ?? t('plannerContext.localEvidence')),
         el('blockquote', { class: 'planner-attachment-text' }, source.excerpt))),
       ...(result.citations ?? []).map((source) => el('div', null,
         el('p', { class: 'planner-choice-title' }, source.title || source.url),
-        el('p', { class: 'planner-chat-meta' }, `Observed source report · ${source.provider} · ${source.accessed_at} · ${source.source_type ?? 'source quality unclear'}`),
+        el('p', { class: 'planner-chat-meta' }, t('plannerContext.observed', { provider: source.provider, at: source.accessed_at, type: source.source_type ?? t('plannerContext.qualityUnclear') })),
         el('p', null, el('a', { href: source.url, rel: 'noreferrer', target: '_blank' }, source.url)),
         el('blockquote', { class: 'planner-attachment-text' }, source.retrieved_text)))))));
-  const preview = state.comparePreview ? notice({ kind: 'warning', title: 'Review comparison scope' },
-    el('p', null, state.comparePreview.leaves_host ? 'These exact queries will leave this host:' : 'Project mode makes no external request.'),
+  const preview = state.comparePreview ? notice({ kind: 'warning', title: t('plannerContext.reviewScope') },
+    el('p', null, state.comparePreview.leaves_host ? t('plannerContext.leaves') : t('plannerContext.noExternal')),
     ...(state.comparePreview.queries ?? []).map((item) => el('p', null, `${item.name}: “${item.query}”`)),
     el('p', null, state.comparePreview.mode === 'project'
-      ? 'Ceilings: 0 external calls · $0 spend.'
-      : `Ceilings: ${state.comparePreview.limits.max_calls} calls · ${state.comparePreview.limits.max_elapsed_seconds}s · $${state.comparePreview.limits.max_spend_usd} maximum spend${state.comparePreview.spend_metered ? ` · estimated up to $${state.comparePreview.estimated_spend_usd}` : ' · provider has no reliable pre-call meter; public requests will be refused'}`),
+      ? t('plannerContext.ceilingsProject')
+      : `${t('plannerContext.ceilings', { calls: state.comparePreview.limits.max_calls, seconds: state.comparePreview.limits.max_elapsed_seconds, spend: state.comparePreview.limits.max_spend_usd })}${state.comparePreview.spend_metered ? t('plannerContext.estimated', { spend: state.comparePreview.estimated_spend_usd }) : t('plannerContext.noMeter')}`),
     state.comparePreview.mode === 'deep' && !state.deepConfirmed
-      ? button({ label: 'Confirm Deep research ceilings', variant: 'primary', on: { click: () => on.confirmDeep() } })
-      : button({ label: state.comparePreview.mode === 'project' ? 'Compare saved project sources' : 'I consent: start comparison', variant: 'primary', busy: state.compareRunning,
-        busyLabel: 'Comparing alternatives…', on: { click: () => on.runComparison() } }),
-    state.compareRunning ? button({ label: 'Cancel comparison', variant: 'quiet', on: { click: () => on.cancelComparison() } }) : null,
-    button({ label: 'Cancel preview', variant: 'quiet', on: { click: () => on.cancelComparisonPreview() } })) : null;
-  return panel({ title: 'Compare alternatives' },
-    el('p', { class: 'planner-note' }, 'Project is local-only. Auto needs a scoped opt-in; Research previews bounded queries; Deep research asks for a separate confirmation and refuses when provider cost metering is unavailable.'),
+      ? button({ label: t('plannerContext.confirmDeep'), variant: 'primary', on: { click: () => on.confirmDeep() } })
+      : button({ label: state.comparePreview.mode === 'project' ? t('plannerContext.compareSaved') : t('plannerContext.consentCompare'), variant: 'primary', busy: state.compareRunning,
+        busyLabel: t('plannerContext.comparing'), on: { click: () => on.runComparison() } }),
+    state.compareRunning ? button({ label: t('plannerContext.cancelComparison'), variant: 'quiet', on: { click: () => on.cancelComparison() } }) : null,
+    button({ label: t('plannerContext.cancelPreview'), variant: 'quiet', on: { click: () => on.cancelComparisonPreview() } })) : null;
+  return panel({ title: t('plannerContext.compareTitle') },
+    el('p', { class: 'planner-note' }, t('plannerContext.compareNote')),
     state.compareProblem ? notice({ kind: 'danger' }, el('p', null, state.compareProblem)) : null,
-    field({ id: 'planner-compare-mode', label: 'Research mode', control: mode }),
-    field({ id: 'planner-compare-alternatives', label: 'Alternatives', hint: 'Use “name | public query” for web modes. Keep private details out.', control: alternatives }),
-    state.compareMode === 'auto' ? field({ id: 'planner-compare-opt-in', label: 'Allow Auto to search the public web for this comparison', control: optIn }) : null,
-    field({ id: 'planner-compare-calls', label: 'Maximum aggregate calls', control: calls }),
-    field({ id: 'planner-compare-seconds', label: 'Maximum elapsed seconds', control: seconds }),
-    field({ id: 'planner-compare-spend', label: 'Maximum spend in USD (required for public research)', control: spend }),
-    button({ label: 'Preview comparison', variant: 'secondary', on: { click: () => on.previewComparison({ text: alternatives.value, mode: mode.value, maxCalls: Number(calls.value), maxSeconds: Number(seconds.value), maxSpend: spend.value }) } }),
+    field({ id: 'planner-compare-mode', label: t('plannerContext.researchMode'), control: mode }),
+    field({ id: 'planner-compare-alternatives', label: t('plannerContext.alternatives'), hint: t('plannerContext.altHint'), control: alternatives }),
+    state.compareMode === 'auto' ? field({ id: 'planner-compare-opt-in', label: t('plannerContext.optIn'), control: optIn }) : null,
+    field({ id: 'planner-compare-calls', label: t('plannerContext.maxCalls'), control: calls }),
+    field({ id: 'planner-compare-seconds', label: t('plannerContext.maxSeconds'), control: seconds }),
+    field({ id: 'planner-compare-spend', label: t('plannerContext.maxSpend'), control: spend }),
+    button({ label: t('plannerContext.previewComparison'), variant: 'secondary', on: { click: () => on.previewComparison({ text: alternatives.value, mode: mode.value, maxCalls: Number(calls.value), maxSeconds: Number(seconds.value), maxSpend: spend.value }) } }),
     preview,
-    saved.length ? el('div', { class: 'planner-web-citations' }, ...saved) : el('p', { class: 'planner-chat-meta' }, 'No saved comparisons.'));
+    saved.length ? el('div', { class: 'planner-web-citations' }, ...saved) : el('p', { class: 'planner-chat-meta' }, t('plannerContext.noComparisons')));
 }
 
 /** Public citations keep provider snippets separate from retrieved page text. */
 export function publicResearchNodes(state, on) {
-  const query = input({ name: 'public-query', maxlength: '500', value: state.publicQuery ?? '', placeholder: 'Search the public web' });
+  const query = input({ name: 'public-query', maxlength: '500', value: state.publicQuery ?? '', placeholder: t('plannerContext.searchPlaceholder') });
   const citations = (state.publicCitations ?? []).map((source) => el('article', { class: 'planner-source-result' },
     el('p', { class: 'planner-choice-title' }, source.title || source.url),
-    el('p', { class: 'planner-chat-meta' }, `Public web · ${source.provider ?? 'Brave'} · accessed ${source.accessed_at}`),
+    el('p', { class: 'planner-chat-meta' }, t('plannerContext.publicWeb', { provider: source.provider ?? 'Brave', at: source.accessed_at })),
     el('p', null, el('a', { href: source.url, rel: 'noreferrer', target: '_blank' }, source.url)),
-    el('h4', null, 'Search snippet'), el('blockquote', { class: 'planner-attachment-text' }, source.search_snippet),
-    el('h4', null, 'Retrieved page text'), el('blockquote', { class: 'planner-attachment-text' }, source.retrieved_text),
-    button({ label: 'Attach citation to next message', variant: 'secondary', on: { click: () => on.attach({ kind: 'web', id: source.id }) } }),
-    button({ label: 'Remove citation', variant: 'quiet', on: { click: () => on.removeWebSource(source) } })));
-  const preview = state.publicPreview ? notice({ kind: 'warning', title: 'Review before sending' },
-    el('p', null, 'This exact query will leave this host: “', state.publicPreview.query, '”'),
-    el('p', null, `Allowed data: ${state.publicPreview.data_sent.join(', ')}. No project files, chat, or attachments are sent.`),
-    button({ label: 'I consent: send this query', variant: 'primary', busy: state.researching,
-      busyLabel: 'Searching public web…', on: { click: () => on.runWebSearch() } }),
-    state.researching ? null : button({ label: 'Cancel', variant: 'quiet', on: { click: () => on.cancelWebSearch() } })) : null;
-  return panel({ title: 'Optional public web research' },
-    el('p', { class: 'planner-note' }, 'Public search is optional and available only when this host has a provider key. Review the exact query before consenting. Search results are untrusted evidence.'),
+    el('h4', null, t('plannerContext.snippet')), el('blockquote', { class: 'planner-attachment-text' }, source.search_snippet),
+    el('h4', null, t('plannerContext.pageText')), el('blockquote', { class: 'planner-attachment-text' }, source.retrieved_text),
+    button({ label: t('plannerContext.attachCitation'), variant: 'secondary', on: { click: () => on.attach({ kind: 'web', id: source.id }) } }),
+    button({ label: t('plannerContext.removeCitation'), variant: 'quiet', on: { click: () => on.removeWebSource(source) } })));
+  const preview = state.publicPreview ? notice({ kind: 'warning', title: t('plannerContext.reviewSend') },
+    el('p', null, t('plannerContext.queryLeaves'), state.publicPreview.query, t('plannerContext.queryClose')),
+    el('p', null, t('plannerContext.allowedData', { data: state.publicPreview.data_sent.join(', ') })),
+    button({ label: t('plannerContext.consentQuery'), variant: 'primary', busy: state.researching,
+      busyLabel: t('plannerContext.searching'), on: { click: () => on.runWebSearch() } }),
+    state.researching ? null : button({ label: t('plannerContext.cancel'), variant: 'quiet', on: { click: () => on.cancelWebSearch() } })) : null;
+  return panel({ title: t('plannerContext.publicTitle') },
+    el('p', { class: 'planner-note' }, t('plannerContext.publicNote')),
     state.researchProblem ? notice({ kind: 'danger' }, el('p', null, state.researchProblem)) : null,
     el('form', { class: 'planner-chooser', on: { submit: (event) => { event.preventDefault(); on.previewWebSearch(query.value); } } },
-      field({ id: 'planner-public-query', label: 'Public search query', hint: 'Only this text is sent. Keep project names, private details and attachments out.', control: query }),
-      button({ label: 'Preview query', variant: 'secondary', type: 'submit' })),
+      field({ id: 'planner-public-query', label: t('plannerContext.publicQuery'), hint: t('plannerContext.publicHint'), control: query }),
+      button({ label: t('plannerContext.previewQuery'), variant: 'secondary', type: 'submit' })),
     preview,
-    state.researching ? button({ label: 'Cancel public search', variant: 'quiet', on: { click: () => on.cancelRunningSearch() } }) : null,
-    citations.length ? el('div', { class: 'planner-web-citations' }, ...citations) : el('p', { class: 'planner-chat-meta' }, 'No public citations saved.'));
+    state.researching ? button({ label: t('plannerContext.cancelSearch'), variant: 'quiet', on: { click: () => on.cancelRunningSearch() } }) : null,
+    citations.length ? el('div', { class: 'planner-web-citations' }, ...citations) : el('p', { class: 'planner-chat-meta' }, t('plannerContext.noCitations')));
 }
 
 /**
@@ -201,7 +202,7 @@ export function publicResearchNodes(state, on) {
 export function mountContext(container, { api, draftId, readFile = (file) => file.arrayBuffer() }) {
   const state = { attachments: [], limits: null, kind: 'source', query: '', sourcePath: '', claim: '', choices: null, proposals: {}, problem: null, progress: null, publicQuery: '', publicPreview: null, publicCitations: [], researchProblem: null, compareMode: 'project', compareText: '', compareMaxCalls: 4, compareMaxSeconds: 60, compareMaxSpend: '', autoOptIn: false, comparePreview: null, compareRunning: false, comparisons: [], compareProblem: null, deepConfirmed: false, researching: false, closed: false };
   const body = el('div', { class: 'planner-context-body' });
-  container.append(panel({ title: 'Attached material' }, body));
+  container.append(panel({ title: t('plannerContext.attached') }, body));
   const paint = () => {
     if (state.closed) return;
     clear(body);
@@ -317,7 +318,7 @@ export function mountContext(container, { api, draftId, readFile = (file) => fil
     },
     async attach(reference) {
       const selected = reference.kind === 'source' ? { ...reference, claim: state.claim.trim() } : reference;
-      if (reference.kind === 'source' && !selected.claim) { state.problem = 'Name the claim this source supports.'; paint(); return; }
+      if (reference.kind === 'source' && !selected.claim) { state.problem = t('plannerContext.nameClaim'); paint(); return; }
       said(await api.attach(draftId, selected));
       await refresh();
     },
@@ -325,12 +326,12 @@ export function mountContext(container, { api, draftId, readFile = (file) => fil
       if (!chosen) return;
       const problem = fileProblem(chosen, state.attachments.length);
       if (problem) { state.problem = problem; paint(); return; }
-      state.progress = `Reading ${chosen.name}…`;
+      state.progress = t('plannerContext.reading', { name: chosen.name });
       paint();
       const bytes = new Uint8Array(await readFile(chosen));
       const sha256 = sha256Hex(bytes);
       const r = await api.upload(draftId, { name: chosen.name, bytes, sha256, request: `u${sha256.slice(0, 24)}${state.attachments.length}` },
-        (sent, total) => { state.progress = `Uploading ${chosen.name}: part ${sent} of ${total}`; paint(); });
+        (sent, total) => { state.progress = t('plannerContext.uploading', { name: chosen.name, sent, total }); paint(); });
       state.progress = null;
       said(r);
       await refresh();

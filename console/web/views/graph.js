@@ -8,6 +8,7 @@
 // filter shows "Open only" (a phone's default), "All" or one change, and the list view under the map
 // lists the same Beads as text. The page reads /api/v1/graph, which the server answers from one
 // refresher, every 60 seconds while it is open, and changes nothing.
+import { newIdeaAction } from '../onboarding.js';
 import { registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, svg, clear } from '../dom.js';
@@ -571,7 +572,7 @@ export function createGraphPage({ viewport, selected = null, width, now = () => 
 export function graphNotes(data) {
   const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
   if (nodes.length === 0) {
-    return [emptyState({ title: message('work.graphEmpty'), text: message('work.emptyGraph'), hint: 'nogg api graph' })];
+    return [emptyState({ title: message('work.graphEmpty'), text: message('work.emptyGraph'), action: newIdeaAction(), hint: 'nogg api graph' })];
   }
   return data.truncated
     ? [notice({ kind: 'info' }, message('graph.partial', { shown: nodes.length, total: data.total }))]

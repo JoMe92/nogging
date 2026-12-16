@@ -62,7 +62,7 @@ test('A deep link to a report that left the list still shows it, in words, and o
   const nodes = reportNodes(model, { kind: 'session-blocked', ref: 'sf-lead-a' }, NOW, { onDismiss: () => {} });
   assert.match(textOf(nodes), /Dieser Bericht ist nicht mehr in der Liste/);
   assert.match(textOf(nodes), /Spätere Aktivität/);
-  assert.match(textOf(nodes), /not marked resolved/);
+  assert.match(textOf(nodes), /nicht als erledigt markiert/);
   assert.equal(findAll(nodes, (n) => n.tag === 'article').length, 0, 'nothing can be answered on a report that left the list');
   assert.equal(findReport(model, 'ci-failing', 'pr-99').where, 'unknown');
   assert.match(textOf(reportNodes(model, { kind: 'ci-failing', ref: 'pr-99' }, NOW, {})), /hier unbekannt/);
@@ -116,7 +116,7 @@ test('A report card shows text, never markup, and its controls are named', () =>
 
 test('A stale report and a reminder say so on the card, and an operator instruction shows as code', () => {
   const stale = rowsOf(buildInbox(reply([item()], { stale: true }), emptyStore(), NOW))[0];
-  assert.match(textOf(reportCard(stale, { nowMs: NOW })), /The last refresh failed\./);
+  assert.match(textOf(reportCard(stale, { nowMs: NOW })), /Die letzte Aktualisierung ist fehlgeschlagen\./);
   const credential = rowsOf(buildInbox(reply([blocked({ group: 'problem', resolution: { label: 'Operator instruction', target: null, instruction: './scripts/nogg doctor' } })]), emptyStore(), NOW))[0];
   const card = reportCard(credential, { nowMs: NOW });
   assert.equal(find(card, (n) => n.tag === 'code').textContent, './scripts/nogg doctor');

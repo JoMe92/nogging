@@ -82,11 +82,11 @@ test('each receipt state has its own words, and an answered question shows no co
     labels[state] = model.receipt.label;
     assert.equal(model.answerable, false, `${state}: one answer per question`);
   }
-  assert.deepEqual(labels, { queued: 'Queued', started: 'Received', unknown: 'Delivery unknown', resolved: 'Resolved' });
+  assert.deepEqual(labels, { queued: 'In der Warteschlange', started: 'Empfangen', unknown: 'Zustellung unbekannt', resolved: 'Geklärt' });
   assert.equal(answerModel(reading({ receipt: { state: 'sent' } })).receipt, null, 'an unknown state is not shown as one');
   const older = answerModel(reading({ receipt: { state: 'resolved', observation: 'f'.repeat(24) } }));
   assert.equal(older.answerable, true, 'an earlier answered question does not block a new one');
-  assert.match(answerModel(reading({ receipt: { state: 'unknown', observation: TARGET.observation } })).receipt.text, /never sent again/);
+  assert.match(answerModel(reading({ receipt: { state: 'unknown', observation: TARGET.observation } })).receipt.text, /nie erneut gesendet/);
 });
 
 test('a draft is checked, confirmed with the target and the quoted answer, and becomes the action fields', () => {
@@ -98,14 +98,14 @@ test('a draft is checked, confirmed with the target and the quoted answer, and b
   assert.equal(checkDraft(model, { kind: 'free', text: 'zero​width' }).ok, false);
   assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4096) }).ok, true);
   const { title, lines } = confirmation(model, 'use SQLite');
-  assert.match(title, /Answer/);
+  assert.match(title, /beantworten/);
   assert.deepEqual(lines.slice(0, 4), [
-    'Worker: sf-lead-a (launch 0123456789abcdef)', 'Task: TASK-NCW-024 on SPEC-ab12',
-    'Question (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', 'Your answer: “use SQLite”']);
+    'Worker: sf-lead-a (Start 0123456789abcdef)', 'Aufgabe: TASK-NCW-024 auf SPEC-ab12',
+    'Frage (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', 'Deine Antwort: „use SQLite“']);
   assert.deepEqual(actionFields(model, { kind: 'free', text: ' use SQLite ' }), { ...TARGET, kind: 'free', text: 'use SQLite' });
   assert.deepEqual(actionFields(model, { kind: 'option', option: '1' }), { ...TARGET, kind: 'option', option: 1 });
-  assert.equal(outcomeText({ state: 'refused', code: 'stale' }), 'Nothing was sent: the question or the worker changed. Read it again before answering.');
-  assert.equal(outcomeText({ state: 'cancelled' }), 'Nothing was sent.');
+  assert.equal(outcomeText({ state: 'refused', code: 'stale' }), 'Nichts wurde gesendet: die Frage oder der Worker hat sich geändert. Lies sie noch einmal, bevor du antwortest.');
+  assert.equal(outcomeText({ state: 'cancelled' }), 'Nichts wurde gesendet.');
 });
 
 // ---- medium ----
@@ -127,14 +127,14 @@ test('the panel sends one reviewed answer, keeps its draft across readings and r
   assert.equal(find(panel.node, (n) => n.tag === 'textarea').value, 'use SQLite with WAL');
   const send = find(panel.node, (n) => n.tag === 'button');
   await send.listeners.click[0]();
-  assert.match(textOf(panel.node), /Nothing was sent: nogg did not answer in time/);
+  assert.match(textOf(panel.node), /Nichts wurde gesendet: nogg did not answer in time/);
   await send.listeners.click[0]();
   assert.equal(runs.length, 2);
   assert.equal(runs[0].name, 'ticket.answer');
   assert.deepEqual(runs[0].fields, { ...TARGET, kind: 'free', text: 'use SQLite with WAL' });
   assert.equal(runs[0].key, runs[1].key, 'a retry of a failed call is the same action');
-  assert.equal(runs[0].ask, 'Send this answer now?');
-  assert.ok(runs[0].lines.includes('Your answer: “use SQLite with WAL”'));
+  assert.equal(runs[0].ask, 'Diese Antwort jetzt senden?');
+  assert.ok(runs[0].lines.includes('Deine Antwort: „use SQLite with WAL“'));
   assert.equal(reloads, 1);
   // A new question clears the draft: it needs its own review.
   panel.update(reading({ question: { ...reading().question, observation: 'a'.repeat(24), text: 'Another?', options: [] } }));
@@ -156,9 +156,9 @@ test('the panel sends one reviewed answer, keeps its draft across readings and r
   // Read-only: no controls, the reason, and the discussion link that copies nothing.
   panel.update(reading({ answerable: false, reason: 'dialog_question' }));
   assert.equal(find(panel.node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
-  assert.match(textOf(panel.node), /never types into a dialog/);
+  assert.match(textOf(panel.node), /tippt nie in einen Dialog/);
   assert.equal(find(panel.node, (n) => n.tag === 'a').attrs.href, '#/planner');
-  assert.match(textOf(panel.node), /Nothing from this question is copied into it/);
+  assert.match(textOf(panel.node), /Nichts aus dieser Frage wird hineinkopiert/);
 });
 
 test('the handler hands the answer to nogg only inside the grant', async () => {
@@ -223,8 +223,8 @@ test('A sent answer shows completion', async () => {
   const done = () => find(panel.node, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
   assert.ok(done(), 'a completion notice in the session\'s panel');
   assert.equal(done().getAttribute('role'), 'status');
-  assert.match(textOf(done()), /Answer sent to sf-lead-a.*The worker received the answer\./);
+  assert.match(textOf(done()), /Antwort an sf-lead-a gesendet.*The worker received the answer\./);
   // The reading after the answer shows the question resolved: the completion stays.
   panel.update(reading({ question: null, answerable: false, reason: 'no_question' }));
-  assert.match(textOf(done()), /Answer sent to sf-lead-a/);
+  assert.match(textOf(done()), /Antwort an sf-lead-a gesendet/);
 });

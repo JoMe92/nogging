@@ -11,6 +11,8 @@ import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
 import { createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
+import { loadGuide, localStore } from '../onboarding.js';
+import { plannerClient } from '../planner-client.js';
 import { createReplyFlow } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { createChatSwitcher } from '../chat-switcher.js';
@@ -39,6 +41,15 @@ function toLogin() {
 }
 
 /** A notice that a non-loopback plain-HTTP page cannot carry phone access; loopback stays as is. */
+/** Add the five-step guide to `slot` when this project and owner have nothing yet. */
+function addGuide(slot, isClosed) {
+  loadGuide({
+    readTickets: async () => { const r = await fetch('/api/v1/tickets', { headers: { Accept: 'application/json' } }); return r.ok ? (await r.json())?.data ?? null : null; },
+    readDrafts: () => plannerClient((url, init) => fetch(url, init)).list(),
+    storage: localStore(),
+  }).then((node) => { if (node && !isClosed()) slot.appendChild(node); }, () => {});
+}
+
 function transportNotice() {
   return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
 }
@@ -76,6 +87,7 @@ registerView('chat', {
           }
           if (!closed) {
             status.textContent = message('chat.none');
+            addGuide(container, () => closed);
           }
         }).catch(() => {
           if (!closed) status.textContent = message('chat.noneError');

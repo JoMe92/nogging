@@ -206,10 +206,10 @@ test('the login view reads only a well-formed code from the fragment', async () 
 test('the login view says what went wrong, and nothing on success', async () => {
   const { loginOutcome } = await import('../web/login.js');
   assert.equal(loginOutcome(200), null);
-  assert.match(loginOutcome(401).title, /does not work/);
-  assert.match(loginOutcome(403).title, /does not work/);
-  assert.match(loginOutcome(429).title, /Too many/);
-  assert.match(loginOutcome(0).title, /did not answer/);
+  assert.match(loginOutcome(401).title, /funktioniert nicht/);
+  assert.match(loginOutcome(403).title, /funktioniert nicht/);
+  assert.match(loginOutcome(429).title, /Zu viele/);
+  assert.match(loginOutcome(0).title, /hat nicht geantwortet/);
   for (const status of [0, 401, 429]) assert.equal(loginOutcome(status).hint, 'nogg console login');
 });
 

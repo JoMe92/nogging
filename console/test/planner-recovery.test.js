@@ -774,7 +774,7 @@ test('the browser rebuilds the transcript from the record and applies changes by
   broken.chats.begin(OWNER, other, { request: 'req-lost0002', message: 'Hi', ...MODEL });
   const unknown = fromRecorded(applyConversation(null, { reset: true, ...broken.chats.snapshot(OWNER, other) }).recorded);
   assert.equal(unknown[0].status, 'unknown');
-  assert.match(unknown[0].error, /may have finished/);
+  assert.match(unknown[0].error, /vielleicht fertig geworden/);
 });
 
 test('the unsent composer text is kept per draft in session storage, never required', () => {
@@ -884,7 +884,7 @@ test('the chat panel opens with the record, resolves an unknown answer, forks a 
   const mounted = mountChat(host, { api, draftId: chat, storage, onForked: (id) => forked.push(id) });
   for (let i = 0; i < 5; i += 1) await new Promise((r) => setTimeout(r, 5));
   assert.match(textOf(host), /Hello\./);
-  assert.match(textOf(host), /may have finished/);
+  assert.match(textOf(host), /vielleicht fertig geworden/);
   assert.equal(find(host, (n) => n.tag === 'textarea').value, 'half a thought', 'the unsent text came back');
   const model = find(host, (n) => n.tag === 'select' && n.attrs.name === 'model');
   const chosen = findAll(model, (n) => n.tag === 'option' && 'selected' in n.attrs);
@@ -894,7 +894,7 @@ test('the chat panel opens with the record, resolves an unknown answer, forks a 
   click('Auflösen');
   await new Promise((r) => setTimeout(r, 5));
   assert.deepEqual(calls.find((c) => c[0] === 'resolve'), ['resolve', 'req-00000002', 2]);
-  assert.match(textOf(host), /partial text is kept/);
+  assert.match(textOf(host), /Teiltext bleibt erhalten/);
   click('Von hier abzweigen');
   await new Promise((r) => setTimeout(r, 5));
   const asked = calls.find((c) => c[0] === 'fork');

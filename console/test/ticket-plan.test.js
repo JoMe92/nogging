@@ -132,30 +132,30 @@ test('the confirmation names the role, the routing order, the access level and t
   const board = { settings: { planning_access: 'full-access' }, planning_lock: { held: true, session: 'sf-planning-other' } };
   const { title, lines } = planConfirmation(ticket('none'), board, routing);
   const text = confirmationText(title, lines);
-  assert.match(text, /^Hand SPEC-ab12 to a planner\?/);
-  assert.match(text, /Role: planner/);
-  assert.match(text, /Routing order for planning: claude \(herdr\) → codex;/);
-  assert.match(text, /Access: FULL ACCESS/);
-  assert.match(text, /whoever wrote or edited this ticket can steer it/);
-  assert.match(text, /held by sf-planning-other/);
+  assert.match(text, /^SPEC-ab12 an einen Planer übergeben\?/);
+  assert.match(text, /Rolle: Planer/);
+  assert.match(text, /Routing-Reihenfolge für planning: claude \(herdr\) → codex;/);
+  assert.match(text, /Zugriff: VOLLZUGRIFF/);
+  assert.match(text, /wer dieses Ticket geschrieben oder bearbeitet hat, kann ihn steuern/);
+  assert.match(text, /gehalten von sf-planning-other/);
   assert.match(text, /Start it now\?$/);
   const plain = confirmationText(...Object.values(planConfirmation(ticket('none'), { settings: {}, planning_lock: { held: false } }, null)));
-  assert.match(plain, /Access: default/);
-  assert.doesNotMatch(plain, /steer/);
-  assert.match(plain, /The planning lock is free\./);
-  assert.match(plain, /not known/);
-  assert.match(planningRoute({ routing_file: { status: 'absent' }, default_harness: 'pi', roles: {} }), /none set, so the planner runs on pi/);
-  assert.match(planningRoute({ routing_file: { status: 'invalid' }, roles: {} }), /invalid/);
+  assert.match(plain, /Zugriff: Standard/);
+  assert.doesNotMatch(plain, /steuern/);
+  assert.match(plain, /Die Planungssperre ist frei\./);
+  assert.match(plain, /nicht bekannt/);
+  assert.match(planningRoute({ routing_file: { status: 'absent' }, default_harness: 'pi', roles: {} }), /keine festgelegt, deshalb läuft der Planer auf pi/);
+  assert.match(planningRoute({ routing_file: { status: 'invalid' }, roles: {} }), /ungültig/);
 });
 
 test('the progress line reads every end of the action', () => {
   assert.equal(planProgress({ state: 'cancelled' }), '');
-  assert.match(planProgress({ state: 'running' }), /Starting the planner/);
-  assert.equal(planProgress({ state: 'done', message: 'started planner sf-p' }), 'Done: started planner sf-p.');
+  assert.match(planProgress({ state: 'running' }), /Der Planer wird gestartet/);
+  assert.equal(planProgress({ state: 'done', message: 'started planner sf-p' }), 'Fertig: started planner sf-p.');
   assert.equal(planProgress({ state: 'refused', code: 'planning_lock_held', message: 'the planning lock is held by sf-x' }),
-    'Refused: the planning lock is held by sf-x.');
-  assert.equal(planProgress({ state: 'failed', code: 'timeout', message: '' }), 'Failed: timeout.');
-  assert.equal(planProgress({ state: 'error', code: 'csrf_required', message: '' }), 'Not sent: csrf_required.');
+    'Abgelehnt: the planning lock is held by sf-x.');
+  assert.equal(planProgress({ state: 'failed', code: 'timeout', message: '' }), 'Fehlgeschlagen: timeout.');
+  assert.equal(planProgress({ state: 'error', code: 'csrf_required', message: '' }), 'Nicht gesendet: csrf_required.');
 });
 
 test('the result names the planner that started or the one already running', () => {

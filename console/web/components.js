@@ -207,14 +207,19 @@ export function time(iso, { nowMs = Date.now(), timeZone, text } = {}) {
     text ?? (ageText ? `${described.text} (${ageText})` : described.text));
 }
 
-function stateBlock(kind, { title, text, hint }, attrs) {
+/**
+ * A state block. `action` ({label, href}) is the Console way to fill an empty state, a link and
+ * never a start; a terminal command (`hint`) stays inside a collapsed "Im Terminal" detail.
+ */
+function stateBlock(kind, { title, text, hint, action }, attrs) {
   return el('section', { ...attrs, class: `ds-state ds-state-${kind}` },
     el('h2', { class: 'ds-state-title' }, title),
     el('p', null, text),
-    hint ? el('p', { class: 'ds-state-hint' }, el('code', null, hint)) : null);
+    action?.href ? el('p', { class: 'ds-state-action' }, el('a', { class: 'ds-btn ds-btn-primary', href: action.href }, action.label)) : null,
+    hint ? el('details', { class: 'ds-state-hint' }, el('summary', null, message('state.terminal')), el('code', null, hint)) : null);
 }
 
-/** Nothing to show: a heading, a line of text and an optional command as a hint. */
+/** Nothing to show: a heading, a line of text, the action that fills it and a collapsed command. */
 export const emptyState = (state) => stateBlock('empty', state, {});
 /** Waiting for the first answer. */
 export const loadingState = ({ title = message('common.loading'), text = message('common.waiting'), hint } = {}) =>

@@ -38,18 +38,18 @@ export function readDiagramPlan(raw) {
     if (!layout || !['graph', 'screen'].includes(layout.type) || !Number.isInteger(layout.width) || layout.width < 1 || layout.width > MAX.dimension
       || !Number.isInteger(layout.height) || layout.height < 1 || layout.height > MAX.dimension
       || !Array.isArray(layout.nodes) || !layout.nodes.length || layout.nodes.length > MAX.nodes
-      || !Array.isArray(layout.edges) || layout.edges.length > MAX.edges) return { ok: false, error: `“${alt.label}” needs a bounded graph or screen layout.` };
+      || !Array.isArray(layout.edges) || layout.edges.length > MAX.edges) return { ok: false, error: message('diagram.unbounded', { label: alt.label }) };
     const nodeIds = new Set();
     for (const node of layout.nodes) {
       if (!node || !ID.test(node.id ?? '') || nodeIds.has(node.id) || !safeText(node.label, MAX.label, true)
         || !safeText(node.description ?? '', MAX.description) || !Number.isInteger(node.x) || node.x < 0 || node.x > MAX.coordinate
-        || !Number.isInteger(node.y) || node.y < 0 || node.y > MAX.coordinate) return { ok: false, error: `“${alt.label}” has an invalid or unlabeled node.` };
+        || !Number.isInteger(node.y) || node.y < 0 || node.y > MAX.coordinate) return { ok: false, error: message('diagram.badNode', { label: alt.label }) };
       nodeIds.add(node.id);
     }
     for (const edge of layout.edges) {
-      if (!edge || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || edge.from === edge.to || !safeText(edge.label ?? '', MAX.label)) return { ok: false, error: `“${alt.label}” has an invalid local connection.` };
+      if (!edge || !nodeIds.has(edge.from) || !nodeIds.has(edge.to) || edge.from === edge.to || !safeText(edge.label ?? '', MAX.label)) return { ok: false, error: message('diagram.badEdge', { label: alt.label }) };
     }
-    if (!acyclic(layout.nodes, layout.edges)) return { ok: false, error: `“${alt.label}” contains a cycle.` };
+    if (!acyclic(layout.nodes, layout.edges)) return { ok: false, error: message('diagram.cycle', { label: alt.label }) };
   }
   if ((doc.selected ?? null) !== null && !ids.has(doc.selected)) return { ok: false, error: message('plannerDiagram.chooseListed') };
   if (!safeText(doc.rationale ?? '', MAX.rationale) || (doc.selected && !doc.rationale.trim())) return { ok: false, error: message('plannerDiagram.explainChoice') };

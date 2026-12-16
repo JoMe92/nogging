@@ -52,26 +52,26 @@ test('a disabled default says every start is manual and offers enrolment, never 
   const model = automationModel(answer({ policy: OFF, state: 'enabled', enrolments: [], next: null,
     checks: CHECKS({ enabled: check('enabled', false, 'automatic starts are off; every start is manual', 'enable automatic starts') }),
     explanation: 'No automatic start: automatic starts are off; every start is manual.' }));
-  assert.equal(headline(model), 'Automatic starts are off');
+  assert.equal(headline(model), 'Automatische Starts sind aus');
   const nodes = automationNodes(model, { onEnrol: () => {} });
-  assert.match(textOf(nodes), /Nothing is enrolled; every start is manual/);
-  assert.match(textOf(nodes), /Manual release works as before/);
+  assert.match(textOf(nodes), /Nichts ist angemeldet; jeder Start ist manuell/);
+  assert.match(textOf(nodes), /Die manuelle Freigabe funktioniert wie bisher/);
   assert.match(textOf(find(nodes, (n) => hasClass(n, 'automation-merges'))), /never merges a pull request/);
   assert.ok(find(nodes, (n) => hasClass(n, 'automation-enrol')), 'a released ticket can be enrolled');
   assert.equal(find(nodes, (n) => /start now|launch/i.test(n.getAttribute('aria-label') ?? '')), null);
   assert.equal(automationModel(null), null);
   assert.equal(automationModel({ checks: 'x', version: 1 }), null);
-  assert.match(textOf(automationNodes(null)), /every start stays manual/);
+  assert.match(textOf(automationNodes(null)), /jeder Start bleibt manuell/);
 });
 
 test('every check is shown with its reason and next step, and a pause says exactly what paused', () => {
   const paused = automationModel(answer({ state: 'not_paused', paused: { at: '2026-12-14T09:00:00Z', reason: 'release freeze' }, next: null,
     checks: CHECKS({ not_paused: check('not_paused', false, 'new automatic starts are paused since 2026-12-14T09:00:00Z: release freeze; running Leads continue',
       'resume automatic starts') }) }));
-  assert.equal(headline(paused), 'New automatic starts are paused');
+  assert.equal(headline(paused), 'Neue automatische Starts sind pausiert');
   const nodes = automationNodes(paused, { onResume: () => {}, onPause: () => {} });
   const held = find(nodes, (n) => n.getAttribute('data-check') === 'not_paused');
-  assert.match(textOf(held), /Pause: new automatic starts are paused since .*release freeze; running Leads continue.*Next: resume automatic starts\./);
+  assert.match(textOf(held), /Pause: new automatic starts are paused since .*release freeze; running Leads continue.*Nächster Schritt: resume automatic starts\./);
   assert.ok(find(nodes, (n) => hasClass(n, 'automation-resume')));
   assert.equal(find(nodes, (n) => hasClass(n, 'automation-pause')), null, 'a paused panel offers resume, not pause');
   assert.equal(findAll(nodes, (n) => hasClass(n, 'automation-check')).length, 8);
@@ -80,12 +80,12 @@ test('every check is shown with its reason and next step, and a pause says exact
 test('missing setup and an unknown budget are held states, not passes', () => {
   const setup = automationModel(answer({ state: 'setup', next: null,
     checks: CHECKS({ setup: check('setup', false, 'awaiting operator setup: no Orchestration Agent is running', 'ask the operator') }) }));
-  assert.equal(headline(setup), 'Awaiting operator setup');
+  assert.equal(headline(setup), 'Wartet auf die Einrichtung durch den Betreiber');
   const budget = automationModel(answer({ state: 'budget', next: null,
     checks: CHECKS({ budget: check('budget', false, "today's token use is unknown, so the budget cannot be checked", 'make token metering available') }) }));
-  assert.equal(headline(budget), 'Automatic starts are held: daily budget');
-  assert.match(textOf(automationNodes(budget)), /Daily budget: today's token use is unknown/);
-  assert.equal(headline(automationModel(answer({ state: 'unreadable' }))), 'Automation cannot read its stored state');
+  assert.equal(headline(budget), 'Automatische Starts werden zurückgehalten: Tagesbudget');
+  assert.match(textOf(automationNodes(budget)), /Tagesbudget: today's token use is unknown/);
+  assert.equal(headline(automationModel(answer({ state: 'unreadable' }))), 'Die Automatisierung kann ihren gespeicherten Zustand nicht lesen');
 });
 
 test('enrolment drift names why an enrolled release cannot start and what to do', () => {
@@ -93,7 +93,7 @@ test('enrolment drift names why an enrolled release cannot start and what to do'
     why: { code: 'enrolment_drift', reason: 'the plan changed since it was enrolled', action: 'review the plan, release and enrol it again' } })] }));
   const nodes = automationNodes(model, { onWithdraw: () => {} });
   const enrolled = find(nodes, (n) => hasClass(n, 'automation-entry'));
-  assert.match(textOf(enrolled), /Why not now: the plan changed since it was enrolled\. Next: review the plan, release and enrol it again\./);
+  assert.match(textOf(enrolled), /Warum nicht jetzt: the plan changed since it was enrolled\. Nächster Schritt: review the plan, release and enrol it again\./);
   assert.ok(find(enrolled, (n) => hasClass(n, 'automation-withdraw')));
 });
 
@@ -103,9 +103,9 @@ test('the policy form reads time windows, days and unset fields without defaulti
   assert.deepEqual(policyFromForm(formValues({ start: '22:00', end: '06:00' })).policy.window, { start: '22:00', end: '06:00', days: ['mon', 'fri'] });
   const unset = policyFromForm(formValues({ start: '', end: '', budget: '', quota: '' })).policy;
   assert.deepEqual([unset.window, unset.budget_tokens, unset.quota_percent], [null, null, null]);
-  for (const [values, problem] of [[{ start: '08:00', end: '08:00' }, /two different/], [{ start: '25:00' }, /HH:MM/],
-    [{ days: [] }, /at least one day/], [{ timezone: 'Not a zone!' }, /IANA/], [{ budget: '0' }, /budget/],
-    [{ quota: '101' }, /quota/], [{ capacity: '6' }, /capacity/], [{ budget: '1e9' }, /budget/]]) {
+  for (const [values, problem] of [[{ start: '08:00', end: '08:00' }, /zwei verschiedenen/], [{ start: '25:00' }, /HH:MM/],
+    [{ days: [] }, /mindestens einen Tag/], [{ timezone: 'Not a zone!' }, /IANA/], [{ budget: '0' }, /Budget/],
+    [{ quota: '101' }, /Kontingent/], [{ capacity: '6' }, /Kapazität/], [{ budget: '1e9' }, /Budget/]]) {
     const { policy, problems } = policyFromForm(formValues(values));
     assert.equal(policy, null, JSON.stringify(values));
     assert.match(problems.join(' '), problem);
@@ -115,13 +115,13 @@ test('the policy form reads time windows, days and unset fields without defaulti
 test('a save previews each changed field and an enrolment previews exactly what it binds', () => {
   const model = automationModel(answer());
   const next = policyFromForm(formValues({ timezone: 'America/New_York', capacity: '1' })).policy;
-  assert.deepEqual(policyChanges(model, next), ['Time zone: Europe/Berlin → America/New_York', 'Start window: 08:00–18:00 on mon, tue, wed, thu, fri → 08:00–18:00 on mon, fri',
-    'Capacity: 2 Leads → 1 Leads']);
+  assert.deepEqual(policyChanges(model, next), ['Zeitzone: Europe/Berlin → America/New_York', 'Startfenster: 08:00–18:00 am mon, tue, wed, thu, fri → 08:00–18:00 am mon, fri',
+    'Kapazität: 2 Leads → 1 Leads']);
   assert.deepEqual(policyChanges(model, policyFromForm(formValues({ days: ['mon', 'tue', 'wed', 'thu', 'fri'] })).policy), []);
   const lines = enrolLines(model.candidates[0]);
-  assert.equal(lines[0], 'SPEC-t2 (beta) at plan commit bbbbbbbbbbbb');
-  assert.equal(lines[1], 'Tasks: TASK-B-1, TASK-B-2');
-  assert.match(lines.join(' '), /Only this exact revision.*never merges a pull request or signs acceptance/);
+  assert.equal(lines[0], 'SPEC-t2 (beta) beim Plan-Commit bbbbbbbbbbbb');
+  assert.equal(lines[1], 'Aufgaben: TASK-B-1, TASK-B-2');
+  assert.match(lines.join(' '), /Nur genau diese Revision.*nie einen Pull Request zusammen oder unterschreibt eine Abnahme/);
 });
 
 test('the policy form shows the saved policy and its configuration errors, and saves what it reads', () => {
@@ -164,7 +164,7 @@ test('two owners change the policy: the second is told the newer state is shown 
   model = automationModel(answer());
   await writer.pause('freeze');
   assert.deepEqual(sent[1], { op: 'pause', reason: 'freeze', version: 4 });
-  assert.match(writer.state.note.text, /Someone changed the automation since it was read/);
+  assert.match(writer.state.note.text, /Jemand hat die Automatisierung seit dem Lesen geändert/);
   assert.equal(model.version, 5);
 });
 
@@ -185,14 +185,14 @@ test('a replayed or stale enrolment is refused with a reason, and withdraw then 
     },
   });
   await writer.enrol(model.candidates[0]);
-  assert.match(writer.state.note.text, /Not saved: there is no such grant/);
+  assert.match(writer.state.note.text, /Nicht gespeichert: there is no such grant/);
   await writer.enrol(model.candidates[0]);
-  assert.match(writer.state.note.text, /The release or its plan changed since it was shown/);
+  assert.match(writer.state.note.text, /Die Freigabe oder ihr Plan hat sich seit der Anzeige geändert/);
   assert.deepEqual(runs[0], { op: 'enrol', target: 'SPEC-t2', digest: 'e'.repeat(64), version: 4 });
   await writer.withdraw('SPEC-t1');
   assert.deepEqual(runs[2], { op: 'withdraw', target: 'SPEC-t1', version: 5 });
   const nodes = automationNodes(model, { onEnrol: () => {} });
-  assert.match(textOf(find(nodes, (n) => hasClass(n, 'automation-history'))), /withdrawn at 2026-12-14T10:00:00Z/);
+  assert.match(textOf(find(nodes, (n) => hasClass(n, 'automation-history'))), /withdrawn am 2026-12-14T10:00:00Z/);
   assert.ok(find(nodes, (n) => hasClass(n, 'automation-enrol')), 'the withdrawn release can be enrolled again');
   // One write at a time: a second click while one runs sends nothing.
   let release;

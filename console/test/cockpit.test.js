@@ -201,19 +201,19 @@ test('The Console says where isolation is missing', () => {
   const lines = capabilityLines(capabilities());
   assert.deepEqual(lines.map((line) => line.agent), ['claude', 'codex', 'pi', 'antigravity']);
   const pi = lines.find((line) => line.agent === 'pi');
-  assert.equal(pi.isolation, 'Pi runs without OS isolation; its limits come from the guard and the launcher.');
+  assert.equal(pi.isolation, 'Pi läuft ohne OS-Isolation; Grenzen setzen: Guard und Starter.');
   assert.deepEqual(pi.gaps.map((gap) => [gap.name, gap.answer, gap.control]),
-    [['push', 'no', 'the guard'], ['open_pull_request', 'no', 'the guard'], ['in_process_specialists', 'unknown', 'nothing']]);
+    [['push', 'no', 'Guard'], ['open_pull_request', 'no', 'Guard'], ['in_process_specialists', 'unknown', 'nichts']]);
   const claude = lines.find((line) => line.agent === 'claude');
-  assert.match(claude.isolation, /^Claude Code runs without OS isolation; its limits come from the permission profile and the launcher\.$/);
+  assert.match(claude.isolation, /^Claude Code läuft ohne OS-Isolation; Grenzen setzen: Berechtigungsprofil und Starter\.$/);
   const codex = lines.find((line) => line.agent === 'codex');
-  assert.equal(codex.isolation, 'Codex runs inside an OS boundary, enforced by the OS sandbox.');
-  assert.ok(codex.gaps.every((gap) => gap.control === 'the OS sandbox' || gap.control === 'nothing'));
+  assert.equal(codex.isolation, 'Codex läuft innerhalb einer OS-Grenze (durchgesetzt von: OS-Sandbox).');
+  assert.ok(codex.gaps.every((gap) => gap.control === 'OS-Sandbox' || gap.control === 'nichts'));
   const agy = lines.find((line) => line.agent === 'antigravity');
   assert.equal(agy.isolation, null);
   assert.match(agy.error, /not readable/);
-  assert.equal(isolationText('X', { answer: 'maybe' }), 'Whether X runs inside an OS boundary is not known.');
-  assert.equal(isolationText('X', { answer: 'no', limited_by: ['root', 'none'] }), 'X runs without OS isolation.');
+  assert.equal(isolationText('X', { answer: 'maybe' }), 'Ob X innerhalb einer OS-Grenze läuft, ist nicht bekannt.');
+  assert.equal(isolationText('X', { answer: 'no', limited_by: ['root', 'none'] }), 'X läuft ohne OS-Isolation.');
 });
 
 test('The Agents page shows each agent\'s line, and says when the answer is unavailable', () => {
@@ -221,8 +221,8 @@ test('The Agents page shows each agent\'s line, and says when the answer is unav
   const answer = { fetched_at: '2026-12-11T11:59:30Z', stale: false, live: false, data: sessions, error: null, loops: { loops: [] } };
   const text = textOf(agentsNodes({ ...answer, capabilities: capabilities() }, NOW));
   assert.match(text, /Was die einzelnen Agenten dürfen/);
-  assert.match(text, /Pi runs without OS isolation; its limits come from the guard/);
-  assert.match(text, /Push: no, enforced by the guard/);
+  assert.match(text, /Pi läuft ohne OS-Isolation; Grenzen setzen: Guard/);
+  assert.match(text, /Pushen: nein, durchgesetzt von: Guard/);
   assert.match(text, /nicht erzwungen/);
   assert.doesNotMatch(textOf(agentsNodes(answer, NOW)), /Was die einzelnen Agenten dürfen/, 'nothing before the first read');
   assert.match(textOf(capabilitiesSection(null)), /Die Agentenfunktionen sind nicht verfügbar/);
@@ -246,11 +246,11 @@ test('Running work is grouped by change, most progressed first, with a link per 
     change('shipped', [task('D1', { bead_status: 'in_progress' })], { state: 'archived', in_work: 1 }),
   ] };
   const rows = overviewModel.developmentRows(data);
-  assert.deepEqual(rows.map((row) => [row.name, row.progressText, row.percent]), [['alpha', '1 of 3 tasks done', 33], ['beta', '0 of 2 tasks done', 0]]);
+  assert.deepEqual(rows.map((row) => [row.name, row.progressText, row.percent]), [['alpha', '1 von 3 Aufgaben erledigt', 33], ['beta', '0 von 2 Aufgaben erledigt', 0]]);
   assert.deepEqual(rows[0].running.map((entry) => entry.href), ['#/ticket/SPEC-a2']);
-  assert.match(overviewModel.developmentSummary(rows), /^2 tasks are running in 2 changes\.$/);
+  assert.match(overviewModel.developmentSummary(rows), /^In Arbeit: 2 Aufgaben in 2 Änderungen\.$/);
   const nodes = developmentNodes({ reply: { fetched_at: '2026-12-11T11:59:00Z', stale: false, data }, failure: null, loaded: true }, NOW);
-  assert.match(textOf(nodes), /Roadmap read 1 min ago/);
+  assert.match(textOf(nodes), /Roadmap gelesen vor 1 min/);
   assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((a) => a.getAttribute('href')), ['#/roadmap', '#/ticket/SPEC-a2', '#/roadmap', '#/ticket/SPEC-b1']);
 });
 
@@ -258,8 +258,8 @@ test('Nothing running says so and points at the next work', () => {
   const data = { changes: [change('idle', [task('C1', { ready: true })])] };
   assert.deepEqual(overviewModel.developmentRows(data), []);
   const text = textOf(developmentNodes({ reply: { fetched_at: '2026-12-11T11:59:50Z', data }, failure: null, loaded: true }, NOW));
-  assert.match(text, /No change has work running right now\./);
-  assert.match(text, /Nothing is running/);
+  assert.match(text, /Gerade läuft in keiner Änderung Arbeit\./);
+  assert.match(text, /Gerade läuft nichts/);
 });
 
 test('Next work keeps the roadmap order, skips blocked and finished tasks and explains an empty list', () => {
@@ -269,13 +269,13 @@ test('Next work keeps the roadmap order, skips blocked and finished tasks and ex
   ] };
   const rows = overviewModel.eligibleRows(data);
   assert.deepEqual(rows.map((row) => [row.change, row.id, row.href, row.sizeText]), [
-    ['alpha', 'A1', '#/ticket/SPEC-a1', 'about 600 lines'], ['beta', 'B1', '#/roadmap', 'size not known']]);
-  assert.match(overviewModel.eligibleSummary(data, rows), /^2 tasks are ready to start\.$/);
+    ['alpha', 'A1', '#/ticket/SPEC-a1', 'etwa 600 Zeilen'], ['beta', 'B1', '#/roadmap', 'Größe nicht bekannt']]);
+  assert.match(overviewModel.eligibleSummary(data, rows), /^Startbereit: 2 Aufgaben\.$/);
   const waiting = { changes: [change('alpha', [task('A1')], { waiting: 2, blocked: 1 })] };
-  assert.match(overviewModel.eligibleSummary(waiting, []), /Nothing is ready: 3 tasks wait for another task or a decision\./);
-  assert.equal(overviewModel.eligibleSummary({ changes: [] }, []), 'No change is planned.');
+  assert.match(overviewModel.eligibleSummary(waiting, []), /Nichts ist bereit: 3 Aufgaben warten auf eine andere Aufgabe oder eine Entscheidung\./);
+  assert.equal(overviewModel.eligibleSummary({ changes: [] }, []), 'Keine Änderung ist geplant.');
   const text = textOf(eligibleNodes({ reply: { fetched_at: '2026-12-11T11:59:50Z', data: waiting }, failure: null, loaded: true }, NOW));
-  assert.match(text, /Nothing is ready/);
+  assert.match(text, /Nichts ist bereit/);
   const many = { changes: [change('big', Array.from({ length: 8 }, (_, i) => task(`T${i}`, { ready: true })))] };
   assert.equal(findAll(eligibleNodes({ reply: { data: many }, failure: null, loaded: true }, NOW), (n) => n.tag === 'tr').length, 1 + overviewModel.SECTION_LIMIT, 'the head and at most five rows');
 });
@@ -284,11 +284,11 @@ test('A stale or missing roadmap is dated or named, never shown as empty', () =>
   const data = { changes: [change('alpha', [task('A1', { bead_status: 'in_progress' })], { in_work: 1 })] };
   const kept = { reply: { fetched_at: '2026-12-11T11:50:00Z', stale: false, data }, failure: 'The Console did not answer.', loaded: true };
   for (const build of [developmentNodes, eligibleNodes]) {
-    assert.match(textOf(build(kept, NOW)), /Roadmap read 10 min ago · the last refresh failed; showing the last good reading/);
+    assert.match(textOf(build(kept, NOW)), /Roadmap gelesen vor 10 min · die letzte Aktualisierung ist fehlgeschlagen; gezeigt wird der letzte gute Stand/);
   }
-  assert.match(textOf(developmentNodes({ reply: null, failure: null, loaded: false }, NOW)), /Reading what is in development/);
+  assert.match(textOf(developmentNodes({ reply: null, failure: null, loaded: false }, NOW)), /Lese, was gerade in Entwicklung ist/);
   const failed = textOf(eligibleNodes({ reply: null, failure: 'The Console did not answer.', loaded: true }, NOW));
-  assert.match(failed, /The next work is not available/);
+  assert.match(failed, /Die nächste Arbeit ist nicht verfügbar/);
   assert.match(failed, /nogg api roadmap/);
 });
 
@@ -296,18 +296,18 @@ test('Recent results come from the merged pull requests, and an unreadable sourc
   const delivery = exampleOf('delivery').data;
   const reply = { fetched_at: '2026-12-11T11:59:00Z', stale: false, data: delivery };
   const nodes = resultNodes({ reply, failure: null, loaded: true }, { reply: { data: { flow: { closed_7d: 5 } } } }, NOW);
-  assert.match(textOf(nodes), /5 tasks closed in the last 7 days\./);
+  assert.match(textOf(nodes), /In den letzten 7 Tagen geschlossen: 5 Aufgaben\./);
   assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((a) => a.getAttribute('href')), ['https://github.com/example-org/example-repo/pull/120', '#/ticket/SPEC-ef56']);
   const broken = { ...delivery, sections: { ...delivery.sections, merged: { state: 'unavailable', error: 'gh_unavailable' } } };
   const text = textOf(resultNodes({ reply: { ...reply, data: broken }, failure: null, loaded: true }, null, NOW));
-  assert.match(text, /Results are unknown/);
+  assert.match(text, /Ergebnisse sind unbekannt/);
   assert.match(text, /`gh` ist nicht installiert/);
 });
 
 test('The Overview keeps its deep links to Delivery, Discoveries, Usage and Release', () => {
   const links = findAll(deepLinkNodes(), (n) => n.tag === 'a');
   assert.deepEqual(links.map((a) => [textOf(a), a.getAttribute('href')]), [
-    ['Delivery', '#/cockpit/delivery'], ['Discoveries', '#/cockpit/discoveries'], ['Usage', '#/cockpit/usage'], ['Release', '#/cockpit/release']]);
+    ['Auslieferung', '#/cockpit/delivery'], ['Erkenntnisse', '#/cockpit/discoveries'], ['Nutzung', '#/cockpit/usage'], ['Release', '#/cockpit/release']]);
   for (const a of links) assert.equal(parseRoute(a.getAttribute('href')).view, 'cockpit');
 });
 
@@ -332,7 +332,7 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.render(container, { page: 'today' });
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
-    for (const heading of ['Wartet auf dich', 'In development', 'Next up', 'Recent results', 'More detail']) assert.match(text, new RegExp(heading), heading);
+    for (const heading of ['Wartet auf dich', 'In Entwicklung', 'Als Nächstes', 'Letzte Ergebnisse', 'Mehr Details']) assert.match(text, new RegExp(heading), heading);
     assert.match(text, /Systemzustand ist nicht verfügbar/, 'the failing source is said in words');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');
