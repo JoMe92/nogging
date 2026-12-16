@@ -1,0 +1,43 @@
+{
+  "_comment": "Push contacts (console.notifications_contact) and the verdict both the Python rule (scripts/lib/console_api.py valid_contact) and the Console's rule (console/server/notifications/push.js validContact) must give; architecture-improvements-16 Decision 3.",
+  "accepted": [
+    "mailto:ops@example.org",
+    "https://example.org",
+    "https://example.org:8443/ops",
+    "https://example.org/ops",
+    "https://example.org:1",
+    "https://example.org:65535/",
+    "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "refused": [
+    "mailto:@",
+    "mailto:a@",
+    "mailto:@b",
+    "mailto:a@b@c",
+    "mailto:a@b?subject=x",
+    "mailto:a/b@example.org",
+    "mailto:a\\b@example.org",
+    "mailto:",
+    "mailto:ops @example.org",
+    "mailto:ops@example.org\n",
+    "https://:443",
+    "https://\\evil",
+    "https://a\\b.example",
+    "https://example.org:0",
+    "https://example.org:70000",
+    "https://example.org:",
+    "https://example.org:8x",
+    "https://-x.example",
+    "https://user@example.org",
+    "https://user:pw@example.org/",
+    "https://example.org/a@b",
+    "http://example.org",
+    "https://",
+    "https://example.org/\u0007",
+    "https://example.org/\u0085",
+    "javascript:alert(1)",
+    "MAILTO-ish",
+    "",
+    "https://example.org/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ]
+}

@@ -1148,7 +1148,8 @@ echo "ok   - nogg api health: schema, sections from local state, no fetch, no sl
 )
 echo "ok   - nogg api version: no session-store file opened"
 
-# `nogg api version` reports `console.notifications_contact` when valid, else null (TASK-AIH-005).
+# `nogg api version` reports `console.notifications_contact` when valid, else null (TASK-AIH-005;
+# a contact without a host is refused, TASK-AIJ-003).
 (
   while IFS='=' read -r name _; do
     case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
@@ -1163,7 +1164,7 @@ echo "ok   - nogg api version: no session-store file opened"
   source "$here/lib/test-fixture-config.sh"
   copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
   git init -q "$work"
-  for contact in 'mailto:ops@example.org' 'http://example.org' '-'; do
+  for contact in 'mailto:ops@example.org' 'http://example.org' 'mailto:@b' 'https://:443' '-'; do
     python3 - "$work/.nogging/config.json" "$contact" <<'PY'
 import json, sys
 path, contact = sys.argv[1], sys.argv[2]

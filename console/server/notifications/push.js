@@ -23,6 +23,39 @@ export const PUSH_TIMEOUT_MS = 10_000;
 /** The JWT `sub`: a contact address for the push service, as RFC 8292 asks; it names no person. */
 export const VAPID_SUBJECT = 'https://github.com/JoMe92/nogging';
 const VAPID_FILE = 'vapid.json';
+export const CONTACT_MAX = 256;
+const CONTACT_HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+// eslint-disable-next-line no-control-regex
+const CONTACT_BAD_CHAR = /[\s\u0000-\u001f\u007f-\u009f\\]/;
+
+/**
+ * The push contact (RFC 8292 `sub`) when `value` passes the rule `nogg api version` applies
+ * (scripts/lib/console_api.py `valid_contact`, architecture-improvements-16 Decision 3), else null.
+ */
+export function validContact(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > CONTACT_MAX || CONTACT_BAD_CHAR.test(value)) return null;
+  if (value.startsWith('mailto:')) {
+    const rest = value.slice('mailto:'.length);
+    const at = rest.indexOf('@');
+    if (at < 1) return null;
+    const local = rest.slice(0, at);
+    return /[/?]/.test(local) || !CONTACT_HOST.test(rest.slice(at + 1)) ? null : value;
+  }
+  if (value.startsWith('https://')) {
+    if (value.includes('@')) return null;
+    const authority = value.slice('https://'.length).split('/', 1)[0];
+    const colon = authority.indexOf(':');
+    const host = colon < 0 ? authority : authority.slice(0, colon);
+    if (!CONTACT_HOST.test(host)) return null;
+    if (colon >= 0) {
+      const port = authority.slice(colon + 1);
+      if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return null;
+    }
+    return value;
+  }
+  return null;
+}
+
 const HOST_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 /** The endpoint in its normal form when it may be called, else null. */
@@ -47,11 +80,11 @@ const b64url = (buffer) => Buffer.from(buffer).toString('base64url');
  * The host's VAPID key pair: read, or generated once and stored 0600. A key file that is not a
  * private regular file of this user is refused, never used or rewritten.
  * @param {string} stateDir
- * @param {string|null} [contact] the validated `console.notifications_contact`; else the project URL
+ * @param {string|null} [contact] `console.notifications_contact`, used only when `validContact` accepts it; else the project URL
  * @returns {{publicKey: string, authorization: (endpoint: string, nowMs: number) => string}}
  */
 export function loadVapid(stateDir, contact = null) {
-  const subject = typeof contact === 'string' && contact ? contact : VAPID_SUBJECT;
+  const subject = validContact(contact) ?? VAPID_SUBJECT;
   const dir = join(stateDir, 'notifications');
   ensurePrivateDir(dir);
   const path = join(dir, VAPID_FILE);

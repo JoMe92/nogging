@@ -708,6 +708,16 @@ class SessionHookTests(unittest.TestCase):
         self.assertFalse(self.hook("turn_start", NOGG_SESSION_NAME=""), "the full CLI's refusal")
         self.assertEqual(self.lines(), [])
 
+    def test_a_name_not_shaped_like_a_session_name_goes_to_the_full_cli(self):
+        for name in ("../x", "a/b", "/tmp/x", "..", "Sf-lead", "a" * 202):
+            with self.subTest(name=name):
+                self.assertFalse(self.hook("turn_start", NOGG_SESSION_NAME=name))
+        self.assertEqual(sorted(p.name for p in self.dir.rglob("*.events.jsonl")), [])
+        for name in ("sf-lead-spec-abc-20261216t120000-0a1b", "nogg-orchestrator-nogging", "a" * 201):
+            with self.subTest(name=name):
+                self.assertTrue(self.hook("turn_start", NOGG_SESSION_NAME=name))
+                self.assertTrue((self.dir / f".nogging/state/sessions/{name}.events.jsonl").is_file())
+
     def test_an_unreadable_configuration_or_unknown_main_checkout_goes_to_the_full_cli(self):
         shutil.rmtree(self.dir / ".git")
         (self.dir / ".git").write_text("gitdir: /nowhere\n")

@@ -93,6 +93,11 @@
 .chat-message-owner .chat-message-meta { justify-content: flex-end; color: inherit; }
 .chat-message-owner .chat-message-meta .chat-message-sender { color: inherit; }
 .chat-message-time.is-unavailable { font-style: italic; }
+/* TASK-CPX-007: a sent text not yet in the transcript reads as a fainter owner bubble; unconfirmed adds a warning edge. */
+.chat-message-pending { opacity: 0.75; border-style: dashed; }
+.chat-message-pending .chat-message-state { font-size: inherit; font-style: italic; }
+.chat-message-pending.is-unconfirmed { opacity: 1; border-color: var(--warning-border); }
+.chat-message-pending.is-unconfirmed .chat-message-state { color: var(--warning-text); }
 /* TASK-CPX-006: a quiet centred day label, and a grouped follow-up sits close under its byline. */
 .chat-day { justify-self: center; padding: var(--space-1) var(--space-2); font-size: var(--type-1); color: var(--text-2); }
 .chat-message.is-grouped { margin-block-start: calc(var(--space-2) * -1); }

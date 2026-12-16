@@ -20,6 +20,12 @@ export class FakeNode {
   appendChild(child) { this.children.push(child); return child; }
   append(...nodes) { for (const node of nodes) this.children.push(typeof node === 'string' ? new FakeNode('#text', node) : node); }
   removeChild(child) { this.children.splice(this.children.indexOf(child), 1); return child; }
+  insertBefore(child, before) {
+    const was = this.children.indexOf(child);
+    if (was >= 0) this.children.splice(was, 1);
+    this.children.splice(this.children.indexOf(before), 0, child);
+    return child;
+  }
   get firstChild() { return this.children[0] ?? null; }
   get className() { return this.attrs.class ?? ''; }
   set className(value) { this.attrs.class = String(value); }

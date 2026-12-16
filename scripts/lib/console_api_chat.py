@@ -155,8 +155,7 @@ def source_time(*values: Any) -> str | None:
 # TASK-CPX-003 (design Decision 3): a user-role row is shown as the owner unless it has one of these
 # exact machine-made shapes. The shown sender is a trust signal: an assistant row is never
 # reclassified, and only the shapes below move a user row to ``system``.
-_HARNESS_TAG = re.compile(
-    r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>.*?</\1>", re.DOTALL)
+_HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>")
 _INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
 
 
@@ -170,9 +169,27 @@ def user_sender(text: str, *, machine_flag: bool = False) -> str:
     lead = text.lstrip()
     if lead.startswith(_INJECTED_PREFIXES):
         return "system"
-    if _HARNESS_TAG.search(text) and not _HARNESS_TAG.sub("", text).strip():
-        return "system"
-    return "owner"
+    return "system" if _only_harness_tags(text) else "owner"
+
+
+def _only_harness_tags(text: str) -> bool:
+    """True when the text is one or more closed harness tags with only blanks between.
+
+    A forward scan (TASK-AIJ-001): each position is visited a bounded number of times, so the time
+    grows with the length, unlike a lazy dot-all pattern retried at every opener."""
+    pos, end, seen = 0, len(text), False
+    while True:
+        while pos < end and text[pos].isspace():
+            pos += 1
+        if pos == end:
+            return seen
+        opener = _HARNESS_OPEN.match(text, pos)
+        if opener is None:
+            return False
+        close = text.find(f"</{opener.group(1)}>", opener.end())
+        if close < 0:
+            return False
+        pos, seen = close + len(opener.group(1)) + 3, True
 
 
 def claude_message(row: Any) -> dict | None:
