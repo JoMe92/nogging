@@ -78,6 +78,7 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
   let sent = 0;
   const send = async (path, body, optimistic) => {
     const mine = ++sent;
+    const before = owner;
     owner = optimistic;
     failure = null;
     tell();
@@ -87,7 +88,12 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
       if (mine === sent) owner = ownerMap(entries);
     } catch (error) {
       failure = error.message;
-      await store.sync();
+      const read = await store.sync();
+      // Without a good read-back the row the failed save hid shows again (TASK-AIL-003).
+      if (!read && mine === sent && owner === optimistic) {
+        owner = before;
+        tell();
+      }
       return;
     }
     tell();
@@ -103,21 +109,25 @@ export function createDismissals({ storage = defaultStorage(), fetch: fetchFn = 
     failure: () => failure,
     /** Read the owner's entries; a device that is not enrolled stays local. */
     async sync() {
-      if (!fetchFn) return;
+      if (!fetchFn) return false;
+      let read = false;
       try {
         const response = await fetchFn(OWNER_URL, { headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
         const answer = await response.json().catch(() => null);
         if (response.ok) {
           mode = 'owner';
           owner = ownerMap(answer?.entries);
+          read = true;
         } else if (response.status === 403 || response.status === 409) {
           mode = 'local';
           owner = null;
+          read = true;
         }
       } catch {
         // Unreachable: the last known entries stay.
       }
       tell();
+      return read;
     },
     /** Hide a row at its current revision; with `until` (an ISO time) only until then. */
     async dismiss(row, until = null) {

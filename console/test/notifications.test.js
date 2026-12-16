@@ -402,7 +402,7 @@ import { buildNotificationControl, stateOf } from '../web/notifications.js';
 const WEB_DIR = new URL('../web/', import.meta.url).pathname;
 
 /** The stamped sw.js in a sandbox whose fetch answers `answer`; records what it shows and opens. */
-function pushWorker(answer) {
+function pushWorker(answer, windows = []) {
   const assets = loadAssets(WEB_DIR);
   stampBuild(assets);
   const listeners = {};
@@ -413,7 +413,7 @@ function pushWorker(answer) {
     location: { origin: 'http://127.0.0.1:8080' },
     addEventListener: (type, fn) => { listeners[type] = fn; },
     registration: { showNotification: async (title, options) => { shown.push({ title, options }); } },
-    clients: { matchAll: async () => [], openWindow: async (url) => { opened.push(url); } },
+    clients: { matchAll: async () => windows, openWindow: async (url) => { opened.push(url); } },
   };
   runInNewContext(assets.get('/sw.js').body.toString('utf8'), { self, URL, Promise, fetch: async (url, init) => { fetched.push([url, init]); return answer(); } });
   const fire = async (type, extra = {}) => {
@@ -483,4 +483,16 @@ test('Mehr offers the choice only on an enrolled device with notifications on', 
   assert.equal(dropped, 1);
   assert.deepEqual(posted.at(-1), ['subscribe', { endpoint: FCM, kind: 'all' }]);
   assert.match(textOf(control.node), /konnte nicht geändert werden/);
+});
+
+test('a tap beside a window the worker does not control focuses it; with no window it opens the list', async () => {
+  let focused = 0;
+  const win = { url: 'http://127.0.0.1:8080/#/cockpit', navigate: async () => { throw new TypeError('not controlled'); }, focus: async () => { focused += 1; } };
+  let worker = pushWorker(async () => ({ ok: false }), [win]);
+  await worker.fire('notificationclick', { notification: { close() {} }, action: '' });
+  assert.equal(focused, 1);
+  assert.deepEqual(worker.opened, []);
+  worker = pushWorker(async () => ({ ok: false }), []);
+  await worker.fire('notificationclick', { notification: { close() {} }, action: '' });
+  assert.deepEqual(worker.opened, ['/#/inbox']);
 });

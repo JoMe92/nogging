@@ -355,3 +355,42 @@ test('an unreadable question offers nothing to send, and the read never throws',
     { failure: 'status_502' });
   assert.deepEqual(await readQuestion('x', async () => { throw new Error('offline'); }), { failure: 'unreachable' });
 });
+
+// ---- TASK-AIL-003: a dismissal that could not be saved never stays hidden ----------------------
+const { createDismissals } = await import('../web/waiting-dismiss.js');
+
+/** A store whose owner read answers `reads` in turn and whose save answers `saveStatus`. */
+async function ownerStore(reads, saveStatus = 500) {
+  const fetchFn = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') return { ok: true, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { ok: false, status: saveStatus, json: async () => ({ error: { message: 'kaputt' } }) };
+    const { status, entries } = reads.shift();
+    return { ok: status === 200, status, json: async () => ({ entries }) };
+  };
+  const store = createDismissals({ storage: null, fetch: fetchFn });
+  await store.sync();
+  return store;
+}
+const ROW = { key: 'bead:SPEC-a', revision: 'r1' };
+
+test('a failed save with a failed read-back shows the row again with the warning', async () => {
+  const store = await ownerStore([{ status: 200, entries: [] }, { status: 503, entries: null }]);
+  await store.dismiss(ROW);
+  assert.equal(store.current().has(ROW.key), false, 'the row shows again');
+  assert.equal(store.failure(), 'kaputt');
+  assert.equal(store.mode(), 'owner');
+});
+
+test('a failed save with a good read-back shows the host entries', async () => {
+  const host = [{ key: 'bead:SPEC-b', revision: 'r', until: null }];
+  const store = await ownerStore([{ status: 200, entries: [] }, { status: 200, entries: host }]);
+  await store.dismiss(ROW);
+  assert.deepEqual([...store.current().keys()], ['bead:SPEC-b']);
+});
+
+test('a revoked device turns to this browser list and says so', async () => {
+  const store = await ownerStore([{ status: 200, entries: [] }, { status: 403, entries: null }], 403);
+  await store.dismiss(ROW);
+  assert.equal(store.mode(), 'local');
+  assert.ok(store.failure());
+});
