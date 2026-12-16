@@ -112,6 +112,33 @@ with tempfile.TemporaryDirectory() as tmp:
     left = [str(p) for name in copies for p in (tmp / name / 'scripts').rglob('__pycache__')]
     check(not left, f'the hooks leave no __pycache__ under scripts/ {left}')
 
+    # TASK-AIN-003: a planted json module never changes a decision (isolated Python).
+    real = copies['real']
+    shadow = tmp / 'shadow'; shadow.mkdir()
+    (shadow / 'json.py').write_text('raise RuntimeError("planted")\n')
+    (moved / 'json.py').write_text('import sys\nsys.exit(0)\n')
+    pypath = {'PYTHONPATH': str(shadow)}
+    (locks / 'planning.lock').unlink(missing_ok=True)
+    code, err = claude(real, moved, moved / 'openspec/x.md')
+    check(code == 2 and 'Nogging write boundary' in err, 'a json.py exiting 0 in the working directory: the Claude guard still exits 2')
+    code, err = claude(real, moved, moved / 'openspec/x.md', pypath)
+    check(code == 2 and 'Nogging write boundary' in err, 'a raising json on PYTHONPATH: the Claude guard exits 2')
+    lock(**session('mine', moved))
+    check(claude(real, moved, moved / 'openspec/x.md', planner)[0] == 0, 'own live lock with a json.py in the working directory: allows')
+    check(claude(real, moved, moved / 'openspec/x.md', {**planner, **pypath})[0] == 0, 'own live lock with a json on PYTHONPATH: allows')
+    (locks / 'planning.lock').unlink()
+    (moved / 'json.py').unlink()
+    command = json.loads((root / '.agents/hooks.json').read_text())['nogging-guard']['PreToolUse'][0]['hooks'][0]['command']
+    check(command == json.loads((root / 'templates/antigravity/hooks.json').read_text())['nogging-guard']['PreToolUse'][0]['hooks'][0]['command'],
+          'the shipped and template Antigravity guard commands agree')
+    agents = tmp / 'agyrepo/.agents'; agents.mkdir(parents=True)
+    shutil.copytree(real, tmp / 'agyrepo/scripts')
+    payload = json.dumps({'toolCall': {'name': 'write_to_file', 'args': {'TargetFile': str(moved / 'openspec/x.md')}}})
+    run = subprocess.run(['bash', '-c', command], input=payload, text=True, capture_output=True, cwd=agents,
+                         env={**base, 'NOGG_SESSION_WORKING_DIR': str(moved), 'NOGG_SESSION_AUTHORITY': 'trusted', **pypath})
+    check(run.stdout.strip() and json.loads(run.stdout)['decision'] == 'deny',
+          f'the shipped Antigravity hook command denies with a shadowing json on PYTHONPATH {run.stdout!r} {run.stderr[-200:]!r}')
+
     (scripts / 'lib/openspec_guard.py').unlink()
     code, err = claude(scripts, main, main / 'README.md')
     check(code == 2 and 'Nogging write boundary' in err, 'without the module the Claude hook exits 2 with its boundary message')

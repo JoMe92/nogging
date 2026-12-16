@@ -2,6 +2,7 @@
 // progress and text cleaning. No DOM here, so the node tests run it on the shared examples.
 // Every string is shown by a view with a text node; nothing in this file builds markup.
 import { DEFAULT_LOCALE, message, statusMessage } from './messages.js';
+import { cleanHidden } from './hidden-chars.js';
 
 /** The status columns of design Decision 1, in display order. */
 export const COLUMNS = Object.freeze([
@@ -165,14 +166,6 @@ export function ticketHref(id) {
 }
 
 /**
- * Characters that change how text reads without showing: the bidirectional overrides, embeddings
- * and isolates (U+202A-202E, U+2066-2069), the marks that set direction (U+061C, U+200E, U+200F),
- * the zero-width characters (U+200B-200D, U+2060-2064, U+FEFF) and the soft hyphen. A title,
- * an id or a label must not be able to reorder or hide what the operator reads.
- */
-const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
-
-/**
  * Text from a Bead, an OpenSpec file or an agent, ready for a text node: control characters
  * other than the line break and the tab are dropped (an escape sequence must not reach a
  * terminal-like view), so are invisible direction and zero-width characters, line endings are normalised, and nothing is interpreted. The view puts
@@ -182,11 +175,7 @@ const INVISIBLE = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2
  */
 export function plainText(value, max = 64 * 1024) {
   if (typeof value !== 'string') return '';
-  return value
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029]/g, '')
-    .replace(INVISIBLE, '')
-    .slice(0, max);
+  return cleanHidden(value.replace(/\r\n?/g, '\n'), { keepNewline: true, keepTab: true }).slice(0, max);
 }
 
 /** The fields of the detail view, in order; absent values are skipped. */

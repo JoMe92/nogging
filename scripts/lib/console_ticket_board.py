@@ -23,10 +23,11 @@ import re
 import stat as stat_module
 import subprocess
 import tempfile
-import unicodedata
 from typing import Any, Callable, Iterator
 
 from console_ticket_grants import BEAD_ID, GateRefused
+
+import hidden_chars
 
 TITLE_MAX = 200
 DESCRIPTION_MAX_BYTES = 8 * 1024
@@ -60,13 +61,13 @@ def _bad_field(name: str, message: str) -> Refused:
 
 
 def _control(char: str) -> bool:
-    return char in _BREAKS or unicodedata.category(char) == "Cc"
+    return char in _BREAKS or (hidden_chars.is_hidden(char) and not hidden_chars.is_format(char))
 
 
 def _invisible(char: str) -> bool:
     """A format character (category Cf): bidi overrides and isolates, zero-width marks and
     the byte-order mark can hide or reorder text, so ticket text holds none."""
-    return unicodedata.category(char) == "Cf"
+    return hidden_chars.is_format(char)
 
 
 def check_title(value: Any) -> str:

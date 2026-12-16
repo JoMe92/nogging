@@ -12,6 +12,8 @@ import stat
 from datetime import datetime
 from typing import Any, Callable
 
+import hidden_chars
+
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 DEFAULT_LINES = 200
 MAX_LINES = 1000
@@ -32,7 +34,6 @@ _ESCAPE = re.compile(
     r"|\x1b[ -/]*[0-~]"                            # two-byte and charset escapes
     r"|\x1b"                                       # a lone escape
 )
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  ‎‏‪-‮⁦-⁩]")
 
 
 # session_signals' address pattern, with bounded parts: unbounded it is quadratic in a long word.
@@ -53,7 +54,7 @@ def plain_text(text: str) -> str:
         segments = [part for part in line.split("\r") if part]
         lines.append(segments[-1] if segments else "")
     text = "\n".join(lines).replace("\t", "    ")
-    return _CONTROL.sub("", text)
+    return hidden_chars.clean(text, keep_newline=True)
 
 
 def clamp_lines(value: Any) -> int:
@@ -128,7 +129,7 @@ def session_data(records: list[dict[str, Any]], name: Any, *, entry: Callable[..
         if not isinstance(value, str):
             return None
         value = scrub_secrets(redact(value[:limit * 4]))
-        return " ".join(_CONTROL.sub(" ", value).split())[:limit] or None
+        return " ".join(hidden_chars.clean(value, replace=" ").split())[:limit] or None
 
     signal = latest_signal(record)
     classification = classify(record) or {}

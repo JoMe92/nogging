@@ -9,10 +9,10 @@
 // The model is pure; the panel is one node that keeps its own text across repaints of the Inbox.
 import { el, clear } from './dom.js';
 import { button, field, notice, setBusy, setField, textarea } from './components.js';
+import { hasHidden } from './hidden-chars.js';
 
 export const ANSWER_BYTES = 4096;
 export const ANSWER_ACTION = 'ticket.answer';
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u;
 
 export const REASON_TEXT = Object.freeze({
   ended: 'The session has ended. Nothing is sent from here, and a replacement worker receives nothing it did not ask.',
@@ -63,7 +63,7 @@ export function checkDraft(model, draft) {
   const text = String(draft.text ?? '');
   if (!text.trim()) return { ok: false, problem: 'Write an answer, or choose an option.' };
   if (bytes(text) > ANSWER_BYTES) return { ok: false, problem: `An answer holds at most ${ANSWER_BYTES} bytes; this one has ${bytes(text)}.` };
-  if (HIDDEN.test(text)) return { ok: false, problem: 'The answer holds a control or invisible character. Retype it.' };
+  if (hasHidden(text, { keepNewline: true, keepTab: true })) return { ok: false, problem: 'The answer holds a control or invisible character. Retype it.' };
   return { ok: true, answer: text.trim() };
 }
 

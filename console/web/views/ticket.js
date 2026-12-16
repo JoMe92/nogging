@@ -35,6 +35,8 @@ import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import { planHref } from '../plan-reader.js';
+import { changesHref } from '../diff-reader.js';
+import { clearComments, clearsComments, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
@@ -206,8 +208,9 @@ function checksBlock(checks) {
     el('p', { class: 'result-decision' }, message('ticket.humanDecision', { decision: checks.decision })));
 }
 
-function resultRow(row) {
+function resultRow(row, ticketId) {
   const pr = row.pr;
+  const changes = changesHref(ticketId, row.beadId);
   return card({ tag: 'li', nested: true, class: 'task result-bead', 'data-bead': row.beadId },
     el('p', { class: 'task-head' },
       el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
@@ -215,7 +218,8 @@ function resultRow(row) {
         ? el('a', { class: 'result-pr', href: pr.url, target: '_blank', rel: 'noopener noreferrer' }, pr.label)
         : pr ? el('span', { class: 'result-pr' }, pr.label) : el('span', { class: 'detail-none' }, message('ticket.noPullRequest')),
       pr && pr.state ? chip({ text: pr.state }) : null,
-      pr ? chip({ kind: 'ci', value: pr.ci, text: pr.ciLabel }) : null),
+      pr ? chip({ kind: 'ci', value: pr.ci, text: pr.ciLabel }) : null,
+      changes ? el('a', { class: 'result-changes', href: changes, 'data-changes-link': '' }, message('changes.link')) : null),
     row.summary
       ? el('pre', { class: 'ticket-text result-summary', tabindex: '0', 'aria-label': `Summary of ${row.beadId}` }, row.summary)
       : el('p', { class: 'detail-none' }, message('ticket.noSummary')),
@@ -239,7 +243,7 @@ export function resultsSection(ticket) {
     ? el('p', { class: 'detail-none' }, needsNoChange(ticket)
       ? message('ticket.resultsEmptyRoutine')
       : message('ticket.resultsEmpty'))
-    : el('ul', { class: 'task-list' }, panel.rows.map(resultRow)));
+    : el('ul', { class: 'task-list' }, panel.rows.map((row) => resultRow(row, ticket?.id))));
   return section;
 }
 
@@ -326,6 +330,9 @@ export function releaseSection(ticket, { onRelease = null, onKeep = null, liveSt
   return section;
 }
 
+/** The browser key of a ticket's diff comments: per ticket and plan commit. */
+export const commentsKey = (ticket) => storageKey(String(ticket?.id ?? ''), ticket?.plan?.integration?.plan_commit);
+
 /** The reject dialog's choice of where the result goes; `onChange(value)` follows it. */
 function destinationChoice(onChange) {
   return el('fieldset', { class: 'ds-field ds-choices review-destination' },
@@ -344,7 +351,7 @@ function destinationChoice(onChange) {
  * are what pressing them does; each confirms first. Null when there is nothing to offer and
  * nothing recorded.
  */
-export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null, liveState = null } = {}) {
+export function reviewSection(ticket, { onAccept = null, onReject = null, onSendBack = null, liveState = null, comments = [] } = {}) {
   const panel = reviewPanel(ticket);
   const offer = sendBackOffer(ticket, liveState);
   if (!panel.shown && !offer.leads) return null;
@@ -377,6 +384,13 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
     reject.addEventListener('click', (event) => {
       if (check().ready && onReject) onReject(note.value, destination, event);
     });
+    // The owner's diff comments (TASK-CAX-006): pressing quotes them under the owner's own text.
+    // It only fills the field; the reject below, its confirmation and limits stay as they are.
+    const quote = comments.length
+      ? el('p', { class: 'plan-offer' }, button({ label: message('ticket.quoteComments', { count: comments.length }), class: 'review-quote-comments',
+        on: { click: () => { note.value = quoteComments(note.value, comments); check(); note.focus?.(); } } }))
+      : null;
+    if (quote) section.append(quote);
     section.append(
       noteField,
       destinationChoice((value) => { destination = value; }),
@@ -531,7 +545,7 @@ export function ticketNodes(ticket, actions = {}) {
     planSection(ticket, actions),
     releaseSection(ticket, actions),
     resultsSection(ticket),
-    reviewSection(ticket, actions),
+    reviewSection(ticket, { ...actions, comments: actions.comments ?? loadComments(commentsKey(ticket)) }),
   ].filter(Boolean);
   // A human ticket opens only the section that holds its next step; an execution Bead keeps all open.
   const human = ticket?.kind === 'ticket';
@@ -755,6 +769,7 @@ registerView('ticket', {
       }
       if (closed) return;
       if (ended.reject.state === 'done') rejectKeys.done();
+      if (clearsComments(ended.reject)) clearComments(commentsKey(shown));
       if (ended.sendBack) sendBackKeys.ended(ended.sendBack);
       actionStatus.textContent = chainProgress(ended);
       if (ended.reject.state !== 'cancelled') load();

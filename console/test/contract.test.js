@@ -38,6 +38,8 @@ test('Only three command words are started', async () => {
   assert.ok(API_VERBS.includes('work-record'));
   // TASK-CAX-004: the plan reader is an allowed read verb.
   assert.ok(API_VERBS.includes('plan'));
+  // TASK-CAX-005: the diff reader is an allowed read verb.
+  assert.ok(API_VERBS.includes('diff'));
   // The planning chat (TASK-NCW-008): its read and its one turn; the chooser's read-only source
   // reader (TASK-NCW-010); nothing else.
   assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source', 'web-search']);
@@ -168,7 +170,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'plan', 'evidence', 'build', 'chat-send', 'chat-voice', 'notifications', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'plan', 'diff', 'evidence', 'build', 'chat-send', 'chat-voice', 'notifications', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

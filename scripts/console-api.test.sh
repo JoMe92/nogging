@@ -153,6 +153,9 @@ echo "ok   - nogg api work-record: two commits with lines, valid document; a mal
   cp "$here/../package.json" "$work/"
   printf '#!/bin/sh\nexport HERDR_STUB_DIR=%q\nexec %q "$@"\n' "$work/stub" "$here/fixtures/herdr/bin/herdr" >"$work/bin/herdr"
   chmod +x "$work/bin/herdr"
+  # A stub tmux that logs each call and knows no session (TASK-AIN-001).
+  printf '#!/bin/sh\necho "$*" >>%q\nexit 1\n' "$work/tmux.log" >"$work/bin/tmux"
+  chmod +x "$work/bin/tmux"
   # shellcheck source=scripts/lib/test-fixture-config.sh
   source "$here/lib/test-fixture-config.sh"
   copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
@@ -161,7 +164,11 @@ import json, sys
 from pathlib import Path
 work = Path(sys.argv[1])
 config = json.loads((work / ".nogging/config.json").read_text())
-config.update({"session_herdr_command": str(work / "bin/herdr"),
+for name in ("lead-b", "lead-c"):
+    (work / ".nogging/state/sessions" / f"{name}.json").write_text(json.dumps({
+        "name": name, "role": "lead", "bead_id": "SPEC-2", "state": "running",
+        "started_at": "2026-12-08T10:00:00Z", "agent": "claude"}))
+config.update({"session_herdr_command": str(work / "bin/herdr"), "session_tmux_command": str(work / "bin/tmux"),
                "session_herdr_session": "cwatch", "session_repository_root": str(work),
                "session_state_dir": ".nogging/state/sessions"})
 (work / ".nogging/config.json").write_text(json.dumps(config))
@@ -177,8 +184,10 @@ events = [json.loads(line) for line in sys.argv[1].splitlines()]
 assert [e["type"] for e in events] == ["snapshot"], events
 data = events[0]["data"]
 assert data["herdr_down"] is True, data
-assert [s["name"] for s in data["groups"]["execution"]] == ["lead-a"], data
+assert sorted(s["name"] for s in data["groups"]["execution"]) == ["lead-a", "lead-b", "lead-c"], data
 PY
+  # One snapshot, one liveness read: tmux lists its sessions once, not once per session.
+  [[ "$(grep -c 'list-sessions' "$work/tmux.log")" == 1 ]] || { cat "$work/tmux.log"; exit 1; }
   [[ ! -e "$work/stub/calls.log" ]] || ! grep -q ' server' "$work/stub/calls.log"
   [[ ! -e "$work/.nogging/state/herdr" ]]
 )
@@ -444,6 +453,20 @@ assert ticket["stage"] == "none" and "<address>" in ticket["notes"], ticket
 assert [c["name"] for c in json.loads(sys.argv[4])["data"]["changes"]] == ["board-filters"]
 flow = json.loads(sys.argv[4])["data"]["flow"]
 assert set(flow) == {"stages", "closed_7d", "oldest_in_progress"}, flow
+PY
+  # TASK-AIN-004: the characters the old sets missed come back from neither read.
+  cat >"$work/beads-hidden.json" <<'JSON'
+[{"id":"SPEC-hc01","title":"Ti\u00adt\u180el\u2060e\ufeff\ufff9\udb40\udc41!","status":"open","priority":2,"issue_type":"task","notes":"no\u00ad\u180e\u2060\ufeff\ufff9\udb40\udc41te\nline two","labels":[]}]
+JSON
+  python3 - "$(STUB_BEADS="$work/beads-hidden.json" api tickets)" "$(STUB_BEADS="$work/beads-hidden.json" api ticket SPEC-hc01)" <<'PY'
+import json, sys
+hidden = "\u00ad\u180e\u2060\ufeff\ufff9\U000e0041"
+listed = [t for t in json.loads(sys.argv[1])["data"]["tickets"] if t["id"] == "SPEC-hc01"]
+ticket = json.loads(sys.argv[2])["data"]
+assert listed and listed[0]["title"] == "Title!", listed
+assert ticket["title"] == "Title!" and ticket["notes"].startswith("note\nline two"), ticket
+for raw in sys.argv[1:]:
+    assert not any(ch in json.loads(raw).__repr__() for ch in hidden), raw
 PY
   grep -q . "$work/bd.log"
   ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
@@ -825,6 +848,66 @@ PY
   [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, no fetch, repository unchanged"
+# `nogg api diff` in a temporary repository whose Bead has a worktree record and branch (TASK-CAX-005):
+# the answer is the branch against its merge base with develop, a malformed id is `invalid_bead` and
+# a Bead without work `no_work`, both with exit 1, Git never fetches, and nothing changes.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cdiff.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/worktrees" "$work/bin"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "refused: $*" >>"$STUB_LOG"; exit 9 ;; esac\nexec %q "$@"\n' "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/git"
+  printf '.nogging/\nbin/\nlog\n' >"$work/.gitignore"
+  printf 'one\n' >"$work/a.txt"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  "$real_git" init -q -b develop "$work"
+  "$real_git" -C "$work" add -A
+  "$real_git" -C "$work" commit -q -m "chore: start"
+  "$real_git" -C "$work" checkout -q -b feat/x
+  printf 'one\n<b>two</b>\n' >"$work/a.txt"
+  "$real_git" -C "$work" commit -q -am "feat: two [SPEC-ab12]"
+  head="$("$real_git" -C "$work" rev-parse HEAD)"
+  "$real_git" -C "$work" checkout -q develop
+  printf '{"bead_id": "SPEC-ab12", "branch": "feat/x", "path": "%s/gone"}\n' "$work" >"$work/.nogging/state/worktrees/implementation--spec-ab12.json"
+  export STUB_LOG="$work/log" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)"
+  doc="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff SPEC-ab12)"
+  set +e
+  bad="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff ../x)"; code=$?
+  none="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff SPEC-none)"; code2=$?
+  set -e
+  [[ "$code" -eq 1 && "$code2" -eq 1 ]]
+  python3 - "$here" "$head" "$doc" "$bad" "$none" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here, head, raw, bad, none = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/diff.schema.json").read_text())
+doc = json.loads(raw)
+assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
+data = doc["data"]
+assert (data["source"]["kind"], data["source"]["branch"], data["source"]["head"]) == ("branch", "feat/x", head), data
+assert [(f["path"], f["added"], f["removed"]) for f in data["files"]] == [("a.txt", 1, 0)], data
+assert "+<b>two</b>\n" in data["files"][0]["text"], data
+assert json.loads(bad)["error"]["code"] == "invalid_bead", bad
+assert json.loads(none)["error"]["code"] == "no_work", none
+PY
+  [[ ! -e "$work/log" ]] || ! grep -q '^refused' "$work/log"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api diff: worktree branch against the merge base, invalid_bead, no_work, no fetch, repository unchanged"
 # `nogg api usage` in a temporary repository with empty provider caches (TASK-CKP-003): one valid
 # document, every harness said as it is (never zero), no provider started (`agy`, `pi` and `curl`
 # are stubs that record a call and fail), and nothing in the repository changed.

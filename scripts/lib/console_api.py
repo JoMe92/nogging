@@ -9,10 +9,11 @@ from datetime import datetime, timedelta, timezone
 import re
 from typing import Any, Callable
 
+import hidden_chars
+
 API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
-         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "insights", "work-record", "loops", "release", "health", "question", "plan")
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
+         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "insights", "work-record", "loops", "release", "health", "question", "plan", "diff")
 # The one session state (design Decision 2 of console-flow-and-graph). The three words every
 # page, count and card uses; `status` stays the note after the word.
 SESSION_STATES = ("running", "idle", "ended")
@@ -27,7 +28,7 @@ def clean(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str
         return None
     value = value[:limit * 4]
     value = scrub_secrets(redact(value))
-    value = " ".join(CONTROL.sub(" ", value).split())
+    value = " ".join(hidden_chars.clean(value, replace=" ").split())
     return value[:limit]
 
 

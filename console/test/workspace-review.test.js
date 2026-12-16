@@ -94,3 +94,23 @@ test('the Reviews reader loads only current review tickets and caps detail reque
   assert.equal(result.omitted, 5);
   assert.equal(result.fetchedAt, '2026-12-13T10:00:00Z');
 });
+
+// TASK-CAX-005: each Bead of a review row links to its changes under the ticket.
+test('a review row links each result Bead to its changes', async () => {
+  const before = globalThis.document;
+  const node = (tag, text = null) => ({ tag, text, attrs: {}, children: [], setAttribute(n, v) { this.attrs[n] = v; },
+    addEventListener() {}, appendChild(c) { this.children.push(c); return c; }, append(...c) { this.children.push(...c); } });
+  globalThis.document = { createElement: (tag) => node(tag), createTextNode: (text) => node('#text', text) };
+  try {
+    const { evidenceCard } = await import('../web/views/reviews.js');
+    const shown = ticket();
+    const found = [];
+    const walk = (n) => { found.push(n); (n?.children ?? []).forEach(walk); };
+    walk(evidenceCard(shown, reviewEvidence(shown)));
+    const links = found.filter((n) => n.tag === 'a' && 'data-changes-link' in n.attrs);
+    assert.deepEqual(links.map((n) => n.attrs.href), ['#/ticket/SPEC-a1/changes/SPEC-b1']);
+    assert.equal(links[0].children[0].text, 'Änderungen ansehen');
+  } finally {
+    globalThis.document = before;
+  }
+});

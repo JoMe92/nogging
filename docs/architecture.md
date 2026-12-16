@@ -429,7 +429,10 @@ to an execution agent of any tool. Three parts:
   The guard and the Antigravity guard (`scripts/hooks/agy-guard`) take this
   decision from `scripts/lib/openspec_guard.py`, compiled from source beside
   the hook on each call, never from `scripts/nogg`; the CLI imports the same
-  functions. A missing or broken module blocks the call.
+  functions. A missing or broken module blocks the call. Both guards start
+  Python isolated (`python3 -I -B`), so a module planted in the working
+  directory or on `PYTHONPATH` cannot change the decision, and any failure of
+  the Claude guard, its imports included, blocks with the boundary message.
 
 `scripts/nogg doctor` reports the boundary: `openspec write boundary: OPEN
 (planning session active, lock age Ns)` / `LOCKED` / `LOCKED (stale planning

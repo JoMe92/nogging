@@ -291,6 +291,7 @@ function applyMerges(ctx) {
 }
 
 module.exports = {
+  mergeAntigravity,
   GUARD_MARKER,
   GUARD_ENTRY,
   CLAUDE_BRIEF_ENTRY,

@@ -18,9 +18,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import hidden_chars
+
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_SNAPSHOT_MESSAGES = 100
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
@@ -117,7 +118,8 @@ def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable
     # Secret patterns see a bounded input, then the final display text is bounded by UTF-8 bytes.
     text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
     text = EMAIL.sub("***EMAIL***", text)
-    text = CONTROL.sub("", text).replace("\r\n", "\n").replace("\r", "\n")
+    # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
+    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
     encoded = text.encode("utf-8")[:MAX_MESSAGE_BYTES]
     return encoded.decode("utf-8", errors="ignore")
 

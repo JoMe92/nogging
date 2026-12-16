@@ -23,7 +23,10 @@ working tree, so the hook that runs is whatever the checked-out branch holds: a
 branch that edits `scripts/hooks/` changes the local guard for every commit and
 push made from that checkout. Local hooks are a convenience check, not a trust
 boundary; review a diff that touches `scripts/hooks/` like any other security
-change, and rely on CI for enforcement. `scripts/install-hooks` refuses a
+change, and rely on CI for enforcement. The Claude write guard and the
+Antigravity guard start Python isolated (`python3 -I -B`): a module planted in
+the working directory or on `PYTHONPATH` never reaches their decision, and any
+failure of the Claude guard blocks the write. `scripts/install-hooks` refuses a
 symlinked `.beads` or `.beads/hooks` directory and an unrecognized or
 symlinked hook file, replaces a planted symlink at its temporary path, and removes that temporary file when a write fails.
 
@@ -1204,6 +1207,32 @@ of the Product Owner, and starts `gh` on their behalf. What guards it, and what 
 - **Size.** `nogg api evidence` is the one verb that prints file bytes; the Console's client
   lets it alone print up to 8 MiB (a 5 MiB image, base64 encoded), and runs at most two such reads
   at once.
+
+### What the diff verb reads and hides
+
+`nogg api diff <bead>` (the Console's changes page) prints repository content, so it is bounded on
+both sides. It reads only the named Bead's work: the branch its worktree record names against the
+merge base with local `develop`, or the commits on `develop` whose subject carries `[<bead>]`. The
+id is checked as a Bead id before Git starts and is the only input; no path or revision comes from
+the request, and a branch name from the record that looks like an option or revision syntax is not
+read. Git runs read-only in the canonical checkout with a timeout, without optional locks, external
+diff or textconv drivers, and never fetches. A file named `.env*`, `*.pem`, `*.key`, `id_*`,
+`credentials.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.p12` or `*.pfx`, or under `.nogging/state/`
+or `.beads/`, is listed with its counts only, also after a later rename; its diff is never read. A
+binary file is listed without content. Every other line passes the redactor and the secret scrubber
+and loses every hidden character (the one rule below), and the answer is capped (300 files, 512 KiB, 4,000 lines per file).
+What it does not do: a secret a Lead committed in a shape the scrubber does not know, in a file
+that is not on the sensitive list, reaches the page; it is already in Git, and the page says the
+diff is a read of the repository.
+
+**One hidden-character rule.** Text the Console shows the Product Owner, or sends to an agent, is
+cleaned of hidden characters by one rule: every character of Unicode category `Cc`, `Cf`, `Zl` or
+`Zp`, held in `scripts/lib/hidden_chars.py` and `console/web/hidden-chars.js`. Bidi overrides and
+isolates, zero-width marks, the soft hyphen, the byte-order mark, the interlinear annotation and the
+tag characters can hide or reorder what a reader sees, or smuggle an instruction an agent reads; no
+module keeps a private character list that could miss one. Each place keeps its own line-feed, tab,
+remove-or-refuse and length choices, and the server side cleans again whatever a Console script
+already cleaned. Terminal-only output (test-run and signal lines) keeps its own narrower cleaner.
 
 ## Beads data and privacy
 

@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-import unicodedata
 from typing import Any
+
+import hidden_chars
 
 AGENTS = ("claude", "codex")
 # Planner and Lead targets (console-agent-chat Decision 2, TASK-CAG-002): the recorded roles that take a
@@ -29,9 +30,6 @@ SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CONVERSATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-# Format characters (Unicode category Cf, as the Console's \p{Cf}) hide or reorder text; other
-# controls but line feed and tab are refused.
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 OUTCOMES = ("started", "queued", "unverified")
 
 
@@ -82,7 +80,8 @@ def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
     size = len(text.encode("utf-8"))
     if size > TEXT_MAX_BYTES:
         raise Refused("too_long", f"a message holds at most {TEXT_MAX_BYTES} bytes")
-    if any(unicodedata.category(char) == "Cf" for char in text) or CONTROL.search(text):
+    # Every hidden character (the one rule, hidden_chars) but line feed and tab is refused.
+    if hidden_chars.has_hidden(text, keep_newline=True, keep_tab=True):
         raise Refused("bad_field", "the message holds hidden or control characters")
     if text.lstrip()[:1] in ("!", "/"):
         raise Refused("command_prefix", "a message may not start with ! or /: the agent would run it as a command, not read it")

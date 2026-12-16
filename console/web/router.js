@@ -15,6 +15,7 @@
 //   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)
 //   #/planner/new[?q=<text>]  planner {new, q} (the "Neue Idee" form, prefilled by cleanPrefill(); TASK-CAX-002)
 //   #/plan/<change>[?tab=<tab>]  plan {change, tab} (the plan reader, a kebab-case change; TASK-CAX-004)
+//   #/ticket/<id>/changes/<bead>  changes {id, bead} (a result's changed files and diffs; TASK-CAX-005)
 // parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
 // are the route metadata of the shell: which parent section a route keeps selected.
 
@@ -61,7 +62,7 @@ export const BOTTOM_BAR = Object.freeze([
 
 /** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  board: 'features', ticket: 'features', plan: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
+  board: 'features', ticket: 'features', plan: 'features', changes: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
   agents: 'agents', session: 'agents', chat: 'chat', devices: 'devices', settings: 'settings', planner: 'planner', design: 'design', dashboard: 'dashboard',
 });
 
@@ -186,6 +187,12 @@ export function parseRoute(hash) {
   if (path === '/automation') return { view: 'automation', params: {} };
   if (path === '/design') return { view: 'design', params: {} };
   if (path === '/graph') return { view: 'graph', params: {} };
+  const changes = /^\/ticket\/([^/]+)\/changes\/([^/]+)$/.exec(path);
+  if (changes) {
+    const id = decoded(changes[1]);
+    const bead = decoded(changes[2]);
+    return BEAD_ID.test(id) && BEAD_ID.test(bead) ? { view: 'changes', params: { id, bead } } : { view: 'not-found', params: { path } };
+  }
   const ticket = /^\/ticket\/(.+)$/.exec(path);
   if (ticket) {
     const id = decoded(ticket[1]);

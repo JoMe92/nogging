@@ -14,7 +14,7 @@ exec python3 -I -B "$0" "$@"
 from __future__ import annotations
 
 import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
-import urllib.parse, urllib.request
+import concurrent.futures, urllib.parse, urllib.request
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,7 +146,7 @@ def run(*args, check=True, env=None, timeout=None, input=None):
     if input is not None:
         run_kwargs["input"] = input
     if _CALL_READS and args and args[0] == CFG.get("beads_command") and (len(args) < 2 or args[1] not in BD_READS):
-        forget_reads("beads", "bead_owners")
+        forget_reads("beads", "bead_owners", "worktree_integrity")
     result = subprocess.run(args, **run_kwargs)
     if check and result.returncode:
         raise ToolError(f"{' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
@@ -409,18 +409,40 @@ def recorded_worktree_lines():
             attention.append("missing recorded worktree")
     return lines, attention
 def worktree_integrity_diagnostics():
-    """Read-only half-checkout and abandoned-rebase-journal diagnostics."""
+    """Read-only half-checkout and abandoned-rebase-journal diagnostics, read once per
+    call scope: `doctor` and the `recover` section it runs share one reading."""
+    lines, attention = shared_read(("worktree_integrity",), _worktree_integrity_read)
+    return lines, attention
+def _classify_all(locations):
+    """Each location's integrity result (or its OSError/RuntimeError), in input order;
+    the statuses run on a bounded pool of at most the core count."""
+    def one(location):
+        try:
+            return classify_worktree_integrity(location)
+        except (OSError, RuntimeError) as exc:
+            return exc
+    if len(locations) < 3:
+        return [one(location) for location in locations]
+    # The first runs alone, so the shared upstream tree is resolved once before the pool.
+    first = one(locations[0])
+    workers = max(1, min(os.cpu_count() or 1, len(locations) - 1))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        return [first, *pool.map(one, locations[1:])]
+def _worktree_integrity_read():
     lines, attention = [], []
     owners = bead_owners()
+    candidates = []
     for record_path, record in worktree_records():
         if not isinstance(record, dict) or record.get("kind") != "implementation":
             continue
         location = record.get("path")
         if not isinstance(location, str) or not Path(location).is_dir():
             continue
-        try:
-            result = classify_worktree_integrity(location)
-        except (OSError, RuntimeError) as exc:
+        candidates.append((record_path, record, location))
+    results = _classify_all([location for _, _, location in candidates])
+    for (record_path, record, location), result in zip(candidates, results):
+        if isinstance(result, Exception):
+            exc = result
             lines.append(f"{record_path.name}: integrity check unavailable ({exc})")
             continue
         state = result["state"]
@@ -3156,6 +3178,26 @@ MIDOP_MARKERS = (
     ("CHERRY_PICK_HEAD", "cherry-pick in progress"),
     ("BISECT_LOG", "bisect in progress"),
 )
+def _linked_git_dirs(path):
+    """(git dir, common dir) of a worktree read from its `.git` file or directory without
+    a Git process, or None when the layout is not the plain one (Git then answers)."""
+    dot = path / ".git"
+    try:
+        if dot.is_dir():
+            return (dot, dot)
+        text = dot.read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gd = Path(text[len("gitdir:"):].strip())
+    gd = gd if gd.is_absolute() else (path / gd).resolve()
+    try:
+        common_text = (gd / "commondir").read_text().strip()
+    except OSError:
+        return (gd, gd) if (gd / "HEAD").exists() else None
+    common = Path(common_text)
+    return (gd, common if common.is_absolute() else (gd / common).resolve())
 def classify_worktree_integrity(path, upstream="origin/develop"):
     """Classify dirty paths that exactly reproduce the fetched upstream tree.
 
@@ -3166,15 +3208,20 @@ def classify_worktree_integrity(path, upstream="origin/develop"):
     def git(*args):
         return subprocess.run(["git", "-C", str(path), *args], text=False,
                               capture_output=True)
-    gd = git("rev-parse", "--git-dir")
-    if gd.returncode:
-        raise RuntimeError(f"cannot inspect worktree {path}")
-    ref = git("rev-parse", "--verify", f"{upstream}^{{tree}}")
-    if ref.returncode:
+    dirs = _linked_git_dirs(path)
+    if dirs is None:
+        gd = git("rev-parse", "--git-dir", "--git-common-dir")
+        if gd.returncode:
+            raise RuntimeError(f"cannot inspect worktree {path}")
+        found = [Path(os.fsdecode(x)) for x in gd.stdout.splitlines()[:2]]
+        dirs = tuple(x if x.is_absolute() else (path / x).resolve() for x in found)
+    git_dir_path, common = dirs[0], dirs[-1]
+    # The upstream tree is resolved once per repository per call scope.
+    def resolve():
+        ref = git("rev-parse", "--verify", f"{upstream}^{{tree}}")
+        return ref.returncode == 0
+    if not shared_read(("upstream_tree", str(common), upstream), resolve):
         raise RuntimeError(f"upstream ref {upstream} does not resolve in {path}")
-    git_dir_path = Path(os.fsdecode(gd.stdout.strip()))
-    if not git_dir_path.is_absolute():
-        git_dir_path = (path / git_dir_path).resolve()
     for marker, _reason in MIDOP_MARKERS:
         if (git_dir_path / marker).exists():
             return {"state": "operation-in-progress", "paths": [], "reproducible": [], "other": []}
@@ -3986,6 +4033,10 @@ def normalize_role(role):
     raise RuntimeError(
         f"--role must be 'lead', 'planning', 'specialist:<type>' or 'orchestrator', got {role!r}")
 def session_records(directory=None):
+    """The session store, decoded once per call scope; each caller gets its own copy."""
+    directory = directory if directory is not None else sessions_dir()
+    return shared_read(("sessions", str(directory)), lambda: _session_records_read(directory))
+def _session_records_read(directory):
     """Enumerate true session-record files only.
 
     Defaults to this checkout's store; the orchestrator supplies its main store.
@@ -4052,7 +4103,8 @@ def load_session(name):
     if not p.exists(): raise RuntimeError(f"no managed session named {name}")
     return p, json.loads(p.read_text())
 def write_session(path, rec):
-    forget_reads("orchestrator_live", "orchestrator_status", "bead_owners")
+    forget_reads("orchestrator_live", "orchestrator_status", "bead_owners", "sessions",
+                 "worktree_integrity")
     rec["updated_at"] = now()
     # Hook capture and lifecycle polling run in separate processes. Replace the
     # complete record so readers never see a truncated or half-written JSON file.
@@ -4310,7 +4362,7 @@ def validate_antigravity_guard(workdir):
                 raise ValueError("missing guard helper")
         hooks = json.loads((workdir / ".agents/hooks.json").read_text())
         expected = {"PreToolUse": [{"matcher": "*", "hooks": [
-            {"type": "command", "command": "python3 ../scripts/hooks/agy-guard", "timeout": 10}]}]}
+            {"type": "command", "command": "python3 -I -B ../scripts/hooks/agy-guard", "timeout": 10}]}]}
         expected_stop = {"Stop": [{"type": "command", "command":
             '[ -z "${NOGG_SESSION_NAME:-}" ] || NOGGING_ROOT="$NOGG_SESSION_ROOT" python3 ../scripts/nogg session emit turn_end',
             "timeout": 10}]}
@@ -7376,7 +7428,7 @@ def console_last_output(rec):
     path = str(canonical_sessions_dir() / f"{rec['name']}.log")
     text, cut = detail.read_log(path, 0, 8192)
     return detail.last_output_line(text, cut, redact, signals.scrub_secrets)
-def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
+def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn, rebuild_started=lambda: None):
     """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
     read-only watcher. herdr is reached only through an existing server whose
     socket matches its receipt; the receipt is read, never rewritten."""
@@ -7421,7 +7473,8 @@ def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
         classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
         fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
         herdr_target=herdr_target, known_panes=known_panes,
-        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output)
+        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output,
+        rebuild_started=rebuild_started)
     return watch.run(api, sources)
 def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
     """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
@@ -8796,6 +8849,27 @@ def console_plan_data(api, change, signals):
         return git("cat-file", "blob", f"{rev}:{path}", limit=limit)
     return plan.plan_data(change, plan.PlanSources(commit=commit, names=names, blob=blob,
                                                    redact=redact, scrub_secrets=signals.scrub_secrets))
+def console_diff_data(api, bead, signals):
+    """`nogg api diff <bead>` (TASK-CAX-005): the changed files of the Bead's work, read in the
+    canonical checkout from its worktree record's branch or its token commits on local `develop`.
+    Git runs read-only with a timeout and without optional locks; nothing is fetched or written."""
+    import console_api_diff as diff
+    home = ORCHESTRATOR_HOME
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+    def git(args, limit):
+        done = subprocess.run(["git", "-C", str(home), "--literal-pathspecs", *args], env=env,
+                              capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("git could not answer")
+        return done.stdout[:limit]
+    def branch(bead_id):
+        try:
+            allocation = json.loads((home / WORKTREE_STATE.relative_to(ROOT) / _bead_worktree_record(bead_id)).read_text())
+        except (OSError, ValueError):
+            return None
+        return allocation.get("branch") if isinstance(allocation, dict) and allocation.get("bead_id") == bead_id else None
+    return diff.diff_data(bead, diff.DiffSources(git=git, branch=branch, redact=redact,
+                                                 scrub_secrets=signals.scrub_secrets))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -9784,7 +9858,11 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                     if not live_names:
                         live_names.append(tmux_sessions())
                     return classify_session_detail(rec, live_names[0])
-                return classify_session_detail(rec)
+                # `watch`: one liveness read per rebuild, dropped when the next
+                # rebuild starts (TASK-AIN-001).
+                if not live_names:
+                    live_names.append(tmux_sessions())
+                return classify_session_detail(rec, live_names[0])
             except Exception:
                 return {"state": rec.get("state", "unknown"), "source": "record"}
         def signal_api(rec):
@@ -9793,7 +9871,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
             except Exception:
                 return None
         if verb == "watch":
-            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
+            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn,
+                                     rebuild_started=live_names.clear)
         data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
                                  redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
     elif verb == "routing":
@@ -9875,6 +9954,13 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
         except (RuntimeError, OSError, subprocess.SubprocessError):
             print(json.dumps(api.envelope(error={"code": "source_error", "message": "local develop could not be read"},
                                           now=now_fn), ensure_ascii=False))
+            return 1
+    elif verb == "diff":
+        import console_api_diff as diff
+        try:
+            data = console_diff_data(api, name, signals)
+        except (diff.InvalidBead, diff.NoWork, RuntimeError, OSError, subprocess.SubprocessError) as error:
+            print(json.dumps(api.envelope(error=diff.error_document(error), now=now_fn), ensure_ascii=False))
             return 1
     elif verb == "evidence":
         import console_api_evidence as results
@@ -18236,6 +18322,8 @@ def installer_artifacts():
     pending, backups = [], []
     for dirpath, dirnames, filenames in os.walk(ROOT):
         dirnames[:] = sorted(d for d in dirnames if d not in _UPSTREAM_PENDING_PRUNE)
+        if Path(dirpath) == ROOT / ".nogging" and "state" in dirnames:
+            dirnames.remove("state")   # runtime state, never an installed file
         for name in sorted(filenames):
             rel = (Path(dirpath) / name).relative_to(ROOT).as_posix()
             if name.endswith(".nogging-new"): pending.append(rel)
@@ -19391,7 +19479,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan")
+    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan; Bead id for diff")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
@@ -19845,7 +19933,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights", "work-record", "plan"):
+                                                  "graph", "health", "question", "insights", "work-record", "plan", "diff"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

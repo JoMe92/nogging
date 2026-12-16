@@ -14,11 +14,12 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
+
+import hidden_chars
 
 from console_api import record_open, session_entry as _session_entry
 from console_roadmap_plan import is_plan_record, order_section
@@ -113,19 +114,10 @@ class Sources:
 
 # --- text ---------------------------------------------------------------------------------
 
-_ASCII_CONTROLS = re.compile(r"[\x00-\x1f\x7f]")
-_ASCII_CONTROLS_KEEP_NL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f]")
-
-
 def _plain(value: str, keep_newlines: bool) -> str:
     """Drop control and invisible format characters (a name or an address can hide behind them)."""
     value = value.replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
-    if value.isascii():
-        # ASCII holds no format or separator character: only the controls go, one pass.
-        return (_ASCII_CONTROLS_KEEP_NL if keep_newlines else _ASCII_CONTROLS).sub("", value)
-    return "".join(ch for ch in value
-                   if (ch == "\n" and keep_newlines) or
-                   (unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp") and ch != "\x7f"))
+    return hidden_chars.clean(value, keep_newline=keep_newlines)
 
 
 def _guard(value: str, src: Sources) -> str:

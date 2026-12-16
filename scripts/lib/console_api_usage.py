@@ -20,10 +20,11 @@ source is `{"state": "unavailable", "error": "<code>"}` and never fails the verb
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
+
+import hidden_chars
 
 HARNESSES = (("claude", "Claude"), ("codex", "Codex"), ("pi", "Pi"), ("antigravity", "Antigravity"))
 NEEDS_SAMPLING = ("pi", "antigravity")
@@ -32,7 +33,6 @@ SAMPLE_COMMANDS = {"claude": "nogg usage install-statusline", "pi": "nogg usage 
                    "antigravity": "nogg usage --agent antigravity"}
 TOP_BEADS = 10
 WEEK_DAYS = 7
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
 STALE_REASONS = ("stale observation", "reset elapsed")
 
 
@@ -62,7 +62,7 @@ def observe_local(usage: Any, harness: str, stale_after: int, *, provider: str |
 def _text(value: Any, limit: int = 300) -> str | None:
     if not isinstance(value, str):
         return None
-    return " ".join(CONTROL.sub(" ", value[:limit * 4]).split())[:limit] or None
+    return " ".join(hidden_chars.clean(value[:limit * 4], replace=" ").split())[:limit] or None
 
 
 def _parse(value: Any) -> datetime | None:

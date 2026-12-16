@@ -161,6 +161,14 @@ next start — fresh, resumed, or after a tool switch — every agent runs
 | Crashed session record | `./scripts/nogg session reap` then `./scripts/nogg session cleanup` (or `session cleanup --reap`); a still-live session is untouched. See § "A crashed or stuck supervised session". |
 | Working tree mid-merge / mid-rebase | Finish or abort the operation before resuming; the sync timer skips while it is in progress. |
 
+What `doctor` and `recover` read once per call: the integrity of every implementation
+worktree on disk (the `recover` section of `doctor` reuses the reading), the upstream tree once
+per repository, and the session store; each caller gets its own copy. A worktree whose status
+lists nothing costs one `git status`; the statuses run on a pool of at most the core count and
+print in record order. The installer-leftover scan does not descend into `.nogging/state`. Their
+cost still grows with the implementation worktrees on disk: clean up merged ones
+(`./scripts/nogg worktree cleanup <record>`) when the checks slow down.
+
 ## A failed sync
 
 Sync exit status distinguishes a complete/intentional no-op pass (`0`), a

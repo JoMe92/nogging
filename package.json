@@ -1,6 +1,6 @@
 {
   "name": "nogg",
-  "version": "3.28.0",
+  "version": "3.29.0",
   "private": true,
   "description": "Structure for a team of agents: role boundaries, planning and Git-evidenced execution for Claude Code, Codex, Pi and Antigravity, built on OpenSpec and Beads.",
   "main": "bin/cli.js",
@@ -74,6 +74,8 @@
     "scripts/lib/console_api_health.py",
     "scripts/lib/console_api_release.py",
     "scripts/lib/console_api_plan.py",
+    "scripts/lib/console_api_diff.py",
+    "scripts/lib/hidden_chars.py",
     "scripts/lib/console_api_usage.py",
     "scripts/lib/console_api_chat.py",
     "scripts/lib/console_api_insights.py",
