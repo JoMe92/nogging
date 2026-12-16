@@ -19,6 +19,33 @@ import time
 from pathlib import Path
 
 
+def live_lead_names(h, ct, records, needed=True):
+    """The names of the Leads a release, rework or settings request counts as live: one rule for
+    the three. Fail closed: tmux lists nothing when its query fails, so a Lead counts as dead only
+    when its backend proves it gone. Unknown liveness holds its Bead and its room."""
+    leads = [rec for rec in records if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
+    if not leads or not needed:
+        return set()
+    found, unknown = h.session_liveness(leads)
+    return {rec.get("name") for rec in ct.live_leads(leads, found, unknown, h.loop_session_gone)}
+
+
+def lead_is_live(ct, live_names):
+    """The `live` fact of release, rework and settings: a live state and a name the rule kept."""
+    return lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names
+
+
+def lead_start_effects(h, ct):
+    """The launch and kickoff effects that start a Lead for release, rework and settings: through
+    this checkout's own `scripts/nogg session launch|kickoff`, so routing, usage admission and
+    the kickoff delivery are theirs."""
+    return {
+        "launch": lambda argv: _ticket_nogg_call(h, argv, ct.LAUNCH_TIMEOUT),
+        "kickoff": lambda name, message: _ticket_nogg_call(h, ["session", "kickoff", name, "--message", message],
+                                                           ct.KICKOFF_TIMEOUT).code == 0,
+    }
+
+
 def _scrubber(h, signals):
     """Secrets of the environment and of known shapes, e-mail addresses and the home path."""
     home = str(Path.home())
@@ -203,7 +230,7 @@ def console_ticket_command(h, args):
         if args.verb == "plan":
             data = console_ticket_plan(h, api, args.ticket, via, now_fn)
         elif args.verb == "release":
-            data = h.console_ticket_release(args.ticket, plan_commit, via, now_fn, args=args, grant=claimed.get("doc"))
+            data = console_ticket_release(h, args.ticket, plan_commit, via, now_fn, args=args, grant=claimed.get("doc"))
         elif args.verb == "create":
             data = console_ticket_create(h, args, claimed.get("doc"), via, now_fn)
         elif args.verb in ("move", "order"):
@@ -211,9 +238,9 @@ def console_ticket_command(h, args):
         elif args.verb in ("accept", "reject"):
             data = console_ticket_review(h, args, claimed.get("doc"), via, now_fn)
         elif args.verb == "rework":
-            data = h.console_ticket_rework(args.ticket, via, now_fn)
+            data = console_ticket_rework(h, args.ticket, via, now_fn)
         elif args.verb == "settings":
-            data = h.console_ticket_settings(args, claimed.get("doc"), via, now_fn)
+            data = console_ticket_settings(h, args, claimed.get("doc"), via, now_fn)
         elif args.verb == "roadmap":
             data = console_ticket_roadmap(h, api, args, claimed.get("doc"), via, records, now_fn)
         elif args.verb == "queue":
@@ -347,6 +374,101 @@ def _ticket_nogg_call(h, argv, timeout):
         return ct.LaunchResult(127, f"nogg could not be started: {exc}")
 
 
+def console_ticket_mapped_tasks(h, change):
+    """The task ids of `openspec/changes/<change>/tasks.md` on local `develop`."""
+    import console_api_tickets as tickets
+    if not isinstance(change, str) or not tickets.CHANGE_NAME.fullmatch(change):
+        return set()
+    try:
+        done = subprocess.run(["git", "-C", str(h.ORCHESTRATOR_HOME), "show",
+                               f"develop:openspec/changes/{change}/tasks.md"],
+                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    return {task["id"] for task in tickets.parse_tasks(done.stdout)} if done.returncode == 0 else set()
+
+
+def console_ticket_worker_base(h, change, plan_commit):
+    """The plan commit and task file as seen by Leads allocated from origin/develop."""
+    import planner_integration as integration
+    return integration.release_evidence(h.ORCHESTRATOR_HOME, change, plan_commit)
+
+
+def console_ticket_release_scope(h, args, grant, via):
+    """The reviewed scope of a release (console-product-workspace TASK-NCW-022): from the
+    Console's grant, which must hold it, or from the operator's `--tasks` (with `--access` and
+    `--max-leads` defaulting to the current settings). None keeps the operator's manual release."""
+    import console_ticket as ct
+    import console_ticket_grants as grants
+    import release_scope as rs
+    given = {name: getattr(args, name, None) for name in ("tasks", "access", "max_leads")}
+    given = {name: value for name, value in given.items() if value is not None}
+    if isinstance(given.get("tasks"), str):
+        try:
+            given["tasks"] = rs.parse_tasks(given["tasks"])
+        except rs.ScopeError as error:
+            raise ct.Refused(error.code, error.message) from None
+    fields = grants.bind_params(grant, given)
+    if via == "grant":
+        # The grant check compares the grant's plan commit with --plan-commit, so a grant without
+        # one and a call without the flag would match: a reviewed scope must name its plan.
+        if not getattr(args, "plan_commit", None):
+            raise ct.Refused("plan_commit_required", "a release from the Console needs the plan commit its confirmation "
+                             "showed; nothing was released")
+        if set(fields) != {"tasks", "access", "max_leads"}:
+            raise ct.Refused("scope_required", "a release from the Console needs the reviewed scope its confirmation "
+                             "showed: the tasks, the Lead access profile and the Lead cap; nothing was released")
+        return fields
+    if "tasks" not in fields:
+        if fields:
+            raise ct.Refused("scope_invalid", "--access and --max-leads confirm a scope: name its tasks with --tasks")
+        return None
+    console = h.CFG.get("console") if isinstance(h.CFG.get("console"), dict) else {}
+    fields.setdefault("access", ct.access_of(console, "lead_access"))
+    fields.setdefault("max_leads", ct.max_leads_of(console))
+    return fields
+
+
+def console_ticket_release(h, ticket, plan_commit, via, now_fn, args=None, grant=None):
+    """`nogg ticket release <id> [--plan-commit <sha>] [--tasks <ids>]` behind the gate
+    (console-tickets Decision 8): the link, the change on local `develop`, its Beads and the
+    ready list, read once the checkout-wide release lock is held; every Lead through this
+    checkout's own `scripts/nogg session launch|kickoff`, so routing, usage admission and the
+    kickoff delivery are theirs. A Console release carries its reviewed scope (TASK-NCW-022)."""
+    import console_ticket as ct
+    scope = console_ticket_release_scope(h, args, grant, via)
+    import session_signals as signals
+    import time as _time
+    started = _time.monotonic()
+    scrub = _scrubber(h, signals)
+    def read_facts():
+        bead = h.console_ticket_bead(ticket)
+        all_beads = h._ticket_bd_json("list", "--status", "all", "--limit", "0")
+        current = [rec for _, rec in h.session_records(h.canonical_sessions_dir())]
+        live_names = live_lead_names(h, ct, current)
+        console = h.CFG.get("console")
+        return ct.ReleaseFacts(
+            ticket=ticket, bead=bead, plan_commit=h.console_ticket_plan_commit,
+            worker_base=lambda change, commit: console_ticket_worker_base(h, change, commit),
+            mapped_tasks=lambda change: console_ticket_mapped_tasks(h, change),
+            change_beads=lambda change: [item for item in all_beads if ct.change_of(item) == change],
+            all_beads=lambda: all_beads,
+            ready={row.get("id") for row in h._ticket_bd_json("ready", "--limit", "0")},
+            records=current, console_config=console if isinstance(console, dict) else {}, now=now_fn(),
+            via=via, confirmed=plan_commit, scope=scope,
+            live=lead_is_live(ct, live_names))
+    effects = ct.ReleaseEffects(
+        **lead_start_effects(h, ct),
+        note=lambda text: _ticket_bd_write(h, ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        record=lambda doc: _ticket_bd_write(h, ticket, "--set-metadata",
+                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}", via=via),
+        default_kickoff=h._compose_kickoff_message,
+        exclusive=lambda: ct.exclusive_file(h.planning_locks() / "tickets" / "release.lock"),
+        elapsed=lambda: _time.monotonic() - started)
+    return ct.release_ticket(read_facts, effects, redact=scrub)
+
+
 def console_ticket_create(h, args, grant, via, now_fn):
     """`nogg ticket create` behind the gate (console-board-actions Decision 3): the fields from
     the grant (a command-line field must equal it) or from the operator's flags, the
@@ -464,6 +586,84 @@ def console_ticket_review(h, args, grant, via, now_fn):
         if args.verb == "accept":
             return review.accept_ticket(facts(), effects)
         return review.reject_ticket(facts(), note, effects, return_path)
+
+
+def console_ticket_rework(h, ticket, via, now_fn):
+    """`nogg ticket rework <id>` behind the gate (console-board-actions Decision 6): under the
+    checkout-wide release lock, one Beads read and the session records; then at most one rework
+    Bead for the latest rejection round (its description, with the Product Owner's note, only
+    through a private file) and one Lead on it within `console.max_leads`, through this
+    checkout's own `scripts/nogg session launch|kickoff`, as a release starts its Leads."""
+    import console_ticket as ct
+    import console_ticket_review as review
+    import session_signals as signals
+    scrub = _scrubber(h, signals)
+    actor = _ticket_actor(h, via)
+    run = lambda command: h._ticket_bd(*command)
+    def read_facts():
+        current = [rec for _, rec in h.session_records(h.canonical_sessions_dir())]
+        live_names = live_lead_names(h, ct, current)
+        console = h.CFG.get("console")
+        return review.ReworkFacts(
+            ticket=ticket, beads=h._ticket_bd_json("list", "--status", "all", "--limit", "0"), records=current,
+            via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
+            live=lead_is_live(ct, live_names))
+    verdicts = review.bd_effects(ticket, actor, run)
+    effects = review.ReworkEffects(
+        create=review.bd_rework_create(actor, run),
+        record=verdicts.record,
+        **lead_start_effects(h, ct),
+        note=lambda text: _ticket_bd_write(h, ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        default_kickoff=h._compose_kickoff_message,
+        exclusive=lambda: ct.exclusive_files(h.planning_locks() / "tickets" / "release.lock",
+                                             h.planning_locks() / "tickets" / ct.plan_lock_name(ticket),
+                                             h.planning_locks() / "tickets" / f"review-{ticket}.lock"))
+    return review.rework_ticket(read_facts, effects, redact=scrub)
+
+
+def console_ticket_settings(h, args, grant, via, now_fn):
+    """`nogg ticket settings` behind the gate (console-settings-and-polish Decision 3): the fields
+    from the grant (a command-line field must equal it) or the operator's flags, checked against
+    the `tier_overrides` rules; then, under the settings lock (and, for a Lead, the checkout-wide
+    release lock), one Beads read of the settings Beads and at most one settings Bead (its
+    description only through a private file) and one Lead on it within `console.max_leads`,
+    through this checkout's own `scripts/nogg session launch|kickoff`. Nothing here writes
+    `.nogging/config.json`, the model table, Git or docs/acceptance/."""
+    import console_ticket as ct
+    import console_ticket_settings as cs
+    import secrets
+    fields = cs.bind(grant, args, lambda: f"operator-{secrets.token_hex(12)}")
+    try:
+        request = cs.check_request(fields, h.MODEL_SELECTION_TIERS, h.MODEL_SELECTION_EFFORTS)
+    except cs.Refused as refused:
+        # A `bad_setting` names the field and the rule, never the rejected value; the message also
+        # passes the shared scrub, so the Console's error body never echoes a rejected input.
+        import session_signals as signals
+        refused.message = (signals.clean_excerpt(refused.message, h.redact, limit=300)
+                           or "the request breaks a settings rule")
+        raise
+    actor = _ticket_actor(h, via)
+    run = lambda command: h._ticket_bd(*command)
+    def read_facts():
+        current = [rec for _, rec in h.session_records(h.canonical_sessions_dir())]
+        live_names = live_lead_names(h, ct, current, request.start_lead)
+        console = h.CFG.get("console")
+        return cs.SettingsFacts(
+            overrides=h.CFG.get("tier_overrides", {}),
+            beads=h._ticket_bd_json("list", "--label", cs.SETTINGS_LABEL, "--status", "all", "--limit", "0"),
+            records=current, via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
+            live=lead_is_live(ct, live_names))
+    def exclusive(start_lead):
+        locks = [h.planning_locks() / "tickets" / "settings.lock"]
+        if start_lead:
+            locks.append(h.planning_locks() / "tickets" / "release.lock")
+        return ct.exclusive_files(*locks)
+    effects = cs.SettingsEffects(
+        create=cs.bd_create(actor, run),
+        note=lambda bead, text: _ticket_bd_write(h, bead, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
+        **lead_start_effects(h, ct),
+        exclusive=exclusive)
+    return cs.request_settings(request, read_facts, effects)
 
 
 def console_ticket_link(h, ticket, change, via, session):

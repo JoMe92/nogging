@@ -32,6 +32,40 @@ class TaskSizingImports(unittest.TestCase):
             self.assertNotIn(name, names)
 
 
+class LiveLeadRule(unittest.TestCase):
+    """The one rule release, rework and settings count live Leads by."""
+    def test_a_lead_of_unknown_liveness_counts_as_live(self):
+        import console_ticket as ct
+        import ticket_cli
+        from types import SimpleNamespace
+        state = sorted(ct.LIVE_STATES)[0]
+        records = [{"name": n, "role": "lead", "state": state} for n in ("alive", "unknown", "gone")]
+        records.append({"name": "planner", "role": "planner", "state": state})
+        asked = []
+        def liveness(leads):
+            asked.append([rec["name"] for rec in leads])
+            return {"alive"}, {"unknown"}
+        host = SimpleNamespace(session_liveness=liveness, loop_session_gone=lambda rec: True)
+        names = ticket_cli.live_lead_names(host, ct, records)
+        self.assertEqual(names, {"alive", "unknown"})
+        self.assertEqual(asked, [["alive", "unknown", "gone"]])
+        live = ticket_cli.lead_is_live(ct, names)
+        self.assertEqual([rec["name"] for rec in records if live(rec)], ["alive", "unknown"])
+        # settings without a Lead to start asks nothing
+        self.assertEqual(ticket_cli.live_lead_names(host, ct, records, needed=False), set())
+        self.assertEqual(len(asked), 1)
+
+    def test_release_rework_and_settings_share_the_rule(self):
+        import ast
+        tree = ast.parse((LIB / "ticket_cli.py").read_text())
+        uses = {fn.name for fn in tree.body if isinstance(fn, ast.FunctionDef)
+                for node in ast.walk(fn) if isinstance(node, ast.Name) and node.id == "live_lead_names"}
+        self.assertEqual(uses, {"console_ticket_release", "console_ticket_rework", "console_ticket_settings"})
+        self.assertNotIn("session_liveness", "".join(ast.get_source_segment((LIB / "ticket_cli.py").read_text(), fn)
+                                                      for fn in tree.body if isinstance(fn, ast.FunctionDef)
+                                                      and fn.name in uses))
+
+
 class MissingModule(unittest.TestCase):
     def test_ticket_names_the_missing_module_and_task_sizing_still_answers(self):
         with tempfile.TemporaryDirectory() as tmp:
