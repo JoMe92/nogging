@@ -8,6 +8,7 @@ import { button, card, emptyState, errorState, loadingState, panel } from '../co
 import { readJson, freshnessText } from '../ticket-read.js';
 import { evidenceSrc, safePrUrl, sizeLabel } from '../ticket-results.js';
 import { reviewCandidates, reviewEvidence } from '../workspace-review.js';
+import { changesHref } from '../diff-reader.js';
 import { message, relativeAgeText, statusMessage } from '../messages.js';
 
 const MAX_DETAILS = 20;
@@ -32,7 +33,9 @@ export function evidenceCard(ticket, evidence, onDefer, busy) {
     return card({ tag: 'li', nested: true, class: 'review-evidence-bead', 'data-bead': bead.id },
       el('h4', null, el('a', { href: `#/ticket/${encodeURIComponent(bead.id)}` }, bead.id),
       bead.pr ? [' · ', prUrl ? el('a', { href: prUrl, target: '_blank', rel: 'noopener noreferrer' }, `PR #${bead.pr.number}`) : `PR #${bead.pr.number}`,
-          ` · ${bead.pr.state || message('common.unknown')} · CI ${bead.pr.ci || message('common.unknown')}`] : ` · ${message('review.noPr')}`),
+          ` · ${bead.pr.state || message('common.unknown')} · CI ${bead.pr.ci || message('common.unknown')}`] : ` · ${message('review.noPr')}`,
+        changesHref(ticket.id, bead.id) ? [' · ', el('a', { class: 'review-changes', href: changesHref(ticket.id, bead.id), 'data-changes-link': '' },
+          message('changes.link'))] : null),
       bead.summary ? el('pre', { class: 'ticket-text review-summary', tabindex: '0', 'aria-label': `Summary of ${bead.id}` }, bead.summary)
         : el('p', { class: 'detail-none' }, message('review.noSummary')),
       bead.stages.length ? el('ul', { class: 'related-list review-stages' }, bead.stages.map((stage) =>
