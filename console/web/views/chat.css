@@ -93,6 +93,9 @@
 .chat-message-owner .chat-message-meta { justify-content: flex-end; color: inherit; }
 .chat-message-owner .chat-message-meta .chat-message-sender { color: inherit; }
 .chat-message-time.is-unavailable { font-style: italic; }
+/* TASK-CPX-006: a quiet centred day label, and a grouped follow-up sits close under its byline. */
+.chat-day { justify-self: center; padding: var(--space-1) var(--space-2); font-size: var(--type-1); color: var(--text-2); }
+.chat-message.is-grouped { margin-block-start: calc(var(--space-2) * -1); }
 /* TASK-CPX-003: a machine-made row is one quiet folded line that expands on tap; never an owner bubble. */
 .chat-message-system { justify-self: stretch; font-size: var(--type-1); color: var(--text-2); }
 .chat-system-toggle { display: flex; gap: var(--space-2); align-items: baseline; width: 100%; min-height: 44px; padding: var(--space-1) 0;

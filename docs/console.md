@@ -948,8 +948,13 @@ with Retry. The browser keeps at most 1000 messages; older or newer ones that
 leave it stay loadable from the same controls.
 
 Each message is a text-only bubble: your messages sit on one side, the agent's
-on the other, and each bubble names its sender and the time the transcript
-recorded it, shown in this browser's locale and time zone. A message whose
+on the other, and each bubble names its sender and the short time the transcript
+recorded it, in the Console's language and this browser's time zone; the full
+date and time is the time's accessible name. A day label (**Heute**,
+**Gestern** or a short date) precedes each local day's first message, and a
+message from the same sender within five minutes of the previous one shares
+its byline. Once the transcript's first message is loaded, a **Beginning of
+the conversation** marker precedes it. A message whose
 transcript row carries no usable time says **Time unavailable**; the Console
 never derives a time from file position or the clock. A labelled **Unread
 messages** divider sits before the first unread message. Above the transcript,
