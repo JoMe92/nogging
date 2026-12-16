@@ -55,6 +55,34 @@ test('root Chat shows a safe empty selection when no recorded orchestrator conve
   }
 });
 
+test('root Chat without an orchestrator lists recorded conversations as links and reads no transcript', async () => {
+  const view = getView('chat');
+  const oldFetch = globalThis.fetch;
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' } };
+  const calls = [];
+  globalThis.fetch = async (path) => {
+    calls.push(path);
+    return { ok: true, json: async () => ({ data: { groups: { orchestrator: [],
+      execution: [{ name: 'lead-one', role: 'lead', harness: 'claude', state: 'running' }] } } }) };
+  };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { default: '1' });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(textOf(container), /Kein Gespräch des Orchestration Agent ist aufgezeichnet/);
+    const links = findAll(container, (n) => n.tag === 'a' && String(n.getAttribute?.('href') ?? n.href ?? '') === '#/chat/lead-one');
+    assert.equal(links.length, 1);
+    assert.match(textOf(links[0]), /lead-one/);
+    assert.equal(globalThis.window.location.hash, '#/chat', 'stays on the root route');
+    assert.deepEqual(calls, ['/api/v1/sessions'], 'no chat read for the Lead');
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+    globalThis.window = oldWindow;
+  }
+});
+
 test('root Chat reports a session-list failure without probing guessed conversation names', async () => {
   const view = getView('chat');
   const oldFetch = globalThis.fetch;

@@ -261,7 +261,10 @@ agent, sends a message, or writes to a session. Sending is the separate Reply fl
 
 A link such as `#/chat/nogg-orchestrator-codex` continues to select that recorded conversation. It
 keeps Chat current in the navigation. If no recorded Orchestration Agent transcript is available,
-the page explains that there is no conversation to show and that it will not start a session. If the
+the page says so and, when the session list holds other recorded Planner or Lead conversations,
+lists them as links to their `#/chat/<name>` routes with the selector's labels and order. The landing
+reads no transcript for them, starts nothing and stays on the root route; with nothing recorded it
+explains that there is no conversation to show and that it will not start a session. If the
 session list cannot be read, it shows a safe empty state rather than treating the failure as an
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.

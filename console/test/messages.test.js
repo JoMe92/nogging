@@ -9,6 +9,8 @@ test('message lookup defaults to German, falls back to English, and interpolates
   assert.equal(message('chat.title', {}, 'en'), 'Conversation');
   assert.equal(message('cockpit.itemWaits', { count: 2, items: 'Einträge' }), '2 Einträge warten auf die Product Owner');
   assert.equal(message('chat.title', {}, 'missing-locale'), 'Conversation');
+  assert.match(message('chat.noOrchestrator'), /Kein Gespräch des Orchestration Agent/);
+  assert.match(message('chat.noOrchestrator', {}, 'en'), /No Orchestration Agent conversation is recorded/);
 });
 
 test('dynamic status codes resolve to plain localized words', () => {
