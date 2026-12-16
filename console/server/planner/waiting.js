@@ -42,12 +42,18 @@ function revisionOf(value) {
   return value;
 }
 
-function untilOf(value) {
+export const MAX_DEFER_MS = 7 * 24 * 60 * 60 * 1000;
+
+function untilOf(value, nowMs) {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string' || value.length > 64 || !Number.isFinite(Date.parse(value))) {
     throw new WaitingRefused(400, 'bad_request', 'a return time is an ISO time or null');
   }
-  return new Date(Date.parse(value)).toISOString();
+  const at = Date.parse(value);
+  if (at <= nowMs || at > nowMs + MAX_DEFER_MS) {
+    throw new WaitingRefused(400, 'bad_request', 'a return time lies after now and at most seven days ahead');
+  }
+  return new Date(at).toISOString();
 }
 
 const sizeOf = (entries) => Buffer.byteLength(JSON.stringify({ v: STATE_VERSION, entries }), 'utf8');
@@ -73,10 +79,14 @@ export function createWaiting(state, { now = Date.now } = {}) {
     list,
     /** Upsert one dismissal (until null) or deferral; it becomes the newest entry. */
     put(owner, { key, revision, until } = {}) {
-      const entry = { key: keyOf(key), revision: revisionOf(revision), until: untilOf(until), at: new Date(now()).toISOString() };
+      const nowMs = now();
+      const entry = { key: keyOf(key), revision: revisionOf(revision), until: untilOf(until, nowMs), at: new Date(nowMs).toISOString() };
       if (sizeOf([entry]) > MAX_BYTES) throw new WaitingRefused(413, 'too_large', 'the entry is too large');
-      const entries = list(owner).filter((e) => e.key !== entry.key);
+      let entries = list(owner).filter((e) => e.key !== entry.key);
       entries.push(entry);
+      const over = () => entries.length > MAX_ENTRIES || sizeOf(entries) > MAX_BYTES;
+      // Expired deferrals leave first, then the oldest entries.
+      if (over()) entries = entries.filter((e) => e === entry || e.until === null || !(Date.parse(e.until) <= nowMs));
       while (entries.length > MAX_ENTRIES || sizeOf(entries) > MAX_BYTES) entries.shift();
       return save(owner, entries);
     },

@@ -140,6 +140,12 @@ expect "$got" 200 "the paired device reads the draft"
 [[ -z "$(ls "$alpha/.nogging/state/console/grants" 2>/dev/null)" ]]
 echo "ok   - planner owner: a paired device resumes the same draft, and no ticket grant is written"
 
+before="$(call "$port" "$phone" GET /api/v1/planner/owner/waiting)"
+far="$(node -e 'console.log(new Date(Date.now() + 8 * 864e5).toISOString())')"
+expect "$(call "$port" "$phone" POST /api/v1/planner/owner/waiting/dismiss "{\"key\":\"far\",\"revision\":\"1\",\"until\":\"$far\"}")" 400 "a return time eight days ahead"
+[[ "$(call "$port" "$phone" GET /api/v1/planner/owner/waiting)" == "$before" ]]
+echo "ok   - planner owner: a deferral beyond seven days is refused and the record is unchanged"
+
 tablet="$work/tablet.jar"
 login "$alpha" "$port" "$tablet"
 expect "$(call "$port" "$tablet" POST /api/v1/planner/owner/pair "{\"code\":\"$code\"}")" 401 "a used code again"
