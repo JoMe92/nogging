@@ -98,3 +98,20 @@ test('no listed server module or Console script defines its own hidden-character
     assert.match(readFileSync(join(REPO_DIR, path), 'utf8'), /\\x[01]f|\\x00|\\u00/i, path);
   }
 });
+
+test('the shared fixture: every hidden character is cleaned or refused by the server modules', () => {
+  const fixture = JSON.parse(readFileSync(join(REPO_DIR, 'scripts/fixtures/hidden-chars/cases.json'), 'utf8'));
+  for (const ch of fixture.hidden) {
+    const name = ch.codePointAt(0).toString(16);
+    assert.equal(cleanTitle(`a${ch}b`), 'a b', name);
+    assert.equal(cleanLabel(`a${ch}b`), 'a b', name);
+    assert.equal(cleanExtracted(`a${ch}b`), 'ab', name);
+    assert.equal(automationFields.reason(`a${ch}b`), false, name);
+    assert.throws(() => checkName(`a${ch}.txt`), undefined, name);
+    assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: `a${ch}b` }), 'ticket.reject').ok, false, name);
+  }
+  for (const ch of fixture.visible.filter((c) => c !== ' ' && c !== '\u00a0')) {
+    assert.equal(cleanTitle(`a${ch}b`), `a${ch}b`);
+    assert.equal(automationFields.reason(`a${ch}b`), true);
+  }
+});
