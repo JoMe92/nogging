@@ -10,6 +10,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -700,6 +701,133 @@ class LazyImportTests(unittest.TestCase):
             self.assertEqual(lines[1], str(lib / "bead_context.py"))
             self.assertIn("no_such_library_module", lines[2])
             self.assertEqual(list((copy / "lib").rglob("__pycache__")), [])  # the harness compiles nogg itself
+
+
+
+class ReaderTests(unittest.TestCase):
+    """The Console's reader (architecture-improvements-12 Decision 1), against a stand-in script."""
+
+    LAUNCHER = str(Path(__file__).resolve().parent / "nogg_launch.py")
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.mkdir(os.path.join(self.dir, "lib"))
+        self.script = os.path.join(self.dir, "nogg")
+        self.cfg = os.path.join(self.dir, "config.json")
+        self.write_script('import json, os, sys\n'
+                          'print(json.dumps({"argv": sys.argv[1:], "cfg": open(os.environ["CFG"]).read()}))\n')
+        Path(self.cfg).write_text("one")
+
+    def write_script(self, text):
+        Path(self.script).write_text(text)
+
+    def start(self, env=None):
+        import subprocess
+        environ = {k: v for k, v in os.environ.items() if k not in ("NOGG_SESSION_AUTHORITY", "CODEX_SANDBOX")}
+        environ.update(CFG=self.cfg, **(env or {}))
+        proc = subprocess.Popen([sys.executable, "-I", "-B", self.LAUNCHER, "--reader", self.script],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environ)
+        self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdin.close(), proc.stdout.close(), proc.stderr.close()))
+        return proc
+
+    def ask(self, proc, argv, ident=1, deadline_ms=10_000, max_bytes=100_000, raw=None):
+        import json
+        line = raw if raw is not None else json.dumps({"id": ident, "argv": argv, "deadline_ms": deadline_ms,
+                                                       "max_bytes": max_bytes}).encode()
+        proc.stdin.write(line + b"\n")
+        proc.stdin.flush()
+        header = json.loads(proc.stdout.readline())
+        return header, proc.stdout.read(header["length"])
+
+    def test_two_requests_run_the_module_body_twice_and_see_a_config_change(self):
+        import json
+        proc = self.start()
+        header, out = self.ask(proc, ["api", "version"])
+        self.assertEqual((header["id"], header["status"], header["error"]), (1, 0, None))
+        self.assertEqual(json.loads(out), {"argv": ["api", "version"], "cfg": "one"})
+        Path(self.cfg).write_text("two")
+        header, out = self.ask(proc, ["api", "tickets", "--all"], ident=2)
+        self.assertEqual(json.loads(out), {"argv": ["api", "tickets", "--all"], "cfg": "two"})
+
+    def test_exit_status_is_passed_through(self):
+        self.write_script('import sys\nprint("x")\nsys.exit(3)\n')
+        header, out = self.ask(self.start(), ["api", "health"])
+        self.assertEqual((header["status"], header["error"], out), (3, None, b"x\n"))
+
+    def test_output_past_the_cap_ends_the_child_as_too_large(self):
+        self.write_script('import sys, time\nsys.stdout.write("x" * 5000)\nsys.stdout.flush()\ntime.sleep(30)\n')
+        started = time.monotonic()
+        header, out = self.ask(self.start(), ["api", "graph"], max_bytes=1000)
+        self.assertEqual((header["error"], out), ("output_too_large", b""))
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_a_child_past_its_deadline_is_ended_with_its_process_group(self):
+        marker = os.path.join(self.dir, "grandchild.pid")
+        self.write_script('import os, subprocess, sys, time\n'
+                          f'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])\n'
+                          f'open({marker!r}, "w").write(str(p.pid))\n'
+                          'time.sleep(30)\n')
+        header, out = self.ask(self.start(), ["api", "sessions"], deadline_ms=1000)
+        self.assertEqual(header["error"], "timeout")
+        pid = int(Path(marker).read_text())
+        for _ in range(50):
+            try:
+                if Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] == "Z":
+                    break  # killed, not yet reaped by whoever inherited it
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the grandchild outlived the deadline")
+
+    def test_refusals_happen_without_a_fork(self):
+        marker = os.path.join(self.dir, "ran")
+        self.write_script(f'open({marker!r}, "a").write("x")\n')
+        proc = self.start()
+        for ident, argv in enumerate((["api", "caller"], ["api", "watch"], ["ticket", "create"],
+                                      ["planner", "turn"], ["api"], ["api", "version\0"]), 1):
+            header, _ = self.ask(proc, argv, ident=ident)
+            self.assertEqual((header["id"], header["error"]), (ident, "refused"), argv)
+        header, _ = self.ask(proc, None, raw=b'{"id": 9, "argv": ["api", "version"], "x": "' + b"y" * 70_000 + b'"}')
+        self.assertEqual((header["id"], header["error"]), (None, "refused"))
+        header, _ = self.ask(proc, ["api", "version"], ident=10)
+        self.assertEqual((header["id"], header["error"]), (10, None), "the reader keeps serving")
+        self.assertEqual(Path(marker).read_text(), "x", "only the one served read ran the script")
+
+    def test_a_changed_script_is_compiled_again(self):
+        proc = self.start()
+        self.assertIn(b'"cfg"', self.ask(proc, ["api", "version"])[1])
+        self.write_script('print("changed")\n')
+        self.assertEqual(self.ask(proc, ["api", "version"], ident=2)[1], b"changed\n")
+
+    def test_nothing_is_cached(self):
+        Path(self.dir, "lib", "helper.py").write_text("VALUE = 'h'\n")
+        self.write_script('import sys, os\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), "lib"))\n'
+                          'import helper\nprint(helper.VALUE)\n')
+        cache = os.path.join(self.dir, "cache")
+        os.mkdir(cache, 0o700)
+        proc = self.start({"NOGGING_BYTECODE_DIR": cache, "XDG_STATE_HOME": os.path.join(self.dir, "state")})
+        self.assertEqual(self.ask(proc, ["api", "version"])[1], b"h\n")
+        found = [os.path.join(r, n) for r, ds, fs in os.walk(self.dir) for n in ds + fs if "__pycache__" in n or n.endswith(".marshal")]
+        self.assertEqual(found, [])
+        self.assertEqual(os.listdir(cache), [])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "state")))
+
+    def test_a_restricted_environment_refuses_to_start_a_reader(self):
+        for env in ({"NOGG_SESSION_AUTHORITY": "restricted"}, {"CODEX_SANDBOX": "seatbelt"}):
+            proc = self.start(env)
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=10), 2)
+            self.assertIn(b"not started", proc.stderr.read())
+
+    def test_the_verb_list_matches_the_console(self):
+        sys.path.insert(0, os.path.dirname(self.LAUNCHER))
+        import re
+        import nogg_reader
+        source = (Path(self.LAUNCHER).parents[2] / "console" / "server" / "nogg-client.js").read_text()
+        verbs = set(re.findall(r"'([a-z-]+)'", re.search(r"export const API_VERBS = Object.freeze\(\[(.*?)\]", source).group(1)))
+        self.assertEqual(nogg_reader.READ_VERBS, verbs - {"caller", "watch"})
 
 
 if __name__ == "__main__":
