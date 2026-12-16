@@ -421,11 +421,25 @@ def load_code(path, source, env=os.environ):
     return cached_code(path, source, "nogg", CODE_PATTERN, CODE_LIMIT, env)
 
 
+# Library code the Console's reader compiled before forking this read, by path
+# (architecture-improvements-14 Decision 2); empty outside a reader's child.
+INHERITED = {}
+
+
+def inherited_code(path):
+    """The reader's code object for the library module at `path`, or None."""
+    return INHERITED.get(path)
+
+
 class LibLoader(importlib.machinery.SourceFileLoader):
-    """Loads a scripts/lib module from the launcher's cache; writes no __pycache__."""
+    """Loads a scripts/lib module from the reader's inherited code or the launcher's cache;
+    writes no __pycache__."""
 
     def get_code(self, fullname):
         path = self.get_filename(fullname)
+        code = inherited_code(path)
+        if code is not None:
+            return code
         return cached_code(path, self.get_data(path), "lib", LIB_PATTERN, LIB_LIMIT)
 
 

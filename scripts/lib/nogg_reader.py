@@ -15,6 +15,14 @@ holds (no socket, file or port). Only the `api` read verbs in READ_VERBS are ser
 (`caller` and `watch` never); anything else is refused without a fork. The compiled code
 lives only in memory: nothing is read from or written to a cache or a `__pycache__`. A
 restricted or sandboxed environment does not start a reader at all.
+
+Library code (architecture-improvements-14 Decision 2): the non-test modules of the script's
+`lib` directory are compiled once at start, in memory only, and before each fork every one is
+checked by its identity; a changed one is compiled again, one that fails to compile is left to
+the child, which compiles it from source as before. The child takes the inherited code object
+through the launcher's finder and scripts/nogg's own loader. A failed pipe or fork refuses only
+that read. A read's process group is ended while the exited child is still unreaped, so its
+process ID cannot have been reused by then.
 """
 import json, os, select, signal, sys, time, traceback
 
@@ -34,7 +42,7 @@ DRAIN_SECONDS = 0.5
 
 def identity(path):
     info = os.stat(path)
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def check(request):
@@ -57,11 +65,40 @@ def check(request):
 
 
 class Reader:
-    def __init__(self, launcher, path, out=1, clock=time.monotonic):
-        self.launcher, self.path, self.out, self.clock = launcher, path, out, clock
+    def __init__(self, launcher, path, out=1, clock=time.monotonic, fork=os.fork):
+        self.launcher, self.path, self.out, self.clock, self.forker = launcher, path, out, clock, fork
         self.code, self.ident = None, None
         self.queue, self.children = [], {}
         self.compiles = 0
+        self.modules = {}  # library path -> (identity, code object)
+
+    def library(self):
+        """The library modules' code by path (its own and its resolved form), each compiled
+        again when its identity changed; one that cannot be read or compiled is left out."""
+        lib = os.path.join(os.path.dirname(self.path), "lib")
+        try:
+            names = sorted(n for n in os.listdir(lib) if n.endswith(".py") and not n.endswith("_test.py"))
+            real = os.path.realpath(lib)
+        except OSError:
+            names, real = [], lib
+        modules, codes = {}, {}
+        for name in names:
+            path = os.path.join(lib, name)
+            try:
+                now = identity(path)
+                known = self.modules.get(path)
+                if known is None or known[0] != now:
+                    with open(path, "rb") as handle:
+                        source = handle.read()
+                    if identity(path) != now:
+                        continue  # changed while read: the child compiles it
+                    known = (now, compile(source, path, "exec", dont_inherit=True))
+            except (OSError, SyntaxError, ValueError):
+                continue
+            modules[path] = known
+            codes[path] = codes[os.path.join(real, name)] = known[1]
+        self.modules = modules
+        return codes
 
     def compiled(self):
         """The code object, compiled again from source when the script's identity changed."""
@@ -102,8 +139,19 @@ class Reader:
         except (OSError, SyntaxError, ValueError) as exc:
             self.answer(ident, error="refused", output=f"cannot compile: {exc}".encode())
             return
-        read, write = os.pipe()
-        pid = os.fork()
+        self.launcher.INHERITED = self.library()
+        try:
+            read, write = os.pipe()
+        except OSError as exc:
+            self.answer(ident, error="refused", output=f"cannot start the read: {exc}".encode())
+            return
+        try:
+            pid = self.forker()
+        except OSError as exc:
+            os.close(read)
+            os.close(write)
+            self.answer(ident, error="refused", output=f"cannot start the read: {exc}".encode())
+            return
         if pid == 0:  # the child: never returns
             try:
                 os.close(read)
@@ -118,7 +166,7 @@ class Reader:
         os.close(write)
         os.set_blocking(read, False)
         self.children[read] = {"id": ident, "pid": pid, "chunks": [], "size": 0, "cap": cap,
-                               "deadline": deadline, "status": None, "error": None,
+                               "deadline": deadline, "error": None,
                                "drain": None}
 
     def end_group(self, entry):
@@ -130,10 +178,11 @@ class Reader:
     def finish(self, fd):
         entry = self.children.pop(fd)
         os.close(fd)
-        if entry["status"] is None:
-            entry["status"] = reap(entry["pid"], block=True)
+        exited(entry["pid"], block=True)  # not reaped: its process ID stays reserved
+        self.end_group(entry)  # whatever it started goes with it
+        status = reap(entry["pid"], block=True)
         output = b"" if entry["error"] else b"".join(entry["chunks"])
-        self.answer(entry["id"], status=entry["status"], error=entry["error"], output=output)
+        self.answer(entry["id"], status=status, error=entry["error"], output=output)
 
     def fail(self, fd, error):
         entry = self.children[fd]
@@ -161,10 +210,8 @@ class Reader:
         """Reap ended children, end those past their deadline, finish drained ones."""
         now = self.clock()
         for fd, entry in list(self.children.items()):
-            if entry["status"] is None:
-                status = reap(entry["pid"])
-                if status is not None:
-                    entry["status"], entry["drain"] = status, now + DRAIN_SECONDS
+            if entry["drain"] is None and exited(entry["pid"]):
+                entry["drain"] = now + DRAIN_SECONDS
             if entry["drain"] is not None and now >= entry["drain"]:
                 self.finish(fd)  # something the child started still holds the pipe
             elif now >= entry["deadline"]:
@@ -205,7 +252,15 @@ class Reader:
         return 0
 
 
-def reap(pid, block=False):
+def exited(pid, block=False):
+    """Whether the child has ended, without reaping it."""
+    try:
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | (0 if block else os.WNOHANG)) is not None
+    except ChildProcessError:
+        return True
+
+
+def reap(pid, block=True):
     """The child's exit status as a direct call reports it, or None while it runs."""
     try:
         done, status = os.waitpid(pid, 0 if block else os.WNOHANG)
@@ -227,6 +282,7 @@ def child(launcher, code, path, argv, write):
     os.close(devnull)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     status = 0
+    sys.modules.setdefault("nogg_launch", launcher)  # scripts/nogg's loader finds the inherited code
     try:
         launcher.install_finder(path)
         launcher.skip_absent_catalogs()
@@ -265,6 +321,7 @@ def main(launcher, path, env=os.environ):
     signal.signal(signal.SIGTERM, stop)
     try:
         reader.compiled()
+        reader.library()
     except (OSError, SyntaxError, ValueError) as exc:
         print(f"nogg reader: cannot compile {path}: {exc}", file=sys.stderr)
         return 1
