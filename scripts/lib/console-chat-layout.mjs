@@ -1,6 +1,6 @@
 // TASK-CCC-002: render the real Chat panel with the real Console stylesheets in a headless Chromium,
 // over the DevTools protocol, at each given phone size. It checks that no jump row sits above the
-// transcript, that Zum Anfang is in the compact header, and that the small round latest control is
+// transcript, that Zum Anfang is in the compact header, and that the latest pill is
 // hidden at the bottom, shown away from it inside the pane and the viewport, never over a bubble,
 // and that it reaches the latest message without moving the read cursor. A PNG of each size, taken
 // while the reader is away from the bottom, is written to the shots directory.
@@ -61,6 +61,8 @@ try {
   const latest = document.querySelector('.chat-jump-latest');
   const shown = () => !latest.hidden && latest.getBoundingClientRect().width > 0;
   const out = { atBottomHidden: !shown() };
+  // TASK-CPY-002: the reader's own scroll (a wheel first) unpins; a programmatic one would not.
+  pane.dispatchEvent(new Event('wheel'));
   pane.scrollTop = Math.floor((pane.scrollHeight - pane.clientHeight) / 2);
   pane.dispatchEvent(new Event('scroll'));
   await frame();
@@ -152,8 +154,8 @@ try {
       send: [Math.round(s.top), Math.round(s.bottom)], sendInView: s.top >= 0 && s.bottom <= innerHeight && s.right <= innerWidth,
       pane: Math.round(box(pane).height), dock: Math.round(box(dock).height), row: Math.round(box(row).height) };
   }
-  // TASK-CPX-002: a phone opens a conversation read up to 28 of 40; the divider is in the pane, the
-  // read cursor has not passed what was shown, and both read controls are 44 px targets.
+  // TASK-CPY-002: a phone opens a conversation read up to 28 of 40 at the newest message; the divider
+  // stays in the transcript, the read cursor has not passed what was shown, and mark read is 44 px.
   const phone = createChatPanel({ identity, readCursor: 28, isPhone: () => true });
   panel.node.replaceWith(phone.node);
   phone.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: 40, floor: 1 });
@@ -163,7 +165,8 @@ try {
   const dr = divider && box(divider);
   const mark = divider?.querySelector('.ds-btn');
   const phoneLatest = phone.node.querySelector('.chat-jump-latest');
-  out.open = { divider: Boolean(dr), inPane: Boolean(dr) && dr.top >= pr.top && dr.bottom <= pr.bottom, cursor: phone.cursor,
+  out.open = { divider: Boolean(dr), atEnd: phone.pane.scrollTop + phone.pane.clientHeight >= phone.pane.scrollHeight - 3,
+    pinned: phone.pinned, cursor: phone.cursor,
     mark: mark ? [Math.round(box(mark).width), Math.round(box(mark).height)] : null,
     latest: [Math.round(box(phoneLatest).width), Math.round(box(phoneLatest).height)] };
   out.sends = sends.filter((u) => !u.includes('/chat-voice/status'));
@@ -250,13 +253,12 @@ async function main() {
       assert.equal(r.error, undefined, r.error);
       assert.equal(r.rowInPanel, 0, 'no jump row above the transcript');
       const o = r.open;
-      assert.ok(o.divider && o.inPane && o.cursor < 40, `a phone open shows the divider in the pane and reads nothing unseen at ${size}: ${JSON.stringify(o)}`);
+      assert.ok(o.divider && o.atEnd && o.pinned && o.cursor < 40, `a phone open lands at the newest message, keeps the divider and reads nothing unseen at ${size}: ${JSON.stringify(o)}`);
       assert.ok(o.mark && o.mark[0] >= 44 && o.mark[1] >= 44, `mark read is a 44 px target at ${size}: ${JSON.stringify(o)}`);
-      assert.ok(o.latest[0] >= 44 && o.latest[1] >= 44, `the latest control is a 44 px target at ${size}: ${JSON.stringify(o)}`);
       assert.equal(r.startInHeader, 1, 'Zum Anfang is in the compact header');
       assert.ok(r.atBottomHidden, 'at the bottom the latest control is hidden');
       assert.ok(r.awayShown && r.inPane && r.inViewport, `away from the bottom it shows, reachable, in the pane: ${JSON.stringify(r)}`);
-      assert.ok(r.size[0] === r.size[1] && r.size[0] >= 44 && r.size[0] <= 48 && r.round === '50%', `small and round: ${JSON.stringify(r)}`);
+      assert.ok(r.size[0] >= 44 && r.size[1] >= 44 && r.size[1] <= 48 && r.round === '999px', `a 44 px pill: ${JSON.stringify(r)}`);
       assert.ok(r.widest > 0.6, `bubbles carry rendered text, so the overlap check means something: ${JSON.stringify(r)}`);
       // TASK-CPX-004: the latest control floats over the content's end corner (no reserved gutter).
       assert.ok(r.headerHeight <= 52, `the header is one row at ${size}: ${JSON.stringify(r)}`);

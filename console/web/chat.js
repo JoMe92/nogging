@@ -227,6 +227,9 @@ function messageNode(message, agent, unread, clock, grouped = false) {
  * with its data; history and gap recovery use it (TASK-CCU-004). The unread cursor never advances
  * past a range that is known to be missing.
  */
+/** TASK-CPY-002: how long after a wheel, touch, key or scrollbar press a scroll counts as the reader's own. */
+const READER_SCROLL_MS = 1000;
+
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
   loadPage = null, clock = {}, canReply = false }) {
   let cursor = readCursor;
@@ -254,7 +257,11 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let pendings = [];
   let dividerAfter = readCursor;
   let openTarget = null;
-  let openAtDivider = false;
+  // TASK-CPY-002: the reader's own state. True after an open, a return, a jump to the latest and a
+  // scroll by the reader that ends at the newest message; false after the reader's scroll ends above.
+  let pinned = true;
+  let readerAt = -Infinity;
+  const readerScrolling = () => Date.now() - readerAt < READER_SCROLL_MS;
   const history = createChatHistory({ safeText: safeChatText });
   const unread = el('p', { class: 'chat-unread', role: 'status', 'aria-live': 'polite' });
   const historyStatus = el('p', { class: 'chat-history-status', role: 'status', 'aria-live': 'polite' });
@@ -270,12 +277,11 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   // a small round button in a corner the pane reserves for it, shown only away from the bottom.
   const jumpStatus = el('p', { class: 'chat-jump-status', role: 'status', 'aria-live': 'polite' });
   const jumpStart = button({ label: msg('chat.jumpStart'), variant: 'quiet', disabled: true, class: 'chat-jump-start', on: { click: () => jump('start') } });
-  const latestCount = el('span', { class: 'chat-jump-count', 'aria-hidden': 'true', hidden: true });
-  const jumpLatest = button({ label: el('span', { 'aria-hidden': 'true' }, '\u2193'), variant: 'quiet', disabled: true,
+  const latestText = el('span', { class: 'chat-jump-text', 'aria-hidden': 'true' }, '\u2193');
+  const jumpLatest = button({ label: latestText, variant: 'quiet', disabled: true,
     class: 'chat-jump-latest', 'aria-label': msg('chat.jumpLatest'), title: msg('chat.jumpLatest'), hidden: true,
     on: { click: () => jump('latest') } });
   const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpStatus);
-  jumpLatest.appendChild(latestCount);
   pane.appendChild(list);
   const paneWrap = el('div', { class: 'chat-pane-wrap' }, pane, jumpLatest);
   // The transcript is the panel; unread controls live at the unread divider inside the messages.
@@ -332,14 +338,15 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     }).length;
   }
 
-  /** Show the floating latest control only while there are messages and the reader is above the end;
-   * it carries the number of unread messages below the visible area, also in its accessible name. */
+  /** Show the latest pill only while there are messages and the reader is above the end; it reads
+   * "N neue Nachrichten ↓" with unseen messages below, "↓" otherwise (accessible name as before). */
   function syncLatest() {
     if (!history.messages.length || chatAtBottom(pane)) jumpLatest.setAttribute('hidden', '');
     else jumpLatest.removeAttribute('hidden');
     const count = unreadBelow();
-    latestCount.textContent = count ? String(count) : '';
-    if (count) latestCount.removeAttribute('hidden'); else latestCount.setAttribute('hidden', '');
+    latestText.textContent = count
+      ? msg('chat.jumpLatestPill', { count, messages: msg(count === 1 ? 'chat.newMessage' : 'chat.newMessages') }) : '\u2193';
+    if (count) jumpLatest.classList?.add?.('has-count'); else jumpLatest.classList?.remove?.('has-count');
     const name = count ? msg('chat.jumpLatestCount', { count, messages: msg(count === 1 ? 'chat.newMessage' : 'chat.newMessages') })
       : msg('chat.jumpLatest');
     jumpLatest.setAttribute('aria-label', name);
@@ -360,17 +367,14 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     jumpStatus.textContent = reached
       ? (where === 'start' ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
       : msg('chat.jumpLatestFailed');
+    if (where === 'latest') pinned = true;
     if (where === 'latest' && reached) readSeen();
     syncLatest();
   }
 
-  /** The open position: the end, or (phone, an unread run taller than the pane) the unread divider near the top. */
+  /** TASK-CPY-002: the open position is the newest message on every width. */
   function alignLatest() {
-    const end = scrollEnd();
-    const marker = openAtDivider && openTarget && listChildren().find((child) => child === openTarget);
-    const box = marker && rectOf(pane);
-    const r = box && rectOf(marker);
-    pane.scrollTop = r ? Math.min(end, Math.max(0, (pane.scrollTop ?? 0) + r.top - box.top - 8)) : end;
+    pane.scrollTop = scrollEnd();
   }
 
   function cancelAlignment() {
@@ -444,7 +448,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     onRead(cursor);
     if (!isPhone() || !history.messages.some((message) => message.cursor > cursor)) dividerAfter = cursor;
     paint();
-    pane.scrollTop = wasAtBottom ? scrollEnd() : before;
+    pane.scrollTop = wasAtBottom || pinned ? scrollEnd() : before;
   }
 
   function pageButton(label, onClick) {
@@ -575,6 +579,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!clean || !['started', 'queued', 'unverified'].includes(result)) return;
     pendings.push({ text: clean, state: result === 'unverified' ? 'unconfirmed' : 'pending' });
     cancelAlignment();
+    pinned = true;
     paint();
     painted = shown();
     const end = scrollEnd();
@@ -589,7 +594,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   function apply(data) {
     if (!data || !Array.isArray(data.messages)) return;
     const before = pane.scrollTop ?? 0;
-    const wasAtBottom = loaded && chatAtBottom(pane);
     const known = history.messages.length;
     const lastKnown = history.messages.at(-1)?.cursor ?? -1;
     if (Number.isSafeInteger(data.cursor) && data.cursor >= 0) {
@@ -608,27 +612,23 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else if (view !== painted) paint();
     painted = view;
     if (!loaded) {
-      openAtDivider = isPhone() && tallerThanPane();
+      pinned = true;
       alignLatest();
       alignAfterLayout();
       loaded = true;
       onRead(cursor);
-    } else if (messages.length !== known && wasAtBottom && isPhone()) {
-      follow(pane.scrollHeight);
+    } else if (pinned && messages.length !== known) {
+      // TASK-CPY-002: a pinned reader follows new messages on every width.
+      follow(scrollEnd());
       readSeen();
+    } else if (pinned) {
+      if (!alignmentPending) pane.scrollTop = scrollEnd();
     } else {
       pane.scrollTop = before;
     }
     syncLatest();
   }
 
-  /** Whether the unread run, from the divider to the end, is taller than the pane. */
-  function tallerThanPane() {
-    const box = rectOf(pane);
-    const top = openTarget && rectOf(openTarget);
-    const last = rectOf(messageNodes().at(-1));
-    return Boolean(box && top && last && last.bottom - top.top > box.bottom - box.top);
-  }
 
   /** Read one page for `range` (null: the older end); the reading position stays where it was. */
   async function readPage(range) {
@@ -650,7 +650,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     } finally {
       paging = false;
       paint({ rebuild: true });
-      if (range === null) pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - fromBottom);
+      if (pinned) pane.scrollTop = scrollEnd();
+      else if (range === null) pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - fromBottom);
       syncLatest();
     }
   }
@@ -671,21 +672,32 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const onPaneScroll = () => {
     if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
     scrollIntent = false;
+    // Programmatic scrolls never unpin; only the reader's own scroll ending above the end does.
+    if (chatAtBottom(pane)) pinned = true;
+    else if (readerScrolling()) pinned = false;
     readSeen();
     syncLatest();
   };
-  const onScrollIntent = () => { if (alignmentPending) scrollIntent = true; };
+  const onScrollIntent = () => { readerAt = Date.now(); if (alignmentPending) scrollIntent = true; };
   const onPaneKeyDown = (event) => {
     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) onScrollIntent();
   };
   const onPanePointerDown = (event) => {
     const rect = pane.getBoundingClientRect?.();
     const scrollbar = (pane.offsetWidth ?? 0) - (pane.clientWidth ?? 0);
-    if (alignmentPending && rect && scrollbar > 0 && event.clientX >= rect.right - scrollbar) onScrollIntent();
+    if (rect && scrollbar > 0 && event.clientX >= rect.right - scrollbar) onScrollIntent();
   };
+  /** A change of the pane's size (keyboard, composer, rotation) keeps a pinned reader at the end. */
+  const onPaneResize = () => { if (!disposed && pinned) { pane.scrollTop = scrollEnd(); syncLatest(); } };
+  const resizeObserver = typeof globalThis.ResizeObserver === 'function' ? new globalThis.ResizeObserver(onPaneResize) : null;
+  if (resizeObserver) resizeObserver.observe(pane);
+  else globalThis.addEventListener?.('resize', onPaneResize);
+  /** The Console back in the foreground: a pinned reader sees the newest, anyone else stays put. */
+  function foreground() { if (!disposed && pinned) { pane.scrollTop = scrollEnd(); readSeen(); syncLatest(); } }
   pane.addEventListener('scroll', onPaneScroll);
   pane.addEventListener('wheel', onScrollIntent);
   pane.addEventListener('touchmove', onScrollIntent);
+  pane.addEventListener('touchstart', onScrollIntent);
   pane.addEventListener('keydown', onPaneKeyDown);
   pane.addEventListener('pointerdown', onPanePointerDown);
   function dispose() {
@@ -695,10 +707,12 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('scroll', onPaneScroll);
     pane.removeEventListener?.('wheel', onScrollIntent);
     pane.removeEventListener?.('touchmove', onScrollIntent);
+    pane.removeEventListener?.('touchstart', onScrollIntent);
+    if (resizeObserver) resizeObserver.disconnect(); else globalThis.removeEventListener?.('resize', onPaneResize);
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, showPending, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, foreground, get pinned() { return pinned; }, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }
