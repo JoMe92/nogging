@@ -213,3 +213,10 @@ test('TASK-CPX-002: the latest control names the unread count in German and Engl
   assert.equal(message('chat.jumpLatestCount', args('de', 2), 'de'), 'Zur neuesten Nachricht, 2 neue Nachrichten darunter');
   assert.equal(message('chat.jumpLatestCount', args('en', 1), 'en'), 'Jump to latest, 1 new message below');
 });
+
+test('TASK-CPX-003: the system row labels are in the German and English catalogs', () => {
+  for (const locale of ['de', 'en']) {
+    assert.equal(message('chat.system', {}, locale), 'System');
+    assert.equal(message('chat.systemNogging', {}, locale), 'Nogging');
+  }
+});
