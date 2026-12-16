@@ -37,7 +37,7 @@
 
 ## 6. Line comments go back with a rejection
 
-- [ ] TASK-CAX-006 [standard] [security] [~450 loc] The owner comments on diff lines, and the comments are quoted into the existing reject note, sent only through its unchanged confirmation.
+- [x] TASK-CAX-006 [standard] [security] [~450 loc] The owner comments on diff lines, and the comments are quoted into the existing reject note, sent only through its unchanged confirmation.
   Scope: a line of the diff page takes a comment; comments are kept in this browser per ticket and plan commit, listed as `path:line` with their text and editable; "Ergebnis zurückweisen" prefills the reject note with the comments quoted under the owner's own text; the existing `ticket.reject` action, confirmation, 4 KiB note limit and send-back choices apply unchanged; a note over the limit is refused before sending with the number of bytes to remove; comments are cleared after a reject that ends `done` and kept after any other outcome. No action, route or body rule changes. Docs: `docs/console.md` (*Sending a result back*).
   Tests: "comments are listed and quoted with `path:line` into the note" (small), "a note over 4 KiB is refused before sending with the bytes to remove" (small), "comments clear only after a reject that ends done" (small); "commenting sends no request and the reject sends the existing action once after its confirmation" (medium).
   Check: console/test/ticket-review.test.js, console/test/ticket-rework.test.js, console/test/web-actions.test.js, scripts/console-tickets.test.sh
