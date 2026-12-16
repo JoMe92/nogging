@@ -11,6 +11,13 @@ import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
 import '../web/views/chat.js';
 
+// TASK-CPY-002: a scroll by the reader (a wheel turn, then the scroll event); a bare scrollTop change is programmatic.
+function readerScroll(pane, top) {
+  for (const listener of pane.listeners.wheel ?? []) listener({});
+  pane.scrollTop = top;
+  for (const listener of pane.listeners.scroll ?? []) listener({});
+}
+
 const assets = loadAssets(`${CONSOLE_DIR}/web`);
 const fixedSession = { check: () => ({ ok: true, session: { id: 'test-session' } }) };
 const servers = [];
@@ -146,13 +153,14 @@ test('the component renders sender, first and latest text, with inert unread mar
   assert.ok(panel.node instanceof FakeNode);
 });
 
-test('phone follows smoothly only when already at the bottom; a reader above the end stays put', () => {
+test('TASK-CPY-002: a pinned phone follows smoothly; a reader who scrolled up stays put', () => {
   const identity = { session: 's', agent: 'codex', conversation: 'c' };
   const atTop = createChatPanel({ identity, readCursor: 10, isPhone: () => true });
   atTop.apply({ messages: [{ cursor: 10, sender: 'owner', text: 'one' }], first: { cursor: 10, sender: 'owner', text: 'one' }, cursor: 10 });
   atTop.pane.clientHeight = 100;
   atTop.pane.scrollHeight = 600;
-  atTop.pane.scrollTop = 90;
+  readerScroll(atTop.pane, 90);
+  assert.equal(atTop.pinned, false);
   atTop.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
   assert.equal(atTop.pane.scrollTop, 90);
   assert.equal(atTop.cursor, 10);
@@ -166,20 +174,20 @@ test('phone follows smoothly only when already at the bottom; a reader above the
   const scrolls = [];
   followed.pane.scrollTo = (value) => scrolls.push(value);
   followed.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
-  assert.deepEqual(scrolls, [{ top: 600, behavior: 'smooth' }]);
+  assert.deepEqual(scrolls, [{ top: 500, behavior: 'smooth' }], 'one smooth scroll to the scroll end');
   assert.equal(followed.cursor, 20);
 });
 
-test('desktop updates preserve the reader position and leave unread state visible', () => {
+test('TASK-CPY-002: desktop keeps the position of a reader who scrolled up and leaves unread state visible', () => {
   const panel = createChatPanel({ identity: { session: 's', agent: 'claude', conversation: 'c' }, readCursor: 10, isPhone: () => false });
   panel.apply({ messages: [{ cursor: 10, sender: 'owner', text: 'one' }], first: { cursor: 10, sender: 'owner', text: 'one' }, cursor: 10 });
   panel.pane.clientHeight = 100;
   panel.pane.scrollHeight = 600;
-  panel.pane.scrollTop = 500;
+  readerScroll(panel.pane, 300);
   let followed = false;
   panel.pane.scrollTo = () => { followed = true; };
   panel.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
-  assert.equal(panel.pane.scrollTop, 500);
+  assert.equal(panel.pane.scrollTop, 300);
   assert.equal(followed, false);
   assert.equal(panel.cursor, 10);
   assert.match(textOf(panel.node), /1 ungelesene Nachricht/);
@@ -1195,7 +1203,7 @@ test('TASK-CCU-005: older and newer pages keep the reading anchor, times and unr
   const panel = createChatPanel({ identity: source.identity, readCursor: readAt, isPhone: () => false, clock,
     loadPage: async (before) => source.page(before) });
   panel.apply(source.snapshot());
-  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 5000; panel.pane.scrollTop = 1200;
+  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 5000; readerScroll(panel.pane, 1200);
   const scrollHeight = Object.getOwnPropertyDescriptor(panel.pane, 'scrollHeight');
   let grow = 0;
   Object.defineProperty(panel.pane, 'scrollHeight', { configurable: true, get: () => 5000 + grow });
@@ -1505,7 +1513,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
   });
 }
 
-test('TASK-CCL-001: a phone at the latest message follows smoothly; reading older history keeps the anchor', async () => {
+test('TASK-CCL-001, TASK-CPY-002: a pinned phone follows smoothly; reading older history keeps the anchor', async () => {
   const run = await renderChatFirst(true, [
     { messages: [ccl(4, 'fourth')], cursor: 4 },
     { messages: [ccl(5, 'fifth')], cursor: 5 },
@@ -1514,14 +1522,14 @@ test('TASK-CCL-001: a phone at the latest message follows smoothly; reading olde
     run.pane.scrollTop = 700;
     await run.tick();
     await run.settle();
-    assert.deepEqual(run.scrolls.at(-1), { top: 800, behavior: 'smooth' }, 'already at latest: follow smoothly');
+    assert.deepEqual(run.scrolls.at(-1), { top: 700, behavior: 'smooth' }, 'already at latest: follow smoothly to the scroll end');
     assert.equal(run.pane.scrollTop, 700, 'reading the new message preserves the pane bottom after repaint');
     assert.equal(findAll(run.container, hasCls('chat-unread-marker')).length, 0, 'the followed message is read');
     assert.equal(findAll(run.container, (node) => node.tag === 'button' && textOf(node) === 'Neueste Nachricht als gelesen markieren').length, 0,
       'the mark-read action is absent after the last unread message is followed');
     assert.doesNotMatch(textOf(run.container), /Keine ungelesenen Nachrichten/, 'the no-unread copy is not duplicated outside the transcript');
     const seen = run.scrolls.length;
-    run.pane.scrollTop = 120;
+    readerScroll(run.pane, 120);
     await run.tick();
     await run.settle();
     assert.equal(run.scrolls.length, seen, 'no follow while reading older history');
@@ -1534,14 +1542,14 @@ test('TASK-CCL-001: a phone at the latest message follows smoothly; reading olde
   } finally { run.restore(); }
 });
 
-test('TASK-CCL-001: on desktop a new message never moves the reader and stays unread', async () => {
+test('TASK-CCL-001, TASK-CPY-002: on desktop a new message never moves a reader who scrolled up and stays unread', async () => {
   const run = await renderChatFirst(false, [{ messages: [ccl(4, 'fourth')], cursor: 4 }]);
   try {
-    run.pane.scrollTop = 700;
+    readerScroll(run.pane, 300);
     await run.tick();
     await run.settle();
     assert.equal(run.scrolls.length, 0);
-    assert.equal(run.pane.scrollTop, 700);
+    assert.equal(run.pane.scrollTop, 300);
     assert.match(textOf(run.container), /1 ungelesene Nachricht/);
   } finally { run.restore(); }
 });
@@ -1983,7 +1991,7 @@ test('TASK-AIG-001: a poll with nothing new keeps the list; new messages and a m
   panel.apply({ messages: [], cursor: 20 });
   assert.deepEqual(items(), before, 'an empty poll keeps the same list elements');
   assert.ok(items().includes(focused), 'the focused element survives');
-  panel.pane.scrollTop = 7;
+  readerScroll(panel.pane, 7);
   panel.apply({ messages: [{ cursor: 30, sender: 'agent', text: 'three' }], cursor: 30 });
   assert.match(textOf(panel.node), /three/);
   assert.equal(panel.pane.scrollTop, 7, 'a reader above the end stays put');
@@ -2229,7 +2237,7 @@ function cpxLayout(panel) {
 const cpxMessages = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ccl(from + i, 'm' + (from + i)));
 const cpxScroll = (panel, top) => { panel.pane.scrollTop = top; for (const listener of panel.pane.listeners.scroll ?? []) listener({}); };
 
-test('TASK-CPX-002: a phone advances the cursor only over messages fully shown in the pane', () => {
+test('TASK-CPX-002, TASK-CPY-002: a phone opens at the end and advances the cursor only over messages fully shown in the pane', () => {
   const reads = [];
   const panel = createChatPanel({ identity: chatIdentity, readCursor: 52, isPhone: () => true, onRead: (c) => reads.push(c) });
   const restore = cpxLayout(panel);
@@ -2237,38 +2245,154 @@ test('TASK-CPX-002: a phone advances the cursor only over messages fully shown i
     panel.pane.scrollTop = 0;
     panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(63, 'm63'), messages: cpxMessages(1, 63), cursor: 63, floor: 1, truncated: false });
     cpxScroll(panel, panel.pane.scrollTop);
-    assert.ok(panel.cursor >= 52 && panel.cursor <= 55, `cursor ${panel.cursor} stays within the pane`);
-    assert.ok(reads.every((c) => c <= 55));
+    assert.ok(chatAtBottom(panel.pane), 'the open lands at the newest message, not at the divider');
+    assert.equal(panel.pinned, true);
+    assert.equal(panel.cursor, 52, 'the unread messages above the pane were not shown and stay unread');
+    assert.ok(reads.every((c) => c <= 52));
     const marker = findAll(panel.node, hasCls('chat-unread-marker'))[0];
-    assert.ok(marker, 'the unread divider is shown');
+    assert.ok(marker, 'the unread divider stays in the transcript');
     const box = marker.getBoundingClientRect();
-    assert.ok(box.top >= 0 && box.bottom <= 400, 'the divider lies inside the pane');
-    cpxScroll(panel, 5460); // +20: the day label row (TASK-CPX-006)
+    assert.ok(box.bottom <= 0, 'the divider lies above the pane, found by scrolling up');
+    readerScroll(panel.pane, panel.pane.scrollTop + box.top - 8);
+    assert.equal(panel.pinned, false);
+    assert.ok(panel.cursor >= 52 && panel.cursor <= 55, `cursor ${panel.cursor} stays within the pane`);
+    readerScroll(panel.pane, 5460); // +20: the day label row (TASK-CPX-006)
     assert.equal(panel.cursor, 58);
-    cpxScroll(panel, 5560);
-    assert.equal(panel.cursor, 59);
-    cpxScroll(panel, panel.pane.scrollHeight - 400);
+    readerScroll(panel.pane, 5560);
+    assert.equal(panel.cursor, 63, 'with 59 shown the run joins 60 to 63, which the open at the end showed');
+    assert.equal(panel.pinned, false);
+    readerScroll(panel.pane, panel.pane.scrollHeight - 400);
+    assert.equal(panel.pinned, true, 'a reader scroll that ends at the end pins again');
     assert.equal(panel.cursor, 63);
     assert.equal(findAll(panel.node, hasCls('chat-unread-marker')).length, 0);
   } finally { restore(); }
 });
 
-test('TASK-CPX-002: new messages below count on the latest control until it is used', () => {
+test('TASK-CPX-002, TASK-CPY-002: after the reader scrolls up nothing moves the view and the pill counts new messages until used', () => {
   const panel = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => true });
   const restore = cpxLayout(panel);
   try {
     panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
-    cpxScroll(panel, 100);
+    readerScroll(panel.pane, 100);
+    let smooth = 0;
+    panel.pane.scrollTo = () => { smooth += 1; };
     panel.apply({ messages: cpxMessages(11, 12), cursor: 12 });
+    assert.equal(panel.pane.scrollTop, 100, 'two new messages leave the position unchanged');
+    panel.apply({ messages: [], cursor: 12 });
+    panel.markRead(panel.cursor);
+    assert.equal(panel.pane.scrollTop, 100, 'a read repaint leaves the position unchanged');
+    assert.equal(smooth, 0);
     const latest = findAll(panel.node, hasCls('chat-jump-latest'))[0];
     assert.equal(panel.cursor, 10);
-    assert.equal(textOf(findAll(latest, hasCls('chat-jump-count'))[0]), '2');
+    assert.equal(findAll(latest, hasCls('chat-jump-count')).length, 0, 'the round badge is gone');
+    assert.equal(textOf(findAll(latest, hasCls('chat-jump-text'))[0]), '2 neue Nachrichten \u2193');
     assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht, 2 neue Nachrichten darunter');
+    assert.ok(!latest.hasAttribute('hidden'));
     click(latest);
     assert.equal(panel.cursor, 12);
-    assert.equal(textOf(findAll(latest, hasCls('chat-jump-count'))[0]), '');
+    assert.ok(chatAtBottom(panel.pane), 'the pill lands at the end');
+    assert.equal(panel.pinned, true, 'and pins again');
+    assert.ok(latest.hasAttribute('hidden'));
+    assert.equal(textOf(findAll(latest, hasCls('chat-jump-text'))[0]), '\u2193');
     assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht');
   } finally { restore(); }
+});
+
+test('TASK-CPY-002: a programmatic scroll above the end never unpins; the next message follows', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => false });
+  const restore = cpxLayout(panel);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
+    cpxScroll(panel, 100);
+    assert.equal(panel.pinned, true);
+    const scrolls = [];
+    panel.pane.scrollTo = (value) => { scrolls.push(value); panel.pane.scrollTop = value.top; };
+    panel.apply({ messages: cpxMessages(11, 11), cursor: 11 });
+    assert.deepEqual(scrolls, [{ top: panel.pane.scrollHeight - 400, behavior: 'smooth' }]);
+    assert.ok(chatAtBottom(panel.pane));
+  } finally { restore(); }
+});
+
+test('TASK-CPY-002: one new message below a reader shows "1 neue Nachricht"; the jump pins and the next message follows', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => true });
+  const restore = cpxLayout(panel);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
+    readerScroll(panel.pane, 100);
+    const scrolls = [];
+    panel.pane.scrollTo = (value) => { if (value.behavior === 'smooth') scrolls.push(value); panel.pane.scrollTop = value.top; };
+    panel.apply({ messages: cpxMessages(11, 11), cursor: 11 });
+    assert.equal(panel.pane.scrollTop, 100);
+    assert.deepEqual(scrolls, []);
+    const latest = findAll(panel.node, hasCls('chat-jump-latest'))[0];
+    assert.equal(textOf(findAll(latest, hasCls('chat-jump-text'))[0]), '1 neue Nachricht \u2193');
+    assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht, 1 neue Nachricht darunter');
+    click(latest);
+    assert.equal(panel.pinned, true);
+    panel.apply({ messages: cpxMessages(12, 12), cursor: 12 });
+    assert.deepEqual(scrolls.map((s) => s.behavior), ['smooth'], 'one smooth follow to the end');
+    assert.ok(chatAtBottom(panel.pane));
+  } finally { restore(); }
+});
+
+test('TASK-CPY-002: a pane resize keeps a pinned reader at the end and anyone else in place', () => {
+  const original = globalThis.ResizeObserver;
+  const observers = [];
+  globalThis.ResizeObserver = class { constructor(callback) { this.callback = callback; this.targets = []; observers.push(this); }
+    observe(target) { this.targets.push(target); } disconnect() { this.targets = []; } };
+  try {
+    const panel = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => true });
+    const restore = cpxLayout(panel);
+    try {
+      panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
+      const observer = observers.find((o) => o.targets.includes(panel.pane));
+      assert.ok(observer, 'the pane is observed');
+      panel.pane.clientHeight = 250; // the keyboard opens
+      observer.callback([]);
+      assert.equal(panel.pane.scrollTop, panel.pane.scrollHeight - 250, 'pinned: the end stays in view');
+      readerScroll(panel.pane, 100);
+      panel.pane.clientHeight = 400;
+      observer.callback([]);
+      assert.equal(panel.pane.scrollTop, 100, 'scrolled up: the position is kept');
+      panel.dispose();
+      assert.deepEqual(observer.targets, [], 'dispose disconnects the observer');
+    } finally { restore(); }
+  } finally {
+    if (original === undefined) delete globalThis.ResizeObserver; else globalThis.ResizeObserver = original;
+  }
+});
+
+test('TASK-CPY-002: a foreground return brings a pinned reader to the end and keeps one who scrolled up', () => {
+  const pinnedPanel = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => false });
+  let restore = cpxLayout(pinnedPanel);
+  try {
+    pinnedPanel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
+    pinnedPanel.pane.scrollTop = 50; // a programmatic change while hidden
+    pinnedPanel.foreground();
+    assert.ok(chatAtBottom(pinnedPanel.pane));
+  } finally { restore(); }
+  const above = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => false });
+  restore = cpxLayout(above);
+  try {
+    above.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
+    readerScroll(above.pane, 100);
+    above.foreground();
+    assert.equal(above.pane.scrollTop, 100);
+    assert.equal(above.pinned, false);
+  } finally { restore(); }
+});
+
+test('TASK-CPY-002: a pinned desktop reader follows a new message with one smooth scroll', () => {
+  const panel = createChatPanel({ identity: { session: 's', agent: 'claude', conversation: 'c' }, readCursor: 10, isPhone: () => false });
+  panel.apply({ messages: [{ cursor: 10, sender: 'owner', text: 'one' }], first: { cursor: 10, sender: 'owner', text: 'one' }, cursor: 10 });
+  panel.pane.clientHeight = 100;
+  panel.pane.scrollHeight = 600;
+  panel.pane.scrollTop = 500;
+  const scrolls = [];
+  panel.pane.scrollTo = (value) => scrolls.push(value);
+  panel.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
+  assert.deepEqual(scrolls, [{ top: 500, behavior: 'smooth' }]);
+  assert.equal(panel.pinned, true);
 });
 
 test('TASK-CPX-003: a system row is folded, expands on tap, is never the owner and never unread', async () => {
@@ -2311,8 +2435,10 @@ test('TASK-CPX-007: a started send while reading above adds a pending owner mess
   const restore = cpxLayout(panel);
   try {
     panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(20, 'm20'), messages: cpxMessages(1, 20), cursor: 20, floor: 1, truncated: false });
-    cpxScroll(panel, 100);
+    readerScroll(panel.pane, 100);
+    assert.equal(panel.pinned, false);
     panel.showPending({ text: 'Bitte prüfe das', result: 'started' });
+    assert.equal(panel.pinned, true, 'the sent message pins again');
     const items = panel.pane.children[0].children;
     const last = items.at(-1);
     assert.ok(hasCls('chat-message-pending')(last) && hasCls('chat-message-owner')(last));
@@ -2411,7 +2537,7 @@ test('following the latest message is one smooth scroll the position does not ca
   panel.pane.scrollTo = (value) => scrolls.push(value);
   panel.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
   panel.showPending({ text: 'hi', result: 'started' });
-  assert.deepEqual(scrolls, [{ top: 600, behavior: 'smooth' }, { top: 500, behavior: 'smooth' }]);
+  assert.deepEqual(scrolls, [{ top: 500, behavior: 'smooth' }, { top: 500, behavior: 'smooth' }]);
   assert.equal(panel.pane.scrollTop, 500);
 });
 

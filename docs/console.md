@@ -336,10 +336,16 @@ current conversation.
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
 message, never past a message not yet shown and never past a range that is not loaded yet; being
-at the bottom alone marks nothing read. Opening a conversation with unread messages shows the
-unread divider in the pane: near the top when the unread messages are taller than the pane,
-otherwise with the end in view. The round latest control shows how many unread messages lie below
-the visible area, and its accessible name says so; the count shrinks as those messages are shown.
+at the bottom alone marks nothing read. Where a conversation opens: on every width an open, a
+switch of conversation and a return to the chat route land at the newest message, also when
+unread messages lie above; those stay unread, and the unread divider stays in the transcript where
+you find it by scrolling up. When it follows: while you are at the newest message, a new message,
+your sent message and a change of the pane's size (keyboard, composer, rotation) keep it in view.
+Once you scroll up yourself nothing moves the view; a pill above the composer then reads
+"N neue Nachrichten ↓" (or "↓") and a tap lands at the newest message and follows again. Coming
+back to the Console from another app keeps your state: at the newest message you see what arrived
+meanwhile, scrolled up you stay where you were. The pill's accessible name says how many unread
+messages lie below the visible area.
 On a desktop the cursor moves only with the explicit "mark latest as read" control (44 px high).
 
 ### Replying to the orchestrator, a Planner or a Lead
@@ -992,15 +998,14 @@ explanation above the messages.
 
 The transcript fills the remaining page height between that header and the
 docked composer, without a frame, tint or reserved gutter, so agent text uses
-the whole width; the round **Jump to latest** control floats over the
-transcript's lower end corner and shows only away from the newest message. A
+the whole width; the **Jump to latest** pill floats centred above the
+composer and shows only away from the newest message. A
 first read that takes a moment shows placeholder rows; an empty conversation
 says that nothing has been written yet and, when it can be answered, points to
 the composer below. Opening a conversation shows its newest loaded message. On
-a phone a new message is followed smoothly only when you are already at the
-latest message; while you read older history the position is kept and the
-unread count, divider and Jump to latest stay available. Desktop never moves
-the reader. The layout changes no read cursor, paging, reconnect recovery or
+every width a new message is followed smoothly while you are at the latest
+message; once you scroll up the position is kept and the unread count, divider
+and Jump to latest stay available. The layout changes no read cursor, paging, reconnect recovery or
 text rendering, and the composer keeps its confirmation exactly as described in
 [Replying](#replying-to-the-orchestrator-a-planner-or-a-lead).
 

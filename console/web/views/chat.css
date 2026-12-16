@@ -121,10 +121,6 @@
 .chat-unread-marker .chat-read-status { justify-content: center; font-size: var(--type-2); }
 .chat-unread-marker .chat-unread { font-size: var(--type-2); }
 .chat-unread-marker .chat-read-status .ds-btn { min-height: 44px; min-width: 44px; padding: var(--space-1) var(--space-3); }
-/* TASK-CPX-002: the latest control counts the unread messages below the visible area. */
-.chat-jump-count { position: absolute; inset-block-start: -0.4rem; inset-inline-end: -0.4rem; min-width: 1.25rem; padding: 0 var(--space-1);
-  border-radius: 50%; background: var(--accent); color: var(--bg); font-size: var(--type-1); font-weight: var(--weight-bold); line-height: 1.25rem; text-align: center; }
-.chat-jump-count[hidden] { display: none; }
 .chat-jumps { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .chat-jump-status { margin: 0; color: var(--text-2); }
 @media (max-width: 767px) { .chat-message-owner { max-width: 88%; } .chat-pane { height: min(70dvh, 40rem); } }
@@ -203,13 +199,15 @@
 .chat-jump-start { min-height: var(--target); padding: 0 var(--space-2); font-size: var(--type-1); white-space: nowrap; }
 .chat-pane-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
 .chat-view .chat-pane { width: 100%; height: 100%; }
-/* TASK-CPX-004: the pane has no frame, tint or reserved gutter; the small round latest control
-   floats over the content's end corner, and only away from the bottom. */
+/* TASK-CPY-002: the pane keeps its own position (no browser scroll anchoring); the latest control is
+   a 44 px pill centred just above the composer, shown only away from the end. */
+.chat-pane { overflow-anchor: none; }
 .chat-pane-wrap { --chat-jump-size: var(--target); }
 .chat-view .chat-pane { padding: var(--space-1) 0; background: none; border: 0; border-radius: 0; }
-.chat-pane-wrap .chat-jump-latest { position: absolute; right: var(--space-1); bottom: var(--space-2); z-index: var(--z-bar);
-  width: var(--chat-jump-size); height: var(--chat-jump-size); min-height: 0; padding: 0; border-radius: 50%;
-  display: inline-grid; place-items: center; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--elevation-1); }
+.chat-pane-wrap .chat-jump-latest { position: absolute; left: 50%; transform: translateX(-50%); bottom: var(--space-2); z-index: var(--z-bar);
+  min-width: var(--chat-jump-size); height: var(--chat-jump-size); min-height: 0; padding: 0 var(--space-3); border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; font-size: var(--type-1);
+  background: var(--bg); border: 1px solid var(--border); box-shadow: var(--elevation-1); }
 .chat-pane-wrap .chat-jump-latest[hidden] { display: none; }
 .chat-history-status:empty { display: none; }
 .chat-view .chat-dock { position: static; flex: 0 0 auto; margin-top: 0; }
