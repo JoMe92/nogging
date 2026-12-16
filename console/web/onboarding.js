@@ -5,14 +5,24 @@
 import { el } from './dom.js';
 import { button, panel } from './components.js';
 import { message } from './messages.js';
+import { BOTTOM_BAR, SECTIONS } from './router.js';
+
+// Each step's page is named and opened as the phone bar (`bar`) or the More drawer (`section`)
+// names and opens it (TASK-AIL-005); the idea step opens the "Neue Idee" form, which has no entry.
+const BAR_MESSAGES = Object.freeze({ attention: 'nav.attention', work: 'nav.work', ideas: 'nav.planner', chat: 'nav.chat' });
+const SECTION_MESSAGES = Object.freeze({ agents: 'nav.agents', features: 'nav.features', planner: 'nav.planner', overview: 'nav.overview' });
+const step = (id, { bar, section }) => {
+  const entry = bar ? BOTTOM_BAR.find((item) => item.id === bar) : SECTIONS.find((item) => item.id === section);
+  return Object.freeze({ id, href: entry.href, page: bar ? BAR_MESSAGES[bar] : SECTION_MESSAGES[section] });
+};
 
 /** The guide's steps, in order: Idee → Plan → Freigabe → Umsetzung → Abnahme. */
 export const GUIDE_STEPS = Object.freeze([
-  Object.freeze({ id: 'idea', href: '#/planner/new' }),
-  Object.freeze({ id: 'plan', href: '#/planner' }),
-  Object.freeze({ id: 'release', href: '#/board' }),
-  Object.freeze({ id: 'work', href: '#/agents' }),
-  Object.freeze({ id: 'accept', href: '#/reviews' }),
+  Object.freeze({ id: 'idea', href: '#/planner/new', page: null }),
+  step('plan', { bar: 'ideas' }),
+  step('release', { bar: 'work' }),
+  step('work', { section: 'agents' }),
+  step('accept', { bar: 'attention' }),
 ]);
 
 /** The three starter ideas; each text ends with the check that proves it done. */
@@ -51,6 +61,9 @@ export function guideMemory(storage) {
   };
 }
 
+/** A step's link text: "<page> öffnen" with the page's bar or drawer name. */
+export const guideLinkText = (step) => (step.page ? message('guide.open', { page: message(step.page) }) : message(`guide.${step.id}.link`));
+
 /** The guide: five steps, one sentence and one link each, and a control that hides it. */
 export function guideNodes({ onHide }) {
   const node = panel({ title: message('guide.title'), class: 'owner-guide' },
@@ -58,7 +71,7 @@ export function guideNodes({ onHide }) {
     el('ol', { class: 'owner-guide-steps' }, ...GUIDE_STEPS.map((step) => el('li', { 'data-step': step.id },
       el('strong', null, message(`guide.${step.id}`)), ' ',
       el('span', null, message(`guide.${step.id}.text`)), ' ',
-      el('a', { href: step.href }, message(`guide.${step.id}.link`))))),
+      el('a', { href: step.href }, guideLinkText(step))))),
     button({ label: message('guide.hide'), variant: 'quiet', class: 'owner-guide-hide', on: { click: () => { node.remove?.(); onHide(); } } }));
   return node;
 }

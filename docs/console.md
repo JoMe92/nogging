@@ -52,7 +52,9 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ### First steps
 
 While the project has no human ticket and the owner no draft, Chat and Ideen show a short guide:
-**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. "Anleitung
+**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the phone bar or the
+More drawer does ("Ideen öffnen", "Arbeit öffnen", "Agenten öffnen", "Wartet auf dich öffnen"); the
+first opens the "Neue Idee" form. "Anleitung
 ausblenden" hides it in this browser (local storage); another browser still shows it until the first
 ticket or draft exists. Ideen also offers three starter ideas, each ending in its acceptance check
 ("Fertig, wenn: …"). A starter only fills the idea field; nothing is sent, and no draft or ticket is
@@ -338,7 +340,11 @@ composer, and no other page (a session detail, the planner chat) has one.
 4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
    (`queued`: Codex took it into its queue) or **Unverified** (`unverified`: the transport could
    not confirm it). An unverified message is **never retried**; read the transcript before you
-   write again. A refusal is shown once and not retried; the next message is confirmed again.
+   write again. The composer stays empty, but an unverified result offers **Text wieder
+   einsetzen** (*Put the text back*), which puts the exact unsent text back into the composer
+   without sending it. That text lives in the page's memory only, like the draft: it is never
+   written to storage and is dropped when you leave the page or a later send ends delivered or
+   queued. A refusal is shown once and not retried; the next message is confirmed again.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
