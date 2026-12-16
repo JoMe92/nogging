@@ -230,6 +230,12 @@ test('TASK-AIJ-002: a long blank run in a heading or table separator parses in l
   assert.ok(timed('| a |\n-' + ' '.repeat(100000) + 'x') < 2000, 'table separator with blanks');
 });
 
+test('TASK-AIK-004: a long table separator row parses in linear time', () => {
+  const timed = (text) => { const started = Date.now(); parseChatMarkdown(text); return Date.now() - started; };
+  assert.ok(timed('| a |\n' + '|-  '.repeat(25000) + 'x') < 2000, 'separator of dashes and blanks');
+  assert.ok(timed('| a |\n' + '|:-:\t'.repeat(25000) + 'x') < 2000, 'separator of aligned cells and tabs');
+});
+
 test('TASK-AIJ-002: headings and table separators render as before', () => {
   const head = (t) => parseChatMarkdown(t)[0];
   assert.deepEqual(head('# Titel ##'), { type: 'heading', level: 1, text: 'Titel' });
