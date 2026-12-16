@@ -200,3 +200,8 @@ test('each message key is written once per catalog, and both catalogs hold the s
   assert.equal(message('review.criteria.failed'), 'fehlgeschlagen');
   assert.equal(message('roadmap.tasksClosed', { count: 3 }, 'en'), '3 tasks closed');
 });
+
+test('TASK-AIG-003: "Nothing was sent" is in the German and English catalogs', () => {
+  assert.match(message('reply.nothingSent', {}, 'en'), /^Nothing was sent/);
+  assert.match(message('reply.nothingSent', {}, 'de'), /^Nichts wurde gesendet/);
+});
