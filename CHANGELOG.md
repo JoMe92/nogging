@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.30.0] - 2026-12-16
+
+### Added
+
+- The Console speaks German: a `lang=de` page takes every Console-owned text from the message table, from the ticket, inbox, session, overview, create and planner views to login, build, roadmap and search, and a fixture check keeps Console text in the table. (CAX-009)
+- A five-step first-steps guide, starter ideas and empty-state actions with a folded terminal command. (CAX-009)
+
+### Fixed
+
+- The English catalog carries no German copy; plan tabs and push texts come from the message table. (CAX-009)
+- Test-integrity diffs split at line feeds only, so a U+2028 in a line can no longer hide removed checks. (AIX-003)
+
 ## [3.29.0] - 2026-12-16
 
 ### Added
