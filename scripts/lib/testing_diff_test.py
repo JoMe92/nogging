@@ -89,6 +89,40 @@ assert_ok "runs" true
 '''
 
 
+def sh_hunk(minus, plus):
+    """A raw diff of scripts/x.test.sh, built by hand so no separator splits a line."""
+    body = ''.join('-%s\n' % l for l in minus) + ''.join('+%s\n' % l for l in plus)
+    return ('diff --git a/scripts/x.test.sh b/scripts/x.test.sh\n'
+            '--- a/scripts/x.test.sh\n+++ b/scripts/x.test.sh\n'
+            '@@ -1,%d +1,%d @@\n' % (len(minus), len(plus)) + body)
+
+
+class LineSeparators(unittest.TestCase):
+    """A diff splits at line feeds only (TASK-AIX-003)."""
+    SEPS = ['\u2028', '\u2029', '\u0085', '\x0c', '\x0b', '\x1c']
+    CHECKS = ['check "adds" test 2 -eq 2', 'check "subtracts" test 1 -eq 1']
+
+    def delta(self, text):
+        return td.analyse(text).assertion_deltas.get('scripts/x.test.sh')
+
+    def test_added_separator_line_before_removed_assertions(self):
+        for sep in self.SEPS + ['']:
+            r = td.analyse(sh_hunk(self.CHECKS, ['# a%sb' % sep]))
+            self.assertEqual(r.assertion_deltas, {'scripts/x.test.sh': -2}, repr(sep))
+            self.assertEqual(len([f for f in r.findings if f.kind == td.FEWER_ASSERTIONS]), 1)
+
+    def test_removed_separator_line_before_added_assertions(self):
+        for sep in self.SEPS + ['']:
+            r = td.analyse(sh_hunk(['# a%sb' % sep], self.CHECKS))
+            self.assertEqual(r.findings, [], repr(sep))
+            self.assertEqual(r.assertion_deltas, {'scripts/x.test.sh': 2}, repr(sep))
+
+    def test_crlf_file_losing_one_assertion(self):
+        text = sh_hunk(self.CHECKS, self.CHECKS[:1]).replace('\n', '\r\n')
+        self.assertEqual(self.delta(text), -1)
+        self.assertEqual(td.parse_diff(text)[0].new, 'scripts/x.test.sh')
+
+
 class DeletedTests(unittest.TestCase):
     def test_python_deleted_test_is_named(self):
         new = PY_OLD.replace('''

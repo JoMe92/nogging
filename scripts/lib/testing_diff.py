@@ -148,7 +148,11 @@ def parse_diff(text):
     rename carries no hunks and so no lines.
     """
     files, cur, in_hunk = [], None, False
-    for raw in text.splitlines():
+    # Split at line feeds only: str.splitlines() would also split at U+2028,
+    # U+2029, U+0085, form feeds and the like inside a changed line.
+    for raw in text.split('\n'):
+        if raw.endswith('\r'):
+            raw = raw[:-1]
         if raw.startswith('diff --git '):
             m = re.match(r'diff --git "?a/(.*?)"? "?b/(.*?)"?$', raw)
             cur = _File(m.group(1) if m else None, m.group(2) if m else None)
