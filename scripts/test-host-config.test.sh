@@ -47,7 +47,8 @@ import sys
 from importlib.machinery import SourceFileLoader
 sys.dont_write_bytecode = True
 m = SourceFileLoader("nogg_host", sys.argv[1]).load_module()
-for line in m.testing_capacity_notes() + m.testing_config_warnings():
+d = m.doctor_module_cli()
+for line in d.testing_capacity_notes(m.DOCTOR_HOST) + d.testing_config_warnings(m.DOCTOR_HOST):
     print(line)
 PY
 }

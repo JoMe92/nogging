@@ -108,10 +108,6 @@ function bodyOf(ctx) {
 export const UPLOAD_SWEEP_MS = 5 * 60 * 1000;
 
 /**
- * Remove every owner's expired uploads. Planner state that does not exist yet is not created;
- * a failure is left for the next sweep. @returns {number} the uploads removed
- */
-/**
  * The row keys of the waiting list built only from the answers the Console already holds; starts
  * no read. Null without a held attention answer, so a full record then drops its oldest entry.
  */
@@ -127,6 +123,10 @@ export function heldLiveKeys(deps, nowMs) {
   }
 }
 
+/**
+ * Remove every owner's expired uploads. Planner state that does not exist yet is not created;
+ * a failure is left for the next sweep. @returns {number} the uploads removed
+ */
 export function sweepUploads(deps) {
   if (!existsSync(join(deps.stateDir, PLANNER_DIR))) return 0;
   try {
@@ -261,7 +261,7 @@ export default {
         case 'waiting':
           return ctx.sendJson(200, { entries: createWaiting(state, { now }).list(identity.owner) });
         case 'waiting-dismiss':
-          return ctx.sendJson(200, { entries: createWaiting(state, { now }).put(identity.owner, { key: body.key, revision: body.revision, until: body.until }, { live: heldLiveKeys(ctx.deps, now()) }) });
+          return ctx.sendJson(200, { entries: createWaiting(state, { now }).put(identity.owner, { key: body.key, revision: body.revision, until: body.until }, { live: () => heldLiveKeys(ctx.deps, now()) }) });
         case 'waiting-restore':
           return ctx.sendJson(200, { entries: createWaiting(state, { now }).remove(identity.owner, body.key) });
         case 'devices':

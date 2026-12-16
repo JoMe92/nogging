@@ -155,9 +155,10 @@ export function browserMedia({ mediaDevices, AudioContext: Context }) {
  * @param {{stepUp: () => string | null, getDraft: () => string, setDraft: (text: string) => void,
  *   post: (path: string, body: object) => Promise<{status: number, body: any}>,
  *   status: {local: {available: boolean, name?: string, reason?: string}, cloud: {available: boolean, provider?: string}},
- *   deps: {media: object, confirm: (text: string) => boolean}}} options
+ *   deps: {media: object, confirm: (text: string) => boolean}, onSpent?: () => void}} options
+ * onSpent runs once the server has spent the grant: an utterance recognized, or refused as step_up_required.
  */
-export function createDictateControl({ stepUp, getDraft, setDraft, post, status, deps }) {
+export function createDictateControl({ stepUp, getDraft, setDraft, post, status, deps, onSpent = () => {} }) {
   const node = el('div', { class: 'chat-voice' });
   const live = el('p', { class: 'ds-hint chat-voice-status', role: 'status', 'aria-live': 'polite' });
   const local = status?.local?.available === true;
@@ -195,10 +196,12 @@ export function createDictateControl({ stepUp, getDraft, setDraft, post, status,
     }
     if (state === 'idle' && !local && !cloud && !live.textContent) live.textContent = msg('voice.unavailable');
     node.append(live);
+    // The server spends the grant on the first recognized utterance; a failed recognition keeps it.
+    if (detail.text || detail.failure === 'step_up_required') onSpent();
   }
 
   render('idle');
-  return { node, capture };
+  return { node, capture, live };
 }
 
 function failureText(code) {

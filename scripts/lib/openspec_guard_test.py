@@ -139,5 +139,87 @@ class GuardModuleTest(unittest.TestCase):
         self.assertEqual(context["session_root"], str(self.fx.main.resolve()))
 
 
+REAL_GIT = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+
+
+class CanonicalStateGitCountTest(unittest.TestCase):
+    """TASK-AID-005: at most three Git processes, the same state and the same refusals."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fx = Fixture(self.tmp.name)
+        self.linked = Path(self.tmp.name) / "linked"
+        git("-C", str(self.fx.main), "worktree", "add", "-qb", "linked", str(self.linked))
+        self.guard = load(MODULE, "openspec_guard_count")
+        self.bin = Path(self.tmp.name) / "bin"
+        self.bin.mkdir()
+        self.log = Path(self.tmp.name) / "git.log"
+
+    def stand_in(self, body=""):
+        script = self.bin / "git"
+        script.write_text(f"#!/bin/sh\necho x >> '{self.log}'\n{body}exec '{REAL_GIT}' \"$@\"\n")
+        script.chmod(0o755)
+        path = f"{self.bin}{os.pathsep}{os.environ['PATH']}"
+        patcher = mock.patch.dict(os.environ, {"PATH": path})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def count(self):
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def expected(self, start):
+        main = self.fx.main.resolve()
+        top = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        return {"checkout_root": str(Path(top).resolve()), "main_checkout": str(main),
+                "common_dir": str((main / ".git").resolve()),
+                "checkout_roots": [str(main), str(self.linked.resolve())],
+                "state_dir": str(main / ".nogging/state"), "locks_dir": str(main / ".nogging/locks"),
+                "config_path": str(main / ".nogging/config.json")}
+
+    def test_state_equals_the_individual_questions_with_at_most_three_processes(self):
+        self.stand_in()
+        for start in (self.fx.main, self.linked):
+            before = self.count()
+            state = self.guard._canonical_repository_state(start.resolve())
+            self.assertLessEqual(self.count() - before, 3, start)
+            self.assertEqual(state, self.expected(start))
+
+    def test_git_echoing_path_format_gives_the_same_state(self):
+        # Git 2.30 echoes the unknown option and answers the common dir relatively.
+        self.stand_in('for a in "$@"; do [ "$a" = --path-format=absolute ] && echo --path-format=absolute; done\n'
+                      'if [ "$1" = -C ]; then d=$2; shift 2; set -- -C "$d" $(for a in "$@"; do '
+                      '[ "$a" = --path-format=absolute ] || printf "%s\\n" "$a"; done); fi\n')
+        for start in (self.fx.main, self.linked):
+            self.assertEqual(self.guard._canonical_repository_state(start.resolve()), self.expected(start))
+
+    def test_unsupported_layouts_keep_their_refusals(self):
+        bare = Path(self.tmp.name) / "bare.git"
+        git("init", "-q", "--bare", str(bare))
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        cases = {bare: "canonical repository state does not support bare repositories",
+                 self.fx.main / ".git": "canonical repository state requires a working checkout",
+                 outside: "canonical repository state requires a supported non-bare Git checkout"}
+        env = {k: v for k, v in os.environ.items()}
+        env["GIT_CEILING_DIRECTORIES"] = self.tmp.name
+        with mock.patch.dict(os.environ, env, clear=True):
+            for start, message in cases.items():
+                with self.assertRaises(RuntimeError) as caught:
+                    self.guard._canonical_repository_state(start.resolve())
+                self.assertEqual(str(caught.exception), message, start)
+
+    def test_task_sizing_does_not_import_the_web_request_library(self):
+        probe = ("import sys, runpy; sys.argv = [%r, 'task-sizing']\n"
+                 "try:\n    runpy.run_path(%r, run_name='__main__')\nexcept SystemExit as e:\n"
+                 "    assert not e.code, e.code\n"
+                 "assert 'urllib.request' not in sys.modules\nprint('ok')") % (str(NOGG), str(NOGG))
+        result = subprocess.run([sys.executable, "-I", "-c", probe], capture_output=True, text=True,
+                                cwd=str(LIB.parent.parent))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.rstrip().endswith("ok"), result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

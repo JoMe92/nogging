@@ -123,8 +123,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # The doctor note path reads only the cache (no gh in its source).
     import inspect
     assert 'gh' not in inspect.getsource(m._checks_summary)
-    src = inspect.getsource(m.doctor)
-    assert '_checks_summary(_load_checks_cache(' in src and 'session_sweep_checks' not in src
+    src = inspect.getsource(m.doctor_module_cli().doctor)   # doctor lives in scripts/lib/doctor_cli.py
+    assert 'h._checks_summary(h._load_checks_cache(' in src and 'session_sweep_checks' not in src
 # The newest run of each check decides (TASK-SWF-003): committed rollup fixtures.
 fixdir = pathlib.Path(sys.argv[1])/'scripts/fixtures/check-rollups'
 def fixture(name): return json.loads((fixdir/f'{name}.json').read_text())

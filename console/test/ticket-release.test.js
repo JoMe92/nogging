@@ -661,3 +661,45 @@ test('A live change on a page without a card changes nothing else', async () => 
     page.restore();
   }
 });
+
+// TASK-AID-004: the live redraw keeps the release section inside its disclosure.
+test('A live update keeps a collapsed release section a closed disclosure with its summary and id', async () => {
+  const page = await renderLive(READY(), { pending: ['/api/v1/tickets', '/api/v1/routing'] });
+  try {
+    const before = page.body.querySelector('[data-release]');
+    assert.equal(before.tag, 'details');
+    const id = before.getAttribute('id');
+    const summary = before.children[0].textContent;
+    before.open = false;
+    page.source().emit('snapshot', { data: RUNNING });
+    const after = page.body.querySelector('[data-release]');
+    assert.notEqual(after, before, 'the section is redrawn');
+    assert.equal(after.tag, 'details');
+    assert.equal(after.open, false, 'still closed');
+    assert.equal(after.getAttribute('id'), id);
+    assert.equal(after.children[0].tag, 'summary');
+    assert.equal(after.children[0].textContent, summary);
+    assert.deepEqual(enabledRelease(after), [], 'the content follows the live state');
+    after.open = true;
+    page.source().emit('snapshot', { data: { groups: { execution: [lead('lead-1', 'SPEC-e001')] } } });
+    const reopened = page.body.querySelector('[data-release]');
+    assert.equal(reopened.open, true, 'an open section stays open');
+    // The in-page link still finds and opens the redrawn disclosure.
+    reopened.open = false;
+    const link = page.body.querySelectorAll('[href]').find((a) => a.getAttribute('href') === `#${id}`);
+    globalThis.document.getElementById = (wanted) => page.body.querySelectorAll('[id]').find((n) => n.getAttribute('id') === wanted) ?? null;
+    for (const listener of link.listeners.click) listener({ preventDefault() {} });
+    assert.equal(reopened.open, true, 'the link opens it');
+    // A redraw during a running action keeps its controls disabled.
+    const control = page.body.querySelector('[data-next-card]').querySelector('button[data-action]');
+    for (const listener of control.listeners.click) listener({ target: control });
+    await settle();
+    page.source().emit('snapshot', { data: { groups: { execution: [lead('lead-1', 'SPEC-e001')] } } });
+    const during = page.body.querySelector('[data-release]');
+    assert.equal(during.tag, 'details');
+    assert.ok(actionButtons(during).length > 0);
+    for (const b of actionButtons(during)) assert.equal(b.disabled, true);
+  } finally {
+    page.restore();
+  }
+});
