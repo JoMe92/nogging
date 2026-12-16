@@ -579,6 +579,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     painted = shown();
     const end = scrollEnd();
     follow(end);
+    // TASK-CPY-001 (PO 2026-12-16): the page itself goes to the transcript's end too, so the sent
+    // message is in sight at once, not the top of the page.
+    try { pane.scrollIntoView?.({ block: 'end' }); } catch { /* best effort */ }
     readSeen();
     syncLatest();
   }
