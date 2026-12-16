@@ -1893,3 +1893,77 @@ test('TASK-AIG-001: Retry clears the failed read card, failures show one card, b
     assert.equal(findAll(busy.container, hasCls('chat-dock')).length, 1, 'the transcript shows after the busy wait');
   } finally { busy.restore(); }
 });
+
+// --- TASK-AIG-003: a send that never left says so; the composer is drawn at once ----------------
+
+test('TASK-AIG-003: a failed token step sends nothing and keeps the draft; a 401 asks for a login; a later failure stays unverified', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  let token = 'reject';
+  let sendFails = false;
+  const posts = [];
+  const deps = {
+    confirm: () => true, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d',
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') {
+        if (token === 'reject') throw new Error('offline');
+        if (token === 401) return { status: 401, json: async () => ({}) };
+        return { status: 200, json: async () => ({ token: 't' }) };
+      }
+      posts.push(init.body);
+      if (sendFails) throw new Error('network');
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+  };
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+  const send = async (text) => {
+    if (!findAll(flow.node, (n) => n.tag === 'textarea')[0]) await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+    findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
+    await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+    await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
+  };
+  await send('offline text');
+  const result = () => textOf(findAll(flow.node, hasCls('chat-reply-result'))[0] ?? new FakeNode('p'));
+  assert.match(result(), /Nichts wurde gesendet/);
+  assert.doesNotMatch(result(), /Unbestätigt/);
+  assert.equal(flow.state, 'ready');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, 'offline text', 'the draft stays in the composer');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-restore')).length, 0);
+  assert.equal(flow.kept, '');
+  assert.equal(posts.length, 0);
+
+  token = 401;
+  await send('login text');
+  assert.match(result(), /Anmeldung/);
+  assert.ok(findAll(flow.node, (n) => n.tag === 'a' && n.getAttribute('href') === '#/login').length, 'the login notice');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, 'login text');
+  assert.equal(posts.length, 0);
+
+  token = 'ok'; sendFails = true;
+  await send('posted text');
+  assert.match(result(), /Unbestätigt/);
+  assert.equal(flow.kept, 'posted text', 'a failure after the send request keeps the text');
+  assert.equal(posts.length, 1);
+});
+
+test('TASK-AIG-003: Reply draws the composer before the voice status answers; a second tap draws no second composer', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  let answer = null;
+  let reads = 0;
+  const deps = {
+    confirm: () => true, randomUUID: () => 'x', media: {},
+    fetch: (path) => {
+      if (path === '/api/v1/planner/chat-voice/status') { reads += 1; return new Promise((resolve) => { answer = resolve; }); }
+      return Promise.reject(new Error('unexpected ' + path));
+    },
+  };
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+  const open = findAll(flow.node, hasCls('chat-reply-open'))[0];
+  click(open); click(open);
+  assert.equal(flow.state, 'ready', 'the composer is drawn at once');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 1, 'one composer, one text field');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 0, 'the dictation slot is still pending');
+  assert.equal(reads, 1, 'the status is read once');
+  answer({ status: 200, json: async () => ({ local: true }) });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 1, 'the dictation control appears once the status answers');
+});
