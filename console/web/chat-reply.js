@@ -201,6 +201,7 @@ export function createReplyFlow({ target, identity, deps }) {
       const result = resultText(answer);
       if (answer?.result) draft = '';
       idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text)), { sent: true, refocus: true });
+      try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
     });
     // textContent only: the message is shown exactly as typed, never as markup.
     const exact = el('pre', { class: 'chat-reply-confirm-text' });

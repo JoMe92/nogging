@@ -1624,3 +1624,69 @@ test('TASK-AIL-002: shared reads count once against the in-flight bound', async 
   await Promise.all(runs);
   assert.equal(joined.sent[0][0], 200);
 });
+
+test('TASK-AIL-002: the Chat page reads every 3 s while the talk moves, then at most every 15 s; events restore 3 s', async () => {
+  const old = { hidden: document.hidden, hadHidden: Object.hasOwn(document, 'hidden'),
+    addEventListener: document.addEventListener, removeEventListener: document.removeEventListener,
+    window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval,
+    clearInterval: globalThis.clearInterval, now: Date.now };
+  const listeners = new Map();
+  let clock = 1_000_000;
+  let events = 0;
+  let fresh = false;
+  let cursor = 10;
+  let tick = null;
+  const name = 'nogg-orchestrator-pace';
+  const identity = { session: name, agent: 'claude', conversation: 'pace-id' };
+  const snapshot = { identity, first: null, latest: null, messages: [], cursor: 10, floor: 0, truncated: false };
+  Date.now = () => clock;
+  document.hidden = false;
+  document.addEventListener = (type, listener) => listeners.set(type, listener);
+  document.removeEventListener = () => {};
+  globalThis.window = { localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: false }) };
+  globalThis.fetch = async (path) => {
+    const p = String(path);
+    if (p === '/api/v1/sessions') return { ok: true, json: async () => ({ data: { groups: {} } }) };
+    if (!p.includes('/events?')) return { ok: true, json: async () => ({ data: snapshot }) };
+    events += 1;
+    if (fresh) { fresh = false; cursor += 1; }
+    return { ok: true, json: async () => ({ data: { reset: false, identity, messages: [], cursor, floor: 0 } }) };
+  };
+  globalThis.setInterval = (callback) => { tick = callback; return { unref() {} }; };
+  globalThis.clearInterval = () => {};
+  const flush = async () => { for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r)); };
+  const run = async (ms) => { const start = events; for (let t = 0; t < ms; t += 3000) { clock += 3000; tick(); await flush(); } return events - start; };
+  const view = getView('chat');
+  try {
+    view.render(new FakeNode('div'), { name });
+    await flush();
+    assert.equal(await run(117000), 39, 'every 3 s for the first two minutes');
+    assert.ok(await run(60000) <= 4, 'at most four reads a minute once quiet');
+    fresh = true;
+    await run(15000);
+    assert.equal(await run(30000), 10, 'a new message restores 3 s');
+    await run(120000);
+    let before = events;
+    listeners.get('visibilitychange')();
+    await flush();
+    assert.equal(events, before + 1, 'a return to the page reads at once');
+    assert.equal(await run(30000), 10, 'and restores 3 s');
+    document.hidden = true;
+    assert.equal(await run(30000), 0, 'a hidden page reads nothing');
+  } finally {
+    view.leave();
+    Date.now = old.now;
+    document.addEventListener = old.addEventListener;
+    document.removeEventListener = old.removeEventListener;
+    if (old.hadHidden) document.hidden = old.hidden; else delete document.hidden;
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+  }
+});
+
+test('TASK-AIL-002: a finished send calls onSent so the Chat page reads at once', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../web/chat-reply.js', import.meta.url), 'utf8');
+  assert.match(src, /sent: true, refocus: true \}\);\n\s*try \{ deps\.onSent\?\.\(\);/);
+  const view = (await import('node:fs')).readFileSync(new URL('../web/views/chat.js', import.meta.url), 'utf8');
+  assert.match(view, /onSent: wake/);
+});

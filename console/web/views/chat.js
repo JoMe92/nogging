@@ -20,6 +20,11 @@ import { runningStrip } from '../running-strip.js';
 import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
+// TASK-AIL-002: a quiet conversation (nothing new for two minutes) is read at most every 15 s; a
+// new message, a finished send or a return to the page reads at once and restores the 3 s pace.
+const QUIET_AFTER_MS = 120000;
+const QUIET_POLL_MS = 15000;
+const now = () => Date.now();
 let leaveChat = null;
 
 async function getJson(path) {
@@ -158,9 +163,20 @@ registerView('chat', {
       try { writeChatCursor(window.localStorage, identity, cursor); } catch { /* unread state is optional */ }
     };
 
+    let movedAt = now();
+    let readAt = 0;
+    /** An event that may bring a new message: read at once and return to the fast pace. */
+    const wake = () => { movedAt = now(); void poll(); };
+    const tick = () => {
+      const at = now();
+      if (at - movedAt >= QUIET_AFTER_MS && at - readAt < QUIET_POLL_MS) return;
+      void poll();
+    };
     const poll = async () => {
       if (closed || document.hidden || reading || !identity || !panel) return;
       reading = true;
+      readAt = now();
+      const before = panel.requestCursor;
       try {
         const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
         const result = await getJson(path);
@@ -176,6 +192,7 @@ registerView('chat', {
           // A gap answer records the missed range; it is read back page by page before the unread
           // cursor may pass it, and an incomplete recovery stays visible with its own Retry.
           panel.apply(result.data);
+          if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) movedAt = now();
           if (result.data.gap && !(await panel.recover())) {
             if (closed) return;
             show(chatStateNotice('unavailable', { onRetry: () => { void panel.recover().then((done) => { if (done && !closed) show(null); }); },
@@ -227,15 +244,15 @@ registerView('chat', {
           body.appendChild(dock);
           dock.appendChild(createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
-            randomUUID: () => globalThis.crypto.randomUUID(),
+            randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
           } }).node);
         }
         say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'));
-        onVisibilityChange = () => { if (!document.hidden) void poll(); };
+        onVisibilityChange = () => { if (!document.hidden) wake(); };
         document.addEventListener('visibilitychange', onVisibilityChange);
-        timer = setInterval(poll, POLL_MS);
+        timer = setInterval(tick, POLL_MS);
         timer.unref?.();
       } catch {
         if (!closed) {
@@ -265,4 +282,4 @@ registerView('chat', {
   },
 });
 
-export { POLL_MS };
+export { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS };
