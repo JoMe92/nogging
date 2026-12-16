@@ -303,6 +303,8 @@ export function createOwners(state, { now = Date.now, lockWaitMs } = {}) {
     // The lookup goes first: once it is gone the key is refused, whatever happens next.
     removeDoc(state.path('devices', `${entry.lookup}.json`));
     entry.revoked_at = iso();
+    // Its push subscription goes with it (console-agentic-ux Decision 10).
+    removeDoc(state.path('owners', record.owner, 'push', `${entry.id}.json`));
     writeDoc(ownerPath(record.owner), record);
     audit(state, 'revoke', { owner: identity.owner, device: identity.device, target: entry.id }, now);
     return { id: entry.id, revoked_at: entry.revoked_at };
