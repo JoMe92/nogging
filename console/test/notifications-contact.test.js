@@ -140,3 +140,9 @@ test('the Console signs its push authorisation with the contact `nogg api versio
   assert.equal(await signedSubject(null), VAPID_SUBJECT);
   assert.equal(VAPID_SUBJECT, 'https://github.com/JoMe92/nogging');
 });
+
+test('a refused contact in the version answer is signed as the project URL (architecture-improvements-17 Decision 3)', async () => {
+  assert.equal(await signedSubject('mailto:a,b@example.org'), VAPID_SUBJECT);
+  assert.equal(await signedSubject('https://\\evil'), VAPID_SUBJECT);
+  assert.equal(await signedSubject('mailto:push+console@example.org'), 'mailto:push+console@example.org');
+});
