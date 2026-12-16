@@ -9768,7 +9768,9 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
     if verb == "version":
         data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
-                                installed_nogging_version(), redact, signals.scrub_secrets)
+                                installed_nogging_version(), redact, signals.scrub_secrets,
+                                notifications=(CFG.get("console") or {}).get("notifications")
+                                if isinstance(CFG.get("console"), dict) else False)
     elif verb == "caller":
         session, refusal, proof_failed = console_caller_facts(records)
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets,

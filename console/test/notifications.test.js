@@ -1,0 +1,410 @@
+// TASK-CAX-008: opt-in push notifications with an empty payload. Small: the endpoint allow-list,
+// the notifier's once-per-row and once-per-five-minutes rule, the push request and the counts-only
+// summary. Medium: the routes on a real server on 127.0.0.1 port 0 with a fixed login, the real
+// CSRF check and a stub push service in place of the outbound HTTPS request; nothing sleeps.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { createPublicKey, verify } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import plannerRoute from '../server/routes/planner.js';
+import notificationsRoute, { notifierFor } from '../server/routes/notifications.js';
+import { allowedEndpoint, loadVapid, pushHeaders, sendPush } from '../server/notifications/push.js';
+import { DEVICE_GAP_MS, READ_MS, createNotifier, summaryOf } from '../server/notifications/notifier.js';
+
+const NOW = Date.parse('2026-12-16T12:00:00Z');
+const FCM = 'https://fcm.googleapis.com/fcm/send/device-one';
+const MOZ = 'https://updates.push.services.mozilla.com/wpush/v2/device-two';
+const SECRET = Buffer.alloc(32, 7);
+const cleanups = [];
+after(() => {
+  for (const fn of cleanups.splice(0)) fn();
+});
+
+function project() {
+  const root = mkdtempSync(join(tmpdir(), 'nogg-notify-'));
+  cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+  const stateDir = join(root, '.nogging', 'state', 'console');
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  return { root, stateDir };
+}
+
+const row = (ref, group = 'decision') => ({ kind: 'bead-blocked', ref, group, title: `secret title ${ref}` });
+
+/** A stub of node:https request: records each call and answers with `status`. */
+function stubPushService(status = 201) {
+  const calls = [];
+  const request = (url, options, onResponse) => {
+    const req = new EventEmitter();
+    const chunks = [];
+    req.write = (chunk) => chunks.push(Buffer.from(chunk));
+    req.destroy = () => {};
+    req.end = (chunk) => {
+      if (chunk) chunks.push(Buffer.from(chunk));
+      calls.push({ url, options, body: Buffer.concat(chunks) });
+      queueMicrotask(() => onResponse({ statusCode: typeof status === 'function' ? status(url) : status, resume() {} }));
+    };
+    return req;
+  };
+  return { request, calls };
+}
+
+// --- small ----------------------------------------------------------------------------------------
+
+test('a subscription to a foreign or plain-http endpoint is refused', () => {
+  for (const good of [FCM, MOZ, 'https://web.push.apple.com/QGx', 'https://wns2-db5p.notify.windows.com/w/?token=a']) {
+    assert.ok(allowedEndpoint(good), good);
+  }
+  for (const bad of [
+    'http://fcm.googleapis.com/fcm/send/x', 'https://evil.example/fcm.googleapis.com', 'https://fcm.googleapis.com.evil.example/x',
+    'https://push.apple.com/x', 'https://evil-push.apple.com.example/x', 'https://fcm.googleapis.com:8443/x',
+    'https://user:pw@fcm.googleapis.com/x', 'https://100.64.0.1/x', 'https://localhost/x', 'ftp://fcm.googleapis.com/x', '', null, 42,
+    `https://fcm.googleapis.com/${'a'.repeat(2000)}`,
+  ]) {
+    assert.equal(allowedEndpoint(bad), null, String(bad).slice(0, 60));
+  }
+});
+
+test('a new waiting row notifies once and five rows in two minutes notify once per device', async () => {
+  let now = NOW;
+  let items = [row('SPEC-a')];
+  const sent = [];
+  const subs = [{ owner: 'o', device: 'd1', endpoint: FCM, kind: 'needs_you' }, { owner: 'o', device: 'd2', endpoint: MOZ, kind: 'all' }];
+  let reads = 0;
+  const notifier = createNotifier({
+    now: () => now, list: () => subs, drop: () => {},
+    read: async () => { reads += 1; return { items }; },
+    send: async (endpoint) => { sent.push(endpoint); return { status: 201 }; },
+  });
+  await notifier.tick(); // the first read only learns what waits already
+  assert.deepEqual(sent, []);
+  now += 10_000;
+  await notifier.tick();
+  assert.equal(reads, 1, 'at most one read a minute');
+  items = [...items, row('SPEC-b')];
+  now += READ_MS;
+  await notifier.tick();
+  assert.deepEqual(sent.sort(), [FCM, MOZ].sort(), 'one push per device for the new row');
+  now += READ_MS;
+  await notifier.tick();
+  assert.equal(sent.length, 2, 'a row already seen notifies no more');
+  // Five rows within two minutes: none of them reaches a device notified less than five minutes ago.
+  for (const ref of ['c', 'd', 'e', 'f', 'g']) {
+    items = [...items, row(`SPEC-${ref}`)];
+    now += 24_000;
+    await notifier.tick();
+  }
+  assert.equal(sent.length, 2);
+  now = NOW + 2 * READ_MS + DEVICE_GAP_MS;
+  await notifier.tick();
+  assert.equal(sent.length, 4, 'the folded rows notify each device once when its gap ends');
+  // A watch row ("Info") reaches only the device that chose both kinds.
+  items = [...items, row('SPEC-w', 'watch')];
+  now += DEVICE_GAP_MS;
+  await notifier.tick();
+  assert.deepEqual(sent.slice(4), [MOZ]);
+});
+
+test('rows that appear while nobody is subscribed notify no later subscriber', async () => {
+  let now = NOW;
+  let subs = [{ owner: 'o', device: 'd1', endpoint: FCM, kind: 'all' }];
+  let items = [row('SPEC-a')];
+  const sent = [];
+  const notifier = createNotifier({ now: () => now, list: () => subs, drop: () => {}, read: async () => ({ items }), send: async (e) => { sent.push(e); return { status: 201 }; } });
+  await notifier.tick();
+  subs = [];
+  now += READ_MS;
+  await notifier.tick();
+  items = [...items, row('SPEC-b')];
+  subs = [{ owner: 'o', device: 'd2', endpoint: MOZ, kind: 'all' }];
+  now += READ_MS;
+  await notifier.tick();
+  now += READ_MS - 500; // a timer that fires a little early still reads
+  items = [...items, row('SPEC-c')];
+  await notifier.tick();
+  assert.deepEqual(sent, [MOZ], 'only the row new since the subscriber\'s first read');
+});
+
+test('the notifier reads nothing while no subscription exists', async () => {
+  let reads = 0;
+  const notifier = createNotifier({ list: () => [], read: async () => { reads += 1; return { items: [] }; }, send: async () => ({ status: 201 }), drop: () => {} });
+  await notifier.tick();
+  assert.equal(reads, 0);
+});
+
+test('the push request has an empty body and the VAPID authorisation', async () => {
+  const { stateDir } = project();
+  const vapid = loadVapid(stateDir);
+  const headers = pushHeaders(FCM, vapid, NOW);
+  assert.equal(headers['Content-Length'], '0');
+  assert.ok(Number(headers.TTL) > 0);
+  const stub = stubPushService(201);
+  assert.deepEqual(await sendPush(FCM, vapid, { request: stub.request, now: () => NOW }), { status: 201 });
+  const [call] = stub.calls;
+  assert.equal(call.url, FCM);
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.body.length, 0, 'no payload');
+  assert.ok(call.options.timeout > 0, 'a timeout');
+  const m = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=([A-Za-z0-9_-]+)$/.exec(call.options.headers.Authorization);
+  assert.ok(m, call.options.headers.Authorization);
+  assert.equal(m[4], vapid.publicKey);
+  const claims = JSON.parse(Buffer.from(m[2], 'base64url').toString());
+  assert.equal(claims.aud, 'https://fcm.googleapis.com');
+  assert.ok(claims.exp > NOW / 1000 && claims.exp <= NOW / 1000 + 24 * 3600);
+  const raw = Buffer.from(vapid.publicKey, 'base64url');
+  const key = createPublicKey({ key: { kty: 'EC', crv: 'P-256', x: raw.subarray(1, 33).toString('base64url'), y: raw.subarray(33).toString('base64url') }, format: 'jwk' });
+  assert.ok(verify('sha256', Buffer.from(`${m[1]}.${m[2]}`), { key, dsaEncoding: 'ieee-p1363' }, Buffer.from(m[3], 'base64url')));
+  // A foreign endpoint is never called, even when handed to the sender directly.
+  assert.deepEqual(await sendPush('https://evil.example/x', vapid, { request: stub.request }), { status: null });
+  assert.equal(stub.calls.length, 1);
+});
+
+test('the summary holds counts only', () => {
+  const summary = summaryOf({ items: [row('SPEC-a'), row('SPEC-b', 'review'), row('SPEC-c', 'watch')] });
+  assert.deepEqual(summary, { needs_you: 2, info: 1 });
+  assert.deepEqual(summaryOf(null), { needs_you: 0, info: 0 });
+});
+
+// --- medium: the routes on a real server ------------------------------------------------------------
+
+async function startServer(where, { notifications = true, push = stubPushService(), items = [row('SPEC-a')] } = {}) {
+  const sessionCheck = {
+    check: (req) => (req.headers['x-test-session']
+      ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+      : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
+  };
+  const attention = { list: items, current: async () => ({ at: NOW, data: { items: attention.list }, stale: false, error: null }), snapshot: () => null };
+  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now: () => NOW, notifications, pushRequest: push.request, attentionSource: attention };
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [notificationsRoute, plannerRoute], deps });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  return { port, deps, push, attention };
+}
+
+function device(port, session) {
+  let cookie = null;
+  const origin = `http://127.0.0.1:${port}`;
+  const answers = [];
+  const call = async (method, path, body) => {
+    const headers = { 'x-test-session': session };
+    if (cookie) headers.cookie = cookie;
+    if (method === 'POST') Object.assign(headers, { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session) });
+    const answer = await fetch(`${origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const set = answer.headers.get('set-cookie');
+    if (set) {
+      const [pair] = set.split(';');
+      cookie = pair.endsWith('=') ? null : pair;
+    }
+    const text = await answer.text();
+    answers.push(text);
+    return { status: answer.status, body: JSON.parse(text) };
+  };
+  return { get: (path) => call('GET', path), post: (path, body) => call('POST', path, body), answers };
+}
+
+const N = '/api/v1/planner/owner/notifications';
+
+test('with the setting off every route answers `unavailable` and no request leaves the host', async () => {
+  const where = project();
+  const push = stubPushService();
+  const { port, deps } = await startServer(where, { notifications: false, push });
+  const laptop = device(port, 'session-laptop');
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', {})).status, 201);
+  for (const [method, path] of [['GET', N], ['GET', `${N}/summary`], ['POST', `${N}/subscribe`], ['POST', `${N}/unsubscribe`]]) {
+    const answer = method === 'GET' ? await laptop.get(path) : await laptop.post(path, { endpoint: FCM, kind: 'all' });
+    assert.equal(answer.status, 503, path);
+    assert.equal(answer.body.error.code, 'unavailable');
+  }
+  assert.equal(existsSync(join(where.stateDir, 'notifications')), false, 'no key is made');
+  assert.equal(push.calls.length, 0);
+  assert.equal(notificationsRoute.start(deps)(), undefined, 'start makes no notifier');
+  assert.equal(push.calls.length, 0);
+});
+
+test('a subscription is stored per device, refused for a foreign endpoint, and needs the owner checks', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  assert.equal((await laptop.get(N)).body.error.code, 'owner_required', 'a login alone subscribes nothing');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: 'http://fcm.googleapis.com/x', kind: 'all' })).body.error.code, 'endpoint_refused');
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: 'https://10.0.0.1/x', kind: 'all' })).body.error.code, 'endpoint_refused');
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'everything' })).status, 400);
+  assert.deepEqual((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'needs_you' })).body, { subscribed: true, kind: 'needs_you' });
+  const status = (await laptop.get(N)).body;
+  assert.equal(status.subscribed, true);
+  assert.match(status.public_key, /^[A-Za-z0-9_-]{87}$/);
+  assert.deepEqual((await laptop.get(`${N}/summary`)).body, { needs_you: 1, info: 0 });
+  // Without the CSRF token nothing changes.
+  const raw = await fetch(`http://127.0.0.1:${port}${N}/unsubscribe`, { method: 'POST', headers: { 'x-test-session': 'session-laptop', origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(raw.status, 403);
+  // Without an Origin, or with a foreign one, the policy refuses the change before the route.
+  for (const origin of [undefined, 'http://evil.example']) {
+    const headers = { 'x-test-session': 'session-laptop', 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, 'session-laptop') };
+    if (origin) headers.origin = origin;
+    const refused = await fetch(`http://127.0.0.1:${port}${N}/unsubscribe`, { method: 'POST', headers, body: '{}' });
+    assert.equal(refused.status, 403, String(origin));
+  }
+  assert.equal((await laptop.get(N)).body.subscribed, true, 'still subscribed after the refused changes');
+  assert.equal((await laptop.post(`${N}/unsubscribe`, {})).body.subscribed, false);
+  assert.equal((await laptop.get(N)).body.subscribed, false);
+});
+
+test('a stub push service answering 410 removes the subscription', async () => {
+  const where = project();
+  const push = stubPushService((url) => (url === FCM ? 410 : 201));
+  const { port, deps, attention } = await startServer(where, { push });
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'all' });
+  let now = NOW;
+  const notifier = notifierFor({ ...deps, now: () => now });
+  await notifier.tick();
+  attention.list = [...attention.list, row('SPEC-new')];
+  now += READ_MS;
+  assert.equal((await notifier.tick()).sent, 1);
+  assert.equal(push.calls.length, 1);
+  assert.equal(push.calls[0].body.length, 0);
+  assert.equal((await laptop.get(N)).body.subscribed, false, 'dropped after 410');
+});
+
+test('revoking a device deletes its subscription', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  const phone = device(port, 'session-phone');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const { code } = (await laptop.post('/api/v1/planner/owner/pair-code', {})).body;
+  const paired = await phone.post('/api/v1/planner/owner/pair', { code });
+  assert.equal(paired.status, 201);
+  await phone.post(`${N}/subscribe`, { endpoint: MOZ, kind: 'all' });
+  const pushDir = () => readdirSync(join(where.stateDir, 'planner', 'owners')).flatMap((owner) => {
+    const dir = join(where.stateDir, 'planner', 'owners', owner, 'push');
+    return existsSync(dir) ? readdirSync(dir) : [];
+  });
+  assert.deepEqual(pushDir(), [`${paired.body.device}.json`]);
+  assert.equal((await laptop.post(`/api/v1/planner/owner/devices/${paired.body.device}/revoke`, {})).status, 200);
+  assert.deepEqual(pushDir(), []);
+});
+
+test('the key file is created with mode 0600 and never appears in an answer or the audit', async () => {
+  const where = project();
+  const { port, deps } = await startServer(where);
+  notificationsRoute.start(deps)();
+  const path = join(where.stateDir, 'notifications', 'vapid.json');
+  // eslint-disable-next-line no-bitwise
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  // eslint-disable-next-line no-bitwise
+  assert.equal(statSync(join(where.stateDir, 'notifications')).mode & 0o777, 0o700);
+  const { d } = JSON.parse(readFileSync(path, 'utf8'));
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'all' });
+  await laptop.get(N);
+  await laptop.get(`${N}/summary`);
+  await laptop.post(`${N}/unsubscribe`, {});
+  const audit = join(where.stateDir, 'planner', 'audit.jsonl');
+  const seen = [...laptop.answers, existsSync(audit) ? readFileSync(audit, 'utf8') : ''].join('\n');
+  assert.equal(seen.includes(d), false);
+  assert.equal(seen.includes('secret title'), false, 'no row text either');
+  // A second start reuses the key; a key file others may read is refused.
+  assert.equal(loadVapid(where.stateDir).publicKey, (await laptop.get(N)).body.public_key);
+  const { chmodSync } = await import('node:fs');
+  chmodSync(path, 0o644);
+  assert.throws(() => loadVapid(where.stateDir), /private/);
+});
+
+// --- small: the worker's push handler and the Mehr control ----------------------------------------
+
+import { runInNewContext } from 'node:vm';
+import { loadAssets } from '../server/assets.js';
+import { stampBuild } from '../server/build-info.js';
+import { find, findAll, textOf } from './helpers/fake-dom.js';
+import { buildNotificationControl, stateOf } from '../web/notifications.js';
+
+const WEB_DIR = new URL('../web/', import.meta.url).pathname;
+
+/** The stamped sw.js in a sandbox whose fetch answers `answer`; records what it shows and opens. */
+function pushWorker(answer) {
+  const assets = loadAssets(WEB_DIR);
+  stampBuild(assets);
+  const listeners = {};
+  const shown = [];
+  const opened = [];
+  const fetched = [];
+  const self = {
+    location: { origin: 'http://127.0.0.1:8080' },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    registration: { showNotification: async (title, options) => { shown.push({ title, options }); } },
+    clients: { matchAll: async () => [], openWindow: async (url) => { opened.push(url); } },
+  };
+  runInNewContext(assets.get('/sw.js').body.toString('utf8'), { self, URL, Promise, fetch: async (url, init) => { fetched.push([url, init]); return answer(); } });
+  const fire = async (type, extra = {}) => {
+    let waited = null;
+    listeners[type]({ ...extra, waitUntil: (p) => { waited = p; } });
+    await waited;
+  };
+  return { fire, shown, opened, fetched };
+}
+
+test('a push shows a German count from the counts-only summary, or the generic text, and never an action', async () => {
+  const ok = (body) => async () => ({ ok: true, json: async () => body });
+  let worker = pushWorker(ok({ needs_you: 3, info: 2 }));
+  await worker.fire('push', { data: null });
+  assert.equal(worker.shown[0].title, 'Wartet auf dich: 3');
+  assert.equal(worker.shown[0].options.actions, undefined, 'no action buttons');
+  assert.deepEqual(worker.fetched[0][0], '/api/v1/planner/owner/notifications/summary');
+  worker = pushWorker(ok({ needs_you: 0, info: 2 }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging');
+  worker = pushWorker(async () => { throw new TypeError('offline'); });
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging', 'unreachable: the generic text');
+  worker = pushWorker(async () => ({ ok: false, json: async () => ({}) }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging', 'login expired: the generic text');
+  let closed = 0;
+  await worker.fire('notificationclick', { notification: { close: () => { closed += 1; } }, action: '' });
+  assert.equal(closed, 1);
+  assert.deepEqual(worker.opened, ['/#/inbox'], 'a tap opens the waiting list');
+});
+
+test('Mehr offers the choice only on an enrolled device with notifications on', async () => {
+  assert.deepEqual(stateOf({ status: 503, body: { error: { code: 'unavailable' } } }), { state: 'off' });
+  assert.deepEqual(stateOf({ status: 403, body: { error: { code: 'owner_required' } } }), { state: 'enrol' });
+  assert.deepEqual(stateOf({ status: 200, body: { public_key: 'AQ', subscribed: true, kind: 'all' } }), { state: 'ready', choice: 'all', key: 'AQ' });
+  const env = { supported: true, permission: async () => 'granted', registration: async () => registration };
+  const posted = [];
+  const registration = { pushManager: { getSubscription: async () => null, subscribe: async (options) => ({ endpoint: FCM, options }) } };
+  let status = { status: 503, body: { error: { code: 'unavailable' } } };
+  const api = { status: async () => status, post: async (path, body) => { posted.push([path, body]); return { status: 200, body: {} }; } };
+  const control = buildNotificationControl({ api, env });
+  await control.render();
+  assert.match(textOf(control.node), /aus \(console\.notifications\)/);
+  assert.equal(find(control.node, (n) => n.tag === 'select'), null);
+  status = { status: 403, body: { error: { code: 'owner_required' } } };
+  await control.render();
+  assert.match(textOf(control.node), /zuerst unter Ideen an/);
+  status = { status: 200, body: { public_key: Buffer.alloc(65, 4).toString('base64url'), subscribed: false, kind: null } };
+  await control.render();
+  const select = find(control.node, (n) => n.tag === 'select');
+  assert.deepEqual(findAll(select, (n) => n.tag === 'option').map(textOf), ['Aus', 'Braucht dich', 'Braucht dich und Info']);
+  select.value = 'needs_you';
+  await select.listeners.change[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you' }]], 'only the endpoint and the kind go to the Console');
+  // A browser subscription made with another key is replaced; a refusal by the Console says it failed.
+  let dropped = 0;
+  registration.pushManager.getSubscription = async () => ({ endpoint: MOZ, options: { applicationServerKey: new Uint8Array(65).buffer }, unsubscribe: async () => { dropped += 1; } });
+  api.post = async (path, body) => { posted.push([path, body]); return { status: 400, body: {} }; };
+  const again = find(control.node, (n) => n.tag === 'select');
+  again.value = 'all';
+  await again.listeners.change[0]();
+  assert.equal(dropped, 1);
+  assert.deepEqual(posted.at(-1), ['subscribe', { endpoint: FCM, kind: 'all' }]);
+  assert.match(textOf(control.node), /konnte nicht geändert werden/);
+});

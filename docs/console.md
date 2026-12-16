@@ -423,6 +423,45 @@ new visit starts at the top with the focus on the page. The Board's filters are 
 is on a ticket. The code is `web/router.js` (sections), `web/shell.js` (rail and drawer),
 `web/navigation.js` (Back) and `web/css/shell.css`.
 
+## Notifications
+
+Two ways were weighed. Self-hosted only (the page or app open) leaves nothing on the tailnet but
+cannot reach a closed phone app. A browser push service (Web Push) reaches a closed app, at the cost
+of one HTTPS request per notification from the host to the browser vendor's service, which learns
+only that a push went to one subscription at a given time, because the payload is empty. The
+Console uses Web Push, off by default; it stays on its bind and the tailnet, and only these
+outbound requests leave the host.
+
+An enrolled device can ask to be told when something waits, without keeping the page open. It is
+off until the operator sets `console.notifications` to `true` in `.nogging/config.json` and
+restarts the Console; until then every notification route answers `unavailable`, no key is made
+and no request leaves the host.
+
+On Mehr, an enrolled device picks **Aus**, **Braucht dich** (only rows that ask something of the
+owner: a decision, a review, a problem) or **Braucht dich und Info** (also rows that only inform).
+The browser asks for permission and makes a push subscription with the host's public VAPID key;
+only its endpoint and the choice go to the Console, stored with the device in the owner's private
+state (`planner/owners/<owner>/push/<device>.json`). Opting out or revoking the device removes it.
+A device that is not enrolled is asked to enrol under Ideen first. On an iPhone the Console must be
+on the home screen before the browser offers notifications.
+
+While at least one subscription exists, the Console reads the attention read at most once a minute
+and pushes for rows that are new since its last read, at most once per device every five minutes;
+rows that arrive in between are folded into the next push. A push carries no payload. On a push the
+service worker asks the Console, over the tailnet with the device's cookies, for a summary of
+counts only (`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`) and shows
+"Wartet auf dich: N", or "Neuigkeiten in Nogging" when nothing needs the owner or the Console
+cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
+approves, answers, releases or acts. The notifier writes no Bead, signals no session and is no part
+of dispatch, loops or session wake.
+
+The routes, all behind the login, the owner cookie and (for a change) the CSRF token:
+`GET /api/v1/planner/owner/notifications` (available, public key, this device's choice),
+`POST …/subscribe` `{endpoint, kind}` (`kind` is `needs_you` or `all`), `POST …/unsubscribe` and
+`GET …/summary`. The code is `server/notifications/`, `server/routes/notifications.js`,
+`web/notifications.js` and `web/sw.js`; the security side is in
+[Security model](security-model.md#console-notifications).
+
 ## Cockpit
 
 The Cockpit is the Console's owner overview: `#/cockpit` opens it, and it answers "does anything need me?". The root route `#/` opens Chat.
