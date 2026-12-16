@@ -9,6 +9,22 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.34.0] - 2026-12-16
+
+### Added
+
+- The Console chat landing says when no orchestrator runs and lists the recorded conversations. (AIG-004)
+
+### Changed
+
+- The ticket board and plan verbs move into `scripts/lib/ticket_cli.py`; the live-Lead rule and Lead start are defined once, and release, rework and settings move out of `scripts/nogg`. `concurrent.futures` and `urllib.parse` are imported only where used. (AIG-005)
+
+### Fixed
+
+- The Console chat keeps its transcript when a poll brings nothing new; a retry clears a failed first read's card and busy chat reads are waited out. (AIG-001)
+- The reader inherits compiled library code, guards its fork and ends its process group before reaping. (AIG-002)
+- A send whose token step fails keeps the draft and says nothing was sent; the composer is drawn at once. (AIG-003)
+
 ## [3.33.0] - 2026-12-16
 
 ### Changed
