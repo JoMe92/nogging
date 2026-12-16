@@ -3,6 +3,7 @@
 // tests run it directly. Every value stays a string the view sets as a text node; a line carries
 // a class only, never markup.
 import { message } from './messages.js';
+import { cleanHidden } from './hidden-chars.js';
 
 /** A Bead id as the router and `nogg api diff` take it. */
 export const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
@@ -29,13 +30,11 @@ export function lineClass(line) {
   return 'ctx';
 }
 
-// Invisible and bidi formatting characters a diff line or file name must not carry into the page.
-export const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb]/g;
-/** A string without those characters. */
-export const stripInvisible = (value) => value.replace(INVISIBLE, '');
+/** A string without hidden characters (the one rule, hidden-chars.js); line feeds and tabs stay. */
+export const stripInvisible = (value) => cleanHidden(value, { keepNewline: true, keepTab: true });
 
-/** A file name as one line: a tab or line break becomes "?". */
-export const oneLine = (value) => value.replace(/[\t\n\r\v\f\u0085\u2028\u2029]/g, '?');
+/** A file name as one line: a tab or line break becomes "?", every other hidden character goes. */
+export const oneLine = (value) => cleanHidden(String(value).replace(/[\t\n\r\v\f\u0085\u2028\u2029]/g, '?'));
 
 const count = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
 const text = (value, max = 4096) => (typeof value === 'string' ? stripInvisible(value).slice(0, max) : '');

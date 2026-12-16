@@ -10,6 +10,8 @@ import { checkGuidance } from '../web/session-intervention.js';
 import { plainText } from '../web/ticket-format.js';
 import { checkDraft } from '../web/worker-answer.js';
 import { cleanPrefill } from '../web/new-idea.js';
+import { oneLine, stripInvisible } from '../web/diff-reader.js';
+import { commentRef, setComment } from '../web/diff-comments.js';
 import { REPO_DIR } from './helpers/root.js';
 
 // The characters the old private sets missed, then a sample of the ones they held.
@@ -40,11 +42,19 @@ test('the five Console scripts remove or refuse the newly covered characters', (
   assert.equal(checkDraft({ options: [] }, { kind: 'free', text: 'a\nb' }).ok, true);
 });
 
+test('the diff reader and stored comment paths use the rule; a path stays one line', () => {
+  assert.equal(stripInvisible(`a${NEW}\nb\tc`), 'a\nb\tc');
+  assert.equal(oneLine(`a${NEW}\nb\tc\u2028d`), 'a?b?c?d');
+  const [stored] = setComment([], { path: `sr${NEW}c/a\nb.js`, line: 3, text: 'look' });
+  assert.equal(stored.path, 'src/a?b.js');
+  assert.equal(commentRef({ path: `x${NEW}.js`, line: 1 }), 'x.js:1');
+});
+
 test('no Console script defines its own hidden-character class', () => {
   const marker = /\\u0000|\\u001f|\\u007f|\\u009f|\\u200b|\\u202a|\\u2066|\\ufeff|\\u00ad|\\p\{C[cf]\}/i;
-  for (const name of ['chat.js', 'session-intervention.js', 'ticket-format.js', 'worker-answer.js', 'new-idea.js']) {
+  for (const name of ['chat.js', 'session-intervention.js', 'ticket-format.js', 'worker-answer.js', 'new-idea.js', 'diff-reader.js', 'diff-comments.js']) {
     const source = readFileSync(join(REPO_DIR, 'console/web', name), 'utf8');
     assert.doesNotMatch(source, marker, name);
-    assert.match(source, /from '\.\/hidden-chars\.js'/, name);
+    if (name !== 'diff-comments.js') assert.match(source, /from '\.\/hidden-chars\.js'/, name);
   }
 });
