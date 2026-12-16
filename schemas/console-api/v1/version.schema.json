@@ -36,6 +36,9 @@
         },
         "console_state_dir": {
           "type": "string"
+        },
+        "notifications": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

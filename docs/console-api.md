@@ -11,7 +11,8 @@ requires a new API version; release version bumps follow the repository's releas
 ## version
 
 `nogg api version` reports `supported` API versions, the Nogging package
-version, canonical repository `root`, and `console_state_dir`. The Console
+version, canonical repository `root`, `console_state_dir`, and `notifications`
+(`true` only when `console.notifications` is literally `true`). The Console
 stores its own state only under that directory. In an installed repository the
 version is the one the installer recorded as `nogging_version` in
 `.nogging/config.json` (`unknown` when none is recorded); a `package.json` of

@@ -338,7 +338,14 @@ class ConsoleApiTests(unittest.TestCase):
         # word "unknown", and the Console shows an unknown version as unknown, not as current.
         data = api.version_data("/repo", "/repo/.nogging/state/console", "unknown")
         self.assertEqual(data["nogging_version"], "unknown")
-        self.assertEqual(set(data), {"supported", "nogging_version", "root", "console_state_dir"})
+        self.assertEqual(set(data), {"supported", "nogging_version", "root", "console_state_dir", "notifications"})
+        self.assertIs(data["notifications"], False)
+
+    def test_version_reports_notifications_only_when_literally_true(self):
+        on = lambda value: api.version_data("/repo", "/repo/s", "3.6.0", notifications=value)["notifications"]
+        self.assertIs(on(True), True)
+        for value in ("true", 1, None, {}):
+            self.assertIs(on(value), False)
         redacted = api.version_data("/repo", "/repo/s", "3.6.0 /home/someone/x", redact=lambda s: s.replace("/home/someone", "~"))
         self.assertNotIn("/home/someone", redacted["nogging_version"])
 

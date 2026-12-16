@@ -5,7 +5,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createPublicKey, verify } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,6 @@ import plannerRoute from '../server/routes/planner.js';
 import notificationsRoute, { notifierFor } from '../server/routes/notifications.js';
 import { allowedEndpoint, loadVapid, pushHeaders, sendPush } from '../server/notifications/push.js';
 import { DEVICE_GAP_MS, READ_MS, createNotifier, summaryOf } from '../server/notifications/notifier.js';
-import { notificationsEnabled } from '../server/notifications/config.js';
 
 const NOW = Date.parse('2026-12-16T12:00:00Z');
 const FCM = 'https://fcm.googleapis.com/fcm/send/device-one';
@@ -148,15 +147,6 @@ test('the summary holds counts only', () => {
   const summary = summaryOf({ items: [row('SPEC-a'), row('SPEC-b', 'review'), row('SPEC-c', 'watch')] });
   assert.deepEqual(summary, { needs_you: 2, info: 1 });
   assert.deepEqual(summaryOf(null), { needs_you: 0, info: 0 });
-});
-
-test('console.notifications is on only when it is literally true', () => {
-  const { root } = project();
-  assert.equal(notificationsEnabled(root), false);
-  writeFileSync(join(root, '.nogging', 'config.json'), JSON.stringify({ console: { notifications: 'true' } }));
-  assert.equal(notificationsEnabled(root), false);
-  writeFileSync(join(root, '.nogging', 'config.json'), JSON.stringify({ console: { notifications: true } }));
-  assert.equal(notificationsEnabled(root), true);
 });
 
 // --- medium: the routes on a real server ------------------------------------------------------------
@@ -299,3 +289,4 @@ test('the key file is created with mode 0600 and never appears in an answer or t
   chmodSync(path, 0o644);
   assert.throws(() => loadVapid(where.stateDir), /private/);
 });
+
