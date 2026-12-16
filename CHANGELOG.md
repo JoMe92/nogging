@@ -15,6 +15,8 @@ and GitHub Releases for that history.
 
 - Open a ticket in the Console on a **Nächster Schritt** card that holds the next action with the section's own control; Board cards of human tickets show task progress, a running Lead and CI badges, and Chat shows a read-only **Läuft gerade** strip. (CAX-003, PR #866)
 - Add **Ideen** to the Console phone bar (Chat · Wartet auf dich · Arbeit · Ideen · Mehr) and a **Neue Idee** form that takes an idea to a planner draft or a prefilled New ticket form; `#/planner/new?q=` prefills the idea as text and never acts. (CAX-002, PR #868)
+- Install the Console as an app: a German web manifest and a service worker that caches only the running build's app shell, never `/api/` or login; offline it shows *Keine Verbindung zur Console*. The CSP adds only `manifest-src 'self'` and `worker-src 'self'`. (CAX-007, PR #870)
+- Read a plan in the Console at `#/plan/<change>` (Vorschlag, Design, Aufgaben, Anforderungen) through the new read-only `nogg api plan <change>` and `GET /api/v1/plans/<change>`; *Kommentar an Planer* opens a prefilled Neue Idee and sends nothing. (CAX-004, PR #871)
 
 ### Changed
 
