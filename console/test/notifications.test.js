@@ -109,6 +109,26 @@ test('a new waiting row notifies once and five rows in two minutes notify once p
   assert.deepEqual(sent.slice(4), [MOZ]);
 });
 
+test('rows that appear while nobody is subscribed notify no later subscriber', async () => {
+  let now = NOW;
+  let subs = [{ owner: 'o', device: 'd1', endpoint: FCM, kind: 'all' }];
+  let items = [row('SPEC-a')];
+  const sent = [];
+  const notifier = createNotifier({ now: () => now, list: () => subs, drop: () => {}, read: async () => ({ items }), send: async (e) => { sent.push(e); return { status: 201 }; } });
+  await notifier.tick();
+  subs = [];
+  now += READ_MS;
+  await notifier.tick();
+  items = [...items, row('SPEC-b')];
+  subs = [{ owner: 'o', device: 'd2', endpoint: MOZ, kind: 'all' }];
+  now += READ_MS;
+  await notifier.tick();
+  now += READ_MS - 500; // a timer that fires a little early still reads
+  items = [...items, row('SPEC-c')];
+  await notifier.tick();
+  assert.deepEqual(sent, [MOZ], 'only the row new since the subscriber\'s first read');
+});
+
 test('the notifier reads nothing while no subscription exists', async () => {
   let reads = 0;
   const notifier = createNotifier({ list: () => [], read: async () => { reads += 1; return { items: [] }; }, send: async () => ({ status: 201 }), drop: () => {} });
@@ -369,4 +389,14 @@ test('Mehr offers the choice only on an enrolled device with notifications on', 
   await select.listeners.change[0]();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you' }]], 'only the endpoint and the kind go to the Console');
+  // A browser subscription made with another key is replaced; a refusal by the Console says it failed.
+  let dropped = 0;
+  registration.pushManager.getSubscription = async () => ({ endpoint: MOZ, options: { applicationServerKey: new Uint8Array(65).buffer }, unsubscribe: async () => { dropped += 1; } });
+  api.post = async (path, body) => { posted.push([path, body]); return { status: 400, body: {} }; };
+  const again = find(control.node, (n) => n.tag === 'select');
+  again.value = 'all';
+  await again.listeners.change[0]();
+  assert.equal(dropped, 1);
+  assert.deepEqual(posted.at(-1), ['subscribe', { endpoint: FCM, kind: 'all' }]);
+  assert.match(textOf(control.node), /konnte nicht geändert werden/);
 });
