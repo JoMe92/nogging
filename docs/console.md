@@ -1413,6 +1413,26 @@ use the loopback service with Tailscale Serve, which provides tailnet HTTPS and 
 cookies. A login link for local HTTP remains available with
 `nogg console login --bind 127.0.0.1 --port <port>`.
 
+## Speed on the host
+
+Each `nogg api` read used to start its own `scripts/nogg`, and compiling that
+large file was most of every read (about 0.75 s of 1.0-1.3 s on a Pi). The
+Console therefore keeps one **reader**: a process that compiles `scripts/nogg`
+once and runs each read in a fresh forked child, so a read costs only the
+command itself. Answers are the same as before, byte for byte; a configuration
+or record change is seen by the next read, and a changed `scripts/nogg` is
+compiled again before the next read.
+
+- `nogg api caller` and `nogg api watch`, every `nogg ticket` and every
+  `nogg planner` call still run as separate processes.
+- If the reader cannot start, ends, or answers out of order, that read runs
+  as a separate process and a new reader starts after 5 seconds; after three
+  failures in a row the Console stays on separate processes until it restarts.
+- A restricted or sandboxed environment starts no reader.
+
+To turn the reader off, start the Console with `NOGG_CONSOLE_READER=0` (also
+`off`, `false` or `no`); every read then runs as a separate process.
+
 ## Service
 
 ```bash

@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { API_VERSION, API_VERBS, NoggError, READ_LIMITS, createNoggClient, unwrap } from '../server/nogg-client.js';
-import { makeRoot, stubEnv } from './helpers/root.js';
+import { makeRoot, stubEnv, REPO_DIR as REPO } from './helpers/root.js';
 
 const roots = [];
 after(() => roots.forEach((r) => r.remove()));
@@ -243,4 +243,105 @@ test('plannerSource refuses a hidden character in the path or the search without
   assert.deepEqual(calls(), []);
   await nogg.plannerSource({ path: 'docs/plain name.md' }).catch(() => {});
   assert.deepEqual(calls(), ['planner source --path docs/plain name.md']);
+});
+
+// The reader (architecture-improvements-12 Decision 1), against a stand-in reader: a Node script that
+// answers each request line in frame, or misbehaves as `mode` (a file in the root) says.
+import { writeFileSync as writeFile, readFileSync as readFile, existsSync as exists } from 'node:fs';
+import { join as joinPath } from 'node:path';
+import { READER, readerCommand } from '../server/nogg-client.js';
+
+const STAND_IN = `
+const { appendFileSync, readFileSync, existsSync } = require('node:fs');
+const root = process.argv[2];
+const mode = () => (existsSync(root + '/mode') ? readFileSync(root + '/mode', 'utf8').trim() : 'ok');
+appendFileSync(root + '/readers.log', 'start\\n');
+let buf = '';
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  let i;
+  while ((i = buf.indexOf('\\n')) >= 0) {
+    const req = JSON.parse(buf.slice(0, i));
+    buf = buf.slice(i + 1);
+    appendFileSync(root + '/reader-calls.log', req.argv.join(' ') + '\\n');
+    const m = mode();
+    if (m === 'exit') process.exit(1);
+    if (m === 'garbage') { process.stdout.write('not a frame\\n'); continue; }
+    if (m === 'refuse') { const o = 'no'; process.stdout.write(JSON.stringify({ id: req.id, status: null, error: 'refused', length: 2 }) + '\\n' + o); continue; }
+    const out = Buffer.from(JSON.stringify({ api_version: 1, data: { via: 'reader', argv: req.argv } }));
+    process.stdout.write(JSON.stringify({ id: req.id, status: 0, error: null, length: out.length }) + '\\n');
+    process.stdout.write(out);
+  }
+});
+`;
+
+function readerClient(stub, readerLimits = {}) {
+  const made = makeRoot(stub);
+  roots.push(made);
+  const script = joinPath(made.root, 'reader.cjs');
+  writeFile(script, STAND_IN);
+  const nogg = createNoggClient({ root: made.root, env: stubEnv(), reader: [process.execPath, script, made.root], readerLimits });
+  after(() => nogg.close());
+  const lines = (name) => (exists(joinPath(made.root, name)) ? readFile(joinPath(made.root, name), 'utf8').split('\n').filter(Boolean) : []);
+  return { ...made, nogg, mode: (m) => writeFile(joinPath(made.root, 'mode'), m), readerCalls: () => lines('reader-calls.log'), starts: () => lines('readers.log').length };
+}
+
+test('a read through the reader resolves the same data as the spawn path', async () => {
+  const { nogg, calls, readerCalls } = readerClient({});
+  assert.deepEqual(await nogg.call('tickets', ['--all']), { via: 'reader', argv: ['api', 'tickets', '--all'] });
+  assert.deepEqual(await nogg.call('version'), { via: 'reader', argv: ['api', 'version'] });
+  assert.deepEqual(readerCalls(), ['api tickets --all', 'api version']);
+  assert.deepEqual(calls(), [], 'no separate process');
+});
+
+test('a reader that exits or answers out of frame makes that read a separate process; a new reader starts after the pause', async () => {
+  for (const bad of ['exit', 'garbage']) {
+    const { nogg, calls, mode, starts } = readerClient({ session: { stdout: doc({ data: { name: 'x' } }) } }, { restartMs: 200 });
+    mode(bad);
+    assert.deepEqual(await nogg.call('session', ['x']), { name: 'x' }, bad);
+    assert.deepEqual(calls(), ['api session x']);
+    mode('ok');
+    assert.deepEqual(await nogg.call('session', ['x']), { name: 'x' }, 'inside the pause: a separate process');
+    assert.equal(calls().length, 2);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.deepEqual(await nogg.call('session', ['y']), { via: 'reader', argv: ['api', 'session', 'y'] });
+    assert.equal(starts(), 2);
+  }
+});
+
+test('after repeated failures every read stays on separate processes', async () => {
+  const { nogg, calls, mode, starts } = readerClient({ version: { stdout: doc({ data: { v: 1 } }) } }, { restartMs: 0, maxFailures: 2 });
+  mode('exit');
+  await nogg.call('version');
+  await nogg.call('version');
+  mode('ok');
+  assert.deepEqual(await nogg.call('version'), { v: 1 });
+  assert.equal(starts(), 2);
+  assert.equal(calls().length, 3);
+});
+
+test('a read the reader refuses runs as a separate process', async () => {
+  const { nogg, calls, mode } = readerClient({ version: { stdout: doc({ data: { v: 1 } }) } });
+  mode('refuse');
+  assert.deepEqual(await nogg.call('version'), { v: 1 });
+  assert.deepEqual(calls(), ['api version']);
+});
+
+test('`caller` always spawns, and so does every ticket call', async () => {
+  const { nogg, calls, readerCalls } = readerClient({ caller: { stdout: doc({ data: { operator: false } }) } });
+  assert.deepEqual(await nogg.call('caller'), { operator: false });
+  assert.deepEqual(calls(), ['api caller']);
+  assert.deepEqual(readerCalls(), []);
+});
+
+test('the switch and a restricted environment keep every read on separate processes', () => {
+  const made = makeRoot({});
+  roots.push(made);
+  const nogg = joinPath(made.root, 'scripts', 'nogg');
+  assert.equal(readerCommand(nogg, {}), null, 'a stub without a launcher has no reader');
+  const real = joinPath(REPO, 'scripts', 'nogg');
+  assert.deepEqual(readerCommand(real, {}).slice(-2), ['--reader', real]);
+  for (const off of ['0', 'off', 'false']) assert.equal(readerCommand(real, { [READER.switch]: off }), null);
+  assert.equal(readerCommand(real, { NOGG_SESSION_AUTHORITY: 'restricted' }), null);
+  assert.equal(readerCommand(real, { CODEX_SANDBOX: 'seatbelt' }), null);
 });

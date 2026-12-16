@@ -598,6 +598,27 @@ from or written to a `__pycache__` under `scripts/`: library modules always
 load through the launcher, and compiled files already in the working tree are
 ignored.
 
+**The Console's reader.** The Console runs its `nogg api` reads through one
+reader process (`nogg_launch.py --reader`) that compiles `scripts/nogg` from
+source once and forks a child per read. The compiled code lives only in the
+reader's memory and its children: nothing is read from or written to the
+cache or a `__pycache__`, so the restricted-only cache rule above is
+unchanged. Requests and answers travel only over the reader's standard input
+and output, which only the Console holds: no socket, file or port, so no
+other process can send it a request. The reader checks the verb list itself
+(the Console's `api` read verbs without `caller` and `watch`; never a `ticket`
+or `planner` call) and refuses anything else, an over-long request line
+included, without a fork. Each read runs in a fresh child with the Console's
+own user and environment, as a separate process would. A restricted or
+sandboxed environment (`NOGG_SESSION_AUTHORITY=restricted` or `CODEX_SANDBOX`)
+starts no reader: the Console does not try and the reader refuses.
+A child's deadline runs from the moment the reader receives the request, so a
+read that waited in the queue past it answers as a timeout. When the Console
+gives up on a reader it closes its input and sends SIGTERM, and the reader ends
+every child's process group before it exits. Two known differences from a
+separate process: a child's standard error is discarded (the Console never
+reads it), and it exits with `os._exit`, so `atexit` handlers do not run.
+
 **Write guard and boundary entry points compile from source.** These read and
 write no compiled file:
 
