@@ -250,6 +250,68 @@ class DiffTest(unittest.TestCase):
         by = {f["path"]: f for f in data["files"]}
         self.assertTrue(by["a.txt"]["hidden"], data)
 
+    def branch_history(self, steps):
+        """Commit each (writes, moves) step on feat/x, then return to develop."""
+        self.repo.run("checkout", "-q", "-b", "feat/x")
+        for n, (writes, moves) in enumerate(steps):
+            for path, content in writes.items():
+                self.repo.write(path, content)
+            for old, new in moves:
+                self.repo.run("mv", old, new)
+            self.repo.commit(f"feat: step {n} [{BEAD}]")
+        self.repo.run("checkout", "-q", "develop")
+
+    def test_a_credential_file_renamed_on_a_live_branch_stays_hidden(self):
+        secret = "password=hunter2-not-a-pattern"
+        self.branch_history([({"credentials.json": secret + "\n"}, []), ({}, [("credentials.json", "settings.json")])])
+        data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
+        self.assertEqual(data["source"]["kind"], "branch")
+        self.assertNotIn(secret, json.dumps(data))
+        entry = {f["path"]: f for f in data["files"]}["settings.json"]
+        self.assertEqual((entry["hidden"], entry["added"], entry["text"]), (True, 1, ""))
+        self.check_schema(data)
+
+    def test_an_env_file_renamed_twice_on_the_branch_stays_hidden(self):
+        self.branch_history([({".env": "K=v1\n"}, []), ({}, [(".env", "one.txt")]), ({}, [("one.txt", "two.txt")])])
+        data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
+        entry = {f["path"]: f for f in data["files"]}["two.txt"]
+        self.assertEqual((entry["hidden"], entry["text"]), (True, ""))
+
+    def test_an_ordinary_rename_on_the_branch_still_shows_its_diff(self):
+        self.repo.write("docs/a.md", "".join(f"line {i}\n" for i in range(20)))
+        self.repo.commit("chore: docs")
+        self.branch_history([({}, [("docs/a.md", "docs/b.md")]), ({"docs/b.md": "".join(f"line {i}\n" for i in range(21))}, [])])
+        data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
+        entry = {f["path"]: f for f in data["files"]}["docs/b.md"]
+        self.assertEqual((entry["hidden"], entry["old_path"]), (False, "docs/a.md"))
+        self.assertIn("+line 20", entry["text"])
+
+    def test_a_failing_or_cut_history_read_hides_the_files_and_keeps_the_shape(self):
+        self.branch_history([({"ok.txt": "fine\n"}, [])])
+        real = self.repo.git
+        for fault in ("fail", "cut", "commits"):
+            def git(args, limit, fault=fault):
+                if args[0] == "log" and "--name-status" in args:
+                    if fault == "fail":
+                        raise RuntimeError("no")
+                    if fault == "cut":
+                        return b"x" * limit
+                    return b"".join(b"%040x\0\n" % n for n in range(diff.TOKEN_COMMITS))
+                return real(args, limit)
+            src = self.repo.sources("feat/x")
+            src.git = git
+            data = diff.diff_data(BEAD, src)
+            self.assertEqual([(f["path"], f["hidden"], f["text"], f["added"]) for f in data["files"]],
+                             [("ok.txt", True, "", 1)], fault)
+            self.check_schema(data)
+
+    def test_the_token_commit_read_reads_no_branch_history(self):
+        self.repo.write("a.txt", "a\n")
+        self.repo.commit(f"feat: a [{BEAD}]")
+        data = diff.diff_data(BEAD, self.repo.sources())
+        self.assertEqual([(f["path"], f["hidden"]) for f in data["files"]], [("a.txt", False)])
+        self.assertFalse(any("--name-status" in c and c[0] == "log" for c in self.repo.calls))
+
     def test_the_read_deadline_cuts_and_marks_the_files_left(self):
         self.branch_work({"a.txt": "a\n", "b.txt": "b\n"})
         ticks = iter([0.0, 0.0, diff.READ_SECONDS + 1])

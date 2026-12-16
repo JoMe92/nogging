@@ -12,7 +12,8 @@ whose subject carries `[<bead>]`. The answer names the source and its head commi
 Bounds: `MAX_FILES` files, `ANSWER_BYTES` of diff text, `FILE_LINES` lines per file, each cut
 marked. A binary file is listed without content; a sensitive path (`.env*`, `*.pem`, `*.key`,
 `id_*`, under `.nogging/state/` or `.beads/`) is listed with its counts and its content hidden,
-and its diff is never read. Every text passes the redactor and the secret scrubber and keeps only
+and its diff is never read; on a branch, every name a file had in the branch's commits counts, and a
+file whose history could not be read is hidden too. Every text passes the redactor and the secret scrubber and keeps only
 newlines and tabs among the control characters; markup stays text.
 """
 from __future__ import annotations
@@ -114,6 +115,41 @@ def parse_changes(name_status: bytes, numstat: bytes) -> list[dict[str, Any]]:
     return files
 
 
+def branch_names(src: DiffSources, base: str, head: str) -> dict[str, set[str]] | None:
+    """Every name a file had in the branch's commits, keyed by each name (rename edges joined), or
+    None when that history could not be read whole: the read failed, filled its byte limit or
+    reached `TOKEN_COMMITS` commits."""
+    limit = 4 << 20
+    try:
+        out = src.git(["log", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--name-status", "-z",
+                       "--format=%H", f"-n{TOKEN_COMMITS}", "--end-of-options", f"{base}..{head}"], limit)
+    except RuntimeError:
+        return None
+    if len(out) >= limit:
+        return None
+    groups: dict[str, set[str]] = {}
+    commits, items, i = 0, out.decode("utf-8", errors="replace").split("\0"), 0
+    while i < len(items):
+        item = items[i].lstrip("\n")
+        i += 1
+        if not item:
+            continue
+        if COMMIT.fullmatch(item):
+            commits += 1
+            continue
+        width = 2 if item[:1] in ("R", "C") else 1
+        names = items[i:i + width]
+        i += width
+        if len(names) < width:
+            return None
+        group = set(names)
+        for name in names:
+            group |= groups.get(name, set())
+        for name in group:
+            groups[name] = group
+    return None if commits >= TOKEN_COMMITS else groups
+
+
 def _pairs(src: DiffSources, bead: str) -> tuple[dict[str, Any], list[tuple[str, str]]]:
     """The source and the (old, new) commit pairs whose diffs make the Bead's work."""
     develop = _oid(src, "refs/heads/develop")
@@ -185,10 +221,15 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
             else:
                 seen["added"] = seen["removed"] = None
     ordered = sorted(merged.values(), key=lambda item: item["path"])
+    history: dict[str, set[str]] | None = {}
+    if source["kind"] == "branch":
+        history = branch_names(src, source["base"], source["head"])
     budget, files, truncated = ANSWER_BYTES, [], len(ordered) > MAX_FILES
     deadline = src.clock() + READ_SECONDS
     for item in ordered[:MAX_FILES]:
-        hidden = sensitive(item["path"]) or any(prior and sensitive(prior) for _o, _n, prior in item["pairs"])
+        hidden = (history is None or sensitive(item["path"])
+                  or any(prior and sensitive(prior) for _o, _n, prior in item["pairs"])
+                  or any(sensitive(name) for name in history.get(item["path"], ())))
         text, cut, lines = "", False, 0
         if not hidden and not item["binary"] and src.clock() >= deadline:
             cut = truncated = True
