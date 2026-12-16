@@ -8793,17 +8793,18 @@ def console_diff_data(api, bead, signals):
     canonical checkout from its worktree record's branch or its token commits on local `develop`.
     Git runs read-only with a timeout and without optional locks; nothing is fetched or written."""
     import console_api_diff as diff
+    import console_api_plan as plan
     home = ORCHESTRATOR_HOME
     # The C locale keeps Git's warnings untranslated, so LIMIT_WARNING can match them.
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "LANGUAGE": "C"}
     def git(args, limit):
-        done = subprocess.run(["git", "-C", str(home), "--literal-pathspecs", *args], env=env,
-                              capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
-        if done.returncode:
-            raise RuntimeError("git could not answer")
-        if diff.LIMIT_WARNING.search(done.stderr):
-            raise diff.RenameLimit(done.stdout[:limit])
-        return done.stdout[:limit]
+        # The plan read's bounded reader (TASK-AID-002): Git is ended past the bound, and a
+        # bounded part of its standard error is kept for the rename-limit warning.
+        out, _cut, err = plan.read_bounded(["git", "-C", str(home), "--literal-pathspecs", *args],
+                                           env, limit, 8, error_limit=64 << 10)
+        if diff.LIMIT_WARNING.search(err):
+            raise diff.RenameLimit(out[:limit])
+        return out[:limit]
     def branch(bead_id):
         try:
             allocation = json.loads((home / WORKTREE_STATE.relative_to(ROOT) / _bead_worktree_record(bead_id)).read_text())
