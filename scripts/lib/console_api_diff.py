@@ -36,7 +36,7 @@ TOKEN_COMMITS = 200
 # Seconds for every per-file read together; the files left then are listed with their diff cut.
 READ_SECONDS = 12.0
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\u2060-\u2064\ufeff\u180e\u00ad\ufff9-\ufffb]")
 SENSITIVE_NAMES = (".env*", "*.pem", "*.key", "id_*")
 SENSITIVE_DIRS = (".nogging/state/", ".beads/")
 STATUS = {"A": "added", "C": "added", "D": "deleted", "M": "modified", "T": "modified", "R": "renamed"}

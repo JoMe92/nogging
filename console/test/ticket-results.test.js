@@ -210,3 +210,10 @@ test('the diff route checks the Bead id before any process and maps the error co
   assert.equal(diffRoute.auth, true);
   assert.deepEqual(diffRoute.methods, ['GET', 'HEAD']);
 });
+
+test('the diff model strips invisible format characters from file names and lines', () => {
+  const hidden = '\u2060\u2061\u2062\u2063\u2064\ufeff\u180e\u00ad\ufff9\ufffa\ufffb';
+  const model = diffModel({ bead: 'SPEC-x', files: [{ path: `a${hidden}.js`, status: 'modified', added: 1, removed: 0, text: `+x${hidden}y\n` }] });
+  assert.equal(model.files[0].path, 'a.js');
+  assert.equal(model.files[0].lines[0].text, '+xy');
+});

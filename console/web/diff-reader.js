@@ -29,8 +29,13 @@ export function lineClass(line) {
   return 'ctx';
 }
 
+// Invisible and bidi formatting characters a diff line or file name must not carry into the page.
+export const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2028\u2029\u2060-\u2064\u2066-\u2069\ufeff\ufff9-\ufffb]/g;
+/** A string without those characters. */
+export const stripInvisible = (value) => value.replace(INVISIBLE, '');
+
 const count = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
-const text = (value, max = 4096) => (typeof value === 'string' ? value.slice(0, max) : '');
+const text = (value, max = 4096) => (typeof value === 'string' ? stripInvisible(value).slice(0, max) : '');
 
 /** The source line: which work was read, and its head commit. */
 export function sourceLabel(data) {
