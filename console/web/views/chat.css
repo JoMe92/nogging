@@ -16,13 +16,27 @@
 .chat-messages { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
 .chat-message { min-width: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--surface); }
 .chat-message-text { margin: 0; overflow-wrap: anywhere; }
-.chat-message-text > p, .chat-message-text > .chat-list { margin: 0 0 var(--space-2); }
+.chat-message-text > p, .chat-message-text > .chat-list, .chat-message-text > .chat-quote,
+.chat-message-text > .chat-table-box { margin: 0 0 var(--space-2); }
+/* TASK-CPX-005: one heading style for every level, quotes, rules and a table that scrolls in its own box. */
+.chat-message-text > .chat-heading-text { margin: var(--space-3) 0 var(--space-1); font-weight: var(--weight-bold); }
+.chat-message-text > .chat-heading-text:first-child { margin-top: 0; }
+.chat-quote { padding-left: var(--space-3); border-left: 3px solid var(--border); color: var(--text-2); }
+.chat-rule { height: 0; margin: var(--space-3) 0; border: 0; border-top: 1px solid var(--border); }
+.chat-table-box { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.chat-table { border-collapse: collapse; overflow-wrap: normal; }
+.chat-table th, .chat-table td { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); text-align: left;
+  vertical-align: top; white-space: nowrap; }
+.chat-table th { font-weight: var(--weight-bold); background: var(--surface-2); }
 .chat-message-text > :last-child { margin-bottom: 0; }
 .chat-list { padding-left: var(--space-5); }
 .chat-code, .chat-code-inline { font-family: var(--font-mono); white-space: pre; overflow-wrap: normal; }
 .chat-code-inline { padding: 0 var(--space-1); border-radius: var(--radius-1); background: var(--surface-2); }
-.chat-code-block { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 0 var(--space-2); }
-.chat-code { flex: 1 1 auto; min-width: 0; margin: 0; padding: var(--space-2) var(--space-3); overflow-x: auto; border-radius: var(--radius-1);
+/* TASK-CPX-005: the code spans the message width; Kopieren sits in a small row above it. */
+.chat-code-block { display: grid; min-width: 0; margin: 0 0 var(--space-2); }
+.chat-code-bar { display: flex; justify-content: flex-end; }
+.chat-code-bar > .chat-copy { padding-block: 0; font-size: var(--type-2); }
+.chat-code { min-width: 0; margin: 0; padding: var(--space-2) var(--space-3); overflow-x: auto; border-radius: var(--radius-1);
   background: var(--surface-2); }
 .chat-code-command { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; }
 .chat-code-command > .chat-code-inline { overflow-x: auto; min-width: 0; }
@@ -79,6 +93,18 @@
 .chat-message-owner .chat-message-meta { justify-content: flex-end; color: inherit; }
 .chat-message-owner .chat-message-meta .chat-message-sender { color: inherit; }
 .chat-message-time.is-unavailable { font-style: italic; }
+/* TASK-CPX-006: a quiet centred day label, and a grouped follow-up sits close under its byline. */
+.chat-day { justify-self: center; padding: var(--space-1) var(--space-2); font-size: var(--type-1); color: var(--text-2); }
+.chat-message.is-grouped { margin-block-start: calc(var(--space-2) * -1); }
+/* TASK-CPX-003: a machine-made row is one quiet folded line that expands on tap; never an owner bubble. */
+.chat-message-system { justify-self: stretch; font-size: var(--type-1); color: var(--text-2); }
+.chat-system-toggle { display: flex; gap: var(--space-2); align-items: baseline; width: 100%; min-height: 44px; padding: var(--space-1) 0;
+  background: none; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.chat-system-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.chat-system-label { flex: none; font-weight: var(--weight-bold); }
+.chat-system-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-system-body { padding: var(--space-1) var(--space-2); border-inline-start: 2px solid var(--border, currentColor); overflow-wrap: anywhere; }
+.chat-system-body[hidden] { display: none; }
 .chat-unread-marker { font-weight: var(--weight-bold); color: var(--text); border-block-color: var(--accent); }
 .chat-unread-marker { display: grid; justify-items: center; gap: var(--space-1); }
 .chat-unread-divider { display: block; width: 100%; padding-block: var(--space-1); border-block: 1px solid var(--accent); text-align: center; }
@@ -130,10 +156,24 @@
 .app-shell:has(.chat-view) .app-frame { min-height: 0; align-items: stretch; }
 .app-main:has(> .chat-view) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .chat-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-.chat-header { display: grid; gap: var(--space-1); flex: 0 0 auto; }
-.chat-header-top { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); }
-.chat-header-bottom { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--target); }
-.chat-heading { margin: 0; font-size: var(--type-3); }
+/* TASK-CPX-004: one header row: selector, status dot with a short word, one overflow control. The
+   heading and the full status sentence are announced, not shown. */
+.chat-header { display: flex; align-items: center; gap: var(--space-2); flex: 0 0 auto; min-height: var(--target); position: relative; }
+.chat-header > .chat-switcher-compact { flex: 1 1 auto; }
+.chat-view .chat-heading, .chat-view .chat-header > .chat-status { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
+.chat-state { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; font-size: var(--type-1); color: var(--text-2); white-space: nowrap; }
+.chat-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--text-2); }
+.chat-state[data-state="connected"] .chat-state-dot { background: var(--success-border); }
+.chat-state[data-state="offline"] .chat-state-dot { background: var(--warning-border); }
+.chat-state[data-state="login"] .chat-state-dot { background: var(--danger-border); }
+.chat-more { position: relative; flex: 0 0 auto; }
+.chat-more-toggle { display: inline-grid; place-items: center; min-width: var(--target); min-height: var(--target); cursor: pointer;
+  list-style: none; font-size: var(--type-3); border-radius: var(--radius); }
+.chat-more-toggle::-webkit-details-marker { display: none; }
+.chat-more-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.chat-more-menu { position: absolute; inset-inline-end: 0; inset-block-start: 100%; z-index: var(--z-bar); display: grid; gap: var(--space-1);
+  min-width: 12rem; padding: var(--space-2); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--elevation-1); }
 /* SPEC-nvcvi: every header control and the jump controls are --target (44 px) touch targets. */
 .chat-details-link { display: inline-flex; align-items: center; flex: 0 0 auto; min-height: var(--target); min-width: var(--target); font-size: var(--type-1); white-space: nowrap; }
 .chat-view .chat-status { min-width: 0; min-height: 0; margin: 0; font-size: var(--type-1); line-height: 1.2; }
@@ -148,15 +188,15 @@
    change the header's height and pull the transcript off the message the jump just reached. */
 .chat-view .chat-jump-status { position: absolute; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
-.chat-jump-slot { margin-inline-start: auto; flex: 0 0 auto; }
+.chat-jump-slot { flex: 0 0 auto; }
 .chat-jump-slot:empty { display: none; }
 .chat-jump-start { min-height: var(--target); padding: 0 var(--space-2); font-size: var(--type-1); white-space: nowrap; }
 .chat-pane-wrap { position: relative; flex: 1 1 auto; min-height: 0; }
 .chat-view .chat-pane { width: 100%; height: 100%; }
-/* TASK-CCC-002: the pane reserves a gutter at its inline end; the small round latest control sits
-   in that gutter's lower corner, so it never covers a bubble, and only away from the bottom. */
+/* TASK-CPX-004: the pane has no frame, tint or reserved gutter; the small round latest control
+   floats over the content's end corner, and only away from the bottom. */
 .chat-pane-wrap { --chat-jump-size: var(--target); }
-.chat-pane { padding-inline-end: calc(var(--chat-jump-size) + var(--space-2)); }
+.chat-view .chat-pane { padding: var(--space-1) 0; background: none; border: 0; border-radius: 0; }
 .chat-pane-wrap .chat-jump-latest { position: absolute; right: var(--space-1); bottom: var(--space-2); z-index: var(--z-bar);
   width: var(--chat-jump-size); height: var(--chat-jump-size); min-height: 0; padding: 0; border-radius: 50%;
   display: inline-grid; place-items: center; background: var(--bg); border: 1px solid var(--border); box-shadow: var(--elevation-1); }
@@ -164,8 +204,13 @@
 .chat-history-status:empty { display: none; }
 .chat-view .chat-dock { position: static; flex: 0 0 auto; margin-top: 0; }
 .chat-empty { padding: var(--space-3); text-align: center; color: var(--text-2); }
+/* TASK-CPX-004: placeholder rows while the first read is open; they appear only after 1.5 s. */
+.chat-placeholder { display: grid; gap: var(--space-3); padding: var(--space-2) 0; opacity: 0; animation: chat-placeholder-in 0.2s 1.5s forwards; }
+.chat-placeholder-row { height: 3rem; border-radius: var(--radius); background: var(--surface-2); }
+.chat-placeholder-row.is-owner { justify-self: end; width: 60%; height: 2rem; }
+@keyframes chat-placeholder-in { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chat-placeholder { animation-duration: 0s; } }
 @media (max-width: 767px) {
-  .chat-header-top { gap: var(--space-1) var(--space-2); }
   .chat-view .chat-pane { height: 100%; }
 }
 

@@ -51,54 +51,10 @@ _TOKEN_RULES = (
     ("Slack token", re.compile(r"xox[abposr]-")),
 )
 
-# Mirrors of the session redactor's patterns in scripts/nogg: this module is
-# shipped standalone, so it cannot import them, and the two must stay in step.
-SECRET_NAME_RE = re.compile(
-    r"TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH", re.I)
-# The `name=value` rule is linear: the name is one whole run of name characters
-# and the secret-name test runs on it in code (see `redact_assignments` in
-# scripts/nogg, TASK-SRF-002). A run over the bound counts as secret.
-SECRET_ASSIGN_MAX_NAME = 256
-_SECRET_PASS_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:pass|pwd|passphrase)$", re.I)
-_ASSIGN_HEAD_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*=\s*")
-_ASSIGN_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
-# Secret-pattern names that hold no credential (NOGG_SESSION_AUTHORITY is
-# `restricted` or `trusted`); compared whole, case-insensitively, on the last
-# dotted segment of a key.
-NON_SECRET_NAMES = frozenset({"NOGG_SESSION_AUTHORITY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_DATE"})
-
-
-def non_secret_name(name):
-    return name.strip().rsplit(".", 1)[-1].upper() in NON_SECRET_NAMES
-
-
-def secret_values():
-    return [v for k, v in os.environ.items()
-            if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]
-
-
-def secret_assign_name(name):
-    return (len(name) > SECRET_ASSIGN_MAX_NAME or bool(SECRET_NAME_RE.search(name))
-            or bool(_SECRET_PASS_SEGMENT_RE.search(name)))
-
-
-def redact_assignments(text, marker):
-    """The host's `redact_assignments`, kept in step."""
-    out, pos, scan = [], 0, 0
-    while True:
-        head = _ASSIGN_HEAD_RE.search(text, scan)
-        if not head:
-            break
-        scan = head.end()
-        name = head.group(1)
-        if not secret_assign_name(name) or non_secret_name(name):
-            continue
-        value = _ASSIGN_VALUE_RE.match(text, scan)
-        if value:
-            out += (text[pos:scan], marker)
-            pos = scan = value.end()
-    out.append(text[pos:])
-    return "".join(out)
+# The one secret-redaction rule, shared with scripts/nogg and the hook path
+# (architecture-improvements-15 Decision 2).
+from session_redaction import (NON_SECRET_NAMES, SECRET_ASSIGN_MAX_NAME, SECRET_NAME_RE,  # noqa: F401
+                              non_secret_name, redact_assignments, secret_assign_name, secret_values)
 
 
 def secret_assignment(line):

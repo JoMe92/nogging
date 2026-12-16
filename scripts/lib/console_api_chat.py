@@ -152,6 +152,29 @@ def source_time(*values: Any) -> str | None:
     return None
 
 
+# TASK-CPX-003 (design Decision 3): a user-role row is shown as the owner unless it has one of these
+# exact machine-made shapes. The shown sender is a trust signal: an assistant row is never
+# reclassified, and only the shapes below move a user row to ``system``.
+_HARNESS_TAG = re.compile(
+    r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>.*?</\1>", re.DOTALL)
+_INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
+
+
+def user_sender(text: str, *, machine_flag: bool = False) -> str:
+    """``system`` for a machine-made user-role row, otherwise ``owner``.
+
+    Machine-made: the runtime flagged it (meta or compaction summary), it starts with a Nogging
+    delivery (``[nogg ``) or an injected instruction block, or its text is only harness tags."""
+    if machine_flag:
+        return "system"
+    lead = text.lstrip()
+    if lead.startswith(_INJECTED_PREFIXES):
+        return "system"
+    if _HARNESS_TAG.search(text) and not _HARNESS_TAG.sub("", text).strip():
+        return "system"
+    return "owner"
+
+
 def claude_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
@@ -162,7 +185,8 @@ def claude_message(row: Any) -> dict | None:
     text = _content_text(message.get("content", row.get("content")))
     if not text.strip():
         return None
-    return {"sender": "owner" if role == "user" else "agent", "text": text,
+    flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
+    return {"sender": user_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"))}
 
 
@@ -180,7 +204,7 @@ def codex_message(row: Any) -> dict | None:
     text = _content_text(content)
     if not text.strip():
         return None
-    return {"sender": "owner" if role == "user" else "agent", "text": text,
+    return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"))}
 
 
@@ -194,7 +218,7 @@ def pi_message(row: Any) -> dict | None:
     text = _content_text(message.get("content"))
     if not text.strip():
         return None
-    return {"sender": "owner" if role == "user" else "agent", "text": text,
+    return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"), message.get("timestamp"))}
 
 

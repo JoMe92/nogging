@@ -5,7 +5,7 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
 import { createChatHistory } from '../web/chat-history.js';
-import { chatAtBottom, chatCursorKey, createChatPanel, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
+import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesByline, formatChatShortTime, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
@@ -925,7 +925,7 @@ test('TASK-CCU-004: the history model orders by cursor, suppresses duplicates an
   const history = createChatHistory();
   history.snapshot({ messages: [{ cursor: 30, sender: 'agent', text: 'c' }, { cursor: 10, sender: 'owner', text: 'a' }], cursor: 30, older: 5 });
   history.resume({ messages: [{ cursor: 30, sender: 'agent', text: 'c' }, { cursor: 40, sender: 'agent', text: 'd' },
-    { cursor: -1, sender: 'agent', text: 'bad' }, { cursor: 1.5, sender: 'agent', text: 'bad' }, { cursor: 50, sender: 'system', text: 'bad' }], cursor: 40 });
+    { cursor: -1, sender: 'agent', text: 'bad' }, { cursor: 1.5, sender: 'agent', text: 'bad' }, { cursor: 50, sender: 'admin', text: 'bad' }], cursor: 40 });
   history.resume({ messages: [{ cursor: 40, sender: 'agent', text: 'd' }, { cursor: 20, sender: 'owner', text: 'late' }], cursor: 40 });
   assert.deepEqual(history.messages.map((m) => m.text), ['a', 'c', 'd'], 'a resume never inserts below its cursor or twice');
   history.page(null, { page: true, older: null, messages: [{ cursor: 5, sender: 'owner', text: 'zero' }, { cursor: 10, sender: 'owner', text: 'a' },
@@ -1082,13 +1082,60 @@ test('TASK-CCU-005: bubbles show sender and localized source time; a missing tim
   assert.equal(textOf(findAll(owner, hasCls('chat-message-sender'))[0]), 'Du');
   const time = findAll(owner, (n) => n.tag === 'time')[0];
   assert.equal(time.getAttribute('datetime'), STAMP);
-  assert.equal(textOf(time), '14 Dec 2026, 20:01');
+  assert.equal(textOf(time), '20:01');
+  assert.equal(time.getAttribute('aria-label'), '14 Dec 2026, 20:01', 'the full date and time is the accessible name');
   assert.equal(textOf(findAll(agent, hasCls('chat-message-sender'))[0]), 'Pi');
   assert.equal(findAll(agent, (n) => n.tag === 'time').length, 0, 'no time is invented');
   assert.equal(textOf(findAll(agent, hasCls('is-unavailable'))[0]), 'Zeit nicht verfügbar');
   assert.equal(findAll(panel.node, (n) => n.tag === 'b').length, 0, 'message content stays inert text');
-  assert.match(textOf(owner), /Du.*14 Dec 2026, 20:01.*hello <b>x<\/b>/s);
+  assert.match(textOf(owner), /Du.*20:01.*hello <b>x<\/b>/s);
   assert.match(textOf(agent), /Pi.*Zeit nicht verfügbar.*reply/s);
+});
+
+test('TASK-CPX-006: day labels, short German times, grouped bylines and the beginning marker', () => {
+  const now = Date.parse('2026-12-17T10:00:00Z');
+  const de = { timeZone: 'Europe/Berlin', now };
+  assert.equal(chatDayLabel('2026-12-17T08:00:00Z', de), 'Heute');
+  assert.equal(chatDayLabel('2026-12-16T23:30:00Z', de), 'Heute', 'the local day, not the UTC day');
+  assert.equal(chatDayLabel('2026-12-16T08:00:00Z', de), 'Gestern');
+  assert.equal(chatDayLabel('2026-12-10T08:00:00Z', de), '10. Dez.');
+  assert.equal(chatDayLabel('2025-12-10T08:00:00Z', de), '10. Dez. 2025');
+  assert.equal(chatDayLabel('nope', de), null);
+  assert.equal(formatChatShortTime('2026-12-17T15:03:00Z', de), '16:03');
+  assert.equal(formatChatTime('2026-12-17T15:03:00Z', de), '17.12.2026, 16:03');
+  const at = (m) => new Date(Date.parse('2026-12-17T08:00:00Z') + m * 60_000).toISOString();
+  assert.equal(chatSharesByline({ sender: 'agent', time: at(0) }, { sender: 'agent', time: at(3) }), true);
+  assert.equal(chatSharesByline({ sender: 'agent', time: at(0) }, { sender: 'agent', time: at(6) }), false);
+  assert.equal(chatSharesByline({ sender: 'owner', time: at(0) }, { sender: 'agent', time: at(1) }), false);
+  assert.equal(chatSharesByline({ sender: 'agent', time: null }, { sender: 'agent', time: at(1) }), false);
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 60, clock: de });
+  const messages = [
+    { cursor: 10, sender: 'agent', text: 'y', time: '2026-12-16T08:00:00Z' },
+    { cursor: 20, sender: 'agent', text: 'a', time: at(0) },
+    { cursor: 30, sender: 'agent', text: 'b', time: at(3) },
+    { cursor: 40, sender: 'agent', text: 'c', time: at(9) },
+    { cursor: 50, sender: 'agent', text: 'd', time: null },
+    { cursor: 60, sender: 'agent', text: 'e', time: null }];
+  panel.apply({ identity, first: messages[0], latest: messages[5], messages, cursor: 60, floor: 10 });
+  const items = panel.pane.children[0].children;
+  const kinds = items.map((n) => n.className.includes('chat-day') ? 'day:' + textOf(n)
+    : n.className.includes('chat-history-start') ? 'start' : n.getAttribute('data-message-cursor'));
+  assert.deepEqual(kinds, ['start', 'day:Gestern', '10', 'day:Heute', '20', '30', '40', '50', '60']);
+  assert.equal(textOf(items[0]), 'Beginn des Gesprächs');
+  const meta = (cursor) => findAll(items.find((n) => n.getAttribute('data-message-cursor') === cursor), hasCls('chat-message-meta')).length;
+  assert.equal(meta('30'), 0, 'three minutes later shares the byline');
+  assert.equal(meta('40'), 1, 'six minutes later has its own byline');
+  assert.equal(meta('50'), 1);
+  assert.equal(meta('60'), 1, 'without times nothing is grouped');
+  const unavailable = findAll(items.find((n) => n.getAttribute('data-message-cursor') === '50'), hasCls('is-unavailable'))[0];
+  assert.equal(textOf(unavailable), 'Zeit nicht verfügbar');
+  const time = findAll(items.find((n) => n.getAttribute('data-message-cursor') === '20'), (n) => n.tag === 'time')[0];
+  assert.equal(textOf(time), '09:00');
+  assert.equal(time.getAttribute('aria-label'), '17.12.2026, 09:00');
+  const partial = createChatPanel({ identity, readCursor: 60, clock: de, loadPage: async () => ({}) });
+  partial.apply({ identity, first: messages[0], latest: messages[5], messages: messages.slice(2), cursor: 60, floor: 30, older: 20 });
+  assert.equal(findAll(partial.node, hasCls('chat-history-start')).length, 0, 'no beginning marker before the first message is loaded');
 });
 
 test('TASK-CCU-005: the unread divider precedes the first unread message and is a labelled separator', () => {
@@ -1460,8 +1507,9 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.deepEqual(panel.children.map((n) => String(n.className)), ['chat-history-status', 'chat-pane-wrap'], 'no stray row above the transcript');
       assert.equal(findAll(panel, hasCls('chat-jumps')).length, 0);
       assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 0);
-      const headerRow = findAll(run.header, hasCls('chat-header-bottom'))[0];
-      assert.equal(findAll(headerRow, hasCls('chat-jump-start')).length, 1, 'Zum Anfang is in the compact header');
+      // TASK-CPX-004: Zum Anfang and the details link sit in the header's one overflow control.
+      const more = findAll(run.header, hasCls('chat-more'))[0];
+      assert.equal(findAll(more, hasCls('chat-jump-start')).length, 1, 'Zum Anfang is in the overflow control');
       assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
       assert.ok(findAll(panel, hasCls('chat-jump-latest'))[0].hasAttribute('hidden'), 'at the bottom the latest control is hidden');
       assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
@@ -1521,7 +1569,8 @@ test('TASK-CCL-001: an empty conversation shows an inline empty state inside the
     const pane = findAll(run.container, hasCls('chat-pane'))[0];
     const empty = findAll(pane, hasCls('chat-empty'));
     assert.equal(empty.length, 1, 'the pane is never blank');
-    assert.equal(textOf(empty[0]), 'Keine Nachrichten aufgezeichnet.');
+    assert.equal(textOf(empty[0]), 'Hier wurde noch nichts geschrieben. Schreib unten die erste Nachricht.',
+      'TASK-CPX-004: nothing written yet, and the composer is pointed to when the conversation can be answered');
     assert.equal(findAll(pane, hasCls('chat-message')).length, 0);
   } finally { run.restore(); }
 });
@@ -1581,6 +1630,81 @@ test('the strip is collapsed and control-free when nothing runs', async () => {
   const open = runningStrip({ groups });
   assert.equal(open.open, true);
   assert.ok(!nodes(open).some((n) => ['button', 'input', 'select', 'textarea', 'form'].includes(n.tagName?.toLowerCase?.() ?? n.tag)), 'no control');
+});
+
+// TASK-CPX-004: the phone header is one row; the transcript owns the screen.
+test('TASK-CPX-004: the Chat strip draws nothing while nothing runs and the running entries otherwise', async () => {
+  const { runningStrip } = await import('../web/running-strip.js');
+  const idle = { groups: { execution: [{ name: 'lead-old', role: 'lead', active: false, bead_id: 'SPEC-a1' }] } };
+  assert.equal(runningStrip(idle, { hideIdle: true }), null, 'nothing drawn in the chat');
+  assert.notEqual(runningStrip(idle), null, 'other callers keep the collapsed strip');
+  const busy = runningStrip({ groups: { execution: [{ name: 'lead-a', role: 'lead', active: true, bead_id: 'SPEC-a1' }] } }, { hideIdle: true });
+  assert.deepEqual(findAll(busy, (n) => n.tag === 'a').map((a) => a.getAttribute('href')), ['#/ticket/SPEC-a1']);
+  for (const [sessions, count] of [[idle, 0], [{ groups: { execution: [{ name: 'lead-a', role: 'lead', active: true }] } }, 1]]) {
+    const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(sessions) : chatOk(cclSnapshot)));
+    try {
+      await run.settle();
+      assert.equal(findAll(run.container, hasCls('chat-running')).length, count);
+    } finally { run.restore(); }
+  }
+});
+
+test('TASK-CPX-004: the overflow control holds Zum Anfang and the details link, and both work', async () => {
+  const run = await renderChatFirst(true, []);
+  try {
+    const more = findAll(run.header, hasCls('chat-more'))[0];
+    assert.equal(more.tag, 'details');
+    assert.ok(findAll(more, (n) => n.tag === 'summary')[0].getAttribute('aria-label'), 'the toggle is named');
+    assert.equal(findAll(more, hasCls('chat-details-link'))[0].getAttribute('href'), '#/session/nogg-orchestrator-x');
+    const start = findAll(more, hasCls('chat-jump-start'))[0];
+    assert.equal(start.hasAttribute('disabled'), false, 'Zum Anfang is usable once a transcript loads');
+    run.pane.scrollTop = 500;
+    await click(start);
+    await run.settle();
+    assert.ok(run.scrolls.some((s) => (s?.top ?? s) === 0) || run.pane.scrollTop === 0, 'Zum Anfang moves the pane to the start');
+    const view = findAll(run.container, hasCls('chat-view'))[0];
+    assert.equal(findAll(view, hasCls('chat-header-bottom')).length, 0, 'one header row, no second line');
+  } finally { run.restore(); }
+});
+
+test('TASK-CPX-004: the status word follows the state while the full sentence stays in the live region', async () => {
+  const events = [{ messages: [], cursor: 3 }, 'offline', 'login'];
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path === '/api/v1/sessions') return chatOk({ groups: {} });
+    if (!path.includes('/events?')) return chatOk(cclSnapshot);
+    const next = events.shift();
+    if (next === 'offline') throw new Error('down');
+    if (next === 'login') return chatError(401, 'unauthenticated');
+    return chatOk(next);
+  });
+  const word = () => textOf(findAll(run.container, hasCls('chat-state-word'))[0]);
+  const sentence = () => textOf(findAll(run.container, hasCls('chat-status'))[0]);
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-status'))[0].getAttribute('role'), 'status');
+    assert.equal(word(), 'Live');
+    await run.tick(); await run.settle();
+    assert.equal(word(), 'Live');
+    assert.equal(sentence(), 'Verbunden. Suche alle drei Sekunden nach neuen Nachrichten.', 'the polling sentence is announced');
+    await run.tick(); await run.settle();
+    assert.equal(word(), 'Offline');
+    await run.tick(); await run.settle();
+    assert.equal(word(), 'Abgemeldet');
+  } finally { run.restore(); }
+});
+
+test('TASK-CPX-004: a read that has not answered shows placeholder rows; the answer replaces them', async () => {
+  let answer;
+  const pending = new Promise((resolve) => { answer = resolve; });
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk({ groups: {} })
+    : pending.then(() => chatOk(chatSnapshot))));
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-placeholder')).length, 1, 'placeholder rows while the read is open');
+    assert.ok(findAll(run.container, hasCls('chat-placeholder-row')).length >= 2);
+    answer();
+    await run.settle();
+    assert.equal(findAll(run.container, hasCls('chat-placeholder')).length, 0, 'the answer replaces the placeholder');
+    assert.equal(findAll(run.container, hasCls('chat-empty')).length, 1, 'an empty conversation says so');
+  } finally { run.restore(); }
 });
 
 // TASK-CAX-009: the five-step guide of a new owner, on Chat and Ideen.
@@ -2107,7 +2231,7 @@ test('TASK-CPX-001: the German and English catalogs hold the placeholder', async
 });
 
 // TASK-CPX-002: read means seen. A fake layout: the pane shows 400 px, each message is 100 px and
-// every other row (history start, unread divider) 20 px, in list order.
+// every other row (history start, day label, unread divider) 20 px, in list order.
 function cpxLayout(panel) {
   const list = panel.pane.children[0];
   const height = (node) => (node.getAttribute('data-message-cursor') !== null ? 100 : 20);
@@ -2141,9 +2265,9 @@ test('TASK-CPX-002: a phone advances the cursor only over messages fully shown i
     assert.ok(marker, 'the unread divider is shown');
     const box = marker.getBoundingClientRect();
     assert.ok(box.top >= 0 && box.bottom <= 400, 'the divider lies inside the pane');
-    cpxScroll(panel, 5440);
+    cpxScroll(panel, 5460); // +20: the day label row (TASK-CPX-006)
     assert.equal(panel.cursor, 58);
-    cpxScroll(panel, 5540);
+    cpxScroll(panel, 5560);
     assert.equal(panel.cursor, 59);
     cpxScroll(panel, panel.pane.scrollHeight - 400);
     assert.equal(panel.cursor, 63);
@@ -2167,4 +2291,37 @@ test('TASK-CPX-002: new messages below count on the latest control until it is u
     assert.equal(textOf(findAll(latest, hasCls('chat-jump-count'))[0]), '');
     assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht');
   } finally { restore(); }
+});
+
+test('TASK-CPX-003: a system row is folded, expands on tap, is never the owner and never unread', async () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 10, isPhone: () => false });
+  const messages = [{ cursor: 10, sender: 'owner', text: 'hello' },
+    { cursor: 20, sender: 'system', text: '[nogg wake] SPEC-abc is ready\nsecond line' },
+    { cursor: 30, sender: 'system', text: '<system-reminder>x</system-reminder>' }];
+  panel.apply({ identity, messages, latest: messages[2], cursor: 30, floor: 10 });
+  const rows = findAll(panel.node, hasCls('chat-message-system'));
+  assert.equal(rows.length, 2);
+  assert.equal(findAll(panel.node, hasCls('chat-message-owner')).length, 1, 'system rows are never owner bubbles');
+  assert.equal(findAll(panel.node, hasCls('chat-unread-marker')).length, 0, 'an unread run of system rows shows no divider');
+  assert.doesNotMatch(textOf(panel.node), /ungelesen/);
+  assert.match(textOf(rows[0]), /Nogging/);
+  assert.match(textOf(rows[1]), /System/);
+  const body = findAll(rows[0], hasCls('chat-system-body'))[0];
+  assert.equal(body.getAttribute('hidden'), '', 'folded at first');
+  const toggle = findAll(rows[0], hasCls('chat-system-toggle'))[0];
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  for (const listener of toggle.listeners.click ?? []) await listener({});
+  const open = findAll(panel.node, hasCls('chat-message-system'))[0];
+  assert.equal(findAll(open, hasCls('chat-system-body'))[0].getAttribute('hidden'), null, 'expanded on tap');
+  assert.equal(findAll(open, hasCls('chat-system-toggle'))[0].getAttribute('aria-expanded'), 'true');
+  assert.match(textOf(open), /second line/, 'the folded row stays readable');
+});
+
+test('TASK-CPX-003: chat history keeps owner, agent and system and drops any other sender', () => {
+  const kept = ['owner', 'agent', 'system', 'admin'];
+  const panel = createChatPanel({ identity: { session: 's', agent: 'codex', conversation: 'c' }, readCursor: 0 });
+  panel.apply({ messages: kept.map((sender, i) => ({ cursor: i + 1, sender, text: sender })), cursor: 4 });
+  assert.equal(findAll(panel.node, (node) => node.getAttribute?.('data-message-cursor') !== null && node.getAttribute?.('data-message-cursor') !== undefined).length, 3);
+  assert.doesNotMatch(textOf(panel.node), /admin/);
 });

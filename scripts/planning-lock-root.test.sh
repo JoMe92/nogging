@@ -88,7 +88,7 @@ start = pathlib.Path(f"/proc/{owner.pid}/stat").read_text().rsplit(")", 1)[1].sp
 ns = nogg.pid_namespace(owner.pid)
 owner.terminate(); owner.wait()
 name = "lock-root-planner"
-record = {"name": name, "bead_id": None, "role": "planning", "host": nogg.socket.gethostname(),
+record = {"name": name, "bead_id": None, "role": "planning", "host": __import__("socket").gethostname(),
           "state": "running", "session_pid": owner.pid, "session_pid_start": start,
           "session_pid_ns": ns, "backend": "tmux", "backend_ref": {"name": name},
           "usage_gate": {}, "usage_started_at": None}

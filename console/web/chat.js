@@ -2,7 +2,7 @@
 // the reader owns its unread cursor in this Console's local storage and never writes to the agent.
 import { el, clear } from './dom.js';
 import { button } from './components.js';
-import { message as msg } from './messages.js';
+import { message as msg, DEFAULT_LOCALE } from './messages.js';
 import { renderChatMarkdown } from './chat-markdown.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
 import { cleanHidden } from './hidden-chars.js';
@@ -98,8 +98,8 @@ function senderName(sender, agent) {
   return agentName(agent);
 }
 
-/** A source time in the reader's locale and zone, or null when the transcript recorded none. */
-export function formatChatTime(value, { locale, timeZone } = {}) {
+/** A source time's full date and time in the Console's language and the reader's zone, or null when the transcript recorded none. */
+export function formatChatTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}) {
   const time = sourceTime(value);
   if (!time) return null;
   try {
@@ -107,20 +107,90 @@ export function formatChatTime(value, { locale, timeZone } = {}) {
   } catch { return null; }
 }
 
-/** Sender and time as one line; a missing source time says so instead of guessing one. */
+/** TASK-CPX-006: the short time ("16:03") in the Console's language, or null without a source time. */
+export function formatChatShortTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}) {
+  const time = sourceTime(value);
+  if (!time) return null;
+  try { return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', timeZone }).format(new Date(time)); } catch { return null; }
+}
+
+/** The local calendar day of an epoch time as YYYY-MM-DD in the reader's zone. */
+function dayKey(ms, timeZone) {
+  try { return new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(new Date(ms)); }
+  catch { return null; }
+}
+
+/** TASK-CPX-006: "Heute", "Gestern" or a short date for a message's local day; null without a source time. */
+export function chatDayLabel(value, { locale = DEFAULT_LOCALE, timeZone, now = Date.now() } = {}) {
+  const time = sourceTime(value);
+  if (!time) return null;
+  const at = Date.parse(time);
+  const day = dayKey(at, timeZone);
+  if (!day) return null;
+  if (day === dayKey(now, timeZone)) return msg('chat.today');
+  // Noon of today's key minus a day stays on yesterday across a daylight-saving change.
+  const today = dayKey(now, timeZone);
+  const yesterday = dayKey(Date.parse(today + 'T12:00:00Z') - 86_400_000, 'UTC');
+  if (day === yesterday) return msg('chat.yesterday');
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  try {
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), timeZone }).format(new Date(at));
+  } catch { return day; }
+}
+
+const GROUP_MS = 5 * 60 * 1000;
+
+/** Sender and time as one line; a missing source time says so instead of guessing one. The time
+ * element shows the short time and carries the full date and time as its accessible name. */
 function byline(record, agent, clock) {
   const time = sourceTime(record.time);
-  const shown = time ? formatChatTime(time, clock) : null;
+  const shown = time ? formatChatShortTime(time, clock) : null;
+  const full = shown ? formatChatTime(time, clock) : null;
   return el('p', { class: 'chat-message-meta' },
     el('span', { class: 'chat-message-sender' }, senderName(record.sender, agent)),
-    shown ? el('time', { class: 'chat-message-time', datetime: time }, shown)
+    shown ? el('time', { class: 'chat-message-time', datetime: time, 'aria-label': full ?? shown, title: full ?? shown }, shown)
       : el('span', { class: 'chat-message-time is-unavailable' }, msg('chat.timeUnavailable')));
 }
 
-function messageNode(message, agent, unread, clock) {
-  return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : ''),
+/** Whether `message` follows `previous` from the same sender within five minutes and so shares its byline. */
+export function chatSharesByline(previous, message) {
+  if (!previous || previous.sender !== message.sender || message.sender === 'system') return false;
+  const a = Date.parse(sourceTime(previous.time) ?? '');
+  const b = Date.parse(sourceTime(message.time) ?? '');
+  return Number.isFinite(a) && Number.isFinite(b) && b >= a && b - a < GROUP_MS;
+}
+
+/** A system row's label: Nogging for its own deliveries, otherwise System. */
+function systemLabel(text) {
+  return msg(String(text ?? '').trimStart().startsWith('[nogg ') ? 'chat.systemNogging' : 'chat.system');
+}
+
+/** The first non-empty line of a system row, shortened for its folded line. */
+function systemSummary(text) {
+  const line = String(text ?? '').split('\n').map((part) => part.trim()).find(Boolean) ?? '';
+  return line.length > 80 ? line.slice(0, 79) + '\u2026' : line;
+}
+
+/** TASK-CPX-003: a system row is one folded line (label and first line) that expands on tap; it is
+ * never drawn as the owner and never counts as unread. Folding hides nothing: the body is the text. */
+function systemNode(message, open, toggle) {
+  const text = safeChatText(message.text);
+  const body = el('div', { class: 'chat-system-body' }, renderChatMarkdown(text));
+  if (!open) body.setAttribute('hidden', '');
+  const summary = el('button', { type: 'button', class: 'chat-system-toggle', 'aria-expanded': open ? 'true' : 'false',
+    on: { click: () => toggle(message.cursor) } },
+  el('span', { class: 'chat-system-label' }, systemLabel(text)),
+  el('span', { class: 'chat-system-summary' }, systemSummary(text)));
+  return el('li', { class: 'chat-message chat-message-system' + (open ? ' is-open' : ''),
+    'data-message-cursor': message.cursor, tabindex: '-1' }, summary, body);
+}
+
+const countsAsUnread = (message, cursor) => message.sender !== 'system' && message.cursor > (cursor ?? 0);
+
+function messageNode(message, agent, unread, clock, grouped = false) {
+  return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : ''),
     'data-message-cursor': message.cursor, tabindex: '-1' },
-  byline(message, agent, clock),
+  grouped ? null : byline(message, agent, clock),
   renderChatMarkdown(safeChatText(message.text)));
 }
 
@@ -130,7 +200,7 @@ function messageNode(message, agent, unread, clock) {
  * past a range that is known to be missing.
  */
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null, clock = {} }) {
+  loadPage = null, clock = {}, canReply = false }) {
   let cursor = readCursor;
   let latest = null;
   let loaded = false;
@@ -144,6 +214,14 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   // TASK-CPX-002: read means seen. `seen` holds the cursors of messages that have been fully inside
   // the pane; `dividerAfter` keeps the unread divider where it was at the open while the reader reads.
   const seen = new Set();
+  // TASK-CPX-003: the system rows the reader opened stay open across repaints.
+  const expanded = new Set();
+  const toggleSystem = (at) => {
+    if (expanded.has(at)) expanded.delete(at); else expanded.add(at);
+    const before = pane.scrollTop ?? 0;
+    paint();
+    pane.scrollTop = before;
+  };
   let dividerAfter = readCursor;
   let openTarget = null;
   let openAtDivider = false;
@@ -198,7 +276,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     let reached = cursor ?? 0;
     for (const message of history.messages) {
       if (message.cursor <= reached) continue;
-      if (!seen.has(message.cursor)) break;
+      if (message.sender !== 'system' && !seen.has(message.cursor)) break;
       reached = message.cursor;
     }
     return reached;
@@ -215,7 +293,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     const box = rectOf(pane);
     const nodes = new Map(messageNodes().map((item) => [Number(item.getAttribute('data-message-cursor')), item]));
     return history.messages.filter((message) => {
-      if (message.cursor <= (cursor ?? 0) || seen.has(message.cursor)) return false;
+      if (!countsAsUnread(message, cursor) || seen.has(message.cursor)) return false;
       const r = box && rectOf(nodes.get(message.cursor));
       return !r || r.top >= box.bottom - 1;
     }).length;
@@ -342,7 +420,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   function paint() {
     const messages = history.messages;
-    const pending = messages.filter((message) => message.cursor > (cursor ?? 0));
+    const pending = messages.filter((message) => countsAsUnread(message, cursor));
     const missing = history.gaps.some((gap) => gap.before > (cursor ?? 0));
     unread.textContent = pending.length ? msg('chat.unreadCount', {
       count: pending.length, messages: msg(pending.length === 1 ? 'chat.unreadMessage' : 'chat.unreadMessages'),
@@ -362,23 +440,39 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     const gaps = history.gaps;
     let marked = false;
     let gapIndex = 0;
+    let previous = null;
+    let lastDay = null;
+    const dayClock = { ...clock, now: typeof clock.now === 'function' ? clock.now() : clock.now ?? Date.now() };
     const gapNode = (gap) => el('li', { class: 'chat-gap', 'data-gap-after': gap.after, 'data-gap-before': gap.before },
       el('p', null, msg('chat.gap')), pageButton(msg('chat.loadGap'), () => fillGap(gap)));
     for (const message of messages) {
-      while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) list.appendChild(gapNode(gaps[gapIndex++]));
-      const isUnread = message.cursor > (cursor ?? 0);
-      if (pending.length && message.cursor > (dividerAfter ?? 0) && !marked) {
+      while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) { list.appendChild(gapNode(gaps[gapIndex++])); previous = null; }
+      // TASK-CPX-006: a day label precedes each local day's first message; a message without a time keeps the day.
+      const day = chatDayLabel(message.time, dayClock);
+      const dayAt = sourceTime(message.time) ? dayKey(Date.parse(sourceTime(message.time)), clock.timeZone) : null;
+      if (day && dayAt !== lastDay) {
+        list.appendChild(el('li', { class: 'chat-day', role: 'separator', 'aria-label': day }, day));
+        lastDay = dayAt;
+        previous = null;
+      }
+      const isUnread = countsAsUnread(message, cursor);
+      if (isUnread && message.cursor > (dividerAfter ?? 0) && !marked) {
         openTarget = list.appendChild(el('li', { class: 'chat-unread-marker' },
           el('span', { class: 'chat-unread-divider', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')),
           readStatus));
         marked = true;
+        previous = null;
       }
-      list.appendChild(messageNode(message, identity.agent, isUnread, clock));
+      list.appendChild(message.sender === 'system' ? systemNode(message, expanded.has(message.cursor), toggleSystem)
+        : messageNode(message, identity.agent, isUnread, clock, chatSharesByline(previous, message)));
+      previous = message;
     }
     while (gapIndex < gaps.length) list.appendChild(gapNode(gaps[gapIndex++]));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && history.older === null && !gaps.length) {
-      list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages')));
+      // TASK-CPX-004: it points to the composer when the conversation can be answered.
+      list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages'),
+        canReply ? el('span', { class: 'chat-empty-hint' }, ' ' + msg('chat.emptyReply')) : null));
     }
     if (missing && !historyStatus.textContent) historyStatus.textContent = msg('chat.recoveryIncomplete');
     if (!missing && historyStatus.textContent === msg('chat.recoveryIncomplete')) historyStatus.textContent = '';

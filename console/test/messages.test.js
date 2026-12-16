@@ -213,3 +213,29 @@ test('TASK-CPX-002: the latest control names the unread count in German and Engl
   assert.equal(message('chat.jumpLatestCount', args('de', 2), 'de'), 'Zur neuesten Nachricht, 2 neue Nachrichten darunter');
   assert.equal(message('chat.jumpLatestCount', args('en', 1), 'en'), 'Jump to latest, 1 new message below');
 });
+
+test('TASK-CPX-003: the system row labels are in the German and English catalogs', () => {
+  for (const locale of ['de', 'en']) {
+    assert.equal(message('chat.system', {}, locale), 'System');
+    assert.equal(message('chat.systemNogging', {}, locale), 'Nogging');
+  }
+});
+
+test('TASK-CPX-004: the short status words and the empty text are in the German and English catalogs', async () => {
+  for (const key of ['chat.state.loading', 'chat.state.connected', 'chat.state.offline', 'chat.state.login', 'chat.more', 'chat.emptyReply', 'chat.noMessages']) {
+    for (const locale of ['de', 'en']) {
+      const text = message(key, {}, locale);
+      assert.ok(text && text !== key, `${key} in ${locale}`);
+      if (key.startsWith('chat.state.')) assert.ok(text.length <= 12, `${key} is a short word in ${locale}`);
+    }
+  }
+});
+
+test('TASK-CPX-006: the day words and the beginning marker exist in German and English', () => {
+  assert.equal(message('chat.today', {}, 'de'), 'Heute');
+  assert.equal(message('chat.yesterday', {}, 'de'), 'Gestern');
+  assert.equal(message('chat.historyStart', {}, 'de'), 'Beginn des Gesprächs');
+  assert.equal(message('chat.today', {}, 'en'), 'Today');
+  assert.equal(message('chat.yesterday', {}, 'en'), 'Yesterday');
+  assert.equal(message('chat.historyStart', {}, 'en'), 'Beginning of the conversation');
+});

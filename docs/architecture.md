@@ -74,7 +74,13 @@ launcher reads or writes no `__pycache__` under `scripts/`. Entry points that
 load `scripts/nogg` as a module use `nogg_launch.load_module`, which compiles
 from source with the cache off: the Claude write guard, the sandbox broker,
 the session launcher and the Antigravity guard. `nogg task-tick-check` does
-the same. The trust argument is in
+the same. A lifecycle hook that needs no stop check (`session emit <event>`
+with at most `--runtime <claude|codex|pi>`) is answered from
+`scripts/lib/session_emit.py` without compiling `scripts/nogg`, as the commit
+checks are from their module; the main checkout is read from the `.git` files,
+and `--guard`, help, any other argument, an Antigravity session, a Claude
+orchestrator's `turn_end`, a missing module or an unreadable configuration go
+to the full CLI, whose `session emit` appends through the same module. The trust argument is in
 [security-model.md](security-model.md#where-compiled-code-lives).
 
 At start-up the CLI resolves the canonical repository state with at most
@@ -95,11 +101,15 @@ only when its command runs, so every other command compiles less:
 the host diagnostics only the doctor runs) and `scripts/lib/ticket_cli.py`
 (`ticket`: its board, plan and release verbs, with the one live-Lead rule and
 the Lead launch and kickoff that release, rework and settings share; `answer`,
-`intervene` and `chat-send` stay in `scripts/nogg`). A module reaches `scripts/nogg`'s
+`intervene` and `chat-send` stay in `scripts/nogg`) and `scripts/lib/api_cli.py`
+(`api`: its verb dispatcher and the reads only it reaches; the caller facts,
+evidence, roadmap, ticket and planner set-up, the version data and the one
+session classifier of the ticket, attention and health reads stay in
+`scripts/nogg`). A module reaches `scripts/nogg`'s
 helpers through a host object that looks each name up when it is used, so the
 configuration, `ROOT` and a test's replacement apply. Diagnostics another
 command also uses stay in `scripts/nogg`. Without its module a command is
-absent or, for `doctor` and `ticket`, fails naming the module; every other command still
+absent or, for `doctor`, `ticket` and `api`, fails naming the module; every other command still
 runs.
 
 The Console's reader is the one long-lived use of the launcher

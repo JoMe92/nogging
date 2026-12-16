@@ -13,9 +13,8 @@ exec python3 -I -B "$0" "$@"
 # It intentionally contains no LLM call and makes no semantic product decision.
 from __future__ import annotations
 
-import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
+import argparse, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, stat as stat_module, subprocess, sys, tempfile, time
 from contextlib import contextmanager, redirect_stdout
-from dataclasses import dataclass, field
 from pathlib import Path
 
 # ROOT is the repository the bridge operates on. It defaults to the checkout the
@@ -282,6 +281,7 @@ def ensure_worktree_config_extension(path):
     if current.stdout.strip() != "true":
         run("git", "-C", str(path), "config", "extensions.worktreeConfig", "true")
 def github_app_jwt(app, slug):
+    import base64
     app_id = str(app.get("app_id", ""))
     if not app_id.isdecimal() or int(app_id) <= 0:
         raise ValueError("invalid app ID")
@@ -290,6 +290,7 @@ def github_app_jwt(app, slug):
     if not key_path.is_file():
         raise ValueError("missing private key")
     def b64(data):
+        import base64
         return base64.urlsafe_b64encode(data).rstrip(b"=")
     now_ts = int(time.time())
     unsigned = b".".join(b64(json.dumps(value, separators=(",", ":")).encode())
@@ -805,11 +806,13 @@ def task_done(bead_id):
     execution commit. Never writes `execution-log.md` — that stays `sync()`'s
     job (design.md, Decision 2).
     """
+    import socket
     _refuse_specialist_tick("task-done")
     broker = os.environ.get("NOGG_TASK_DONE_SOCKET")
     if broker:
         checkout = canonical_repository_state(Path.cwd())["checkout_root"]
         def _send_broker(req):
+            import socket
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
                 client.settimeout(30)
                 client.connect(broker)
@@ -1295,6 +1298,7 @@ def codex_prompts_link(unlink=False):
     if unresolved:
         print(f"{unresolved} file(s) need operator action (see SKIP above)")
 def release_planning_lock(force=False, session_record=None):
+    import socket
     if session_record is not None and session_record.get("role") != "planning":
         return False
     directory = Path(canonical_repository_state(ROOT)["locks_dir"])
@@ -1342,9 +1346,11 @@ def release_planning_lock(force=False, session_record=None):
         return True
 
 def lock(name, ttl, force=False):
+    import socket
     directory = Path(canonical_repository_state(ROOT)["locks_dir"]) if name == "planning" else LOCKS
     path = data_dir(directory) / f"{name}.lock"
     def acquire():
+        import socket
         context = planning_session_context(ROOT, require_workdir=True) if name == "planning" else None
         if name == "planning" and path.exists():
             existing = json.loads(path.read_text())
@@ -1408,6 +1414,7 @@ class OrchestratorLockClassification:
 def classify_orchestrator_lock(info=None, path=None, ttl=None, now_dt=None):
     """Shared classifier for orchestrator.lock state (design.md Decision 3).
     Used by orchestrator run, orchestrator status, recover, and doctor."""
+    import socket
     if path is None:
         path = ORCHESTRATOR_LOCKS / "orchestrator.lock"
     if info is None:
@@ -1523,6 +1530,7 @@ def acquire_orchestrator_lock(force=False):
     naming the holder, when held by a live verified holder, unverifiable holder,
     or fresh remote holder. Stale locks are reclaimable without `--force`.
     `--force` reclaims unconditionally."""
+    import socket
     path = data_dir(ORCHESTRATOR_LOCKS) / "orchestrator.lock"
     if path.exists() and not force:
         try:
@@ -1683,23 +1691,57 @@ def reconciliation_plan(tasks, issues, diagnostics):
             continue
         plans.setdefault(classified.change, []).append(issue)
     return plans, quarantined
-@dataclass(frozen=True)
-class ChangeCompletion:
-    complete: bool
-    blocking_ids: tuple[str, ...] = ()
-    reason: str = ""
+class _Value:
+    """A plain immutable value class: fields in `_fields`, keyword or positional
+    construction, field-wise equality, no assignment after construction. Kept
+    instead of `dataclasses`, whose import cost ~15 ms of every call's start."""
+    __slots__ = ()
+    _fields = ()
+    _defaults = {}
 
-@dataclass(frozen=True)
-class CompletionIndex:
+    def __init__(self, *args, **kwargs):
+        if len(args) > len(self._fields):
+            raise TypeError(f"{type(self).__name__} takes at most {len(self._fields)} arguments")
+        values = dict(zip(self._fields, args))
+        for key, value in kwargs.items():
+            if key not in self._fields or key in values:
+                raise TypeError(f"{type(self).__name__}: bad argument {key!r}")
+            values[key] = value
+        for name in self._fields:
+            if name not in values:
+                if name not in self._defaults:
+                    raise TypeError(f"{type(self).__name__}: missing argument {name!r}")
+                values[name] = self._defaults[name]
+            object.__setattr__(self, name, values[name])
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"cannot assign to field {name!r}")
+
+    def __delattr__(self, name):
+        raise AttributeError(f"cannot delete field {name!r}")
+
+    def _astuple(self):
+        return tuple(getattr(self, name) for name in self._fields)
+
+    def __eq__(self, other):
+        return self._astuple() == other._astuple() if type(other) is type(self) else NotImplemented
+
+    def __hash__(self):
+        return hash(self._astuple())
+
+    def __repr__(self):
+        return f"{type(self).__name__}(" + ", ".join(f"{n}={getattr(self, n)!r}" for n in self._fields) + ")"
+
+class ChangeCompletion(_Value):
+    __slots__ = _fields = ("complete", "blocking_ids", "reason")
+    _defaults = {"blocking_ids": (), "reason": ""}
+
+class CompletionIndex(_Value):
     """Each Bead classified once for every completion check of one call
     (architecture-improvements-8 Decision 4): the first unusable Bead identity,
     the invalid mappings, the mapped Beads by change and by task, all with their
     position so a check still reports the reason the issue-order walk would."""
-    first_bad_id: int | None
-    by_id: dict
-    invalid: tuple
-    by_change: dict
-    by_task: dict
+    __slots__ = _fields = ("first_bad_id", "by_id", "invalid", "by_change", "by_task")
 
 def completion_index(issues):
     by_id, invalid, by_change, by_task, first_bad = {}, [], {}, {}, None
@@ -3326,27 +3368,39 @@ def sync_now():
 # predecessor's false-positive problem — every Claude pane permanently
 # showing `Auto-update failed: no write permission to npm prefix`, which a
 # bare `failed` keyword match flagged as needing attention forever (#23).
-@dataclass
 class Adapter:
-    name: str
-    ignore: list = field(default_factory=list)
-    working: list = field(default_factory=list)
-    waiting_bg: list = field(default_factory=list)
-    needs_input: list = field(default_factory=list)
-    limit: list = field(default_factory=list)
-    # A stale limit message can stay visible below a resumed turn's first lines
-    # (the pane has no scrollback), so `limit` counts only with the idle composer
-    # showing and no working marker. Codex-only.
-    limit_idle_only: bool = False
-    # A limit line is stale once a newer turn follows it: a line matching
-    # `limit_newer_turn`, or a second `prompt` line (a submitted prompt above the
-    # composer). Claude-only.
-    limit_newer_turn: list = field(default_factory=list)
-    prompt: list = field(default_factory=list)
-    idle: list = field(default_factory=list)
-    # Checked only when `idle` would otherwise be reported (Claude-only — no
-    # equivalent permission-mode status line exists for Codex).
-    manual_mode: list = field(default_factory=list)
+    """Pane patterns of one agent. A plain class instead of a dataclass (start-up
+    cost); each list field defaults to a fresh empty list per adapter.
+    `limit` counts only with the idle composer showing and no working marker when
+    `limit_idle_only` (Codex-only: a stale limit message can stay visible below a
+    resumed turn's first lines). A limit line is stale once a newer turn follows
+    it: a line matching `limit_newer_turn`, or a second `prompt` line (Claude-only).
+    `manual_mode` is checked only when `idle` would otherwise be reported
+    (Claude-only)."""
+    _fields = ("ignore", "working", "waiting_bg", "needs_input", "limit", "limit_idle_only",
+               "limit_newer_turn", "prompt", "idle", "manual_mode")
+    __slots__ = ("name",) + _fields
+
+    def __init__(self, name, ignore=None, working=None, waiting_bg=None, needs_input=None,
+                 limit=None, limit_idle_only=False, limit_newer_turn=None, prompt=None,
+                 idle=None, manual_mode=None):
+        self.name = name
+        self.limit_idle_only = limit_idle_only
+        for key, value in (("ignore", ignore), ("working", working), ("waiting_bg", waiting_bg),
+                           ("needs_input", needs_input), ("limit", limit),
+                           ("limit_newer_turn", limit_newer_turn), ("prompt", prompt),
+                           ("idle", idle), ("manual_mode", manual_mode)):
+            setattr(self, key, [] if value is None else value)
+
+    def __eq__(self, other):
+        if type(other) is not type(self):
+            return NotImplemented
+        return all(getattr(self, k) == getattr(other, k) for k in self.__slots__)
+
+    __hash__ = None
+
+    def __repr__(self):
+        return "Adapter(" + ", ".join(f"{k}={getattr(self, k)!r}" for k in self.__slots__) + ")"
 
 def _pats(*patterns, flags=0):
     return [re.compile(p, flags) for p in patterns]
@@ -3465,57 +3519,14 @@ def classify(pane_text, adapter):
 # decision and never mutates a Bead.
 
 SESSION_TERMINAL_STATES = {"stopped", "failed", "retired"}
-# Environment variable names whose values must never reach the metadata record,
-# the tmux scrollback, or the log. Matched case-insensitively as substrings.
-SECRET_NAME_RE = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|APIKEY|API_KEY|_KEY|CREDENTIAL|AUTH", re.I)
-# Names that match a secret pattern but hold no credential, compared whole and
-# case-insensitively (for a dotted `-c` key, its last segment). Their values are
-# ordinary words: NOGG_SESSION_AUTHORITY is `restricted` or `trusted`, so
-# scrubbing it blanks that word in every excerpt and signal. GIT_AUTHOR_EMAIL
-# stays scrubbed: an address is no credential, but it is private.
-NON_SECRET_NAMES = frozenset({"NOGG_SESSION_AUTHORITY", "GIT_AUTHOR_NAME", "GIT_AUTHOR_DATE"})
-def non_secret_name(name):
-    return name.strip().rsplit(".", 1)[-1].upper() in NON_SECRET_NAMES
-# A dotted-key `= value` assignment whose key is secret-named, as it would
-# appear inside a `-c key=value` agent config override on the recorded
-# command line. The value (quoted or bare) is scrubbed even when it is a
-# literal that never passed through the environment.
-#
-# The rule is linear in the text (TASK-SRF-002): the name is one whole run of
-# name characters, found where the run starts, and the secret-name test runs on
-# that run in code rather than as a pattern wrapped around it (the old
-# `[\w.-]*(?:TOKEN|...)[\w.-]*` backtracked cubically on `tokentoken...`). A
-# run longer than SECRET_ASSIGN_MAX_NAME is treated as secret whole: nothing that
-# long is a variable name. `scripts/lib/loop_config.py` carries a copy.
-SECRET_ASSIGN_MAX_NAME = 256
-_SECRET_PASS_SEGMENT_RE = re.compile(r"(?:^|[^A-Za-z0-9])(?:pass|pwd|passphrase)$", re.I)
-_ASSIGN_HEAD_RE = re.compile(r"(?<![\w.-])([\w.-]+)\s*=\s*")
-_ASSIGN_VALUE_RE = re.compile(r"\"[^\"]*\"|'[^']*'|\S+")
-def secret_assign_name(name):
-    """True when `name` (one run of name characters) is a secret name: it holds
-    a SECRET_NAME_RE word, is or ends in a `pass`, `pwd` or `passphrase`
-    segment (`DB_PWD`, not `bypass`), or is over the bound."""
-    return (len(name) > SECRET_ASSIGN_MAX_NAME or bool(SECRET_NAME_RE.search(name))
-            or bool(_SECRET_PASS_SEGMENT_RE.search(name)))
-def redact_assignments(text, marker):
-    """Replace the value of every secret-named `name=value` in `text`. A value
-    that follows a name that is not secret is scanned on, so `a=--token=x` is
-    still caught."""
-    out, pos, scan = [], 0, 0
-    while True:
-        head = _ASSIGN_HEAD_RE.search(text, scan)
-        if not head:
-            break
-        scan = head.end()
-        name = head.group(1)
-        if not secret_assign_name(name) or non_secret_name(name):
-            continue
-        value = _ASSIGN_VALUE_RE.match(text, scan)
-        if value:
-            out += (text[pos:scan], marker)
-            pos = scan = value.end()
-    out.append(text[pos:])
-    return "".join(out)
+# The secret-redaction rule lives once in scripts/lib/session_redaction.py
+# (architecture-improvements-15 Decision 2); these names bind it for callers and tests.
+_REDACTION = _lib_module("session_redaction", "secret-redaction")
+(SECRET_NAME_RE, NON_SECRET_NAMES, non_secret_name, SECRET_ASSIGN_MAX_NAME, secret_assign_name,
+ redact_assignments, secret_values, redact) = (
+    getattr(_REDACTION, name) for name in (
+        "SECRET_NAME_RE", "NON_SECRET_NAMES", "non_secret_name", "SECRET_ASSIGN_MAX_NAME",
+        "secret_assign_name", "redact_assignments", "secret_values", "redact"))
 
 def scfg(key, default): return CFG.get(key, default)
 def multi_machine_enabled(): return bool(scfg("multi_machine", False))
@@ -3964,24 +3975,9 @@ def session_log_capture(log_path):
         str(log_path), str((ROOT / "scripts/session-log-writer").resolve()),
         int(scfg("session_log_max_bytes", 1048576)),
         int(scfg("session_log_rotation_depth", 3)))
-_SECRET_VALUES = [None, []]
-def _environment_state():
-    """A cheap snapshot of the environment: the raw mapping when the platform exposes it."""
-    raw = getattr(os.environ, "_data", None)
-    return tuple(raw.items()) if isinstance(raw, dict) else tuple(os.environ.items())
-def secret_values():
-    """The secret environment values, built once for each state of the environment: a
-    variable added or changed during the call is redacted afterwards."""
-    state = _environment_state()
-    if _SECRET_VALUES[0] != state:
-        _SECRET_VALUES[:] = [state, [v for k, v in os.environ.items()
-                                     if v and len(v) >= 4 and SECRET_NAME_RE.search(k) and not non_secret_name(k)]]
-    return list(_SECRET_VALUES[1])
-def redact(text):
-    for v in secret_values(): text = text.replace(v, "***REDACTED***")
-    return redact_assignments(text, "***REDACTED***")
 def redact_argv(argv): return [redact(a) for a in argv]
 def owner_identity(explicit=None):
+    import getpass
     user = explicit or os.environ.get("SUDO_USER") or getpass.getuser()
     conn = os.environ.get("SSH_CONNECTION", "").split()
     return f"{user} (ssh {conn[0]})" if conn else user
@@ -6500,6 +6496,7 @@ def preflight_session_helpers(argv, agent):
         raise RuntimeError("session-log-writer contract must accept three arguments and support byte-stream; run Nogging update")
 
 def validate_codex_resume_id(value):
+    import uuid
     try:
         if not isinstance(value, str) or str(uuid.UUID(value)) != value:
             raise ValueError()
@@ -7363,152 +7360,19 @@ def operator_terminal(records=None, **facts):
 def console_api_modules():
     console_api = _lib_import("console_api")
     return console_api
-def console_unmanaged_agents(managed_names):
-    """Read agents from this checkout's dedicated herdr workspace only."""
-    substrate = session_backend("herdr")
-    ref = {"herdr_session": scfg("session_herdr_session", "nogging")}
-    workspaces = substrate._json("workspace", "list", ref=ref).get("workspaces", [])
-    panes = substrate._panes(ref)
-    return console_api_modules().unmanaged_from_workspace(workspaces, panes, repo_slug(), managed_names)
-def console_last_output(rec):
-    """The one-line last output of a running session for its Agents card: the end of its log
-    (a bounded read, never a pane capture), as `console_api_detail.last_output_line` cleans it."""
-    signals = signals_module()
-    import console_api_detail as detail
-    path = str(canonical_sessions_dir() / f"{rec['name']}.log")
-    text, cut = detail.read_log(path, 0, 8192)
-    return detail.last_output_line(text, cut, redact, signals.scrub_secrets)
-def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn, rebuild_started=lambda: None):
-    """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
-    read-only watcher. herdr is reached only through an existing server whose
-    socket matches its receipt; the receipt is read, never rewritten."""
-    import console_api_watch as watch
-    store = canonical_sessions_dir()
-    try:
-        substrate = session_backend("herdr")
-    except Exception:
-        substrate = None
-    def herdr_target(records):
-        if substrate is None:
-            return None
-        try:
-            receipt = json.loads((substrate.state / "server.json").read_text()).get("socket")
-        except (OSError, ValueError, AttributeError):
-            return None
-        if not isinstance(receipt, dict):
-            return None
-        named = [rec.get("backend_ref", {}).get("socket_path") for rec in records
-                 if rec.get("backend") == "herdr" and isinstance(rec.get("backend_ref"), dict)
-                 and rec["backend_ref"].get("herdr_session", substrate.session) == substrate.session]
-        named = [path for path in named if isinstance(path, str)]
-        try:
-            path = named[-1] if named else substrate._reported_socket()
-        except Exception:
-            return None
-        return path, receipt
-    def known_panes(records):
-        panes = set(watch.record_panes(records, getattr(substrate, "session", None)))
-        if substrate is not None:
-            try:
-                ref = {"herdr_session": substrate.session}
-                ours = {w.get("workspace_id") for w in substrate._json("workspace", "list", ref=ref).get("workspaces", [])
-                        if isinstance(w, dict) and w.get("label") == repo_slug()}
-                panes |= {p["pane_id"] for p in substrate._panes(ref)
-                          if isinstance(p, dict) and p.get("workspace_id") in ours and isinstance(p.get("pane_id"), str)}
-            except Exception:
-                pass
-        return sorted(panes)
-    sources = watch.Sources(
-        records=lambda: [rec for _, rec in session_records(store)],
-        classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
-        fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
-        herdr_target=herdr_target, known_panes=known_panes,
-        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output,
-        rebuild_started=rebuild_started)
-    return watch.run(api, sources)
-def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
-    """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
-    records, classifier, event files and backends into the read-only detail module.
-    Records are found by name in the store, so a name never becomes a path."""
-    import console_api_detail as detail
+def console_session_classifier():
+    """The one session classifier of the ticket, attention and health reads: one backend query
+    per answer, not one per record, as `nogg api sessions` does; a failing query or record falls
+    back to the stored state, so one bad record never fails the read."""
+    live_names = []
     def classify_api(rec):
         try:
-            return classify_session_detail(rec)
+            if not live_names:
+                live_names.append(tmux_sessions())
+            return classify_session_detail(rec, live_names[0])
         except Exception:
             return {"state": rec.get("state", "unknown"), "source": "record"}
-    def events_of(rec):
-        return signals.read_events(session_events_path(rec["name"]))
-    def signal_api(rec):
-        try:
-            return signals.current_signal(events_of(rec))
-        except Exception:
-            return None
-    if verb == "session":
-        return detail.session_data(records, name, entry=api.session_entry, classify=classify_api,
-                                   latest_signal=signal_api, read_events=events_of,
-                                   state_of=signals.event_state, redact=redact,
-                                   scrub_secrets=signals.scrub_secrets, decides=api.signal_decides)
-    def live_text(rec):
-        if rec.get("name") not in tmux_sessions():
-            return None
-        substrate, ref = backend_for_record(rec)
-        return substrate.capture(ref)
-    def log_text(rec):
-        path = str(canonical_sessions_dir() / f"{rec['name']}.log")
-        return detail.read_log(path, int(scfg("session_log_rotation_depth", 3)))
-    return detail.output_for(records, name, lines, live_text=live_text, log_text=log_text,
-                             redact=redact, scrub_secrets=signals.scrub_secrets)
-def console_routing_data(api, records, signals):
-    """`nogg api routing` (TASK-CON-007): the routing file through the existing loader, the
-    configured defaults, the model table with project overrides, and the running sessions'
-    recorded choices. A missing or invalid file or table is data, never a failure."""
-    import console_api_routing as routing_view
-    location = agent_routing_path()
-    errors, loaded = [], None
-    try:
-        loaded, errors = load_agent_routing()
-    except Exception as exc:
-        errors = [f"{location}: {exc}"]
-    try:
-        main = Path(canonical_repository_state(ROOT)["main_checkout"])
-        display = str(location.relative_to(main))
-    except (ValueError, KeyError, OSError, RuntimeError):
-        display = location.name
-    entries = None
-    try:
-        table = load_model_selection()
-        overrides = CFG.get("tier_overrides", {})
-        if not tier_overrides_errors(overrides) and not tier_override_order_errors(table, overrides):
-            entries = [model_selection_entry(table, agent, tier, overrides)
-                       for agent in model_selection_agents(table) for tier in MODEL_SELECTION_TIERS]
-    except RuntimeError:
-        entries = None
-    try:
-        default_harness = resolve_agent(None)
-    except RuntimeError:
-        default_harness = str(scfg("session_agent", "claude"))
-    # The open settings requests (TASK-CSP-003), read-only with Dolt auto-start off; a failed read
-    # is None, never an empty list.
-    try:
-        settings_beads = _ticket_bd_json("list", "--label", routing_view.SETTINGS_LABEL, "--status", "all",
-                                         "--limit", "0")
-    except Exception:
-        settings_beads = None
-    return routing_view.routing_data(
-        routing=loaded, errors=errors, exists=location.exists(), display_path=display,
-        location=str(location), default_harness=default_harness,
-        default_backend=str(CFG.get("session_backend", "tmux")), model_entries=entries,
-        records=records, redact=redact, scrub_secrets=signals.scrub_secrets, settings_beads=settings_beads)
-def console_capabilities_data(signals):
-    """`nogg api capabilities` (TASK-PPR-001): the version-2 capability answer of every agent
-    under the configured default profile, from the derivation `session capabilities` prints."""
-    import console_api_capabilities as capabilities
-    try:
-        default_agent = resolve_agent(None)
-    except RuntimeError:
-        default_agent = "claude"
-    return capabilities.capabilities_data(lambda agent: capability_answer(agent, None), default_agent=default_agent,
-                                          redact=redact, scrub_secrets=signals.scrub_secrets, root=str(ROOT))
+    return classify_api
 def console_ticket_sources(api, records, signals, now_fn):
     """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
     ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
@@ -7576,15 +7440,7 @@ def console_ticket_sources(api, records, signals, now_fn):
             return {"held": bool(held), "session": record.get("session_name") if held else None}
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             return {"held": False, "session": None}
-    live_names = []
-    def classify_api(rec):
-        try:
-            # One backend query per answer, not one per record, as `nogg api sessions` does.
-            if not live_names:
-                live_names.append(tmux_sessions())
-            return classify_session_detail(rec, live_names[0])
-        except Exception:
-            return {"state": rec.get("state", "unknown"), "source": "record"}
+    classify_api = console_session_classifier()
     def signal_api(rec):
         try:
             return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
@@ -7927,36 +7783,6 @@ def console_question(api, name, signals, *, task=True):
     return rec, events, view
 
 
-def console_latest_receipt(directory, view):
-    """The newest receipt of this launch of the session, whatever question it answered. Its issue
-    keys share the launch's prefix, so only its own files are read; one that cannot be read safely
-    is left out, never shown as another session's state."""
-    import console_decision as cd
-    import console_receipts as store
-    if not directory.is_dir() or directory.is_symlink():
-        return None
-    prefix = cd.launch_key(view["session"], view["instance"])
-    newest, newest_at = None, None
-    for path in directory.iterdir():
-        if not path.name.startswith(prefix) or path.suffix != ".json":
-            continue
-        issue = path.name[:-len(".json")]
-        if not store.ISSUE.fullmatch(issue):
-            continue
-        try:
-            doc = store.read(directory, issue)
-        except store.StoreError:
-            continue
-        try:
-            attempted_at = parse_iso(doc.get("attempted_at"))
-        except (AttributeError, TypeError, ValueError):
-            continue
-        if attempted_at.tzinfo is None:
-            continue
-        if (doc.get("session") == view["session"] and doc.get("instance") == view["instance"]
-                and (newest_at is None or attempted_at > newest_at)):
-            newest, newest_at = doc, attempted_at
-    return newest
 
 
 def console_sweep_receipts(directory, now_fn):
@@ -7994,18 +7820,6 @@ def console_sweep_receipts(directory, now_fn):
             continue
 
 
-def console_question_data(api, name, signals):
-    """`nogg api question <session>` (console-product-workspace §7): the session's current question,
-    whether a reviewed answer can reach it, and the receipt of its last answer. Read-only."""
-    import console_decision as cd
-    found = console_question(api, name, signals)
-    if found is None:
-        return None
-    _rec, events, view = found
-    receipt = console_latest_receipt(ORCHESTRATOR_HOME / CONSOLE_RESPONSES, view)
-    shown = cd.shown_receipt(receipt, view, events, receipt.get("observation") if receipt else None)
-    return {**view, "receipt": shown, "limits": {"answer_bytes": cd.ANSWER_BYTES, "options": cd.OPTION_LIMIT},
-            "discussion": {"href": "#/planner", "label": "Discuss this in a new private draft"}}
 
 
 def console_intervention_snapshot(api, name, records, signals):
@@ -8039,9 +7853,6 @@ def console_intervention_snapshot(api, name, records, signals):
     return record, intervention.preview(record, live=live, owner_known=owner_known, dirty=dirty, task=task)
 
 
-def console_intervention_data(api, name, records, signals):
-    """The preview facts for a bounded intervention; it exposes no worktree path or owner value."""
-    return console_intervention_snapshot(api, name, records, signals)[1]
 
 
 class _AnswerAttempt:
@@ -8368,214 +8179,9 @@ def console_ticket_chat_send(args, grant, now_fn, stdin=None):
         raise grants.GateRefused(refused.code, refused.message) from None
 
 
-def console_attention_data(api, records, signals, now_fn):
-    """`nogg api attention` (TASK-CKP-001): what waits for the Product Owner. The ticket readers
-    are reused; the acceptance reports and local `develop` against `origin/develop` are read from
-    the canonical checkout, from local files and refs only (no fetch, no network)."""
-    import console_api_attention as attention
-    live_names = []
-    def classify_api(rec):
-        # One backend query per read, not one per record (the `sessions` verb does the same).
-        if not live_names:
-            live_names.append(tmux_sessions())
-        return classify_session_detail(rec, live_names[0])
-    base = console_ticket_sources(api, records, signals, now_fn)
-    base.classify = classify_api
-    home = ORCHESTRATOR_HOME
-    def acceptance():
-        folder = home / "docs/acceptance"
-        reports = []
-        for path in sorted(folder.glob("*.md")):
-            try:
-                reports.append({"file": path.name, "text": path.read_text(encoding="utf-8", errors="replace")[:1 << 20]})
-            except OSError:
-                continue
-        return reports
-    import console_api_delivery as delivery
-    import console_api_evidence as results
-    cache = console_pr_cache(results, now_fn, results.pr_host(os.environ.get("GH_HOST")))
-    return attention.attention_data(attention.AttentionSources(
-        tickets=base, acceptance=acceptance, sync=console_develop_sync, now=now_fn,
-        ci=lambda: delivery.cached_open_pulls(cache, now_fn, results.pr_host(os.environ.get("GH_HOST")))))
-def console_develop_sync():
-    """Local `develop` against `origin/develop`, from local refs only (no fetch, no network)."""
-    done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "rev-list", "--left-right", "--count",
-                           "develop...origin/develop"],
-                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
-                          capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
-    if done.returncode:
-        raise RuntimeError("develop or origin/develop is not a local ref")
-    ahead, behind = done.stdout.split()
-    return {"ahead": int(ahead), "behind": int(behind)}
-def console_delivery_data(api, now_fn):
-    """`nogg api delivery` (TASK-CKP-004): the open and the recently merged pull requests against
-    `develop`, the latest run on `develop`, the 7-day test trend and `develop`'s sync. The only
-    network is `gh`, behind a 60 s private cache; a missing `gh` makes its sections unavailable."""
-    import console_api_delivery as delivery
-    return delivery.delivery_data(console_delivery_sources(api, now_fn))
 
-def console_insights_data(api, now_fn):
-    """`nogg api insights`: Work, usage history and activity from local read-only sources."""
-    import console_api_insights as insights
-    import console_api_insights_sources as readers
-    import session_signals as signals
-    dashboard_model = _lib_import("dashboard_model")
-    home = ORCHESTRATOR_HOME
-    cache_home = insights.cache_home(os.environ.get("XDG_CACHE_HOME"), Path.home())
-    source = insights.InsightsSources(
-        beads=lambda: insights.read_beads(CFG["beads_command"], home),
-        root_commit_at=lambda: insights.root_commit_reader(home, cache_home / "nogging"),
-        clean=lambda text: api.clean(text, redact, signals.scrub_secrets),
-        sessions=lambda: [item for item in map(dashboard_model.allow_session,
-                                               (rec for _, rec in session_records(orchestrator_sessions_dir()))) if item],
-        tests=lambda: [item for item in map(dashboard_model.allow_test_record,
-                                            testing_modules()[1].read_records(TEST_STATE)) if item],
-        commits=lambda: readers.read_git(home, cache_home / "nogging",
-                                         lambda text: api.clean(text, redact, signals.scrub_secrets)),
-        tokens=lambda: readers.read_tokens(collect_store, usage_report_module, cache_home / "nogging",
-                                           now=now_fn),
-        now=now_fn)
-    return insights.insights_data(source)
 
-def console_work_record_command(api, signals, name, now_fn):
-    """`nogg api work-record <id>` (TASK-CDB-003): one Bead's commits, sessions on this host,
-    known tokens and test time. A malformed id is `unknown_ticket` before any process starts."""
-    import console_api_work_record as wr
-    try:
-        bead_id = wr.check_id(name)
-    except wr.UnknownTicket:
-        print(json.dumps(api.envelope(error={"code": "unknown_ticket", "message": "no ticket has that id"},
-                                      now=now_fn), ensure_ascii=False))
-        return 1
-    import console_api_insights_sources as readers
-    dashboard_cache = _lib_import("dashboard_cache")
-    home = ORCHESTRATOR_HOME
-    cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "nogging"
-    clean = lambda text: api.clean(text, redact, signals.scrub_secrets)
-    data = wr.work_record_data(bead_id, wr.WorkRecordSources(
-        commits=lambda: wr.commits_from_insights(lambda: readers.read_git(home, cache_home, clean), dashboard_cache, bead_id),
-        sessions=lambda: [rec for _, rec in session_records(orchestrator_sessions_dir())],
-        tokens=lambda: wr.tokens_from_insights(
-            lambda: readers.read_tokens(collect_store, usage_report_module, cache_home, now=now_fn), bead_id),
-        tests=lambda: testing_modules()[1].read_records(TEST_STATE),
-        clean=clean, now=now_fn))
-    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
-    return 0
 
-def console_delivery_sources(api, now_fn):
-    """The readers of the delivery document, shared by `nogg api delivery` and `nogg api release`."""
-    import console_api_delivery as delivery
-    import console_api_evidence as results
-    import session_signals as signals
-    def gh(argv, timeout):
-        if not tool_on_path("gh"):
-            raise RuntimeError("gh is not installed")
-        done = subprocess.run(["gh", *argv], cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8",
-                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
-                              env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"})
-        if done.returncode:
-            raise RuntimeError("gh failed")
-        return json.loads(done.stdout[:4 << 20] or "null")
-    def test_records():
-        _, runs, _ = testing_modules()
-        report = testing_report_module()
-        now = now_fn()
-        found = report.runs_between(runs.read_records(TEST_STATE), now - dt.timedelta(days=delivery.TREND_DAYS + 1),
-                                    now + dt.timedelta(seconds=1))
-        return [{key: record.get(key) for key in ("stage", "status", "at", "wait_seconds")} for record in found]
-    host = results.pr_host(os.environ.get("GH_HOST"))
-    return delivery.DeliverySources(
-        gh_pulls=lambda timeout: gh(["pr", "list", "--base", "develop", "--state", "all", "--limit", "60", "--json",
-                                     "number,title,headRefName,baseRefName,isDraft,state,url,updatedAt,mergedAt,statusCheckRollup"],
-                                    timeout),
-        gh_runs=lambda timeout: gh(["run", "list", "--branch", "develop", "--limit", "10", "--json",
-                                    "status,conclusion,createdAt,headSha"], timeout),
-        tests=test_records, sync=console_develop_sync,
-        clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=delivery.TITLE_LIMIT),
-        cache=console_pr_cache(results, now_fn, host), host=host, now=now_fn)
-def console_fetch_head_time():
-    """When the canonical checkout last fetched: the time `FETCH_HEAD` was written, in epoch
-    seconds, or None when it never fetched. A local read; it never fetches."""
-    done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "rev-parse", "--git-path", "FETCH_HEAD"],
-                          env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
-                          capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
-    if done.returncode:
-        raise RuntimeError("git could not name FETCH_HEAD")
-    path = Path(done.stdout.strip())
-    try:
-        return (path if path.is_absolute() else ORCHESTRATOR_HOME / path).stat().st_mtime
-    except FileNotFoundError:
-        return None
-def console_health_data(api, records, signals, now_fn):
-    """`nogg api health` (TASK-CKP-002): the host, the test slots and the nightly run, the loops,
-    the global pause, the sessions per group and state, and `develop`'s sync. Every source is
-    local and read through the reader its own command uses (`nogg test`, `nogg loop list --json`,
-    `nogg pause --status --json`, `nogg api sessions`); nothing is written, fetched or probed."""
-    import console_api_health as health
-    stages, _runs, slots = testing_modules()
-    pause_module()
-    moment = now_fn()
-    paused = []
-    def pause():
-        if not paused:
-            paused.append(health.read_pause(pause_path(), moment))
-        return paused[0]
-    def heavy_slots():
-        count = testing_settings()["max_parallel_heavy"]
-        return health.read_slots(slots, slots.slot_root(), count)
-    live_names = []
-    def classify_api(rec):
-        # As `nogg api sessions` classifies, so the counts equal the Agents page's.
-        try:
-            if not live_names:
-                live_names.append(tmux_sessions())
-            return classify_session_detail(rec, live_names[0])
-        except Exception:
-            return {"state": rec.get("state", "unknown"), "source": "record"}
-    def signal_api(rec):
-        try:
-            return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
-        except Exception:
-            return None
-    return health.health_data(health.HealthSources(
-        load=os.getloadavg, cores=os.cpu_count, memory=health.read_memory, slots=heavy_slots,
-        nightly=lambda: health.read_nightly(TEST_STATE),
-        loops=lambda: health.loop_entries(ORCHESTRATOR_HOME, ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json"),
-                                          pause()[1]),
-        pause=lambda: pause()[0],
-        sessions=lambda: api.sessions_data(records, classify_api, signal_api, lambda _names: [], redact,
-                                           signals.scrub_secrets, now_fn),
-        sync=console_develop_sync, fetched=console_fetch_head_time,
-        clean=lambda text, limit: api.clean(text, redact, signals.scrub_secrets, limit=limit), now=lambda: moment))
-def console_discoveries_data(api, records, signals, now_fn):
-    """`nogg api discoveries` (TASK-CKP-005): the discoveries `nogg discoveries` counts as pending,
-    read-only. Beads come through the read-only ticket reader and the acknowledgement ledgers are
-    only read (`nogg discoveries` itself merges them, which writes); a malformed ledger makes the
-    section unavailable rather than showing a wrong count."""
-    import console_api_discoveries as discoveries
-    base = console_ticket_sources(api, records, signals, now_fn)
-    def pending_beads():
-        listed = base.beads()
-        return listed.get("issues", listed) if isinstance(listed, dict) else listed
-    def acknowledged():
-        known = {}
-        for path in dict.fromkeys([acknowledgement_ledger(), STATE / "acknowledged-discoveries.json"]):
-            data, _raw = read_acknowledgements(path)
-            known.update(data)
-        return set(known)
-    return discoveries.discoveries_data(discoveries.DiscoverySources(
-        beads=pending_beads, acknowledged=acknowledged, redact=redact,
-        scrub_secrets=signals.scrub_secrets, now=now_fn))
-def console_graph_data(api, records, signals, now_fn):
-    """`nogg api graph` (TASK-CFG-004): the whole Beads graph and its layout from one read-only
-    Beads read through the ticket reader (`bd --readonly --sandbox`, Dolt auto-start off); nothing
-    here writes."""
-    import console_api_graph as graph
-    base = console_ticket_sources(api, records, signals, now_fn)
-    def beads():
-        listed = base.beads()
-        return listed.get("issues", listed) if isinstance(listed, dict) else listed
-    return graph.graph_data(graph.GraphSources(beads=beads, redact=redact, scrub_secrets=signals.scrub_secrets))
 def console_usage_data(now_fn):
     """`nogg api usage` (TASK-CKP-003): quota windows and tokens from local observations only. The
     observation is `nogg usage --agent <a> --json`'s, asked with `probe=False` so neither Pi's
@@ -8596,108 +8202,6 @@ def console_usage_data(now_fn):
     return usage_api.usage_data(usage_api.UsageSources(
         observe=lambda harness: usage_api.observe_local(usage, harness, stale_after()),
         token_report=token_report, now=now_fn))
-def console_release_data(api, records, signals, now_fn):
-    """`nogg api release` (TASK-CKP-007): the facts of a release checklist and no verdict. The tag and
-    its commits come from local refs, the changelog and the acceptance reports from the canonical
-    checkout's files, the archive rule is `nogg doctor`'s over read-only Beads, and `develop_ci` and
-    `sync` are the delivery verb's (one cached `gh` call). No fetch, no probe, nothing written but
-    the delivery cache."""
-    import console_api_release as release
-    base = console_ticket_sources(api, records, signals, now_fn)
-    home = ORCHESTRATOR_HOME
-    def git_lines(*args):
-        done = subprocess.run(["git", "-C", str(home), *args], env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
-                              encoding="utf-8", errors="replace", capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
-        if done.returncode:
-            raise RuntimeError("git could not answer")
-        return done.stdout.splitlines()
-    def tag():
-        # The newest version tag by version, a release candidate before its final release. Tags sit on
-        # the release branch, so "since" is what `develop` has that the tag's history does not.
-        names = git_lines("-c", "versionsort.suffix=-", "tag", "--list", "v[0-9]*", "--sort=-v:refname")
-        if not names:
-            return {"tag": None, "date": None, "subjects": []}
-        name = names[0].strip()
-        date = (git_lines("for-each-ref", "--format=%(creatordate:iso-strict)", f"refs/tags/{name}") or [None])[0]
-        return {"tag": name, "date": date,
-                "subjects": git_lines("log", "--no-merges", "--format=%s", f"refs/tags/{name}..develop")}
-    def changelog():
-        return (home / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")[:1 << 20]
-    def archive():
-        tasks, _duplicates = task_map(ROOT, include_archived=True)
-        listed = base.beads()
-        issues = listed.get("issues", listed) if isinstance(listed, dict) else listed
-        return archive_ready_changes(tasks, issues)
-    def acceptance():
-        reports = []
-        for path in sorted((home / "docs/acceptance").glob("*.md")):
-            try:
-                reports.append({"file": path.name, "text": path.read_text(encoding="utf-8", errors="replace")[:1 << 20]})
-            except OSError:
-                continue
-        return reports
-    gate = console_delivery_sources(api, now_fn)
-    return release.release_data(release.ReleaseSources(
-        delivery=gate, tag=tag, changelog=changelog, archive=archive,
-        changes=lambda: [item["name"] for item in base.changes()], acceptance=acceptance,
-        clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=release.LINE_LIMIT)))
-def console_plan_data(api, change, signals):
-    """`nogg api plan <change>` (TASK-CAX-004): the change's proposal, design, tasks and spec deltas
-    from the Git objects of local `develop` in the canonical checkout, never a working tree. Git runs
-    read-only with a timeout and without optional locks; nothing is fetched or written."""
-    import console_api_plan as plan
-    home = ORCHESTRATOR_HOME
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
-    def git(*args, limit=1 << 20, whole=False):
-        # A pipe read that stops past the bound and ends Git (TASK-AIL-006): a huge file never
-        # passes through memory whole.
-        out, cut = plan.read_bounded(["git", "-C", str(home), *args], env, limit, 8)
-        if whole and cut:
-            raise RuntimeError("the change's file list is too long")
-        return out[:limit]
-    def commit():
-        return git("rev-parse", "--verify", "--quiet", "refs/heads/develop^{commit}").decode().strip()
-    def names(rev, prefix):
-        out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", prefix + "/", limit=4 << 20, whole=True)
-        return [item for item in out.decode("utf-8", errors="replace").split("\0") if item]
-    def blob(rev, path, limit):
-        return git("cat-file", "blob", f"{rev}:{path}", limit=limit)
-    return plan.plan_data(change, plan.PlanSources(commit=commit, names=names, blob=blob,
-                                                   redact=redact, scrub_secrets=signals.scrub_secrets))
-def console_diff_data(api, bead, signals):
-    """`nogg api diff <bead>` (TASK-CAX-005): the changed files of the Bead's work, read in the
-    canonical checkout from its worktree record's branch or its token commits on local `develop`.
-    Git runs read-only with a timeout and without optional locks; nothing is fetched or written."""
-    import console_api_diff as diff
-    import console_api_plan as plan
-    home = ORCHESTRATOR_HOME
-    # The C locale keeps Git's warnings untranslated, so LIMIT_WARNING can match them.
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "LANGUAGE": "C"}
-    def git(args, limit):
-        # The plan read's bounded reader (TASK-AID-002): Git is ended past the bound, and a
-        # bounded part of its standard error is kept for the rename-limit warning.
-        out, _cut, err = plan.read_bounded(["git", "-C", str(home), "--literal-pathspecs", *args],
-                                           env, limit, 8, error_limit=64 << 10)
-        if diff.LIMIT_WARNING.search(err):
-            raise diff.RenameLimit(out[:limit])
-        return out[:limit]
-    def branch(bead_id):
-        try:
-            allocation = json.loads((home / WORKTREE_STATE.relative_to(ROOT) / _bead_worktree_record(bead_id)).read_text())
-        except (OSError, ValueError):
-            return None
-        return allocation.get("branch") if isinstance(allocation, dict) and allocation.get("bead_id") == bead_id else None
-    return diff.diff_data(bead, diff.DiffSources(git=git, branch=branch, redact=redact,
-                                                 scrub_secrets=signals.scrub_secrets))
-def console_ticket_data(api, verb, name, records, signals, now_fn):
-    import console_api_tickets as tickets
-    src = console_ticket_sources(api, records, signals, now_fn)
-    if verb == "tickets":
-        return tickets.tickets_data(src)
-    if verb == "ticket":
-        import console_api_ticket_detail as detail
-        return detail.ticket_data(src, name)
-    return tickets.roadmap_data(src)
 def installed_nogging_version():
     """Nogging's version: its own package.json in Nogging's checkout, else the version the
     installer recorded in .nogging/config.json. An installed repository has no Nogging
@@ -9133,187 +8637,6 @@ def console_ticket_plan_commit(change):
 
 
 
-def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
-    """Read-only console API adapter. The contract module has no CLI imports."""
-    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
-    api = console_api_modules()
-    import session_signals as signals
-    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-    if verb == "work-record":
-        return console_work_record_command(api, signals, name, now_fn)
-    # The version read needs no session record (architecture-improvements-3 Decision 3).
-    # `graph` and `discoveries` read Beads only: their ticket sources get a reader that is never asked.
-    loaded = []
-    def all_records():
-        if not loaded:
-            loaded.append([rec for _, rec in session_records(canonical_sessions_dir())])
-        return loaded[0]
-    records = all_records if verb in ("version", "graph", "discoveries") else all_records()
-    if verb == "version":
-        data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
-                                str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
-                                installed_nogging_version(), redact, signals.scrub_secrets,
-                                notifications=(CFG.get("console") or {}).get("notifications")
-                                if isinstance(CFG.get("console"), dict) else False,
-                                notifications_contact=(CFG.get("console") or {}).get("notifications_contact")
-                                if isinstance(CFG.get("console"), dict) else None)
-    elif verb == "caller":
-        session, refusal, proof_failed = console_caller_facts(records)
-        data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
-                               orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
-    elif verb in ("sessions", "watch"):
-        live_names = []
-        def classify_api(rec):
-            try:
-                if verb == "sessions":
-                    # One backend query per snapshot, not one per record (SPEC-oir9).
-                    if not live_names:
-                        live_names.append(tmux_sessions())
-                    return classify_session_detail(rec, live_names[0])
-                # `watch`: one liveness read per rebuild, dropped when the next
-                # rebuild starts (TASK-AIN-001).
-                if not live_names:
-                    live_names.append(tmux_sessions())
-                return classify_session_detail(rec, live_names[0])
-            except Exception:
-                return {"state": rec.get("state", "unknown"), "source": "record"}
-        def signal_api(rec):
-            try:
-                return signals.current_signal(signals.read_events(session_events_path(rec["name"])))
-            except Exception:
-                return None
-        if verb == "watch":
-            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn,
-                                     rebuild_started=live_names.clear)
-        data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
-                                 redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
-    elif verb == "routing":
-        data = console_routing_data(api, records, signals)
-    elif verb == "capabilities":
-        data = console_capabilities_data(signals)
-    elif verb in ("tickets", "ticket", "roadmap"):
-        import console_api_tickets as tickets
-        if verb == "ticket" and not name:
-            raise ValueError("nogg api ticket requires a ticket id")
-        try:
-            data = console_ticket_data(api, verb, name, records, signals, now_fn)
-        except tickets.UnknownTicket:
-            print(json.dumps(api.envelope(error=tickets.error_document("unknown_ticket", "no ticket has that id"),
-                                          now=now_fn), ensure_ascii=False))
-            return 1
-        except tickets.BeadsUnavailable:
-            print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
-                                          now=now_fn), ensure_ascii=False))
-            return 1
-    elif verb == "attention":
-        data = console_attention_data(api, records, signals, now_fn)
-    elif verb == "delivery":
-        data = console_delivery_data(api, now_fn)
-    elif verb == "insights":
-        data = console_insights_data(api, now_fn)
-    elif verb == "discoveries":
-        data = console_discoveries_data(api, records, signals, now_fn)
-    elif verb == "loops":
-        data = console_loops_data(api, signals)
-    elif verb == "usage":
-        data = console_usage_data(now_fn)
-    elif verb == "chat":
-        if not name:
-            raise ValueError("nogg api chat requires a recorded session name")
-        import console_api_chat as chat
-        try:
-            if cursor is not None:
-                if not isinstance(cursor, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", cursor):
-                    raise chat.ChatUnavailable("bad_cursor")
-                cursor = int(cursor)
-            if before is not None:
-                if not isinstance(before, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", before):
-                    raise chat.ChatUnavailable("bad_cursor")
-                before = int(before)
-            data = chat.chat_data(records, name, cursor=cursor, before=before, home=Path.home(), codex_home=codex_home(),
-                                 redact=redact, scrub_secrets=signals.scrub_secrets)
-        except chat.ChatUnavailable as refused:
-            messages = {
-                "unknown_session": "no recorded supervised Claude, Codex or Pi session has that name",
-                "pi_identity_unverified": "the Pi conversation cannot be matched exactly to this session",
-                "transcript_missing": "the recorded conversation is not available on this host",
-                "transcript_unavailable": "the recorded conversation cannot be read safely",
-                "bad_cursor": "the chat cursor must be a non-negative integer",
-            }
-            print(json.dumps(api.envelope(error={"code": refused.code,
-                                                 "message": messages.get(refused.code, "the conversation is unavailable")},
-                                          now=now_fn), ensure_ascii=False))
-            return 1
-    elif verb == "health":
-        data = console_health_data(api, records, signals, now_fn)
-    elif verb == "graph":
-        import console_api_tickets as tickets
-        try:
-            data = console_graph_data(api, records, signals, now_fn)
-        except tickets.BeadsUnavailable:
-            print(json.dumps(api.envelope(error=tickets.error_document("beads_unavailable", "Beads did not answer"),
-                                          now=now_fn), ensure_ascii=False))
-            return 1
-    elif verb == "release":
-        data = console_release_data(api, records, signals, now_fn)
-    elif verb == "plan":
-        import console_api_plan as plan
-        try:
-            data = console_plan_data(api, name, signals)
-        except plan.UnknownChange:
-            print(json.dumps(api.envelope(error=plan.error_document(name), now=now_fn), ensure_ascii=False))
-            return 1
-        except (RuntimeError, OSError, subprocess.SubprocessError):
-            print(json.dumps(api.envelope(error={"code": "source_error", "message": "local develop could not be read"},
-                                          now=now_fn), ensure_ascii=False))
-            return 1
-    elif verb == "diff":
-        import console_api_diff as diff
-        try:
-            data = console_diff_data(api, name, signals)
-        except (diff.InvalidBead, diff.NoWork, RuntimeError, OSError, subprocess.SubprocessError) as error:
-            print(json.dumps(api.envelope(error=diff.error_document(error), now=now_fn), ensure_ascii=False))
-            return 1
-    elif verb == "evidence":
-        import console_api_evidence as results
-        try:
-            data = results.evidence_data(console_evidence_root(), name, extra)
-        except results.UnknownEvidence:
-            print(json.dumps(api.envelope(error={"code": "unknown_evidence",
-                                                 "message": "no listed screenshot has that Bead and hash"},
-                                          now=now_fn), ensure_ascii=False))
-            return 1
-    elif verb == "question":
-        if not name:
-            raise ValueError("nogg api question requires a session name")
-        data = console_question_data(api, name, signals)
-        if data is None:
-            print(json.dumps(api.envelope(error={"code": "unknown_session",
-                                                 "message": "no managed session has that name"}, now=now_fn),
-                             ensure_ascii=False))
-            return 1
-    elif verb == "intervention":
-        if not name:
-            raise ValueError("nogg api intervention requires a session name")
-        data = console_intervention_data(api, name, records, signals)
-        if data is None:
-            print(json.dumps(api.envelope(error={"code": "unknown_session",
-                                                 "message": "no managed session has that name"}, now=now_fn),
-                             ensure_ascii=False))
-            return 1
-    elif verb in ("session", "output"):
-        if not name:
-            raise ValueError(f"nogg api {verb} requires a session name")
-        data = console_api_detail(api, verb, name, records, signals, now_fn, lines)
-        if data is None:
-            print(json.dumps(api.envelope(error={"code": "unknown_session",
-                                                 "message": "no managed session has that name"}, now=now_fn),
-                             ensure_ascii=False))
-            return 1
-    else:
-        raise ValueError(f"unknown API verb: {verb}")
-    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
-    return 0
 def console_loops_data(api, signals):
     """`nogg api loops`: the loop definitions as `nogg loop list` reads them (read only; a missing
     definitions file is an empty list)."""
@@ -9322,16 +8645,26 @@ def console_loops_data(api, signals):
     config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
     entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
     return api.loops_data(entries, redact, signals.scrub_secrets)
-def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
-    """Convert source failures to the API's one-document error contract."""
+def api_module_cli():
+    """Import scripts/lib/api_cli.py, the `nogg api` verbs, with this module as its host. Only
+    `nogg api` loads it, so no other command compiles it (TASK-AIH-003)."""
     try:
-        return _console_api_command(verb, name, lines, extra, cursor, before)
-    except Exception as exc:
-        api = console_api_modules()
-        import session_signals as signals
-        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the API source failed"
-        print(json.dumps(api.envelope(error={"code": "source_error", "message": message}), ensure_ascii=False))
+        module = _lib_import("api_cli")
+    except ImportError:
+        raise RuntimeError("scripts/lib/api_cli.py is not installed beside scripts/nogg; "
+                           "reinstall Nogging to get the nogg api verbs") from None
+    module.h = WORKTREE_HOST
+    return module
+def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
+    """`nogg api <verb>`: a thin delegate to scripts/lib/api_cli.py. A missing module is still
+    one JSON error document naming it, and exit 1."""
+    try:
+        module = api_module_cli()
+    except RuntimeError as exc:
+        print(json.dumps(console_api_modules().envelope(error={"code": "source_error", "message": str(exc)}),
+                         ensure_ascii=False))
         return 1
+    return module.console_api_command(verb, name, lines, extra, cursor, before)
 def console_command(argv):
     """`nogg console [args]`: exec the Nogging Console, a separate Node.js component, with the
     canonical checkout as working directory; the Console asks that checkout's `nogg api` for
@@ -10615,6 +9948,7 @@ def _session_launch(role, bead, cwd, read_only, owner,
     the read-only `bd show` inside bead_records(); it never claims, starts, or
     otherwise changes a Bead. Claiming stays a deliberate in-session action
     the operator directs (see .nogging/launch-prompts/)."""
+    import socket, uuid
     loop = loop_launch_request(
         role, loop, bead=bead, cwd=cwd, profile=profile, prompt=prompt, full_access=full_access,
         resume=resume, planning_id=planning_id, description=description,
@@ -11862,6 +11196,7 @@ def session_stop(name, reason, expected_instance=None):
     """Interrupt the Claude process, terminate the pane/session after a grace
     period, and record a terminal state. Idempotent: a second stop on an
     already-terminal record is a reported no-op."""
+    import socket
     path, rec = load_session(name)
     effect_started = False
     def verify_expected_instance():
@@ -12060,6 +11395,7 @@ def session_pane_text(name, escapes=False):
 def session_events_path(name):
     return session_store(name) / f"{name}.events.jsonl"
 def validate_antigravity_conversation_id(value):
+    import uuid
     try:
         if not isinstance(value, str) or str(uuid.UUID(value)) != value:
             raise ValueError()
@@ -12399,42 +11735,13 @@ def warm_module():
     dispatch_module()
     import session_warm
     return session_warm
+def emit_module():
+    """Load the event append of `session emit` from scripts/lib beside this script."""
+    return _lib_import("session_emit")
 def _read_hook_stdin(limit, wait=1.0):
-    """At most `limit` bytes of hook JSON from stdin, or b'' for a terminal, a
-    closed stdin or a writer that stays silent for `wait` seconds."""
-    try:
-        fd = sys.stdin.fileno()
-        if os.isatty(fd):
-            return b""
-        chunks, size, deadline = [], 0, time.monotonic() + wait
-        while size < limit:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-                break
-            chunk = os.read(fd, limit - size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        return b"".join(chunks)
-    except (OSError, ValueError, AttributeError):
-        return b""
+    return emit_module().read_hook_stdin(limit, wait)
 def _append_session_event(name, record):
-    """Append one event line, first rotating a file that reached the cap into
-    `<name>.events.jsonl.1` so the live file stays small."""
-    path = session_events_path(name)
-    try:
-        if path.stat().st_size >= signals_module().EVENTS_ROTATE_BYTES:
-            os.replace(path, path.with_name(path.name + ".1"))
-    except OSError:
-        pass
-    # The hook may run outside the session's sandbox and this file is the session's
-    # to replace, so a symlink must never redirect the append and a FIFO must never
-    # hold a `Stop` open.
-    pause_module().set_aside(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
-    with os.fdopen(fd, "a") as fh:
-        fh.write(json.dumps(record) + "\n")
+    emit_module().append_event(session_events_path(name), record)
 def _supervised_session_name(command):
     name = os.environ.get("NOGG_SESSION_NAME")
     if not name:
@@ -12597,7 +11904,13 @@ def session_emit(event, guard=False, runtime=None):
         antigravity_stop_event(name, json.load(sys.stdin))
         return
     signals = signals_module()
-    payload = signals.read_payload(_read_hook_stdin(signals.STDIN_LIMIT))
+    raw = _read_hook_stdin(signals.STDIN_LIMIT)
+    orchestrator = event == "turn_end" and agent == "claude" and os.environ.get("NOGG_SESSION_ROLE") == "orchestrator"
+    if not ((guard and event == "turn_end") or orchestrator):
+        # The plain append: one definition, shared with the launcher's hook path.
+        emit_module().record_event(lambda: session_events_path(name), name, event, agent, raw)
+        return
+    payload = signals.read_payload(raw)
     if not signals.is_recorded(event, payload):
         return
     message = session_stop_guard(name, payload) if guard and event == "turn_end" else None
@@ -12606,7 +11919,7 @@ def session_emit(event, guard=False, runtime=None):
         print(json.dumps({"decision": "block", "reason": message}))
         return
     record = signals.build_event(name, event, payload, now(), agent, redact)
-    if event == "turn_end" and agent == "claude" and os.environ.get("NOGG_SESSION_ROLE") == "orchestrator":
+    if orchestrator:
         record["context_tokens"] = _hook_context_tokens(payload)
     _append_session_event(name, record)
 SIGNAL_NEXT_STEP = {
@@ -15905,6 +15218,7 @@ def is_inside_orchestrator_session():
 def _systemctl(*args):
     return run("systemctl", "--user", *args, check=False)
 def _linger_on():
+    import getpass
     res = run("loginctl", "show-user", getpass.getuser(), "--property=Linger", check=False)
     return res.returncode == 0 and res.stdout.strip().endswith("=yes")
 def orchestrator_live_session():
@@ -16158,6 +15472,7 @@ def happier_attribute(rec):
     owned process identities, so a stop and the next start can still find a session
     registered while Happier was unreachable. Only `none-registered` means that Happier
     was asked and knows no session of this launch."""
+    import socket, uuid
     if rec.get("happier_session_id") or not rec.get("name"):
         return rec
     module = orchestrator_happier_module()
@@ -16356,6 +15671,7 @@ def happier_send(name, rec, message, timing):
     through the daemon, outside the owned tmux session); the receipt is read from the
     recorded Codex conversation. An accepted send without a receipt, or an answer that
     never came, is reported unverified and is never sent again."""
+    import uuid
     module = orchestrator_happier_module()
     remote_id = rec.get("happier_session_id")
     if not remote_id:
@@ -16392,6 +15708,7 @@ def orchestrator_start(agent=None, control=None):
     """Record the operator's runtime selection in the canonical state and start the
     service that supervises it (design Decision 2). Every refusal comes before the
     selection, a checkpoint, a lock holder or a process changes."""
+    import getpass
     module = orchestrator_selection_module()
     if not tool_on_path("systemctl"):
         raise RuntimeError("systemctl is not available; the orchestrator runs only as a systemd user "
@@ -16611,6 +15928,7 @@ def orchestrator_run(force=False):
     exactly, refuse before the lock and any spawn. Keep the checkpoint current; block
     until the tmux session exits; release the lock; exit non-zero so `Restart=always`
     brings it back unless `orchestrator stop` disabled the unit."""
+    import uuid
     if ROOT != ORCHESTRATOR_HOME:
         raise RuntimeError(f"orchestrator run must be invoked from the main checkout: {ORCHESTRATOR_HOME}")
     selection = orchestrator_selection()
@@ -17075,6 +16393,7 @@ def recover_scan():
     empty ones dropped, `attention` the human-readable reasons a resume needs a
     decision. Strictly read-only: mutates no Bead and writes no file. Shared by
     `recover` (full report + exit code) and `doctor` (summary line)."""
+    import socket
     attention = []          # human-readable reasons for a non-zero exit
     sections = []
     def section(title, body_lines):

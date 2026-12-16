@@ -3,6 +3,7 @@ path-free keys, library-module loader, trust check and catalog skip (architectur
 the Git-directory location, run directory and boundary callers (architecture-improvements-6 Decisions 1 and 2)."""
 import importlib.util
 import io
+import json
 import marshal
 import traceback
 import types
@@ -656,6 +657,77 @@ class CommitCheckTests(unittest.TestCase):
         self.assertEqual(len(sys.modules["task_tick"].CALLS), 1)
 
 
+class SessionHookTests(unittest.TestCase):
+    """A plain `session emit` hook runs from scripts/lib/session_emit.py without compiling
+    scripts/nogg; every other form goes to the full CLI before anything is written
+    (architecture-improvements-15 Decision 1)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        (self.dir / "scripts").mkdir()
+        (self.dir / "scripts/lib").symlink_to(Path(launch.__file__).resolve().parent)
+        (self.dir / ".git").mkdir()
+        (self.dir / ".git/config").write_text("[core]\n\tbare = false\n")
+        (self.dir / ".nogging").mkdir()
+        (self.dir / ".nogging/config.json").write_text("{}")
+        self.nogg = str(self.dir / "scripts/nogg")
+        Path(self.nogg).write_text("raise SystemExit(99)\n")
+        self.events = self.dir / ".nogging/state/sessions/hk.events.jsonl"
+        saved_path, saved_meta = sys.path[:], sys.meta_path[:]
+        def restore():
+            sys.path[:], sys.meta_path[:] = saved_path, saved_meta
+        self.addCleanup(restore)
+
+    def hook(self, *args, **env):
+        env = {"NOGGING_ROOT": str(self.dir), "NOGG_SESSION_NAME": "hk", "NOGG_SESSION_AGENT": "claude", **env}
+        with mock.patch.object(sys, "stdin", io.StringIO("")):
+            return launch.session_hook(self.nogg, ["session", "emit", *args], {k: v for k, v in env.items() if v})
+
+    def lines(self):
+        return self.events.read_text().splitlines() if self.events.exists() else []
+
+    def test_the_plain_form_appends_without_compiling_scripts_nogg(self):
+        with mock.patch.object(launch, "load_code", side_effect=AssertionError("compiled scripts/nogg")):
+            self.assertTrue(self.hook("turn_start"))
+            self.assertTrue(self.hook("turn_end", "--runtime", "claude"))
+        self.assertEqual([json.loads(line)["event"] for line in self.lines()], ["turn_start", "turn_end"])
+
+    def test_another_runtime_writes_nothing(self):
+        self.assertTrue(self.hook("turn_end", "--runtime", "codex"))
+        self.assertEqual(self.lines(), [])
+
+    def test_every_other_form_goes_to_the_full_cli_before_a_write(self):
+        for args in (("turn_end", "--guard"), ("turn_end", "--guard", "--runtime", "codex"), ("-h",),
+                     ("turn_start", "--help"), ("turn_start", "--unknown"), ("turn_start", "extra"),
+                     ("turn_start", "--runtime", "agy"), ("turn_start", "--runtime=pi"), ("--runtime", "pi"), ()):
+            with self.subTest(args=args):
+                self.assertFalse(self.hook(*args))
+        self.assertFalse(self.hook("turn_end", NOGG_SESSION_ROLE="orchestrator"), "records the context size")
+        self.assertFalse(self.hook("turn_end", NOGG_SESSION_AGENT="antigravity"))
+        self.assertFalse(self.hook("turn_start", NOGG_SESSION_NAME=""), "the full CLI's refusal")
+        self.assertEqual(self.lines(), [])
+
+    def test_an_unreadable_configuration_or_unknown_main_checkout_goes_to_the_full_cli(self):
+        shutil.rmtree(self.dir / ".git")
+        (self.dir / ".git").write_text("gitdir: /nowhere\n")
+        self.assertFalse(self.hook("turn_start"))
+        (self.dir / ".nogging/config.json").write_text("[]")
+        self.assertFalse(self.hook("turn_start"))
+        (self.dir / ".nogging/config.json").unlink()
+        self.assertFalse(self.hook("turn_start"))
+        self.assertEqual(self.lines(), [])
+
+    def test_a_missing_module_goes_to_the_full_cli(self):
+        (self.dir / "scripts/lib").unlink()
+        lib = self.dir / "scripts/lib"
+        lib.mkdir()
+        for name in ("session_signals", "session_redaction", "session_pause", "read_only"):
+            shutil.copy(Path(launch.__file__).parent / f"{name}.py", lib)
+        self.assertFalse(self.hook("turn_start"))
+        self.assertEqual(self.lines(), [])
+
+
 class LazyImportTests(unittest.TestCase):
     """scripts/nogg's one lazy-import rule (architecture-improvements-12 Decision 6), loaded as a
     module from another working directory."""
@@ -703,6 +775,45 @@ class LazyImportTests(unittest.TestCase):
             self.assertIn("no_such_library_module", lines[2])
             self.assertEqual(list((copy / "lib").rglob("__pycache__")), [])  # the harness compiles nogg itself
 
+
+class ValueClassTests(unittest.TestCase):
+    """scripts/nogg's start-up imports and plain value classes (architecture-improvements-15
+    TASK-AIH-004): no dataclasses import of its own, the four network/identity modules imported
+    only where used, value equality and immutability kept."""
+
+    SCRIPT = (
+        "import ast, importlib.machinery, importlib.util, sys\n"
+        "tree = ast.parse(open(sys.argv[1]).read())\n"
+        "top = set()\n"
+        "for node in tree.body:\n"
+        "    if isinstance(node, ast.Import): top |= {a.name for a in node.names}\n"
+        "    if isinstance(node, ast.ImportFrom): top.add(node.module)\n"
+        "print(sorted(top & {'dataclasses', 'socket', 'uuid', 'getpass', 'base64', 'inspect'}))\n"
+        "loader = importlib.machinery.SourceFileLoader('nogg_cli', sys.argv[1])\n"
+        "spec = importlib.util.spec_from_loader('nogg_cli', loader)\n"
+        "nogg = sys.modules['nogg_cli'] = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(nogg)\n"
+        "print(sorted({'dataclasses', 'socket', 'uuid', 'getpass', 'base64'} & set(vars(nogg))))\n"
+        "c = nogg.ChangeCompletion(False, reason='x')\n"
+        "print(c == nogg.ChangeCompletion(False, (), 'x'), c != nogg.ChangeCompletion(True), c.blocking_ids)\n"
+        "try:\n"
+        "    c.reason = 'y'\n"
+        "    print('assigned')\n"
+        "except AttributeError:\n"
+        "    print('refused')\n"
+        "a, b = nogg.Adapter('one'), nogg.Adapter('two')\n"
+        "a.working.append(1)\n"
+        "print(b.working, b.ignore, b.limit_idle_only, nogg.Adapter('z') == nogg.Adapter('z'))\n")
+
+    def test_no_dataclasses_and_plain_values_keep_their_behaviour(self):
+        import subprocess
+        nogg = Path(__file__).resolve().parents[1] / "nogg"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+        result = subprocess.run([sys.executable, "-I", "-B", "-c", self.SCRIPT, str(nogg)],
+                                env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         ["[]", "[]", "True True ()", "refused", "[] [] False True"])
 
 
 class ReaderTests(unittest.TestCase):

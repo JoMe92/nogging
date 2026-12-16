@@ -27,9 +27,11 @@ export function runningAgents(sessions) {
   return { leads: items.filter((i) => i.kind === 'lead').length, planners: items.filter((i) => i.kind === 'planner').length, items };
 }
 
-/** The strip node for a sessions read; links only, never a button. */
-export function runningStrip(sessions) {
+/** The strip node for a sessions read; links only, never a button. With `hideIdle` (the Chat,
+ * TASK-CPX-004) nothing is drawn while nothing runs: the answer is `null`. */
+export function runningStrip(sessions, { hideIdle = false } = {}) {
   const running = runningAgents(sessions);
+  if (hideIdle && !running.items.length) return null;
   const strip = el('details', { class: 'chat-running', 'data-running': '', 'aria-label': message('strip.aria') },
     el('summary', { class: 'chat-running-summary' }, `${message('strip.title')}: `,
       running.items.length ? message('strip.count', { leads: running.leads, planners: running.planners }) : message('strip.none')),

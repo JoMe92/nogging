@@ -9,6 +9,29 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.36.0] - 2026-12-16
+
+### Added
+
+- The Console chat shows day labels, short times and grouped bylines, with day words and a beginning marker in German and English. (CPX-006)
+- Console messages render safe headings, pipe tables, quotes, rules and a copy row above code. (CPX-005)
+- The Console chat header is one row, with a frameless pane, the idle strip hidden and placeholder and empty text. (CPX-004)
+- Machine-made transcript rows are classified as system, shown folded and kept out of unread. (CPX-003)
+
+### Changed
+
+- The `nogg api` verbs live in `scripts/lib/api_cli.py`. (AIH-003)
+- A plain session emit hook is served from `scripts/lib/session_emit.py`, with one secret-redaction rule in `scripts/lib/secret_redaction.py`. (AIH-001)
+- `scripts/nogg` drops dataclasses and defers rarely used imports for a faster start.
+
+### Fixed
+
+- The session hook path defers a bare `.git`, `core.worktree` or an include to Git. (AIH-001)
+
+### Changed
+
+- The `nogg api` verbs move into `scripts/lib/api_cli.py`, which only `nogg api` loads; the attention and health reads share one session classifier. (AIH-003)
+
 ## [3.35.0] - 2026-12-16
 
 ### Added

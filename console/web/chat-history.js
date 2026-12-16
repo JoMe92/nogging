@@ -21,8 +21,11 @@ export function sourceTime(value) {
   return typeof value === 'string' && SOURCE_TIME.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
 }
 
+// TASK-CPX-003: the API names who a row is from; `system` is a machine-made user-role row.
+const SENDERS = new Set(['owner', 'agent', 'system']);
+
 function clean(item, safeText) {
-  if (!item || !whole(item.cursor) || (item.sender !== 'owner' && item.sender !== 'agent')) return null;
+  if (!item || !whole(item.cursor) || !SENDERS.has(item.sender)) return null;
   return { cursor: item.cursor, sender: item.sender, text: safeText(item.text), time: sourceTime(item.time) };
 }
 

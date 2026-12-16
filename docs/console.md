@@ -284,15 +284,36 @@ or a return to the page reads at once and restores the 3-second pace. Browsers a
 session and cursor at the same moment share one read on the Console. The named chat route remains
 available for links from sessions and external bookmarks.
 
+### Who a row is from
+
+Each row names its sender: **Du** (the owner), the agent, or **System**. A user-role row the
+runtime or Nogging made rather than the owner is a system row: a Nogging delivery (text starting
+`[nogg `, labelled **Nogging**), a row Claude marks as meta or as a compaction summary, a row that
+holds only harness tags (`<system-reminder>`, `<task-notification>`, `<command-…>`,
+`<local-command-…>`), or an injected instruction block (`# AGENTS.md instructions`,
+`<environment_context>`, `<user_instructions>`). A system row shows as one folded line, its label
+and first line; a tap expands the full text, so nothing is hidden for good. It is never drawn as
+the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
+own row is never reclassified.
+
 ### Markdown and copying code
 
 Message text renders a small Markdown subset: paragraphs, line breaks, inline code, fenced code
-blocks, **bold** and *italic* text, and ordered or unordered lists. The Console builds only these
-elements and text nodes after the usual length and control-character limits. HTML-looking text, link
-syntax and image syntax stay visible as plain, inert text; nothing becomes a link, an image or a
+blocks, **bold** and *italic* text, ordered or unordered lists, headings, pipe tables, block quotes
+and horizontal rules. The Console builds only these elements and text nodes after the usual length
+and control-character limits. HTML-looking text, link syntax and image syntax stay visible as plain,
+inert text, also inside a heading, a table cell or a quote; nothing becomes a link, an image or a
 control.
 
-Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. Every fenced
+Every heading level (`#` to `######`) shows in one bold heading style. A pipe table needs a
+separator row (`| --- | --- |`) under its header; without one, the pipe lines stay a paragraph. Its
+cells keep inline code, bold and italic, and a wide table scrolls sideways inside its own box, never
+the page. A table keeps at most 12 columns and 100 rows: surplus cells join the last cell, and
+surplus rows continue as plain text below it. Lines starting with `>` form one quote (quotes do not
+nest), and `---`, `***` or `___` on a line of its own draws a rule.
+
+Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. A fenced
+block spans the full message width, with its **Kopieren** button in a small row above the code. Every fenced
 block, and every inline code span that looks runnable (it starts with `!`, `$`, `./`, `../` or `/`,
 or is a command word followed by arguments), has a **Kopieren** button of at least 44 px. Pressing it
 copies exactly the displayed code, without backticks or the fence label, using the browser
@@ -927,8 +948,13 @@ with Retry. The browser keeps at most 1000 messages; older or newer ones that
 leave it stay loadable from the same controls.
 
 Each message is a text-only bubble: your messages sit on one side, the agent's
-on the other, and each bubble names its sender and the time the transcript
-recorded it, shown in this browser's locale and time zone. A message whose
+on the other, and each bubble names its sender and the short time the transcript
+recorded it, in the Console's language and this browser's time zone; the full
+date and time is the time's accessible name. A day label (**Heute**,
+**Gestern** or a short date) precedes each local day's first message, and a
+message from the same sender within five minutes of the previous one shares
+its byline. Once the transcript's first message is loaded, a **Beginning of
+the conversation** marker precedes it. A message whose
 transcript row carries no usable time says **Time unavailable**; the Console
 never derives a time from file position or the clock. A labelled **Unread
 messages** divider sits before the first unread message. Above the transcript,
@@ -941,20 +967,28 @@ system's visible focus ring and token colours on desktop and phone.
 
 ### Chat-first layout
 
-On desktop and phone the selected conversation is the main surface. A compact
-header holds the page title, a small **Session details** link, the
-**Conversation** selector with its selected-session line, and a concise read
-status: the unread count with **Mark latest as read**, and the connection
-line. There is no first/latest summary card and no repeated explanation above
-the messages. The transcript fills the remaining page height between that
-header and the docked Reply composer; the Jump to start and Jump to latest
-controls sit directly above it, and the unread divider stays inline. Opening a
-conversation shows its newest loaded message. On a phone a new message is
-followed smoothly only when you are already at the latest message; while you
-read older history the position is kept and the unread count, divider and Jump
-to latest stay available. Desktop never moves the reader. The layout changes no
-read cursor, paging, reconnect recovery or text rendering, and the composer
-keeps its Reply and in-app confirmation exactly as described in
+On desktop and phone the selected conversation is the main surface. The
+header is one row: the **Conversation** selector, a small status dot with a
+short word (**Live**, **Offline**, **Signed out**, or **Loading** while the
+first read is open), and one overflow control (**⋯**) that holds **Jump to
+start** and the **Session details** link. The full connection sentence, such
+as "Checking for new messages every three seconds", is announced to a screen
+reader but not shown. The **Running now** strip appears only while a Lead or a
+planner runs. There is no first/latest summary card and no repeated
+explanation above the messages.
+
+The transcript fills the remaining page height between that header and the
+docked composer, without a frame, tint or reserved gutter, so agent text uses
+the whole width; the round **Jump to latest** control floats over the
+transcript's lower end corner and shows only away from the newest message. A
+first read that takes a moment shows placeholder rows; an empty conversation
+says that nothing has been written yet and, when it can be answered, points to
+the composer below. Opening a conversation shows its newest loaded message. On
+a phone a new message is followed smoothly only when you are already at the
+latest message; while you read older history the position is kept and the
+unread count, divider and Jump to latest stay available. Desktop never moves
+the reader. The layout changes no read cursor, paging, reconnect recovery or
+text rendering, and the composer keeps its confirmation exactly as described in
 [Replying](#replying-to-the-orchestrator-a-planner-or-a-lead).
 
 ## Settings

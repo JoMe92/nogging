@@ -31,15 +31,24 @@ try {
   const long = 'Eine längere Nachricht, die über mehrere Zeilen umbricht und bis an den rechten Rand der Blase reicht. ';
   const messages = Array.from({ length: 40 }, (_, i) => ({ cursor: i + 1, sender: i % 2 ? 'owner' : 'agent',
     text: i % 3 ? long.repeat(2) : 'kurz ' + i, time: '2026-12-14T20:01:00Z' }));
+  // TASK-CPX-005: one agent message with a long command and a wide table.
+  const NL = String.fromCharCode(10);
+  messages[0].text = ['## Offene Reviews', '', '~~~sh', './scripts/nogg session launch --agent claude --role lead --bead SPEC-abc '.repeat(4), '~~~', '',
+    '| ' + Array.from({ length: 8 }, (_, k) => 'Spalte-mit-langem-Namen-' + k).join(' | ') + ' |', '|' + '---|'.repeat(8),
+    '| ' + Array.from({ length: 8 }, (_, k) => 'Wert ' + k).join(' | ') + ' |'].join(NL);
   await Promise.all([400, 700].map((weight) => document.fonts.load(weight + ' 16px Poppins')));
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
-  const header = el('header', { class: 'chat-header' },
-    el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, 'Chat'),
-      el('nav', { class: 'chat-switcher chat-switcher-compact' },
-        el('select', { class: 'ds-select chat-switcher-select' }, el('option', {}, 'nogg-lead-spec-abc')))),
-    el('div', { class: 'chat-header-bottom' }, el('p', { class: 'chat-status' }, 'Aktiv'),
-      el('div', { class: 'chat-jump-slot' }, panel.jumps), el('a', { class: 'chat-details-link', href: '#' }, 'Details')));
+  // TASK-CPX-004: the one-row header of views/chat.js; the overflow menu is opened for the target checks.
+  const more = el('details', { class: 'chat-more' }, el('summary', { class: 'chat-more-toggle', 'aria-label': 'Mehr' }, '⋯'),
+    el('div', { class: 'chat-more-menu' }, el('div', { class: 'chat-jump-slot' }, panel.jumps),
+      el('a', { class: 'chat-details-link', href: '#' }, '← Sitzungsdetails')));
+  const header = el('header', { class: 'chat-header' }, el('h1', { class: 'chat-heading' }, 'Gespräch'),
+    el('nav', { class: 'chat-switcher chat-switcher-compact' },
+      el('select', { class: 'ds-select chat-switcher-select' }, el('option', {}, 'nogg-lead-spec-abc'))),
+    el('span', { class: 'chat-state', 'data-state': 'connected' }, el('span', { class: 'chat-state-dot' }), el('span', { class: 'chat-state-word' }, 'Live')),
+    more, el('p', { class: 'chat-status', role: 'status' }, 'Verbunden. Suche alle drei Sekunden nach neuen Nachrichten.'));
+  more.open = true;
   const body = el('div', { class: 'chat-body' }, panel.node,
     el('div', { class: 'chat-dock' }, reply.node));
   const main = el('main', { class: 'app-main' }, el('div', { class: 'chat-view' }, header, body));
@@ -62,6 +71,21 @@ try {
     const top = Math.max(r.top, p.top), bottom = Math.min(r.bottom, p.bottom);
     return bottom > top && r.left < b.right && r.right > b.left && top < b.bottom && bottom > b.top;
   };
+  const agentText = [...document.querySelectorAll('.chat-message-agent .chat-message-text')].map((n) => n.getBoundingClientRect().width);
+  const md = document.querySelector('.chat-message-agent .chat-code-block').closest('.chat-message-text');
+  const tableBox = md.querySelector('.chat-table-box');
+  out.markdown = { code: md.querySelector('.chat-code').getBoundingClientRect().width / md.getBoundingClientRect().width,
+    barFirst: md.querySelector('.chat-code-block').firstElementChild.classList.contains('chat-code-bar'),
+    tableScrolls: tableBox.scrollWidth > tableBox.clientWidth + 1 && getComputedStyle(tableBox).overflowX === 'auto',
+    tableInside: tableBox.getBoundingClientRect().right <= md.getBoundingClientRect().right + 0.5,
+    heading: md.querySelectorAll('[role=heading]').length };
+  more.open = false;
+  await frame();
+  Object.assign(out, { headerHeight: Math.round(header.getBoundingClientRect().height),
+    paneHeight: Math.round(p.height), agentText: Math.max(...agentText) / p.width,
+    docScroll: document.documentElement.scrollWidth > innerWidth });
+  more.open = true;
+  await frame();
   Object.assign(out, { awayShown: shown(), size: [Math.round(b.width), Math.round(b.height)],
     round: getComputedStyle(latest).borderRadius,
     inPane: b.left >= p.left && b.right <= p.right && b.top >= p.top && b.bottom <= p.bottom,
@@ -234,7 +258,17 @@ async function main() {
       assert.ok(r.awayShown && r.inPane && r.inViewport, `away from the bottom it shows, reachable, in the pane: ${JSON.stringify(r)}`);
       assert.ok(r.size[0] === r.size[1] && r.size[0] >= 44 && r.size[0] <= 48 && r.round === '50%', `small and round: ${JSON.stringify(r)}`);
       assert.ok(r.widest > 0.6, `bubbles carry rendered text, so the overlap check means something: ${JSON.stringify(r)}`);
-      assert.equal(r.covered, 0, 'the control covers no bubble');
+      // TASK-CPX-004: the latest control floats over the content's end corner (no reserved gutter).
+      assert.ok(r.headerHeight <= 52, `the header is one row at ${size}: ${JSON.stringify(r)}`);
+      assert.ok(r.agentText >= 0.9 || width > 767, `agent text takes at least 90 % of the pane at ${size}: ${r.agentText}`);
+      assert.ok(!r.docScroll, `no horizontal document scroll at ${size}`);
+      const m = r.markdown;
+      assert.ok(m.code >= 0.9 && m.barFirst && m.heading === 1, `the code block spans the message with its copy row above at ${size}: ${JSON.stringify(m)}`);
+      assert.ok(m.tableInside && (m.tableScrolls || width > 767), `the table scrolls inside its own box at ${size}: ${JSON.stringify(m)}`);
+      // The fixture has no app header (69 px) or phone bar (68 px); they are taken off on a phone.
+      const transcript = width <= 767 ? r.paneHeight - 137 : r.paneHeight;
+      if (size === '390x844') assert.ok(transcript >= 506, `the transcript is at least 506 px at 390x844: ${transcript}`);
+      if (size === '1366x860') assert.ok(transcript >= 520, `the desktop transcript is not shorter than 520 px: ${transcript}`);
       for (const [selector, w, h] of r.targets) assert.ok(w >= 44 && h >= 44, `${selector} is a 44 px target at ${size}: ${w}x${h}`);
       assert.ok(r.latestSize >= 44, `the latest control is 44 px at ${size}: ${r.latestSize}`);
       assert.ok(r.startLines === 1 && !r.startOverflow, `Zum Anfang stays on one line at ${size}: ${JSON.stringify(r)}`);

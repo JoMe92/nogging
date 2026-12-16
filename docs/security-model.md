@@ -598,6 +598,20 @@ from or written to a `__pycache__` under `scripts/`: library modules always
 load through the launcher, and compiled files already in the working tree are
 ignored.
 
+**The lifecycle hook path.** A plain `session emit <event>` hook, with at most
+`--runtime <claude|codex|pi>`, is answered from `scripts/lib/session_emit.py`
+without compiling `scripts/nogg`; its library modules load under the same trust
+rule as every other call, so nothing changes about who loads a cached entry. It
+appends only to the calling session's own events file (named by
+`NOGG_SESSION_NAME`, in the canonical store when that session's record is there,
+else in the checkout's), redacts with the one rule of
+`scripts/lib/session_redaction.py`, sets aside a link or other non-regular file
+and opens with `O_NOFOLLOW | O_NONBLOCK`, exactly as `scripts/nogg` does through
+the same module. `--guard`, help, any other option or argument, an Antigravity
+session, a Claude orchestrator's `turn_end`, a missing module, an unreadable
+configuration and a main checkout it cannot tell from the `.git` files go to the
+full CLI before anything is read or written.
+
 **The Console's reader.** The Console runs its `nogg api` reads through one
 reader process (`nogg_launch.py --reader`) that compiles `scripts/nogg` from
 source once and forks a child per read. The compiled code lives only in the
@@ -873,6 +887,21 @@ off `node:https`.
   host and is never written to an answer or the audit.
 - **No act.** A notification has no action button and the notifier only reads the attention read;
   it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
+
+### The sender shown in a Console chat
+
+The sender a chat row shows is a trust signal: **Du** must mean the owner wrote it. `nogg api chat`
+decides it on the host, in one classifier the Claude, Codex and Pi adapters share
+(`scripts/lib/console_api_chat.py`). An assistant row is always the agent and is never
+reclassified. A user-role row is `system` only in these exact shapes: Claude's own `isMeta` or
+`isCompactSummary` flag set to true; text that starts (after blanks) with a Nogging delivery
+`[nogg ` or an injected instruction block (`# AGENTS.md instructions`, `<environment_context>`,
+`<user_instructions>`); or text that is nothing but closed harness tags (`<system-reminder>`,
+`<task-notification>`, `<command-…>`, `<local-command-…>`). Every other user-role row stays
+`owner`. So no agent-written row can be shown as the owner, and a line of the owner's that merely
+mentions `[nogg` or a tag mid-text is not folded away. A system row is redacted, bounded and
+cleaned exactly like any other row, and the view folds it to one line that expands on tap, so it
+stays readable. The view accepts only `owner`, `agent` and `system` and drops any other sender.
 
 ### Orchestrator messages from the Console
 
@@ -1366,8 +1395,9 @@ beyond the CLI itself, and it replaces:
   ends in a segment that is, `pass`, `pwd` or `passphrase` (`DB_PWD=…`) counts;
   `bypass=1` does not. The name is read as one run of name characters, so the
   rule takes linear time on any text; a run over 256 characters counts as
-  secret whole (the same bound and rule are in `scripts/lib/loop_config.py` and
-  the log, command-line and excerpt redaction). The value is kept only if it
+  secret whole (the same bound and rule are the one rule in
+  `scripts/lib/session_redaction.py` that the log, command-line, excerpt and
+  lifecycle-hook redaction and `scripts/lib/loop_config.py` share). The value is kept only if it
   is a placeholder such as `<your-token>`, `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
   an unquoted value may be several words (`password=correct horse battery`,
   `token: two words`), so the rest of its line is replaced too;
