@@ -3912,7 +3912,9 @@ def session_store(name):
     `load_session` reads that store, and a record found without them would drive a
     live session down the wrong path."""
     canonical = canonical_sessions_dir()
-    if name == os.environ.get("NOGG_SESSION_NAME") and (canonical / f"{name}.json").is_file():
+    if (name == os.environ.get("NOGG_SESSION_NAME")
+            and _lib_import("session_signals").is_session_name(name)
+            and (canonical / f"{name}.json").is_file()):
         return canonical
     return sessions_dir()
 def tmux_has_session(name, backend=None):
@@ -11748,10 +11750,11 @@ def _supervised_session_name(command):
         raise RuntimeError(
             f"{command}: NOGG_SESSION_NAME is not set (not running inside "
             "a session `scripts/nogg session launch` started)")
-    if not _lib_import("session_signals").is_session_name(name):
+    session_signals = _lib_import("session_signals")
+    if not session_signals.is_session_name(name):
         raise RuntimeError(
             f"{command}: NOGG_SESSION_NAME is not a session name (expected "
-            f"{_lib_import('session_signals').SESSION_NAME_RULE}); nothing was read or written")
+            f"{session_signals.SESSION_NAME_RULE}); nothing was read or written")
     return name
 def _bead_worktree_record(bead):
     return "implementation--" + re.sub(r"[^a-z0-9-]", "-", bead.lower()) + ".json"
@@ -16641,8 +16644,8 @@ def launch_scope():
     """What this supervised Lead may work, as prose, or None for any other caller:
     its launch Bead, or the change a kickoff authorized."""
     name = os.environ.get("NOGG_SESSION_NAME")
-    if not name:
-        return None
+    if not name or not _lib_import("session_signals").is_session_name(name):
+        return None  # unset or malformed: never joined into a path
     try:
         rec = json.loads((session_store(name) / f"{name}.json").read_text())
     except (OSError, ValueError):

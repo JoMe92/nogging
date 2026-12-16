@@ -21,6 +21,21 @@ def pem(edge, kind=""):
     return f"-----{edge} {kind}PRIVATE" + " KEY-----"
 
 
+class SessionNameTests(unittest.TestCase):
+    """The one session name rule (TASK-AIJ-004): no value that could leave the sessions directory."""
+
+    def test_refuses_what_no_launch_makes(self):
+        for value in ("", ".x", "a\n", "a\x00b", "\x00", None, 7, b"abc", ["a"],
+                      "../x", "a/b", "/tmp/x", "..", "Sf-lead", "a" * 202):
+            with self.subTest(value=value):
+                self.assertFalse(sig.is_session_name(value))
+
+    def test_accepts_launch_names(self):
+        for value in ("sf-lead-spec-abc-20261216t120000-0a1b", "nogg-orchestrator-nogging", "a" * 201, "0_x"):
+            with self.subTest(value=value):
+                self.assertTrue(sig.is_session_name(value))
+
+
 class ExcerptTests(unittest.TestCase):
     def test_single_line_control_free_bounded_and_scrubbed(self):
         text = "a\nb\t\x07c owner@example.com " + "x" * 400
