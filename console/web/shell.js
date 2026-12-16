@@ -85,13 +85,13 @@ export function bottomCurrent(route) {
  * browser knows (`desktop()`, whether the width is 1024 px or more, and `focus(node)`).
  * @param {{brand: Node, themeButton: Node, moreThemeButton: Node, main: Node, env: {desktop: () => boolean, phone?: () => boolean, focus: (node: any) => void}}} parts
  */
-export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
+export function buildShell({ brand, themeButton, moreThemeButton, main, env, moreExtras = [] }) {
   const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, sectionMessage(section.id, section.label)));
   const closeButton = el('button', { type: 'button', class: 'nav-close' }, message('nav.close'));
   moreThemeButton.setAttribute('class', 'nav-theme');
   // Mehr says how to put the Console on the home screen (console-agentic-ux Decision 9).
   const install = el('p', { class: 'nav-install' }, message('nav.install'));
-  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton, install);
+  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton, install, ...moreExtras);
   const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), ideas: message('nav.planner'), more: message('nav.more') })[item.id] ?? item.label;
   const bottomItems = BOTTOM_BAR.map((item) => (item.href
     ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, bottomLabel(item))
