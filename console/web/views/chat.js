@@ -9,13 +9,13 @@
 import { registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { chatChoices, chatHref, createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { createReplyFlow } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
-import { createChatSwitcher } from '../chat-switcher.js';
+import { createChatSwitcher, choiceLabel } from '../chat-switcher.js';
 import { runningStrip } from '../running-strip.js';
 import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
@@ -32,7 +32,9 @@ async function getJson(path) {
   let body = null;
   try { body = await response.json(); } catch { /* a bad source answer becomes a readable error */ }
   if (!response.ok || !body?.data) {
-    return { status: response.status, code: body?.error?.code, error: body?.error?.message ?? 'the Console answered ' + response.status };
+    const retryAfter = Number(response.headers?.get?.('Retry-After'));
+    return { status: response.status, code: body?.error?.code, retryAfter: Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : 1,
+      error: body?.error?.message ?? 'the Console answered ' + response.status };
   }
   return { data: body.data };
 }
@@ -91,6 +93,13 @@ registerView('chat', {
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
+            const others = chatChoices(answer?.data?.groups).filter((choice) => choice.role !== 'orchestrator');
+            if (others.length) {
+              status.textContent = message('chat.noOrchestrator');
+              container.append(el('ul', { class: 'chat-landing-list' }, others.map((choice) =>
+                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice))))));
+              return;
+            }
             status.textContent = message('chat.none');
             addGuide(container, () => closed);
           }
@@ -181,6 +190,8 @@ registerView('chat', {
         const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
         const result = await getJson(path);
         if (closed) return;
+        // TASK-AIG-001: a `busy` answer is repaired by the next tick, so it shows no notice.
+        if (result.error && result.code === 'busy') return;
         if (result.error) {
           const state = failed(result, chatAccessState(result) === 'stale' ? recover : poll);
           if (state !== 'login') say(message('chat.refreshError', { error: result.error }));
@@ -209,18 +220,29 @@ registerView('chat', {
       } finally { reading = false; }
     };
 
-    const load = async () => {
+    let errorCard = null;
+    const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
+    const load = async (busyRetry = true) => {
       try {
         const result = await getJson('/api/v1/chat/' + encodeURIComponent(name));
         if (closed) return;
+        // TASK-AIG-001: a first read answered `busy` reads once more after its Retry-After.
+        if (result.error && result.code === 'busy' && busyRetry) {
+          await new Promise((resolve) => { setTimeout(resolve, Math.min(result.retryAfter, 10) * 1000); });
+          if (!closed) await load(false);
+          return;
+        }
         if (result.error) {
           say('');
           if (failed(result, retryLoad) === 'unavailable') {
-            body.appendChild(errorState({ title: message('chat.unavailable'), text: result.error, hint: message('chat.hint') }));
+            dropCard();
+            errorCard = errorState({ title: message('chat.unavailable'), text: result.error, hint: message('chat.hint') });
+            body.appendChild(errorCard);
           }
           return;
         }
         show(null);
+        dropCard();
         identity = result.data.identity;
         switcher.setIdentity(identity);
         let storage = null;
@@ -262,7 +284,7 @@ registerView('chat', {
       }
     };
     /** Retry of a first read that failed: nothing was shown, so it starts over. */
-    const retryLoad = () => { if (closed) return; show(null); say(message('chat.loading')); void load(); };
+    const retryLoad = () => { if (closed) return; show(null); dropCard(); say(message('chat.loading')); void load(); };
     leaveChat?.();
     leaveChat = () => {
       closed = true;

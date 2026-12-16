@@ -35,7 +35,7 @@ Nogging builds on OpenSpec and Beads rather than replacing them. For sourced com
 
 Try the empty-search example in a sample repository, without enabling background services. These are illustrated steps, not a pre-existing demo or test result.
 
-1. Install on a fresh machine: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.33.0/scripts/bootstrap | bash` ([details](#install)); choose no background services. Alternatively use the pinned `init --no-systemd` below.
+1. Install on a fresh machine: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.34.0/scripts/bootstrap | bash` ([details](#install)); choose no background services. Alternatively use the pinned `init --no-systemd` below.
 2. Run `./scripts/nogg doctor`; resolve missing prerequisites before proceeding ([details](#install)). Ensure the repository has a reachable `origin` with a `develop` branch before planning.
 3. In Claude Code run `/plan`, request the empty-search message and criterion above, and review and approve the plan ([details](#plan-a-change)).
 4. Run `bd ready` and `bd show <id>`; choose the task implementing and testing that criterion ([details](#launch-a-lead)).
@@ -57,7 +57,7 @@ whole toolchain (Node via `nvm`, the agent CLIs, `bd`, Dolt, `git`/`tmux`/`gh`)
 and then runs `init` for you; on a terminal it offers a short wizard:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.33.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.34.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`. Add
@@ -75,7 +75,7 @@ existing Git repository instead. The command is pinned because the initial
 distribution is GitHub-only:
 
 ```bash
-npx github:JoMe92/nogging#v3.33.0 init --no-systemd
+npx github:JoMe92/nogging#v3.34.0 init --no-systemd
 ./scripts/nogg doctor
 ./scripts/nogg validate
 ```
@@ -91,8 +91,8 @@ one is missing, and merges the guard, `.gitignore`, `CLAUDE.md` and
 `AGENTS.md` idempotently. It never touches `openspec/changes/`, `.beads/`, or
 your `package.json`.
 
-Refresh with `npx github:JoMe92/nogging#v3.33.0 update`; remove the managed
-payload with `npx github:JoMe92/nogging#v3.33.0 remove`.
+Refresh with `npx github:JoMe92/nogging#v3.34.0 update`; remove the managed
+payload with `npx github:JoMe92/nogging#v3.34.0 remove`.
 
 The full reference is in [docs/installation.md](docs/installation.md).
 

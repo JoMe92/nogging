@@ -9,6 +9,8 @@ test('message lookup defaults to German, falls back to English, and interpolates
   assert.equal(message('chat.title', {}, 'en'), 'Conversation');
   assert.equal(message('cockpit.itemWaits', { count: 2, items: 'Einträge' }), '2 Einträge warten auf die Product Owner');
   assert.equal(message('chat.title', {}, 'missing-locale'), 'Conversation');
+  assert.match(message('chat.noOrchestrator'), /Kein Gespräch des Orchestration Agent/);
+  assert.match(message('chat.noOrchestrator', {}, 'en'), /No Orchestration Agent conversation is recorded/);
 });
 
 test('dynamic status codes resolve to plain localized words', () => {
@@ -199,4 +201,9 @@ test('each message key is written once per catalog, and both catalogs hold the s
   assert.equal(message('settings.refreshNote'), 'Aktualisieren liest jetzt einmal den Stand. Ein Agent wird dadurch nicht verändert.');
   assert.equal(message('review.criteria.failed'), 'fehlgeschlagen');
   assert.equal(message('roadmap.tasksClosed', { count: 3 }, 'en'), '3 tasks closed');
+});
+
+test('TASK-AIG-003: "Nothing was sent" is in the German and English catalogs', () => {
+  assert.match(message('reply.nothingSent', {}, 'en'), /^Nothing was sent/);
+  assert.match(message('reply.nothingSent', {}, 'de'), /^Nichts wurde gesendet/);
 });

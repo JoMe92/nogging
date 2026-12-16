@@ -261,7 +261,10 @@ agent, sends a message, or writes to a session. Sending is the separate Reply fl
 
 A link such as `#/chat/nogg-orchestrator-codex` continues to select that recorded conversation. It
 keeps Chat current in the navigation. If no recorded Orchestration Agent transcript is available,
-the page explains that there is no conversation to show and that it will not start a session. If the
+the page says so and, when the session list holds other recorded Planner or Lead conversations,
+lists them as links to their `#/chat/<name>` routes with the selector's labels and order. The landing
+reads no transcript for them, starts nothing and stays on the root route; with nothing recorded it
+explains that there is no conversation to show and that it will not start a session. If the
 session list cannot be read, it shows a safe empty state rather than treating the failure as an
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.
@@ -345,6 +348,11 @@ composer, and no other page (a session detail, the planner chat) has one.
    without sending it. That text lives in the page's memory only, like the draft: it is never
    written to storage and is dropped when you leave the page or a later send ends delivered or
    queued. A refusal is shown once and not retried; the next message is confirmed again.
+   A send that failed before it left — the phone is offline, or the Console did not hand out the
+   form token — reads **Nothing was sent** and keeps the draft in the composer; nothing is kept for
+   *Put the text back*. When the login has ended there, the login notice is shown instead. Only a
+   failure after the send request was made reads **Unverified**. Reply draws the composer at once;
+   the dictation control appears when its status arrives.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a

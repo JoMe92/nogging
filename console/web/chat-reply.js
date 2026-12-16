@@ -60,12 +60,25 @@ export function createReplyFlow({ target, identity, deps }) {
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
   let stepUp = null;
   let draft = '';
+  let drawn = 0;
   let kept = ''; // the text of an unverified send, offered back once; page memory only
 
-  async function post(path, body) {
-    const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
-    if (tokenAnswer.status !== 200) return { status: tokenAnswer.status, body: { error: { code: 'no_token', message: msg('reply.noToken') } } };
-    const { token } = await tokenAnswer.json();
+  /** The form token, or `{failed}` with the status (0 when the request never answered). */
+  async function formToken() {
+    try {
+      const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
+      if (tokenAnswer.status !== 200) return { failed: tokenAnswer.status };
+      const { token } = await tokenAnswer.json();
+      return typeof token === 'string' ? { token } : { failed: 0 };
+    } catch {
+      return { failed: 0 };
+    }
+  }
+
+  async function post(path, body, given = null) {
+    const got = given ?? await formToken();
+    if (got.failed !== undefined) return { status: got.failed, body: { error: { code: 'no_token', message: msg('reply.noToken') } } };
+    const { token } = got;
     const answer = await deps.fetch(path, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': token }, body: JSON.stringify(body),
@@ -90,8 +103,10 @@ export function createReplyFlow({ target, identity, deps }) {
     if (refocus) focus(open);
   }
 
-  async function openComposer() {
-    showComposer(await voiceStatus());
+  // TASK-AIG-003: the composer is drawn at once; the dictation slot fills when its one status read answers.
+  function openComposer(note = null) {
+    if (node.getAttribute('data-reply-state') === 'ready') return Promise.resolve(); // a second tap draws no second composer
+    return showComposer(deps.media ? voiceStatus() : null, note);
   }
 
   /** Dictation's step-up; on success it returns to the composer with the draft and the microphone. */
@@ -146,7 +161,9 @@ export function createReplyFlow({ target, identity, deps }) {
     }
   }
 
-  function showComposer(voice = null) {
+  /** `voice` is the status, null, or a pending status read whose answer fills the dictation slot. */
+  function showComposer(voice = null, note = null) {
+    const mine = ++drawn; // a late status answer fills only the composer that asked for it
     clear(node);
     node.setAttribute('data-reply-state', 'ready');
     const text = textarea({ rows: 5, value: draft, class: 'chat-reply-text', maxlength: String(REPLY_MAX_BYTES) });
@@ -167,24 +184,35 @@ export function createReplyFlow({ target, identity, deps }) {
     // Once the server spent the grant, swap the microphone for the step-up in place; the draft stays.
     const voiceSlot = el('div', { class: 'chat-reply-voice' });
     const spent = () => { stepUp = null; clear(voiceSlot); voiceSlot.append(unlockButton(), dictate.live); };
-    const dictate = voice && stepUp ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status: voice,
-      setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm }, onSpent: spent }) : null;
-    if (voice) voiceSlot.append(dictate ? dictate.node : unlockButton());
+    let dictate = null;
+    let known = voice && typeof voice.then === 'function' ? null : voice;
+    const fill = (status) => {
+      known = status;
+      if (!status) { clear(voiceSlot); return; }
+      dictate = stepUp ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status,
+        setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm }, onSpent: spent }) : null;
+      clear(voiceSlot);
+      voiceSlot.append(dictate ? dictate.node : unlockButton());
+    };
     sendButton.addEventListener('click', () => {
       count();
       if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
       if (/^\s*[!/]/.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
       dictate?.capture.cancel();
-      showConfirm(voice);
+      showConfirm(known);
     });
     node.append(el('h2', null, msg('reply.composeTitle', { target })),
       field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
-      ...(voice ? [voiceSlot] : []), problem,
+      ...(voice ? [voiceSlot] : []), ...(note ? [note] : []), problem,
       el('div', { class: 'chat-reply-actions' }, sendButton,
         button({ label: msg('reply.cancel'), variant: 'quiet', class: 'chat-reply-cancel',
           on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } })));
     focus(text);
+    if (known) fill(known);
+    // The returned promise settles once the slot is filled, for a caller that wants to wait for it.
+    else if (voice) return voice.then((status) => { if (drawn === mine) fill(status); });
+    return Promise.resolve();
   }
 
   /** The in-app confirmation of this one message: Back sends nothing and keeps the draft. */
@@ -200,11 +228,20 @@ export function createReplyFlow({ target, identity, deps }) {
       back.setAttribute('disabled', '');
       // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
       const key = deps.randomUUID().toLowerCase();
+      // The token step comes first and outside the "may have reached" handling: a failure here sent nothing.
+      const got = await formToken();
+      if (got.failed !== undefined) {
+        const login = got.failed === 401 ? resultText({ error: { code: 'login_required' } }) : null;
+        const text = login ? login.text : msg('reply.nothingSent');
+        const link = login ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: login.action.href }, login.action.label) : null;
+        showComposer(voice, notice({ kind: login ? 'danger' : 'warning', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])));
+        return;
+      }
       let answer;
       try {
         answer = (await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
           idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
-        })).body;
+        }, got)).body;
       } catch {
         answer = { result: 'unverified' };
       }

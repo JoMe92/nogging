@@ -14,7 +14,6 @@ exec python3 -I -B "$0" "$@"
 from __future__ import annotations
 
 import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
-import concurrent.futures, urllib.parse
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,8 +34,9 @@ def _lib_module(name, missing_label):
         return loaded
     module = types.ModuleType(name)
     module.__file__ = str(path)
+    code = getattr(sys.modules.get("nogg_launch"), "inherited_code", lambda _path: None)(str(path))
     try:
-        source = path.read_bytes()
+        source = path.read_bytes() if code is None else b""
     except OSError:
         # A lone scripts/nogg still prints help; every call that needs the module refuses.
         def missing(*_args, **_kwargs):
@@ -49,7 +49,7 @@ def _lib_module(name, missing_label):
         return module
     sys.modules[name] = module
     try:
-        exec(compile(source, str(path), "exec"), module.__dict__)
+        exec(code if code is not None else compile(source, str(path), "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(name, None)
         raise
@@ -304,6 +304,7 @@ def github_api_base_url():
     base = os.environ.get("NOGGING_GITHUB_API_URL")
     if not base:
         return "https://api.github.com"
+    import urllib.parse
     parsed = urllib.parse.urlsplit(base)
     if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost") and parsed.port is not None and not parsed.path.strip("/"):
         return f"http://{parsed.hostname}:{parsed.port}"
@@ -443,6 +444,7 @@ def _classify_all(locations):
     # The first runs alone, so the shared upstream tree is resolved once before the pool.
     first = one(locations[0])
     workers = max(1, min(os.cpu_count() or 1, len(locations) - 1))
+    import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         return [first, *pool.map(one, locations[1:])]
 def _worktree_integrity_read():
@@ -7842,85 +7844,6 @@ def _roadmap_plan_locked(write):
     raise ct.Refused("busy", "another roadmap write is running; try again in a moment")
 
 
-def console_ticket_roadmap(api, args, grant, via, records, now_fn):
-    """`nogg ticket roadmap` behind the gate (console-flow-and-graph Decisions 4 and 6): the change,
-    placement, step and version from the grant (a command-line field must equal it) or the
-    operator's flags; then, under the roadmap write lock, one read of the Beads and of the open
-    changes and the move decision of console_roadmap_plan. An allowed move is one Beads update of
-    the plan record under the fixed actor; no Bead of a change is written and no person is stored."""
-    import console_api_tickets as tickets
-    import console_roadmap_plan as plans
-    import console_ticket_grants as grants
-    import session_signals as signals
-    given = {}
-    if args.change is not None:
-        given["change"] = args.change
-    for placement in plans.PLACEMENTS:
-        if getattr(args, placement, None) is not None:
-            given.update(placement=placement, step=getattr(args, placement))
-    if args.plan_version is not None:
-        given["version"] = args.plan_version
-    fields = grants.bind_params(grant, given)
-    src = console_ticket_sources(api, records, signals, now_fn)
-    clean = lambda text: signals.scrub_secrets(redact(text))
-    writes = _roadmap_plan_writes(_ticket_actor(via))
-    def write(rows):
-        try:
-            open_changes = tickets.open_change_names(src, rows)
-        except tickets.BeadsUnavailable:
-            raise grants.GateRefused("beads_unavailable", "Beads did not answer") from None
-        return plans.move_change(rows, open_changes, fields, writes, now_fn(), clean)
-    try:
-        plans.check_move(fields)   # the fields first: nothing is read or locked for a malformed move
-        return _roadmap_plan_locked(write)
-    except plans.PlanRefused as refused:
-        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
-
-
-def console_ticket_queue(api, args, grant, via, records, now_fn):
-    """`nogg ticket queue --adopt V | --move <change> --top|--before <other>|--after <other>` behind the gate
-    (console-product-workspace §6): the fields from the grant (a command-line field must equal it) or the
-    operator's flags, then, under the roadmap write lock, one read of the Beads, the ready list, the
-    sessions and the open changes, and the decision of console_queue. An allowed write is one Beads update
-    of the plan record's `nogg_queue` under the fixed actor; no ticket rank and no Bead of a change is
-    written, and nothing is launched."""
-    import console_api_tickets as tickets
-    import console_queue as cq
-    import console_roadmap_plan as plans
-    import console_ticket_grants as grants
-    import session_signals as signals
-    given = {}
-    if args.adopt is not None:
-        given.update(op="adopt", roadmap_version=args.adopt)
-    if args.move is not None:
-        given.update(op="move", change=args.move)
-    for position in cq.POSITIONS:
-        value = getattr(args, position, None)
-        if value:
-            given["position"] = position
-            if position != "top":
-                given["other"] = value
-    if args.queue_version is not None:
-        given["version"] = args.queue_version
-    fields = grants.bind_params(grant, given)
-    for key in ("version", "roadmap_version"):
-        if isinstance(fields.get(key), str) and fields[key].isdigit():
-            fields[key] = int(fields[key])
-    src = console_ticket_sources(api, records, signals, now_fn)
-    queue_writes = _roadmap_plan_writes(_ticket_actor(via), key=cq.QUEUE_KEY)
-    def write(rows):
-        try:
-            open_changes = tickets.open_change_names(src, rows)
-            graph = tickets.build_graph(rows, src.ready())
-        except tickets.BeadsUnavailable:
-            raise grants.GateRefused("beads_unavailable", "Beads did not answer") from None
-        return cq.write_queue(tickets.queue_facts(src, rows, graph, open_changes), fields, queue_writes, now_fn())
-    try:
-        cq.check_fields(fields)   # the fields first: nothing is read or locked for a malformed write
-        return _roadmap_plan_locked(write)
-    except plans.PlanRefused as refused:
-        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
-
 
 AUTOMATION_STATE = ".nogging/state/automation"
 
@@ -7949,55 +7872,6 @@ def console_automation_inputs(api, signals, now_fn):
              if isinstance(entry, dict)}
     return {"loops": loops, "tokens_today": today, "quota": quota}
 
-
-def console_ticket_automation(api, args, grant, via, records, now_fn):
-    """`nogg ticket automation --policy-file F | --pause | --resume | --enrol T --digest D | --withdraw T`
-    behind the gate (TASK-NCW-027): the fields from the grant (a command-line field must equal it) or the
-    operator's flags, then, under the roadmap write lock, one read of the Beads and the release scopes and
-    the decision of console_automation. An allowed write is one Beads update of the plan record's
-    `nogg_automation` under the fixed actor. It releases, starts, merges and signs nothing."""
-    import console_api_tickets as tickets
-    import console_automation as automation
-    import console_roadmap_plan as plans
-    import console_ticket_grants as grants
-    import session_signals as signals
-    given = {}
-    if args.policy_file is not None:
-        try:
-            with open(args.policy_file, encoding="utf-8") as handle:
-                given.update(op="policy", policy=json.loads(handle.read(16 * 1024 + 1)[:16 * 1024]))
-        except (OSError, ValueError):
-            raise grants.GateRefused("usage", "--policy-file names a readable JSON policy") from None
-    for op in ("pause", "resume"):
-        if getattr(args, f"auto_{op}", False):
-            given["op"] = op
-    if args.auto_reason is not None:
-        given["reason"] = args.auto_reason
-    for op in ("enrol", "withdraw"):
-        if getattr(args, f"auto_{op}", None) is not None:
-            given.update(op=op, target=getattr(args, f"auto_{op}"))
-    if args.auto_digest is not None:
-        given["digest"] = args.auto_digest
-    if args.automation_version is not None:
-        given["version"] = int(args.automation_version) if args.automation_version.isdigit() else args.automation_version
-    fields = grants.bind_params(grant, given)
-    src = console_ticket_sources(api, records, signals, now_fn)
-    writes = _roadmap_plan_writes(_ticket_actor(via), key=automation.AUTOMATION_KEY)
-    clean = lambda text: signals.scrub_secrets(redact(text))
-    import automation_key as keys
-    src.automation_key = lambda: console_automation_signing(create=True)
-    def committed(doc):
-        keys.write_high_water(ORCHESTRATOR_HOME / AUTOMATION_STATE, doc["version"], automation.doc_digest(doc))
-    def write(rows):
-        graph = tickets.build_graph(rows, [])
-        facts = tickets.automation_facts(src, rows, graph, None, with_usage=False)
-        return automation.write_automation(facts, fields, automation.AutomationWrites(writes.create, writes.update,
-                                                                                      committed), via, clean)
-    try:
-        automation.check_fields(fields)   # the fields first: nothing is read or locked for a malformed write
-        return _roadmap_plan_locked(write)
-    except plans.PlanRefused as refused:
-        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
 
 
 CONSOLE_RESPONSES = ".nogging/state/console/responses"
@@ -8856,86 +8730,27 @@ def console_caller_facts(records):
         # is no identity: class `unknown`, never `operator` (design Decision 12).
         session, proof_failed = None, True
     return session, operator_terminal_refusal(records), proof_failed
+def ticket_module_cli():
+    """Import scripts/lib/ticket_cli.py, the board, plan and release verbs of `nogg ticket`. Only
+    `nogg ticket` loads it, so no other command compiles it (TASK-AIG-005)."""
+    try:
+        return _lib_import("ticket_cli")
+    except ImportError:
+        raise RuntimeError("scripts/lib/ticket_cli.py is not installed beside scripts/nogg; "
+                           "reinstall Nogging to get the nogg ticket verbs") from None
+# Thin delegates: the tests reach these through scripts/nogg; the host looks every helper up here.
 def console_ticket_command(args):
-    """`nogg ticket plan|release|link|create|move|order|accept|reject|rework|settings|roadmap`: the write verbs of the Console (console-tickets
-    Decisions 5 and 6). The gate runs first, before any ticket is read: the caller class
-    from console_caller_facts(), and for the Console service (class `unknown`) a single-use
-    grant from the Console state directory. One JSON envelope like `nogg api`; exit 0 with
-    `data`, 1 with `error`."""
-    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
-    api = console_api_modules()
-    import console_ticket_grants as grants
-    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-    def answer(data=None, error=None):
-        print(json.dumps(api.envelope(data, error=error, now=now_fn), ensure_ascii=False))
-        return 0 if error is None else 1
     try:
-        records = [rec for _, rec in session_records(canonical_sessions_dir())]
-        session, refusal, proof_failed = console_caller_facts(records)
-        klass = api.caller_class(None if proof_failed else session, refusal,
-                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
-        plan_commit = getattr(args, "plan_commit", None)
-        ticket = getattr(args, "ticket", None)
-        if args.verb == "release" and klass == "unknown" and getattr(args, "grant", None) and not plan_commit:
-            # Refuse before the grant is claimed, so a call without the plan commit never uses it up.
-            raise grants.GateRefused("plan_commit_required", "a release from the Console needs the plan commit its "
-                                     "confirmation showed; nothing was released")
-        grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
-        claimed = {}
-        def claim():
-            claimed["doc"] = grants.claim_grant(grants_dir, args.grant, action=grants.ACTIONS[args.verb],
-                                                ticket=ticket, plan_commit=plan_commit, now=now_fn)
-            return claimed["doc"]
-        via = grants.check_gate(args.verb, klass, ticket=ticket,
-                                record=session if klass == "session" else None,
-                                grant_id=getattr(args, "grant", None),
-                                claim=claim if args.verb in grants.GRANT_VERBS else None)
-    except grants.GateRefused as refused:
-        return answer(error=refused.document())
-    except Exception as exc:
-        # Any other failure is still one JSON envelope, never a traceback for the Console.
-        import session_signals as signals
-        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the ticket gate failed"
-        return answer(error={"code": "source_error", "message": message})
-    try:
-        if args.verb == "plan":
-            data = console_ticket_plan(api, args.ticket, via, now_fn)
-        elif args.verb == "release":
-            data = console_ticket_release(args.ticket, plan_commit, via, now_fn, args=args, grant=claimed.get("doc"))
-        elif args.verb == "create":
-            data = console_ticket_create(args, claimed.get("doc"), via, now_fn)
-        elif args.verb in ("move", "order"):
-            data = console_ticket_board_verb(api, args, claimed.get("doc"), via, now_fn)
-        elif args.verb in ("accept", "reject"):
-            data = console_ticket_review(args, claimed.get("doc"), via, now_fn)
-        elif args.verb == "rework":
-            data = console_ticket_rework(args.ticket, via, now_fn)
-        elif args.verb == "settings":
-            data = console_ticket_settings(args, claimed.get("doc"), via, now_fn)
-        elif args.verb == "roadmap":
-            data = console_ticket_roadmap(api, args, claimed.get("doc"), via, records, now_fn)
-        elif args.verb == "queue":
-            data = console_ticket_queue(api, args, claimed.get("doc"), via, records, now_fn)
-        elif args.verb == "automation":
-            data = console_ticket_automation(api, args, claimed.get("doc"), via, records, now_fn)
-        elif args.verb == "answer":
-            data = console_ticket_answer(api, args, claimed.get("doc"), via, now_fn)
-        elif args.verb == "intervene":
-            data = console_ticket_intervene(api, args, claimed.get("doc"), now_fn)
-        elif args.verb == "chat-send":
-            data = console_ticket_chat_send(args, claimed.get("doc"), now_fn)
-        elif args.verb == "transfer":
-            data = console_ticket_transfer(api, args, claimed.get("doc"), via, now_fn)
-        else:
-            data = console_ticket_link(args.ticket, args.change, via, session)
-    except grants.GateRefused as refused:
-        return answer(error=refused.document())
-    except Exception as exc:
-        import session_signals as signals
-        message = signals.clean_excerpt(str(exc), redact, limit=300) or f"nogg ticket {args.verb} failed"
-        return answer(error={"code": "source_error", "message": message})
-    return answer(data)
-
+        module = ticket_module_cli()
+    except RuntimeError as exc:
+        # Still one JSON envelope for the Console, naming the missing module.
+        now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+        print(json.dumps(console_api_modules().envelope(None, error={"code": "source_error", "message": str(exc)},
+                                                        now=now_fn), ensure_ascii=False))
+        return 1
+    return module.console_ticket_command(WORKTREE_HOST, args)
+def console_ticket_create(args, grant, via, now_fn):
+    return ticket_module_cli().console_ticket_create(WORKTREE_HOST, args, grant, via, now_fn)
 
 # The planning chat's tier: its Pi rows are the models a planning turn may use.
 PLANNER_TIER = "complex"
@@ -9280,117 +9095,6 @@ def console_ticket_bead(ticket):
     return doc if isinstance(doc, dict) else None
 
 
-def _ticket_actor(via):
-    """The fixed Beads actor of a `nogg ticket` write (console-board-actions Decision 2): the
-    event history then holds no person's name. A planner's own `link` keeps the session's."""
-    return {"grant": ["--actor", "nogg-console"], "operator": ["--actor", "nogg-operator"]}.get(via, [])
-
-
-def _ticket_bd_write(ticket, *args, timeout=60, via=None):
-    import console_ticket as ct
-    try:
-        done = _ticket_bd("update", ticket, *args, *_ticket_actor(via), timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        raise ct.Refused("beads_unavailable", "Beads did not answer") from None
-    if done.returncode:
-        raise ct.Refused("beads_unavailable", "Beads refused the write: "
-                         + " ".join(redact(done.stderr or done.stdout or "").split())[-200:])
-
-
-def console_ticket_plan(api, ticket, via, now_fn):
-    """`nogg ticket plan <id>` behind the gate (console-tickets Decision 7): the facts from
-    Beads, the session records and the planning lock, read only once the per-ticket plan
-    lock is held (so two calls at once launch one planner); the launch and the kickoff
-    through this checkout's own `scripts/nogg session launch|kickoff`, so routing, usage
-    admission and the kickoff delivery are theirs."""
-    import console_api_tickets as tickets
-    import console_ticket as ct
-    import session_signals as signals
-    home = str(Path.home())
-    def scrub(text):
-        # Secrets of the environment and of known shapes, e-mail addresses and the home path.
-        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
-        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
-    call = _ticket_nogg_call
-    def read_facts():
-        bead = console_ticket_bead(ticket)
-        # Read again under the lock: a planner another call started a moment ago is seen.
-        current = [rec for _, rec in session_records(canonical_sessions_dir())]
-        candidates = [rec for rec in current if tickets.is_planner_of(rec, ticket)
-                      and rec.get("state") in ct.LIVE_STATES]
-        alive = set()
-        if candidates:
-            # A session whose liveness is unknown counts as live: never start a second planner.
-            found, unknown = session_liveness(candidates)
-            alive = found | unknown
-        console = CFG.get("console")
-        return ct.PlanFacts(
-            ticket=ticket, bead=bead, records=current,
-            planning_lock=console_ticket_sources(api, current, signals, now_fn).planning_lock(),
-            console_config=console if isinstance(console, dict) else {}, now=now_fn(), via=via,
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in alive,
-            change_beads=lambda change: _ticket_bd_json("list", "--label", f"openspec:change:{change}",
-                                                        "--status", "all", "--limit", "0"))
-    effects = ct.PlanEffects(
-        launch=lambda argv: call(argv, 200),
-        kickoff=lambda name, message: call(["session", "kickoff", name, "--message", message], 80).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via),
-        exclusive=lambda: ct.exclusive_file(planning_locks() / "tickets" / ct.plan_lock_name(ticket)))
-    return ct.plan_ticket(read_facts, effects, redact=scrub)
-
-
-def console_ticket_transfer(api, args, grant, via, now_fn):
-    """`nogg ticket transfer` behind the gate (console-product-workspace TASK-NCW-020): the
-    receipt, preview digest, project and target from the grant (a command-line field must equal
-    it) or the operator's flags; one board read under the checkout-wide transfer lock finds or
-    makes the receipt's one human ticket, then `nogg ticket plan` hands it to the planner."""
-    import console_ticket as ct
-    import console_ticket_board as board
-    import console_ticket_grants as grants
-    import planner_transfer as pt
-    given = {name: getattr(args, name, None) for name in ("receipt", "digest", "project", "target", "title")}
-    given = {name: value for name, value in given.items() if value is not None}
-    if getattr(args, "brief_file", None):
-        given["brief"] = board.read_text_file(args.brief_file, "brief", pt.BRIEF_MAX_BYTES)
-    fields = grants.bind_params(grant, given)
-    write = lambda argv: board.checked_write(lambda argv: _ticket_bd(*argv), argv)
-    actor = board.actor_for(via)
-    def create(title, description, key):
-        checked = board.CreateFields(title=title, description=description, type="feature",
-                                     priority=board.DEFAULT_PRIORITY)
-        with board.private_body_file(description) as body:
-            return board._created_id(write(board.create_argv(checked, key, actor, body)))
-    def comment(ticket, text):
-        # The brief is the owner's text: it reaches Beads through a private file, never argv,
-        # where `ps` and /proc/<pid>/cmdline would show it.
-        with board.private_body_file(text) as body:
-            write(["comments", "add", ticket, "-f", body, "--actor", actor])
-    effects = pt.TransferEffects(
-        board=lambda: _ticket_bd_json("list", "--status", "all", "--limit", "0"),
-        show=console_ticket_bead,
-        create=create,
-        mark=lambda ticket, doc: write(["update", ticket, "--set-metadata",
-                                        f"{pt.TRANSFER_KEY}={json.dumps(doc, separators=(',', ':'))}", "--actor", actor]),
-        note=lambda ticket, text: write(["update", ticket, "--append-notes", text, "--actor", actor]),
-        comment=comment,
-        plan=lambda ticket: console_ticket_plan(api, ticket, via, now_fn),
-        exclusive=lambda: ct.exclusive_file(planning_locks() / "tickets" / "transfer.lock"))
-    return pt.transfer(fields, project=pt.project_id_of(str(ORCHESTRATOR_HOME)), now=now_fn(), effects=effects)
-
-
-def _ticket_nogg_call(argv, timeout):
-    """One `scripts/nogg session launch|kickoff` call of this checkout, its output kept."""
-    import console_ticket as ct
-    try:
-        done = subprocess.run([str(ROOT / "scripts" / "nogg"), *argv], cwd=ORCHESTRATOR_HOME, encoding="utf-8",
-                              errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout,
-                              stdin=subprocess.DEVNULL)
-        return ct.LaunchResult(done.returncode, done.stdout or "")
-    except subprocess.TimeoutExpired:
-        return ct.LaunchResult(124, f"nogg {' '.join(argv[:2])} did not finish in {timeout} s")
-    except OSError as exc:
-        return ct.LaunchResult(127, f"nogg could not be started: {exc}")
-
 
 def _ticket_bd_json(*args):
     """A read-only `bd ... --json` answer for `nogg ticket`; a failure is `beads_unavailable`."""
@@ -9428,346 +9132,7 @@ def console_ticket_plan_commit(change):
     return sha if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
 
 
-def console_ticket_mapped_tasks(change):
-    """The task ids of `openspec/changes/<change>/tasks.md` on local `develop`."""
-    import console_api_tickets as tickets
-    if not isinstance(change, str) or not tickets.CHANGE_NAME.fullmatch(change):
-        return set()
-    try:
-        done = subprocess.run(["git", "-C", str(ORCHESTRATOR_HOME), "show",
-                               f"develop:openspec/changes/{change}/tasks.md"],
-                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, encoding="utf-8", errors="replace",
-                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired):
-        return set()
-    return {task["id"] for task in tickets.parse_tasks(done.stdout)} if done.returncode == 0 else set()
 
-
-def console_ticket_worker_base(change, plan_commit):
-    """The plan commit and task file as seen by Leads allocated from origin/develop."""
-    import planner_integration as integration
-    return integration.release_evidence(ORCHESTRATOR_HOME, change, plan_commit)
-
-
-def console_ticket_release_scope(args, grant, via):
-    """The reviewed scope of a release (console-product-workspace TASK-NCW-022): from the
-    Console's grant, which must hold it, or from the operator's `--tasks` (with `--access` and
-    `--max-leads` defaulting to the current settings). None keeps the operator's manual release."""
-    import console_ticket as ct
-    import console_ticket_grants as grants
-    import release_scope as rs
-    given = {name: getattr(args, name, None) for name in ("tasks", "access", "max_leads")}
-    given = {name: value for name, value in given.items() if value is not None}
-    if isinstance(given.get("tasks"), str):
-        try:
-            given["tasks"] = rs.parse_tasks(given["tasks"])
-        except rs.ScopeError as error:
-            raise ct.Refused(error.code, error.message) from None
-    fields = grants.bind_params(grant, given)
-    if via == "grant":
-        # The grant check compares the grant's plan commit with --plan-commit, so a grant without
-        # one and a call without the flag would match: a reviewed scope must name its plan.
-        if not getattr(args, "plan_commit", None):
-            raise ct.Refused("plan_commit_required", "a release from the Console needs the plan commit its confirmation "
-                             "showed; nothing was released")
-        if set(fields) != {"tasks", "access", "max_leads"}:
-            raise ct.Refused("scope_required", "a release from the Console needs the reviewed scope its confirmation "
-                             "showed: the tasks, the Lead access profile and the Lead cap; nothing was released")
-        return fields
-    if "tasks" not in fields:
-        if fields:
-            raise ct.Refused("scope_invalid", "--access and --max-leads confirm a scope: name its tasks with --tasks")
-        return None
-    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
-    fields.setdefault("access", ct.access_of(console, "lead_access"))
-    fields.setdefault("max_leads", ct.max_leads_of(console))
-    return fields
-
-
-def console_ticket_release(ticket, plan_commit, via, now_fn, args=None, grant=None):
-    """`nogg ticket release <id> [--plan-commit <sha>] [--tasks <ids>]` behind the gate
-    (console-tickets Decision 8): the link, the change on local `develop`, its Beads and the
-    ready list, read once the checkout-wide release lock is held; every Lead through this
-    checkout's own `scripts/nogg session launch|kickoff`, so routing, usage admission and the
-    kickoff delivery are theirs. A Console release carries its reviewed scope (TASK-NCW-022)."""
-    import console_ticket as ct
-    scope = console_ticket_release_scope(args, grant, via)
-    import session_signals as signals
-    import time as _time
-    started = _time.monotonic()
-    home = str(Path.home())
-    def scrub(text):
-        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
-        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
-    def read_facts():
-        bead = console_ticket_bead(ticket)
-        all_beads = _ticket_bd_json("list", "--status", "all", "--limit", "0")
-        current = [rec for _, rec in session_records(canonical_sessions_dir())]
-        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
-        live_names = set()
-        if leads:
-            # Fail closed: tmux lists nothing when its query fails, so a Lead counts as dead
-            # only when its backend proves it gone. Unknown liveness holds its Bead and room.
-            found, unknown = session_liveness(leads)
-            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
-        console = CFG.get("console")
-        return ct.ReleaseFacts(
-            ticket=ticket, bead=bead, plan_commit=console_ticket_plan_commit,
-            worker_base=console_ticket_worker_base,
-            mapped_tasks=console_ticket_mapped_tasks,
-            change_beads=lambda change: [item for item in all_beads if ct.change_of(item) == change],
-            all_beads=lambda: all_beads,
-            ready={row.get("id") for row in _ticket_bd_json("ready", "--limit", "0")},
-            records=current, console_config=console if isinstance(console, dict) else {}, now=now_fn(),
-            via=via, confirmed=plan_commit, scope=scope,
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
-    effects = ct.ReleaseEffects(
-        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
-        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
-                                                        ct.KICKOFF_TIMEOUT).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
-        record=lambda doc: _ticket_bd_write(ticket, "--set-metadata",
-                                            f"{ct.RELEASE_KEY}={json.dumps(doc, separators=(',', ':'))}", via=via),
-        default_kickoff=_compose_kickoff_message,
-        exclusive=lambda: ct.exclusive_file(planning_locks() / "tickets" / "release.lock"),
-        elapsed=lambda: _time.monotonic() - started)
-    return ct.release_ticket(read_facts, effects, redact=scrub)
-
-
-def console_ticket_create(args, grant, via, now_fn):
-    """`nogg ticket create` behind the gate (console-board-actions Decision 3): the fields from
-    the grant (a command-line field must equal it) or from the operator's flags, the
-    idempotency key from the grant or `--key`, one board read, then one `bd create` with a
-    private body file and one note, under a lock so two calls with one key create once."""
-    import console_ticket as ct
-    import console_ticket_board as board
-    import console_ticket_grants as grants
-    import secrets
-    fields = grants.bind_params(grant, board.command_line_fields(args))
-    key = board.resolve_key(grant, fields, getattr(args, "key", None),
-                            lambda: f"operator-{secrets.token_hex(12)}")
-    write = lambda argv: board.checked_write(lambda args: _ticket_bd(*args), argv)
-    with ct.exclusive_file(planning_locks() / "tickets" / "create.lock") as held:
-        if not held:
-            raise ct.Refused("busy", "another create is running; try again in a moment")
-        return board.create_ticket(fields, key=key, via=via, now=now_fn(),
-                                   read=lambda argv: _ticket_bd_json(*argv), write=write)
-
-
-def console_ticket_board_verb(api, args, grant, via, now_fn):
-    """`nogg ticket move|order <id>` behind the gate (console-board-actions Decision 4): the
-    fields from the grant (a command-line field must equal it) or the operator's flags, one
-    board read for the ticket, its column and its derived stage, then the writes, under one
-    board lock so two moves never decide from the same read."""
-    import console_ticket as ct
-    import console_ticket_board as board
-    import console_ticket_grants as grants
-    given = board.move_command_fields(args) if args.verb == "move" else board.order_command_fields(args)
-    fields = grants.bind_params(grant, given)
-    write = lambda argv: board.checked_write(lambda argv: _ticket_bd(*argv), argv)
-    # Two presses on different cards come close together: wait up to 10 s for the other act.
-    for _attempt in range(50):
-        result = _console_ticket_board_locked(api, args, fields, via, now_fn, write)
-        if result is not None:
-            return result
-        time.sleep(0.2)
-    raise ct.Refused("busy", "another move or order is running; try again in a moment")
-
-
-def _console_ticket_board_locked(api, args, fields, via, now_fn, write):
-    """One try of a move or order under the board lock; None when another holds it."""
-    import console_ticket as ct
-    import console_ticket_board as board
-    with ct.exclusive_file(planning_locks() / "tickets" / "board.lock") as held:
-        if not held:
-            return None
-        if args.verb == "order":
-            rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
-            bead = next((row for row in rows if row.get("id") == args.ticket), None)
-            return board.order_ticket(args.ticket, fields, bead=bead, rows=rows, via=via, write=write)
-        # A move changes the status that `ticket plan` and `ticket release` decide from: it holds
-        # the ticket's plan lock and the release lock too, so the three never act on one read.
-        with ct.exclusive_file(planning_locks() / "tickets" / ct.plan_lock_name(args.ticket)) as planning, \
-                ct.exclusive_file(planning_locks() / "tickets" / "release.lock") as releasing:
-            if not planning or not releasing:
-                raise ct.Refused("busy", "the ticket is being handed to a planner or released; try again in a moment")
-            return _console_ticket_move(api, args, fields, via, now_fn, write)
-
-
-def _console_ticket_move(api, args, fields, via, now_fn, write):
-    """A move under the board, plan and release locks: one board read for the ticket and its stage."""
-    import console_api_tickets as tickets
-    import console_ticket_board as board
-    import dataclasses
-    import session_signals as signals
-    rows = _ticket_bd_json("list", "--status", "all", "--limit", "0")
-    bead = next((row for row in rows if row.get("id") == args.ticket), None)
-    stage = None
-    if bead is not None:
-        records = [rec for _, rec in session_records(canonical_sessions_dir())]
-        src = dataclasses.replace(console_ticket_sources(api, records, signals, now_fn), beads=lambda: rows)
-        stage = tickets.stage_of(src, args.ticket)
-    return board.move_ticket(args.ticket, fields, bead=bead, stage=stage, via=via, now=now_fn(), write=write)
-
-
-def console_ticket_review(args, grant, via, now_fn):
-    """`nogg ticket accept|reject <id>` behind the gate (console-board-actions Decision 5): the
-    ticket's stage from one Beads read, as `nogg api` derives it, then a note, the review round
-    and, for an accept, closing the ticket alone. The note of a reject comes from the grant (a
-    `--note-file` must equal it) or from the operator's `--note-file`; it reaches `bd` only through
-    a private file. The verb commits nothing and reads or writes nothing under docs/acceptance/:
-    a verdict is not the signed acceptance."""
-    import console_ticket as ct
-    import console_ticket_grants as grants
-    import console_ticket_review as review
-    ticket = args.ticket
-    effects = review.bd_effects(ticket, _ticket_actor(via), lambda command: _ticket_bd(*command))
-    records = [rec for _, rec in session_records(canonical_sessions_dir())]
-    session_hash = grant.get("session_hash") if isinstance(grant, dict) else None
-    note = key = None
-    return_path = "later"
-    if args.verb == "reject":
-        if grant is not None:
-            # With a grant the note and key are the grant's; a flag also given must equal them.
-            # With a grant the note and key are the grant's: a --note-file is refused unread, and
-            # a --key also given must equal the grant's.
-            if getattr(args, "note_file", None) is not None:
-                raise grants.GateRefused("bad_grant", "a granted reject takes its note from the grant")
-            fields = grants.bind_params(grant, {name: value for name, value in
-                                                (("key", getattr(args, "key", None)),
-                                                 ("return_path", getattr(args, "return_path", None))) if value is not None})
-        else:
-            fields = {"note": review.read_note_file(args.note_file) if getattr(args, "note_file", None) else None,
-                      "key": getattr(args, "key", None), "return_path": getattr(args, "return_path", "later")}
-        note, key, return_path = fields.get("note"), fields.get("key"), fields.get("return_path", "later")
-    def facts():
-        return review.ReviewFacts(ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"),
-                                  records=records, via=via, now=now_fn(), session_hash=session_hash, key=key)
-    # One verdict per ticket at a time: the read, the check and the write-back of the rounds
-    # happen under this lock, so a terminal and the Console pressing at once lose no round.
-    with ct.exclusive_file(planning_locks() / "tickets" / f"review-{ticket}.lock") as held:
-        if not held:
-            raise ct.Refused("busy", f"another verdict on {ticket} is being recorded; try again in a moment")
-        if args.verb == "accept":
-            return review.accept_ticket(facts(), effects)
-        return review.reject_ticket(facts(), note, effects, return_path)
-
-
-def console_ticket_rework(ticket, via, now_fn):
-    """`nogg ticket rework <id>` behind the gate (console-board-actions Decision 6): under the
-    checkout-wide release lock, one Beads read and the session records; then at most one rework
-    Bead for the latest rejection round (its description, with the Product Owner's note, only
-    through a private file) and one Lead on it within `console.max_leads`, through this
-    checkout's own `scripts/nogg session launch|kickoff`, as a release starts its Leads."""
-    import console_ticket as ct
-    import console_ticket_review as review
-    import session_signals as signals
-    home = str(Path.home())
-    def scrub(text):
-        cleaned = signals.clean_excerpt((text or "")[-4000:], redact, limit=4000) or ""
-        return cleaned.replace(home, "~") if len(home) > 1 else cleaned
-    actor = _ticket_actor(via)
-    run = lambda command: _ticket_bd(*command)
-    def read_facts():
-        current = [rec for _, rec in session_records(canonical_sessions_dir())]
-        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
-        live_names = set()
-        if leads:
-            # Fail closed, as a release does: unknown liveness holds its Bead and its room.
-            found, unknown = session_liveness(leads)
-            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
-        console = CFG.get("console")
-        return review.ReworkFacts(
-            ticket=ticket, beads=_ticket_bd_json("list", "--status", "all", "--limit", "0"), records=current,
-            via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
-    verdicts = review.bd_effects(ticket, actor, run)
-    effects = review.ReworkEffects(
-        create=review.bd_rework_create(actor, run),
-        record=verdicts.record,
-        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
-        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
-                                                        ct.KICKOFF_TIMEOUT).code == 0,
-        note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
-        default_kickoff=_compose_kickoff_message,
-        exclusive=lambda: ct.exclusive_files(planning_locks() / "tickets" / "release.lock",
-                                             planning_locks() / "tickets" / ct.plan_lock_name(ticket),
-                                             planning_locks() / "tickets" / f"review-{ticket}.lock"))
-    return review.rework_ticket(read_facts, effects, redact=scrub)
-
-
-def console_ticket_settings(args, grant, via, now_fn):
-    """`nogg ticket settings` behind the gate (console-settings-and-polish Decision 3): the fields
-    from the grant (a command-line field must equal it) or the operator's flags, checked against
-    the `tier_overrides` rules; then, under the settings lock (and, for a Lead, the checkout-wide
-    release lock), one Beads read of the settings Beads and at most one settings Bead (its
-    description only through a private file) and one Lead on it within `console.max_leads`,
-    through this checkout's own `scripts/nogg session launch|kickoff`. Nothing here writes
-    `.nogging/config.json`, the model table, Git or docs/acceptance/."""
-    import console_ticket as ct
-    import console_ticket_settings as cs
-    import secrets
-    fields = cs.bind(grant, args, lambda: f"operator-{secrets.token_hex(12)}")
-    try:
-        request = cs.check_request(fields, MODEL_SELECTION_TIERS, MODEL_SELECTION_EFFORTS)
-    except cs.Refused as refused:
-        # A `bad_setting` names the field and the rule, never the rejected value; the message also
-        # passes the shared scrub, so the Console's error body never echoes a rejected input.
-        import session_signals as signals
-        refused.message = (signals.clean_excerpt(refused.message, redact, limit=300)
-                           or "the request breaks a settings rule")
-        raise
-    actor = _ticket_actor(via)
-    run = lambda command: _ticket_bd(*command)
-    def read_facts():
-        current = [rec for _, rec in session_records(canonical_sessions_dir())]
-        leads = [rec for rec in current if rec.get("role") == "lead" and rec.get("state") in ct.LIVE_STATES]
-        live_names = set()
-        if leads and request.start_lead:
-            # Fail closed, as a release does: unknown liveness holds its Bead and its room.
-            found, unknown = session_liveness(leads)
-            live_names = {rec.get("name") for rec in ct.live_leads(leads, found, unknown, loop_session_gone)}
-        console = CFG.get("console")
-        return cs.SettingsFacts(
-            overrides=CFG.get("tier_overrides", {}),
-            beads=_ticket_bd_json("list", "--label", cs.SETTINGS_LABEL, "--status", "all", "--limit", "0"),
-            records=current, via=via, now=now_fn(), console_config=console if isinstance(console, dict) else {},
-            live=lambda rec: rec.get("state") in ct.LIVE_STATES and rec.get("name") in live_names)
-    def exclusive(start_lead):
-        locks = [planning_locks() / "tickets" / "settings.lock"]
-        if start_lead:
-            locks.append(planning_locks() / "tickets" / "release.lock")
-        return ct.exclusive_files(*locks)
-    effects = cs.SettingsEffects(
-        create=cs.bd_create(actor, run),
-        note=lambda bead, text: _ticket_bd_write(bead, "--append-notes", text, timeout=ct.NOTE_TIMEOUT, via=via),
-        launch=lambda argv: _ticket_nogg_call(argv, ct.LAUNCH_TIMEOUT),
-        kickoff=lambda name, message: _ticket_nogg_call(["session", "kickoff", name, "--message", message],
-                                                        ct.KICKOFF_TIMEOUT).code == 0,
-        exclusive=exclusive)
-    return cs.request_settings(request, read_facts, effects)
-
-
-def console_ticket_link(ticket, change, via, session):
-    """`nogg ticket link <id> --change <name>` behind the gate: the change directory is looked
-    for in the canonical checkout, and in the planner's own worktree (a planner links after
-    committing and before `plan-end`) or the operator's checkout."""
-    import console_ticket as ct
-    places = [ORCHESTRATOR_HOME]
-    if via == "planner" and isinstance(session, dict) and isinstance(session.get("working_dir"), str):
-        places.append(Path(session["working_dir"]))
-    elif via == "operator":
-        places.append(Path.cwd())
-    def exists(name):
-        return any((Path(place) / "openspec" / "changes" / name).is_dir() for place in places)
-    def labels(remove, add):
-        _ticket_bd_write(ticket, *[arg for label in remove for arg in ("--remove-label", label)], "--add-label", add,
-                         via=via)
-    facts = ct.LinkFacts(ticket=ticket, change=change, bead=console_ticket_bead(ticket), via=via,
-                         session=session.get("name") if isinstance(session, dict) else None,
-                         change_exists=exists)
-    return ct.link_ticket(facts, ct.LinkEffects(labels=labels,
-                                                note=lambda text: _ticket_bd_write(ticket, "--append-notes", text, via=via)))
 def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
