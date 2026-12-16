@@ -32,7 +32,7 @@ before and after numbers in the Bead note, never as a CI timing assertion.
 
 - [ ] TASK-CPX-004 [standard] [~170 loc: small on purpose, one view's header and layout] On a phone the conversation header is one row (selector, status dot with a short word, one overflow control for "Zum Anfang" and the session details), the polling sentence is only announced, the running strip shows only while something runs, the transcript has no frame or reserved gutter, a slow first read shows placeholder rows, and an empty conversation says nothing was written yet.
   Scope: `console/web/views/chat.js` (the header row, the overflow control, the placeholder and empty states), `console/web/running-strip.js` (nothing drawn while nothing runs, in the chat only), `console/web/views/chat.css` (header, pane without border, tint and gutter, the latest control over the content's end corner), `console/web/messages.js` (short status words and the empty text in German and English); docs `docs/console.md` (*Chat-first layout*). TASK-AIG-004's root landing is not touched; desktop keeps its layout apart from the shared pane styles.
-  Evidence: at 390x844 the chat header is 92 px with a three-line status (`views/chat.js:209`, `messages.js:1287`), the strip 48 px for "Gerade läuft nichts.", and the transcript 404 px (48 %); the pane is a bordered box (`views/chat.css:6-15`) with a 52 px end padding (`:135`), so agent text is 292 px wide; a slow read shows an empty page with one status line (design E4, Decision 4).
+  Evidence: at 390x844 the chat header is 92 px with a three-line status (`views/chat.js:216`, `messages.js:1289`), the strip 48 px for "Gerade läuft nichts.", and the transcript 404 px (48 %); the pane is a bordered box (`views/chat.css:6-15`) with a 52 px end padding (`:135`), so agent text is 292 px wide; a slow read shows an empty page with one status line (design E4, Decision 4).
   Tests: small (the strip renders nothing for a session list with nothing running and the running entries otherwise; the overflow control holds "Zum Anfang" and the details link and both work; the status word follows connected, polling, offline and login states while the full sentence stays in the live region; a read that has not answered shows the placeholder and a later answer replaces it; an empty conversation shows the empty text; the German and English catalogs hold the new texts); medium (rendered at 390x844 with nothing running: the header is one row, the transcript is at least 506 px tall, agent text is at least 90 % of the pane width, no horizontal document scroll; at 1366x860 the transcript is not shorter than today's 520 px). Check: console/test/chat.test.js, console/test/messages.test.js, scripts/console-chat.test.sh
 
 ## 5. Long and structured messages read well
@@ -46,7 +46,7 @@ before and after numbers in the Bead note, never as a CI timing assertion.
 
 - [ ] TASK-CPX-006 [standard] [~130 loc: small on purpose, one panel's bylines] A day label ("Heute", "Gestern" or a short date) precedes each local day's first message, each message shows a short time in the Console's language with the full date and time as its accessible name, a message from the same sender within five minutes of the previous one shares its byline, and a "Beginning of the conversation" marker precedes the transcript's first message once it is loaded.
   Scope: `console/web/chat.js` (day labels, short times in the Console's language, grouped bylines, the beginning marker), `console/web/views/chat.css` (day label and grouped spacing), `console/web/messages.js` (day words and the marker in German and English); docs `docs/console.md` (*Chat*). A message without a source time still says so; no time is guessed.
-  Evidence: every message carries sender and a medium date and short time ("Dec 17, 2026, 4:03 AM", `chat.js:104-117`), also the second of two consecutive agent messages, in the browser's locale while the Console is German-first (`messages.js:2474`); there is no day separator (design E6, Decision 6).
+  Evidence: every message carries sender and a medium date and short time ("Dec 17, 2026, 4:03 AM", `chat.js:104-117`), also the second of two consecutive agent messages, in the browser's locale while the Console is German-first (`messages.js:2476`); there is no day separator (design E6, Decision 6).
   Tests: small (messages from yesterday and today with a fixed clock and time zone show "Gestern" and "Heute" before each day's first message; a short time in German; a second agent message three minutes later has no byline and one six minutes later has one; the full date is the time element's accessible name; a missing time still shows the unavailable text; the beginning marker shows only when the first message is loaded; the German and English catalogs hold the new texts). Check: console/test/chat.test.js, console/test/messages.test.js
 
 ## 7. The owner's sent message appears at once
@@ -72,12 +72,11 @@ serialized in value order as explicit Beads dependencies:
 TASK-CPX-001 → TASK-CPX-002 → TASK-CPX-003 → TASK-CPX-004 → TASK-CPX-005 →
 TASK-CPX-006 → TASK-CPX-007 → TASK-CPX-008.
 
-TASK-AIG-004 (architecture-improvements-14, Bead closed, branch
-`fix/task-aig-004` not yet merged) edits `console/web/views/chat.js`,
-`console/web/messages.js` and `docs/console.md`. Its Bead is closed, so this
-is recorded as a Roadmap conflict between architecture-improvements-14 and
-this change rather than a Beads dependency: TASK-CPX-001 starts from a
-develop that holds TASK-AIG-004's merge, or rebases onto it.
+TASK-AIG-004 (architecture-improvements-14), which edits the same
+`console/web/views/chat.js`, `console/web/messages.js` and
+`docs/console.md`, merged during this planning (PR #928, develop
+`9d6f10dd`); this change is planned on top of it, so no Beads dependency
+or Roadmap conflict is needed.
 
 TASK-CPX-003 and TASK-CPX-005 are `[security]` and need a security review
 before merge. The deltas only add requirements, so this change can be

@@ -9,8 +9,9 @@ phone chat "currently barely usable". Rounds 13 and 14 already stopped the
 poll from redrawing an unchanged transcript (TASK-AIG-001), made a send
 that never left honest and kept its draft (TASK-AIG-003), and added the
 send-refusal enrol hint (SPEC-2owtx). TASK-AIG-004 (the root Chat landing
-with no readable Orchestration Agent conversation) is in flight on
-`fix/task-aig-004` and is not touched here.
+with no readable Orchestration Agent conversation) was in flight when the
+audit ran and merged during this planning (PR #928, develop `9d6f10dd`);
+this change is based on it and does not touch that landing.
 
 This change is a UX pass over the one generic chat view
 (`console/web/views/chat.js`, the panel `console/web/chat.js`, the Reply
@@ -46,7 +47,7 @@ printing text.
 
 - Idle dock: y645-776, 131 px: a two-line reason ("Antworte von diesem
   registrierten, angemeldeten Gerät. …", `chat-reply.js:102`,
-  `messages.js:1306`) and a full-width "Antworten" button; typing needs a
+  `messages.js:1308`) and a full-width "Antworten" button; typing needs a
   tap first.
 - After "Antworten": dock y403-828, **425 px**; transcript **162 px**. The
   composer is an `h2` "Nachricht an nogg-orchestrator-example", a label,
@@ -101,7 +102,7 @@ printing text.
 
 At 390x844: app header y0-69; chat header y85-177 (92 px; the status
 "Verbunden. Suche alle drei Sekunden nach neuen Nachrichten." wraps to three
-lines, `views/chat.js:209`, `messages.js:1287`); running strip y185-233
+lines, `views/chat.js:216`, `messages.js:1289`); running strip y185-233
 (48 px, "Läuft gerade: Gerade läuft nichts."); transcript y241-645 =
 **404 px, 48 %**; dock 131 px; phone bar 68 px. The pane is a bordered,
 tinted box (`views/chat.css:6-15`) with `padding-inline-end` of 52 px
@@ -124,7 +125,7 @@ inert by design (TASK-CCC-001) and stay so here.
 Every message carries sender and `dateStyle: 'medium', timeStyle: 'short'`
 ("Dec 17, 2026, 4:03 AM", `chat.js:104-117`), also for the second of two
 consecutive agent messages; the locale is the browser's, not the
-Console's German-first language (`messages.js:2474`). No day separator.
+Console's German-first language (`messages.js:2476`). No day separator.
 
 ### E7: a sent message
 
