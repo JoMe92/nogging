@@ -832,13 +832,18 @@ echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest
   bad="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan ../x)"; code=$?
   set -e
   [[ "$code" -eq 1 ]]
-  python3 - "$here" "$head" "$doc" "$bad" "$big" <<'PY'
+  # The big answer goes through stdin: one argument is capped at 128 KiB.
+  printf '%s' "$big" | python3 -c '
+import json, sys
+big = json.load(sys.stdin)["data"]
+assert big["truncated"] and [(d["kind"], d["truncated"]) for d in big["documents"]] == [("design", True)], big["truncated"]
+text = big["documents"][0]["text"]
+assert 0 < len(text.encode()) <= 256 * 1024 and text.startswith("design line\n")
+'
+  python3 - "$here" "$head" "$doc" "$bad" <<'PY'
 import importlib.util, json, sys
 from pathlib import Path
 here, head, raw, bad = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-big = json.loads(sys.argv[5])["data"]
-assert big["truncated"] and [(d["kind"], d["truncated"]) for d in big["documents"]] == [("design", True)], big["truncated"]
-assert 0 < len(big["documents"][0]["text"].encode()) <= 256 * 1024 and big["documents"][0]["text"].startswith("design line\n")
 spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
 helpers = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(helpers)
