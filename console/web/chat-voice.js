@@ -163,21 +163,27 @@ export function createDictateControl({ getDraft, setDraft, post, status, deps })
   const local = status?.local?.available === true;
   const cloud = status?.cloud?.available === true ? status.cloud.provider : null;
 
+  let waitSeconds = 0;
+  const refused = (answer) => {
+    const code = answer.body?.error?.code ?? 'recognition_failed';
+    if (code === 'too_many_dictations') waitSeconds = Number(answer.body?.error?.retry_after) || 60;
+    return { ok: false, code };
+  };
   async function recognize(samples) {
     const audio = pcmBase64(samples);
     if (local) {
       const answer = await post('/api/v1/planner/chat-voice/dictate', { audio, via: 'local' });
       if (answer.status === 200 && typeof answer.body.text === 'string') return { ok: true, text: answer.body.text };
       // No automatic fallback: the cloud is offered only behind the owner's explicit consent below.
-      if (!cloud) return { ok: false, code: answer.body?.error?.code ?? 'recognition_failed' };
+      if (!cloud || answer.status === 429) return refused(answer);
     }
     if (!cloud) return { ok: false, code: 'local_unavailable' };
     if (!deps.confirm(msg('voice.consent', { provider: cloud }))) return { ok: false, code: 'consent_declined' };
     const granted = await post('/api/v1/planner/chat-voice/consent', { provider: cloud });
-    if (granted.status !== 200 || typeof granted.body?.consent !== 'string') return { ok: false, code: granted.body?.error?.code ?? 'recognition_failed' };
+    if (granted.status !== 200 || typeof granted.body?.consent !== 'string') return refused(granted);
     const answer = await post('/api/v1/planner/chat-voice/dictate', { audio, via: 'cloud', consent: granted.body.consent });
     if (answer.status === 200 && typeof answer.body.text === 'string') return { ok: true, text: answer.body.text };
-    return { ok: false, code: answer.body?.error?.code ?? 'recognition_failed' };
+    return refused(answer);
   }
 
   const capture = createCapture({ media: deps.media, recognize, onChange: (state, detail) => render(state, detail) });
@@ -185,7 +191,7 @@ export function createDictateControl({ getDraft, setDraft, post, status, deps })
   function render(state, detail = {}) {
     clear(node);
     if (detail.text) setDraft(mergeDraft(getDraft(), detail.text));
-    live.textContent = detail.text ? msg('voice.done') : detail.failure ? failureText(detail.failure) : state === 'idle' ? '' : msg(`voice.${state}`);
+    live.textContent = detail.text ? msg('voice.done') : detail.failure ? failureText(detail.failure, waitSeconds) : state === 'idle' ? '' : msg(`voice.${state}`);
     if (state === 'recording') {
       node.append(button({ label: msg('voice.stop'), variant: 'primary', class: 'chat-voice-stop', on: { click: () => capture.stop() } }),
         button({ label: msg('voice.cancel'), variant: 'quiet', class: 'chat-voice-cancel', on: { click: () => capture.cancel() } }));
@@ -202,7 +208,8 @@ export function createDictateControl({ getDraft, setDraft, post, status, deps })
   return { node, capture, live };
 }
 
-function failureText(code) {
+function failureText(code, seconds) {
+  if (code === 'too_many_dictations') return msg('voice.failed.too_many_dictations', { seconds });
   const known = ['denied', 'unsupported', 'cancelled', 'consent_declined', 'nothing_recognized', 'local_unavailable'];
   return msg(`voice.failed.${known.includes(code) ? code : 'other'}`);
 }
