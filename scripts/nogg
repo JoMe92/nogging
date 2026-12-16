@@ -9154,7 +9154,9 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
                                 installed_nogging_version(), redact, signals.scrub_secrets,
                                 notifications=(CFG.get("console") or {}).get("notifications")
-                                if isinstance(CFG.get("console"), dict) else False)
+                                if isinstance(CFG.get("console"), dict) else False,
+                                notifications_contact=(CFG.get("console") or {}).get("notifications_contact")
+                                if isinstance(CFG.get("console"), dict) else None)
     elif verb == "caller":
         session, refusal, proof_failed = console_caller_facts(records)
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
