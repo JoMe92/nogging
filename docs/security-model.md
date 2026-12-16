@@ -922,8 +922,10 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   one-time code from `nogg console login` for a grant that lives three minutes in the Console's
   memory, bound to the session (by hash), the device and the Origin. A failed step-up counts
   against a per-session limiter (five per ten minutes).
-- **What.** Each message is confirmed in the Console's own confirmation (recipient and exact text,
-  shown as text; cancelling sends nothing) and sent with `confirmed: true`, a CSRF
+- **What.** Each message is confirmed in the Console's own confirmation, one in-place step above
+  the composer field: the recipient line, and the exact text kept in the field, read-only, both
+  shown as text; **Zurück** sends nothing. Only the one tap on **Senden** sends it, with
+  `confirmed: true`, a CSRF
   token, a same-origin JSON request and a fresh idempotency key. Text is at most 4096 bytes,
   non-empty, without control or invisible format characters, and may not begin (after blanks)
   with `!` or `/`, which Claude Code would run as a shell or slash command. The Origin must equal
