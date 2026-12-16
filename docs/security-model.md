@@ -952,7 +952,9 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   logged-in owner on an enrolled, unrevoked device. A dictation or consent request needs the
   login session, the CSRF token, the exact Origin and an unambiguous owner cookie, all checked
   before any recognizer runs; no terminal step-up is asked for. One dictation runs at a time per
-  Console, and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
+  Console; dictation and consent requests are each limited to 10 per login session (keyed by its
+  hash) and 30 per Console in 60 s, and one over the limit gets `429 too_many_dictations` with a
+  `Retry-After` without running a recognizer or issuing a consent; and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
@@ -968,8 +970,10 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   session, CSRF token and device cookie (a stolen or left-open session, a malicious script on the
   Console origin) could mint a consent and send one utterance to the provider without the owner's
   tap. Cloud recognition stays off unless the Product Owner enables a provider, which is the main
-  mitigation. Dictation has no per-device or per-session rate limit: the bounds are single flight
-  (one recognition at a time per Console) and the 30 s / 960 KB cap per utterance.
+  mitigation. The bounds are single flight (one recognition at a time per Console), 10 dictations
+  and 10 consents per login session and 30 per Console in 60 s, and the 30 s / 960 KB cap per
+  utterance; a holder of the session can still spend the whole Console-wide budget, which delays
+  the owner's own dictation for up to 60 s.
 
 Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
 in-app confirmation; the confirmation does not protect against a person holding that phone. Login
