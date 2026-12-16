@@ -958,7 +958,10 @@ reads another session's transcript. See the Console API, console-api.md#chat.
 
 Every message of a supported transcript stays reachable: Load
 older messages at the top of the conversation pages back to its first message,
-50 at a time, keeping the reading position. When the browser reconnects after
+50 at a time, keeping the reading position. Scrolling up yourself near the top of
+the loaded messages reads the next older page by itself, one read at a time; opening
+the conversation or a short transcript never does. A failed read shows its error and
+the button, and scrolling does not retry it until you select the button. When the browser reconnects after
 more messages than one snapshot holds, the missed range is shown as a gap and
 read back page by page; Mark latest as read and phone follow stop at the start
 of a gap, so a missing page is never marked read. If recovery cannot complete,
