@@ -32,15 +32,28 @@ ANSWER_BYTES = 1024 * 1024
 READ_BYTES = 4 * DOCUMENT_BYTES
 
 
-def read_bounded(argv: list[str], env: dict, limit: int, timeout: float) -> tuple[bytes, bool]:
+def read_bounded(argv: list[str], env: dict, limit: int, timeout: float, error_limit: int | None = None):
     """Run `argv` and read its standard output through a pipe up to `limit + 1` bytes, never more
     (TASK-AIL-006). Returns `(output, cut)`: on a cut the process is ended and the output is the
     bound plus one byte. A process that exits non-zero, or outlives `timeout` seconds and is ended,
-    raises RuntimeError. Standard error is discarded, so a chatty process cannot stall the pipe."""
+    raises RuntimeError. Standard error is discarded, so a chatty process cannot stall the pipe.
+    With `error_limit` (TASK-AID-002) standard error is drained on its own thread, its first
+    `error_limit` bytes kept, and the call returns `(output, cut, error)`."""
     import subprocess
     import threading
     proc = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL)
+                            stderr=subprocess.DEVNULL if error_limit is None else subprocess.PIPE)
+    errors: list[bytes] = []
+    def drain():
+        kept = 0
+        for chunk in iter(lambda: proc.stderr.read(65536), b""):
+            if kept < error_limit:
+                errors.append(chunk[:error_limit - kept])
+                kept += len(errors[-1])
+    reader = None
+    if error_limit is not None:
+        reader = threading.Thread(target=drain, daemon=True)
+        reader.start()
     expired = threading.Event()
     def expire():
         expired.set()
@@ -65,10 +78,15 @@ def read_bounded(argv: list[str], env: dict, limit: int, timeout: float) -> tupl
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        if reader is not None:
+            reader.join(timeout)
+            proc.stderr.close()
     if expired.is_set():
         raise RuntimeError("git did not answer in time")
     if code and not cut:
         raise RuntimeError("git could not answer")
+    if reader is not None:
+        return b"".join(chunks), cut, b"".join(errors)
     return b"".join(chunks), cut
 
 
