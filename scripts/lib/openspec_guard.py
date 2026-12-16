@@ -42,15 +42,32 @@ def _canonical_repository_state(cwd):
         if result.returncode:
             raise RuntimeError("canonical repository state requires a supported non-bare Git checkout")
         return result.stdout.rstrip("\n")
-    if git("rev-parse", "--is-bare-repository") != "false":
+    def combined(*args):
+        """One `rev-parse` for several questions (TASK-AID-005); None on any failure or an
+        unexpected answer, so the individual questions run and each refusal keeps its message."""
+        try:
+            result = subprocess.run(["git", "-C", str(cwd), *args], env=env,
+                                    text=True, capture_output=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return None if result.returncode else result.stdout.rstrip("\n").split("\n")
+    answers = combined("rev-parse", "--is-bare-repository", "--is-inside-work-tree",
+                       "--path-format=absolute", "--git-common-dir", "--show-toplevel")
+    if (answers and len(answers) == 4 and answers[:2] == ["false", "true"]
+            and all(answers[2:]) and not any(a.startswith("--") for a in answers)):
+        common, toplevel = answers[2], answers[3]
+    else:
+        common = toplevel = None
+    if common is None and git("rev-parse", "--is-bare-repository") != "false":
         raise RuntimeError("canonical repository state does not support bare repositories")
-    if git("rev-parse", "--is-inside-work-tree") != "true":
+    if common is None and git("rev-parse", "--is-inside-work-tree") != "true":
         raise RuntimeError("canonical repository state requires a working checkout")
-    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
-    # Git 2.30 may echo the unsupported path-format option; resolve its relative
-    # common-dir against the command cwd instead of assuming it is absolute.
-    if "\n" in common or common.startswith("--"):
-        common = git("rev-parse", "--git-common-dir")
+    if common is None:
+        common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+        # Git 2.30 may echo the unsupported path-format option; resolve its relative
+        # common-dir against the command cwd instead of assuming it is absolute.
+        if "\n" in common or common.startswith("--"):
+            common = git("rev-parse", "--git-common-dir")
     common_dir = (cwd / common).resolve()
     if not common or not common_dir.is_dir():
         raise RuntimeError("canonical Git common directory is missing or unsupported")
@@ -64,8 +81,12 @@ def _canonical_repository_state(cwd):
     main = Path(raw).resolve()
     if not main.is_dir():
         raise RuntimeError("canonical main checkout is unavailable")
-    top = Path(git("-C", str(main), "rev-parse", "--show-toplevel")).resolve()
-    main_common = (main / git("-C", str(main), "rev-parse", "--git-common-dir")).resolve()
+    pair = combined("-C", str(main), "rev-parse", "--show-toplevel", "--git-common-dir")
+    if not pair or len(pair) != 2 or not all(pair):
+        pair = [git("-C", str(main), "rev-parse", "--show-toplevel"),
+                git("-C", str(main), "rev-parse", "--git-common-dir")]
+    top = Path(pair[0]).resolve()
+    main_common = (main / pair[1]).resolve()
     if top != main or main_common != common_dir:
         raise RuntimeError("Git metadata does not identify a supported main checkout")
     checkout_roots = []
@@ -79,7 +100,9 @@ def _canonical_repository_state(cwd):
         if not location or location.startswith(chr(34)):
             raise RuntimeError("quoted/control-character worktree paths are unsupported")
         checkout_roots.append(str(Path(location).resolve()))
-    return {"checkout_root": str(Path(git("rev-parse", "--show-toplevel")).resolve()),
+    if toplevel is None:
+        toplevel = git("rev-parse", "--show-toplevel")
+    return {"checkout_root": str(Path(toplevel).resolve()),
             "main_checkout": str(main), "common_dir": str(common_dir),
             "checkout_roots": checkout_roots,
             "state_dir": str(main / ".nogging/state"),
