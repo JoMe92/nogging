@@ -206,3 +206,15 @@ test('#/plan/<change> opens the plan reader and a malformed change is not found'
   }
   assert.equal(sectionOf(parseRoute('#/plan/board-filters')), 'features');
 });
+
+// TASK-CAX-005: a result's changes under its ticket; both ids are Bead ids.
+test('#/ticket/<id>/changes/<bead> opens the changes reader and a malformed id is not found', async () => {
+  const { parseRoute, sectionOf } = await import('../web/router.js');
+  assert.deepEqual(parseRoute('#/ticket/SPEC-ab12/changes/SPEC-e001'), { view: 'changes', params: { id: 'SPEC-ab12', bead: 'SPEC-e001' } });
+  for (const bad of ['#/ticket/SPEC-a/changes/..%2Fx', '#/ticket/SPEC-a/changes/a/b', '#/ticket/SPEC-a/changes/%E0', '#/ticket/..%2Fx/changes/SPEC-a',
+    '#/ticket/%E0/changes/SPEC-a', '#/ticket/SPEC-a/changes/']) {
+    assert.equal(parseRoute(bad).view, 'not-found', bad);
+  }
+  assert.equal(sectionOf(parseRoute('#/ticket/SPEC-ab12/changes/SPEC-e001')), 'features');
+  assert.equal(parseRoute('#/ticket/SPEC-ab12').view, 'ticket');
+});

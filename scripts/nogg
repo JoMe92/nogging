@@ -8796,6 +8796,27 @@ def console_plan_data(api, change, signals):
         return git("cat-file", "blob", f"{rev}:{path}", limit=limit)
     return plan.plan_data(change, plan.PlanSources(commit=commit, names=names, blob=blob,
                                                    redact=redact, scrub_secrets=signals.scrub_secrets))
+def console_diff_data(api, bead, signals):
+    """`nogg api diff <bead>` (TASK-CAX-005): the changed files of the Bead's work, read in the
+    canonical checkout from its worktree record's branch or its token commits on local `develop`.
+    Git runs read-only with a timeout and without optional locks; nothing is fetched or written."""
+    import console_api_diff as diff
+    home = ORCHESTRATOR_HOME
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+    def git(args, limit):
+        done = subprocess.run(["git", "-C", str(home), "--literal-pathspecs", *args], env=env,
+                              capture_output=True, timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("git could not answer")
+        return done.stdout[:limit]
+    def branch(bead_id):
+        try:
+            allocation = json.loads((home / WORKTREE_STATE.relative_to(ROOT) / _bead_worktree_record(bead_id)).read_text())
+        except (OSError, ValueError):
+            return None
+        return allocation.get("branch") if isinstance(allocation, dict) and allocation.get("bead_id") == bead_id else None
+    return diff.diff_data(bead, diff.DiffSources(git=git, branch=branch, redact=redact,
+                                                 scrub_secrets=signals.scrub_secrets))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -9875,6 +9896,13 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
         except (RuntimeError, OSError, subprocess.SubprocessError):
             print(json.dumps(api.envelope(error={"code": "source_error", "message": "local develop could not be read"},
                                           now=now_fn), ensure_ascii=False))
+            return 1
+    elif verb == "diff":
+        import console_api_diff as diff
+        try:
+            data = console_diff_data(api, name, signals)
+        except (diff.InvalidBead, diff.NoWork, RuntimeError, OSError, subprocess.SubprocessError) as error:
+            print(json.dumps(api.envelope(error=diff.error_document(error), now=now_fn), ensure_ascii=False))
             return 1
     elif verb == "evidence":
         import console_api_evidence as results
@@ -19391,7 +19419,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan")
+    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan; Bead id for diff")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
@@ -19845,7 +19873,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights", "work-record", "plan"):
+                                                  "graph", "health", "question", "insights", "work-record", "plan", "diff"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

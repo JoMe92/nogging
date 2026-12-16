@@ -35,6 +35,7 @@ import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import { planHref } from '../plan-reader.js';
+import { changesHref } from '../diff-reader.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
@@ -206,8 +207,9 @@ function checksBlock(checks) {
     el('p', { class: 'result-decision' }, message('ticket.humanDecision', { decision: checks.decision })));
 }
 
-function resultRow(row) {
+function resultRow(row, ticketId) {
   const pr = row.pr;
+  const changes = changesHref(ticketId, row.beadId);
   return card({ tag: 'li', nested: true, class: 'task result-bead', 'data-bead': row.beadId },
     el('p', { class: 'task-head' },
       el('a', { class: 'task-bead', href: ticketHref(row.beadId) }, row.beadId),
@@ -215,7 +217,8 @@ function resultRow(row) {
         ? el('a', { class: 'result-pr', href: pr.url, target: '_blank', rel: 'noopener noreferrer' }, pr.label)
         : pr ? el('span', { class: 'result-pr' }, pr.label) : el('span', { class: 'detail-none' }, message('ticket.noPullRequest')),
       pr && pr.state ? chip({ text: pr.state }) : null,
-      pr ? chip({ kind: 'ci', value: pr.ci, text: pr.ciLabel }) : null),
+      pr ? chip({ kind: 'ci', value: pr.ci, text: pr.ciLabel }) : null,
+      changes ? el('a', { class: 'result-changes', href: changes, 'data-changes-link': '' }, message('changes.link')) : null),
     row.summary
       ? el('pre', { class: 'ticket-text result-summary', tabindex: '0', 'aria-label': `Summary of ${row.beadId}` }, row.summary)
       : el('p', { class: 'detail-none' }, message('ticket.noSummary')),
@@ -239,7 +242,7 @@ export function resultsSection(ticket) {
     ? el('p', { class: 'detail-none' }, needsNoChange(ticket)
       ? message('ticket.resultsEmptyRoutine')
       : message('ticket.resultsEmpty'))
-    : el('ul', { class: 'task-list' }, panel.rows.map(resultRow)));
+    : el('ul', { class: 'task-list' }, panel.rows.map((row) => resultRow(row, ticket?.id))));
   return section;
 }
 

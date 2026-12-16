@@ -21,7 +21,7 @@ export const API_VERSION = 1;
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
 /** Read-only API calls the Console may start; every verb has a matching `scripts/nogg` allow-list. */
-export const API_VERBS = Object.freeze(['version', 'caller', 'sessions', 'watch', 'session', 'output', 'routing', 'capabilities', 'tickets', 'ticket', 'roadmap', 'evidence', 'attention', 'delivery', 'discoveries', 'usage', 'insights', 'work-record', 'intervention', 'loops', 'release', 'graph', 'health', 'question', 'chat', 'plan']);
+export const API_VERBS = Object.freeze(['version', 'caller', 'sessions', 'watch', 'session', 'output', 'routing', 'capabilities', 'tickets', 'ticket', 'roadmap', 'evidence', 'attention', 'delivery', 'discoveries', 'usage', 'insights', 'work-record', 'intervention', 'loops', 'release', 'graph', 'health', 'question', 'chat', 'plan', 'diff']);
 export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation', 'chat-send']);
 export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
