@@ -1,11 +1,14 @@
 import importlib.util
 import json
-import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 import unittest
 
 MODULE = Path(__file__).with_name("console_api.py")
+# console_api imports its sibling hidden_chars, also when this file is loaded by path.
+if str(MODULE.parent) not in sys.path:
+    sys.path.insert(0, str(MODULE.parent))
 spec = importlib.util.spec_from_file_location("console_api", MODULE)
 api = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(api)

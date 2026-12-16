@@ -1213,13 +1213,23 @@ merge base with local `develop`, or the commits on `develop` whose subject carri
 id is checked as a Bead id before Git starts and is the only input; no path or revision comes from
 the request, and a branch name from the record that looks like an option or revision syntax is not
 read. Git runs read-only in the canonical checkout with a timeout, without optional locks, external
-diff or textconv drivers, and never fetches. A file named `.env*`, `*.pem`, `*.key` or `id_*`, or
-under `.nogging/state/` or `.beads/`, is listed with its counts only; its diff is never read. A
+diff or textconv drivers, and never fetches. A file named `.env*`, `*.pem`, `*.key`, `id_*`,
+`credentials.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.p12` or `*.pfx`, or under `.nogging/state/`
+or `.beads/`, is listed with its counts only, also after a later rename; its diff is never read. A
 binary file is listed without content. Every other line passes the redactor and the secret scrubber
-and loses control characters, and the answer is capped (300 files, 512 KiB, 4,000 lines per file).
+and loses every hidden character (the one rule below), and the answer is capped (300 files, 512 KiB, 4,000 lines per file).
 What it does not do: a secret a Lead committed in a shape the scrubber does not know, in a file
 that is not on the sensitive list, reaches the page; it is already in Git, and the page says the
 diff is a read of the repository.
+
+**One hidden-character rule.** Text the Console shows the Product Owner, or sends to an agent, is
+cleaned of hidden characters by one rule: every character of Unicode category `Cc`, `Cf`, `Zl` or
+`Zp`, held in `scripts/lib/hidden_chars.py` and `console/web/hidden-chars.js`. Bidi overrides and
+isolates, zero-width marks, the soft hyphen, the byte-order mark, the interlinear annotation and the
+tag characters can hide or reorder what a reader sees, or smuggle an instruction an agent reads; no
+module keeps a private character list that could miss one. Each place keeps its own line-feed, tab,
+remove-or-refuse and length choices, and the server side cleans again whatever a Console script
+already cleaned. Terminal-only output (test-run and signal lines) keeps its own narrower cleaner.
 
 ## Beads data and privacy
 

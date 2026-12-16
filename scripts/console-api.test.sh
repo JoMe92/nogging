@@ -445,6 +445,20 @@ assert [c["name"] for c in json.loads(sys.argv[4])["data"]["changes"]] == ["boar
 flow = json.loads(sys.argv[4])["data"]["flow"]
 assert set(flow) == {"stages", "closed_7d", "oldest_in_progress"}, flow
 PY
+  # TASK-AIN-004: the characters the old sets missed come back from neither read.
+  cat >"$work/beads-hidden.json" <<'JSON'
+[{"id":"SPEC-hc01","title":"Ti\u00adt\u180el\u2060e\ufeff\ufff9\udb40\udc41!","status":"open","priority":2,"issue_type":"task","notes":"no\u00ad\u180e\u2060\ufeff\ufff9\udb40\udc41te\nline two","labels":[]}]
+JSON
+  python3 - "$(STUB_BEADS="$work/beads-hidden.json" api tickets)" "$(STUB_BEADS="$work/beads-hidden.json" api ticket SPEC-hc01)" <<'PY'
+import json, sys
+hidden = "\u00ad\u180e\u2060\ufeff\ufff9\U000e0041"
+listed = [t for t in json.loads(sys.argv[1])["data"]["tickets"] if t["id"] == "SPEC-hc01"]
+ticket = json.loads(sys.argv[2])["data"]
+assert listed and listed[0]["title"] == "Title!", listed
+assert ticket["title"] == "Title!" and ticket["notes"].startswith("note\nline two"), ticket
+for raw in sys.argv[1:]:
+    assert not any(ch in json.loads(raw).__repr__() for ch in hidden), raw
+PY
   grep -q . "$work/bd.log"
   ! grep -v '^0|--readonly --sandbox ' "$work/bd.log"
   : >"$work/bd.log"

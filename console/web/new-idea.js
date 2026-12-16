@@ -5,6 +5,7 @@
 //
 // Security: a prefill (`#/planner/new?q=`) only fills the field. Nothing in this module creates a
 // draft, a ticket or a chat turn; each needs the owner's press, and the ticket its confirmation.
+import { cleanHidden } from './hidden-chars.js';
 
 /** The longest prefill, in characters (code points), after cleaning. */
 export const PREFILL_MAX = 2000;
@@ -12,9 +13,6 @@ export const PREFILL_MAX = 2000;
 export const IDEA_TITLE_MAX = 120;
 /** A ticket title is at most 200 characters (ticket-create.js keeps the rule). */
 const TICKET_TITLE_MAX = 200;
-
-/** Control (`\p{Cc}`) and format (`\p{Cf}`) characters; a line feed is kept as a line break. */
-const STRIPPED = /(?!\n)[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 /**
  * The text a prefill puts into the field: the already decoded `q` (the router decodes it once),
@@ -24,14 +22,14 @@ const STRIPPED = /(?!\n)[\p{Cc}\p{Cf}\u2028\u2029]/gu;
  */
 export function cleanPrefill(raw) {
   if (typeof raw !== 'string') return '';
-  const text = raw.replace(/\r\n?/g, '\n').replace(STRIPPED, '');
+  const text = cleanHidden(raw.replace(/\r\n?/g, '\n'), { keepNewline: true });
   return [...text].slice(0, PREFILL_MAX).join('');
 }
 
 /** The first non-empty line of an idea, cut to `max` characters. */
 function firstLine(idea, max) {
   const line = String(idea ?? '').split('\n').map((part) => part.trim()).find(Boolean) ?? '';
-  return [...line.replace(STRIPPED, '')].slice(0, max).join('').trim();
+  return [...cleanHidden(line, { keepNewline: true })].slice(0, max).join('').trim();
 }
 
 /** The title of the draft an idea becomes: its first line, at most 120 characters. */
