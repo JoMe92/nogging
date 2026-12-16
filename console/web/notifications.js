@@ -34,6 +34,13 @@ export function notificationApi(fetchFn) {
   };
 }
 
+/** Whether a subscription's key (an ArrayBuffer, or none) is this one. */
+function sameKey(given, bytes) {
+  if (!given) return false;
+  const other = new Uint8Array(given);
+  return other.length === bytes.length && other.every((b, i) => b === bytes[i]);
+}
+
 const keyBytes = (key) => Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
 /**
@@ -51,6 +58,7 @@ export function buildNotificationControl({ api, env }) {
     const choice = select.value;
     select.disabled = true;
     let ok = false;
+    let denied = false;
     try {
       const registration = await env.registration();
       const existing = await registration?.pushManager?.getSubscription?.();
@@ -58,8 +66,13 @@ export function buildNotificationControl({ api, env }) {
         await existing?.unsubscribe?.();
         ok = (await api.post('unsubscribe', {}))?.status === 200;
       } else if ((await env.permission()) === 'granted') {
-        const sub = existing ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+        // A subscription made with an earlier host key would be refused by the push service.
+        const reuse = existing && sameKey(existing.options?.applicationServerKey, keyBytes(key));
+        if (existing && !reuse) await existing.unsubscribe?.();
+        const sub = reuse ? existing : await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
         ok = (await api.post('subscribe', { endpoint: sub.endpoint, kind: choice }))?.status === 200;
+      } else {
+        denied = true;
       }
     } catch {
       ok = false;
@@ -67,7 +80,7 @@ export function buildNotificationControl({ api, env }) {
     select.disabled = false;
     if (!ok) {
       select.value = current;
-      return render(message(choice === 'off' ? 'notify.failed' : 'notify.denied'));
+      return render(message(denied ? 'notify.denied' : 'notify.failed'));
     }
     return render();
   }

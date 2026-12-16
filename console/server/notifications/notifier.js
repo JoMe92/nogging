@@ -12,6 +12,7 @@
 export const NEEDS_YOU_GROUPS = Object.freeze(['decision', 'review', 'problem']);
 export const READ_MS = 60_000;
 export const DEVICE_GAP_MS = 5 * 60_000;
+const READ_SLACK_MS = 1_000;
 
 const itemsOf = (data) => (Array.isArray(data?.items) ? data.items.filter((item) => item && typeof item === 'object') : []);
 const rowKey = (item) => [item.kind, item.ref, item.instance ?? ''].map((part) => String(part ?? '')).join('|');
@@ -45,8 +46,12 @@ export function createNotifier({ list, read, send, drop, now = Date.now }) {
     } catch {
       return { read: false, sent: 0 };
     }
-    if (subs.length === 0) return { read: false, sent: 0 };
-    if (now() - lastRead < READ_MS) return { read: false, sent: 0 };
+    if (subs.length === 0) {
+      seen = null; // rows that appear while nobody listens are not new to a later subscriber
+      return { read: false, sent: 0 };
+    }
+    // A timer that fires a little early still reads: the slack keeps it from slipping to two minutes.
+    if (now() - lastRead < READ_MS - READ_SLACK_MS) return { read: false, sent: 0 };
     lastRead = now();
     let data = null;
     try {
@@ -60,7 +65,7 @@ export function createNotifier({ list, read, send, drop, now = Date.now }) {
     const fresh = seen === null ? [] : items.filter((item) => !seen.has(rowKey(item)));
     seen = keys;
     const devices = new Set(subs.map((sub) => sub.device));
-    for (const device of [...pending.keys()]) if (!devices.has(device)) pending.delete(device);
+    for (const map of [pending, lastPush]) for (const device of [...map.keys()]) if (!devices.has(device)) map.delete(device);
     let sent = 0;
     for (const sub of subs) {
       if (fresh.some((item) => sub.kind === 'all' || needsYou(item))) pending.set(sub.device, true);
