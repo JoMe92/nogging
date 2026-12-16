@@ -1855,3 +1855,41 @@ test('TASK-AIG-001: a poll with nothing new keeps the list; new messages and a m
   panel.markRead(30);
   assert.match(textOf(panel.readStatus), /Keine ungelesenen Nachrichten/, 'a moved read cursor alone updates the unread line');
 });
+
+test('TASK-AIG-001: Retry clears the failed read card, failures show one card, busy waits quietly', async () => {
+  const cards = (run) => findAll(run.container, hasCls('ds-state-error')).length;
+  const statusText = (run) => textOf(findAll(run.container, hasCls('chat-status'))[0]);
+  let n = 0;
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path.includes('/events?')) return chatError(429, 'busy');
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    n += 1;
+    return n <= 2 ? chatError(503, 'source_error') : chatOk(chatSnapshot);
+  });
+  try {
+    assert.equal(cards(run), 1);
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    assert.equal(cards(run), 1, 'two failed first reads show one card');
+    await click(findAll(run.container, hasCls('chat-state-action'))[0]);
+    await run.settle();
+    assert.equal(cards(run), 0, 'a successful retry removes the failed read card');
+    assert.deepEqual(run.states(), []);
+    assert.equal(findAll(run.container, hasCls('chat-dock')).length, 1);
+    const shown = statusText(run);
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), [], 'a busy poll shows no unavailable notice');
+    assert.equal(statusText(run), shown, 'the status line is left as it was');
+  } finally { run.restore(); }
+  let m = 0;
+  const busy = await renderChat('nogg-orchestrator-x', (path) => (path.startsWith('/api/v1/chat/') && ++m === 1 ? chatError(429, 'busy') : chatOk(chatSnapshot)));
+  try {
+    assert.equal(findAll(busy.container, hasCls('chat-dock')).length, 0, 'nothing shown while waiting');
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    await busy.settle();
+    assert.deepEqual(busy.states(), []);
+    assert.equal(cards(busy), 0);
+    assert.equal(findAll(busy.container, hasCls('chat-dock')).length, 1, 'the transcript shows after the busy wait');
+  } finally { busy.restore(); }
+});
