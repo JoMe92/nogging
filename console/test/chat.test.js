@@ -2610,3 +2610,24 @@ test('TASK-CPY-001: an oversized or /-prefixed text is refused before the confir
     assert.ok(CATALOGS.en[key] && CATALOGS.de[key], key);
   }
 });
+
+test('TASK-CPY-001 (PO 2026-12-16): after a send the page scrolls the transcript end into view, with no success notice', async () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 20, isPhone: () => true });
+  const restore = cpxLayout(panel);
+  const seen = [];
+  panel.pane.scrollIntoView = (options) => seen.push(options);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(20, 'm20'), messages: cpxMessages(1, 20), cursor: 20, floor: 1, truncated: false });
+    cpxScroll(panel, 0);
+    panel.showPending({ text: 'Gesendet?', result: 'queued' });
+    assert.deepEqual(seen, [{ block: 'end' }], 'the page goes to the transcript end');
+  } finally { restore(); panel.dispose(); }
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  for (const result of ['started', 'queued']) {
+    const { deps } = ccu6Deps({ result });
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Hallo.';
+    await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+    assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, `${result}: no success notice`);
+  }
+});
