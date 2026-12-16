@@ -55,34 +55,8 @@ class ChatUnavailable(Exception):
         self.code = code
 
 
-def _read_at(path: Path, start: int, length: int) -> bytes:
-    if length <= 0:
-        return b""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(path, flags)
-    except FileNotFoundError as exc:
-        raise ChatUnavailable("transcript_missing") from exc
-    except OSError as exc:
-        raise ChatUnavailable("transcript_unavailable") from exc
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ChatUnavailable("transcript_unavailable")
-        os.lseek(fd, start, os.SEEK_SET)
-        chunks = bytearray()
-        while len(chunks) < length:
-            chunk = os.read(fd, min(length - len(chunks), 64 * 1024))
-            if not chunk:
-                break
-            chunks.extend(chunk)
-        return bytes(chunks)
-    except OSError as exc:
-        raise ChatUnavailable("transcript_unavailable") from exc
-    finally:
-        os.close(fd)
-
-
-def _size(path: Path) -> int:
+def _open(path: Path) -> tuple[int, int]:
+    """One safe read-only descriptor on a regular file, and its size."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
@@ -94,7 +68,33 @@ def _size(path: Path) -> int:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ChatUnavailable("transcript_unavailable")
-        return info.st_size
+        return fd, info.st_size
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _pread(fd: int, start: int, length: int) -> bytes:
+    if length <= 0:
+        return b""
+    try:
+        chunks = bytearray()
+        while len(chunks) < length:
+            chunk = os.pread(fd, min(length - len(chunks), 64 * 1024), start + len(chunks))
+            if not chunk:
+                break
+            chunks.extend(chunk)
+        return bytes(chunks)
+    except OSError as exc:
+        raise ChatUnavailable("transcript_unavailable") from exc
+
+
+def _read_at(path: Path, start: int, length: int) -> bytes:
+    if length <= 0:
+        return b""
+    fd, _ = _open(path)
+    try:
+        return _pread(fd, start, length)
     finally:
         os.close(fd)
 
@@ -371,7 +371,7 @@ def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] =
     return path, codex_message
 
 
-def _page_before(path: Path, before: int, adapter: Callable) -> tuple[list[dict], int | None]:
+def _page_before(fd: int, before: int, adapter: Callable) -> tuple[list[dict], int | None]:
     """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
     boundary ``older`` below which messages remain (``None`` at the start of the transcript).
 
@@ -382,7 +382,7 @@ def _page_before(path: Path, before: int, adapter: Callable) -> tuple[list[dict]
     collected: list[dict] = []
     while end > 0 and len(collected) <= MAX_PAGE_MESSAGES and scanned < MAX_PAGE_SCAN_BYTES:
         start = max(0, end - PAGE_CHUNK_BYTES)
-        raw = _read_at(path, start, end - start)
+        raw = _pread(fd, start, end - start)
         scanned += end - start
         if start > 0:
             newline = raw.find(b"\n")
@@ -426,20 +426,24 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
     if before is not None:
         before = _whole_int(before)
     path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
-    size = _size(path)
+    fd, size = _open(path)
+    try:
+        return _answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets)
+    finally:
+        os.close(fd)
+
+
+def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, before: int | None,
+            adapter: Callable, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict:
     agent = record.get("agent") or "claude"
     identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
                 "conversation": record.get(IDENTITY_FIELD[agent])}
     if before is not None and before <= size:
-        page, older = _page_before(path, before, adapter)
+        page, older = _page_before(fd, before, adapter)
         return {"page": True, "identity": identity, "before": before, "older": older,
                 "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
-    head = _sanitize_messages(
-        _lines(_read_at(path, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
-        redact=redact, scrub_secrets=scrub_secrets,
-    )
     tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
-    tail = _read_at(path, tail_start, size - tail_start)
+    tail = _pread(fd, tail_start, size - tail_start)
     if tail_start:
         newline = tail.find(b"\n")
         if newline >= 0:
@@ -449,6 +453,14 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
     tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
              else tail_start if tail_start > 0 else None)
+    if cursor is not None and before is None:
+        resumed = _resume(tail_messages, older, cursor, identity, redact, scrub_secrets)
+        if resumed is not None:
+            return resumed
+    head = _sanitize_messages(
+        _lines(_pread(fd, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
+        redact=redact, scrub_secrets=scrub_secrets,
+    )
     messages = _sanitize_messages(tail_messages, redact=redact, scrub_secrets=scrub_secrets)
     first = head[0] if head else None
     latest = messages[-1] if messages else first
@@ -468,5 +480,39 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
     if ((older is not None and cursor < older) or len(gap) > MAX_SNAPSHOT_MESSAGES
             or sum(len(message["text"].encode("utf-8")) for message in gap) > MAX_GAP_BYTES):
         return {"reset": False, "gap": True, **snapshot}
+    return {"reset": False, "gap": False, "identity": identity, "messages": gap,
+            "cursor": current, "floor": floor}
+
+
+def _resume(window: list[dict], older: int | None, cursor: int, identity: dict,
+            redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict | None:
+    """A plain resume answer, redacting from the newest message back only what it needs.
+
+    ``None`` when the answer is a snapshot (gap, reset, or a window with no message left after
+    redaction); the caller then builds it as a full read does (architecture-improvements-17 Decision 2)."""
+    safe: dict[int, dict | None] = {}
+
+    def clean(index: int) -> dict | None:
+        if index not in safe:
+            found = _sanitize_messages([window[index]], redact=redact, scrub_secrets=scrub_secrets)
+            safe[index] = found[0] if found else None
+        return safe[index]
+
+    newest = next((i for i in range(len(window) - 1, -1, -1) if clean(i) is not None), None)
+    if newest is None:
+        return None
+    current = window[newest]["cursor"]
+    if cursor > current or (older is not None and cursor < older):
+        return None
+    gap = []
+    for index in range(newest, -1, -1):
+        if window[index]["cursor"] <= cursor:
+            break
+        if clean(index) is not None:
+            gap.append(safe[index])
+    gap.reverse()
+    if len(gap) > MAX_SNAPSHOT_MESSAGES or sum(len(m["text"].encode("utf-8")) for m in gap) > MAX_GAP_BYTES:
+        return None
+    floor = window[next(i for i in range(newest + 1) if clean(i) is not None)]["cursor"]
     return {"reset": False, "gap": False, "identity": identity, "messages": gap,
             "cursor": current, "floor": floor}

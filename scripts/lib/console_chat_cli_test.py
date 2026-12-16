@@ -177,5 +177,34 @@ class ChatCliTests(unittest.TestCase):
         self.assert_no_session_action()
 
 
+    def test_poll_reads_its_own_record_among_many_and_falls_back_otherwise(self):
+        """TASK-AIK-002: same answers with fifty other records; Pi, renamed and missing records as before."""
+        directory = self.work / ".nogging" / "state" / "sessions"
+        for n in range(50):
+            (directory / f"sf-other-{n}.json").write_text(json.dumps(
+                {"name": f"sf-other-{n}", "role": "lead", "agent": "claude", "working_dir": CWD,
+                 "claude_session_id": IDS["claude"].format(200 + n)}))
+        for agent in ("claude", "codex"):
+            name = self.add(agent, "lead", 80 if agent == "claude" else 81)
+            with self.subTest(agent=agent):
+                _, snap = self.chat(name)
+                code, poll = self.chat(name, snap["data"]["cursor"])
+                self.assertEqual(code, 0, poll)
+                self.assertEqual(poll["data"], {"reset": False, "gap": False, "identity": snap["data"]["identity"],
+                                                "messages": [], "cursor": snap["data"]["cursor"],
+                                                "floor": snap["data"]["floor"]})
+        pi = self.add("pi", "lead", 82)
+        twin = dict(next(r for r in self.records if r["name"] == pi), name="sf-pi-twin-82")
+        (directory / "sf-pi-twin-82.json").write_text(json.dumps(twin))
+        self.assertEqual(self.chat(pi, 0)[1]["error"]["code"], "pi_identity_unverified")
+        renamed = self.add("claude", "lead", 83)
+        (directory / f"{renamed}.json").rename(directory / "stored-elsewhere.json")
+        code, found = self.chat(renamed, 0)
+        self.assertEqual(code, 0, found)
+        self.assertEqual(found["data"]["identity"]["session"], renamed)
+        self.assertEqual(self.chat("sf-not-recorded", 0)[1]["error"]["code"], "unknown_session")
+        self.assert_no_session_action()
+
+
 if __name__ == "__main__":
     unittest.main()
