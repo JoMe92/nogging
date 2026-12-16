@@ -206,12 +206,12 @@ test('a search beginning with a dash travels as one option argument, never as an
 });
 
 // TASK-CAX-004: the plan reader reads `nogg api plan <change>`; a verb outside the allow-list
-// (here the later `diff`, or a made-up one) is refused before any process starts.
+// (a made-up one) is refused before any process starts.
 test('the Console reads `nogg api plan <change>` and refuses a verb outside its allow-list', async () => {
   const { nogg, calls } = client({ plan: { stdout: doc({ data: { change: 'board-filters', documents: [] } }) } });
   assert.deepEqual(await nogg.call('plan', ['board-filters']), { change: 'board-filters', documents: [] });
   assert.deepEqual(calls(), ['api plan board-filters']);
-  for (const verb of ['diff', 'plans', 'ticket-write']) {
+  for (const verb of ['diffs', 'plans', 'ticket-write']) {
     await assert.rejects(nogg.call(verb, ['x']), { code: 'not_allowed' }, verb);
   }
   await assert.rejects(nogg.ticket('plan-read'), { code: 'not_allowed' });
@@ -221,4 +221,13 @@ test('the Console reads `nogg api plan <change>` and refuses a verb outside its 
 test('an unknown change answers the error document as its code', async () => {
   const { nogg } = client({ plan: { stdout: doc({ error: { code: 'unknown_change', message: 'no change' } }), code: 1 } });
   await assert.rejects(nogg.call('plan', ['nope']), { code: 'unknown_change' });
+});
+
+// TASK-CAX-005: the diff reader reads `nogg api diff <bead>`; an error document is its code.
+test('the Console reads `nogg api diff <bead>` and a Bead without work rejects as no_work', async () => {
+  const { nogg, calls } = client({ diff: { stdout: doc({ data: { bead: 'SPEC-ab12', files: [] } }) } });
+  assert.deepEqual(await nogg.call('diff', ['SPEC-ab12']), { bead: 'SPEC-ab12', files: [] });
+  assert.deepEqual(calls(), ['api diff SPEC-ab12']);
+  const gone = client({ diff: { stdout: doc({ error: { code: 'no_work', message: 'no work' } }), code: 1 } });
+  await assert.rejects(gone.nogg.call('diff', ['SPEC-ab12']), { code: 'no_work' });
 });
