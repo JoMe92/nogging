@@ -1,0 +1,78 @@
+/* The changes reader: layout only. Paths wrap, and each file's diff scrolls inside its own box in
+   both directions, so a phone at 360 CSS pixels never scrolls the page sideways. */
+
+.diff-reader {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.diff-source,
+.diff-old-path {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.diff-file-list {
+  padding-left: var(--space-4);
+}
+
+.diff-file-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.diff-file-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
+.diff-counts,
+.diff-status {
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.diff-file {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-4);
+}
+
+.diff-file-title {
+  overflow-wrap: anywhere;
+}
+
+.diff-box {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2);
+  white-space: pre;
+  overflow-wrap: normal;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--font-mono);
+}
+
+.diff-line {
+  display: inline;
+}
+
+.diff-add {
+  color: var(--success-text);
+}
+
+.diff-del {
+  color: var(--danger-text);
+}
+
+.diff-hunk,
+.diff-meta {
+  color: var(--text-2);
+}

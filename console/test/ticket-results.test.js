@@ -118,3 +118,95 @@ test('a check view that is missing or odd never breaks the row', () => {
   assert.equal(odd.handoff.label, 'Hand-off incomplete');
   assert.equal(resultsPanel({ results: { beads: [{ bead_id: 'SPEC-a1' }] } }).rows[0].checks, null, 'an older nogg without checks');
 });
+
+// TASK-CAX-005: the changes reader at #/ticket/<id>/changes/<bead>.
+const { changesHref, diffModel, lineClass, shortCommit } = await import('../web/diff-reader.js');
+const { changesNodes } = await import('../web/views/changes.js');
+const diffExample = JSON.parse(readFileSync(join(REPO_DIR, 'schemas/console-api/v1/examples/diff.json'), 'utf8')).data;
+
+test('each result row links to its changes', () => {
+  const nodes = all(resultsSection(example));
+  const links = nodes.filter((n) => n.tag === 'a' && 'data-changes-link' in n.attrs);
+  assert.deepEqual(links.map((n) => n.attrs.href), example.results.beads.map((bead) => `#/ticket/SPEC-ab12/changes/${bead.bead_id}`));
+  assert.equal(links[0].children[0].text, 'Änderungen ansehen');
+  assert.equal(changesHref('SPEC-a1', '../x'), null);
+  assert.equal(changesHref('a/b', 'SPEC-a1'), null);
+});
+
+test('the diff model classes each line, keeps markup as text and gives binary and hidden files no text', () => {
+  const model = diffModel(diffExample);
+  assert.equal(model.source, 'Branch feat/board-filters gegen develop, Stand 89abcde');
+  const [code, secret, binary] = model.files;
+  assert.equal(code.counts, '+2 −1');
+  assert.equal(code.statusLabel, 'geändert');
+  assert.deepEqual(code.lines.map((line) => line.cls), ['meta', 'meta', 'meta', 'hunk', 'ctx', 'del', 'add', 'add']);
+  assert.deepEqual(Object.keys(code.lines[0]).sort(), ['cls', 'text']);
+  assert.deepEqual([secret.lines, secret.counts, secret.note], [[], '+1 −0', 'Inhalt verborgen (sensibler Pfad)']);
+  assert.deepEqual([binary.lines, binary.counts, binary.note], [[], 'binär', 'Binärdatei, Inhalt nicht gezeigt']);
+  const hostile = diffModel({ bead: 'SPEC-x', source: { kind: 'commits', head: 'f'.repeat(40) },
+    files: [{ path: 'a.html', status: 'added', added: 1, removed: 0, text: '+<img src=x onerror=alert(1)>\n', binary: false, hidden: true }] });
+  assert.equal(hostile.source, 'Commits mit [SPEC-x] auf develop, Stand fffffff');
+  assert.deepEqual(hostile.files[0].lines, [], 'a hidden file carries no text even when the answer has some');
+  const shown = ({ bead: 'SPEC-x', files: [{ path: 'a.html', status: 'added', added: 1, removed: 0, text: '+<img src=x onerror=alert(1)>\n' }] });
+  const nodes = changesNodes(shown, 'SPEC-t1').flatMap((node) => all(node));
+  assert.ok(!nodes.some((n) => n.tag === 'img'));
+  const line = nodes.find((n) => n.attrs?.class === 'diff-line diff-add');
+  assert.equal(line.children[0].tag, '#text');
+  assert.equal(line.children[0].text, '+<img src=x onerror=alert(1)>');
+  assert.equal(lineClass('+++ b/x'), 'meta');
+  assert.equal(lineClass('--- a/x'), 'meta');
+  assert.equal(shortCommit('nope'), null);
+});
+
+test('the phone page lists the files and scrolls a diff inside its box at 360 × 800', () => {
+  const nodes = changesNodes(diffExample, 'SPEC-ab12').flatMap((node) => all(node));
+  const entries = nodes.filter((n) => n.attrs?.class === 'diff-file-link');
+  assert.deepEqual(entries.map((n) => n.children[0].text), ['console/web/board.js', '.env.local', 'docs/logo.png']);
+  assert.deepEqual(entries.map((n) => n.attrs['data-diff-target']), ['diff-file-0', 'diff-file-1', 'diff-file-2']);
+  assert.ok(nodes.some((n) => n.text === '+2 −1'));
+  const boxes = nodes.filter((n) => n.tag === 'pre');
+  assert.equal(boxes.length, 1, 'only the shown file has a diff box');
+  assert.equal(boxes[0].attrs.class, 'diff-box');
+  assert.ok(nodes.some((n) => n.attrs?.['data-diff-head'] === '89abcde'), 'the page names the head commit');
+  const css = readFileSync(join(REPO_DIR, 'console/web/views/changes.css'), 'utf8');
+  const box = /\.diff-box\s*\{([^}]*)\}/.exec(css)[1];
+  assert.match(box, /overflow:\s*auto/, 'the diff scrolls inside its box');
+  assert.match(box, /max-height:/);
+  assert.match(box, /max-width:\s*100%/);
+  assert.match(box, /min-width:\s*0/);
+  assert.match(box, /white-space:\s*pre;/);
+  assert.match(css, /\.diff-reader\s*\{[^}]*overflow-wrap:\s*anywhere/, 'paths wrap');
+  assert.ok(!/(?:^|[^-])(?:min-)?width:\s*(?:[4-9]\d{2}|\d{4,})px/.test(css), 'no width wider than a 360 px phone');
+  const html = readFileSync(join(REPO_DIR, 'console/web/index.html'), 'utf8');
+  assert.match(html, /href="\/views\/changes\.css"/);
+});
+
+test('the diff route checks the Bead id before any process and maps the error codes', async () => {
+  const { default: diffRoute } = await import('../server/routes/diff.js');
+  const calls = [];
+  const nogg = { call: async (verb, args) => {
+    calls.push([verb, ...args]);
+    if (args[0] === 'SPEC-none') throw Object.assign(new Error('x'), { code: 'no_work' });
+    if (args[0] === 'SPEC-boom') throw Object.assign(new Error('x'), { code: 'git_failed' });
+    return { bead: args[0], files: [] };
+  } };
+  const answers = [];
+  const run = async (path) => {
+    const params = diffRoute.match(path);
+    await diffRoute.handle({ params, deps: { nogg }, req: { method: 'GET' }, sendJson: (status, body) => answers.push({ status, body }) });
+    return answers.at(-1);
+  };
+  const ok = await run('/api/v1/diffs/SPEC-ab12');
+  assert.equal(ok.status, 200);
+  assert.ok(ok.body.fetched_at);
+  for (const bad of ['/api/v1/diffs/..%2Fx', '/api/v1/diffs/%E0', '/api/v1/diffs/-x', '/api/v1/diffs/a%2Fb']) {
+    const answer = await run(bad);
+    assert.deepEqual([answer.status, answer.body.error.code], [404, 'invalid_bead'], bad);
+  }
+  assert.deepEqual([(await run('/api/v1/diffs/SPEC-none')).body.error.code, answers.at(-1).status], ['no_work', 404]);
+  assert.deepEqual([(await run('/api/v1/diffs/SPEC-boom')).body.error.code, answers.at(-1).status], ['source_error', 502]);
+  assert.deepEqual(calls, [['diff', 'SPEC-ab12'], ['diff', 'SPEC-none'], ['diff', 'SPEC-boom']]);
+  assert.equal(diffRoute.match('/api/v1/diffs/a/b'), null);
+  assert.equal(diffRoute.auth, true);
+  assert.deepEqual(diffRoute.methods, ['GET', 'HEAD']);
+});
