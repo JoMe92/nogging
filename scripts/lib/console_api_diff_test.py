@@ -305,6 +305,62 @@ class DiffTest(unittest.TestCase):
                              [("ok.txt", True, "", 1)], fault)
             self.check_schema(data)
 
+    def hidden_of(self, data, path):
+        entry = {f["path"]: f for f in data["files"]}[path]
+        return entry["hidden"], entry["text"]
+
+    def test_a_copied_credential_file_stays_hidden_on_the_branch_and_after_the_merge(self):
+        secret = "password=hunter2-not-a-pattern"
+        self.branch_history([({"credentials.json": secret + "\n"}, []), ({"settings.json": secret + "\n"}, [])])
+        data = diff.diff_data(BEAD, self.repo.sources("feat/x"))
+        self.assertEqual(self.hidden_of(data, "settings.json"), (True, ""))
+        self.assertNotIn(secret, json.dumps(data))
+        # A copy of a sensitive file develop already holds, read from the token commits.
+        self.repo.write(".env", secret + "\nA=1\n")
+        self.repo.commit("chore: env")
+        self.repo.write("copy.txt", secret + "\nA=1\n")
+        self.repo.commit(f"feat: copy [{BEAD}]")
+        data = diff.diff_data(BEAD, self.repo.sources())
+        self.assertEqual(self.hidden_of(data, "copy.txt"), (True, ""))
+
+    def test_a_rewritten_rename_git_does_not_pair_stays_hidden(self):
+        old = "".join(f"SECRET_{i}=v{i}\n" for i in range(10))
+        new = "".join(f"other line {i}\n" for i in range(10))
+        self.repo.write(".env", old)
+        self.repo.commit("chore: env")
+        self.repo.run("checkout", "-q", "-b", "feat/x")
+        self.repo.run("rm", "-q", ".env")
+        self.repo.write("plain.txt", new)
+        self.repo.commit(f"feat: rewrite [{BEAD}]")
+        self.repo.run("checkout", "-q", "develop")
+        self.assertEqual(self.hidden_of(diff.diff_data(BEAD, self.repo.sources("feat/x")), "plain.txt"), (True, ""))
+        self.repo.run("merge", "-q", "--ff-only", "feat/x")
+        self.repo.run("branch", "-q", "-D", "feat/x")
+        self.assertEqual(self.hidden_of(diff.diff_data(BEAD, self.repo.sources()), "plain.txt"), (True, ""))
+
+    def test_a_rename_made_inside_a_merge_commit_stays_hidden(self):
+        self.branch_history([({".env": "K=v\n"}, [])])
+        self.repo.run("checkout", "-q", "-b", "side", "feat/x")
+        self.repo.write("side.txt", "s\n")
+        self.repo.commit("chore: side")
+        self.repo.run("checkout", "-q", "feat/x")
+        self.repo.run("merge", "-q", "--no-ff", "--no-commit", "side")
+        self.repo.run("mv", ".env", "plain.txt")
+        self.repo.commit(f"Merge side [{BEAD}]")
+        self.repo.run("checkout", "-q", "develop")
+        self.assertEqual(self.hidden_of(diff.diff_data(BEAD, self.repo.sources("feat/x")), "plain.txt"), (True, ""))
+
+    def test_an_unparsable_or_cut_history_record_hides_the_files(self):
+        self.branch_history([({"ok.txt": "fine\n"}, [])])
+        real = self.repo.git
+        sha = b"a" * 40
+        for out in (sha + b"\0\nR100\0only-one-name", sha + b"\0\nR100\0a\0", sha + b"\0\nnot a status\0x\0"):
+            def git(args, limit, out=out):
+                return out if args[0] == "log" and "--name-status" in args else real(args, limit)
+            src = self.repo.sources("feat/x")
+            src.git = git
+            self.assertEqual(self.hidden_of(diff.diff_data(BEAD, src), "ok.txt"), (True, ""), out)
+
     def test_the_token_commit_read_reads_no_branch_history(self):
         self.repo.write("a.txt", "a\n")
         self.repo.commit(f"feat: a [{BEAD}]")

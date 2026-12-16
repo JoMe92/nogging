@@ -43,7 +43,10 @@ SENSITIVE_NAMES = (".env*", "*.pem", "*.key", "id_*", "credentials.json", ".npmr
 SENSITIVE_DIRS = (".nogging/state/", ".beads/")
 STATUS = {"A": "added", "C": "added", "D": "deleted", "M": "modified", "T": "modified", "R": "renamed"}
 # Options every diff call carries: no colour, no external diff or textconv driver, renames found.
-DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M")
+# Renames and copies (also from unchanged files) are found down to 10% similarity, so a file built
+# from a sensitive one keeps that name; a pair Git still misses is caught by the per-commit join.
+DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M10%", "-C10%", "--find-copies-harder")
+STATUS_CODE = re.compile(r"^[ACDMRTUXB][0-9]{0,3}$")
 
 
 class InvalidBead(Exception):
@@ -95,7 +98,7 @@ def parse_changes(name_status: bytes, numstat: bytes) -> list[dict[str, Any]]:
         else:
             old, path = None, items[i + 1]
             i += 2
-        files.append({"path": path, "old_path": old if code == "R" else None,
+        files.append({"path": path, "old_path": old if code == "R" else None, "source": old,
                       "status": STATUS.get(code, "modified"), "added": None, "removed": None, "binary": False})
     counts, parts, j = {}, numstat.decode("utf-8", errors="replace").split("\0"), 0
     while j < len(parts) and parts[j]:
@@ -115,19 +118,31 @@ def parse_changes(name_status: bytes, numstat: bytes) -> list[dict[str, Any]]:
     return files
 
 
+def _join(groups: dict[str, set[str]], names: set[str]) -> None:
+    group = set(names)
+    for name in names:
+        group |= groups.get(name, set())
+    for name in group:
+        groups[name] = group
+
+
 def branch_names(src: DiffSources, base: str, head: str) -> dict[str, set[str]] | None:
-    """Every name a file had in the branch's commits, keyed by each name (rename edges joined), or
-    None when that history could not be read whole: the read failed, filled its byte limit or
-    reached `TOKEN_COMMITS` commits."""
+    """Every name a file had in the branch's commits, keyed by each name, or None when that history
+    could not be read whole: the read failed, filled its byte limit, held a record it could not
+    parse or reached `TOKEN_COMMITS` commits. A rename or copy joins its two names; a commit's
+    deleted sensitive files and its added files are joined too, so a rename Git did not pair still
+    links. Merge commits are read against each parent (`-m`)."""
     limit = 4 << 20
     try:
-        out = src.git(["log", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--name-status", "-z",
-                       "--format=%H", f"-n{TOKEN_COMMITS}", "--end-of-options", f"{base}..{head}"], limit)
+        out = src.git(["log", *DIFF[1:], "-m", "--name-status", "-z", "--format=%H",
+                       f"-n{TOKEN_COMMITS}", "--end-of-options", f"{base}..{head}"], limit)
     except RuntimeError:
         return None
     if len(out) >= limit:
         return None
     groups: dict[str, set[str]] = {}
+    gone: set[str] = set()   # the sensitive names the commit being read deletes
+    added: set[str] = set()  # and the names it adds
     commits, items, i = 0, out.decode("utf-8", errors="replace").split("\0"), 0
     while i < len(items):
         item = items[i].lstrip("\n")
@@ -136,17 +151,24 @@ def branch_names(src: DiffSources, base: str, head: str) -> dict[str, set[str]] 
             continue
         if COMMIT.fullmatch(item):
             commits += 1
+            if gone:
+                _join(groups, gone | added)
+            gone, added = set(), set()
             continue
+        if not STATUS_CODE.fullmatch(item):
+            return None
         width = 2 if item[:1] in ("R", "C") else 1
         names = items[i:i + width]
         i += width
-        if len(names) < width:
+        if len(names) < width or not all(names):
             return None
-        group = set(names)
-        for name in names:
-            group |= groups.get(name, set())
-        for name in group:
-            groups[name] = group
+        _join(groups, set(names))
+        if item[:1] == "A":
+            added.add(names[0])
+        elif item[:1] == "D" and sensitive(names[0]):
+            gone.add(names[0])
+    if gone:
+        _join(groups, gone | added)
     return None if commits >= TOKEN_COMMITS else groups
 
 
@@ -203,14 +225,18 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
         listing = [*DIFF, "-z", "--end-of-options", old, new]
         changes = parse_changes(src.git([*listing[:-3], "--name-status", *listing[-3:]], 4 << 20),
                                 src.git([*listing[:-3], "--numstat", *listing[-3:]], 4 << 20))
+        # A sensitive file deleted where another is added may be an unpaired rename: the added hide.
+        lost = any(c["status"] == "deleted" and sensitive(c["path"]) for c in changes)
         for item in changes:
-            item["pairs"] = [(old, new, item["old_path"])]
+            item["pairs"] = [(old, new, item.pop("source"))]
+            item["linked"] = lost and item["status"] == "added"
             seen = merged.get(item["path"])
             if seen is None:
                 merged[item["path"]] = item
                 continue
             # Every pair keeps its own old path, so a later rename from a sensitive file still hides.
-            seen["pairs"].append((old, new, item["old_path"]))
+            seen["pairs"].extend(item["pairs"])
+            seen["linked"] = seen["linked"] or item["linked"]
             seen["old_path"] = seen["old_path"] or item["old_path"]
             seen["binary"] = seen["binary"] or item["binary"]
             if not (seen["status"] == "added" and item["status"] != "deleted"):
@@ -227,7 +253,7 @@ def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:
     budget, files, truncated = ANSWER_BYTES, [], len(ordered) > MAX_FILES
     deadline = src.clock() + READ_SECONDS
     for item in ordered[:MAX_FILES]:
-        hidden = (history is None or sensitive(item["path"])
+        hidden = (history is None or item["linked"] or sensitive(item["path"])
                   or any(prior and sensitive(prior) for _o, _n, prior in item["pairs"])
                   or any(sensitive(name) for name in history.get(item["path"], ())))
         text, cut, lines = "", False, 0
