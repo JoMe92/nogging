@@ -9,6 +9,24 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.37.0] - 2026-12-16
+
+### Added
+
+- The Console shows a sent text as a pending owner message at the transcript end and hands started, queued and unverified sends to the transcript. (CPX-007)
+- The Console chat appends new messages instead of rebuilding the list. (CPX-008)
+
+### Changed
+
+- The config docs advise a role mailbox for the push contact instead of a literal address.
+
+### Fixed
+
+- Session emit, signal, completion check, `session_store` and `launch_scope` refuse a malformed `NOGG_SESSION_NAME` before using it in a path. (AIJ-004)
+- Console chat headings and table separators parse in linear time, also on CR and Unicode line separators. (AIJ-002)
+- Console harness-tag rows are classified by a linear forward scan. (AIJ-001)
+- The Console push contact requires a host and is checked again before signing.
+
 ## [3.36.0] - 2026-12-16
 
 ### Added
