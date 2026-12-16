@@ -289,5 +289,11 @@ expect "$(call "$eport" "$ejar" POST /api/v1/planner/owner/enrol '{"label":"Phon
 expect "$(call "$eport" "$ejar" GET /api/v1/planner/owner/notifications)" 503 "notifications off: status unavailable"
 expect "$(call "$eport" "$ejar" POST /api/v1/planner/owner/notifications/subscribe '{"endpoint":"https://fcm.googleapis.com/x","kind":"all"}')" 503 "notifications off: subscribe unavailable"
 [[ -z "$(find "$echo_repo" -name vapid.json)" ]] || { echo "FAIL - a VAPID key was made while notifications are off" >&2; exit 1; }
+got="$(call "$eport" "$ejar" POST /api/v1/planner/drafts '{"title":"Hidden \u202ebidi\udb40\udc41 tag"}')"
+expect "$got" 201 "a draft whose title holds a bidi override and a tag character"
+[[ "$(field "$got" 'd.draft.title')" == "Hidden bidi tag" ]]
+got="$(call "$eport" "$ejar" GET /api/v1/planner/drafts)"
+[[ "$(field "$got" '/[\u202e\u{e0041}]/u.test(JSON.stringify(d))')" == false ]]
 stop_console
 echo "ok   - planner owner: with notifications off every notification route answers unavailable"
+echo "ok   - planner owner: a draft title reaches the owner without a bidi override or a tag character"

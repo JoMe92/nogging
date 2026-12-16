@@ -675,5 +675,16 @@ class ReworkGate(unittest.TestCase):
         self.assertEqual(caught.exception.code, "bad_grant")
 
 
+class ReworkTitleHiddenCharsTest(unittest.TestCase):
+    """TASK-AIX-001: the rework title removes through scripts/lib/hidden_chars.py."""
+
+    def test_the_rework_title_holds_no_hidden_character(self):
+        title = review.rework_title("SPEC-ab12", "Fix\u2028the\u2029board\u202e\u200b\ufeff\U000E0041 now")
+        self.assertEqual(title, "Rework for SPEC-ab12: Fix the board now")
+        for char in ("\u2028", "\u2029", "\u202e", "\u200b", "\ufeff", "\U000E0041"):
+            self.assertNotIn(char, review.rework_title("SPEC-ab12", f"a{char}b"))
+        self.assertEqual(review.rework_title("SPEC-ab12", "Plain title"), "Rework for SPEC-ab12: Plain title")
+
+
 if __name__ == "__main__":
     unittest.main()

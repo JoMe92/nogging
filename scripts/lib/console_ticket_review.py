@@ -31,6 +31,7 @@ from typing import Any, Callable
 
 import console_api_tickets as tickets
 import console_ticket as ct
+import hidden_chars
 from console_ticket_board import check_key, checked_write, private_body_file
 from console_ticket_grants import BEAD_ID, GateRefused
 
@@ -300,7 +301,7 @@ class ReworkEffects:
 def rework_title(ticket: str, title: Any) -> str:
     """"Rework for <ticket>: <ticket title, one line, cut to 80 characters>"."""
     text = " ".join(title.split()) if isinstance(title, str) else ""
-    text = "".join(char for char in text if unicodedata.category(char) not in ("Cc", "Cf")).strip()
+    text = hidden_chars.clean(text).strip()
     return f"Rework for {ticket}: {text[:REWORK_TITLE_LIMIT].rstrip() or '(no title)'}"
 
 
