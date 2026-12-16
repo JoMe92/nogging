@@ -9,6 +9,21 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.33.0] - 2026-12-16
+
+### Changed
+
+- `nogg doctor` and its diagnostics move from `scripts/nogg` into `scripts/lib/doctor_cli.py`, loaded only when doctor, audit or validate's report runs; a missing module is named. (AID-003)
+- The write guard resolves canonical state with at most three Git processes, and the CLI imports `urllib.request` only for the GitHub App request. (AID-005)
+- The waiting record builds its live keys only past its bound and on dismiss. (AID-006)
+
+### Fixed
+
+- The composer drops a spent dictation grant and offers the step-up again; a grant covers one recognized utterance. (AID-001)
+- The Console API's diff read stops Git at its bound, and the bounded reader keeps only a bounded part of stderr. (AID-002)
+- A live redraw keeps the release disclosure open. (AID-004)
+- A chat send without an owner cookie names the enrol fix; `owner_required` and `login_required` have their own reply text.
+
 ## [3.32.0] - 2026-12-16
 
 ### Changed
