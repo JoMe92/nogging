@@ -894,11 +894,15 @@ import { extname, join } from 'node:path';
 const base = process.argv[2];
 const get = (path) => fetch(new URL(path, base));
 const html = await (await get('/')).text();
-const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+const loaded = [...html.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+// TASK-CERCHAT-002: a stamped page loads its scripts and styles under its build's /b/<id>/ prefix.
+const prefix = html.match(/<meta name="nogging-console-build" content="([0-9a-f]{12})">/)?.[1];
+if (!prefix || !loaded.every((url) => url.startsWith(`/b/${prefix}/`))) throw new Error('the page does not load its build-scoped assets');
+const assets = loaded.map((url) => url.slice(`/b/${prefix}`.length));
 if (!assets.includes('/views/cockpit.js')) throw new Error('the shell does not load the Cockpit view');
 const requiredAssets = ['/app.js', '/shell.js', '/router.js', '/views/chat.js', '/views/planner.js', '/css/shell.css'];
 if (!requiredAssets.every((asset) => assets.includes(asset))) throw new Error('the packed shell omits a Chat/Devices asset');
-for (const asset of assets) {
+for (const asset of [...loaded, ...assets]) {
   const answer = await get(asset);
   if (answer.status !== 200) throw new Error(`GET ${asset} answered ${answer.status}`);
 }

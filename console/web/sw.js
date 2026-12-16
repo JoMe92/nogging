@@ -1,6 +1,6 @@
 // The Console's service worker (console-agentic-ux Decision 9). It keeps only the static shell of
 // the build that is running, so the app opens without a network and then says the Console cannot
-// be reached. The server writes the build id and the shell list in at start
+// be reached; online, the server always answers first. The server writes the build id and the shell list in at start
 // (server/offline-shell.js); nothing under /api/, the login or any answer is ever cached, and a
 // new build drops the caches of the earlier ones.
 const BUILD = '__NOGGING_BUILD__';
@@ -28,10 +28,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(request).catch(() => caches.match('/index.html', { cacheName: CACHE })));
     return;
   }
-  // Only a file of the list is answered from the cache; everything else, the API included, goes
-  // to the network and is never stored.
+  // Only a file of the list is ever answered from the cache; everything else, the API included,
+  // goes to the network and is never stored. TASK-CERCHAT-002: a shell file is asked of the server
+  // first as well (revalidated, past the HTTP cache), so after a restart an online page never gets
+  // this worker's older copy; the cache of this one build answers only when the network fails.
   if (!SHELL.includes(url.pathname)) return;
-  event.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit || fetch(request)));
+  event.respondWith(fetch(request, { cache: 'no-cache' })
+    .catch(() => caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit || Promise.reject(new TypeError('offline')))));
 });
 
 // Notifications (console-agentic-ux Decision 10). A push carries no payload: the worker asks the

@@ -372,7 +372,7 @@ composer, and no other page (a session detail, the planner chat) has one.
 
 1. The composer is ready when this browser has a valid Console login on an enrolled or paired
    device (see Devices). A chat send needs **no terminal code**: the per-message
-   step-up was removed for chat sends only. Dictation and every other privileged action keep their
+   step-up was removed for chat sends and for dictation. Every other privileged action keeps its
    step-up.
 2. Type the message: plain text, at most 4096 bytes. The clear control (**×**) empties the row.
    A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
@@ -425,20 +425,16 @@ Console's single-use grant file (mode 0600, removed after the call) holds the ta
 length, the SHA-256 and the idempotency key, never the text, and `nogg` refuses a grant that holds
 it. Input that is missing (`text_required`), larger than 4096 bytes (`too_long`), not UTF-8 or
 different from the confirmed length and SHA-256 (`bad_grant`) is refused before delivery. The text
-is never put in a command argument, an environment variable, a Console log or a session event. The audit (`audit.jsonl`) records each dictation step-up and each send with the time, a session
+is never put in a command argument, an environment variable, a Console log or a session event. The audit (`audit.jsonl`) records each send with the time, a session
 hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
 ### Dictating a message
 
-Inside the composer, and only there, dictation still needs a step-up: **Dictate with a code…** asks
-you to run `./scripts/nogg console login` at your own terminal and paste the fresh code or link.
-The Console redeems it through `POST /api/v1/planner/chat-send/step-up` for a grant that lives three
-minutes in its memory, bound to this browser session, enrolled device and origin, and covers one
-recognized utterance: once text is recognized, or the server refuses the grant as spent, the
-composer offers **Dictate with a code…** again and keeps your draft. A failed recognition keeps the
-grant. A send or cancel also ends it. Then **Dictate** records one
+Inside the composer, and only there, dictation needs **no terminal code** (console-chat-voice-direct):
+a valid Console login on an enrolled, unrevoked device is enough, the same identity check as a
+chat send. The microphone sits in the composer row; **Dictate** records one
 German utterance. Nothing listens before you press it: the browser asks for microphone permission,
 **Stop and recognize** ends the utterance and **Cancel dictation** discards it. The recognized
 text is appended to the draft; edit it, then send it with **Send…** and its ordinary
@@ -447,9 +443,9 @@ failed recognition leaves the draft exactly as it was and tells you to dictate a
 
 The audio is captured as 16 kHz mono 16-bit PCM, kept only in page memory (at most 30 s) and
 posted once to `POST /api/v1/planner/chat-voice/dictate` with the CSRF token, the same-origin
-request, the enrolled device's cookie and the live step-up grant, which a successful transcription
-spends (one step-up, one utterance; a failed recognition leaves it for a retry within its three
-minutes). The Console writes it to a private temporary directory, runs the local recognizer
+request and the enrolled device's owner cookie; a missing or expired login, an absent, ambiguous or
+revoked device, a wrong CSRF token or a foreign origin is refused before any recognizer runs. One
+dictation runs at a time per Console. The Console writes it to a private temporary directory, runs the local recognizer
 on it once (20 s limit, argument vector only, no shell), and removes the directory in every
 outcome. Neither audio nor recognized text is logged, audited or stored; the browser zeroes its
 copy afterwards.

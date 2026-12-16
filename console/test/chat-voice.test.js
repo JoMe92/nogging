@@ -11,12 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseVoiceBody, readVoiceConfig, recognizeLocally, sweepVoiceTemp, voiceStatus,
+  MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseConsentBody, parseVoiceBody, readVoiceConfig, recognizeLocally, sweepVoiceTemp, voiceStatus,
 } from '../server/chat-voice.js';
 import { STEP_UP_TTL_MS, createStepUps } from '../server/chat-send.js';
 import { createRecognizerRunner } from '../server/nogg-client.js';
 import { utimesSync } from 'node:fs';
-import { createLoginCode } from '../server/login-codes.js';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
@@ -89,7 +88,7 @@ test('cloud recognition exists only with the Product Owner enablement, a named p
 });
 
 test('a dictation body is bounded PCM and a local request carries no consent', () => {
-  const body = (over) => Buffer.from(JSON.stringify({ step_up: 's', audio: Buffer.alloc(8).toString('base64'), via: 'local', ...over }));
+  const body = (over) => Buffer.from(JSON.stringify({ audio: Buffer.alloc(8).toString('base64'), via: 'local', ...over }));
   assert.equal(parseVoiceBody(body({})).ok, true);
   assert.equal(parseVoiceBody(body({ via: 'elsewhere' })).code, 'bad_request');
   assert.equal(parseVoiceBody(body({ consent: 'x' })).code, 'bad_request');
@@ -97,6 +96,12 @@ test('a dictation body is bounded PCM and a local request carries no consent', (
   assert.equal(parseVoiceBody(body({ audio: Buffer.alloc(MAX_AUDIO_BYTES + 2).toString('base64') })).code, 'too_long');
   assert.equal(parseVoiceBody(body({ text: 'x' })).code, 'bad_request');
   assert.equal(parseVoiceBody(body({ via: 'cloud', consent: 'P' })).consent, 'P');
+  // TASK-CVD-001: dictation takes no terminal step-up; a step_up key is an unknown key.
+  assert.equal(parseVoiceBody(body({ step_up: 's' })).code, 'bad_request');
+  assert.equal(parseVoiceBody(body({ via: 'cloud', consent: 'P', step_up: 's' })).code, 'bad_request');
+  assert.equal('stepUp' in parseVoiceBody(body({})), false);
+  assert.deepEqual(parseConsentBody(Buffer.from(JSON.stringify({ provider: 'P' }))), { ok: true, provider: 'P' });
+  assert.equal(parseConsentBody(Buffer.from(JSON.stringify({ step_up: 's', provider: 'P' }))).code, 'bad_request');
   assert.equal(draftText('Hallo\u202e Welt\u0000!'), 'Hallo Welt !');
 });
 
@@ -195,7 +200,7 @@ test('the cloud fallback names the provider and asks per utterance; declining se
   let draft = 'Schon da';
   let answerConsent = false;
   const control = createDictateControl({
-    stepUp: () => 'g', getDraft: () => draft, setDraft: (v) => { draft = v; },
+    getDraft: () => draft, setDraft: (v) => { draft = v; },
     status: { local: { available: false, reason: 'gate_not_passed' }, cloud: { available: true, provider: 'Example STT' } },
     post: async (path, body) => { posts.push({ path, ...body });
       return { status: 200, body: path.endsWith('/consent') ? { consent: 'n'.repeat(64) } : { text: 'aus der Cloud' } }; },
@@ -211,9 +216,9 @@ test('the cloud fallback names the provider and asks per utterance; declining se
   await click(findAll(control.node, hasCls('chat-voice-start'))[0]);
   await click(findAll(control.node, hasCls('chat-voice-stop'))[0]);
   assert.equal(confirms.length, 2, 'consent is asked again for the next utterance');
-  assert.deepEqual(posts[0], { path: '/api/v1/planner/chat-voice/consent', step_up: 'g', provider: 'Example STT' },
-    'the consent is first exchanged for a one-time nonce, without audio');
-  assert.deepEqual(Object.keys(posts[1]).sort(), ['audio', 'consent', 'path', 'step_up', 'via']);
+  assert.deepEqual(posts[0], { path: '/api/v1/planner/chat-voice/consent', provider: 'Example STT' },
+    'the consent is first exchanged for a one-time nonce, without audio or step-up');
+  assert.deepEqual(Object.keys(posts[1]).sort(), ['audio', 'consent', 'path', 'via']);
   assert.equal(posts[1].via, 'cloud');
   assert.equal(posts[1].consent, 'n'.repeat(64), 'the dictation carries the nonce, not the provider name');
   assert.equal(draft, 'Schon da aus der Cloud');
@@ -222,6 +227,7 @@ test('the cloud fallback names the provider and asks per utterance; declining se
 // --- medium: the composer against a real server ------------------------------------------------
 
 async function startConsole({ voice, cloudCalls, recognize = undefined }) {
+  const localCalls = [];
   const root = scratch();
   const stateDir = join(root, '.nogging', 'state', 'console');
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -234,14 +240,16 @@ async function startConsole({ voice, cloudCalls, recognize = undefined }) {
     address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [chatSendRoute, chatVoiceRoute, plannerRoute],
     deps: { stateDir, root, secrets: { current: () => SECRET }, nogg, now: () => NOW,
       recognizeInCloud: async () => { cloudCalls.push(1); return { ok: true, text: 'cloud' }; },
-      ...(recognize ? { recognizeLocally: recognize } : {}) },
+      recognizeLocally: async (...args) => { localCalls.push(1); return (recognize ?? recognizeLocally)(...args); } },
   });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
   const origin = `http://127.0.0.1:${port}`;
   let cookie = null;
+  const paths = [];
   const fetchAs = async (path, init = {}) => {
     if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: csrfToken(SECRET, 'sess-1') }) };
+    if (init.method === 'POST') paths.push(path);
     const answer = await fetch(origin + path, { ...init, headers: { ...(init.headers ?? {}), 'x-test-session': 'sess-1', origin,
       ...(init.method === 'POST' && !init.headers?.['X-Nogg-Csrf'] ? { 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, 'sess-1') } : {}),
       ...(cookie ? { cookie } : {}) } });
@@ -250,7 +258,14 @@ async function startConsole({ voice, cloudCalls, recognize = undefined }) {
     return answer;
   };
   assert.equal((await fetchAs('/api/v1/planner/owner/enrol', { method: 'POST', body: JSON.stringify({ label: 'Phone' }) })).status, 201);
-  return { stateDir, sends, fetchAs };
+  /** One POST with a chosen session, origin, CSRF token and cookie; null drops that header. */
+  const raw = async (path, body, { session = 'sess-1', from = origin, csrf = csrfToken(SECRET, session ?? 'none'), owner = cookie, base = origin } = {}) => {
+    const headers = { 'content-type': 'application/json', 'x-test-session': session, origin: from, 'x-nogg-csrf': csrf, cookie: owner };
+    for (const [k, v] of Object.entries(headers)) if (v === null) delete headers[k];
+    const answer = await fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: answer.status, body: await answer.json() };
+  };
+  return { stateDir, sends, fetchAs, raw, port, origin, paths, localCalls, get cookie() { return cookie; } };
 }
 
 async function composer(where, media, confirm = () => true) {
@@ -258,14 +273,12 @@ async function composer(where, media, confirm = () => true) {
     deps: { fetch: where.fetchAs, confirm, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', media } });
   assert.equal(flow.state, 'ready', 'the composer is drawn at once, with no Reply step');
   assert.equal(findAll(flow.node, hasCls('chat-reply-open')).length, 0, 'no Reply button');
-  await until(() => findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 'the dictation slot', { required: false });
-  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone before the step-up');
-  // TASK-CCC-004: a typed send needs no step-up; dictation still does, offered from the composer.
-  const unlock = findAll(flow.node, hasCls('chat-reply-voice-unlock'))[0];
-  if (unlock) await click(unlock);
-  const { code } = createLoginCode(where.stateDir, { now: () => NOW });
-  findAll(flow.node, hasCls('chat-reply-code'))[0].value = code;
-  await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+  // TASK-CVD-001: the microphone is offered directly; no code prompt, no step-up request.
+  await until(() => findAll(flow.node, hasCls('chat-voice')).length, 'the dictation slot', { required: false });
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 0, 'no code offer');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-code')).length, 0, 'no code prompt');
+  assert.equal(flow.state, 'ready', 'no step-up state');
+  assert.ok(!where.paths.includes('/api/v1/planner/chat-send/step-up'), 'no step-up request');
   return { flow, text: findAll(flow.node, (n) => n.tag === 'textarea')[0] };
 }
 
@@ -320,16 +333,15 @@ test('without an accepted recognizer the composer says so, and the server refuse
   const status = await (await where.fetchAs('/api/v1/planner/chat-voice/status')).json();
   assert.deepEqual(status, { local: { available: false, reason: 'gate_not_passed' }, cloud: { available: false } });
   const audio = Buffer.alloc(32).toString('base64');
-  const local = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  const local = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ audio, via: 'local' }) });
   assert.equal((await local.json()).error.code, 'local_unavailable');
   const cloud = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST',
-    body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'cloud', consent: 'Example STT' }) });
-  assert.equal((await cloud.json()).error.code, 'cloud_disabled');
-  const noGrant = await where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ audio, via: 'local' }) });
-  assert.equal((await noGrant.json()).error.code, 'step_up_required');
+    body: JSON.stringify({ audio, via: 'cloud', consent: 'Example STT' }) });
+  assert.equal((await cloud.json()).error.code, 'cloud_disabled', 'cloud is off by default');
   assert.deepEqual(cloudCalls, []);
+  assert.equal(where.localCalls.length, 0);
   assert.equal((await (await where.fetchAs('/api/v1/planner/chat-voice/consent', { method: 'POST',
-    body: JSON.stringify({ step_up: flow.stepUp, provider: 'Example STT' }) })).json()).error.code, 'cloud_disabled');
+    body: JSON.stringify({ provider: 'Example STT' }) })).json()).error.code, 'cloud_disabled');
   assert.ok(ROUTES.indexOf(chatVoiceRoute) < ROUTES.indexOf(plannerRoute), 'the voice route sits before the planner route');
 });
 
@@ -338,24 +350,85 @@ test('a cloud consent is a one-time nonce: the provider name is refused and a sp
   const cloudCalls = [];
   const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
   const where = await startConsole({ voice: { local: { ...fx.local, gate: { ...GATE, rtf: 1.273 } }, cloud }, cloudCalls });
-  const { flow } = await composer(where, stubMedia());
+  await composer(where, stubMedia());
   const audio = Buffer.alloc(32).toString('base64');
   const post = async (kind, body) => where.fetchAs(`/api/v1/planner/chat-voice/${kind}`, { method: 'POST', body: JSON.stringify(body) });
-  const dictate = (consent) => post('dictate', { step_up: flow.stepUp, audio, via: 'cloud', consent });
+  const dictate = (consent) => post('dictate', consent === undefined ? { audio, via: 'cloud' } : { audio, via: 'cloud', consent });
   assert.equal((await (await dictate('Example STT')).json()).error.code, 'consent_required', 'the provider name is no consent');
-  assert.equal((await (await post('consent', { provider: 'Example STT' })).json()).error.code, 'step_up_required');
-  assert.equal((await (await post('consent', { step_up: flow.stepUp, provider: 'Other' })).json()).error.code, 'wrong_provider');
-  const granted = await post('consent', { step_up: flow.stepUp, provider: 'Example STT' });
-  assert.equal(granted.status, 200);
+  assert.equal((await (await dictate()).json()).error.code, 'consent_required', 'a missing consent sends no audio');
+  assert.equal((await (await post('consent', { step_up: 'x', provider: 'Example STT' })).json()).error.code, 'bad_request', 'a consent takes no step-up');
+  assert.equal((await (await post('consent', { provider: 'Other' })).json()).error.code, 'wrong_provider');
+  const granted = await post('consent', { provider: 'Example STT' });
+  assert.equal(granted.status, 200, 'a cloud consent needs no grant');
   const { consent } = await granted.json();
   assert.match(consent, /^[0-9a-f]{64}$/);
-  assert.equal((await dictate(consent)).status, 200);
-  // SPEC-fmt6x: that utterance spent the step-up too; a fresh grant still cannot replay the consent.
-  const { code } = createLoginCode(where.stateDir, { now: () => NOW });
-  const next = await (await where.fetchAs('/api/v1/planner/chat-send/step-up', { method: 'POST', body: JSON.stringify({ code }) })).json();
-  const replay = await post('dictate', { step_up: next.step_up, audio, via: 'cloud', consent });
+  assert.equal((await (await post('dictate', { audio, via: 'cloud', consent, step_up: 'x' })).json()).error.code, 'bad_request',
+    'a step_up key is refused before the consent is spent');
+  const ok = await dictate(consent);
+  assert.equal(ok.status, 200, 'cloud dictation succeeds without a grant');
+  assert.equal((await ok.json()).text, 'cloud');
+  const replay = await dictate(consent);
   assert.equal((await replay.json()).error.code, 'consent_required', 'a spent consent is not replayed');
   assert.equal(cloudCalls.length, 1);
+  assert.equal(where.localCalls.length, 0, 'no fallback to the local recognizer');
+});
+
+// The server refuses a foreign host or origin before the route; the origin binding itself is in the small test above.
+test('TASK-CVD-001: a consent from another login session sends no audio and is spent', async () => {
+  const fx = fixture();
+  const cloudCalls = [];
+  const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
+  const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls });
+  const audio = Buffer.alloc(32).toString('base64');
+  const issue = async () => (await where.raw('/api/v1/planner/chat-voice/consent', { provider: 'Example STT' })).body.consent;
+  const other = await where.raw('/api/v1/planner/chat-voice/dictate', { audio, via: 'cloud', consent: await issue() }, { session: 'sess-2' });
+  assert.equal(other.body.error.code, 'consent_required', 'bound to its login session');
+  const moved = await issue();
+  await where.raw('/api/v1/planner/chat-voice/dictate', { audio, via: 'cloud', consent: moved }, { session: 'sess-2' });
+  assert.equal((await where.raw('/api/v1/planner/chat-voice/dictate', { audio, via: 'cloud', consent: moved })).body.error.code,
+    'consent_required', 'a refused nonce is spent');
+  assert.deepEqual(cloudCalls, [], 'no audio left the host');
+  assert.equal(where.localCalls.length, 0);
+});
+
+test('TASK-CVD-001: dictation and consent are refused before any recognizer without login, CSRF, own origin or one live enrolled device', async () => {
+  const fx = fixture();
+  const cloudCalls = [];
+  const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
+  const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls });
+  const audio = Buffer.alloc(32).toString('base64');
+  const local = { audio, via: 'local' };
+  const both = async (options, expected, what) => {
+    for (const [kind, body] of [['dictate', local], ['consent', { provider: 'Example STT' }]]) {
+      const answer = await where.raw(`/api/v1/planner/chat-voice/${kind}`, body, options);
+      assert.deepEqual([answer.status, answer.body.error?.code], expected, `${kind}: ${what}`);
+    }
+  };
+  await both({ session: null }, [401, 'login_required'], 'absent or expired login');
+  await both({ csrf: null }, [403, 'csrf_required'], 'no CSRF token');
+  await both({ csrf: csrfToken(SECRET, 'sess-other') }, [403, 'csrf_required'], 'another session\'s CSRF token');
+  await both({ from: 'http://evil.example' }, [403, 'wrong_origin'], 'a foreign origin');
+  await both({ from: null }, [403, 'origin_required'], 'no origin');
+  await both({ owner: null }, [403, 'owner_required'], 'no owner cookie');
+  // Two owners' keys at once are ambiguous, never a choice.
+  const stranger = await fetch(`${where.origin}/api/v1/planner/owner/enrol`, { method: 'POST', headers: { 'content-type': 'application/json',
+    'x-test-session': 'sess-9', origin: where.origin, 'x-nogg-csrf': csrfToken(SECRET, 'sess-9') }, body: JSON.stringify({ label: 'Other' }) });
+  assert.equal(stranger.status, 201);
+  const foreignKey = stranger.headers.get('set-cookie').split(';')[0].replace(`nogg-owner-${where.port}`, 'nogg-owner-1');
+  await both({ owner: `${where.cookie}; ${foreignKey}` }, [403, 'owner_required'], 'ambiguous owner cookies');
+  assert.equal(where.localCalls.length, 0, 'no recognizer ran for any refusal');
+  // The same requests succeed for the enrolled, logged-in owner ...
+  assert.equal((await where.raw('/api/v1/planner/chat-voice/dictate', local)).status, 200, 'local dictation without a grant');
+  assert.equal(where.localCalls.length, 1);
+  // ... until the device is revoked: its old cookie dictates nothing.
+  const kept = where.cookie;
+  const devices = await (await where.fetchAs('/api/v1/planner/owner/devices')).json();
+  const [device] = devices.devices;
+  assert.equal((await where.raw(`/api/v1/planner/owner/devices/${device.id}/revoke`, {})).status, 200);
+  await both({ owner: kept }, [403, 'owner_required'], 'a revoked device');
+  assert.equal(where.localCalls.length, 1, 'no recognizer ran for the revoked device');
+  assert.deepEqual(cloudCalls, []);
+  assert.equal(where.sends.length, 0, 'dictation never sends');
 });
 
 test('a consent nonce expires and is bound to its session, device, origin and provider', () => {
@@ -365,6 +438,11 @@ test('a consent nonce expires and is bound to its session, device, origin and pr
   const id = consents.issue(who);
   assert.equal(consents.consume(id, { ...who, device: 'x' }), false);
   assert.equal(consents.consume(id, who), false, 'a refused nonce is spent too');
+  for (const other of [{ sessionId: 'x' }, { origin: 'x' }, { provider: 'x' }]) {
+    const nonce = consents.issue(who);
+    assert.equal(consents.consume(nonce, { ...who, ...other }), false, JSON.stringify(other));
+    assert.equal(consents.consume(nonce, who), false, `${JSON.stringify(other)}: spent`);
+  }
   const late = consents.issue(who);
   at += 1000;
   assert.equal(consents.consume(late, who), false, 'expired');
@@ -378,9 +456,9 @@ test('one dictation at a time: a concurrent one is refused while the first is re
   const gate = new Promise((resolve) => { release = resolve; });
   const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [],
     recognize: async () => { await gate; return { ok: true, text: 'eins' }; } });
-  const { flow } = await composer(where, stubMedia());
+  await composer(where, stubMedia());
   const audio = Buffer.alloc(32).toString('base64');
-  const dictate = () => where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  const dictate = () => where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ audio, via: 'local' }) });
   const first = dictate();
   await new Promise((resolve) => setTimeout(resolve, 50));
   const second = await dictate();
@@ -388,9 +466,9 @@ test('one dictation at a time: a concurrent one is refused while the first is re
   assert.equal((await second.json()).error.code, 'voice_busy');
   release();
   assert.equal((await first).status, 200);
-  const reused = await dictate();
-  assert.equal(reused.status, 401, 'free again afterwards, but the grant was spent by the first utterance');
-  assert.equal((await reused.json()).error.code, 'step_up_required');
+  const next = await dictate();
+  assert.equal(next.status, 200, 'free again afterwards, and no grant to spend');
+  assert.equal((await next.json()).text, 'eins');
 });
 
 test('a recognizer timeout kills its whole process group', { skip: process.platform === 'win32' }, async () => {
@@ -424,7 +502,7 @@ test('stale voice temporary directories are swept at startup; fresh and foreign 
   assert.equal(sweepVoiceTemp({ tmp: join(tmp, 'missing') }), 0);
 });
 
-test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send route; the dictation grant ends with the message', async () => {
+test('TASK-CCU-006, TASK-CVD-001: a dictated draft goes only through the in-app confirmed send route; the microphone stays offered', async () => {
   const fx = fixture();
   const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [] });
   const confirms = [];
@@ -441,10 +519,13 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   assert.equal(flow.state, 'ready', 'after a send the composer row is back');
   assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'TASK-CPY-001: a started send is shown by the pending message, not a notice');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, '', 'the sent draft is cleared');
-  assert.equal(flow.stepUp, null, 'a dictation grant covers one message: the next dictation needs a fresh code');
-  await until(() => findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 'the dictation slot after a send');
-  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone after a send without a new step-up');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 1);
+  await until(() => findAll(flow.node, hasCls('chat-voice-start')).length, 'the microphone after a send');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 0, 'no code offer after a send');
+  await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, SPOKEN, 'the next dictation needs no code');
+  assert.equal(where.sends.length, 1, 'and sends nothing');
+  assert.ok(!where.paths.includes('/api/v1/planner/chat-send/step-up'));
   // A repeated request with the same key returns the first result and sends nothing again.
   const body = JSON.stringify({ idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: SPOKEN, confirmed: true, agent: 'claude', conversation: 'conv-1' });
   const repeat = await where.fetchAs('/api/v1/planner/chat-send/' + TARGET, { method: 'POST', body });
@@ -452,23 +533,23 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   assert.equal(where.sends.length, 1, 'the repeat reaches no agent');
 });
 
-test('SPEC-fmt6x: a successful transcription spends the step-up grant; a failed one keeps it; reuse is refused', async () => {
+// TASK-CVD-001 replaces the SPEC-fmt6x grant spending: there is no dictation grant left to spend.
+test('TASK-CVD-001: repeated dictations work without any grant; a step_up key is refused as bad_request before recognition', async () => {
   const fx = fixture();
   const answers = [{ ok: false, code: 'recognition_failed' }, { ok: true, text: 'eins' }, { ok: true, text: 'zwei' }];
   const where = await startConsole({ voice: { local: fx.local }, cloudCalls: [], recognize: async () => answers.shift() });
-  const { flow } = await composer(where, stubMedia());
   const audio = Buffer.alloc(32).toString('base64');
-  const dictate = () => where.fetchAs('/api/v1/planner/chat-voice/dictate', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, audio, via: 'local' }) });
+  const dictate = (over = {}) => where.raw('/api/v1/planner/chat-voice/dictate', { audio, via: 'local', ...over });
+  const stale = await dictate({ step_up: 'f'.repeat(64) });
+  assert.deepEqual([stale.status, stale.body.error.code], [400, 'bad_request'], 'an old client\'s step_up is refused');
+  assert.equal(answers.length, 3, 'the recognizer never ran for it');
   assert.equal((await dictate()).status, 502, 'a failed recognition');
-  const ok = await dictate();
-  assert.equal(ok.status, 200, 'the grant survived the failure for a retry');
-  assert.equal((await ok.json()).text, 'eins');
-  const again = await dictate();
-  assert.equal(again.status, 401, 'the same grant cannot dictate a second utterance');
-  assert.equal((await again.json()).error.code, 'step_up_required');
-  assert.equal(answers.length, 1, 'the recognizer never ran for the reused grant');
-  const consent = await where.fetchAs('/api/v1/planner/chat-voice/consent', { method: 'POST', body: JSON.stringify({ step_up: flow.stepUp, provider: 'Example STT' }) });
-  assert.equal(consent.status, 401, 'a spent grant unlocks no cloud consent either');
+  const first = await dictate();
+  assert.deepEqual([first.status, first.body.text], [200, 'eins'], 'a retry needs no grant');
+  const second = await dictate();
+  assert.deepEqual([second.status, second.body.text], [200, 'zwei'], 'nor does the next utterance');
+  assert.equal(where.localCalls.length, 3);
+  assert.equal(where.sends.length, 0, 'dictation never sends');
 });
 
 test('SPEC-fmt6x: the step-up TTL still bounds an unused grant', () => {
@@ -481,7 +562,7 @@ test('SPEC-fmt6x: the step-up TTL still bounds an unused grant', () => {
   assert.equal(ups.consume(id, who).reason, 'expired');
 });
 
-test('SPEC-fmt6x: the grant is taken while a dictation is in flight: a consent or a send meanwhile cannot use it', async () => {
+test('TASK-CVD-001: while a dictation is in flight a consent and a typed send still work; afterwards dictation is free again', async () => {
   const fx = fixture();
   let release;
   const results = [];
@@ -489,49 +570,62 @@ test('SPEC-fmt6x: the grant is taken while a dictation is in flight: a consent o
   const cloudCalls = [];
   const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls,
     recognize: async () => { await new Promise((resolve) => { release = resolve; }); return results.shift(); } });
-  const { flow } = await composer(where, stubMedia());
+  await composer(where, stubMedia());
   const audio = Buffer.alloc(32).toString('base64');
   const post = (kind, body) => where.fetchAs(`/api/v1/planner/chat-voice/${kind}`, { method: 'POST', body: JSON.stringify(body) });
   const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
 
-  // A failing dictation: while it runs the grant unlocks no consent; afterwards it is back.
+  // A failing dictation: a consent asked meanwhile is issued, but no cloud request follows by itself.
   results.push({ ok: false, code: 'recognition_failed' });
-  const failing = post('dictate', { step_up: flow.stepUp, audio, via: 'local' });
+  const failing = post('dictate', { audio, via: 'local' });
   await pause();
-  const during = await post('consent', { step_up: flow.stepUp, provider: 'Example STT' });
-  assert.equal(during.status, 401, 'no consent on a grant that is in flight');
+  const during = await post('consent', { provider: 'Example STT' });
+  assert.equal(during.status, 200, 'a consent needs no grant');
   const send = await where.fetchAs(`/api/v1/planner/chat-send/${encodeURIComponent(TARGET)}`, { method: 'POST',
     body: JSON.stringify({ idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', text: 'hallo', confirmed: true, agent: 'claude', conversation: 'conv-1' }) });
-  assert.equal(send.status, 200, 'a send needs no grant and leaves the in-flight one alone');
+  assert.equal(send.status, 200, 'a typed send needs no grant');
+  assert.equal(where.sends.length, 1, 'only the explicit send reached an agent');
   release();
   assert.equal((await failing).status, 502);
-  assert.equal((await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).status, 200, 'restored after the failure');
+  assert.equal(cloudCalls.length, 0, 'a failed local recognition never falls back to the cloud');
 
-  // A succeeding dictation: the consent asked meanwhile is refused and the grant stays spent.
-  results.push({ ok: true, text: 'eins' });
-  const winning = post('dictate', { step_up: flow.stepUp, audio, via: 'local' });
-  await pause();
-  assert.equal((await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).status, 401);
-  release();
-  assert.equal((await winning).status, 200);
-  assert.equal((await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).status, 401, 'spent');
+  // A succeeding dictation, then another: nothing was spent.
+  for (const text of ['eins', 'zwei']) {
+    results.push({ ok: true, text });
+    const winning = post('dictate', { audio, via: 'local' });
+    await pause();
+    release();
+    const answer = await winning;
+    assert.equal(answer.status, 200);
+    assert.equal((await answer.json()).text, text);
+  }
   assert.equal(cloudCalls.length, 0);
+  assert.equal(where.sends.length, 1, 'dictation never sends');
 });
 
-test('SPEC-fmt6x: a cloud utterance on a grant spent elsewhere sends no audio', async () => {
-  const fx = fixture();
+test('TASK-CVD-001: in the composer a failed local dictation asks before any cloud request; declining keeps the draft and sends nothing', async () => {
+  const fx = fixture({ exit: 1 });
   const cloudCalls = [];
   const cloud = { enabled_by_product_owner: true, provider: 'Example STT', endpoint: 'https://stt.example/v1' };
-  const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls, recognize: async () => ({ ok: true, text: 'eins' }) });
-  const { flow } = await composer(where, stubMedia());
-  const audio = Buffer.alloc(32).toString('base64');
-  const post = (kind, body) => where.fetchAs(`/api/v1/planner/chat-voice/${kind}`, { method: 'POST', body: JSON.stringify(body) });
-  const { consent } = await (await post('consent', { step_up: flow.stepUp, provider: 'Example STT' })).json();
-  assert.equal((await post('dictate', { step_up: flow.stepUp, audio, via: 'local' })).status, 200, 'the grant is spent by a local utterance');
-  const late = await post('dictate', { step_up: flow.stepUp, audio, via: 'cloud', consent });
-  assert.equal(late.status, 401);
-  assert.equal((await late.json()).error.code, 'step_up_required');
-  assert.deepEqual(cloudCalls, [], 'no audio left the host');
+  const where = await startConsole({ voice: { local: fx.local, cloud }, cloudCalls });
+  const asked = [];
+  let accept = false;
+  const { flow, text } = await composer(where, stubMedia(), (shown) => { asked.push(shown); return accept; });
+  text.value = 'Entwurf';
+  await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(asked.length, 1, 'the owner is asked in the app');
+  assert.match(asked[0], /Example STT/);
+  assert.equal(text.value, 'Entwurf', 'declined: the draft is unchanged');
+  assert.deepEqual(cloudCalls, [], 'declined: no audio left the host');
+  assert.ok(!where.paths.includes('/api/v1/planner/chat-voice/consent'), 'declined: no consent was asked of the server');
+  accept = true;
+  await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(text.value, 'Entwurf cloud', 'accepted: the cloud text is appended');
+  assert.equal(cloudCalls.length, 1);
+  assert.equal(where.sends.length, 0, 'dictation never sends');
+  assert.ok(!where.paths.some((p) => p.includes('/chat-send/')), 'no send and no step-up request');
 });
 
 test('SPEC-fmt6x: a taken grant is restored with its TTL, never past it or beside a newer grant', () => {

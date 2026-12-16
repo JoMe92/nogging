@@ -9,7 +9,7 @@ import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesB
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
-import '../web/views/chat.js';
+import { chatRetryTimer, retryDelay } from '../web/views/chat.js';
 
 // TASK-CPY-002: a scroll by the reader (a wheel turn, then the scroll event); a bare scrollTop change is programmatic.
 function readerScroll(pane, top) {
@@ -332,11 +332,10 @@ const hasCls = (name) => (node) => String(node.className ?? '').split(/\s+/).inc
 const click = async (node) => { for (const listener of node.listeners.click ?? []) await listener({}); };
 
 test('TASK-CCC-004: Reply opens the composer without a code; an in-app confirmation sends once, Back sends nothing', async () => {
-  const { createReplyFlow, stepUpCodeFrom } = await import('../web/chat-reply.js');
-  const code = 'A'.repeat(43);
-  assert.equal(stepUpCodeFrom(code), code);
-  assert.equal(stepUpCodeFrom(`https://host.ts.net:8443/#login=${code}`), code);
-  assert.equal(stepUpCodeFrom('nope'), null);
+  const reply = await import('../web/chat-reply.js');
+  const { createReplyFlow } = reply;
+  // TASK-CVD-001: the dictation-only code prompt is gone, parser included.
+  assert.equal(reply.stepUpCodeFrom, undefined);
   const posts = [];
   const confirms = [];
   let minted = 0;
@@ -732,27 +731,28 @@ test('TASK-CCU-009: plain HTTP on a network address explains HTTPS Serve; loopba
   } finally { local.restore(); }
 });
 
-test('TASK-CCU-009: a dictation step-up from an unenrolled device points to Devices; a bad code stays a code problem', async () => {
+test('TASK-CVD-001: a dictation refused for an unenrolled device or an ended login keeps the draft and sends nothing', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
-  for (const [status, code, state] of [[403, 'owner_required', 'enroll'], [401, 'bad_code', null]]) {
+  const media = { async start() { return { async stop() { return new Int16Array([1, 2]); }, cancel() {} }; } };
+  for (const [status, code] of [[403, 'owner_required'], [401, 'login_required']]) {
     const posts = [];
-    // TASK-CCC-004: the step-up is reached only from the composer's dictation offer.
-    const deps = { confirm: () => true, randomUUID: () => 'x', media: {}, fetch: async (path) => {
+    const deps = { confirm: () => true, randomUUID: () => 'x', media, fetch: async (path, init) => {
       if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
       if (path === '/api/v1/planner/chat-voice/status') return { status: 200, json: async () => ({ local: { available: true }, cloud: { available: false } }) };
-      posts.push(path);
+      posts.push({ path, body: JSON.parse(init.body) });
       return { status, json: async () => ({ error: { code, message: 'server ' + code } }) };
     } };
     const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
     await new Promise((resolve) => setImmediate(resolve)); // the dictation slot fills from its status read
-    assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0, 'no microphone without a step-up');
-    await click(findAll(flow.node, hasCls('chat-reply-voice-unlock'))[0]);
-    findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
-    await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
-    const states = findAll(flow.node, (n) => n.getAttribute?.('data-chat-state')).map((n) => n.getAttribute('data-chat-state'));
-    assert.deepEqual(states, state ? [state] : [], code);
-    assert.equal(flow.state, 'step-up', `${code}: the step-up page stays`);
-    assert.deepEqual(posts, ['/api/v1/planner/chat-send/step-up'], `${code}: nothing is sent`);
+    findAll(flow.node, hasCls('chat-reply-text'))[0].value = 'Entwurf';
+    assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 0, 'no code offer');
+    await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+    await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+    assert.equal(flow.state, 'ready', `${code}: no step-up page`);
+    assert.equal(findAll(flow.node, hasCls('chat-reply-code')).length, 0, `${code}: no code prompt`);
+    assert.equal(findAll(flow.node, hasCls('chat-reply-text'))[0].value, 'Entwurf', `${code}: the draft is kept`);
+    assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-voice/dictate'], `${code}: no step-up, nothing is sent`);
+    assert.equal('step_up' in posts[0].body, false);
   }
 });
 
@@ -1925,8 +1925,8 @@ test('TASK-AIL-002: a finished send calls onSent so the Chat page reads at once'
   assert.match(view, /onSent: wake/);
 });
 
-// TASK-AID-001: the grant covers one recognized utterance; the composer follows the server.
-test('TASK-AID-001: a recognized or spent dictation offers the step-up again with the draft kept; a failure keeps Dictate', async () => {
+// TASK-CVD-001 (replaces TASK-AID-001's grant flow): the microphone is offered directly, every time.
+test('TASK-CVD-001: the composer offers the microphone directly; repeated dictations need no code, a failure keeps the draft', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const media = { async start() { return { async stop() { return new Int16Array([1, 2]); }, cancel() {} }; } };
   const run = async (dictateAnswer) => {
@@ -1935,7 +1935,6 @@ test('TASK-AID-001: a recognized or spent dictation offers the step-up again wit
       if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
       if (path === '/api/v1/planner/chat-voice/status') return { status: 200, json: async () => ({ local: { available: true }, cloud: { available: false } }) };
       posts.push({ path, body: init?.body ? JSON.parse(init.body) : null });
-      if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
       const [status, body] = dictateAnswer;
       return { status, json: async () => body };
     } };
@@ -1943,9 +1942,8 @@ test('TASK-AID-001: a recognized or spent dictation offers the step-up again wit
     await new Promise((resolve) => setTimeout(resolve, 0)); // the dictation slot fills from its status read
     findAll(flow.node, hasCls('chat-reply-text'))[0].value = 'Entwurf';
     for (const l of findAll(flow.node, hasCls('chat-reply-text'))[0].listeners.input ?? []) l({});
-    await click(findAll(flow.node, hasCls('chat-reply-voice-unlock'))[0]);
-    findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
-    await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+    assert.equal(flow.state, 'ready');
+    assert.equal(findAll(flow.node, hasCls('chat-reply-code')).length, 0, 'no code prompt');
     await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
     await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
     return { flow, posts, draft: () => findAll(flow.node, hasCls('chat-reply-text'))[0].value };
@@ -1954,34 +1952,30 @@ test('TASK-AID-001: a recognized or spent dictation offers the step-up again wit
 
   const ok = await run([200, { text: 'gesprochen' }]);
   assert.equal(ok.draft(), 'Entwurf gesprochen');
-  assert.deepEqual(counts(ok.flow), [0, 1], 'recognized: no Dictate, the step-up is offered again');
-  await click(findAll(ok.flow.node, hasCls('chat-reply-voice-unlock'))[0]);
-  assert.equal(ok.flow.state, 'step-up');
-  findAll(ok.flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
-  await click(findAll(ok.flow.node, hasCls('chat-reply-step-up'))[0]);
+  assert.deepEqual(counts(ok.flow), [1, 0], 'recognized: Dictate stays, no code is offered');
+  await click(findAll(ok.flow.node, hasCls('chat-voice-start'))[0]);
+  await click(findAll(ok.flow.node, hasCls('chat-voice-stop'))[0]);
+  assert.equal(ok.draft(), 'Entwurf gesprochen gesprochen', 'a second dictation works without any code');
+  assert.ok(ok.posts.every((p) => p.path === '/api/v1/planner/chat-voice/dictate'), 'no step-up and no send request');
+  assert.ok(ok.posts.every((p) => !('step_up' in p.body)), 'no step_up field is posted');
   assert.equal(ok.flow.state, 'ready');
-  assert.equal(ok.draft(), 'Entwurf gesprochen', 'the next step-up returns to the same draft');
-  assert.deepEqual(counts(ok.flow), [1, 0]);
-
-  const spent = await run([401, { error: { code: 'step_up_required', message: 'x' } }]);
-  assert.equal(spent.draft(), 'Entwurf');
-  assert.deepEqual(counts(spent.flow), [0, 1], 'a spent grant: the step-up is offered, the draft kept');
 
   for (const answer of [[422, { error: { code: 'nothing_recognized' } }], [500, { error: { code: 'recognizer_failed' } }]]) {
     const failed = await run(answer);
     assert.equal(failed.draft(), 'Entwurf');
-    assert.deepEqual(counts(failed.flow), [1, 0], `${answer[1].error.code}: the grant and Dictate stay`);
+    assert.deepEqual(counts(failed.flow), [1, 0], `${answer[1].error.code}: Dictate stays`);
     await click(findAll(failed.flow.node, hasCls('chat-voice-start'))[0]);
     await click(findAll(failed.flow.node, hasCls('chat-voice-stop'))[0]);
-    assert.equal(failed.posts.filter((p) => p.path.endsWith('/dictate')).at(-1).body.step_up, 'f'.repeat(64), 'the kept grant is reused');
+    assert.equal(failed.posts.filter((p) => p.path.endsWith('/dictate')).length, 2, 'a retry needs no code');
+    assert.equal(failed.draft(), 'Entwurf');
   }
 
-  // A cancel still drops the grant.
+  // Clearing the row keeps the microphone.
   const cancelled = await run([422, { error: { code: 'nothing_recognized' } }]);
   await click(findAll(cancelled.flow.node, hasCls('chat-reply-cancel'))[0]);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(cancelled.draft(), '', 'TASK-CPX-001: clear empties the row');
-  assert.deepEqual(counts(cancelled.flow), [0, 1], 'cancel drops the grant');
+  assert.deepEqual(counts(cancelled.flow), [1, 0], 'the microphone stays after a clear');
 });
 
 test('TASK-AIG-001: a poll with nothing new keeps the list; new messages and a moved read cursor repaint', () => {
@@ -2110,11 +2104,12 @@ test('TASK-AIG-003, TASK-CPX-001: the composer is drawn before the voice status 
   assert.equal(findAll(flow.node, hasCls('chat-reply-open')).length, 0, 'no Reply step to tap');
   assert.equal(flow.state, 'ready', 'the composer is drawn at once');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea').length, 1, 'one composer, one text field');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 0, 'the dictation slot is still pending');
+  assert.equal(findAll(flow.node, hasCls('chat-voice')).length, 0, 'the dictation slot is still pending');
   assert.equal(reads, 1, 'the status is read once');
-  answer({ status: 200, json: async () => ({ local: true }) });
+  answer({ status: 200, json: async () => ({ local: { available: true }, cloud: { available: false } }) });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 1, 'the dictation control appears once the status answers');
+  assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 1, 'the microphone appears once the status answers');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 0, 'TASK-CVD-001: no code offer');
 });
 
 // --- TASK-CPX-001: one compact composer row; every send check stays ----------------------------
@@ -2215,9 +2210,14 @@ test('TASK-CPX-001: the German and English catalogs hold the placeholder', async
   const { message: m, CATALOGS } = await import('../web/messages.js');
   assert.equal(m('reply.placeholder', { target: 't' }), 'Nachricht an t');
   assert.equal(m('reply.placeholder', { target: 't' }, 'en'), 'Message to t');
-  for (const key of ['reply.placeholder', 'reply.textLabel', 'reply.send', 'reply.cancel', 'reply.voiceUnlock', 'reply.gatedReason']) {
+  for (const key of ['reply.placeholder', 'reply.textLabel', 'reply.send', 'reply.cancel', 'reply.gatedReason']) {
     assert.equal(typeof CATALOGS.de[key], 'string', `de ${key}`);
     assert.equal(typeof CATALOGS.en[key], 'string', `en ${key}`);
+  }
+  // TASK-CVD-001: the dictation code prompt's texts are gone.
+  for (const key of ['reply.voiceUnlock', 'reply.stepUpHint', 'reply.codeLabel', 'reply.stepUp', 'reply.badCode', 'reply.stepUpFailed', 'voice.failed.step_up_required']) {
+    assert.equal(CATALOGS.de[key], undefined, `de ${key}`);
+    assert.equal(CATALOGS.en[key], undefined, `en ${key}`);
   }
 });
 
@@ -2919,4 +2919,187 @@ test('TASK-CPY-004: a short transcript never reads an older page by scrolling', 
   readerScroll(panel.pane, 50);
   readerScroll(panel.pane, 0);
   assert.equal(requested.length, 0);
+});
+
+// --- TASK-CERCHAT-001: conversation reads recover on their own without hiding a usable chat --------
+
+/** Replace the automatic retry timer: `fire()` runs the one pending retry, `delays` records each wait. */
+function fakeRetries() {
+  const old = { set: chatRetryTimer.set, clear: chatRetryTimer.clear };
+  const pending = new Map();
+  const delays = [];
+  let id = 0;
+  chatRetryTimer.set = (fn, ms) => { id += 1; pending.set(id, fn); delays.push(ms); return id; };
+  chatRetryTimer.clear = (handle) => { pending.delete(handle); };
+  return {
+    delays,
+    get pending() { return pending.size; },
+    async fire(settle) {
+      const [[handle, fn]] = [...pending];
+      pending.delete(handle);
+      fn();
+      await settle();
+    },
+    restore() { Object.assign(chatRetryTimer, old); },
+  };
+}
+
+test('TASK-CERCHAT-001: retry waits double from 1 s and stay capped at 30 s', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 50].map(retryDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+});
+
+test('TASK-CERCHAT-001: a failed first read recovers automatically, without a click or reload', async () => {
+  const retries = fakeRetries();
+  let n = 0;
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    n += 1;
+    if (n <= 2) throw new Error('offline');
+    return chatOk(chatSnapshot);
+  });
+  try {
+    assert.deepEqual(run.states(), ['offline']);
+    assert.equal(retries.pending, 1, 'one automatic retry is pending');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['offline']);
+    assert.equal(retries.pending, 1, 'single flight: still exactly one retry pending');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), [], 'the notice clears once the read succeeds');
+    assert.equal(findAll(run.container, hasCls('chat-reply')).length, 1, 'the composer is usable');
+    assert.deepEqual(retries.delays, [1000, 2000], 'capped backoff grows between attempts');
+    assert.equal(retries.pending, 0, 'success ends the retries');
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: a loaded transcript, its draft and composer stay under a compact line until a read recovers', async () => {
+  const retries = fakeRetries();
+  const source = fakeTranscript(3);
+  let mode = 'ok';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.includes('/events?')) return chatOk(source.snapshot());
+    if (mode === 'down') throw new Error('offline');
+    if (mode === 'error') return chatError(503, 'source_error');
+    return chatOk(source.events(Number(path.split('cursor=')[1])));
+  });
+  try {
+    const field = findAll(run.container, (n) => n.tag === 'textarea')[0];
+    field.value = 'half a thought';
+    mode = 'down';
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['offline']);
+    const line = findAll(run.container, hasCls('chat-state-compact'));
+    assert.equal(line.length, 1, 'one compact line, not an alert box');
+    assert.equal(line[0].getAttribute('role'), 'status');
+    assert.equal(findAll(run.container, hasCls('ds-notice')).length, 0);
+    assert.match(textOf(run.container), /m0[\s\S]*m2/, 'the transcript stays visible');
+    assert.equal(findAll(run.container, (n) => n.tag === 'textarea')[0], field, 'the composer is kept');
+    assert.equal(field.value, 'half a thought', 'the draft is kept');
+    mode = 'error';
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['unavailable'], 'a source error is one compact line too');
+    assert.equal(findAll(run.container, hasCls('chat-state-compact')).length, 1);
+    mode = 'ok';
+    source.add(1);
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), [], 'a later successful read clears the line');
+    assert.match(textOf(run.container), /m3/);
+    assert.equal(field.value, 'half a thought');
+    assert.equal(retries.pending, 0);
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: a stale cursor recovers from the snapshot with retries, and leaving cancels them', async () => {
+  const retries = fakeRetries();
+  let snapshots = 0;
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path.includes('/events?')) return chatError(400, 'bad_cursor');
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    snapshots += 1;
+    return snapshots === 1 ? chatOk(chatSnapshot) : snapshots === 2 ? chatError(503, 'source_error') : chatOk(chatSnapshot);
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['stale']);
+    await retries.fire(run.settle);
+    assert.equal(snapshots, 2, 'recovery re-reads the snapshot');
+    assert.deepEqual(run.states(), ['unavailable'], 'a failed recovery stays visible and is retried');
+    assert.equal(retries.pending, 1);
+    await retries.fire(run.settle);
+    assert.equal(snapshots, 3);
+    assert.deepEqual(run.states(), []);
+    await run.tick();
+    await run.settle();
+    assert.equal(retries.pending, 1);
+    run.restore();
+    assert.equal(retries.pending, 0, 'leaving the conversation cancels the pending retry');
+  } finally { retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: login, missing and enrolment refusals are never retried', async () => {
+  for (const [answer, state] of [[chatError(401, 'login_required'), 'login'], [chatError(404, 'unknown_session'), 'none'], [chatError(403, 'owner_required'), 'enroll']]) {
+    const retries = fakeRetries();
+    const run = await renderChat('nogg-orchestrator-x', () => answer);
+    try {
+      assert.deepEqual(run.states(), [state]);
+      assert.equal(retries.pending, 0, `${state} schedules no retry`);
+    } finally { run.restore(); retries.restore(); }
+  }
+  const retries = fakeRetries();
+  let mode = 'down';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.includes('/events?')) return chatOk(chatSnapshot);
+    if (mode === 'down') throw new Error('offline');
+    return chatError(401, 'login_required');
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.equal(retries.pending, 1);
+    mode = 'login';
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['login']);
+    assert.equal(retries.pending, 0, 'an ended login stops the retries');
+    assert.equal(globalThis.window.location.hash, '#/login');
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: an unresolved gap keeps its line through unrelated polls and is retried until it closes', async () => {
+  const retries = fakeRetries();
+  const source = fakeTranscript(20);
+  const first = source.snapshot();
+  source.add(150);
+  let pages = 'fail';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path.includes('/history?')) return pages === 'fail' ? chatError(503, 'transcript_unavailable') : chatOk(source.page(Number(path.split('before=')[1])));
+    if (path.includes('/events?')) return chatOk(source.events(Number(path.split('cursor=')[1])));
+    return chatOk(first);
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['unavailable']);
+    assert.equal(findAll(run.container, hasCls('chat-state-compact')).length, 1);
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['unavailable'], 'an unrelated successful poll keeps the gap line');
+    assert.ok(findAll(run.container, hasCls('chat-gap')).length > 0, 'the gap stays marked');
+    pages = 'ok';
+    while (retries.pending && run.states().length) await retries.fire(run.settle);
+    assert.deepEqual(run.states(), []);
+    assert.equal(findAll(run.container, hasCls('chat-gap')).length, 0);
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: a compact notice is one status line with its retry; access states keep their full notice', async () => {
+  const { chatStateNotice } = await import('../web/chat-access.js');
+  let retried = 0;
+  const line = chatStateNotice('offline', { compact: true, onRetry: () => { retried += 1; } });
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.ok(String(line.className).includes('chat-state-compact'));
+  await click(findAll(line, hasCls('chat-state-action'))[0]);
+  assert.equal(retried, 1);
+  const login = chatStateNotice('login', { compact: true });
+  assert.ok(!String(login.className).includes('chat-state-compact'), 'a login refusal is never shrunk');
 });
