@@ -119,7 +119,7 @@ test('a hung read ends after the bound with the failure text', async () => {
     assert.equal(pending[0].ms, READ_TIMEOUT_MS);
     assert.equal(READ_TIMEOUT_MS, 25_000);
     pending[0].fn();
-    assert.deepEqual(await answer, { failure: 'The Console did not answer.', status: 0 });
+    assert.deepEqual(await answer, { failure: 'Die Console hat nicht geantwortet.', status: 0 });
     assert.ok(aborted, 'the request is cancelled');
   } finally {
     globalThis.fetch = realFetch;

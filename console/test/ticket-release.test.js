@@ -73,11 +73,11 @@ const SCOPE = { tasks: ['TASK-BF-001'], access: 'default', max_leads: 5 };
 
 test('The controls follow the stage and the remaining ready count', () => {
   const six = [1, 2, 3, 4, 5, 6].map((n) => bead(n));
-  assert.equal(releaseOffer(ticket('plan-review', six)).label, 'Release plan');
+  assert.equal(releaseOffer(ticket('plan-review', six)).label, 'Plan freigeben');
   assert.equal(buttons(releaseSection(ticket('plan-review', six)))[0].children[0].text, 'Plan freigeben');
   const after = [bead(1, { status: 'in_progress', ready: false, sessions: [lead('lead-1', 'SPEC-e001')] }),
     bead(2, { sessions: [lead('lead-2', 'SPEC-e002')] }), bead(3), bead(4)];
-  assert.equal(releaseOffer(ticket('in-work', after, RELEASED)).label, 'Start next ready tasks (2)');
+  assert.equal(releaseOffer(ticket('in-work', after, RELEASED)).label, 'Nächste bereite Aufgaben starten (2)');
   assert.deepEqual(readyUnheld(ticket('in-work', after, RELEASED)), ['SPEC-e003', 'SPEC-e004']);
   // Nothing ready and unheld: no control; and none before a change exists or on another stage.
   const busy = [bead(1, { sessions: [lead('lead-1', 'SPEC-e001')] }), bead(2, { ready: false })];
@@ -102,11 +102,11 @@ test('The controls follow the stage and the remaining ready count', () => {
     integration: { status: 'integrated', task_mapping: { status: 'matches' },
       dependency_wiring: { status: 'matches', expected: ['TASK-BF-002 → TASK-BF-001'],
         unexpected: ['TASK-BF-003 → TASK-BF-001'] } } } };
-  assert.equal(releaseOffer(extraDependency).label, 'Release plan', 'extra edges do not hide release when required edges are present');
+  assert.equal(releaseOffer(extraDependency).label, 'Plan freigeben', 'extra edges do not hide release when required edges are present');
   assert.match(texts(releaseSection({ ...ticket('none', []), plan: { change: null } })), /Eine Freigabe ist erst möglich/);
   // An ended Lead does not hold its Bead.
   const ended = [bead(1, { sessions: [lead('lead-1', 'SPEC-e001', 'ended', 'stopped')] })];
-  assert.equal(releaseOffer(ticket('in-work', ended, RELEASED)).label, 'Start next ready tasks (1)');
+  assert.equal(releaseOffer(ticket('in-work', ended, RELEASED)).label, 'Nächste bereite Aufgaben starten (1)');
 });
 
 test('The release dialog shows the cap', () => {
@@ -117,27 +117,27 @@ test('The release dialog shows the cap', () => {
   assert.equal(dialog.planCommit, PLAN);
   assert.equal(dialog.starting, 4);
   assert.equal(dialog.waiting, 2);
-  assert.equal(dialog.title, 'Release the plan of SPEC-ab12?');
+  assert.equal(dialog.title, 'Den Plan von SPEC-ab12 freigeben?');
   const text = dialog.lines.join('\n');
-  assert.match(text, /four Leads will start and two Beads will wait\./);
-  assert.match(text, /Lead cap: 5, running now: 1, room: 4\./);
-  assert.match(text, /Routing order for lead: claude \(tmux\) → codex/);
-  assert.match(text, /Access: default/);
-  assert.match(text, /Plan commit: cccccccccccc\./);
+  assert.match(text, /Starten: 4 Leads; warten: 2 Beads\./);
+  assert.match(text, /Lead-Grenze: 5, laufen gerade: 1, frei: 4\./);
+  assert.match(text, /Routing-Reihenfolge für lead: claude \(tmux\) → codex/);
+  assert.match(text, /Zugriff: Standard/);
+  assert.match(text, /Plan-Commit: cccccccccccc\./);
   const full = releaseConfirmation(ticket('plan-review', six), { settings: { max_leads: 2, lead_access: 'full-access' }, live_leads: 3 }, null);
   assert.equal(full.starting, 0);
-  assert.match(full.lines.join('\n'), /no Leads will start and six Beads will wait/);
-  assert.match(full.lines.join('\n'), /FULL ACCESS/);
-  assert.match(full.lines.join('\n'), /Routing order for lead: not known/);
+  assert.match(full.lines.join('\n'), /Starten: 0 Leads; warten: 6 Beads/);
+  assert.match(full.lines.join('\n'), /VOLLZUGRIFF/);
+  assert.match(full.lines.join('\n'), /Routing-Reihenfolge für lead: nicht bekannt/);
   // After a release, a newer plan on develop is named before it is released.
   const moved = { ...ticket('in-work', six, { at: '2026-12-10T09:00:00Z', plan_commit: 'd'.repeat(40) }) };
   // An older answer without a comparison says it is not known what changed.
   assert.match(releaseConfirmation(moved, board, routing).lines.join('\n'),
-    /The plan commit changed since it was released at dddddddddddd, and what changed is not known: this Console server sent no comparison/);
-  assert.match(releaseConfirmation(moved, board, routing).lines.join('\n'), /confirm the new plan at cccccccccccc\./);
+    /Der Plan-Commit hat sich seit der Freigabe bei dddddddddddd geändert, und was sich geändert hat, ist nicht bekannt: dieser Console-Server hat keinen Vergleich geschickt/);
+  assert.match(releaseConfirmation(moved, board, routing).lines.join('\n'), /den neuen Plan bei cccccccccccc bestätigst\./);
   assert.doesNotMatch(releaseConfirmation(ticket('in-work', six, RELEASED), board, routing).lines.join('\n'), /plan changed/);
   // A later wave says that a Bead whose Lead ended gets a new one; the first release has no earlier Leads.
-  assert.match(releaseConfirmation(ticket('in-work', six, RELEASED), board, routing).lines.join('\n'), /earlier Lead session has ended counts as free/);
+  assert.match(releaseConfirmation(ticket('in-work', six, RELEASED), board, routing).lines.join('\n'), /früherer Lead beendet ist, zählt als frei/);
   assert.doesNotMatch(dialog.lines.join('\n'), /earlier Lead/);
 });
 
@@ -155,15 +155,15 @@ test('Progress updates live', () => {
 });
 
 test('the progress line and the result name what started and what waits', () => {
-  assert.equal(releaseProgress({ state: 'running' }), 'Starting Leads… each one can take a minute.');
+  assert.equal(releaseProgress({ state: 'running' }), 'Leads werden gestartet… jeder kann eine Minute dauern.');
   assert.equal(releaseProgress({ state: 'refused', code: 'plan_changed', message: 'the plan changed' }),
-    'Nothing was released or started: the plan commit changed after this confirmation was read (a task tick is enough). '
-    + 'The ticket is read again: check the new plan commit and confirm again.');
-  assert.equal(releaseProgress({ state: 'refused', code: 'no_beads', message: 'no Beads' }), 'Refused: no Beads.');
+    'Nichts wurde freigegeben oder gestartet: der Plan-Commit hat sich geändert, nachdem diese Bestätigung gelesen wurde (ein Aufgaben-Häkchen genügt). '
+    + 'Das Ticket wird neu gelesen: prüfe den neuen Plan-Commit und bestätige noch einmal.');
+  assert.equal(releaseProgress({ state: 'refused', code: 'no_beads', message: 'no Beads' }), 'Abgelehnt: no Beads.');
   assert.equal(releaseProgress({ state: 'cancelled' }), '');
   assert.equal(releaseProgress({ state: 'refused', code: 'lead_cap_reached',
     message: 'the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait' }),
-  'No Lead started: the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait.');
+  'Kein Lead gestartet: the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait.');
   assert.match(releaseMessage({ launched: [], skipped: [{ bead: 'SPEC-zz01', reason: 'not_mapped' }] }), /SPEC-zz01 \(it carries the change label but is no task of the plan\)/);
   assert.equal(releaseMessage({ release: { recorded: true }, launched: [{ bead: 'SPEC-e001', session: 'lead-1', kickoff: 'sent' }],
     skipped: [{ bead: 'SPEC-e002', reason: 'no_room' }, { bead: 'SPEC-e003', reason: 'held' }] }),
@@ -186,17 +186,17 @@ test('release plan shows busy then success', () => {
   assert.equal(button.textContent, 'Release plan…');
   assert.equal(attrs.get('aria-busy'), 'true');
   assert.ok(attrs.has('disabled'));
-  assert.equal(releaseProgress({ state: 'running' }), 'Starting Leads… each one can take a minute.');
+  assert.equal(releaseProgress({ state: 'running' }), 'Leads werden gestartet… jeder kann eine Minute dauern.');
   setBusy(button, false);
   assert.equal(button.textContent, 'Release plan');
   assert.equal(releaseProgress({ state: 'done', message: 'released the plan; started Lead lead-a' }),
-    'Done: released the plan; started Lead lead-a.');
+    'Fertig: released the plan; started Lead lead-a.');
 });
 
 test('release plan shows failure without showing the plan as released', () => {
   const status = releaseProgress({ state: 'failed', message: 'release transaction failed' });
-  assert.equal(status, 'Failed: release transaction failed.');
-  assert.doesNotMatch(status, /^(?:Done: )?released the plan/);
+  assert.equal(status, 'Fehlgeschlagen: release transaction failed.');
+  assert.doesNotMatch(status, /^(?:Fertig: )?released the plan/);
 });
 
 test('the write call outlasts the release budget of nogg', () => {
@@ -259,34 +259,34 @@ test('a task tick alone reads as a progress update and names the commit being co
   const dialog = releaseConfirmation(t, BOARD, null);
   const text = dialog.lines.join('\n');
   assert.equal(dialog.planCommit, PLAN, 'the confirmed commit is the current one, never the released one');
-  assert.match(text, /Progress update only: since it was released at dddddddddddd, commit cccccccccccc changed only task checkboxes in tasks\.md \(ticked TASK-BF-001\)\./);
-  assert.match(text, /Confirming records commit cccccccccccc as the released plan\./);
-  assert.match(text, /No task text, acceptance check, dependency text or other file changed\./);
+  assert.match(text, /Nur ein Fortschritts-Update: seit der Freigabe bei dddddddddddd hat Commit cccccccccccc nur Aufgaben-Häkchen in tasks\.md geändert \(abgehakt TASK-BF-001\)\./);
+  assert.match(text, /Bestätigen hält Commit cccccccccccc als freigegebenen Plan fest\./);
+  assert.match(text, /Kein Aufgabentext, keine Abnahmeprüfung, kein Abhängigkeitstext und keine andere Datei hat sich geändert\./);
   assert.ok(dialog.lines.includes(COMPARISON_LIMIT), 'the limit of the comparison is said');
-  assert.match(text, /Plan commit: cccccccccccc\. If the plan changes before this runs, nothing starts\./);
+  assert.match(text, /Plan-Commit: cccccccccccc\. Ändert sich der Plan, bevor das läuft, startet nichts\./);
   const section = releaseSection(t);
-  assert.match(texts(section), /Progress update only/);
+  assert.match(texts(section), /Nur ein Fortschritts-Update/);
   let note = null;
   walk(section, (n) => { if (n.attrs['data-comparison']) note = n; });
   assert.equal(note.attrs['data-comparison'], 'progress_only');
   assert.equal(note.attrs.role, 'note');
   const unticked = planComparison(compared(answer('progress_only', { unticked: ['TASK-BF-002'], ticked: ['bogus<b>'] })));
-  assert.match(unticked.headline, /\(unticked TASK-BF-002\)/);
+  assert.match(unticked.headline, /\(Haken entfernt TASK-BF-002\)/);
   assert.doesNotMatch(unticked.headline, /bogus/);
 });
 
 test('a changed or unknown plan says so and grants nothing', () => {
   const changed = planComparison(compared(answer('changed', { paths: ['specs/board/spec.md', 'tasks.md'], paths_truncated: true })));
   assert.equal(changed.status, 'changed');
-  assert.match(changed.headline, /The plan changed since it was released at dddddddddddd: specs\/board\/spec\.md, tasks\.md and more\./);
-  assert.match(changed.next, /Read the changed plan on develop before you confirm/);
-  for (const [reason, words] of [['missing_object', /no longer in this repository's history/], ['limit', /within the limits/],
-    ['ambiguous_tasks', /tasks\.md does not parse cleanly/], ['unsupported_entry', /symbolic link/],
-    ['release_commit_unknown', /names no full commit/], ['weird', /the reason is not known/]]) {
+  assert.match(changed.headline, /Der Plan hat sich seit der Freigabe bei dddddddddddd geändert: specs\/board\/spec\.md, tasks\.md und mehr\./);
+  assert.match(changed.next, /Lies den geänderten Plan auf develop, bevor du bestätigst/);
+  for (const [reason, words] of [['missing_object', /nicht mehr im Verlauf dieses Repositorys/], ['limit', /innerhalb der Grenzen/],
+    ['ambiguous_tasks', /tasks\.md lässt sich nicht sauber lesen/], ['unsupported_entry', /symbolischen Link/],
+    ['release_commit_unknown', /nennt keinen vollständigen Commit/], ['weird', /der Grund ist nicht bekannt/]]) {
     const view = planComparison(compared(answer('unavailable', { reason })));
     assert.equal(view.status, 'unavailable', reason);
     assert.match(view.headline, words, reason);
-    assert.match(view.next, /Treat it as a changed plan/, reason);
+    assert.match(view.next, /Behandle es als geänderten Plan/, reason);
   }
   // A status the Console does not know is unavailable, never a pass.
   assert.equal(planComparison(compared(answer('permitted'))).status, 'unavailable');
@@ -312,15 +312,15 @@ test('no comparison is shown for a first release or an unchanged commit', () => 
   assert.equal(notes, 0);
   // The same content under a new commit says so, and that the new commit is what gets recorded.
   const identical = planComparison(compared(answer('identical')));
-  assert.match(identical.headline, /The plan content is the same since it was released at dddddddddddd/);
-  assert.match(identical.next, /records commit cccccccccccc/);
+  assert.match(identical.headline, /Der Planinhalt ist seit der Freigabe bei dddddddddddd gleich/);
+  assert.match(identical.next, /hält Commit cccccccccccc/);
 });
 
 test('a comparison for another plan or release commit is unavailable', () => {
   for (const mismatch of [{ plan_commit: 'e'.repeat(40) }, { released_commit: 'f'.repeat(40) }]) {
     const view = planComparison(compared(answer('changed', { paths: ['secret.md'], ...mismatch })));
     assert.equal(view.status, 'unavailable');
-    assert.match(view.headline, /comparison does not match the commits shown/);
+    assert.match(view.headline, /Planvergleich passt nicht zu den gezeigten Commits/);
     assert.doesNotMatch(view.headline, /secret\.md/);
   }
 });
@@ -331,7 +331,7 @@ test('a comparison matches an abbreviated released commit by prefix', () => {
   t.plan.release.plan_commit = shortRelease;
   const view = planComparison(t);
   assert.equal(view.status, 'changed');
-  assert.match(view.headline, /since it was released at dddddddddddd/);
+  assert.match(view.headline, /seit der Freigabe bei dddddddddddd/);
   assert.match(view.headline, /specs\/board\/spec\.md/);
 });
 
@@ -357,7 +357,7 @@ test('a stale confirmation is refused by nogg and the dialog sends the commit it
   assert.equal(outcome.state, 'refused');
   assert.equal(outcome.code, 'plan_changed');
   assert.equal(outcome.launched, undefined);
-  assert.match(releaseProgress(outcome), /^Nothing was released or started: .*confirm again\.$/);
+  assert.match(releaseProgress(outcome), /^Nichts wurde freigegeben oder gestartet: .*bestätige noch einmal\.$/);
   assert.deepEqual(readdirSync(grantsDir(stateDir)), []);
 });
 
@@ -384,15 +384,15 @@ test('the scope confirmation shows the plan, tasks, parallel groups, access, cap
   const text = dialog.lines.join('\n');
   assert.deepEqual(dialog.tasks, ['TASK-BF-001', 'TASK-BF-002', 'TASK-BF-003'], 'a closed task is not in the scope');
   assert.deepEqual(dialog.fields, { tasks: ['TASK-BF-001', 'TASK-BF-002', 'TASK-BF-003'], access: 'full-access', max_leads: 3 });
-  assert.match(text, /Change: board-filters/);
-  assert.match(text, /Plan commit: cccccccccccc\./);
-  assert.match(text, /Scope: three tasks of 3 open: TASK-BF-001, TASK-BF-002, TASK-BF-003\./);
-  assert.match(text, /Parallel groups: 1\) TASK-BF-001; 2\) TASK-BF-002, TASK-BF-003\./);
-  assert.match(text, /Lead cap: 3, running now: 1, room: 2\./);
-  assert.match(text, /Likely starts now: SPEC-e001\./);
-  assert.match(text, /Cost: not known \(no reliable metering/);
-  assert.match(text, /FULL ACCESS/);
-  assert.match(text, /enrolls nothing for automatic starts/);
+  assert.match(text, /Änderung: board-filters/);
+  assert.match(text, /Plan-Commit: cccccccccccc\./);
+  assert.match(text, /Umfang: 3 Aufgaben von 3 offenen: TASK-BF-001, TASK-BF-002, TASK-BF-003\./);
+  assert.match(text, /Parallele Gruppen: 1\) TASK-BF-001; 2\) TASK-BF-002, TASK-BF-003\./);
+  assert.match(text, /Lead-Grenze: 3, laufen gerade: 1, frei: 2\./);
+  assert.match(text, /Startet wahrscheinlich jetzt: SPEC-e001\./);
+  assert.match(text, /Kosten: nicht bekannt \(no reliable metering/);
+  assert.match(text, /VOLLZUGRIFF/);
+  assert.match(text, /Für automatische Starts wird nichts angemeldet/);
   assert.doesNotMatch(text, /Kept in the backlog/);
 });
 
@@ -401,12 +401,12 @@ test('a bounded scope keeps the rest in the backlog and a partial plan names its
   const t = previewed(beads, { groups: WAVES, dependencies: DEPENDS });
   const bounded = releaseConfirmation(t, BOARD, null, null, ['TASK-BF-001', 'TASK-BF-003']);
   assert.deepEqual(bounded.fields.tasks, ['TASK-BF-001', 'TASK-BF-003']);
-  assert.match(bounded.lines.join('\n'), /Kept in the backlog: TASK-BF-002\./);
-  assert.match(bounded.lines.join('\n'), /Parallel groups: 1\) TASK-BF-001; 2\) TASK-BF-003\./);
+  assert.match(bounded.lines.join('\n'), /Im Backlog behalten: TASK-BF-002\./);
+  assert.match(bounded.lines.join('\n'), /Parallele Gruppen: 1\) TASK-BF-001; 2\) TASK-BF-003\./);
   assert.deepEqual(bounded.missing, []);
   const partial = releaseConfirmation(t, BOARD, null, null, ['TASK-BF-002']);
   assert.deepEqual(partial.missing, [['TASK-BF-002', 'TASK-BF-001']]);
-  assert.match(partial.lines.join('\n'), /Missing prerequisites: TASK-BF-002 needs TASK-BF-001\. nogg refuses this scope/);
+  assert.match(partial.lines.join('\n'), /Fehlende Voraussetzungen: TASK-BF-002 braucht TASK-BF-001\. nogg lehnt diesen Umfang ab/);
   assert.equal(partial.starting, 0, 'no ready Bead of the scope, so no likely start');
   // A closed prerequisite is done: the same partial scope misses nothing.
   const done = previewed([bead(1, { status: 'closed', ready: false }), bead(2)], { dependencies: DEPENDS.slice(0, 1) });
@@ -414,7 +414,7 @@ test('a bounded scope keeps the rest in the backlog and a partial plan names its
   // Nothing selected: no scope fields, and the dialog says nothing can be released.
   const none = releaseConfirmation(t, BOARD, null, null, []);
   assert.deepEqual(none.fields, {});
-  assert.match(none.lines.join('\n'), /no task is selected/);
+  assert.match(none.lines.join('\n'), /keine Aufgabe ist ausgewählt/);
 });
 
 test('the capacity bounds the likely starts of a scope', () => {
@@ -424,8 +424,8 @@ test('the capacity bounds the likely starts of a scope', () => {
     ['TASK-BF-001', 'TASK-BF-002', 'TASK-BF-003']);
   assert.equal(dialog.starting, 2);
   assert.equal(dialog.waiting, 1);
-  assert.match(dialog.lines.join('\n'), /Likely starts now: SPEC-e001, SPEC-e002\./);
-  assert.match(dialog.lines.join('\n'), /Ready Beads no Lead holds: 3 \(SPEC-e001, SPEC-e002, SPEC-e003\)\./, 'SPEC-e004 is outside the scope');
+  assert.match(dialog.lines.join('\n'), /Startet wahrscheinlich jetzt: SPEC-e001, SPEC-e002\./);
+  assert.match(dialog.lines.join('\n'), /Bereite Beads ohne Lead: 3 \(SPEC-e001, SPEC-e002, SPEC-e003\)\./, 'SPEC-e004 is outside the scope');
 });
 
 test('non-task Beads never enter a scope and an approved scope is preselected only for its plan commit', () => {
@@ -452,7 +452,7 @@ test('the release section offers the scope and a separate Keep in backlog choice
   walk(section, (n) => { if (n.tag === 'input' && n.attrs['data-scope-task']) boxes.push(n); });
   assert.deepEqual(boxes.map((n) => n.attrs['data-scope-task']), ['TASK-BF-001', 'TASK-BF-002']);
   assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Plan freigeben', 'Im Rückstand behalten']);
-  assert.match(BACKLOG_TEXT, /nothing was released and no Lead started/);
+  assert.match(BACKLOG_TEXT, /nichts wurde freigegeben und kein Lead gestartet/);
 });
 
 test('the action body takes the scope with its bounds', () => {
@@ -484,8 +484,8 @@ test('a changed or ineligible scope, a denied grant and a concurrent release sta
     assert.equal(outcome.state, 'refused', code);
     assert.equal(outcome.launched, undefined, code);
     const line = releaseProgress(outcome);
-    if (code === 'bad_grant') assert.match(line, /^Refused: /);
-    else assert.match(line, new RegExp(`^Nothing was released or started: .*${code === 'scope_changed' ? 'now full-access' : 'needs TASK-BF-001'}.*confirm again\\.$`));
+    if (code === 'bad_grant') assert.match(line, /^Abgelehnt: /);
+    else assert.match(line, new RegExp(`^Nichts wurde freigegeben oder gestartet: .*${code === 'scope_changed' ? 'now full-access' : 'needs TASK-BF-001'}.*bestätige noch einmal\\.$`));
   }
   // A manual release holds the release lock: nogg answers busy and the result says nothing started.
   const busy = { async ticket() { return { outcome: 'busy', launched: [], skipped: [] }; } };

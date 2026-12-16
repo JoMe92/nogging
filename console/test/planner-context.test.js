@@ -691,11 +691,11 @@ test('the browser refuses an unsupported, empty or oversized file before anythin
   const { fileProblem, ATTACH_LIMITS } = await import('../web/planner-client.js');
   assert.equal(fileProblem({ name: 'notes.MD', size: 10 }), null);
   assert.equal(fileProblem({ name: 'big.png', size: ATTACH_LIMITS.fileBytes }), null);
-  assert.match(fileProblem({ name: 'big.png', size: ATTACH_LIMITS.fileBytes + 1 }), /at most 5 MiB/);
-  assert.match(fileProblem({ name: 'logo.svg', size: 10 }), /Only text/);
-  assert.match(fileProblem({ name: 'noext', size: 10 }), /Only text/);
-  assert.match(fileProblem({ name: 'e.txt', size: 0 }), /empty/);
-  assert.match(fileProblem({ name: 'a.txt', size: 1 }, 10), /most attachments/);
+  assert.match(fileProblem({ name: 'big.png', size: ATTACH_LIMITS.fileBytes + 1 }), /höchstens 5 MiB/);
+  assert.match(fileProblem({ name: 'logo.svg', size: 10 }), /Anhängen lassen sich nur/);
+  assert.match(fileProblem({ name: 'noext', size: 10 }), /Anhängen lassen sich nur/);
+  assert.match(fileProblem({ name: 'e.txt', size: 0 }), /leer/);
+  assert.match(fileProblem({ name: 'a.txt', size: 1 }, 10), /so viele Anhänge wie möglich/);
 });
 
 test('the client uploads in order with one CSRF token, sends a chunk again after a lost answer, then finishes', async () => {

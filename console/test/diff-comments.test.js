@@ -63,7 +63,7 @@ test('comments are listed and quoted with path:line into the note', () => {
 test('a note over 4 KiB is refused before sending with the bytes to remove', () => {
   const facts = noteFacts('x'.repeat(4096 + 37));
   assert.equal(facts.ready, false);
-  assert.match(facts.problem, /remove 37 bytes/);
+  assert.match(facts.problem, /entferne 37 Bytes/);
   const pressed = [];
   const comments = [{ path: 'a.js', line: 1, text: 'é'.repeat(2100) }];
   const section = reviewSection({ kind: 'ticket', id: 'SPEC-ab12', status: 'open', stage: 'review', review: { rounds: [] } },
@@ -71,7 +71,7 @@ test('a note over 4 KiB is refused before sending with the bytes to remove', () 
   fire(find(section, (n) => n.attrs.class?.includes('review-quote-comments'))[0], 'click');
   const [reject] = find(section, (n) => n.attrs['data-action'] === 'ticket.reject');
   assert.equal(reject.disabled, true);
-  assert.match(textOf(section), /remove \d+ bytes/);
+  assert.match(textOf(section), /entferne \d+ Bytes/);
   fire(reject, 'click');
   assert.deepEqual(pressed, [], 'nothing is handed on');
 });

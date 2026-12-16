@@ -14,7 +14,7 @@ export const READ_TIMEOUT_MS = 25_000;
  * @param {{timeoutMs?: number, timers?: {setTimeout: Function, clearTimeout: Function}}} [options]
  */
 export async function readJson(path, { timeoutMs = READ_TIMEOUT_MS, timers = globalThis } = {}) {
-  const noAnswer = { failure: 'The Console did not answer.', status: 0 };
+  const noAnswer = { failure: message('refusal.unreachable'), status: 0 };
   const abort = new AbortController();
   let timer;
   const hung = new Promise((resolve) => {
@@ -32,7 +32,7 @@ export async function readJson(path, { timeoutMs = READ_TIMEOUT_MS, timers = glo
     timers.clearTimeout(timer);
   }
   if (!response) return noAnswer;
-  if (response.status === 401) return { failure: 'Your login has ended. Log in again with a new link from `nogg console login`.', status: 401 };
+  if (response.status === 401) return { failure: message('refusal.login_required'), status: 401 };
   let body = null;
   try {
     body = await response.json();
@@ -40,7 +40,7 @@ export async function readJson(path, { timeoutMs = READ_TIMEOUT_MS, timers = glo
     body = null;
   }
   if (response.ok && body && typeof body === 'object') return { body, status: response.status };
-  return { failure: body?.error?.message ?? `The Console answered ${response.status}.`, status: response.status };
+  return { failure: body?.error?.message ?? message('refusal.answered', { status: response.status }), status: response.status };
 }
 
 /** "Updated 40 s ago", with the stale note when the last refresh failed. */

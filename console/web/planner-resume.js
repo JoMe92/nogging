@@ -6,6 +6,7 @@
 // turns the sender saw and the message, so two tabs that send the same message to the same chat
 // state, after a restart or a lost answer, send the same id and the Console records one turn and
 // starts the provider once. A message sent again after the chat moved on is a new turn.
+import { message } from './messages.js';
 
 /**
  * SHA-256 of `text`'s UTF-8 bytes (or of a Uint8Array, an attachment's) as hex; plain code, so it
@@ -69,8 +70,8 @@ export function fromRecorded(recorded) {
         model: turn.model?.model ? { id: turn.model.model, name: turn.model.model } : null, thinking: turn.model?.thinking ?? null,
         usage: turn.usage ? { tokens: turn.usage.tokens ?? null, cost: turn.usage.cost ?? null, contextPercent: turn.usage.context_percent ?? null } : null,
         tool: (turn.tools ?? []).find((t) => t.state === 'running')?.name ?? null,
-        error: turn.status === 'unknown' ? 'The answer was interrupted and may have finished. Resolve it to send again.'
-          : turn.status === 'abandoned' ? 'The answer was interrupted; its partial text is kept.' : null,
+        error: turn.status === 'unknown' ? message('resume.unknown')
+          : turn.status === 'abandoned' ? message('resume.abandoned') : null,
       });
     }
     byRequest.set(turn.request, row);

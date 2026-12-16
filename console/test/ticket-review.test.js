@@ -169,31 +169,31 @@ test('the review rounds read as text and name no person', () => {
     { round: 3, verdict: 'maybe' },
   ];
   assert.deepEqual(roundLines(ticket('done', { review: { rounds } })), [
-    'Round 1: rejected from the Console at 2026-12-10T09:00:00Z, plan commit 3f1c2b7a9d8e; rework SPEC-rw01.',
-    'Round 2: accepted by the operator at 2026-12-11T09:00:00Z.',
+    'Runde 1: abgelehnt über die Console am 2026-12-10T09:00:00Z, Plan-Commit 3f1c2b7a9d8e; Nacharbeit SPEC-rw01.',
+    'Runde 2: angenommen vom Betreiber am 2026-12-11T09:00:00Z.',
   ]);
   assert.equal(reviewPanel(ticket('done', { status: 'closed', review: { rounds } })).shown, true, 'a judged ticket keeps its rounds');
 });
 
 test('the accept dialog says it signs nothing', () => {
   const dialog = acceptConfirmation(ticket('review'));
-  assert.equal(dialog.title, 'Accept the result of SPEC-ab12?');
-  assert.ok(dialog.lines.includes('This does not sign the acceptance report of change board-filters: that stays your own signed commit.'));
-  assert.ok(dialog.lines.some((line) => line.includes('names no person')));
-  assert.match(NOT_SIGNED, /does not sign the change's acceptance report/);
+  assert.equal(dialog.title, 'Ergebnis von SPEC-ab12 annehmen?');
+  assert.ok(dialog.lines.includes('Das unterschreibt nicht den Abnahmebericht der Änderung board-filters: der bleibt dein eigener signierter Commit.'));
+  assert.ok(dialog.lines.some((line) => line.includes('keine Person nennt')));
+  assert.match(NOT_SIGNED, /unterschreibt nicht den Abnahmebericht der Änderung/);
 });
 
 test('the reject note limit and its counter', () => {
-  assert.deepEqual(noteFacts(''), { count: '0 / 4096 bytes', problem: 'A rejection needs a note.', ready: false });
-  assert.deepEqual(noteFacts('é'.repeat(2048)), { count: '4096 / 4096 bytes', problem: '', ready: true });
-  assert.equal(noteFacts('é'.repeat(2048) + 'x').problem, 'A note is at most 4096 bytes; remove 1 byte before sending.');
+  assert.deepEqual(noteFacts(''), { count: '0 / 4096 Bytes', problem: 'Eine Ablehnung braucht eine Notiz.', ready: false });
+  assert.deepEqual(noteFacts('é'.repeat(2048)), { count: '4096 / 4096 Bytes', problem: '', ready: true });
+  assert.equal(noteFacts('é'.repeat(2048) + 'x').problem, 'Eine Notiz hat höchstens 4096 Bytes; entferne 1 Byte vor dem Senden.');
   assert.equal(noteFacts('bell\x07').ready, false);
   assert.equal(noteFacts('zero\u200bwidth').ready, false);
   assert.equal(noteFacts('tab\tand\nline').ready, true);
   const dialog = rejectConfirmation(ticket('review'), '\nThe filter forgets its value\nmore');
-  assert.equal(dialog.title, 'Reject the result of SPEC-ab12?');
-  assert.ok(dialog.lines.includes('Note (34 bytes): The filter forgets its value'));
-  assert.ok(dialog.lines.some((line) => line.includes('stays open')));
+  assert.equal(dialog.title, 'Ergebnis von SPEC-ab12 ablehnen?');
+  assert.ok(dialog.lines.includes('Notiz (34 Bytes): The filter forgets its value'));
+  assert.ok(dialog.lines.some((line) => line.includes('offen')));
 });
 
 test('A reject asks first and a cancelled dialog sends nothing', async () => {
@@ -206,7 +206,7 @@ test('A reject asks first and a cancelled dialog sends nothing', async () => {
   });
   assert.deepEqual(ended, { state: 'cancelled' });
   assert.deepEqual(posted.map(([kind]) => kind), ['confirm'], 'no action is posted');
-  assert.match(posted[0][1], /^Reject the result of SPEC-ab12\?/);
+  assert.match(posted[0][1], /^Ergebnis von SPEC-ab12 ablehnen\?/);
 });
 
 test('the review section offers Accept with its unsigned line and Reject behind a valid note', () => {
@@ -225,7 +225,7 @@ test('the review section offers Accept with its unsigned line and Reject behind 
   assert.deepEqual(pressed, []);
   note.value = 'The filter forgets its value';
   note.fire('input');
-  assert.deepEqual([reject.disabled, count.textContent], [false, '28 / 4096 bytes']);
+  assert.deepEqual([reject.disabled, count.textContent], [false, '28 / 4096 Bytes']);
   reject.fire('click');
   buttons[0].fire('click');
   assert.deepEqual(pressed, [['reject', 'The filter forgets its value'], 'accept']);
@@ -267,9 +267,9 @@ test('at stage rejected Accept and the send-backs are offered, and no stage befo
 });
 
 test('the progress lines of a verdict', () => {
-  assert.equal(reviewProgress({ state: 'running' }), 'Recording the verdict…');
+  assert.equal(reviewProgress({ state: 'running' }), 'Das Urteil wird festgehalten…');
   assert.equal(reviewProgress({ state: 'refused', code: 'not_in_review', message: 'SPEC-ab12 is at stage in-work' }),
-    'Refused: SPEC-ab12 is at stage in-work.');
+    'Abgelehnt: SPEC-ab12 is at stage in-work.');
   assert.equal(reviewProgress({ state: 'cancelled' }), '');
 });
 
