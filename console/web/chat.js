@@ -195,8 +195,11 @@ function pendingNode(sent) {
     renderChatMarkdown(sent.text));
 }
 
+const messageClass = (message, unread, grouped) =>
+  'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : '');
+
 function messageNode(message, agent, unread, clock, grouped = false) {
-  return el('li', { class: 'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : ''),
+  return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   grouped ? null : byline(message, agent, clock),
   renderChatMarkdown(safeChatText(message.text)));
@@ -428,7 +431,23 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     return button({ label, variant: 'quiet', disabled: paging || !loadPage, on: { click: onClick } });
   }
 
-  function paint() {
+  // TASK-CPX-008: the shown elements by key, so a repaint keeps each one that is still shown.
+  let shownNodes = new Map();
+
+  /** Order `list` as `next`, moving only elements out of place and removing the ones no longer shown. */
+  function place(next) {
+    const keep = new Set(next);
+    for (const child of Array.from(list.children ?? [])) if (!keep.has(child)) list.removeChild(child);
+    next.forEach((item, at) => {
+      const here = list.children[at];
+      if (here === item) return;
+      if (here && typeof list.insertBefore === 'function') list.insertBefore(item, here);
+      else list.appendChild(item);
+    });
+  }
+
+  /** Repaint the transcript. Only a snapshot reset, an older page and a filled gap (`rebuild`) build every element anew. */
+  function paint({ rebuild = false } = {}) {
     const messages = history.messages;
     const pending = messages.filter((message) => countsAsUnread(message, cursor));
     const missing = history.gaps.some((gap) => gap.before > (cursor ?? 0));
@@ -441,11 +460,19 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     for (const control of [jumpStart, jumpLatest]) {
       if (messages.length) control.removeAttribute('disabled'); else control.setAttribute('disabled', '');
     }
-    clear(list);
+    if (rebuild) { clear(list); shownNodes = new Map(); }
+    const next = [];
+    const used = new Map();
+    const add = (key, make) => {
+      const item = shownNodes.get(key) ?? make();
+      used.set(key, item);
+      next.push(item);
+      return item;
+    };
     if (history.older !== null) {
-      list.appendChild(el('li', { class: 'chat-history-older' }, pageButton(msg('chat.loadOlder'), () => loadOlder())));
+      add('older:' + paging, () => el('li', { class: 'chat-history-older' }, pageButton(msg('chat.loadOlder'), () => loadOlder())));
     } else if (messages.length) {
-      list.appendChild(el('li', { class: 'chat-history-start' }, msg('chat.historyStart')));
+      add('start', () => el('li', { class: 'chat-history-start' }, msg('chat.historyStart')));
     }
     const gaps = history.gaps;
     let marked = false;
@@ -453,38 +480,48 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     let previous = null;
     let lastDay = null;
     const dayClock = { ...clock, now: typeof clock.now === 'function' ? clock.now() : clock.now ?? Date.now() };
-    const gapNode = (gap) => el('li', { class: 'chat-gap', 'data-gap-after': gap.after, 'data-gap-before': gap.before },
-      el('p', null, msg('chat.gap')), pageButton(msg('chat.loadGap'), () => fillGap(gap)));
+    const gapNode = (gap) => add(`gap:${gap.after}:${gap.before}:${paging}`, () => el('li', { class: 'chat-gap', 'data-gap-after': gap.after, 'data-gap-before': gap.before },
+      el('p', null, msg('chat.gap')), pageButton(msg('chat.loadGap'), () => fillGap(gap))));
     for (const message of messages) {
-      while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) { list.appendChild(gapNode(gaps[gapIndex++])); previous = null; }
+      while (gapIndex < gaps.length && gaps[gapIndex].after < message.cursor) { gapNode(gaps[gapIndex++]); previous = null; }
       // TASK-CPX-006: a day label precedes each local day's first message; a message without a time keeps the day.
       const day = chatDayLabel(message.time, dayClock);
       const dayAt = sourceTime(message.time) ? dayKey(Date.parse(sourceTime(message.time)), clock.timeZone) : null;
       if (day && dayAt !== lastDay) {
-        list.appendChild(el('li', { class: 'chat-day', role: 'separator', 'aria-label': day }, day));
+        add(`day:${dayAt}:${day}`, () => el('li', { class: 'chat-day', role: 'separator', 'aria-label': day }, day));
         lastDay = dayAt;
         previous = null;
       }
       const isUnread = countsAsUnread(message, cursor);
       if (isUnread && message.cursor > (dividerAfter ?? 0) && !marked) {
-        openTarget = list.appendChild(el('li', { class: 'chat-unread-marker' },
+        openTarget = add('unread', () => el('li', { class: 'chat-unread-marker' },
           el('span', { class: 'chat-unread-divider', role: 'separator', 'aria-label': msg('chat.unreadBegin') }, msg('chat.unreadMarker')),
           readStatus));
         marked = true;
         previous = null;
       }
-      list.appendChild(message.sender === 'system' ? systemNode(message, expanded.has(message.cursor), toggleSystem)
-        : messageNode(message, identity.agent, isUnread, clock, chatSharesByline(previous, message)));
+      if (message.sender === 'system') {
+        const open = expanded.has(message.cursor);
+        add(`system:${message.cursor}:${open}`, () => systemNode(message, open, toggleSystem));
+      } else {
+        const grouped = chatSharesByline(previous, message);
+        // A change of the read cursor only switches the unread mark of an element already shown.
+        const item = add(`message:${message.cursor}:${grouped}`, () => messageNode(message, identity.agent, isUnread, clock, grouped));
+        const wanted = messageClass(message, isUnread, grouped);
+        if (item.getAttribute('class') !== wanted) item.setAttribute('class', wanted);
+      }
       previous = message;
     }
-    while (gapIndex < gaps.length) list.appendChild(gapNode(gaps[gapIndex++]));
-    for (const sent of pendings) list.appendChild(pendingNode(sent));
+    while (gapIndex < gaps.length) gapNode(gaps[gapIndex++]);
+    pendings.forEach((sent, at) => add(`pending:${at}:${sent.state}:${sent.text}`, () => pendingNode(sent)));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && !pendings.length && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
-      list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages'),
+      add('empty', () => el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages'),
         canReply ? el('span', { class: 'chat-empty-hint' }, ' ' + msg('chat.emptyReply')) : null));
     }
+    place(next);
+    shownNodes = used;
     if (missing && !historyStatus.textContent) historyStatus.textContent = msg('chat.recoveryIncomplete');
     if (!missing && historyStatus.textContent === msg('chat.recoveryIncomplete')) historyStatus.textContent = '';
   }
@@ -504,6 +541,12 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     }
   }
 
+  /** TASK-CPX-008: follow the latest message with one smooth scroll; setting the position afterwards would cancel it. */
+  function follow(top) {
+    if (typeof pane.scrollTo === 'function') pane.scrollTo({ top, behavior: 'smooth' });
+    else pane.scrollTop = top;
+  }
+
   /** TASK-CPX-007: show a sent text at the end as a pending owner message and scroll to it. */
   function showPending({ text, result } = {}) {
     const clean = safeChatText(text).trim();
@@ -513,8 +556,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     paint();
     painted = shown();
     const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
-    pane.scrollTo?.({ top: end, behavior: 'smooth' });
-    pane.scrollTop = end;
+    follow(end);
     readSeen();
     syncLatest();
   }
@@ -537,7 +579,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (pendings.length) settlePending(messages.filter((message) => message.cursor > lastKnown));
     // TASK-AIG-001: a poll that brings nothing new keeps the list, so selection, focus and "Copied" survive.
     const view = shown();
-    if (!loaded || data.reset || view !== painted) paint();
+    if (!loaded || data.reset) paint({ rebuild: true });
+    else if (view !== painted) paint();
     painted = view;
     if (!loaded) {
       openAtDivider = isPhone() && tallerThanPane();
@@ -546,8 +589,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       loaded = true;
       onRead(cursor);
     } else if (messages.length !== known && wasAtBottom && isPhone()) {
-      pane.scrollTo?.({ top: pane.scrollHeight, behavior: 'smooth' });
-      pane.scrollTop = pane.scrollHeight;
+      follow(pane.scrollHeight);
       readSeen();
     } else {
       pane.scrollTop = before;
@@ -582,7 +624,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       return false;
     } finally {
       paging = false;
-      paint();
+      paint({ rebuild: true });
       if (range === null) pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - fromBottom);
       syncLatest();
     }
