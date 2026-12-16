@@ -142,3 +142,89 @@ test('a plan document splits at its headings and markup stays text', async () =>
   assert.match(textOf(root), /<img src=x onerror=alert\(1\)>/);
   assert.deepEqual(splitHeadings(''), []);
 });
+
+// TASK-CPX-005: headings, pipe tables, quotes and rules render as safe elements; code has its copy row above.
+const BLOCK_TAGS = new Set([...ALLOWED, 'blockquote', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td']);
+
+test('a heading, a table, a quote and a rule parse to their blocks and render without literal markers', () => {
+  const source = '## Offene Reviews\n\n| Bead | Stand |\n| --- | :-: |\n| `SPEC-1` | *offen* |\n| b | **zu** |\n\n> zitiert\n> weiter\n\n---\nEnde';
+  assert.deepEqual(parseChatMarkdown(source).map((b) => b.type), ['heading', 'table', 'quote', 'rule', 'paragraph']);
+  const root = renderChatMarkdown(source);
+  for (const tag of tags(root)) assert.ok(BLOCK_TAGS.has(tag), tag);
+  const heading = findAll(root, (n) => n.attrs.role === 'heading')[0];
+  assert.equal(heading.textContent, 'Offene Reviews');
+  assert.equal(heading.attrs['aria-level'], '2');
+  assert.ok(!textOf(root).includes('##') && !textOf(root).includes('|'));
+  assert.equal(findAll(root, (n) => n.tag === 'th').length, 2);
+  const cells = findAll(root, (n) => n.tag === 'td');
+  assert.equal(cells.length, 4);
+  assert.equal(findAll(cells[0], (n) => n.tag === 'code')[0].textContent, 'SPEC-1');
+  assert.equal(findAll(cells[1], (n) => n.tag === 'em')[0].textContent, 'offen');
+  assert.equal(findAll(cells[3], (n) => n.tag === 'strong')[0].textContent, 'zu');
+  assert.equal(findAll(root, (n) => n.tag === 'blockquote')[0].textContent, 'zitiertweiter');
+  assert.equal(findAll(root, (n) => n.tag === 'hr').length, 1);
+  const box = findAll(root, (n) => n.attrs.class === 'chat-table-box')[0];
+  assert.equal(box.children[0].tag, 'table', 'the table sits in its own scroll box');
+  // Every heading level shares the one style.
+  const levels = renderChatMarkdown('# a\n###### b');
+  assert.deepEqual(findAll(levels, (n) => n.attrs.role === 'heading').map((n) => n.attrs.class), ['chat-heading-text', 'chat-heading-text']);
+});
+
+test('a line of pipes without a separator row stays a paragraph', () => {
+  assert.deepEqual(parseChatMarkdown('a | b\nc | d'), [{ type: 'paragraph', lines: ['a | b', 'c | d'] }]);
+  assert.deepEqual(parseChatMarkdown('| a | b |\n| --- |').map((b) => b.type), ['paragraph']);
+  assert.equal(findAll(renderChatMarkdown('| a | b |'), (n) => n.tag === 'table').length, 0);
+});
+
+test('HTML, an image and a Markdown link inside the new blocks stay text and create no element', () => {
+  const source = '# <b>x</b> [l](https://e)\n\n| <img src=x> | ![i](https://x/y.png) |\n|---|---|\n| <script>a()</script> | [k](javascript:x) |\n\n> <a href=x>q</a>';
+  const root = renderChatMarkdown(safeChatText(source));
+  for (const tag of tags(root)) assert.ok(BLOCK_TAGS.has(tag), tag);
+  for (const text of ['<b>x</b> [l](https://e)', '<img src=x>', '![i](https://x/y.png)', '<script>a()</script>', '[k](javascript:x)', '<a href=x>q</a>']) {
+    assert.ok(textOf(root).includes(text), text);
+  }
+  for (const node of findAll(root, () => true)) {
+    for (const name of Object.keys(node.attrs)) assert.ok(['class', 'type', 'aria-label', 'start', 'role', 'aria-level'].includes(name), name);
+  }
+});
+
+test('an oversized table is bounded and keeps its surplus as text', async () => {
+  const { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } = await import('../web/chat-markdown.js');
+  const wide = Array.from({ length: MAX_TABLE_COLUMNS + 5 }, (_, k) => 'c' + k).join(' | ');
+  const sep = Array.from({ length: MAX_TABLE_COLUMNS + 5 }, () => '-').join(' | ');
+  const body = Array.from({ length: MAX_TABLE_ROWS + 20 }, (_, k) => 'r' + k + ' | x').join('\n');
+  const blocks = parseChatMarkdown(`${wide}\n${sep}\n\n| a | b |\n|---|---|\n${body}\n| y | z | extra | more |`);
+  assert.equal(blocks[0].head.length, MAX_TABLE_COLUMNS, 'a wide table keeps at most the column cap');
+  assert.ok(blocks[0].head.at(-1).endsWith(`c${MAX_TABLE_COLUMNS + 4}`), 'surplus header cells join the last one');
+  const table = blocks[1];
+  assert.equal(table.type, 'table');
+  assert.equal(table.rows.length, MAX_TABLE_ROWS);
+  assert.equal(blocks[2].type, 'paragraph');
+  assert.equal(blocks[2].lines.length, 21);
+  const fat = parseChatMarkdown('| a | b |\n|---|---|\n| 1 | 2 | 3 | 4 |')[0];
+  assert.deepEqual(fat.rows[0], ['1', '2 | 3 | 4']);
+  const root = renderChatMarkdown(`${wide}\n${wide.replace(/c\d+/g, '-')}`);
+  assert.equal(findAll(root, (n) => n.tag === 'th').length, MAX_TABLE_COLUMNS);
+  assert.ok(textOf(root).includes(`c${MAX_TABLE_COLUMNS + 4}`));
+});
+
+test('a code block has its copy row before the pre and copies exactly the code', async () => {
+  const root = renderChatMarkdown('```sh\necho  hi | x\n```');
+  const block = findAll(root, (n) => n.attrs.class === 'chat-code-block')[0];
+  assert.deepEqual(block.children.map((n) => n.tag), ['div', 'pre']);
+  assert.equal(block.children[0].attrs.class, 'chat-code-bar');
+  const copied = [];
+  const node = renderChatMarkdown('```\nmake  test\n```', { clipboard: { writeText: async (t) => { copied.push(t); } }, secure: true });
+  buttons(node)[0].listeners.click[0]();
+  await tick();
+  assert.deepEqual(copied, ['make  test']);
+});
+
+test('a pathological quote or pipe line stays bounded', () => {
+  const started = Date.now();
+  const deep = renderChatMarkdown('>'.repeat(20000) + ' tief\n' + '> x\n'.repeat(5000));
+  assert.equal(findAll(deep, (n) => n.tag === 'blockquote').length, 1, 'quotes never nest');
+  const pipes = parseChatMarkdown('|'.repeat(50000) + '\n' + '|-'.repeat(20000) + '|');
+  assert.ok(pipes.length >= 1);
+  assert.ok(Date.now() - started < 2000, 'parsing stays linear');
+});

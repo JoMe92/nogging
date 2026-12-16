@@ -299,12 +299,21 @@ own row is never reclassified.
 ### Markdown and copying code
 
 Message text renders a small Markdown subset: paragraphs, line breaks, inline code, fenced code
-blocks, **bold** and *italic* text, and ordered or unordered lists. The Console builds only these
-elements and text nodes after the usual length and control-character limits. HTML-looking text, link
-syntax and image syntax stay visible as plain, inert text; nothing becomes a link, an image or a
+blocks, **bold** and *italic* text, ordered or unordered lists, headings, pipe tables, block quotes
+and horizontal rules. The Console builds only these elements and text nodes after the usual length
+and control-character limits. HTML-looking text, link syntax and image syntax stay visible as plain,
+inert text, also inside a heading, a table cell or a quote; nothing becomes a link, an image or a
 control.
 
-Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. Every fenced
+Every heading level (`#` to `######`) shows in one bold heading style. A pipe table needs a
+separator row (`| --- | --- |`) under its header; without one, the pipe lines stay a paragraph. Its
+cells keep inline code, bold and italic, and a wide table scrolls sideways inside its own box, never
+the page. A table keeps at most 12 columns and 100 rows: surplus cells join the last cell, and
+surplus rows continue as plain text below it. Lines starting with `>` form one quote (quotes do not
+nest), and `---`, `***` or `___` on a line of its own draws a rule.
+
+Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. A fenced
+block spans the full message width, with its **Kopieren** button in a small row above the code. Every fenced
 block, and every inline code span that looks runnable (it starts with `!`, `$`, `./`, `../` or `/`,
 or is a command word followed by arguments), has a **Kopieren** button of at least 44 px. Pressing it
 copies exactly the displayed code, without backticks or the fence label, using the browser
