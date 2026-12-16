@@ -8833,13 +8833,12 @@ def console_plan_data(api, change, signals):
     home = ORCHESTRATOR_HOME
     env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
     def git(*args, limit=1 << 20, whole=False):
-        done = subprocess.run(["git", "-C", str(home), *args], env=env, capture_output=True,
-                              timeout=8, stdin=subprocess.DEVNULL)
-        if done.returncode:
-            raise RuntimeError("git could not answer")
-        if whole and len(done.stdout) > limit:
+        # A pipe read that stops past the bound and ends Git (TASK-AIL-006): a huge file never
+        # passes through memory whole.
+        out, cut = plan.read_bounded(["git", "-C", str(home), *args], env, limit, 8)
+        if whole and cut:
             raise RuntimeError("the change's file list is too long")
-        return done.stdout[:limit]
+        return out[:limit]
     def commit():
         return git("rev-parse", "--verify", "--quiet", "refs/heads/develop^{commit}").decode().strip()
     def names(rev, prefix):
