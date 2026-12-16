@@ -242,6 +242,25 @@ test('the cache list holds shell files only and no /api/ or login path', () => {
   }
 });
 
+test('a stamped build lists its scripts and styles only under the build prefix', () => {
+  const assets = fresh();
+  const plain = shellList(assets);
+  assert.ok(plain.includes('/app.js') && !plain.some((url) => url.startsWith('/b/')));
+  const { id } = stampBuild(assets);
+  const list = shellList(assets);
+  const page = assets.get('/index.html').body.toString('utf8');
+  const refs = [...page.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map((m) => m[1]);
+  assert.ok(refs.length > 0);
+  for (const url of refs.filter(isShellFile)) assert.ok(list.includes(url), `${url} is listed`);
+  for (const url of list) {
+    if (/\.(?:js|css)$/.test(url)) assert.ok(url.startsWith(`/b/${id}/`), `${url} is prefixed`);
+    assert.ok(!url.startsWith('/api') && !/login/i.test(url) && url !== WORKER_PATH, url);
+  }
+  for (const url of ['/', '/index.html', '/manifest.webmanifest']) assert.ok(list.includes(url), url);
+  assert.ok(list.some((url) => /\.(?:woff2?|ttf)$/.test(url)) && list.includes('/images/favicon.svg'));
+  assert.equal(list.length, plain.length);
+});
+
 test('a new build id drops the old cache and keeps the current one and foreign caches', () => {
   const names = [cacheName('aaaaaaaaaaaa'), cacheName('bbbbbbbbbbbb'), 'someone-else'];
   assert.deepEqual(staleCaches(names, 'bbbbbbbbbbbb'), [cacheName('aaaaaaaaaaaa')]);
