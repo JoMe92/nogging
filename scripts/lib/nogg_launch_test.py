@@ -854,6 +854,45 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(os.listdir(cache), [])
         self.assertFalse(os.path.exists(os.path.join(self.dir, "state")))
 
+    def library_script(self, helper):
+        Path(self.dir, "lib", "helper.py").write_text(helper)
+        self.write_script('import sys, os\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), "lib"))\n'
+                          'import builtins, nogg_launch\ncompiled = []\nreal = builtins.compile\n'
+                          'builtins.compile = lambda *a, **k: (compiled.append(a[1]), real(*a, **k))[1]\n'
+                          'import helper\nprint(helper.VALUE, [p for p in compiled if "helper" in str(p)])\n')
+
+    def test_library_modules_are_compiled_once_and_again_after_a_same_size_edit(self):
+        self.library_script("VALUE = 'one'\n")
+        helper = os.path.join(self.dir, "lib", "helper.py")
+        proc = self.start()
+        self.assertEqual(self.ask(proc, ["api", "version"])[1], b"one []\n")
+        self.assertEqual(self.ask(proc, ["api", "chat"], ident=2)[1], b"one []\n", "compiled in neither child")
+        old = os.stat(helper)
+        Path(helper).write_text("VALUE = 'two'\n")
+        os.utime(helper, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(self.ask(proc, ["api", "version"], ident=3)[1], b"two []\n")
+        found = [r for r, ds, fs in os.walk(self.dir) for n in ds if n == "__pycache__"]
+        self.assertEqual(found, [])
+
+    def test_a_module_left_running_in_the_group_is_ended_when_the_read_ends(self):
+        marker = os.path.join(self.dir, "sleeper.pid")
+        self.write_script('import os, subprocess, sys\n'
+                          'p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],'
+                          ' stdout=subprocess.DEVNULL)\n'
+                          f'open({marker!r}, "w").write(str(p.pid))\nprint("done")\n')
+        header, out = self.ask(self.start(), ["api", "version"])
+        self.assertEqual((header["status"], out), (0, b"done\n"))
+        pid = int(Path(marker).read_text())
+        for _ in range(100):
+            try:
+                if Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0] == "Z":
+                    break
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("the sleeping process outlived the read")
+
     def test_a_restricted_environment_refuses_to_start_a_reader(self):
         for env in ({"NOGG_SESSION_AUTHORITY": "restricted"}, {"CODEX_SANDBOX": "seatbelt"}):
             proc = self.start(env)
@@ -872,3 +911,74 @@ class ReaderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReaderUnitTests(unittest.TestCase):
+    """The reader's fork guard, identity and library compile, in process."""
+
+    def setUp(self):
+        sys.path.insert(0, os.path.dirname(ReaderTests.LAUNCHER))
+        import nogg_reader
+        self.mod = nogg_reader
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        os.mkdir(os.path.join(self.dir, "lib"))
+        self.script = os.path.join(self.dir, "nogg")
+        Path(self.script).write_text("pass\n")
+
+    def reader(self, fork):
+        out_r, out_w = os.pipe()
+        self.addCleanup(os.close, out_r)
+        self.addCleanup(os.close, out_w)
+        return self.mod.Reader(types.SimpleNamespace(INHERITED={}), self.script, out=out_w, fork=fork), out_r
+
+    def test_a_failed_fork_refuses_that_read_and_closes_both_pipe_ends(self):
+        import errno, json
+        def fork():
+            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+        reader, out = self.reader(fork)
+        before = set(os.listdir("/proc/self/fd"))
+        reader.fork(1, ["api", "version"], time.monotonic() + 10, 100)
+        self.assertEqual(set(os.listdir("/proc/self/fd")), before)
+        header = json.loads(os.read(out, 65536).split(b"\n")[0])
+        self.assertEqual((header["id"], header["error"]), (1, "refused"))
+        self.assertEqual(reader.children, {})
+        reader.forker = lambda: (_ for _ in ()).throw(OSError(errno.EAGAIN, "again"))
+        reader.fork(2, ["api", "version"], time.monotonic() + 10, 100)
+        self.assertEqual(json.loads(os.read(out, 65536).split(b"\n")[0])["id"], 2, "it keeps serving")
+
+    def test_a_same_size_rewrite_with_the_old_mtime_changes_the_identity(self):
+        path = os.path.join(self.dir, "f")
+        Path(path).write_text("aaaa")
+        before = self.mod.identity(path)
+        info = os.stat(path)
+        time.sleep(0.01)
+        Path(path).write_text("bbbb")
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+        self.assertNotEqual(self.mod.identity(path), before)
+
+    def test_a_module_that_fails_to_compile_is_left_to_the_child(self):
+        Path(self.dir, "lib", "good.py").write_text("X = 1\n")
+        Path(self.dir, "lib", "bad.py").write_text("def (\n")
+        Path(self.dir, "lib", "good_test.py").write_text("X = 1\n")
+        reader, _ = self.reader(os.fork)
+        codes = reader.library()
+        self.assertIn(os.path.join(self.dir, "lib", "good.py"), codes)
+        self.assertIn(os.path.join(os.path.realpath(self.dir), "lib", "good.py"), codes)
+        self.assertFalse(any(p.endswith(("bad.py", "_test.py")) for p in codes))
+
+    def test_the_group_is_signalled_while_the_exited_child_is_unreaped(self):
+        import subprocess
+        reader, _ = self.reader(os.fork)
+        proc = subprocess.Popen(["true"], start_new_session=True)
+        self.addCleanup(lambda: proc.poll())
+        read, write = os.pipe()
+        os.close(write)
+        reader.children[read] = {"id": 1, "pid": proc.pid, "chunks": [], "size": 0, "cap": 10,
+                                 "deadline": time.monotonic() + 10, "error": None, "drain": None}
+        seen = []
+        reader.end_group = lambda entry: seen.append(Path(f"/proc/{entry['pid']}/stat").read_text().split(")")[-1].split()[0])
+        reader.finish(read)
+        self.assertEqual(seen, ["Z"])
+        self.assertFalse(os.path.exists(f"/proc/{proc.pid}/stat") and
+                         Path(f"/proc/{proc.pid}/stat").read_text().split(")")[-1].split()[0] == "Z")

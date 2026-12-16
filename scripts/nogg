@@ -35,8 +35,9 @@ def _lib_module(name, missing_label):
         return loaded
     module = types.ModuleType(name)
     module.__file__ = str(path)
+    code = getattr(sys.modules.get("nogg_launch"), "inherited_code", lambda _path: None)(str(path))
     try:
-        source = path.read_bytes()
+        source = path.read_bytes() if code is None else b""
     except OSError:
         # A lone scripts/nogg still prints help; every call that needs the module refuses.
         def missing(*_args, **_kwargs):
@@ -49,7 +50,7 @@ def _lib_module(name, missing_label):
         return module
     sys.modules[name] = module
     try:
-        exec(compile(source, str(path), "exec"), module.__dict__)
+        exec(code if code is not None else compile(source, str(path), "exec"), module.__dict__)
     except BaseException:
         sys.modules.pop(name, None)
         raise
