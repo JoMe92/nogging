@@ -21,6 +21,12 @@ const say = (t) => { document.getElementById('result').textContent = t; };
 try {
   const { el } = await import('/dom.js');
   const { createChatPanel } = await import('/chat.js');
+  const { createReplyFlow } = await import('/chat-reply.js');
+  // TASK-CPX-001: the real composer; its fetch never sends (no form token, no status, no send).
+  const sends = [];
+  const reply = createReplyFlow({ target: 'nogg-lead-spec-abc', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    fetch: async (url) => { sends.push(String(url)); return { status: 404, json: async () => ({}) }; },
+    confirm: () => false, randomUUID: () => crypto.randomUUID() } });
   const identity = { session: 's', agent: 'claude', conversation: 'c' };
   const long = 'Eine längere Nachricht, die über mehrere Zeilen umbricht und bis an den rechten Rand der Blase reicht. ';
   const messages = Array.from({ length: 40 }, (_, i) => ({ cursor: i + 1, sender: i % 2 ? 'owner' : 'agent',
@@ -35,7 +41,7 @@ try {
     el('div', { class: 'chat-header-bottom' }, el('p', { class: 'chat-status' }, 'Aktiv'),
       el('div', { class: 'chat-jump-slot' }, panel.jumps), el('a', { class: 'chat-details-link', href: '#' }, 'Details')));
   const body = el('div', { class: 'chat-body' }, panel.node,
-    el('div', { class: 'chat-dock' }, el('button', { class: 'ds-btn' }, 'Antworten')));
+    el('div', { class: 'chat-dock' }, reply.node));
   const main = el('main', { class: 'app-main' }, el('div', { class: 'chat-view' }, header, body));
   document.body.prepend(el('div', { class: 'app-shell' }, el('div', { class: 'app-frame' }, main)));
   panel.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: 40, floor: 1 });
@@ -101,6 +107,28 @@ try {
   await frame();
   Object.assign(out, { reached: pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 3,
     hiddenAfter: !shown(), cursor: panel.cursor });
+  // TASK-CPX-001: the idle composer is one compact row in a slim dock.
+  const dock = document.querySelector('.chat-dock');
+  const row = dock.querySelector('.chat-reply-row');
+  const text = dock.querySelector('.chat-reply-text');
+  const sendButton = dock.querySelector('.chat-reply-send');
+  Object.assign(out, { composer: { state: reply.state, replyButtons: [...dock.querySelectorAll('button')].filter((n) => /Antworten|Reply/.test(n.textContent)).length,
+    row: row ? Math.round(box(row).height) : null, dock: Math.round(box(dock).height),
+    send: [Math.round(box(sendButton).width), Math.round(box(sendButton).height)], text: Math.round(box(text).height),
+    sendInView: box(sendButton).bottom <= innerHeight && box(sendButton).top >= 0, pane: Math.round(box(pane).height) } });
+  // The open on-screen keyboard: the runner shrinks the viewport, then the field takes the focus.
+  if (location.search.includes('keyboard')) {
+    await new Promise((resolve) => { window.__keyboard = resolve; });
+    const shell = document.querySelector('.app-shell');
+    shell.setAttribute('data-keyboard', 'open');
+    text.focus();
+    await frame(); await frame();
+    const s = box(sendButton);
+    out.keyboard = { viewport: [innerWidth, innerHeight], focused: document.activeElement === text,
+      send: [Math.round(s.top), Math.round(s.bottom)], sendInView: s.top >= 0 && s.bottom <= innerHeight && s.right <= innerWidth,
+      pane: Math.round(box(pane).height), dock: Math.round(box(dock).height), row: Math.round(box(row).height) };
+  }
+  out.sends = sends.filter((u) => !u.includes('/chat-voice/status'));
   say(JSON.stringify(out));
 } catch (error) { say(JSON.stringify({ error: String(error?.stack ?? error) })); }
 `;
@@ -160,16 +188,25 @@ async function main() {
       }
       throw new Error('timed out waiting for ' + what + ': ' + await evaluate("document.getElementById('result')?.textContent"));
     };
-    for (const size of sizes) {
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    for (const spec of sizes) {
+      // `WxH` or `WxH:KH` (TASK-CPX-001): KH is the visible height with the on-screen keyboard open.
+      const [size, keyboardHeight] = spec.split(':');
       const [width, height] = size.split('x').map(Number);
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
-      await send('Page.navigate', { url: `${origin}/chat-layout.html?${size}` });
+      await send('Page.navigate', { url: `${origin}/chat-layout.html?${size}${keyboardHeight ? '&keyboard' : ''}` });
       await until("typeof window.__shot === 'function' || /^[{]/.test(document.getElementById('result')?.textContent ?? '')", 'the away-from-bottom state');
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       const png = Buffer.from(shot.data, 'base64');
       await writeFile(join(shotsDir, `chat-${size}.png`), png);
       assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [width, height], 'the screenshot has the viewport size');
       await evaluate('window.__shot?.()');
+      if (keyboardHeight) {
+        await until("typeof window.__keyboard === 'function' || /^[{]/.test(document.getElementById('result')?.textContent ?? '')", 'the keyboard step');
+        await send('Emulation.setDeviceMetricsOverride', { width, height: Number(keyboardHeight), deviceScaleFactor: 1, mobile: true });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await evaluate('window.__keyboard?.()');
+      }
       await until("/^[{]/.test(document.getElementById('result')?.textContent ?? '')", 'the fixture result');
       const r = JSON.parse(await evaluate("document.getElementById('result').textContent"));
       assert.equal(r.error, undefined, r.error);
@@ -191,6 +228,19 @@ async function main() {
       assert.ok(r.metaSmall, 'sender and time stay visible in smaller text');
       assert.ok(r.senderBold && r.opaque, `the sender is clear and no message text is faded: ${JSON.stringify(r)}`);
       assert.ok(r.ownerBorderLight, `owner bubbles have a light, translucent border: ${JSON.stringify(r)}`);
+      // TASK-CPX-001: the composer is there at once, one compact row in a slim dock, and sends nothing.
+      const c = r.composer;
+      assert.ok(c.state === 'ready' && c.replyButtons === 0, `the composer is drawn at once, no Reply step: ${JSON.stringify(c)}`);
+      assert.ok(c.row !== null && c.row <= 72, `the idle composer row is at most 72 px at ${size}: ${JSON.stringify(c)}`);
+      assert.ok(c.dock <= 73, `the idle dock is at most 72 px plus its border at ${size}: ${JSON.stringify(c)}`);
+      assert.ok(c.send[0] >= 44 && c.send[1] >= 44 && c.sendInView, `send is a visible 44 px control at ${size}: ${JSON.stringify(c)}`);
+      assert.deepEqual(r.sends, [], 'the composer sends nothing on its own');
+      if (keyboardHeight) {
+        const k = r.keyboard;
+        assert.deepEqual(k.viewport, [width, Number(keyboardHeight)], `the keyboard viewport is emulated: ${JSON.stringify(k)}`);
+        assert.ok(k.sendInView, `with the keyboard open send lies inside the viewport at ${size}:${keyboardHeight}: ${JSON.stringify(k)}`);
+        assert.ok(k.pane >= 200, `with the keyboard open the transcript keeps at least 200 px at ${size}:${keyboardHeight}: ${JSON.stringify(k)}`);
+      }
       console.log(`ok   - chat layout render at ${size} (screenshot ${join(shotsDir, `chat-${size}.png`)})`);
     }
     ws.close();
