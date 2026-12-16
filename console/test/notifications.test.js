@@ -13,9 +13,9 @@ import { join } from 'node:path';
 import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
-import notificationsRoute, { notifierFor } from '../server/routes/notifications.js';
+import notificationsRoute, { notifierFor, readsOf } from '../server/routes/notifications.js';
 import { allowedEndpoint, loadVapid, pushHeaders, sendPush } from '../server/notifications/push.js';
-import { DEVICE_GAP_MS, READ_MS, createNotifier, summaryOf } from '../server/notifications/notifier.js';
+import { DEVICE_GAP_MS, READ_MS, createNotifier, rowsOf, summaryOf } from '../server/notifications/notifier.js';
 
 const NOW = Date.parse('2026-12-16T12:00:00Z');
 const FCM = 'https://fcm.googleapis.com/fcm/send/device-one';
@@ -34,7 +34,10 @@ function project() {
   return { root, stateDir };
 }
 
-const row = (ref, group = 'decision') => ({ kind: 'bead-blocked', ref, group, title: `secret title ${ref}` });
+// An attention item that makes one waiting row of its own: level `act` asks the owner to act.
+const row = (ref, level = 'act', group = 'decision') => ({ kind: 'bead-blocked', ref, group, level, title: `secret title ${ref}` });
+/** An attention item about a Bead; repeated records of one Bead make one row. */
+const beadItem = (bead, kind, extra = {}) => ({ kind, ref: extra.ref ?? `${kind}-${bead}`, group: 'decision', level: 'act', title: `secret ${bead}`, affected: [{ label: bead }], ...extra });
 
 /** A stub of node:https request: records each call and answers with `status`. */
 function stubPushService(status = 201) {
@@ -78,7 +81,7 @@ test('a new waiting row notifies once and five rows in two minutes notify once p
   let reads = 0;
   const notifier = createNotifier({
     now: () => now, list: () => subs, drop: () => {},
-    read: async () => { reads += 1; return { items }; },
+    read: async () => { reads += 1; return { attention: { items } }; },
     send: async (endpoint) => { sent.push(endpoint); return { status: 201 }; },
   });
   await notifier.tick(); // the first read only learns what waits already
@@ -115,7 +118,7 @@ test('rows that appear while nobody is subscribed notify no later subscriber', a
   let subs = [{ owner: 'o', device: 'd1', endpoint: FCM, kind: 'all' }];
   let items = [row('SPEC-a')];
   const sent = [];
-  const notifier = createNotifier({ now: () => now, list: () => subs, drop: () => {}, read: async () => ({ items }), send: async (e) => { sent.push(e); return { status: 201 }; } });
+  const notifier = createNotifier({ now: () => now, list: () => subs, drop: () => {}, read: async () => ({ attention: { items } }), send: async (e) => { sent.push(e); return { status: 201 }; } });
   await notifier.tick();
   subs = [];
   now += READ_MS;
@@ -132,7 +135,7 @@ test('rows that appear while nobody is subscribed notify no later subscriber', a
 
 test('the notifier reads nothing while no subscription exists', async () => {
   let reads = 0;
-  const notifier = createNotifier({ list: () => [], read: async () => { reads += 1; return { items: [] }; }, send: async () => ({ status: 201 }), drop: () => {} });
+  const notifier = createNotifier({ list: () => [], read: async () => { reads += 1; return { attention: { items: [] } }; }, send: async () => ({ status: 201 }), drop: () => {} });
   await notifier.tick();
   assert.equal(reads, 0);
 });
@@ -165,9 +168,78 @@ test('the push request has an empty body and the VAPID authorisation', async () 
 });
 
 test('the summary holds counts only', () => {
-  const summary = summaryOf({ items: [row('SPEC-a'), row('SPEC-b', 'review'), row('SPEC-c', 'watch')] });
-  assert.deepEqual(summary, { needs_you: 2, info: 1 });
-  assert.deepEqual(summaryOf(null), { needs_you: 0, info: 0 });
+  const rows = rowsOf({ attention: { items: [row('SPEC-a'), row('SPEC-b', 'act', 'review'), row('SPEC-c', 'watch'), row('SPEC-d', 'act', 'watch')] } }, NOW);
+  assert.deepEqual(summaryOf(rows, null, NOW), { needs_you: 2, info: 1 }, 'a watch-only item adds no row');
+  assert.deepEqual(summaryOf(rowsOf(null, NOW)), { needs_you: 0, info: 0 });
+});
+
+/** 86 attention items that make 22 rows: 8 asking to act, each Bead's records repeated. */
+function eightySix() {
+  const items = [];
+  for (let n = 0; n < 22; n += 1) {
+    const bead = `SPEC-r${n}`;
+    const level = n < 8 ? 'act' : 'watch';
+    const count = n < 20 ? 4 : 3; // 20 × 4 + 2 × 3 = 86
+    for (let k = 0; k < count; k += 1) items.push(beadItem(bead, 'bead-blocked', { ref: `r${n}-${k}`, level }));
+  }
+  return items;
+}
+
+test('the summary counts the owner\'s visible rows, not the raw attention items', () => {
+  const items = eightySix();
+  assert.equal(items.length, 86);
+  const rows = rowsOf({ attention: { items } }, NOW);
+  assert.equal(rows.length, 22);
+  assert.equal(rows.filter((r) => r.level === 'act').length, 8);
+  const hidden = new Map([rows[0], rows[12]].map((r) => [r.key, { revision: r.revision, until: null }]));
+  assert.deepEqual(summaryOf(rows, hidden, NOW), { needs_you: 7, info: 13 }, 'this owner dismissed two rows: 20');
+  assert.deepEqual(summaryOf(rows, new Map(), NOW), { needs_you: 8, info: 14 }, 'another owner sees all 22');
+});
+
+test('only a new row or a new revision notifies; a raw item that adds no row notifies nobody', async () => {
+  let now = NOW;
+  let items = [beadItem('SPEC-a', 'session-blocked', { ref: 'sf-lead-spec-a-1', instance: '20261216T1000' })];
+  const sent = [];
+  const subs = [{ owner: 'o', device: 'd1', endpoint: FCM, kind: 'needs_you' }, { owner: 'o', device: 'd2', endpoint: MOZ, kind: 'all' }];
+  const notifier = createNotifier({ now: () => now, list: () => subs, drop: () => {}, read: async () => ({ attention: { items } }),
+    send: async (e) => { sent.push(e); return { status: 201 }; } });
+  await notifier.tick();
+  // A further stopped-session signal of an older session of the same Bead adds no row.
+  items = [...items, beadItem('SPEC-a', 'session-blocked', { ref: 'sf-lead-spec-a-0', instance: '20261216T0900' })];
+  now += READ_MS;
+  assert.equal((await notifier.tick()).sent, 0);
+  // The same row with a changed revision is new.
+  items = [beadItem('SPEC-a', 'session-blocked', { ref: 'sf-lead-spec-a-1', instance: '20261216T1000', observation: 'again' })];
+  now += READ_MS;
+  await notifier.tick();
+  assert.deepEqual(sent.sort(), [FCM, MOZ].sort());
+  // A new informing row reaches only the device that chose both kinds.
+  items = [...items, row('SPEC-w', 'watch')];
+  now += DEVICE_GAP_MS;
+  await notifier.tick();
+  assert.deepEqual(sent.slice(2), [MOZ]);
+});
+
+test('the rows use the held delivery and tickets answers and wake no further read', async () => {
+  const calls = [];
+  const source = (name, data) => ({ current: async () => { calls.push(name); return { data }; }, snapshot: () => (data ? { data } : null) });
+  const attention = { items: [beadItem('SPEC-a', 'ci-failing', { ref: 'pr-7' })] };
+  const deps = { attentionSource: source('attention', attention), deliverySource: source('delivery', null), ticketsSource: source('tickets', null) };
+  let reads = await readsOf(deps);
+  assert.deepEqual(reads, { attention, delivery: null, tickets: null });
+  assert.equal(rowsOf(reads, NOW).length, 1, 'no held delivery answer: built without it, as the phone does first');
+  const delivery = { sections: { pulls: { state: 'ok', items: [] }, merged: { state: 'ok', items: [] } } };
+  deps.deliverySource = source('delivery', delivery);
+  reads = await readsOf(deps);
+  assert.equal(rowsOf(reads, NOW).length, 0, 'the held delivery answer says PR 7 is closed');
+  assert.deepEqual(calls, ['attention', 'attention'], 'only the attention read is asked');
+});
+
+test('the row model loads on the server without a browser global', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = "for (const k of ['window','document','localStorage']) if (k in globalThis) throw new Error(k); await import('./server/notifications/notifier.js'); console.log('ok')";
+  const out = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: new URL('..', import.meta.url).pathname, encoding: 'utf8' });
+  assert.equal(out.stdout.trim(), 'ok', out.stderr);
 });
 
 // --- medium: the routes on a real server ------------------------------------------------------------
@@ -356,10 +428,13 @@ test('a push shows a German count from the counts-only summary, or the generic t
   const ok = (body) => async () => ({ ok: true, json: async () => body });
   let worker = pushWorker(ok({ needs_you: 3, info: 2 }));
   await worker.fire('push', { data: null });
-  assert.equal(worker.shown[0].title, message('notify.push.count', { count: 3 }), 'the message table\'s text');
   assert.equal(worker.shown[0].options.actions, undefined, 'no action buttons');
   assert.deepEqual(worker.fetched[0][0], '/api/v1/planner/owner/notifications/summary');
+  assert.equal(worker.shown[0].title, message('notify.push.count', { count: 5 }), 'the sum of both counts, as the phone bar shows');
   worker = pushWorker(ok({ needs_you: 0, info: 2 }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, message('notify.push.count', { count: 2 }));
+  worker = pushWorker(ok({ needs_you: 0, info: 0 }));
   await worker.fire('push');
   assert.equal(worker.shown[0].title, message('notify.push.generic'));
   worker = pushWorker(async () => { throw new TypeError('offline'); });
