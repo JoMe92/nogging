@@ -236,6 +236,9 @@ class Sources:
     scrub_secrets: Callable[[str], str] = lambda value: value
     now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)
     last_output: Callable[[dict[str, Any]], str | None] | None = None
+    # Told that a rebuild starts, so the wiring can read session liveness once
+    # per rebuild instead of once per classified session (TASK-AIN-001).
+    rebuild_started: Callable[[], None] = lambda: None
 
 
 def stat_fingerprint(records_dir: Path, events_path: Callable[[str], Path],
@@ -326,6 +329,7 @@ class Watcher:
     def _build(self, dirty: set[str] | None) -> dict[str, Any]:
         """Sessions data from re-read state; only `dirty` sessions (all when
         None) are classified again, the rest reuse the last classification."""
+        self.sources.rebuild_started()
         def classify(rec):
             name = rec["name"]
             if dirty is None or name in dirty or name not in self._classified:

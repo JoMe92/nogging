@@ -430,6 +430,45 @@ sys.exit(watch.run(api, sources))
 '''
 
 
+class LivenessPerRebuildTests(unittest.TestCase):
+    """TASK-AIN-001: one liveness read per rebuild, as the `nogg` wiring does it."""
+
+    def harness(self):
+        h = Harness([record("lead-a"), record("lead-b"), record("lead-c")])
+        h.alive, h.reads, live = {"lead-a", "lead-b"}, [], []
+        def classify(rec):
+            if not live:
+                h.reads.append(1)
+                live.append(set(h.alive))
+            h.classified.append(rec["name"])
+            return {"state": "working" if rec["name"] in live[0] else "ended", "source": "event"}
+        h.watcher.sources.classify = classify
+        h.watcher.sources.rebuild_started = live.clear
+        return h
+
+    def test_each_rebuild_reads_liveness_once(self):
+        h = self.harness()
+        h.watcher.start()
+        self.assertEqual(len(h.reads), 1, "first snapshot")
+        status = {n: e["status"] for n, e in watch._flatten(h.events[0]["data"]).items()}
+        self.assertEqual(status["lead-a"], "working")
+        self.assertNotEqual(status["lead-c"], "working", "lead-c is not alive")
+        ended = status["lead-c"]
+        h.take(); h.reads.clear()
+        h.watcher.full()
+        self.assertEqual(len(h.reads), 1, "full rebuild")
+        self.assertEqual(h.events, [], "same liveness, no change event")
+        h.reads.clear(); h.classified.clear()
+        h.alive.discard("lead-b")
+        h.records = [record("lead-a", state="idle"), record("lead-b", state="idle"), record("lead-c")]
+        h.fp["v"] = 1
+        h.watcher.tick(2.0)
+        self.assertEqual(len(h.reads), 1, "rebuild after two changes")
+        self.assertEqual(sorted(h.classified), ["lead-a", "lead-b"], "only the changed sessions")
+        changed = {e["session"]["name"]: e["session"]["status"] for e in h.events if e["type"] == "session.changed"}
+        self.assertEqual(changed.get("lead-b"), ended, "an end after the last read shows in the next rebuild")
+
+
 class WatchMediumTests(unittest.TestCase):
     """The real loop against the extended fake herdr on a temporary socket."""
 
