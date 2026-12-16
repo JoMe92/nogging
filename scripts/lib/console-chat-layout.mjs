@@ -31,6 +31,10 @@ try {
   const long = 'Eine längere Nachricht, die über mehrere Zeilen umbricht und bis an den rechten Rand der Blase reicht. ';
   const messages = Array.from({ length: 40 }, (_, i) => ({ cursor: i + 1, sender: i % 2 ? 'owner' : 'agent',
     text: i % 3 ? long.repeat(2) : 'kurz ' + i, time: '2026-12-14T20:01:00Z' }));
+  // TASK-CPX-005: one agent message with a long command and a wide table.
+  messages[0].text = '## Offene Reviews\n\n```sh\n' + './scripts/nogg session launch --agent claude --role lead --bead SPEC-abc '.repeat(4)
+    + '\n```\n\n| ' + Array.from({ length: 8 }, (_, k) => 'Spalte-mit-langem-Namen-' + k).join(' | ') + ' |\n|'
+    + '---|'.repeat(8) + '\n| ' + Array.from({ length: 8 }, (_, k) => 'Wert ' + k).join(' | ') + ' |';
   await Promise.all([400, 700].map((weight) => document.fonts.load(weight + ' 16px Poppins')));
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
@@ -67,6 +71,13 @@ try {
     return bottom > top && r.left < b.right && r.right > b.left && top < b.bottom && bottom > b.top;
   };
   const agentText = [...document.querySelectorAll('.chat-message-agent .chat-message-text')].map((n) => n.getBoundingClientRect().width);
+  const md = document.querySelector('.chat-message-agent .chat-code-block').closest('.chat-message-text');
+  const tableBox = md.querySelector('.chat-table-box');
+  out.markdown = { code: md.querySelector('.chat-code').getBoundingClientRect().width / md.getBoundingClientRect().width,
+    barFirst: md.querySelector('.chat-code-block').firstElementChild.classList.contains('chat-code-bar'),
+    tableScrolls: tableBox.scrollWidth > tableBox.clientWidth + 1 && getComputedStyle(tableBox).overflowX === 'auto',
+    tableInside: tableBox.getBoundingClientRect().right <= md.getBoundingClientRect().right + 0.5,
+    heading: md.querySelectorAll('[role=heading]').length };
   more.open = false;
   await frame();
   Object.assign(out, { headerHeight: Math.round(header.getBoundingClientRect().height),
@@ -250,6 +261,9 @@ async function main() {
       assert.ok(r.headerHeight <= 52, `the header is one row at ${size}: ${JSON.stringify(r)}`);
       assert.ok(r.agentText >= 0.9 || width > 767, `agent text takes at least 90 % of the pane at ${size}: ${r.agentText}`);
       assert.ok(!r.docScroll, `no horizontal document scroll at ${size}`);
+      const m = r.markdown;
+      assert.ok(m.code >= 0.9 && m.barFirst && m.heading === 1, `the code block spans the message with its copy row above at ${size}: ${JSON.stringify(m)}`);
+      assert.ok(m.tableInside && (m.tableScrolls || width > 767), `the table scrolls inside its own box at ${size}: ${JSON.stringify(m)}`);
       // The fixture has no app header (69 px) or phone bar (68 px); they are taken off on a phone.
       const transcript = width <= 767 ? r.paneHeight - 137 : r.paneHeight;
       if (size === '390x844') assert.ok(transcript >= 506, `the transcript is at least 506 px at 390x844: ${transcript}`);
