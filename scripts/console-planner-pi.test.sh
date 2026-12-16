@@ -241,6 +241,7 @@ assert summary["commands"] == ["get_state", "prompt", "get_session_stats"], summ
 assert summary["events"][0] == "started" and events[0]["model"] == {"provider": "zai", "id": "glm-5.3", "name": "GLM 5.3"}, events[0]
 deltas = "".join(e["text"] for e in events if e["event"] == "delta")
 assert deltas.startswith("Helloworld "), deltas     # split frames survive; U+2028 (hidden, Zl) and the escape are gone
+assert "\u2028" not in deltas and "\x1b" not in deltas, deltas
 assert [e for e in events if e["event"] == "tool"] == [{"api_version": 1, "event": "tool", "name": "project_read", "state": "running"},
                                                       {"api_version": 1, "event": "tool", "name": "project_read", "state": "done"}]
 usage = next(e for e in events if e["event"] == "usage")
