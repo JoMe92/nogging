@@ -8,6 +8,18 @@ and one-line `message`. Exit codes are 0 for data, 1 for an error document and
 fields. A new read verb is additive within v1. A field removal or changed meaning
 requires a new API version; release version bumps follow the repository's release procedure.
 
+## Hidden characters
+
+Every verb cleans text it answers with one rule, held in `scripts/lib/hidden_chars.py` (and, for the
+Console scripts, in `console/web/hidden-chars.js`): a hidden character is any character of Unicode
+category `Cc` (control), `Cf` (format: bidi marks, embeddings, overrides and isolates, zero-width
+marks, the soft hyphen U+00AD, U+180E, U+2060-2064, the byte-order mark, U+FFF9-FFFB and the tag
+characters), `Zl` or `Zp` (line and paragraph separator). Each place keeps its own choices: whether a
+line feed or a tab survives, whether a hidden character is removed, replaced by a space or refuses
+the input (a chat message, guidance or an answer is refused), and its length limits. A zero-width
+joiner is a format character too, so a joined emoji shows as its parts. A Console script cleans
+before it sends, and `nogg` cleans again.
+
 ## version
 
 `nogg api version` reports `supported` API versions, the Nogging package
@@ -723,10 +735,11 @@ holds:
 Bounds: at most 300 files (sorted by path), 512 KiB of diff text per answer and 4,000 lines per
 file, each cut marked `truncated`; once the budget is spent later files keep their entry with empty
 text. A binary file is listed without content. A sensitive path — a file named `.env*`, `*.pem`,
-`*.key` or `id_*`, or anything under `.nogging/state/` or `.beads/` — is listed with its counts and
-`hidden: true`, and its diff is never read. Every text passes the redactor and the secret scrubber
-before it is cut and keeps newlines and tabs only among control and bidi characters; markup stays
-text. A malformed id answers `invalid_bead`, a Bead with neither a branch nor a token commit
+`*.key`, `id_*`, `credentials.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.p12` or `*.pfx` in any
+directory, or anything under `.nogging/state/` or `.beads/` — is listed with its counts and
+`hidden: true`, and its diff is never read, also when a later commit renames it. Every text passes
+the redactor and the secret scrubber before it is cut and loses every hidden character (see
+[Hidden characters](#hidden-characters)) but newlines and tabs; markup stays text. A malformed id answers `invalid_bead`, a Bead with neither a branch nor a token commit
 `no_work`, an unreadable repository `source_error`, each with exit 1. Schema: `diff.schema.json`.
 
 ## health

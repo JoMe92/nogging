@@ -24,8 +24,9 @@ from pathlib import Path
 import re
 import secrets
 import stat as stat_module
-import unicodedata
 from typing import Any, Callable
+
+import hidden_chars
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -90,7 +91,7 @@ def check_caller(caller_class: str, record: dict[str, Any] | None, bead: str) ->
 def display_name(path: str) -> str:
     """The base name of a source file, one plain line: what the manifest keeps of the path."""
     base = os.path.basename(str(path).replace("\\", "/")) or "file"
-    plain = "".join(ch for ch in base if unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp"))
+    plain = hidden_chars.clean(base)
     return (" ".join(plain.split()) or "file")[:NAME_LIMIT]
 
 

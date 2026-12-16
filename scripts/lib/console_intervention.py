@@ -12,14 +12,14 @@ import json
 import re
 from typing import Any
 
+import hidden_chars
+
 SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 BEAD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 TASK = re.compile(r"^TASK-[A-Z0-9-]{1,40}$")
 INSTANCE = re.compile(r"^[0-9a-f]{16}$")
 TEXT_BYTES = 2048
 PATH_CHARS = 180
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-INVISIBLE = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]")
 
 
 class Refused(Exception):
@@ -118,7 +118,7 @@ def check_fields(fields: dict[str, Any], *, action: str) -> tuple[dict[str, Any]
             raise Refused("bad_field", "guidance needs text")
         if len(text.encode("utf-8")) > TEXT_BYTES:
             raise Refused("too_long", f"guidance is limited to {TEXT_BYTES} bytes")
-        if CONTROL.search(text) or INVISIBLE.search(text):
+        if hidden_chars.has_hidden(text):
             raise Refused("bad_field", "guidance cannot contain control or invisible characters")
         if fields.get("confirmed") is not True:
             raise Refused("confirmation_required", "review and confirm the exact guidance first")

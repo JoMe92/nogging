@@ -2,10 +2,10 @@
 // Text always goes through the named, confirmed action; this view has no terminal or key-input path.
 import { el, clear } from './dom.js';
 import { button, field, notice, setBusy, setField, textarea } from './components.js';
+import { hasHidden } from './hidden-chars.js';
 
 export const GUIDANCE_BYTES = 2048;
 export const ACTION = 'session.intervene';
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u;
 const bytes = (text) => new TextEncoder().encode(text).length;
 
 export const REASONS = Object.freeze({
@@ -39,7 +39,7 @@ export function checkGuidance(model, text) {
   if (!model.active) return { ok: false, problem: model.reason };
   if (!text.trim()) return { ok: false, problem: 'Write guidance for the current task.' };
   if (bytes(text) > GUIDANCE_BYTES) return { ok: false, problem: `Guidance is limited to ${GUIDANCE_BYTES} bytes.` };
-  if (HIDDEN.test(text)) return { ok: false, problem: 'Guidance cannot contain control or invisible characters.' };
+  if (hasHidden(text)) return { ok: false, problem: 'Guidance cannot contain control or invisible characters.' };
   return { ok: true, text: text.trim() };
 }
 

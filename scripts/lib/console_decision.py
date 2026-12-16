@@ -23,6 +23,8 @@ import re
 from datetime import datetime
 from typing import Any
 
+import hidden_chars
+
 SCHEMA = 1
 ANSWER_BYTES = 4096
 OPTION_LIMIT = 4
@@ -44,8 +46,6 @@ OBSERVATION = re.compile(r"^[0-9a-f]{24}$")
 INSTANCE = re.compile(r"^[0-9a-f]{16}$")
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-INVISIBLE = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]")
-CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 # `1. a 2. b`, `(1) a (2) b`, `A) a B) b`: a marker at the start or after a space.
 TOKEN = re.compile(r"^[a-z_]{1,40}$")
 _MARKER = re.compile(r"(?:(?<=\s)|^)\(?([1-9]|[A-D])[).:](?=\s)")
@@ -172,7 +172,7 @@ def clean_answer(fields: dict[str, Any], options: list[str]) -> tuple[str, str]:
         raise Refused("bad_field", "a free answer needs text")
     if len(text.encode("utf-8")) > ANSWER_BYTES:
         raise Refused("too_long", f"an answer holds at most {ANSWER_BYTES} bytes")
-    if INVISIBLE.search(text) or CONTROL.search(text):
+    if hidden_chars.has_hidden(text, keep_newline=True, keep_tab=True):
         raise Refused("bad_field", "an answer may not hold control or invisible characters")
     return kind, text.strip()
 

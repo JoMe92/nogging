@@ -43,6 +43,7 @@ module.exports = {
     'scripts/lib/console_api_release.py',
     'scripts/lib/console_api_plan.py',
     'scripts/lib/console_api_diff.py',
+    'scripts/lib/hidden_chars.py',
     'scripts/lib/console_api_usage.py',
     'scripts/lib/console_api_chat.py',
     'scripts/lib/console_api_insights.py',

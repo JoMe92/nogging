@@ -5,13 +5,13 @@ import { button } from './components.js';
 import { message as msg } from './messages.js';
 import { renderChatMarkdown } from './chat-markdown.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
+import { cleanHidden } from './hidden-chars.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
 
 /** Display text gets one more bounded pass before it becomes a text node. */
 export function safeChatText(value) {
-  const text = String(value ?? '').replace(CONTROL, '').replace(/\r\n?/g, '\n');
+  const text = cleanHidden(String(value ?? '').replace(/\r\n?/g, '\n'), { keepNewline: true, keepTab: true });
   const bytes = new TextEncoder().encode(text).subarray(0, MAX_CHAT_TEXT_BYTES);
   return new TextDecoder().decode(bytes).replace(/\uFFFD$/u, '');
 }

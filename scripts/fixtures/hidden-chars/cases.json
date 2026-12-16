@@ -1,0 +1,15 @@
+{
+  "about": "Shared cases for the one hidden-character rule, read by scripts/lib/hidden_chars_test.py and console/test/hidden-chars.test.js so the Python and Console rules are checked on the same input.",
+  "hidden": ["\u0000", "\u0007", "\u001b", "\u007f", "\u0085", "\u009f", "\u00ad", "\u061c", "\u180e", "\u200b", "\u200d", "\u202e", "\u2060", "\u2066", "\u2028", "\u2029", "\ufeff", "\ufff9", "\udb40\udc41"],
+  "visible": [" ", "a", "\u00e4", "\u00df", "\u2014", "\u65e5", "\ud83d\ude00", "\u00a0"],
+  "cases": [
+    {"input": "a\u00ad\u180e\u2060\ufeff\ufff9\udb40\udc41\u200d\u0085\u0001\u009fb", "options": {}, "output": "ab"},
+    {"input": "a\nb\tc\rd", "options": {}, "output": "abcd"},
+    {"input": "a\nb\tc\rd", "options": {"keep_newline": true}, "output": "a\nbcd"},
+    {"input": "a\nb\tc\rd", "options": {"keep_tab": true}, "output": "ab\tcd"},
+    {"input": "a\n\u200db\tc", "options": {"keep_newline": true, "keep_tab": true}, "output": "a\nb\tc"},
+    {"input": "a\u200bb\u2028c", "options": {"replace": " "}, "output": "a b c"},
+    {"input": "a\u2028b\u2029c\u00add", "options": {"separator": " "}, "output": "a b cd"},
+    {"input": "Gr\u00fc\u00dfe \u2014 \u65e5\u672c\u8a9e \ud83d\ude00", "options": {}, "output": "Gr\u00fc\u00dfe \u2014 \u65e5\u672c\u8a9e \ud83d\ude00"}
+  ]
+}
