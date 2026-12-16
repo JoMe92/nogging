@@ -325,7 +325,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       if (typeof change !== 'string' || !/^[a-z0-9][a-z0-9-]{0,80}$/.test(change)) return Promise.reject(new NoggError('bad_path', 'not a change name'));
       return run('planner', 'source', ['--change', change], { anyVersion: false, inheritStdin: false, ...settings });
     }
-    if (typeof path !== 'string' || path.length > 300 || /[\0-\x1f]/.test(path) || path.startsWith('-')) {
+    if (typeof path !== 'string' || path.length > 300 || hasHidden(path) || path.startsWith('-')) {
       return Promise.reject(new NoggError('bad_path', 'only a plain path inside the project can be read'));
     }
     const args = ['--path', path];

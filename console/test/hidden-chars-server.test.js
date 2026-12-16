@@ -91,8 +91,7 @@ test('no listed server module or Console script defines its own hidden-character
     assert.doesNotMatch(source, marker, path);
     assert.match(source, /from '(\.\.\/){0,2}(web\/|\.\/)hidden-chars\.js'/, path);
   }
-  // nogg-client keeps a control check on a path argument; its query checks use the rule.
-  assert.match(readFileSync(join(REPO_DIR, 'console/server/nogg-client.js'), 'utf8'), /hasHidden\(query\)/);
+  // nogg-client's path and query checks are tested by behaviour in nogg-client.test.js.
   // The two named exceptions keep their own class: unit quoting and replay indentation.
   for (const path of ['console/server/service.js', 'console/server/planner/conversation.js']) {
     assert.match(readFileSync(join(REPO_DIR, path), 'utf8'), /\\x[01]f|\\x00|\\u00/i, path);
@@ -109,9 +108,18 @@ test('the shared fixture: every hidden character is cleaned or refused by the se
     assert.equal(automationFields.reason(`a${ch}b`), false, name);
     assert.throws(() => checkName(`a${ch}.txt`), undefined, name);
     assert.equal(parseActionBody(body({ ticket: 'SPEC-ab12', idempotency_key: KEY, note: `a${ch}b` }), 'ticket.reject').ok, false, name);
+    assert.equal(parseSendBody(body({ idempotency_key: KEY, text: `a${ch}b`, confirmed: true, agent: 'claude', conversation: 'c1' })).ok, false, name);
+    assert.throws(() => parseSubmission({ v: PROTOCOL, session: 's1', query: `a${ch}b` }), ApprovalRefused, name);
+    assert.equal(draftText(`a${ch}b`), ch === '\n' ? 'a\nb' : 'a b', name);
   }
+  // U+2065, unassigned in nogg's U+2060-U+2069 range, is refused on top of the rule.
+  assert.equal(automationFields.reason('a\u2065b'), false);
+  assert.throws(() => parseSubmission({ v: PROTOCOL, session: 's1', query: 'a\u2065b' }), ApprovalRefused);
   for (const ch of fixture.visible.filter((c) => c !== ' ' && c !== '\u00a0')) {
     assert.equal(cleanTitle(`a${ch}b`), `a${ch}b`);
     assert.equal(automationFields.reason(`a${ch}b`), true);
+    assert.equal(parseSendBody(body({ idempotency_key: KEY, text: `a${ch}b`, confirmed: true, agent: 'claude', conversation: 'c1' })).ok, true);
+    assert.doesNotThrow(() => parseSubmission({ v: PROTOCOL, session: 's1', query: `a${ch}b` }));
+    assert.equal(draftText(`a${ch}b`), `a${ch}b`);
   }
 });
