@@ -127,16 +127,21 @@ registerView('chat', {
       compact: true,
       sessions: () => readSessions(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
-    // TASK-CCL-001: one compact header (switcher, inline session status, details link); unread
-    // controls stay with the divider while the transcript takes the remaining height above the dock.
-    // TASK-CCC-002: Zum Anfang joins this row once a transcript loads (panel.jumps).
+    // TASK-CPX-004: one header row: the selector, a status dot with a short word, and one overflow
+    // control holding Zum Anfang (panel.jumps, once a transcript loads) and the session details.
+    // The full status sentence stays in the live region (`status`), announced but not shown.
     const detailsLink = el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'));
     const jumpSlot = el('div', { class: 'chat-jump-slot' });
-    const headerBottom = el('div', { class: 'chat-header-bottom' }, status, jumpSlot, detailsLink);
-    const header = el('header', { class: 'chat-header' },
-      el('div', { class: 'chat-header-top' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
-        switcher.node),
-      headerBottom);
+    const stateWord = el('span', { class: 'chat-state-word' }, message('chat.state.loading'));
+    const state = el('span', { class: 'chat-state', 'data-state': 'loading', 'aria-hidden': 'true' },
+      el('span', { class: 'chat-state-dot' }), stateWord);
+    const more = el('details', { class: 'chat-more' },
+      el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
+      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink));
+    // Choosing an entry closes the menu again.
+    more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
+    const header = el('header', { class: 'chat-header' }, el('h1', { class: 'chat-heading' }, message('chat.title')),
+      switcher.node, state, more, status);
     // The read-only "Läuft gerade" strip (console-agentic-ux Decision 5): one sessions read; no control.
     const stripSlot = el('div', { class: 'chat-running-slot' });
     container.append(el('div', { class: 'chat-view' }, header, stripSlot, ...[transportNotice()].filter(Boolean), notices, body));
@@ -146,15 +151,20 @@ registerView('chat', {
     let panel = null;
     let identity = null;
     let reading = false;
-    const say = (text) => { status.textContent = text; };
+    /** The full sentence goes to the live region; the visible word follows its state. */
+    const say = (text, word) => {
+      status.textContent = text;
+      if (word) { state.setAttribute('data-state', word); stateWord.textContent = message('chat.state.' + word); }
+    };
     /** One current notice; a later read replaces or clears it. */
     const show = (node) => { clear(notices); if (node) notices.appendChild(node); };
     const stopPolling = () => { if (timer !== null) clearInterval(timer); timer = null; };
     const failed = (result, onRetry) => {
-      const state = chatAccessState(result);
-      if (state === 'login') { stopPolling(); say(message('chat.loginNeeded')); show(chatStateNotice('login')); toLogin(); return state; }
-      show(chatStateNotice(state, { onRetry, detail: state === 'unavailable' ? result.error : undefined }));
-      return state;
+      const access = chatAccessState(result);
+      if (access === 'login') { stopPolling(); say(message('chat.loginNeeded'), 'login'); show(chatStateNotice('login')); toLogin(); return access; }
+      state.setAttribute('data-state', 'offline'); stateWord.textContent = message('chat.state.offline');
+      show(chatStateNotice(access, { onRetry, detail: access === 'unavailable' ? result.error : undefined }));
+      return access;
     };
     /** Cursor recovery: re-read the bounded snapshot; read state only moves once it arrives. */
     const recover = async () => {
@@ -164,7 +174,7 @@ registerView('chat', {
         if (snapshot.error) { failed(snapshot, recover); return; }
         panel.apply({ ...snapshot.data, reset: true });
         show(null);
-        say(message('chat.connected'));
+        say(message('chat.connected'), 'connected');
       } catch { if (!closed) failed({ offline: true }, recover); }
     };
     const persist = (cursor) => {
@@ -194,7 +204,7 @@ registerView('chat', {
         if (result.error && result.code === 'busy') return;
         if (result.error) {
           const state = failed(result, chatAccessState(result) === 'stale' ? recover : poll);
-          if (state !== 'login') say(message('chat.refreshError', { error: result.error }));
+          if (state !== 'login') say(message('chat.refreshError', { error: result.error }), 'offline');
           return;
         }
         if (result.data.reset) {
@@ -208,18 +218,23 @@ registerView('chat', {
             if (closed) return;
             show(chatStateNotice('unavailable', { onRetry: () => { void panel.recover().then((done) => { if (done && !closed) show(null); }); },
               detail: message('chat.recoveryIncomplete') }));
-            say(message('chat.polling'));
+            say(message('chat.polling'), 'connected');
             return;
           }
           if (closed) return;
           if (!panel.gaps.length) show(null);
-          say(message('chat.polling'));
+          say(message('chat.polling'), 'connected');
         }
       } catch {
-        if (!closed) { say(message('chat.refreshOffline')); failed({ offline: true }, poll); }
+        if (!closed) { say(message('chat.refreshOffline'), 'offline'); failed({ offline: true }, poll); }
       } finally { reading = false; }
     };
 
+    // TASK-CPX-004: placeholder rows until the first read answers (shown after a short delay by CSS).
+    const placeholder = el('div', { class: 'chat-placeholder', 'aria-hidden': 'true' },
+      ...['is-agent', 'is-owner', 'is-agent'].map((kind) => el('div', { class: 'chat-placeholder-row ' + kind })));
+    body.appendChild(placeholder);
+    const dropPlaceholder = () => { if (body.contains(placeholder)) body.removeChild(placeholder); };
     let errorCard = null;
     const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
     const load = async (busyRetry = true) => {
@@ -233,6 +248,7 @@ registerView('chat', {
           return;
         }
         if (result.error) {
+          dropPlaceholder();
           say('');
           if (failed(result, retryLoad) === 'unavailable') {
             dropCard();
@@ -243,12 +259,13 @@ registerView('chat', {
         }
         show(null);
         dropCard();
+        dropPlaceholder();
         identity = result.data.identity;
         switcher.setIdentity(identity);
         let storage = null;
         try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
         const stored = readChatCursor(storage, identity);
-        panel = createChatPanel({ identity, readCursor: stored,
+        panel = createChatPanel({ identity, readCursor: stored, canReply: replyAllowed(identity),
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
           onRead: (cursor) => writeChatCursor(storage, identity, cursor),
           loadPage: async (before) => {
@@ -271,20 +288,21 @@ registerView('chat', {
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
           } }).node);
         }
-        say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'));
+        say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'), 'connected');
         onVisibilityChange = () => { if (!document.hidden) wake(); };
         document.addEventListener('visibilitychange', onVisibilityChange);
         timer = setInterval(tick, POLL_MS);
         timer.unref?.();
       } catch {
         if (!closed) {
+          dropPlaceholder();
           say('');
           failed({ offline: true }, retryLoad);
         }
       }
     };
     /** Retry of a first read that failed: nothing was shown, so it starts over. */
-    const retryLoad = () => { if (closed) return; show(null); dropCard(); say(message('chat.loading')); void load(); };
+    const retryLoad = () => { if (closed) return; show(null); dropCard(); body.appendChild(placeholder); say(message('chat.loading'), 'loading'); void load(); };
     leaveChat?.();
     leaveChat = () => {
       closed = true;
@@ -295,7 +313,7 @@ registerView('chat', {
     void load();
     // After the transcript read has started, so the conversation never waits for the strip.
     readSessions()
-      .then((data) => { if (!closed && data) stripSlot.appendChild(runningStrip(data)); })
+      .then((data) => { const strip = !closed && data ? runningStrip(data, { hideIdle: true }) : null; if (strip) stripSlot.appendChild(strip); })
       .catch(() => { /* without the read the strip is left out */ });
   },
   leave() {

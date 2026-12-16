@@ -220,3 +220,13 @@ test('TASK-CPX-003: the system row labels are in the German and English catalogs
     assert.equal(message('chat.systemNogging', {}, locale), 'Nogging');
   }
 });
+
+test('TASK-CPX-004: the short status words and the empty text are in the German and English catalogs', async () => {
+  for (const key of ['chat.state.loading', 'chat.state.connected', 'chat.state.offline', 'chat.state.login', 'chat.more', 'chat.emptyReply', 'chat.noMessages']) {
+    for (const locale of ['de', 'en']) {
+      const text = message(key, {}, locale);
+      assert.ok(text && text !== key, `${key} in ${locale}`);
+      if (key.startsWith('chat.state.')) assert.ok(text.length <= 12, `${key} is a short word in ${locale}`);
+    }
+  }
+});

@@ -953,20 +953,28 @@ system's visible focus ring and token colours on desktop and phone.
 
 ### Chat-first layout
 
-On desktop and phone the selected conversation is the main surface. A compact
-header holds the page title, a small **Session details** link, the
-**Conversation** selector with its selected-session line, and a concise read
-status: the unread count with **Mark latest as read**, and the connection
-line. There is no first/latest summary card and no repeated explanation above
-the messages. The transcript fills the remaining page height between that
-header and the docked Reply composer; the Jump to start and Jump to latest
-controls sit directly above it, and the unread divider stays inline. Opening a
-conversation shows its newest loaded message. On a phone a new message is
-followed smoothly only when you are already at the latest message; while you
-read older history the position is kept and the unread count, divider and Jump
-to latest stay available. Desktop never moves the reader. The layout changes no
-read cursor, paging, reconnect recovery or text rendering, and the composer
-keeps its Reply and in-app confirmation exactly as described in
+On desktop and phone the selected conversation is the main surface. The
+header is one row: the **Conversation** selector, a small status dot with a
+short word (**Live**, **Offline**, **Signed out**, or **Loading** while the
+first read is open), and one overflow control (**⋯**) that holds **Jump to
+start** and the **Session details** link. The full connection sentence, such
+as "Checking for new messages every three seconds", is announced to a screen
+reader but not shown. The **Running now** strip appears only while a Lead or a
+planner runs. There is no first/latest summary card and no repeated
+explanation above the messages.
+
+The transcript fills the remaining page height between that header and the
+docked composer, without a frame, tint or reserved gutter, so agent text uses
+the whole width; the round **Jump to latest** control floats over the
+transcript's lower end corner and shows only away from the newest message. A
+first read that takes a moment shows placeholder rows; an empty conversation
+says that nothing has been written yet and, when it can be answered, points to
+the composer below. Opening a conversation shows its newest loaded message. On
+a phone a new message is followed smoothly only when you are already at the
+latest message; while you read older history the position is kept and the
+unread count, divider and Jump to latest stay available. Desktop never moves
+the reader. The layout changes no read cursor, paging, reconnect recovery or
+text rendering, and the composer keeps its confirmation exactly as described in
 [Replying](#replying-to-the-orchestrator-a-planner-or-a-lead).
 
 ## Settings

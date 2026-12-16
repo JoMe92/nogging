@@ -143,7 +143,9 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
     assert.equal(at('.chat-jump-start', 'white-space'), 'nowrap', `Zum Anfang stays on one line at ${width}`);
     assert.equal(at('.chat-jump-slot', 'flex'), '0 0 auto', 'the jump slot is never squeezed into a wrap');
     assert.equal(at('.chat-switcher-compact .chat-switcher-select', 'min-height'), 'var(--target)');
-    assert.equal(at('.chat-header-bottom', 'min-height'), 'var(--target)');
+    assert.equal(at('.chat-header', 'min-height'), 'var(--target)', 'TASK-CPX-004: the one header row');
+    assert.equal(at('.chat-more-toggle', 'min-height'), 'var(--target)', 'the overflow control is 44 px');
+    assert.equal(at('.chat-more-toggle', 'min-width'), 'var(--target)');
     assert.equal(at('.chat-pane-wrap', '--chat-jump-size'), 'var(--target)', 'the latest control is 44 px');
   }
 });
