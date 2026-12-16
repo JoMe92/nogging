@@ -30,7 +30,6 @@ DOCUMENT_BYTES = 256 * 1024
 ANSWER_BYTES = 1024 * 1024
 # How much of one file is read before cleaning; four times the bound, so a cut never splits a secret.
 READ_BYTES = 4 * DOCUMENT_BYTES
-# Control and bidi characters except tab and newline; carriage returns go too.
 
 
 class UnknownChange(Exception):

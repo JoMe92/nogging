@@ -118,7 +118,8 @@ def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable
     # Secret patterns see a bounded input, then the final display text is bounded by UTF-8 bytes.
     text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
     text = EMAIL.sub("***EMAIL***", text)
-    text = hidden_chars.clean(text, keep_newline=True, keep_tab=True).replace("\r\n", "\n").replace("\r", "\n")
+    # A carriage return is hidden too, so a CRLF line ends as one line feed.
+    text = hidden_chars.clean(text, keep_newline=True, keep_tab=True)
     encoded = text.encode("utf-8")[:MAX_MESSAGE_BYTES]
     return encoded.decode("utf-8", errors="ignore")
 

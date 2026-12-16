@@ -73,7 +73,6 @@ SYSTEM_PROMPT = (
 )
 
 _ESCAPE_SEQ = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])")
-# C0 and C1 controls except tab and line feed, bidi overrides and isolates, zero-width joiners kept.
 
 
 class Refused(Exception):
