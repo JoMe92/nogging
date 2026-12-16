@@ -12,17 +12,28 @@
 // draft text only; nothing is sent to an agent, and
 // neither audio nor text is logged, audited or kept. A cloud request needs an enabled provider and
 // a one-time consent nonce the owner obtained for that provider, spent by this one utterance.
+import { createHash } from 'node:crypto';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { identityOf } from './planner.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
+import { createFailureLimiter } from '../login-codes.js';
 import { MAX_AUDIO_BYTES, createConsents, parseConsentBody, parseVoiceBody, readVoiceConfig, recognizeInCloud, recognizeLocally, voiceStatus } from '../chat-voice.js';
 
 const PATH = /^\/api\/v1\/planner\/chat-voice\/(status|consent|dictate)$/;
 const consentsByDeps = new WeakMap();
 /** Single flight: one dictation at a time per Console, so recognizers cannot pile up. */
 const busyDeps = new WeakSet();
+/** TASK-AIP-001: at most 10 dictations and 10 consents per login session, 30 each per Console, in 60 s. */
+export const VOICE_RATE = { max: 10, globalMax: 30, windowMs: 60_000 };
+const limitersByDeps = new WeakMap();
+function limiterFor(deps, kind) {
+  if (!limitersByDeps.has(deps)) limitersByDeps.set(deps, new Map());
+  const mine = limitersByDeps.get(deps);
+  if (!mine.has(kind)) mine.set(kind, deps.voiceLimiters?.[kind] ?? createFailureLimiter({ ...VOICE_RATE, now: deps.now ?? Date.now }));
+  return mine.get(kind);
+}
 function consentsFor(deps) {
   if (!consentsByDeps.has(deps)) consentsByDeps.set(deps, deps.voiceConsents ?? createConsents({ now: deps.now ?? Date.now }));
   return consentsByDeps.get(deps);
@@ -67,6 +78,16 @@ export default {
     }
     if (!identity) return refuse(403, 'owner_required', 'only an enrolled device dictates; enrol or pair this device first');
     const who = { sessionId: ctx.session.id, device: identity.device, origin };
+    // Counted only once login, CSRF, origin and device passed; a refused request is not counted.
+    const limiter = limiterFor(ctx.deps, ctx.params.kind);
+    const key = createHash('sha256').update(String(ctx.session.id)).digest('hex');
+    const wait = limiter.retryAfter(key);
+    if (wait > 0) {
+      const seconds = Math.max(1, Math.ceil(wait / 1000));
+      return ctx.sendJson(429, { error: { code: 'too_many_dictations', message: `too many dictation requests; try again in ${seconds} s`, retry_after: seconds } },
+        { 'Cache-Control': 'no-store', 'Retry-After': String(seconds) });
+    }
+    limiter.fail(key);
     if (ctx.params.kind === 'consent') {
       const asked = parseConsentBody(ctx.body);
       if (!asked.ok) return refuse(asked.status, asked.code, asked.message);
