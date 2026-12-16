@@ -9,6 +9,12 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.39.0] - 2026-12-16
+
+### Changed
+
+- The Console chat opens a conversation at the newest message and keeps the reader pinned there on every width; a pill offers the jump back when new messages arrive while scrolled up. (CPY-002)
+
 ## [3.38.0] - 2026-12-16
 
 ### Changed
