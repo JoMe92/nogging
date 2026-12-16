@@ -117,6 +117,16 @@ class HookParityTests(unittest.TestCase):
         self.assertEqual(session_emit.main_checkout(self.wt), self.main.resolve())
         self.assertEqual(session_emit.main_checkout(self.main), self.main)
         self.assertIsNone(session_emit.main_checkout(self.tmp))
+        bare = self.tmp / "bare"
+        bare.mkdir()
+        git(bare, "init", "-q", "--bare", ".git")
+        self.assertIsNone(session_emit.main_checkout(bare), "a bare .git: Git decides")
+        config = self.main / ".git/config"
+        saved = config.read_text()
+        self.addCleanup(config.write_text, saved)
+        config.write_text(saved + "[core]\n\tworktree = /elsewhere\n")
+        self.assertIsNone(session_emit.main_checkout(self.main))
+        self.assertIsNone(session_emit.main_checkout(self.wt))
 
 
 if __name__ == "__main__":

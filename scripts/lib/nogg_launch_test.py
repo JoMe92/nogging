@@ -667,6 +667,7 @@ class SessionHookTests(unittest.TestCase):
         (self.dir / "scripts").mkdir()
         (self.dir / "scripts/lib").symlink_to(Path(launch.__file__).resolve().parent)
         (self.dir / ".git").mkdir()
+        (self.dir / ".git/config").write_text("[core]\n\tbare = false\n")
         (self.dir / ".nogging").mkdir()
         (self.dir / ".nogging/config.json").write_text("{}")
         self.nogg = str(self.dir / "scripts/nogg")
@@ -707,7 +708,7 @@ class SessionHookTests(unittest.TestCase):
         self.assertEqual(self.lines(), [])
 
     def test_an_unreadable_configuration_or_unknown_main_checkout_goes_to_the_full_cli(self):
-        (self.dir / ".git").rmdir()
+        shutil.rmtree(self.dir / ".git")
         (self.dir / ".git").write_text("gitdir: /nowhere\n")
         self.assertFalse(self.hook("turn_start"))
         (self.dir / ".nogging/config.json").write_text("[]")

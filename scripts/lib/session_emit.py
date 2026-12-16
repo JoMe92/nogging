@@ -71,6 +71,15 @@ def append_event(path, record):
         fh.write(json.dumps(record) + "\n")
 
 
+def _plain_config(common):
+    """True when the common directory's configuration moves no checkout: not bare, no
+    `core.worktree`, no include and no per-worktree configuration."""
+    if (common / "config.worktree").exists():
+        return False
+    config = (common / "config").read_text(encoding="utf-8")
+    return not re.search(r"(?im)^\s*(?:worktree\s*=|bare\s*=\s*(?:true|yes|on|1)\b|\[\s*include)", config)
+
+
 def main_checkout(root):
     """The main checkout of the repository at `root`, read from its `.git` files without a
     process, or None when it cannot be told that way (the full CLI asks Git)."""
@@ -78,7 +87,7 @@ def main_checkout(root):
     dotgit = root / ".git"
     try:
         if dotgit.is_dir() and not dotgit.is_symlink():
-            return root
+            return root if _plain_config(dotgit) else None
         if not dotgit.is_file():
             return None
         line = dotgit.read_text(encoding="utf-8").splitlines()[0].strip()
@@ -90,11 +99,10 @@ def main_checkout(root):
             return None
         common = (gitdir / common.read_text(encoding="utf-8").splitlines()[0].strip()).resolve()
         main = common.parent
-        if common.name != ".git" or not common.is_dir() or (main / ".git").resolve() != common:
+        if common.name != ".git" or not common.is_dir() or (main / ".git").is_symlink():
             return None
-        config = (common / "config").read_text(encoding="utf-8")
-        if (main / ".git").is_symlink() or re.search(r"(?im)^\s*worktree\s*=", config):
-            return None  # core.worktree moves the main checkout: Git decides
+        if (main / ".git").resolve() != common or not _plain_config(common):
+            return None  # a bare `.git`, `core.worktree` or an include: Git decides
         return main
     except (OSError, IndexError, UnicodeDecodeError, ValueError):
         return None
