@@ -9,7 +9,7 @@ import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesB
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
-import '../web/views/chat.js';
+import { chatRetryTimer, retryDelay } from '../web/views/chat.js';
 
 // TASK-CPY-002: a scroll by the reader (a wheel turn, then the scroll event); a bare scrollTop change is programmatic.
 function readerScroll(pane, top) {
@@ -2919,4 +2919,187 @@ test('TASK-CPY-004: a short transcript never reads an older page by scrolling', 
   readerScroll(panel.pane, 50);
   readerScroll(panel.pane, 0);
   assert.equal(requested.length, 0);
+});
+
+// --- TASK-CERCHAT-001: conversation reads recover on their own without hiding a usable chat --------
+
+/** Replace the automatic retry timer: `fire()` runs the one pending retry, `delays` records each wait. */
+function fakeRetries() {
+  const old = { set: chatRetryTimer.set, clear: chatRetryTimer.clear };
+  const pending = new Map();
+  const delays = [];
+  let id = 0;
+  chatRetryTimer.set = (fn, ms) => { id += 1; pending.set(id, fn); delays.push(ms); return id; };
+  chatRetryTimer.clear = (handle) => { pending.delete(handle); };
+  return {
+    delays,
+    get pending() { return pending.size; },
+    async fire(settle) {
+      const [[handle, fn]] = [...pending];
+      pending.delete(handle);
+      fn();
+      await settle();
+    },
+    restore() { Object.assign(chatRetryTimer, old); },
+  };
+}
+
+test('TASK-CERCHAT-001: retry waits double from 1 s and stay capped at 30 s', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 50].map(retryDelay), [1000, 2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+});
+
+test('TASK-CERCHAT-001: a failed first read recovers automatically, without a click or reload', async () => {
+  const retries = fakeRetries();
+  let n = 0;
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    n += 1;
+    if (n <= 2) throw new Error('offline');
+    return chatOk(chatSnapshot);
+  });
+  try {
+    assert.deepEqual(run.states(), ['offline']);
+    assert.equal(retries.pending, 1, 'one automatic retry is pending');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['offline']);
+    assert.equal(retries.pending, 1, 'single flight: still exactly one retry pending');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), [], 'the notice clears once the read succeeds');
+    assert.equal(findAll(run.container, hasCls('chat-reply')).length, 1, 'the composer is usable');
+    assert.deepEqual(retries.delays, [1000, 2000], 'capped backoff grows between attempts');
+    assert.equal(retries.pending, 0, 'success ends the retries');
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: a loaded transcript, its draft and composer stay under a compact line until a read recovers', async () => {
+  const retries = fakeRetries();
+  const source = fakeTranscript(3);
+  let mode = 'ok';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.includes('/events?')) return chatOk(source.snapshot());
+    if (mode === 'down') throw new Error('offline');
+    if (mode === 'error') return chatError(503, 'source_error');
+    return chatOk(source.events(Number(path.split('cursor=')[1])));
+  });
+  try {
+    const field = findAll(run.container, (n) => n.tag === 'textarea')[0];
+    field.value = 'half a thought';
+    mode = 'down';
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['offline']);
+    const line = findAll(run.container, hasCls('chat-state-compact'));
+    assert.equal(line.length, 1, 'one compact line, not an alert box');
+    assert.equal(line[0].getAttribute('role'), 'status');
+    assert.equal(findAll(run.container, hasCls('ds-notice')).length, 0);
+    assert.match(textOf(run.container), /m0[\s\S]*m2/, 'the transcript stays visible');
+    assert.equal(findAll(run.container, (n) => n.tag === 'textarea')[0], field, 'the composer is kept');
+    assert.equal(field.value, 'half a thought', 'the draft is kept');
+    mode = 'error';
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['unavailable'], 'a source error is one compact line too');
+    assert.equal(findAll(run.container, hasCls('chat-state-compact')).length, 1);
+    mode = 'ok';
+    source.add(1);
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), [], 'a later successful read clears the line');
+    assert.match(textOf(run.container), /m3/);
+    assert.equal(field.value, 'half a thought');
+    assert.equal(retries.pending, 0);
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: a stale cursor recovers from the snapshot with retries, and leaving cancels them', async () => {
+  const retries = fakeRetries();
+  let snapshots = 0;
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path.includes('/events?')) return chatError(400, 'bad_cursor');
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    snapshots += 1;
+    return snapshots === 1 ? chatOk(chatSnapshot) : snapshots === 2 ? chatError(503, 'source_error') : chatOk(chatSnapshot);
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['stale']);
+    await retries.fire(run.settle);
+    assert.equal(snapshots, 2, 'recovery re-reads the snapshot');
+    assert.deepEqual(run.states(), ['unavailable'], 'a failed recovery stays visible and is retried');
+    assert.equal(retries.pending, 1);
+    await retries.fire(run.settle);
+    assert.equal(snapshots, 3);
+    assert.deepEqual(run.states(), []);
+    await run.tick();
+    await run.settle();
+    assert.equal(retries.pending, 1);
+    run.restore();
+    assert.equal(retries.pending, 0, 'leaving the conversation cancels the pending retry');
+  } finally { retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: login, missing and enrolment refusals are never retried', async () => {
+  for (const [answer, state] of [[chatError(401, 'login_required'), 'login'], [chatError(404, 'unknown_session'), 'none'], [chatError(403, 'owner_required'), 'enroll']]) {
+    const retries = fakeRetries();
+    const run = await renderChat('nogg-orchestrator-x', () => answer);
+    try {
+      assert.deepEqual(run.states(), [state]);
+      assert.equal(retries.pending, 0, `${state} schedules no retry`);
+    } finally { run.restore(); retries.restore(); }
+  }
+  const retries = fakeRetries();
+  let mode = 'down';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (!path.includes('/events?')) return chatOk(chatSnapshot);
+    if (mode === 'down') throw new Error('offline');
+    return chatError(401, 'login_required');
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.equal(retries.pending, 1);
+    mode = 'login';
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['login']);
+    assert.equal(retries.pending, 0, 'an ended login stops the retries');
+    assert.equal(globalThis.window.location.hash, '#/login');
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: an unresolved gap keeps its line through unrelated polls and is retried until it closes', async () => {
+  const retries = fakeRetries();
+  const source = fakeTranscript(20);
+  const first = source.snapshot();
+  source.add(150);
+  let pages = 'fail';
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path.includes('/history?')) return pages === 'fail' ? chatError(503, 'transcript_unavailable') : chatOk(source.page(Number(path.split('before=')[1])));
+    if (path.includes('/events?')) return chatOk(source.events(Number(path.split('cursor=')[1])));
+    return chatOk(first);
+  });
+  try {
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['unavailable']);
+    assert.equal(findAll(run.container, hasCls('chat-state-compact')).length, 1);
+    await run.tick();
+    await run.settle();
+    assert.deepEqual(run.states(), ['unavailable'], 'an unrelated successful poll keeps the gap line');
+    assert.ok(findAll(run.container, hasCls('chat-gap')).length > 0, 'the gap stays marked');
+    pages = 'ok';
+    while (retries.pending && run.states().length) await retries.fire(run.settle);
+    assert.deepEqual(run.states(), []);
+    assert.equal(findAll(run.container, hasCls('chat-gap')).length, 0);
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-CERCHAT-001: a compact notice is one status line with its retry; access states keep their full notice', async () => {
+  const { chatStateNotice } = await import('../web/chat-access.js');
+  let retried = 0;
+  const line = chatStateNotice('offline', { compact: true, onRetry: () => { retried += 1; } });
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.ok(String(line.className).includes('chat-state-compact'));
+  await click(findAll(line, hasCls('chat-state-action'))[0]);
+  assert.equal(retried, 1);
+  const login = chatStateNotice('login', { compact: true });
+  assert.ok(!String(login.className).includes('chat-state-compact'), 'a login refusal is never shrunk');
 });

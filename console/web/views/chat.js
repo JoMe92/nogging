@@ -18,7 +18,7 @@ import { browserMedia } from '../chat-voice.js';
 import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { runningStrip } from '../running-strip.js';
-import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
+import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
 // TASK-AIL-002: a quiet conversation (nothing new for two minutes) is read at most every 15 s; a
@@ -26,6 +26,15 @@ const POLL_MS = 3000;
 const QUIET_AFTER_MS = 120000;
 const QUIET_POLL_MS = 15000;
 const now = () => Date.now();
+/** TASK-CERCHAT-001: automatic read retries wait 1 s, doubling, capped at 30 s. */
+const RETRY_BASE_MS = 1000;
+const RETRY_CAP_MS = 30000;
+export function retryDelay(attempt) { return Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** Math.max(0, Math.min(attempt, 10))); }
+/** The timer automatic retries use; tests replace it. */
+export const chatRetryTimer = {
+  set: (fn, ms) => { const handle = setTimeout(fn, ms); handle?.unref?.(); return handle; },
+  clear: (handle) => clearTimeout(handle),
+};
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
 // TASK-CPY-003: the last Console page this tab showed before Chat; Back returns there, else to
@@ -224,12 +233,37 @@ function renderConversation(container, name) {
     /** One current notice; a later read replaces or clears it. */
     const show = (node) => { clear(notices); if (node) notices.appendChild(node); };
     const stopPolling = () => { if (timer !== null) clearInterval(timer); timer = null; };
+    // TASK-CERCHAT-001: one pending automatic retry at a time, with capped backoff; a success
+    // resets it, leaving or a login refusal cancels it. Only transient states are retried.
+    let retryHandle = null;
+    let retryAttempt = 0;
+    const cancelRetry = () => { if (retryHandle !== null) chatRetryTimer.clear(retryHandle); retryHandle = null; };
+    const settled = () => { cancelRetry(); retryAttempt = 0; };
+    const scheduleRetry = (run) => {
+      if (closed || retryHandle !== null) return;
+      retryHandle = chatRetryTimer.set(() => { retryHandle = null; if (!closed) run(); }, retryDelay(retryAttempt));
+      retryAttempt += 1;
+    };
+    /** A manual Retry runs at once and replaces the pending automatic one. */
+    const manual = (run) => () => { cancelRetry(); run(); };
     const failed = (result, onRetry) => {
       const access = chatAccessState(result);
-      if (access === 'login') { stopPolling(); say(message('chat.loginNeeded'), 'login'); show(chatStateNotice('login')); toLogin(); return access; }
+      if (access === 'login') { settled(); stopPolling(); say(message('chat.loginNeeded'), 'login'); show(chatStateNotice('login')); toLogin(); return access; }
       mark('offline');
-      show(chatStateNotice(access, { onRetry, detail: access === 'unavailable' ? result.error : undefined }));
+      const retryable = chatRetryable(access) && onRetry;
+      show(chatStateNotice(access, { onRetry: retryable ? manual(onRetry) : undefined, compact: Boolean(panel),
+        detail: access === 'unavailable' ? result.error : undefined }));
+      if (retryable) scheduleRetry(onRetry); else settled();
       return access;
+    };
+    /** An unresolved history gap keeps its own line and is read back until it closes. */
+    const recoverGap = async () => {
+      if (closed || !panel) return;
+      const done = await panel.recover().catch(() => false);
+      if (closed) return;
+      if (done) { settled(); show(null); return; }
+      show(chatStateNotice('unavailable', { onRetry: manual(recoverGap), compact: true, detail: message('chat.recoveryIncomplete') }));
+      scheduleRetry(recoverGap);
     };
     /** Cursor recovery: re-read the bounded snapshot; read state only moves once it arrives. */
     const recover = async () => {
@@ -238,6 +272,7 @@ function renderConversation(container, name) {
         if (closed) return;
         if (snapshot.error) { failed(snapshot, recover); return; }
         panel.apply({ ...snapshot.data, reset: true });
+        settled();
         show(null);
         say(message('chat.connected'), 'connected');
       } catch { if (!closed) failed({ offline: true }, recover); }
@@ -281,13 +316,14 @@ function renderConversation(container, name) {
           if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) movedAt = now();
           if (result.data.gap && !(await panel.recover())) {
             if (closed) return;
-            show(chatStateNotice('unavailable', { onRetry: () => { void panel.recover().then((done) => { if (done && !closed) show(null); }); },
-              detail: message('chat.recoveryIncomplete') }));
+            show(chatStateNotice('unavailable', { onRetry: manual(recoverGap), compact: true, detail: message('chat.recoveryIncomplete') }));
+            scheduleRetry(recoverGap);
             say(message('chat.polling'), 'connected');
             return;
           }
           if (closed) return;
-          if (!panel.gaps.length) show(null);
+          // An unrelated successful poll never clears an unresolved gap's line or its retry.
+          if (!panel.gaps.length) { settled(); show(null); }
           say(message('chat.polling'), 'connected');
         }
       } catch {
@@ -327,6 +363,7 @@ function renderConversation(container, name) {
           }
           return;
         }
+        settled();
         show(null);
         dropCard();
         dropPlaceholder();
@@ -348,7 +385,7 @@ function renderConversation(container, name) {
         jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
-        if (panel.gaps.length) void panel.recover();
+        if (panel.gaps.length) void recoverGap();
         clear(dock);
         if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
         else {
@@ -378,6 +415,7 @@ function renderConversation(container, name) {
     leaveChat?.();
     leaveChat = () => {
       closed = true;
+      cancelRetry();
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
       panel?.dispose();

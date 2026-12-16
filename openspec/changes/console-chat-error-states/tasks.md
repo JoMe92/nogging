@@ -1,6 +1,6 @@
 ## 1. Recover chat and deployed shell
 
-- [ ] TASK-CERCHAT-001 [standard] [~220 loc: focused conversation read recovery] Keep a loaded transcript and usable composer visible under a compact transient read notice; retry first reads, later reads and stale-cursor recovery with capped backoff until success, while preserving correct bounded, gap and disconnected states and existing access restrictions. Preserve the phone full-screen layout and one-tap send.
+- [x] TASK-CERCHAT-001 [standard] [~220 loc: focused conversation read recovery] Keep a loaded transcript and usable composer visible under a compact transient read notice; retry first reads, later reads and stale-cursor recovery with capped backoff until success, while preserving correct bounded, gap and disconnected states and existing access restrictions. Preserve the phone full-screen layout and one-tap send.
   Tests: small — red-first initial failure and automatic recovery, loaded failure and recovery with transcript and draft retained, backoff and cancellation, stale snapshot recovery, bounded/gap/disconnected state and access refusals.
   Check: `console/test/chat.test.js`, `console/test/chat-send.test.js`.
 
