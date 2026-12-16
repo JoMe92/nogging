@@ -39,6 +39,13 @@
         },
         "notifications": {
           "type": "boolean"
+        },
+        "notifications_contact": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 256
         }
       },
       "additionalProperties": false

@@ -25,7 +25,7 @@ const vapids = new WeakMap();
 
 /** The host's VAPID key pair for one server, made at the first need. */
 export function vapidFor(deps) {
-  if (!vapids.has(deps)) vapids.set(deps, loadVapid(deps.stateDir));
+  if (!vapids.has(deps)) vapids.set(deps, loadVapid(deps.stateDir, deps.notificationsContact ?? null));
   return vapids.get(deps);
 }
 

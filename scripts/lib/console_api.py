@@ -43,14 +43,34 @@ def envelope(data: dict[str, Any] | None = None, *, error: dict[str, str] | None
 def version_data(root: str, state_dir: str, nogging_version: str,
                  redact: Callable[[str], str] = lambda s: s,
                  scrub_secrets: Callable[[str], str] = lambda s: s,
-                 notifications: Any = False) -> dict[str, Any]:
+                 notifications: Any = False, notifications_contact: Any = None) -> dict[str, Any]:
     """`notifications` is `console.notifications` (console-agentic-ux Decision 10): only the literal
-    `true` turns the Console's push notifications on."""
+    `true` turns the Console's push notifications on. `notifications_contact` is
+    `console.notifications_contact`, reported only when `valid_contact` accepts it."""
     return {"supported": [API_VERSION],
             "nogging_version": clean(nogging_version, redact, scrub_secrets),
             "root": clean(root, redact, scrub_secrets),
             "console_state_dir": clean(state_dir, redact, scrub_secrets),
-            "notifications": notifications is True}
+            "notifications": notifications is True,
+            "notifications_contact": valid_contact(notifications_contact)}
+
+
+CONTACT_LIMIT = 256
+
+
+def valid_contact(value: Any) -> str | None:
+    """The push contact (RFC 8292 `sub`) when `value` is a `mailto:` address or an `https:` URL
+    without credentials, at most 256 characters, with no space or control character; else None."""
+    if not isinstance(value, str) or not value or len(value) > CONTACT_LIMIT:
+        return None
+    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value):
+        return None
+    if value.startswith("mailto:"):
+        return value if len(value) > len("mailto:") and "@" in value else None
+    if value.startswith("https://"):
+        authority = value[len("https://"):].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+        return value if authority and "@" not in authority else None
+    return None
 
 
 CALLER_CLASSES = ("orchestrator", "session", "operator", "unknown")

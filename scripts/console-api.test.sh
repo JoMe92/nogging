@@ -1148,6 +1148,47 @@ echo "ok   - nogg api health: schema, sections from local state, no fetch, no sl
 )
 echo "ok   - nogg api version: no session-store file opened"
 
+# `nogg api version` reports `console.notifications_contact` when valid, else null (TASK-AIH-005).
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/ccontact.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging"
+  cp "$here/nogg" "$work/scripts/nogg"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  git init -q "$work"
+  for contact in 'mailto:ops@example.org' 'http://example.org' '-'; do
+    python3 - "$work/.nogging/config.json" "$contact" <<'PY'
+import json, sys
+path, contact = sys.argv[1], sys.argv[2]
+config = json.load(open(path))
+console = config.setdefault("console", {})
+console.pop("notifications_contact", None)
+if contact != "-":
+    console["notifications_contact"] = contact
+json.dump(config, open(path, "w"))
+PY
+    out="$(cd "$work" && NOGGING_ROOT="$work" timeout 30 ./scripts/nogg api version </dev/null)"
+    python3 - "$out" "$contact" "$here/lib" "$here/../schemas/console-api/v1/version.schema.json" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[3])
+from console_api_test import validate_subset
+schema = json.load(open(sys.argv[4]))
+doc = json.loads(sys.argv[1])
+assert validate_subset(doc, schema, schema), doc
+want = "mailto:ops@example.org" if sys.argv[2] == "mailto:ops@example.org" else None
+assert doc["data"]["notifications_contact"] == want, doc
+PY
+  done
+)
+echo "ok   - nogg api version: notifications_contact reported when valid, null when unset or invalid"
+
 # The Console's reader (architecture-improvements-12 Decision 1): a real reader on a temporary
 # repository answers as direct calls do, and a configuration edit between two reads is seen.
 (
