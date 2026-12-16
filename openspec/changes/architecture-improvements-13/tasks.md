@@ -41,7 +41,7 @@ visible change.
 
 ## 6. The waiting dismissal builds rows only when full
 
-- [ ] TASK-AID-006 [routine] [~15 loc: review follow-up below the range; two nits from the TASK-AIC-004 security review] A waiting dismissal that leaves the owner's record within its bound builds no waiting rows from the held answers, a full record keeps its eviction order, and the upload-sweep comment sits above its own function again.
+- [x] TASK-AID-006 [routine] [~15 loc: review follow-up below the range; two nits from the TASK-AIC-004 security review] A waiting dismissal that leaves the owner's record within its bound builds no waiting rows from the held answers, a full record keeps its eviction order, and the upload-sweep comment sits above its own function again.
   Scope: `console/server/routes/planner.js` (the comment and the live keys passed so they are built only on demand), `console/server/planner/waiting.js` (build the live keys only when the record passes its bound). The stored record, its bounds and the eviction order stay.
   Evidence: the upload-sweep comment sits above the live-key helper (`console/server/routes/planner.js:110-117`, `:130`); every dismissal builds the rows (`:124`, `:264`), 0.82 ms with this host's answers, though only a record past its bound reads them (`console/server/planner/waiting.js:96`) (SPEC-6wptw; design Evidence 6, Decision 6).
   Tests: small (a dismissal into a record of 10 entries reads no held answer; a full record with 300 live dismissals and 200 junk keys still keeps every live dismissal; without a held attention answer the oldest entry still leaves). Check: console/test/planner-waiting.test.js
