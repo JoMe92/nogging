@@ -13,7 +13,6 @@ import { fileURLToPath } from 'node:url';
 import {
   MAX_AUDIO_BYTES, VOICE_FILE, checkCloud, checkLocal, createConsents, draftText, gatePassed, parseConsentBody, parseVoiceBody, readVoiceConfig, recognizeLocally, sweepVoiceTemp, voiceStatus,
 } from '../server/chat-voice.js';
-import { STEP_UP_TTL_MS, createStepUps } from '../server/chat-send.js';
 import { createRecognizerRunner } from '../server/nogg-client.js';
 import { utimesSync } from 'node:fs';
 import { createConsoleServer } from '../server/server.js';
@@ -122,17 +121,6 @@ test('the temporary audio is gone after recognition, after a failure and after a
   assert.deepEqual(readdirSync(tmp), [], 'nothing is left in the temporary directory');
   assert.equal((await recognizeLocally({ command: '/bin/true', args: [], model: '/' }, Buffer.alloc(32), { tmp, run: async () => ' \n' })).code,
     'nothing_recognized');
-});
-
-test('a step-up check does not spend the grant, and a wrong binding is refused', () => {
-  const ups = createStepUps({ now: () => NOW });
-  const who = { sessionId: 's1', device: 'd1', origin: 'https://h:8443' };
-  const grant = ups.issue(who);
-  assert.deepEqual(ups.check(grant.id, who), { ok: true });
-  assert.deepEqual(ups.check(grant.id, who), { ok: true }, 'still live for the send');
-  assert.equal(ups.check(grant.id, { ...who, device: 'd2' }).reason, 'wrong_binding');
-  assert.deepEqual(ups.consume(grant.id, who), { ok: true });
-  assert.equal(ups.check(grant.id, who).reason, 'unknown');
 });
 
 function stubMedia({ fail = null } = {}) {
@@ -552,16 +540,6 @@ test('TASK-CVD-001: repeated dictations work without any grant; a step_up key is
   assert.equal(where.sends.length, 0, 'dictation never sends');
 });
 
-test('SPEC-fmt6x: the step-up TTL still bounds an unused grant', () => {
-  let at = NOW;
-  const ups = createStepUps({ now: () => at });
-  const who = { sessionId: 's', device: 'd', origin: 'o' };
-  const { id } = ups.issue(who);
-  at += STEP_UP_TTL_MS;
-  assert.equal(ups.check(id, who).ok, false, 'expired at its TTL');
-  assert.equal(ups.consume(id, who).reason, 'expired');
-});
-
 test('TASK-CVD-001: while a dictation is in flight a consent and a typed send still work; afterwards dictation is free again', async () => {
   const fx = fixture();
   let release;
@@ -626,26 +604,6 @@ test('TASK-CVD-001: in the composer a failed local dictation asks before any clo
   assert.equal(cloudCalls.length, 1);
   assert.equal(where.sends.length, 0, 'dictation never sends');
   assert.ok(!where.paths.some((p) => p.includes('/chat-send/')), 'no send and no step-up request');
-});
-
-test('SPEC-fmt6x: a taken grant is restored with its TTL, never past it or beside a newer grant', () => {
-  let at = NOW;
-  const ups = createStepUps({ now: () => at });
-  const who = { sessionId: 's', device: 'd', origin: 'o' };
-  const first = ups.issue(who);
-  const taken = ups.take(first.id, who);
-  assert.equal(taken.ok, true);
-  assert.equal(ups.check(first.id, who).ok, false, 'gone while taken');
-  assert.equal(ups.take(first.id, who).ok, false, 'cannot be taken twice');
-  assert.equal(ups.restore(taken.ticket), true);
-  assert.equal(ups.check(first.id, who).ok, true);
-  const again = ups.take(first.id, who);
-  ups.issue(who);
-  assert.equal(ups.restore(again.ticket), false, 'a newer grant of the session wins');
-  const third = ups.issue(who);
-  const late = ups.take(third.id, who);
-  at += STEP_UP_TTL_MS;
-  assert.equal(ups.restore(late.ticket), false, 'no restore past the TTL');
 });
 
 test('TASK-AIP-001: ten dictations per login session in 60 s, the eleventh is 429 too_many_dictations and runs no recognizer', async () => {
