@@ -157,7 +157,7 @@ function messageNode(message, agent, unread, clock) {
  * past a range that is known to be missing.
  */
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null, clock = {} }) {
+  loadPage = null, clock = {}, canReply = false }) {
   let cursor = readCursor;
   let latest = null;
   let loaded = false;
@@ -414,7 +414,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     while (gapIndex < gaps.length) list.appendChild(gapNode(gaps[gapIndex++]));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && history.older === null && !gaps.length) {
-      list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages')));
+      // TASK-CPX-004: it points to the composer when the conversation can be answered.
+      list.appendChild(el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages'),
+        canReply ? el('span', { class: 'chat-empty-hint' }, ' ' + msg('chat.emptyReply')) : null));
     }
     if (missing && !historyStatus.textContent) historyStatus.textContent = msg('chat.recoveryIncomplete');
     if (!missing && historyStatus.textContent === msg('chat.recoveryIncomplete')) historyStatus.textContent = '';

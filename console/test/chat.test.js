@@ -1460,8 +1460,9 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.deepEqual(panel.children.map((n) => String(n.className)), ['chat-history-status', 'chat-pane-wrap'], 'no stray row above the transcript');
       assert.equal(findAll(panel, hasCls('chat-jumps')).length, 0);
       assert.equal(findAll(panel, hasCls('chat-jump-start')).length, 0);
-      const headerRow = findAll(run.header, hasCls('chat-header-bottom'))[0];
-      assert.equal(findAll(headerRow, hasCls('chat-jump-start')).length, 1, 'Zum Anfang is in the compact header');
+      // TASK-CPX-004: Zum Anfang and the details link sit in the header's one overflow control.
+      const more = findAll(run.header, hasCls('chat-more'))[0];
+      assert.equal(findAll(more, hasCls('chat-jump-start')).length, 1, 'Zum Anfang is in the overflow control');
       assert.equal(findAll(panel, hasCls('chat-jump-latest')).length, 1);
       assert.ok(findAll(panel, hasCls('chat-jump-latest'))[0].hasAttribute('hidden'), 'at the bottom the latest control is hidden');
       assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
@@ -1521,7 +1522,8 @@ test('TASK-CCL-001: an empty conversation shows an inline empty state inside the
     const pane = findAll(run.container, hasCls('chat-pane'))[0];
     const empty = findAll(pane, hasCls('chat-empty'));
     assert.equal(empty.length, 1, 'the pane is never blank');
-    assert.equal(textOf(empty[0]), 'Keine Nachrichten aufgezeichnet.');
+    assert.equal(textOf(empty[0]), 'Hier wurde noch nichts geschrieben. Schreib unten die erste Nachricht.',
+      'TASK-CPX-004: nothing written yet, and the composer is pointed to when the conversation can be answered');
     assert.equal(findAll(pane, hasCls('chat-message')).length, 0);
   } finally { run.restore(); }
 });
@@ -1581,6 +1583,81 @@ test('the strip is collapsed and control-free when nothing runs', async () => {
   const open = runningStrip({ groups });
   assert.equal(open.open, true);
   assert.ok(!nodes(open).some((n) => ['button', 'input', 'select', 'textarea', 'form'].includes(n.tagName?.toLowerCase?.() ?? n.tag)), 'no control');
+});
+
+// TASK-CPX-004: the phone header is one row; the transcript owns the screen.
+test('TASK-CPX-004: the Chat strip draws nothing while nothing runs and the running entries otherwise', async () => {
+  const { runningStrip } = await import('../web/running-strip.js');
+  const idle = { groups: { execution: [{ name: 'lead-old', role: 'lead', active: false, bead_id: 'SPEC-a1' }] } };
+  assert.equal(runningStrip(idle, { hideIdle: true }), null, 'nothing drawn in the chat');
+  assert.notEqual(runningStrip(idle), null, 'other callers keep the collapsed strip');
+  const busy = runningStrip({ groups: { execution: [{ name: 'lead-a', role: 'lead', active: true, bead_id: 'SPEC-a1' }] } }, { hideIdle: true });
+  assert.deepEqual(findAll(busy, (n) => n.tag === 'a').map((a) => a.getAttribute('href')), ['#/ticket/SPEC-a1']);
+  for (const [sessions, count] of [[idle, 0], [{ groups: { execution: [{ name: 'lead-a', role: 'lead', active: true }] } }, 1]]) {
+    const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(sessions) : chatOk(cclSnapshot)));
+    try {
+      await run.settle();
+      assert.equal(findAll(run.container, hasCls('chat-running')).length, count);
+    } finally { run.restore(); }
+  }
+});
+
+test('TASK-CPX-004: the overflow control holds Zum Anfang and the details link, and both work', async () => {
+  const run = await renderChatFirst(true, []);
+  try {
+    const more = findAll(run.header, hasCls('chat-more'))[0];
+    assert.equal(more.tag, 'details');
+    assert.ok(findAll(more, (n) => n.tag === 'summary')[0].getAttribute('aria-label'), 'the toggle is named');
+    assert.equal(findAll(more, hasCls('chat-details-link'))[0].getAttribute('href'), '#/session/nogg-orchestrator-x');
+    const start = findAll(more, hasCls('chat-jump-start'))[0];
+    assert.equal(start.hasAttribute('disabled'), false, 'Zum Anfang is usable once a transcript loads');
+    run.pane.scrollTop = 500;
+    await click(start);
+    await run.settle();
+    assert.ok(run.scrolls.some((s) => (s?.top ?? s) === 0) || run.pane.scrollTop === 0, 'Zum Anfang moves the pane to the start');
+    const view = findAll(run.container, hasCls('chat-view'))[0];
+    assert.equal(findAll(view, hasCls('chat-header-bottom')).length, 0, 'one header row, no second line');
+  } finally { run.restore(); }
+});
+
+test('TASK-CPX-004: the status word follows the state while the full sentence stays in the live region', async () => {
+  const events = [{ messages: [], cursor: 3 }, 'offline', 'login'];
+  const run = await renderChat('nogg-orchestrator-x', (path) => {
+    if (path === '/api/v1/sessions') return chatOk({ groups: {} });
+    if (!path.includes('/events?')) return chatOk(cclSnapshot);
+    const next = events.shift();
+    if (next === 'offline') throw new Error('down');
+    if (next === 'login') return chatError(401, 'unauthenticated');
+    return chatOk(next);
+  });
+  const word = () => textOf(findAll(run.container, hasCls('chat-state-word'))[0]);
+  const sentence = () => textOf(findAll(run.container, hasCls('chat-status'))[0]);
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-status'))[0].getAttribute('role'), 'status');
+    assert.equal(word(), 'Live');
+    await run.tick(); await run.settle();
+    assert.equal(word(), 'Live');
+    assert.equal(sentence(), 'Verbunden. Suche alle drei Sekunden nach neuen Nachrichten.', 'the polling sentence is announced');
+    await run.tick(); await run.settle();
+    assert.equal(word(), 'Offline');
+    await run.tick(); await run.settle();
+    assert.equal(word(), 'Abgemeldet');
+  } finally { run.restore(); }
+});
+
+test('TASK-CPX-004: a read that has not answered shows placeholder rows; the answer replaces them', async () => {
+  let answer;
+  const pending = new Promise((resolve) => { answer = resolve; });
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk({ groups: {} })
+    : pending.then(() => chatOk(chatSnapshot))));
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-placeholder')).length, 1, 'placeholder rows while the read is open');
+    assert.ok(findAll(run.container, hasCls('chat-placeholder-row')).length >= 2);
+    answer();
+    await run.settle();
+    assert.equal(findAll(run.container, hasCls('chat-placeholder')).length, 0, 'the answer replaces the placeholder');
+    assert.equal(findAll(run.container, hasCls('chat-empty')).length, 1, 'an empty conversation says so');
+  } finally { run.restore(); }
 });
 
 // TASK-CAX-009: the five-step guide of a new owner, on Chat and Ideen.
