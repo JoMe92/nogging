@@ -23,11 +23,12 @@ def check(cond, msg):
     global fails
     print(("ok   - " if cond else "FAIL - ") + msg)
     if not cond: fails += 1
-names = m.GIT_HOOK_NAMES
+d = m.doctor_module_cli()
+names = d.GIT_HOOK_NAMES
 ref = {n: f"#!/bin/sh\necho {n}\n" for n in names}
-block = m.NOGG_HOOK_BLOCK_BEGIN + "\nrun\n# --- END NOGGING HOOK ---\n"
+block = d.NOGG_HOOK_BLOCK_BEGIN + "\nrun\n# --- END NOGGING HOOK ---\n"
 beads = "#!/usr/bin/env sh\n# --- BEGIN BEADS INTEGRATION v1 ---\nbd\n# --- END BEADS INTEGRATION v1 ---\n"
-c = m.classify_git_hooks
+c = lambda *a: d.classify_git_hooks(m.DOCTOR_HOST, *a)
 w, n = c("default", "/h", {}, ref)
 check(len(w) == 1 and all(x in w[0] for x in names) and "./scripts/install-hooks" in w[0] and not n,
       "missing hooks: one WARN naming all four and ./scripts/install-hooks")
@@ -68,7 +69,7 @@ import sys
 from importlib.machinery import SourceFileLoader
 m = SourceFileLoader("nogg_git_hooks_m", sys.argv[1]).load_module()
 open(sys.argv[2], "w").close()   # count only the diagnostic's own git processes
-w, n = m.git_hooks_diagnostics()
+w, n = m.doctor_module_cli().git_hooks_diagnostics(m.DOCTOR_HOST)
 for x in w: print("W:" + x)
 for x in n: print("N:" + x)
 PY

@@ -72,7 +72,7 @@ for rel in (".nogging/state/x.orig", "scripts/nogg.nogging-new", "docs/a.md.orig
     (leftovers / rel).parent.mkdir(parents=True, exist_ok=True)
     (leftovers / rel).write_text("x\n")
 m.ROOT = leftovers
-pending, backups = m.installer_artifacts()
+pending, backups = m.doctor_module_cli().installer_artifacts(m.DOCTOR_HOST)
 check(pending == ["scripts/nogg.nogging-new"], f"Pending leftovers outside the state: {pending}")
 check(backups == [".nogging/b.orig", "docs/a.md.orig"], f"Backups skip .nogging/state: {backups}")
 

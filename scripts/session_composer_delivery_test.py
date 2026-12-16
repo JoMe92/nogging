@@ -195,7 +195,7 @@ class Delivery(unittest.TestCase):
         moment = m.parse_iso("2026-12-08T18:00:00+00:00")
         with patch.object(m, "orchestrator_target", return_value=(self.rec, "idle")), \
              patch.object(m, "orchestrator_sessions_dir", return_value=self.root):
-            warnings, _notes = m.orchestrator_delivery_diagnostics(moment)
+            warnings, _notes = m.doctor_module_cli().orchestrator_delivery_diagnostics(m.DOCTOR_HOST, moment)
         self.assertEqual(len(warnings), 2, warnings)
         self.assertIn("wake delivery has failed for 1h", warnings[0])
         self.assertIn("1 paste placeholder(s)", warnings[1])

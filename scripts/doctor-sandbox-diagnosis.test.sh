@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
     real_codex = shutil.which("codex")
     real_path = os.environ["PATH"]
     orig_policy = m.codex_sandbox_policy
+    d = m.doctor_module_cli()
 
     def residue():
         return [p for d in (common, own, wt) for p in d.rglob("nogg-doctor-probe-*")]
@@ -76,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
         m.codex_sandbox_policy = orig_policy if grant else (
             lambda w, grants=(), network=True: {**orig_policy(w, grants, network), "writable_roots": []})
         try:
-            return m.codex_sandbox_diagnosis(workdir, with_sandbox=with_sandbox, sandbox_extra=extra)
+            return d.codex_sandbox_diagnosis(m.DOCTOR_HOST, workdir, with_sandbox=with_sandbox, sandbox_extra=extra)
         finally:
             m.codex_sandbox_policy = orig_policy
             os.environ["PATH"] = real_path
@@ -91,10 +92,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check(any("run doctor --sandbox" in n for n in notes), "plain doctor points at --sandbox for network/test probes")
     check(not residue(), "stub: no probe residue")
     seen = []
-    orig_run = m._sandbox_run
-    m._sandbox_run = lambda argv, *a: (seen.append(argv), (0, ""))[1]
+    orig_run = d._sandbox_run
+    d._sandbox_run = lambda h, argv, *a: (seen.append(argv), (0, ""))[1]
     try: diag(wt)
-    finally: m._sandbox_run = orig_run
+    finally: d._sandbox_run = orig_run
     check(seen and any(v == "sandbox_workspace_write.writable_roots=" + __import__("json").dumps(
               [str(common), str(own), str(common.parent)]) for v in seen[0]),
           f"probe policy also grants the shared checkout root, like session-launch --add-dir: {seen[:1]}")
@@ -174,7 +175,7 @@ with tempfile.TemporaryDirectory() as tmp:
                   "blocked_running_sessions_notes", "stale_codex_rule_lines"):
             setattr(m, f, lambda: [])
         m.tool_on_path = lambda name: name in ("git", "python3", "bd", "dolt", "agy")
-        m.codex_sandbox_diagnosis = lambda w, with_sandbox=False: diag_notes
+        d.codex_sandbox_diagnosis = lambda h, w, with_sandbox=False: diag_notes
         m.CFG = {"beads_command": "bd", **cfg}
         buf, code = io.StringIO(), 0
         with contextlib.redirect_stdout(buf):

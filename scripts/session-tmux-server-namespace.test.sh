@@ -113,9 +113,9 @@ with tempfile.TemporaryDirectory(prefix="nogg.", dir="/tmp") as directory:
         out = io.StringIO()
         neutral = {
             "session_helper_diagnostics": [], "validate": ({}, [], [], []),
-            "resolve_agent_state_roots": None, "herdr_doctor_diagnostics": ([], [], []),
+            "resolve_agent_state_roots": None,
             "mapping_health_lines": [], "archive_ready_changes": [],
-            "multi_machine_enabled": False, "codex_sandbox_diagnosis": [],
+            "multi_machine_enabled": False,
             "stale_codex_rule_lines": [], "recover_scan": ([], []),
             "persona_mismatch_notes": [], "launch_profile_notes": [],
             "supervised_launch_permission_notes": [], "model_selection_notes": [],
@@ -126,6 +126,9 @@ with tempfile.TemporaryDirectory(prefix="nogg.", dir="/tmp") as directory:
         with contextlib.redirect_stdout(out), contextlib.ExitStack() as stack:
             for name, value in neutral.items():
                 stack.enter_context(patch.object(nogg, name, return_value=value, create=True))
+            doctor_cli = nogg.doctor_module_cli()   # the moved diagnostics live in the doctor module
+            stack.enter_context(patch.object(doctor_cli, "herdr_doctor_diagnostics", return_value=([], [], [])))
+            stack.enter_context(patch.object(doctor_cli, "codex_sandbox_diagnosis", return_value=[]))
             stack.enter_context(patch.object(nogg, "tool_on_path", return_value=True))
             stack.enter_context(patch.object(nogg, "sentinel_path", return_value=sentinel))
             nogg.doctor()
