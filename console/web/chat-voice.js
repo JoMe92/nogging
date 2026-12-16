@@ -1,6 +1,6 @@
 // Dictation in the Reply composer (console-chat-send-and-voice Decisions 3 and 4, TASK-CVS-003).
 //
-// The control exists only inside the composer, which appears after Reply and a step-up. One
+// The control exists only inside the composer, of a logged-in owner on an enrolled device; no terminal code is asked for (TASK-CVD-001). One
 // utterance at a time, each started by the owner's explicit Dictate:
 //
 //   idle        Dictate (or the reason it is unavailable)
@@ -152,13 +152,12 @@ export function browserMedia({ mediaDevices, AudioContext: Context }) {
 
 /**
  * The Dictate control of one composer.
- * @param {{stepUp: () => string | null, getDraft: () => string, setDraft: (text: string) => void,
+ * @param {{getDraft: () => string, setDraft: (text: string) => void,
  *   post: (path: string, body: object) => Promise<{status: number, body: any}>,
  *   status: {local: {available: boolean, name?: string, reason?: string}, cloud: {available: boolean, provider?: string}},
- *   deps: {media: object, confirm: (text: string) => boolean}, onSpent?: () => void}} options
- * onSpent runs once the server has spent the grant: an utterance recognized, or refused as step_up_required.
+ *   deps: {media: object, confirm: (text: string) => boolean}}} options
  */
-export function createDictateControl({ stepUp, getDraft, setDraft, post, status, deps, onSpent = () => {} }) {
+export function createDictateControl({ getDraft, setDraft, post, status, deps }) {
   const node = el('div', { class: 'chat-voice' });
   const live = el('p', { class: 'ds-hint chat-voice-status', role: 'status', 'aria-live': 'polite' });
   const local = status?.local?.available === true;
@@ -167,15 +166,16 @@ export function createDictateControl({ stepUp, getDraft, setDraft, post, status,
   async function recognize(samples) {
     const audio = pcmBase64(samples);
     if (local) {
-      const answer = await post('/api/v1/planner/chat-voice/dictate', { step_up: stepUp(), audio, via: 'local' });
+      const answer = await post('/api/v1/planner/chat-voice/dictate', { audio, via: 'local' });
       if (answer.status === 200 && typeof answer.body.text === 'string') return { ok: true, text: answer.body.text };
-      if (!cloud || answer.body?.error?.code === 'step_up_required') return { ok: false, code: answer.body?.error?.code ?? 'recognition_failed' };
+      // No automatic fallback: the cloud is offered only behind the owner's explicit consent below.
+      if (!cloud) return { ok: false, code: answer.body?.error?.code ?? 'recognition_failed' };
     }
     if (!cloud) return { ok: false, code: 'local_unavailable' };
     if (!deps.confirm(msg('voice.consent', { provider: cloud }))) return { ok: false, code: 'consent_declined' };
-    const granted = await post('/api/v1/planner/chat-voice/consent', { step_up: stepUp(), provider: cloud });
+    const granted = await post('/api/v1/planner/chat-voice/consent', { provider: cloud });
     if (granted.status !== 200 || typeof granted.body?.consent !== 'string') return { ok: false, code: granted.body?.error?.code ?? 'recognition_failed' };
-    const answer = await post('/api/v1/planner/chat-voice/dictate', { step_up: stepUp(), audio, via: 'cloud', consent: granted.body.consent });
+    const answer = await post('/api/v1/planner/chat-voice/dictate', { audio, via: 'cloud', consent: granted.body.consent });
     if (answer.status === 200 && typeof answer.body.text === 'string') return { ok: true, text: answer.body.text };
     return { ok: false, code: answer.body?.error?.code ?? 'recognition_failed' };
   }
@@ -196,8 +196,6 @@ export function createDictateControl({ stepUp, getDraft, setDraft, post, status,
     }
     if (state === 'idle' && !local && !cloud && !live.textContent) live.textContent = msg('voice.unavailable');
     node.append(live);
-    // The server spends the grant on the first recognized utterance; a failed recognition keeps it.
-    if (detail.text || detail.failure === 'step_up_required') onSpent();
   }
 
   render('idle');
@@ -205,6 +203,6 @@ export function createDictateControl({ stepUp, getDraft, setDraft, post, status,
 }
 
 function failureText(code) {
-  const known = ['denied', 'unsupported', 'cancelled', 'consent_declined', 'nothing_recognized', 'local_unavailable', 'step_up_required'];
+  const known = ['denied', 'unsupported', 'cancelled', 'consent_declined', 'nothing_recognized', 'local_unavailable'];
   return msg(`voice.failed.${known.includes(code) ? code : 'other'}`);
 }
