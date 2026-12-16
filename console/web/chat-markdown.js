@@ -11,7 +11,7 @@ const ORDERED = /^ {0,3}(\d{1,9})[.)][ \t]+(.*)$/;
 const HEADING_OPEN = /^ {0,3}(#{1,6})[ \t]+([\s\S]*)$/;
 const isBlank = (c) => c === ' ' || c === '\t';
 /** TASK-AIJ-002: an ATX heading, matched in linear time; drops trailing blanks and a closing # run. */
-const HEADING = { exec(line) {
+const HEADING = { match(line) {
   const open = HEADING_OPEN.exec(line);
   if (!open) return null;
   const rest = open[2];
@@ -86,7 +86,7 @@ export function parseChatMarkdown(text) {
       continue;
     }
     if (!line.trim()) { endParagraph(); endList(); continue; }
-    const heading = HEADING.exec(line);
+    const heading = HEADING.match(line);
     if (heading) { endParagraph(); endList(); blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] }); continue; }
     if (RULE.test(line)) { endParagraph(); endList(); blocks.push({ type: 'rule' }); continue; }
     const quote = QUOTE.exec(line);
@@ -327,7 +327,7 @@ export function splitHeadings(text) {
     } else if (marker && !(marker[1][0] === '`' && marker[2].includes('`'))) {
       fence = marker[1];
     } else {
-      const heading = HEADING.exec(line);
+      const heading = HEADING.match(line);
       if (heading) {
         sections.push(current);
         current = { heading: heading[2], level: heading[1].length, lines: [] };
