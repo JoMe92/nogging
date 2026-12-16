@@ -37,7 +37,7 @@ never CI timing assertions.
 
 ## 5. Less repeated code on the chat path
 
-- [ ] TASK-AIK-005 [routine] [~60 loc: behaviour-preserving refactor, kept small] The chat view's landing page and conversation are separate functions, the chat route builds its error answer in one place, and the chat panel names its scroll end and its list lookup once; nothing a reader sees or the API answers changes.
+- [x] TASK-AIK-005 [routine] [~60 loc: behaviour-preserving refactor, kept small] The chat view's landing page and conversation are separate functions, the chat route builds its error answer in one place, and the chat panel names its scroll end and its list lookup once; nothing a reader sees or the API answers changes.
   Scope: `console/web/views/chat.js` (landing and conversation as two functions, design Decision 5), `console/server/routes/chat.js` (one error answer), `console/web/chat.js` (the scroll end and list lookup named once); `console/test/chat.test.js`. No change to texts, classes, routes, the poll pace or the read rules.
   Evidence: `render` is 254 lines holding both pages (`console/web/views/chat.js:66-319`); the route writes its error answer twice (`console/server/routes/chat.js:73-78`, `:80-85`); the panel computes its scroll end four times (`console/web/chat.js:334`, `:349`, `:427`, `:558`) and finds a list child three ways (`:268`, `:350`, `:415`) (design Evidence 5).
   Tests: small (a chat read whose source throws before it starts and one whose read rejects answer the same status and text for `unknown_session`, `bad_cursor`, `transcript_missing` and an unknown code; the existing chat view, panel and route tests pass unchanged). Check: console/test/chat.test.js

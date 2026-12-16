@@ -61,10 +61,8 @@ function transportNotice() {
   return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
 }
 
-registerView('chat', {
-  title: message('chat.title'),
-  render(container, params) {
-    if (!params.name) {
+/** The landing page: finds the newest readable orchestrator conversation, or lists the others. */
+function renderLanding(container) {
       const status = el('p', { role: 'status' }, message('chat.finding'));
       container.append(pageHeading(message('chat.heading')), status);
       let closed = false;
@@ -108,9 +106,10 @@ registerView('chat', {
         });
       leaveChat?.();
       leaveChat = () => { closed = true; };
-      return;
-    }
-    const name = params.name;
+}
+
+/** One conversation: its header, transcript panel, reply dock and polling. */
+function renderConversation(container, name) {
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
     const body = el('div', { class: 'chat-body' });
     const notices = el('div', { class: 'chat-notices' });
@@ -316,6 +315,13 @@ registerView('chat', {
     readSessions()
       .then((data) => { const strip = !closed && data ? runningStrip(data, { hideIdle: true }) : null; if (strip) stripSlot.appendChild(strip); })
       .catch(() => { /* without the read the strip is left out */ });
+}
+
+registerView('chat', {
+  title: message('chat.title'),
+  render(container, params) {
+    if (params.name) renderConversation(container, params.name);
+    else renderLanding(container);
   },
   leave() {
     leaveChat?.();
