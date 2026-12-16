@@ -348,13 +348,12 @@ class ConsoleApiTests(unittest.TestCase):
 
     def test_version_reports_only_a_valid_notifications_contact(self):
         contact = lambda value: api.version_data("/repo", "/repo/s", "3.6.0", notifications_contact=value)["notifications_contact"]
-        self.assertEqual(contact("mailto:ops@example.org"), "mailto:ops@example.org")
-        self.assertEqual(contact("https://example.org/ops"), "https://example.org/ops")
-        self.assertEqual(contact("https://example.org/" + "a" * 236), "https://example.org/" + "a" * 236)
-        for value in (None, "", "http://example.org", "https://user:pw@example.org/", "https://u@example.org",
-                      "mailto:ops @example.org", "mailto:ops@example.org\n", "https://example.org/\x07",
-                      "https://example.org/\x85", 42, ["mailto:a@b"], "https://example.org/" + "a" * 237,
-                      "mailto:", "https://", "javascript:alert(1)", "MAILTO-ish"):
+        shared = json.loads((Path(__file__).resolve().parents[2] / "console" / "test" / "helpers" / "push-contacts.json").read_text())
+        self.assertIn("mailto:ops@example.org", shared["accepted"])
+        self.assertIn("https://" + "\\evil", shared["refused"])
+        for value in shared["accepted"]:
+            self.assertEqual(contact(value), value, repr(value))
+        for value in [*shared["refused"], None, 42, ["mailto:a@b"]]:
             self.assertIsNone(contact(value), repr(value))
 
     def test_version_reports_notifications_only_when_literally_true(self):

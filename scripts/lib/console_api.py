@@ -58,18 +58,36 @@ def version_data(root: str, state_dir: str, nogging_version: str,
 CONTACT_LIMIT = 256
 
 
+_HOST_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\Z")
+_PORT = re.compile(r"[0-9]{1,5}\Z")
+
+
 def valid_contact(value: Any) -> str | None:
-    """The push contact (RFC 8292 `sub`) when `value` is a `mailto:` address or an `https:` URL
-    without credentials, at most 256 characters, with no space or control character; else None."""
+    """The push contact (RFC 8292 `sub`, architecture-improvements-16 Decision 3), else None.
+
+    Either `mailto:` with a local part free of `@`, `/`, `?` and backslash, one `@` and a host
+    name; or `https://` with a host name, an optional port 1-65535 and an optional path, with no
+    `@` and no backslash anywhere. At most 256 characters, no space or control character. The
+    Console applies the same rule (console/server/notifications/push.js `validContact`)."""
     if not isinstance(value, str) or not value or len(value) > CONTACT_LIMIT:
         return None
-    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value):
+    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in value) or "\\" in value:
         return None
     if value.startswith("mailto:"):
-        return value if len(value) > len("mailto:") and "@" in value else None
+        local, at, host = value[len("mailto:"):].partition("@")
+        if not at or not local or any(ch in local for ch in "/?") or not _HOST_NAME.match(host):
+            return None
+        return value
     if value.startswith("https://"):
-        authority = value[len("https://"):].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
-        return value if authority and "@" not in authority else None
+        if "@" in value:
+            return None
+        authority = value[len("https://"):].split("/", 1)[0]
+        host, colon, port = authority.partition(":")
+        if not _HOST_NAME.match(host):
+            return None
+        if colon and not (_PORT.match(port) and 1 <= int(port) <= 65535):
+            return None
+        return value
     return None
 
 

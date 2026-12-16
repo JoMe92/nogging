@@ -14,7 +14,7 @@ import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
 import notificationsRoute, { notifierFor, readsOf, vapidFor } from '../server/routes/notifications.js';
-import { allowedEndpoint, loadVapid, pushHeaders, sendPush } from '../server/notifications/push.js';
+import { allowedEndpoint, loadVapid, pushHeaders, sendPush, validContact } from '../server/notifications/push.js';
 import { DEVICE_GAP_MS, READ_MS, createNotifier, rowsOf, summaryOf } from '../server/notifications/notifier.js';
 
 const NOW = Date.parse('2026-12-16T12:00:00Z');
@@ -398,6 +398,20 @@ test('the push authorisation names the configured contact as sub, else the proje
   assert.equal(claims(loadVapid(where.stateDir)).sub, 'https://github.com/JoMe92/nogging');
   assert.equal(claims(loadVapid(where.stateDir, null)).sub, 'https://github.com/JoMe92/nogging');
   assert.equal(claims(vapidFor({ stateDir: where.stateDir, notificationsContact: 'https://example.org/ops' })).sub, 'https://example.org/ops');
+});
+
+const CONTACTS = JSON.parse(readFileSync(new URL('./helpers/push-contacts.json', import.meta.url), 'utf8'));
+
+test('the Console checks a contact with the rule of `nogg api version`, from the shared list', () => {
+  assert.ok(CONTACTS.refused.includes('https://\\evil') && CONTACTS.refused.some((c) => c.length === 257));
+  for (const contact of CONTACTS.accepted) assert.equal(validContact(contact), contact, contact);
+  for (const contact of [...CONTACTS.refused, null, 42, ['mailto:a@b']]) assert.equal(validContact(contact), null, JSON.stringify(contact));
+});
+
+test('a key pair loaded with a refused contact signs with the project URL', () => {
+  const claims = (vapid) => JSON.parse(Buffer.from(vapid.authorization(FCM, NOW).split(' ')[1].slice(2).split('.')[1], 'base64url').toString());
+  const where = project();
+  for (const contact of CONTACTS.refused) assert.equal(claims(loadVapid(where.stateDir, contact)).sub, 'https://github.com/JoMe92/nogging', JSON.stringify(contact));
 });
 
 // --- small: the worker's push handler and the Mehr control ----------------------------------------
