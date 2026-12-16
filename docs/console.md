@@ -461,12 +461,17 @@ A device that is not enrolled is asked to enrol under Ideen first. On an iPhone 
 on the home screen before the browser offers notifications.
 
 While at least one subscription exists, the Console reads the attention read at most once a minute
-and pushes for rows that are new since its last read, at most once per device every five minutes;
-rows that arrive in between are folded into the next push. A push carries no payload. On a push the
-service worker asks the Console, over the tailnet with the device's cookies, for a summary of
-counts only (`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`) and shows
-"Wartet auf dich: N", or "Neuigkeiten in Nogging" when nothing needs the owner or the Console
-cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
+and builds the rows of "Wartet auf dich" with the list's own model (`web/waiting-model.js`), using
+the delivery and tickets answers the Console already holds and waking no further read. A row that
+is new since its last read, or whose revision changed, triggers a push: a new row that asks the
+owner to act for **Braucht dich**, any new row for **Braucht dich und Info**; an attention record
+that adds no row notifies nobody. At most one push per device every five minutes; rows that arrive
+in between are folded into the next push. A push carries no payload. On a push the service worker
+asks the Console, over the tailnet with the device's cookies, for a summary of counts only
+(`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`, the calling owner's rows
+left visible after that owner's own dismissals and deferrals) and shows "Wartet auf dich: N" with N
+their sum, the number the phone bar shows beside "Wartet auf dich", or "Neuigkeiten in Nogging"
+when no row waits or the Console cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
 approves, answers, releases or acts. The notifier writes no Bead, signals no session and is no part
 of dispatch, loops or session wake.
 

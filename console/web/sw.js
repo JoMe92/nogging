@@ -44,7 +44,9 @@ const GENERIC = 'Neuigkeiten in Nogging';
 const WAITING = '/#/inbox';
 
 function notificationText(summary) {
-  const count = Number.isInteger(summary?.needs_you) && summary.needs_you > 0 ? summary.needs_you : 0;
+  // The number the phone bar shows beside "Wartet auf dich": every row the owner still sees.
+  const part = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
+  const count = part(summary?.needs_you) + part(summary?.info);
   return count > 0 ? `Wartet auf dich: ${count}` : GENERIC;
 }
 

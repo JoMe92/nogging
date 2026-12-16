@@ -8,27 +8,43 @@
 // It only reads. It writes no Bead, signals no session and is no part of dispatch, loops or
 // session wake; the summary a device fetches on a push holds counts only.
 
-/** The attention groups that ask something of the owner ("Braucht dich"); `watch` rows only inform ("Info"). */
-export const NEEDS_YOU_GROUPS = Object.freeze(['decision', 'review', 'problem']);
+import { visibleRows, waitingRows } from '../../web/waiting-model.js';
+
+// What is new and what is counted are the rows of "Wartet auf dich" (architecture-improvements-11
+// Decision 1): the list's own model, so a push, its count and the list the tap opens agree. A row
+// of level `act` asks the owner to act ("Braucht dich"), a row of level `watch` only informs ("Info").
 export const READ_MS = 60_000;
 export const DEVICE_GAP_MS = 5 * 60_000;
 const READ_SLACK_MS = 1_000;
 
-const itemsOf = (data) => (Array.isArray(data?.items) ? data.items.filter((item) => item && typeof item === 'object') : []);
-const rowKey = (item) => [item.kind, item.ref, item.instance ?? ''].map((part) => String(part ?? '')).join('|');
-const needsYou = (item) => NEEDS_YOU_GROUPS.includes(item.group);
-
-/** The counts of an attention answer's `data`: `{needs_you, info}`, nothing else. */
-export function summaryOf(data) {
-  const items = itemsOf(data);
-  const needs = items.filter(needsYou).length;
-  return { needs_you: needs, info: items.length - needs };
+/**
+ * The waiting rows of the reads the Console holds; a missing delivery or tickets answer is left
+ * out, as the phone does before its first read.
+ * @param {{attention?: object | null, delivery?: object | null, tickets?: object | null} | null} reads
+ */
+export function rowsOf(reads, nowMs) {
+  if (!reads?.attention) return [];
+  return waitingRows(reads.attention, reads.delivery ?? null, nowMs, reads.tickets ?? null);
 }
+
+/**
+ * The counts of the rows one owner still sees after that owner's own waiting record:
+ * `{needs_you, info}`, nothing else.
+ * @param {object[]} rows @param {Map<string, object> | null} [hidden] the owner's entries by row key
+ */
+export function summaryOf(rows, hidden = null, nowMs = Date.now()) {
+  const shown = visibleRows(Array.isArray(rows) ? rows : [], hidden, nowMs);
+  const needs = shown.filter((row) => row.level === 'act').length;
+  return { needs_you: needs, info: shown.length - needs };
+}
+
+const seenKey = (row) => `${row.key}\n${row.revision}`;
 
 /**
  * @param {object} options
  * @param {() => Array<{owner: string, device: string, endpoint: string, kind: string}>} options.list the subscriptions
- * @param {() => Promise<object | null>} options.read the attention `data`, or null when it cannot be read
+ * @param {() => Promise<{attention: object | null, delivery?: object | null, tickets?: object | null} | null>} options.read
+ *   the held answers' `data`; null, or no attention, when it cannot be read
  * @param {(endpoint: string) => Promise<{status: number | null}>} options.send one empty push
  * @param {(sub: object) => void} options.drop remove a subscription the service no longer knows
  * @param {() => number} [options.now]
@@ -59,16 +75,15 @@ export function createNotifier({ list, read, send, drop, now = Date.now }) {
     } catch {
       data = null;
     }
-    if (!data) return { read: true, sent: 0 };
-    const items = itemsOf(data);
-    const keys = new Set(items.map(rowKey));
-    const fresh = seen === null ? [] : items.filter((item) => !seen.has(rowKey(item)));
-    seen = keys;
+    if (!data?.attention) return { read: true, sent: 0 };
+    const rows = rowsOf(data, now());
+    const fresh = seen === null ? [] : rows.filter((row) => !seen.has(seenKey(row)));
+    seen = new Set(rows.map(seenKey));
     const devices = new Set(subs.map((sub) => sub.device));
     for (const map of [pending, lastPush]) for (const device of [...map.keys()]) if (!devices.has(device)) map.delete(device);
     let sent = 0;
     for (const sub of subs) {
-      if (fresh.some((item) => sub.kind === 'all' || needsYou(item))) pending.set(sub.device, true);
+      if (fresh.some((row) => sub.kind === 'all' || row.level === 'act')) pending.set(sub.device, true);
       if (!pending.has(sub.device) || now() - (lastPush.get(sub.device) ?? -Infinity) < DEVICE_GAP_MS) continue;
       pending.delete(sub.device);
       lastPush.set(sub.device, now());
