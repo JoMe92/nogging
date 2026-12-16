@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "nogg api diff",
+  "type": "object",
+  "required": ["api_version", "generated_at"],
+  "properties": {
+    "api_version": {"const": 1},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "data": {
+      "type": "object",
+      "required": ["bead", "source", "files", "file_count", "text_bytes", "truncated"],
+      "additionalProperties": false,
+      "properties": {
+        "bead": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"},
+        "source": {
+          "type": "object",
+          "required": ["kind", "branch", "base", "head", "commits"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"enum": ["branch", "commits"]},
+            "branch": {"type": ["string", "null"]},
+            "base": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+            "head": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+            "commits": {"type": "array", "maxItems": 200, "items": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"}}
+          }
+        },
+        "file_count": {"type": "integer", "minimum": 0},
+        "text_bytes": {"type": "integer", "minimum": 0, "maximum": 524288},
+        "truncated": {"type": "boolean"},
+        "files": {
+          "type": "array",
+          "maxItems": 300,
+          "items": {
+            "type": "object",
+            "required": ["path", "old_path", "status", "added", "removed", "binary", "hidden", "lines", "text", "truncated"],
+            "additionalProperties": false,
+            "properties": {
+              "path": {"type": "string"},
+              "old_path": {"type": ["string", "null"]},
+              "status": {"enum": ["added", "modified", "deleted", "renamed"]},
+              "added": {"type": ["integer", "null"], "minimum": 0},
+              "removed": {"type": ["integer", "null"], "minimum": 0},
+              "binary": {"type": "boolean"},
+              "hidden": {"type": "boolean"},
+              "lines": {"type": "integer", "minimum": 0},
+              "text": {"type": "string", "maxLength": 524288},
+              "truncated": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["invalid_bead", "no_work", "source_error"]},
+        "message": {"type": "string"}
+      }
+    }
+  }
+}

@@ -825,6 +825,66 @@ PY
   [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, no fetch, repository unchanged"
+# `nogg api diff` in a temporary repository whose Bead has a worktree record and branch (TASK-CAX-005):
+# the answer is the branch against its merge base with develop, a malformed id is `invalid_bead` and
+# a Bead without work `no_work`, both with exit 1, Git never fetches, and nothing changes.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cdiff.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/worktrees" "$work/bin"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "refused: $*" >>"$STUB_LOG"; exit 9 ;; esac\nexec %q "$@"\n' "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/git"
+  printf '.nogging/\nbin/\nlog\n' >"$work/.gitignore"
+  printf 'one\n' >"$work/a.txt"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  "$real_git" init -q -b develop "$work"
+  "$real_git" -C "$work" add -A
+  "$real_git" -C "$work" commit -q -m "chore: start"
+  "$real_git" -C "$work" checkout -q -b feat/x
+  printf 'one\n<b>two</b>\n' >"$work/a.txt"
+  "$real_git" -C "$work" commit -q -am "feat: two [SPEC-ab12]"
+  head="$("$real_git" -C "$work" rev-parse HEAD)"
+  "$real_git" -C "$work" checkout -q develop
+  printf '{"bead_id": "SPEC-ab12", "branch": "feat/x", "path": "%s/gone"}\n' "$work" >"$work/.nogging/state/worktrees/implementation--spec-ab12.json"
+  export STUB_LOG="$work/log" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)"
+  doc="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff SPEC-ab12)"
+  set +e
+  bad="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff ../x)"; code=$?
+  none="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api diff SPEC-none)"; code2=$?
+  set -e
+  [[ "$code" -eq 1 && "$code2" -eq 1 ]]
+  python3 - "$here" "$head" "$doc" "$bad" "$none" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here, head, raw, bad, none = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/diff.schema.json").read_text())
+doc = json.loads(raw)
+assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
+data = doc["data"]
+assert (data["source"]["kind"], data["source"]["branch"], data["source"]["head"]) == ("branch", "feat/x", head), data
+assert [(f["path"], f["added"], f["removed"]) for f in data["files"]] == [("a.txt", 1, 0)], data
+assert "+<b>two</b>\n" in data["files"][0]["text"], data
+assert json.loads(bad)["error"]["code"] == "invalid_bead", bad
+assert json.loads(none)["error"]["code"] == "no_work", none
+PY
+  [[ ! -e "$work/log" ]] || ! grep -q '^refused' "$work/log"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api diff: worktree branch against the merge base, invalid_bead, no_work, no fetch, repository unchanged"
 # `nogg api usage` in a temporary repository with empty provider caches (TASK-CKP-003): one valid
 # document, every harness said as it is (never zero), no provider started (`agy`, `pi` and `curl`
 # are stubs that record a call and fail), and nothing in the repository changed.
