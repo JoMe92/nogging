@@ -390,8 +390,8 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
       ? el('p', { class: 'plan-offer' }, button({ label: message('ticket.quoteComments', { count: comments.length }), class: 'review-quote-comments',
         on: { click: () => { note.value = quoteComments(note.value, comments); check(); note.focus?.(); } } }))
       : null;
+    if (quote) section.append(quote);
     section.append(
-      quote,
       noteField,
       destinationChoice((value) => { destination = value; }),
       el('p', { class: 'plan-offer' }, reject));
