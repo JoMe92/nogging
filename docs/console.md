@@ -387,6 +387,12 @@ composer, and no other page (a session detail, the planner chat) has one.
    *Put the text back*. When the login has ended there, the login notice is shown instead. Only a
    failure after the send request was made reads **Unverified**. The composer is drawn at once;
    the dictation control appears when its status arrives.
+5. A delivered, queued or unverified send also puts the text at the **end of the transcript** as
+   your message, marked **Wird gesendet** (*Sending*), and scrolls there even when you were reading
+   further up. The next read that brings your message with the same text replaces it, so it shows
+   once. After an unverified send it is marked **Unbestätigt** (*Unconfirmed*), next to the
+   result's **Text wieder einsetzen**. A refusal adds nothing. This pending message lives in the
+   page's memory only: it is never written to storage and is gone when you leave the page.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a

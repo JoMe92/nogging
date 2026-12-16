@@ -257,6 +257,11 @@ export function createReplyFlow({ target, identity, deps }) {
         answer = { result: 'unverified' };
       }
       const result = resultText(answer);
+      // TASK-CPX-007: a started, queued or unverified send hands its text to the transcript as a
+      // pending owner message (page memory only); a refusal hands nothing.
+      if (['started', 'queued', 'unverified'].includes(answer?.result)) {
+        try { deps.onPending?.({ text: shown, result: answer.result }); } catch { /* the transcript is a courtesy */ }
+      }
       if (answer?.result) draft = '';
       kept = answer?.result === 'unverified' ? shown : answer?.result ? '' : kept;
       const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',

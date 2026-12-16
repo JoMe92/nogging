@@ -239,3 +239,10 @@ test('TASK-CPX-006: the day words and the beginning marker exist in German and E
   assert.equal(message('chat.yesterday', {}, 'en'), 'Yesterday');
   assert.equal(message('chat.historyStart', {}, 'en'), 'Beginning of the conversation');
 });
+
+test('TASK-CPX-007: the pending and unconfirmed words exist in German and English', () => {
+  assert.equal(message('chat.pending', {}, 'de'), 'Wird gesendet');
+  assert.equal(message('chat.unconfirmed', {}, 'de'), 'Unbestätigt');
+  assert.equal(message('chat.pending', {}, 'en'), 'Sending');
+  assert.equal(message('chat.unconfirmed', {}, 'en'), 'Unconfirmed');
+});

@@ -2325,3 +2325,74 @@ test('TASK-CPX-003: chat history keeps owner, agent and system and drops any oth
   assert.equal(findAll(panel.node, (node) => node.getAttribute?.('data-message-cursor') !== null && node.getAttribute?.('data-message-cursor') !== undefined).length, 3);
   assert.doesNotMatch(textOf(panel.node), /admin/);
 });
+
+// --- TASK-CPX-007: a sent text shows at the end as a pending owner message until the transcript has it --
+
+test('TASK-CPX-007: a started send while reading above adds a pending owner message at the end and scrolls to it', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 20, isPhone: () => false });
+  const restore = cpxLayout(panel);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(20, 'm20'), messages: cpxMessages(1, 20), cursor: 20, floor: 1, truncated: false });
+    cpxScroll(panel, 100);
+    panel.showPending({ text: 'Bitte prüfe das', result: 'started' });
+    const items = panel.pane.children[0].children;
+    const last = items.at(-1);
+    assert.ok(hasCls('chat-message-pending')(last) && hasCls('chat-message-owner')(last));
+    assert.ok(!hasCls('is-unconfirmed')(last));
+    assert.match(textOf(last), /Wird gesendet/);
+    assert.match(textOf(last), /Bitte prüfe das/);
+    assert.ok(chatAtBottom(panel.pane), 'the reader is moved to the end');
+    // A later read with the same owner text replaces it: one message remains.
+    panel.apply({ messages: [{ cursor: 22, sender: 'owner', text: 'Bitte prüfe das', time: STAMP }], cursor: 22 });
+    assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
+    assert.equal(findAll(panel.node, (n) => /Bitte prüfe das/.test(textOf(n)) && hasCls('chat-message')(n)).length, 1);
+    assert.deepEqual(panel.pending, []);
+    // Another owner text does not replace a pending one.
+    panel.showPending({ text: 'zwei', result: 'queued' });
+    panel.apply({ messages: [{ cursor: 24, sender: 'owner', text: 'anders', time: STAMP }], cursor: 24 });
+    assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 1);
+  } finally { restore(); }
+});
+
+test('TASK-CPX-007: an unverified send is marked unconfirmed; a refused send adds nothing', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 3 });
+  panel.apply(cclSnapshot);
+  panel.showPending({ text: 'vielleicht', result: 'unverified' });
+  panel.showPending({ text: 'nein', result: undefined });
+  const pending = findAll(panel.node, hasCls('chat-message-pending'));
+  assert.equal(pending.length, 1);
+  assert.ok(hasCls('is-unconfirmed')(pending[0]));
+  assert.match(textOf(pending[0]), /Unbestätigt/);
+  assert.deepEqual(panel.pending, [{ text: 'vielleicht', state: 'unconfirmed' }]);
+});
+
+test('TASK-CPX-007: the reply flow hands started, queued and unverified texts to the transcript, never a refusal, and stores nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const answers = [];
+  const handed = [];
+  const deps = {
+    confirm: () => true, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', onPending: (sent) => handed.push(sent),
+    fetch: async (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      const next = answers.shift();
+      if (next === 'fail') throw new Error('network');
+      if (next === 'refused') return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'no' } }) };
+      return { status: 200, json: async () => ({ result: next }) };
+    },
+  };
+  const writes = [];
+  const storage = { setItem: (k) => writes.push(k), getItem: () => null };
+  globalThis.localStorage = storage; globalThis.sessionStorage = storage;
+  try {
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    const send = async (text) => {
+      findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
+      await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+      await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
+    };
+    for (const answer of ['started', 'queued', 'fail', 'refused']) { answers.push(answer); await send('t-' + answer); }
+    assert.deepEqual(handed, [{ text: 't-started', result: 'started' }, { text: 't-queued', result: 'queued' },
+      { text: 't-fail', result: 'unverified' }]);
+    assert.deepEqual(writes, [], 'no storage is written');
+  } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
+});
