@@ -8,6 +8,7 @@
 import {
   OPAQUE_ID, PlannerUnavailable, namesIn, newId, readDoc, writeDoc,
 } from './store.js';
+import { cleanHidden } from '../../web/hidden-chars.js';
 
 export const MAX_DRAFTS = 500;
 export const TITLE_MAX = 120;
@@ -16,8 +17,6 @@ export const LIST_LIMIT = 200;
 export const DEFAULT_TITLE = 'Untitled draft';
 /** A client request id: a lower-case UUID or another 16 to 64 lower-case hex digits and hyphens. */
 export const REQUEST_ID = /^[0-9a-f][0-9a-f-]{15,63}$/;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 /** A refusal of one draft request. */
 export class DraftRefused extends Error {
@@ -32,7 +31,7 @@ export class DraftRefused extends Error {
 /** A title: printable, single-line, trimmed, at most TITLE_MAX characters, or null when empty or not text. */
 export function cleanTitle(value) {
   if (typeof value !== 'string') return null;
-  const text = value.replace(CONTROL, ' ').replace(/\s+/g, ' ').trim();
+  const text = cleanHidden(value, { replace: ' ' }).replace(/\s+/g, ' ').trim();
   if (!text) return null;
   return [...text].slice(0, TITLE_MAX).join('');
 }
@@ -98,7 +97,7 @@ export function createDrafts(state, { now = Date.now } = {}) {
      * @param {{q?: string | null, archived?: boolean}} [filter]
      */
     list(owner, { q = null, archived = false } = {}) {
-      const needle = typeof q === 'string' ? q.replace(CONTROL, ' ').trim().slice(0, QUERY_MAX).toLocaleLowerCase() : '';
+      const needle = typeof q === 'string' ? cleanHidden(q, { replace: ' ' }).trim().slice(0, QUERY_MAX).toLocaleLowerCase() : '';
       const matches = all(owner).docs
         .filter((doc) => (doc.archived === true) === archived)
         .filter((doc) => !needle || String(doc.title).toLocaleLowerCase().includes(needle))

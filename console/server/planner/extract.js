@@ -11,6 +11,7 @@
 // costs at most a bounded, linear pass. (The Console runs no worker or second process of its own:
 // contract.test.js.) Nothing extracted is ever rendered, run or followed; it is quoted text.
 import { inflateSync } from 'node:zlib';
+import { cleanHidden, hasHidden } from '../../web/hidden-chars.js';
 
 export const LIMITS = Object.freeze({
   fileBytes: 5 * 1024 * 1024,
@@ -41,8 +42,7 @@ export class Unsupported extends Error {
 /** The file name, checked: 1 to 120 characters, no path, no control, an allowed extension. */
 export function checkName(raw) {
   const name = typeof raw === 'string' ? raw.normalize('NFC').trim() : '';
-  // eslint-disable-next-line no-control-regex
-  if (!name || name.length > LIMITS.nameChars || /[/\\\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(name) || name.startsWith('.')) {
+  if (!name || name.length > LIMITS.nameChars || /[/\\]/.test(name) || hasHidden(name) || name.startsWith('.')) {
     throw new Unsupported('bad_name', `a file name is 1 to ${LIMITS.nameChars} characters without a path`);
   }
   const ext = /\.([A-Za-z0-9]{1,10})$/.exec(name)?.[1]?.toLowerCase();
@@ -51,10 +51,9 @@ export function checkName(raw) {
   return { name, kind };
 }
 
-/** Text as the planner may quote it: no control but tab and line feed, no bidi override. */
+/** Text as the planner may quote it: no hidden character (web/hidden-chars.js) but tab and line feed. */
 export function cleanText(text) {
-  // eslint-disable-next-line no-control-regex
-  return text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ufeff]/g, '');
+  return cleanHidden(text.replace(/\r\n?/g, '\n'), { keepNewline: true, keepTab: true });
 }
 
 function clip(text) {

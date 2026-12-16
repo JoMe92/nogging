@@ -1,6 +1,7 @@
 // Owner-authored plan revisions beside a private planner chat (TASK-NCW-017).
 // Revisions are immutable files; the small head is compare-and-swap protected by a chat lock.
 import { createHash } from 'node:crypto';
+import { cleanHidden } from '../../web/hidden-chars.js';
 import { DraftRefused } from './drafts.js';
 import { LOCK_STALE_MS, LOCK_WAIT_MS, OPAQUE_ID, PlannerUnavailable, newId, readDoc, withFileLock, writeDoc } from './store.js';
 import { DIAGRAM_LIMITS, validateDiagramSection } from './diagrams.js';
@@ -13,10 +14,9 @@ export const PLAN_MAX = 24000;
 export const COMMENT_MAX = 1000;
 export const REVISION_LIMIT = 100;
 export const HEAD_MAX_BYTES = 48 * 1024;
-const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]/g;
 
 export class ArtifactRefused extends DraftRefused {}
-const clean = (value, max) => typeof value === 'string' ? [...value.replace(CONTROL, ' ').trim()].slice(0, max).join('') : null;
+const clean = (value, max) => typeof value === 'string' ? [...cleanHidden(value, { keepNewline: true, keepTab: true, replace: ' ' }).trim()].slice(0, max).join('') : null;
 const digest = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
 
 function sectionsOf(value) {
@@ -32,7 +32,7 @@ function sectionsOf(value) {
       throw new ArtifactRefused(400, 'bad_plan', `the ${key} section is text of at most ${sectionMax} bytes`);
     }
     total += Buffer.byteLength(text, 'utf8');
-    sections[key] = text.replace(CONTROL, ' ');
+    sections[key] = cleanHidden(text, { keepNewline: true, keepTab: true, replace: ' ' });
   }
   try {
     sections.diagrams = validateDiagramSection(sections.diagrams);

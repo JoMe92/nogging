@@ -11,14 +11,17 @@ requires a new API version; release version bumps follow the repository's releas
 ## Hidden characters
 
 Every verb cleans text it answers with one rule, held in `scripts/lib/hidden_chars.py` (and, for the
-Console scripts, in `console/web/hidden-chars.js`): a hidden character is any character of Unicode
+Console scripts and the Console server, in `console/web/hidden-chars.js`): a hidden character is any character of Unicode
 category `Cc` (control), `Cf` (format: bidi marks, embeddings, overrides and isolates, zero-width
 marks, the soft hyphen U+00AD, U+180E, U+2060-2064, the byte-order mark, U+FFF9-FFFB and the tag
 characters), `Zl` or `Zp` (line and paragraph separator). Each place keeps its own choices: whether a
 line feed or a tab survives, whether a hidden character is removed, replaced by a space or refuses
 the input (a chat message, guidance or an answer is refused), and its length limits. A zero-width
 joiner is a format character too, so a joined emoji shows as its parts. A Console script cleans
-before it sends, and `nogg` cleans again.
+before it sends, and `nogg` cleans again. The Console server takes the same rule for what only it
+cleans (planner artifacts and context, interview answers, drafts, device labels, audit lines) and for
+what it refuses (a chat message, a reject note, an automation reason, a search query); the local
+search approval refuses private-use, unassigned and non-space whitespace characters on top of it.
 
 ## version
 

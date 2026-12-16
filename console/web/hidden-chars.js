@@ -37,3 +37,25 @@ export function cleanHidden(text, { keepNewline = false, keepTab = false, replac
 export function hasHidden(text, { keepNewline = false, keepTab = false } = {}) {
   return pattern(keepNewline, keepTab, false).test(String(text ?? ''));
 }
+
+const FORMAT = /\p{Cf}/u;
+const FORMAT_ALL = /\p{Cf}/gu;
+
+/**
+ * Whether the text holds a format character (Cf: bidi marks, zero-width marks, U+FEFF, the tag
+ * characters): for a refusing path that names it apart from a control character.
+ * @param {string} text
+ */
+export function hasFormat(text) {
+  return FORMAT.test(String(text ?? ''));
+}
+
+/**
+ * Whether the text holds a hidden character other than a format character (a control
+ * character, a line or paragraph separator) that is not kept.
+ * @param {string} text
+ * @param {{ keepNewline?: boolean, keepTab?: boolean }} [options]
+ */
+export function hasControl(text, options = {}) {
+  return hasHidden(String(text ?? '').replace(FORMAT_ALL, ''), options);
+}

@@ -1227,7 +1227,9 @@ diff is a read of the repository.
 
 **One hidden-character rule.** Text the Console shows the Product Owner, or sends to an agent, is
 cleaned of hidden characters by one rule: every character of Unicode category `Cc`, `Cf`, `Zl` or
-`Zp`, held in `scripts/lib/hidden_chars.py` and `console/web/hidden-chars.js`. Bidi overrides and
+`Zp`, held in `scripts/lib/hidden_chars.py` and `console/web/hidden-chars.js`; the Console server
+imports the latter, so planner artifacts, planner context, interview answers, drafts and audit lines,
+which only the server cleans, follow the same rule. Bidi overrides and
 isolates, zero-width marks, the soft hyphen, the byte-order mark, the interlinear annotation and the
 tag characters can hide or reorder what a reader sees, or smuggle an instruction an agent reads; no
 module keeps a private character list that could miss one. Each place keeps its own line-feed, tab,
