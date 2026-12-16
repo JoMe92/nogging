@@ -44,7 +44,10 @@ export function resultText(answer) {
   if (answer?.result === 'unverified') return { kind: 'warning', text: msg('reply.unverified') };
   const code = answer?.error?.code;
   if (code === 'step_up_required') return { kind: 'warning', text: msg('reply.stepUpAgain') };
-  if (code === 'owner_required' || code === 'login_required') return { kind: 'danger', text: msg('reply.revoked') };
+  // A device without an owner cookie on this origin (never enrolled here, or revoked) needs enrolment or
+  // pairing, not a login: the result carries the same link the Waiting-for-you list offers.
+  if (code === 'owner_required') return { kind: 'danger', text: msg('reply.notEnrolled'), action: { href: '#/devices', label: msg('waiting.enrol') } };
+  if (code === 'login_required') return { kind: 'danger', text: msg('reply.loginEnded'), action: { href: '#/login', label: msg('chat.loginAction') } };
   return { kind: 'danger', text: msg('reply.refused', { reason: String(answer?.error?.message ?? code ?? '') }) };
 }
 
@@ -210,7 +213,8 @@ export function createReplyFlow({ target, identity, deps }) {
       kept = answer?.result === 'unverified' ? shown : answer?.result ? '' : kept;
       const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
         on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
-      idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(restore ? [restore] : [])),
+      const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
+      idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
         { sent: true, refocus: true });
       try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
     });
