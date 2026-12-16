@@ -37,7 +37,8 @@ self.addEventListener('fetch', (event) => {
 // Notifications (console-agentic-ux Decision 10). A push carries no payload: the worker asks the
 // Console itself, with this device's cookies, for counts only and shows a fixed German text. When
 // the Console cannot be reached it shows the generic text. No action buttons; a tap opens the
-// waiting list and nothing else.
+// waiting list and nothing else. A worker loads no module, so both texts are copies of the
+// message table's 'notify.push.generic' and 'notify.push.count'; notifications.test.js keeps them equal.
 const SUMMARY = '/api/v1/planner/owner/notifications/summary';
 const GENERIC = 'Neuigkeiten in Nogging';
 const WAITING = '/#/inbox';

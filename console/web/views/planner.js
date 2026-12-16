@@ -9,7 +9,7 @@ import { el, clear } from '../dom.js';
 import {
   button, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel, row, textarea, time,
 } from '../components.js';
-import { ideaRequests, ideaTitle, leaveForTicket } from '../new-idea.js';
+import { cleanPrefill, ideaRequests, ideaTitle, leaveForTicket } from '../new-idea.js';
 import { loadGuide, localStore, starterNodes } from '../onboarding.js';
 import { composerKeeper } from '../planner-resume.js';
 import { deviceLabel, plannerClient } from '../planner-client.js';
@@ -69,7 +69,7 @@ export function newIdeaNodes({ idea = '', enrolled, busy = false, starters = fal
   sync();
   text.addEventListener('input', () => { on.input(text.value); sync(); });
   // A starter idea only fills the field, as text; the owner still chooses what happens with it.
-  const pick = (idea) => { text.value = idea; on.input(idea); sync(); text.focus?.(); };
+  const pick = (raw) => { const idea = cleanPrefill(raw); text.value = idea; on.input(idea); sync(); text.focus?.(); };
   return panel({ title: message('idea.title'), class: 'new-idea' },
     field({ id: 'new-idea-text', label: message('idea.field'), hint: message('idea.hint'), control: text }),
     el('div', { class: 'ds-actions' }, plan, ticket),

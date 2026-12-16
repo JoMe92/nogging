@@ -168,3 +168,16 @@ test("every route's loaded, empty, stale and error fixtures render no Console-ow
   }
   assert.deepEqual(strays, []);
 });
+
+test('the English catalog holds no German copy, and plan tabs and push texts come from the table', async () => {
+  const { CATALOGS } = await import('../web/messages.js');
+  const german = /[äöüÄÖÜß„]|\b(Ideen|Neue|Wartet|Arbeit|Mit dem|Direkt als|Neuigkeiten)\b/;
+  assert.deepEqual(Object.entries(CATALOGS.en).filter(([, v]) => german.test(v)).map(([k]) => k), []);
+  const { PLAN_TABS } = await import('../web/plan-reader.js');
+  assert.deepEqual(PLAN_TABS.map((tab) => tab.label), ['proposal', 'design', 'tasks', 'specs'].map((id) => message(`plan.tab.${id}`)));
+  const { readFileSync } = await import('node:fs');
+  const { CONSOLE_DIR } = await import('./helpers/root.js');
+  const sw = readFileSync(`${CONSOLE_DIR}/web/sw.js`, 'utf8');
+  assert.ok(sw.includes(`'${message('notify.push.generic')}'`), 'the worker\'s generic text is the table\'s');
+  assert.ok(sw.includes(`\`${message('notify.push.count', { count: '${count}' })}\``), 'the worker\'s count text is the table\'s');
+});

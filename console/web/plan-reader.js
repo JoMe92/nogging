@@ -5,16 +5,17 @@
 // Security: a comment only opens `#/planner/new?q=` with the quoted passage; that form never acts
 // by itself (new-idea.js), so commenting sends nothing.
 import { PREFILL_MAX } from './new-idea.js';
+import { message } from './messages.js';
 
 /** A change name as `nogg api plan` takes it: kebab case, like `board-filters`. */
 export const CHANGE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** The four tabs, in order: the tab id, its German label and the document kinds it shows. */
+/** The four tabs, in order: the tab id, its label from the message table and the document kinds it shows. */
 export const PLAN_TABS = Object.freeze([
-  Object.freeze({ id: 'proposal', label: 'Vorschlag', kinds: Object.freeze(['proposal']) }),
-  Object.freeze({ id: 'design', label: 'Design', kinds: Object.freeze(['design']) }),
-  Object.freeze({ id: 'tasks', label: 'Aufgaben', kinds: Object.freeze(['tasks']) }),
-  Object.freeze({ id: 'specs', label: 'Anforderungen', kinds: Object.freeze(['spec']) }),
+  Object.freeze({ id: 'proposal', label: message('plan.tab.proposal'), kinds: Object.freeze(['proposal']) }),
+  Object.freeze({ id: 'design', label: message('plan.tab.design'), kinds: Object.freeze(['design']) }),
+  Object.freeze({ id: 'tasks', label: message('plan.tab.tasks'), kinds: Object.freeze(['tasks']) }),
+  Object.freeze({ id: 'specs', label: message('plan.tab.specs'), kinds: Object.freeze(['spec']) }),
 ]);
 
 /** The tab a `tab` parameter names, else the first. */
