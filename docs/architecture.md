@@ -77,6 +77,15 @@ the session launcher and the Antigravity guard. `nogg task-tick-check` does
 the same. The trust argument is in
 [security-model.md](security-model.md#where-compiled-code-lives).
 
+At start-up the CLI resolves the canonical repository state with at most
+three Git processes: one `rev-parse` in the starting checkout (bare?, inside
+a work tree?, common directory, top level), `worktree list --porcelain`, and
+one `rev-parse` in the main checkout (top level, common directory). When a
+combined question fails or answers unexpectedly (a bare repository, a
+directory outside a work tree, a Git 2.30 that echoes `--path-format`), the
+individual questions run as before, so every refusal keeps its message. The
+web request library is imported only where the GitHub App request is made.
+
 The Console's reader is the one long-lived use of the launcher
 (`nogg_launch.py --reader scripts/nogg`, `scripts/lib/nogg_reader.py`). It
 compiles `scripts/nogg` from source once, keeps only the code object, and for
