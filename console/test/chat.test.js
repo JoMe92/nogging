@@ -1565,3 +1565,62 @@ test('the guide shows only without tickets and drafts and stays hidden after the
   assert.equal(await loadGuide(none), null, 'hidden in this browser');
   assert.equal(await loadGuide({ ...none, storage: null }) !== null, true, 'another browser still shows it');
 });
+
+// --- TASK-AIL-002: the read pace and the shared read ------------------------------------------
+
+function routeCtx(name, cursor, nogg) {
+  const sent = [];
+  return { sent, ctx: { deps: { nogg }, params: { name, events: true }, req: { url: `/api/v1/chat/${name}/events?cursor=${cursor}` },
+    sendJson: (status, body) => sent.push([status, body]) } };
+}
+
+test('TASK-AIL-002: same session and cursor at once share one read; different cursors read twice; a failure refuses both', async () => {
+  let release = null;
+  const calls = [];
+  const nogg = { call: (verb, args) => { calls.push(args); return new Promise((resolve, reject) => { release = { resolve, reject }; }); } };
+  const a = routeCtx('lead-a', 5, nogg);
+  const b = routeCtx('lead-a', 5, nogg);
+  const pa = chatRoute.handle(a.ctx);
+  const pb = chatRoute.handle(b.ctx);
+  assert.equal(calls.length, 1, 'one stand-in nogg call');
+  release.resolve({ cursor: 5, messages: [] });
+  await Promise.all([pa, pb]);
+  assert.deepEqual(a.sent, [[200, { data: { cursor: 5, messages: [] } }]]);
+  assert.deepEqual(b.sent, a.sent);
+
+  const c = routeCtx('lead-a', 5, nogg);
+  const d = routeCtx('lead-a', 6, nogg);
+  const pc = chatRoute.handle(c.ctx);
+  const first = release;
+  const pd = chatRoute.handle(d.ctx);
+  assert.equal(calls.length, 3, 'different cursors start two reads');
+  first.resolve({}); release.resolve({});
+  await Promise.all([pc, pd]);
+
+  const e = routeCtx('lead-a', 7, nogg);
+  const f = routeCtx('lead-a', 7, nogg);
+  const pe = chatRoute.handle(e.ctx);
+  const pf = chatRoute.handle(f.ctx);
+  assert.equal(calls.length, 4);
+  release.reject(Object.assign(new Error('x'), { code: 'transcript_missing' }));
+  await Promise.all([pe, pf]);
+  assert.equal(e.sent[0][0], 503);
+  assert.equal(e.sent[0][1].error.code, 'transcript_missing');
+  assert.deepEqual(f.sent, e.sent);
+});
+
+test('TASK-AIL-002: shared reads count once against the in-flight bound', async () => {
+  const pending = [];
+  const nogg = { call: () => new Promise((resolve) => pending.push(resolve)) };
+  const runs = [];
+  for (let i = 0; i < 4; i += 1) runs.push(chatRoute.handle(routeCtx('lead-b', i, nogg).ctx));
+  const joined = routeCtx('lead-b', 0, nogg);
+  runs.push(chatRoute.handle(joined.ctx));
+  const extra = routeCtx('lead-b', 9, nogg);
+  chatRoute.handle(extra.ctx);
+  assert.equal(pending.length, 4);
+  assert.equal(extra.sent[0][0], 429);
+  for (const resolve of pending) resolve({});
+  await Promise.all(runs);
+  assert.equal(joined.sent[0][0], 200);
+});
