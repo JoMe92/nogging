@@ -814,6 +814,9 @@ echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest
   chmod +x "$work/bin/git"
   printf '## Why\n\nCommitted <img src=x onerror=alert(1)>.\n' >"$work/openspec/changes/board-filters/proposal.md"
   printf '### Requirement: Filters\n' >"$work/openspec/changes/board-filters/specs/board/spec.md"
+  # A design far over the read bound (TASK-AIL-006): the answer cuts and marks it, as before.
+  mkdir -p "$work/openspec/changes/big-design"
+  python3 -c 'import sys; sys.stdout.write("design line\n" * 300000)' >"$work/openspec/changes/big-design/design.md"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
   "$real_git" init -q -b develop "$work"
   "$real_git" -C "$work" add -A
@@ -824,10 +827,19 @@ echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest
   export STUB_LOG="$work/log" PATH="$work/bin:$PATH"
   before="$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)"
   doc="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan board-filters)"
+  big="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan big-design)"
   set +e
   bad="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan ../x)"; code=$?
   set -e
   [[ "$code" -eq 1 ]]
+  # The big answer goes through stdin: one argument is capped at 128 KiB.
+  printf '%s' "$big" | python3 -c '
+import json, sys
+big = json.load(sys.stdin)["data"]
+assert big["truncated"] and [(d["kind"], d["truncated"]) for d in big["documents"]] == [("design", True)], big["truncated"]
+text = big["documents"][0]["text"]
+assert 0 < len(text.encode()) <= 256 * 1024 and text.startswith("design line\n")
+'
   python3 - "$here" "$head" "$doc" "$bad" <<'PY'
 import importlib.util, json, sys
 from pathlib import Path
@@ -847,7 +859,7 @@ PY
   [[ ! -e "$work/log" ]] || ! grep -q '^refused' "$work/log"
   [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
 )
-echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, no fetch, repository unchanged"
+echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, a huge design cut, no fetch, repository unchanged"
 # `nogg api diff` in a temporary repository whose Bead has a worktree record and branch (TASK-CAX-005):
 # the answer is the branch against its merge base with develop, a malformed id is `invalid_bead` and
 # a Bead without work `no_work`, both with exit 1, Git never fetches, and nothing changes.

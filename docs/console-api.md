@@ -690,7 +690,8 @@ e-mail address or token is returned. Schema: `release.schema.json`.
 `proposal.md`, `design.md`, `tasks.md` and each `specs/<capability>/spec.md`, in that order. It
 reads the Git objects of local `develop` in the canonical checkout, never a working tree, so a
 planner's uncommitted edits never show; Git runs without optional locks, with a timeout, and never
-fetches. The `data` holds:
+fetches. Each Git answer is read through a pipe only up to its bound, and Git is then ended, so a
+very large file on `develop` never passes through memory whole. The `data` holds:
 
 - `change` and `archived`: the name asked for, and whether it was found as an archived change. An
   active change is `openspec/changes/<change>/`; an archived one is named by its archived directory,
