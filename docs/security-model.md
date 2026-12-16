@@ -951,7 +951,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   login session, the CSRF token, the exact Origin and an unambiguous owner cookie, all checked
   before any recognizer runs; no terminal step-up is asked for. One dictation runs at a time per
   Console; dictation and consent requests are each limited to 10 per login session (keyed by its
-  hash) and 30 per Console in 60 s, and one over the limit gets `429 too_many_dictations` with a
+  hash) and 30 per Console in 60 s, checked after the bounded body read and before any parse or
+  recognizer, and one over the limit gets `429 too_many_dictations` with a
   `Retry-After` without running a recognizer or issuing a consent; and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
