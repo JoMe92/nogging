@@ -9,6 +9,10 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Changed
+
+- The `nogg api` verbs move into `scripts/lib/api_cli.py`, which only `nogg api` loads; the attention and health reads share one session classifier. (AIH-003)
+
 ## [3.35.0] - 2026-12-16
 
 ### Added

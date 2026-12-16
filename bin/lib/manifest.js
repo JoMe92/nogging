@@ -72,6 +72,7 @@ module.exports = {
     'scripts/lib/ceremony_lite.py',
     'scripts/lib/ceremony_cli.py',
     'scripts/lib/testing_cli.py',
+    'scripts/lib/api_cli.py',
     'scripts/lib/ticket_cli.py',
     'scripts/lib/worktree_cli.py',
     'scripts/lib/doctor_cli.py',
