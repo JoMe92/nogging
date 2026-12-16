@@ -2105,3 +2105,66 @@ test('TASK-CPX-001: the German and English catalogs hold the placeholder', async
     assert.equal(typeof CATALOGS.en[key], 'string', `en ${key}`);
   }
 });
+
+// TASK-CPX-002: read means seen. A fake layout: the pane shows 400 px, each message is 100 px and
+// every other row (history start, unread divider) 20 px, in list order.
+function cpxLayout(panel) {
+  const list = panel.pane.children[0];
+  const height = (node) => (node.getAttribute('data-message-cursor') !== null ? 100 : 20);
+  const total = () => list.children.reduce((sum, child) => sum + height(child), 0);
+  Object.defineProperty(panel.pane, 'scrollHeight', { configurable: true, get: total, set() {} });
+  panel.pane.clientHeight = 400;
+  const original = FakeNode.prototype.getBoundingClientRect;
+  FakeNode.prototype.getBoundingClientRect = function rect() {
+    if (this === panel.pane) return { top: 0, bottom: 400 };
+    const index = list.children.indexOf(this);
+    if (index < 0) return { top: 0, bottom: 0 };
+    const top = list.children.slice(0, index).reduce((sum, child) => sum + height(child), 0) - panel.pane.scrollTop;
+    return { top, bottom: top + height(this) };
+  };
+  return () => { if (original) FakeNode.prototype.getBoundingClientRect = original; else delete FakeNode.prototype.getBoundingClientRect; };
+}
+const cpxMessages = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ccl(from + i, 'm' + (from + i)));
+const cpxScroll = (panel, top) => { panel.pane.scrollTop = top; for (const listener of panel.pane.listeners.scroll ?? []) listener({}); };
+
+test('TASK-CPX-002: a phone advances the cursor only over messages fully shown in the pane', () => {
+  const reads = [];
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 52, isPhone: () => true, onRead: (c) => reads.push(c) });
+  const restore = cpxLayout(panel);
+  try {
+    panel.pane.scrollTop = 0;
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(63, 'm63'), messages: cpxMessages(1, 63), cursor: 63, floor: 1, truncated: false });
+    cpxScroll(panel, panel.pane.scrollTop);
+    assert.ok(panel.cursor >= 52 && panel.cursor <= 55, `cursor ${panel.cursor} stays within the pane`);
+    assert.ok(reads.every((c) => c <= 55));
+    const marker = findAll(panel.node, hasCls('chat-unread-marker'))[0];
+    assert.ok(marker, 'the unread divider is shown');
+    const box = marker.getBoundingClientRect();
+    assert.ok(box.top >= 0 && box.bottom <= 400, 'the divider lies inside the pane');
+    cpxScroll(panel, 5440);
+    assert.equal(panel.cursor, 58);
+    cpxScroll(panel, 5540);
+    assert.equal(panel.cursor, 59);
+    cpxScroll(panel, panel.pane.scrollHeight - 400);
+    assert.equal(panel.cursor, 63);
+    assert.equal(findAll(panel.node, hasCls('chat-unread-marker')).length, 0);
+  } finally { restore(); }
+});
+
+test('TASK-CPX-002: new messages below count on the latest control until it is used', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 10, isPhone: () => true });
+  const restore = cpxLayout(panel);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(10, 'm10'), messages: cpxMessages(1, 10), cursor: 10, floor: 1, truncated: false });
+    cpxScroll(panel, 100);
+    panel.apply({ messages: cpxMessages(11, 12), cursor: 12 });
+    const latest = findAll(panel.node, hasCls('chat-jump-latest'))[0];
+    assert.equal(panel.cursor, 10);
+    assert.equal(textOf(findAll(latest, hasCls('chat-jump-count'))[0]), '2');
+    assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht, 2 neue Nachrichten darunter');
+    click(latest);
+    assert.equal(panel.cursor, 12);
+    assert.equal(textOf(findAll(latest, hasCls('chat-jump-count'))[0]), '');
+    assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht');
+  } finally { restore(); }
+});

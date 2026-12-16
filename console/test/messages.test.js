@@ -207,3 +207,9 @@ test('TASK-AIG-003: "Nothing was sent" is in the German and English catalogs', (
   assert.match(message('reply.nothingSent', {}, 'en'), /^Nothing was sent/);
   assert.match(message('reply.nothingSent', {}, 'de'), /^Nichts wurde gesendet/);
 });
+
+test('TASK-CPX-002: the latest control names the unread count in German and English', () => {
+  const args = (locale, count) => ({ count, messages: message(count === 1 ? 'chat.newMessage' : 'chat.newMessages', {}, locale) });
+  assert.equal(message('chat.jumpLatestCount', args('de', 2), 'de'), 'Zur neuesten Nachricht, 2 neue Nachrichten darunter');
+  assert.equal(message('chat.jumpLatestCount', args('en', 1), 'en'), 'Jump to latest, 1 new message below');
+});
