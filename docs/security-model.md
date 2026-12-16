@@ -23,7 +23,10 @@ working tree, so the hook that runs is whatever the checked-out branch holds: a
 branch that edits `scripts/hooks/` changes the local guard for every commit and
 push made from that checkout. Local hooks are a convenience check, not a trust
 boundary; review a diff that touches `scripts/hooks/` like any other security
-change, and rely on CI for enforcement. `scripts/install-hooks` refuses a
+change, and rely on CI for enforcement. The Claude write guard and the
+Antigravity guard start Python isolated (`python3 -I -B`): a module planted in
+the working directory or on `PYTHONPATH` never reaches their decision, and any
+failure of the Claude guard blocks the write. `scripts/install-hooks` refuses a
 symlinked `.beads` or `.beads/hooks` directory and an unrecognized or
 symlinked hook file, replaces a planted symlink at its temporary path, and removes that temporary file when a write fails.
 

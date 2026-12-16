@@ -157,6 +157,20 @@ try {
     install.recordVersion(ctx);
     return ctx;
   }
+  check('update rewrites an installed .agents/hooks.json guard to start Python isolated (TASK-AIN-003)', () => {
+    const merge = require(path.join(root, 'bin/lib/merge'));
+    const repo = path.join(work, 'agy-update');
+    fs.mkdirSync(path.join(repo, '.agents'), { recursive: true });
+    fs.mkdirSync(path.join(repo, '.git'));
+    const old = JSON.parse(fs.readFileSync(path.join(root, 'templates/antigravity/hooks.json'), 'utf8'));
+    old['nogging-guard'].PreToolUse[0].hooks[0].command = 'python3 ../scripts/hooks/agy-guard';
+    old.user = { keep: true };
+    fs.writeFileSync(path.join(repo, '.agents/hooks.json'), JSON.stringify(old, null, 2) + '\n');
+    merge.mergeAntigravity(install.makeContext({ targetRoot: repo }));
+    const now = JSON.parse(fs.readFileSync(path.join(repo, '.agents/hooks.json'), 'utf8'));
+    assert.strictEqual(now['nogging-guard'].PreToolUse[0].hooks[0].command, 'python3 -I -B ../scripts/hooks/agy-guard');
+    assert.deepStrictEqual(now.user, { keep: true });
+  });
   check('fresh install dry-run creates no directories, files, or manifest', () => {
     const before = snapshot(targetRoot);
     const ctx = runInstall({ dryRun: true });

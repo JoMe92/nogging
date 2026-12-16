@@ -4362,7 +4362,7 @@ def validate_antigravity_guard(workdir):
                 raise ValueError("missing guard helper")
         hooks = json.loads((workdir / ".agents/hooks.json").read_text())
         expected = {"PreToolUse": [{"matcher": "*", "hooks": [
-            {"type": "command", "command": "python3 ../scripts/hooks/agy-guard", "timeout": 10}]}]}
+            {"type": "command", "command": "python3 -I -B ../scripts/hooks/agy-guard", "timeout": 10}]}]}
         expected_stop = {"Stop": [{"type": "command", "command":
             '[ -z "${NOGG_SESSION_NAME:-}" ] || NOGGING_ROOT="$NOGG_SESSION_ROOT" python3 ../scripts/nogg session emit turn_end',
             "timeout": 10}]}
