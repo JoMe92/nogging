@@ -685,6 +685,15 @@ class ReworkTitleHiddenCharsTest(unittest.TestCase):
             self.assertNotIn(char, review.rework_title("SPEC-ab12", f"a{char}b"))
         self.assertEqual(review.rework_title("SPEC-ab12", "Plain title"), "Rework for SPEC-ab12: Plain title")
 
+    def test_a_note_is_checked_by_the_one_rule(self):
+        for char in ("\u2028", "\u2029", "\u0085", "\u0007", "\r"):
+            with self.assertRaises(review.Refused):
+                review.check_note(f"a{char}b")
+        for char in ("\u202e", "\u200b", "\ufeff", "\U000E0041"):
+            with self.assertRaises(review.Refused):
+                review.check_note(f"a{char}b")
+        self.assertEqual(review.check_note("line\nnext\tcol"), "line\nnext\tcol")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,6 @@ import json
 import os
 import re
 import stat as stat_module
-import unicodedata
 from typing import Any, Callable
 
 import console_api_tickets as tickets
@@ -42,8 +41,6 @@ ACCEPT_REASON = "accepted"
 SESSION_HASH = re.compile(r"^[0-9a-f]{16}$")
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 BY = {"grant": "console", "operator": "operator"}
-# Line and paragraph separators break a line as a line feed does.
-_BREAKS = {"\u2028", "\u2029", "\u0085"}
 
 
 class Refused(GateRefused):
@@ -118,9 +115,10 @@ def check_note(value: Any) -> str:
         raise Refused("bad_field", "a rejection needs a note of 1 to 4096 bytes", field="note")
     if size > NOTE_MAX_BYTES:
         raise Refused("bad_field", "a note holds at most 4096 bytes", field="note")
-    if any(char in _BREAKS or (unicodedata.category(char) == "Cc" and char not in "\n\t") for char in value):
+    if any(hidden_chars.is_hidden(char, keep_newline=True, keep_tab=True) and not hidden_chars.is_format(char)
+           for char in value):
         raise Refused("bad_field", "a note holds no control character except line feed and tab", field="note")
-    if any(unicodedata.category(char) == "Cf" for char in value):
+    if any(hidden_chars.is_format(char) for char in value):
         raise Refused("bad_field", "a note holds no invisible format character", field="note")
     return value
 

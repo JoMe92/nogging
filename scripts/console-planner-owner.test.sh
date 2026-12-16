@@ -294,6 +294,13 @@ expect "$got" 201 "a draft whose title holds a bidi override and a tag character
 [[ "$(field "$got" 'd.draft.title')" == "Hidden bidi tag" ]]
 got="$(call "$eport" "$ejar" GET /api/v1/planner/drafts)"
 [[ "$(field "$got" '/[\u202e\u{e0041}]/u.test(JSON.stringify(d))')" == false ]]
+edraft="$(field "$(call "$eport" "$ejar" POST /api/v1/planner/drafts '{"title":"Plan"}')" 'd.draft.id')"
+got="$(call "$eport" "$ejar" GET "/api/v1/planner/drafts/$edraft/plan")"
+version="$(field "$got" 'd.plan.version')"
+got="$(call "$eport" "$ejar" POST "/api/v1/planner/drafts/$edraft/plan/edit" "{\"version\":$version,\"sections\":{\"goals\":\"Ship \\u202ethe\\udb40\\udc41 board\\nfast\"}}")"
+expect "$got" 200 "a plan artifact whose goals hold a bidi override and a tag character"
+got="$(call "$eport" "$ejar" GET "/api/v1/planner/drafts/$edraft/plan")"
+[[ "$(field "$got" 'JSON.stringify(d.plan.current.sections.goals)')" == '"Ship  the  board\nfast"' ]]
 stop_console
 echo "ok   - planner owner: with notifications off every notification route answers unavailable"
-echo "ok   - planner owner: a draft title reaches the owner without a bidi override or a tag character"
+echo "ok   - planner owner: a draft title and a plan artifact reach the owner without a bidi override or a tag character"
