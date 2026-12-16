@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 import hidden_chars
+import session_signals
 
 INBOX_SUFFIX = ".pi-inbox"
 MAX_BYTES = 64 * 1024
@@ -38,9 +39,8 @@ LIFECYCLE_PATH = Path(".pi/extensions/nogging-lifecycle.ts")
 PROTOCOL_RE = re.compile(r"^export const INBOX_PROTOCOL = (\d+);$", re.M)
 ID_RE = re.compile(r"^\d{1,20}-[0-9a-f]{8,64}$")
 OUTCOME_FILE_RE = re.compile(r"^(\d{1,20}-[0-9a-f]{8,64})\.(ack|rejected)\.json$")
-# The one shape session names take (session_backend.safe_session_name): no
-# separator, no dot, so an inbox path never leaves the sessions directory.
-SESSION_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,200}$")
+# The one shape session names take, defined once in session_signals.
+SESSION_NAME_RE = session_signals.SESSION_NAME_RE
 # The extension refuses an expiry further ahead than this (INBOX_MAX_HORIZON_MS).
 MAX_EXPIRY_SECONDS = 600.0
 DELIVERED = ("started", "queued")
