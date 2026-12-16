@@ -224,6 +224,9 @@ test('TASK-AIJ-002: a long blank run in a heading or table separator parses in l
   const timed = (text) => { const started = Date.now(); parseChatMarkdown(text); return Date.now() - started; };
   assert.ok(timed('# a' + ' '.repeat(100000) + 'x') < 2000, 'heading with blanks');
   assert.ok(timed('# a' + '\t'.repeat(100000) + 'x') < 2000, 'heading with tabs');
+  assert.ok(timed('# ' + ' '.repeat(100000) + '\u2028') < 2000, 'heading ending in U+2028');
+  assert.ok(timed('# ' + ' '.repeat(100000) + '\r') < 2000, 'heading ending in a lone CR');
+  assert.ok(timed('# ' + ' \t'.repeat(50000) + '\u2029x') < 2000, 'heading with mixed blanks and tabs');
   assert.ok(timed('| a |\n-' + ' '.repeat(100000) + 'x') < 2000, 'table separator with blanks');
 });
 
@@ -234,6 +237,8 @@ test('TASK-AIJ-002: headings and table separators render as before', () => {
   assert.deepEqual(head('# a #b'), { type: 'heading', level: 1, text: 'a #b' });
   assert.notEqual(head('###').type, 'heading');
   assert.notEqual(head('####### x').type, 'heading');
+  assert.notEqual(head('# a\u2028b').type, 'heading');
+  assert.notEqual(head('# a\rb').type, 'heading');
   assert.equal(head('| a | b |\n| :-- | --: |\n| 1 | 2 |').type, 'table');
   assert.equal(head('| a | b |\n|  -  |   -   |').type, 'table');
   assert.notEqual(head('| a |\n| - x |').type, 'table');

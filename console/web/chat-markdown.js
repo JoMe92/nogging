@@ -8,13 +8,15 @@ import { message as msg } from './messages.js';
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const BULLET = /^ {0,3}[-*+][ \t]+(.*)$/;
 const ORDERED = /^ {0,3}(\d{1,9})[.)][ \t]+(.*)$/;
-const HEADING_OPEN = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
+const HEADING_OPEN = /^ {0,3}(#{1,6})[ \t]+([\s\S]*)$/;
 const isBlank = (c) => c === ' ' || c === '\t';
 /** TASK-AIJ-002: an ATX heading, matched in linear time; drops trailing blanks and a closing # run. */
 const HEADING = { exec(line) {
   const open = HEADING_OPEN.exec(line);
   if (!open) return null;
   const rest = open[2];
+  // '.' never matched these, so such a line stays no heading, as before.
+  if (/[\r\n\u2028\u2029]/.test(rest)) return null;
   let end = rest.length;
   while (end > 0 && isBlank(rest[end - 1])) end -= 1;
   let hashes = end;
