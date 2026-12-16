@@ -312,6 +312,15 @@ agent and conversation, so reading one never marks another read. Switching never
 sends to or controls a session. If the session list cannot be read, the selector shows only the
 current conversation.
 
+When a message counts as read: on a phone, a message is read once it has been fully inside the
+transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
+message, never past a message not yet shown and never past a range that is not loaded yet; being
+at the bottom alone marks nothing read. Opening a conversation with unread messages shows the
+unread divider in the pane: near the top when the unread messages are taller than the pane,
+otherwise with the end in view. The round latest control shows how many unread messages lie below
+the visible area, and its accessible name says so; the count shrinks as those messages are shown.
+On a desktop the cursor moves only with the explicit "mark latest as read" control (44 px high).
+
 ### Replying to the orchestrator, a Planner or a Lead
 
 Below a recorded **Claude or Codex** orchestrator transcript, and below a recorded **Claude, Codex

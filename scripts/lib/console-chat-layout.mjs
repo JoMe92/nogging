@@ -128,6 +128,20 @@ try {
       send: [Math.round(s.top), Math.round(s.bottom)], sendInView: s.top >= 0 && s.bottom <= innerHeight && s.right <= innerWidth,
       pane: Math.round(box(pane).height), dock: Math.round(box(dock).height), row: Math.round(box(row).height) };
   }
+  // TASK-CPX-002: a phone opens a conversation read up to 28 of 40; the divider is in the pane, the
+  // read cursor has not passed what was shown, and both read controls are 44 px targets.
+  const phone = createChatPanel({ identity, readCursor: 28, isPhone: () => true });
+  panel.node.replaceWith(phone.node);
+  phone.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: 40, floor: 1 });
+  await frame(); await frame(); await frame();
+  const divider = phone.pane.querySelector('.chat-unread-marker');
+  const pr = box(phone.pane);
+  const dr = divider && box(divider);
+  const mark = divider?.querySelector('.ds-btn');
+  const phoneLatest = phone.node.querySelector('.chat-jump-latest');
+  out.open = { divider: Boolean(dr), inPane: Boolean(dr) && dr.top >= pr.top && dr.bottom <= pr.bottom, cursor: phone.cursor,
+    mark: mark ? [Math.round(box(mark).width), Math.round(box(mark).height)] : null,
+    latest: [Math.round(box(phoneLatest).width), Math.round(box(phoneLatest).height)] };
   out.sends = sends.filter((u) => !u.includes('/chat-voice/status'));
   say(JSON.stringify(out));
 } catch (error) { say(JSON.stringify({ error: String(error?.stack ?? error) })); }
@@ -211,6 +225,10 @@ async function main() {
       const r = JSON.parse(await evaluate("document.getElementById('result').textContent"));
       assert.equal(r.error, undefined, r.error);
       assert.equal(r.rowInPanel, 0, 'no jump row above the transcript');
+      const o = r.open;
+      assert.ok(o.divider && o.inPane && o.cursor < 40, `a phone open shows the divider in the pane and reads nothing unseen at ${size}: ${JSON.stringify(o)}`);
+      assert.ok(o.mark && o.mark[0] >= 44 && o.mark[1] >= 44, `mark read is a 44 px target at ${size}: ${JSON.stringify(o)}`);
+      assert.ok(o.latest[0] >= 44 && o.latest[1] >= 44, `the latest control is a 44 px target at ${size}: ${JSON.stringify(o)}`);
       assert.equal(r.startInHeader, 1, 'Zum Anfang is in the compact header');
       assert.ok(r.atBottomHidden, 'at the bottom the latest control is hidden');
       assert.ok(r.awayShown && r.inPane && r.inViewport, `away from the bottom it shows, reachable, in the pane: ${JSON.stringify(r)}`);
