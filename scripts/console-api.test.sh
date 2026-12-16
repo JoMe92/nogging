@@ -1141,3 +1141,61 @@ echo "ok   - nogg api health: schema, sections from local state, no fetch, no sl
   python3 -c 'import json,sys; assert json.loads(sys.argv[1])["api_version"] == 1' "$out"
 )
 echo "ok   - nogg api version: no session-store file opened"
+
+# The Console's reader (architecture-improvements-12 Decision 1): a real reader on a temporary
+# repository answers as direct calls do, and a configuration edit between two reads is seen.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT|CODEX_SANDBOX) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/creader.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging"
+  cp "$here/nogg" "$work/scripts/nogg"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  git init -q "$work"
+  cd "$work"
+  export NOGGING_ROOT="$work"
+  python3 - "$work" <<'PY'
+import json, os, re, subprocess, sys
+work = sys.argv[1]
+nogg = os.path.join(work, "scripts", "nogg")
+reader = subprocess.Popen(["python3", "-I", "-B", os.path.join(work, "scripts", "lib", "nogg_launch.py"), "--reader", nogg],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+ident = 0
+def via_reader(*argv):
+    global ident
+    ident += 1
+    reader.stdin.write(json.dumps({"id": ident, "argv": ["api", *argv], "deadline_ms": 60000, "max_bytes": 4 << 20}).encode() + b"\n")
+    reader.stdin.flush()
+    header = json.loads(reader.stdout.readline())
+    assert header["id"] == ident and header["error"] is None, header
+    return header["status"], reader.stdout.read(header["length"])
+def direct(*argv):
+    done = subprocess.run([nogg, "api", *argv], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    return done.returncode, done.stdout
+# generated_at is the moment of the call; everything else must match byte for byte.
+stamp = lambda out: re.sub(rb'"generated_at": ?"[^"]*"', b'"generated_at":""', out)
+for argv in (["version"], ["tickets"]):
+    (s1, o1), (s2, o2) = via_reader(*argv), direct(*argv)
+    assert s1 == s2 and stamp(o1) == stamp(o2), (argv, s1, s2, o1[:300], o2[:300])
+cfg_path = os.path.join(work, ".nogging", "config.json")
+cfg = json.load(open(cfg_path))
+before = json.loads(via_reader("version")[1])["data"]["notifications"]
+console = cfg.get("console") if isinstance(cfg.get("console"), dict) else {}
+console["notifications"] = not before
+cfg["console"] = console
+with open(cfg_path, "w") as handle:
+    json.dump(cfg, handle)
+after = via_reader("version")[1]
+assert json.loads(after)["data"]["notifications"] == (not before), after
+assert stamp(after) == stamp(direct("version")[1]), after
+reader.stdin.close()
+assert reader.wait(timeout=30) == 0
+PY
+)
+echo "ok   - nogg api through the Console reader: same bytes as direct calls, a config edit is seen"

@@ -32,7 +32,7 @@ test('nothing is sent before the Product Owner confirms', async () => {
   const outcome = await runAction({ name: 'ticket.plan', ticket: 'SPEC-ab12', title: 'Hand to planner', lines: ['Role: planner'] }, browser.deps);
   assert.deepEqual(outcome, { state: 'cancelled' });
   assert.equal(browser.requests.length, 1);
-  assert.match(browser.requests[0].confirm, /^Hand to planner\n\nRole: planner\n\nStart it now\?$/);
+  assert.match(browser.requests[0].confirm, /^Hand to planner\n\nRole: planner\n\nJetzt starten\?$/);
 });
 
 test('an action is posted once with the token and a fresh key, then followed to its end', async () => {
@@ -61,7 +61,8 @@ test('a refusal is reported with its code', async () => {
 });
 
 test('the confirmation skips empty lines', () => {
-  assert.equal(confirmationText('T', ['a', '', null, 'b']), 'T\n\na\nb\n\nStart it now?');
+  assert.equal(confirmationText('T', ['a', '', null, 'b']), 'T\n\na\nb\n\nJetzt starten?');
+  assert.equal(confirmationText('T', ['a'], undefined, 'en'), 'T\n\na\n\nStart it now?');
 });
 
 // architecture-improvements-5 Decision 4: an action never throws and always ends visibly.

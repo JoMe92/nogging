@@ -635,7 +635,21 @@ def keep_unbuffered(env=os.environ):
                 pass
 
 
+def reader(path, env=os.environ):
+    """The Console's reader (architecture-improvements-12 Decision 1): scripts/lib/nogg_reader.py,
+    compiled from source beside this launcher, serving `path` until its standard input closes."""
+    module_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nogg_reader.py")
+    with open(module_path, "rb") as handle:
+        source = handle.read()
+    module = types.ModuleType("nogg_reader")
+    module.__file__ = module_path
+    exec(compile(source, module_path, "exec", dont_inherit=True), module.__dict__)
+    return module.main(sys.modules[__name__], path, env)
+
+
 def main(argv):
+    if len(argv) == 3 and argv[1] == "--reader":
+        sys.exit(reader(argv[2]))
     path = argv[1]
     keep_unbuffered()
     if any(arg in BOUNDARY_COMMANDS for arg in argv[2:3]):

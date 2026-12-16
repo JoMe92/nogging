@@ -1413,6 +1413,26 @@ use the loopback service with Tailscale Serve, which provides tailnet HTTPS and 
 cookies. A login link for local HTTP remains available with
 `nogg console login --bind 127.0.0.1 --port <port>`.
 
+## Speed on the host
+
+Each `nogg api` read used to start its own `scripts/nogg`, and compiling that
+large file was most of every read (about 0.75 s of 1.0-1.3 s on a Pi). The
+Console therefore keeps one **reader**: a process that compiles `scripts/nogg`
+once and runs each read in a fresh forked child, so a read costs only the
+command itself. Answers are the same as before, byte for byte; a configuration
+or record change is seen by the next read, and a changed `scripts/nogg` is
+compiled again before the next read.
+
+- `nogg api caller` and `nogg api watch`, every `nogg ticket` and every
+  `nogg planner` call still run as separate processes.
+- If the reader cannot start, ends, or answers out of order, that read runs
+  as a separate process and a new reader starts after 5 seconds; after three
+  failures in a row the Console stays on separate processes until it restarts.
+- A restricted or sandboxed environment starts no reader.
+
+To turn the reader off, start the Console with `NOGG_CONSOLE_READER=0` (also
+`off`, `false` or `no`); every read then runs as a separate process.
+
 ## Service
 
 ```bash
@@ -2245,7 +2265,7 @@ cookie, and takes the owner only from it. The shapes are in
 | `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
 | `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
 | `GET /api/v1/planner/owner/waiting` | `{"entries": [{"key", "revision", "until", "at"}]}`, the owner's dismissed (`until` null) and deferred rows of Wartet auf dich, oldest first |
-| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, expired deferrals dropped first, then the oldest; a deferral's `until` lies after now and at most seven days ahead (entries stored before keep a farther time and stay readable); `400 bad_request`, `413 too_large` store nothing |
+| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, when full, expired deferrals leave first, then entries whose key is no row of the waiting list built from the answers the Console already holds (the dismissal starts no read; without a held attention answer this step is skipped), then the oldest; a deferral's `until` is an ISO date and time with a zone (`Z` or `±hh:mm`; `2026-12-20T10:00`, `2026-12-20` or free-form text are refused) and lies after now and at most seven days ahead (entries stored before keep a farther time and stay readable); `400 bad_request`, `413 too_large` store nothing |
 | `POST /api/v1/planner/owner/waiting/restore` `{"key"}` | `{"entries"}` without that row |
 | `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
 | `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |

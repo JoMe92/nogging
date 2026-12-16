@@ -128,25 +128,41 @@ test('The browser check follows the rules of nogg', () => {
   const context = moveContext(order());
   assert.deepEqual([...context.steps], [['alpha', 1], ['beta', 1], ['gamma', 2], ['delta', 2]]);
   assert.equal(context.version, 2);
-  const parallel = targetCheck(context, 'gamma', 'join', 1);
+  const parallel = targetCheck(context, 'gamma', 'join', 1, 'en');
   assert.equal(parallel.code, 'must_not_run_in_parallel');
   assert.equal(parallel.reason, 'gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
-  const before = targetCheck(context, 'gamma', 'before', 1);
+  const before = targetCheck(context, 'gamma', 'before', 1, 'en');
   assert.equal(before.code, 'would_run_before_prerequisite');
   assert.match(before.reason, /^gamma would run before alpha, which it depends on \(SPEC-c1/);
-  assert.match(targetCheck(context, 'alpha', 'after', 2).reason, /^alpha would run after (delta|gamma), which depends on it/);
+  assert.match(targetCheck(context, 'alpha', 'after', 2, 'en').reason, /^alpha would run after (delta|gamma), which depends on it/);
   assert.equal(targetCheck(context, 'gamma', 'join', 2).code, 'unchanged');
   assert.equal(targetCheck(context, 'zeta', 'join', 1).code, 'unknown_change');
   assert.equal(targetCheck(context, 'gamma', 'join', 3).code, 'plan_changed', 'a step the order shown does not have');
   assert.deepEqual(targetCheck(context, 'gamma', 'after', 2), { allowed: true });
   // A recorded conflict: beta may not join gamma, and the reason is the conflict's own.
-  const conflict = targetCheck(context, 'beta', 'join', 2);
+  const conflict = targetCheck(context, 'beta', 'join', 2, 'en');
   assert.deepEqual(conflict, { allowed: false, code: 'must_not_run_in_parallel', reason: 'beta must not run in parallel with gamma: both rewrite the router' });
   // The order after a move is nogg's: a new step before step 1, the rest following, no gap left.
   assert.deepEqual([...proposedSteps(context.steps, 'delta', 'before', 1)], [['alpha', 2], ['beta', 2], ['gamma', 3], ['delta', 1]]);
   assert.deepEqual(moveTargets(context).map((t) => t.label),
     ['Neuer Schritt vor Schritt 1', 'In Schritt 1', 'Neuer Schritt vor Schritt 2', 'In Schritt 2', 'Neuer Schritt nach Schritt 2']);
   assert.equal(moveContext(undefined), null);
+});
+
+// TASK-AIC-005: every refused move's reason is German on a German page and English on an English
+// one, and names the changes and the evidence.
+test('Each refused move reason is localized and names the changes', () => {
+  const context = moveContext(order());
+  const de = (placement, change, step) => targetCheck(context, change, placement, step).reason;
+  assert.equal(de('join', 'zeta', 1), 'zeta ist auf der Roadmap nicht offen');
+  assert.equal(targetCheck(context, 'zeta', 'join', 1, 'en').reason, 'zeta is not open on the Roadmap');
+  assert.equal(de('join', 'gamma', 2), 'gamma steht schon dort.');
+  assert.equal(targetCheck(context, 'gamma', 'join', 2, 'en').reason, 'gamma already is there.');
+  assert.equal(de('join', 'gamma', 3), 'Dieser Schritt ist nicht in der angezeigten Reihenfolge; lies sie neu.');
+  assert.equal(de('join', 'gamma', 1), 'gamma darf nicht parallel zu alpha laufen: gamma hängt von alpha ab (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
+  assert.equal(de('before', 'gamma', 1), 'gamma würde vor alpha laufen, von dem es abhängt (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
+  assert.match(de('after', 'alpha', 2), /^alpha würde nach (delta|gamma) laufen, das von ihm abhängt \(SPEC-/);
+  assert.equal(de('join', 'beta', 2), 'beta darf nicht parallel zu gamma laufen: both rewrite the router');
 });
 
 test('The refusal is shown as the reason, and every ended move reads the order again', () => {
@@ -176,7 +192,7 @@ test('The target is marked before the drop', () => {
   const verdict = drag.over(stepNode(chart, 1));
   assert.equal(verdict.code, 'must_not_run_in_parallel');
   assert.ok(hasClass(stepNode(chart, 1), 'order-target-forbidden'));
-  const reason = 'Nicht erlaubt: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
+  const reason = 'Nicht erlaubt: gamma darf nicht parallel zu alpha laufen: gamma hängt von alpha ab (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))';
   assert.equal(reasonIn(stepNode(chart, 1)), reason);
   assert.equal(statusOf(chart), reason, 'the reason is announced too');
   // On to the gap after step 2: the step is cleared, the gap is marked as allowed.
@@ -189,7 +205,7 @@ test('The target is marked before the drop', () => {
   drag.over(stepNode(chart, 1));
   drag.drop();
   assert.deepEqual(controls.calls, [], 'a forbidden target is never sent');
-  assert.match(statusOf(chart), /^Nicht verschoben: gamma must not run in parallel with alpha/);
+  assert.match(statusOf(chart), /^Nicht verschoben: gamma darf nicht parallel zu alpha laufen/);
   assert.ok(!hasClass(steps, 'order-dragging') && !hasClass(stepNode(chart, 1), 'order-target-forbidden'), 'the marks end with the drag');
   // A drop on an allowed gap moves.
   const again = beginDrag(chart, controls.context, 'gamma', controls.onMove);
@@ -199,7 +215,7 @@ test('The target is marked before the drop', () => {
   // Over nothing, or cancelled, nothing moves.
   const third = beginDrag(chart, controls.context, 'beta', controls.onMove);
   third.over(stepNode(chart, 2));
-  assert.equal(reasonIn(stepNode(chart, 2)), 'Nicht erlaubt: beta must not run in parallel with gamma: both rewrite the router');
+  assert.equal(reasonIn(stepNode(chart, 2)), 'Nicht erlaubt: beta darf nicht parallel zu gamma laufen: both rewrite the router');
   third.cancel();
   assert.equal(reasonIn(stepNode(chart, 2)), '');
   assert.equal(beginDrag(chart, controls.context, 'beta', controls.onMove).drop(), null);
@@ -233,7 +249,7 @@ test('A forbidden choice of the menu is disabled and says why', () => {
   assert.equal(join.getAttribute('aria-disabled'), 'true');
   assert.ok(!join.hasAttribute('disabled'), 'still focusable, so a keyboard user can try it and hear the reason');
   const reason = find(menu, (n) => n.getAttribute('id') === join.getAttribute('aria-describedby'));
-  assert.equal(textOf(reason), 'Nicht erlaubt: gamma must not run in parallel with alpha: gamma depends on alpha (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
+  assert.equal(textOf(reason), 'Nicht erlaubt: gamma darf nicht parallel zu alpha laufen: gamma hängt von alpha ab (SPEC-c1 (TASK-C-001) waits on SPEC-a1 (TASK-A-001))');
   assert.ok(!buttonLabelled(menu, 'Neuer Schritt nach Schritt 2').hasAttribute('aria-disabled'));
   assert.deepEqual(moveChoices(controls.context, 'gamma').filter((c) => c.allowed).map((c) => c.label), ['Neuer Schritt vor Schritt 2', 'Neuer Schritt nach Schritt 2']);
 });
@@ -371,7 +387,7 @@ test('A keyboard move into a conflicting step names the conflicting change and s
   const forbidden = buttonLabelled(menu, 'In Schritt 2');
   assert.equal(forbidden.getAttribute('aria-disabled'), 'true');
   const reason = find(menu, (n) => n.getAttribute('id') === forbidden.getAttribute('aria-describedby'));
-  assert.match(textOf(reason), /beta must not run in parallel with gamma: both rewrite the router/);
+  assert.match(textOf(reason), /beta darf nicht parallel zu gamma laufen: both rewrite the router/);
   // Activating it (Enter or Space on a button is a click) runs the mover, which checks again and only explains.
   const calls = [];
   const mover = createMover({ shown: () => moveContext(theOrder), run: async (fields) => { calls.push(fields); return { state: 'done' }; },
@@ -379,7 +395,7 @@ test('A keyboard move into a conflicting step names the conflicting change and s
   forbidden.listeners.click[0] = () => mover.move('beta', 'join', 2);
   await forbidden.listeners.click[0]();
   assert.deepEqual(calls, [], 'no move and no launch');
-  assert.match(mover.state.note.text, /^Nicht verschoben: beta must not run in parallel with gamma: both rewrite the router/);
+  assert.match(mover.state.note.text, /^Nicht verschoben: beta darf nicht parallel zu gamma laufen: both rewrite the router/);
 });
 
 test('The chart says that its order authorises nothing and carries a legend and a text alternative', () => {

@@ -497,3 +497,167 @@ test('a changed or ineligible scope, a denied grant and a concurrent release sta
   assert.match(releaseMessage({ launched: [], skipped: [{ bead: 'SPEC-e004', reason: 'outside_scope' }, { bead: 'SPEC-e005', reason: 'plan_changed' }] }),
     /SPEC-e004 \(its task is not in the approved scope\), SPEC-e005 \(the plan changed during this release\)/);
 });
+
+// TASK-AIC-003: a live update of a ticket page redraws the "Nächster Schritt" card with the
+// release section, and a running action keeps the controls of both disabled. The page is rendered
+// from the view itself with a fake document that can query and replace nodes, a stubbed fetch for
+// the ticket's answer and a stubbed EventSource that pushes the live state.
+class LiveNode {
+  constructor(tag, text = null) {
+    this.tag = tag;
+    this.text = text;
+    this.attrs = {};
+    this.children = [];
+    this.listeners = {};
+    this.parent = null;
+  }
+
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }
+  getAttributeNames() { return Object.keys(this.attrs); }
+  removeAttribute(name) { delete this.attrs[name]; }
+  addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
+  appendChild(child) {
+    if (child.parent) child.parent.removeChild(child);
+    child.parent = this;
+    this.children.push(child);
+    return child;
+  }
+  append(...nodes) { for (const node of nodes) this.appendChild(typeof node === 'string' ? new LiveNode('#text', node) : node); }
+  removeChild(child) { this.children.splice(this.children.indexOf(child), 1); child.parent = null; return child; }
+  replaceWith(node) {
+    const at = this.parent.children.indexOf(this);
+    if (node.parent) node.parent.removeChild(node);
+    node.parent = this.parent;
+    this.parent.children[at] = node;
+    this.parent = null;
+  }
+  get firstChild() { return this.children[0] ?? null; }
+  get textContent() { return this.tag === '#text' ? this.text : this.children.map((child) => child.textContent).join(''); }
+  set textContent(value) { this.children = []; this.appendChild(new LiveNode('#text', String(value))); }
+  // Only the selectors the ticket view uses: `[attr]` and `tag[attr]`.
+  matches(selector) {
+    const [, tag, attr] = /^(\w*)\[([\w-]+)\]$/.exec(selector) ?? [];
+    return this.tag !== '#text' && attr !== undefined && (!tag || this.tag === tag) && attr in this.attrs;
+  }
+  querySelectorAll(selector) {
+    const found = [];
+    for (const child of this.children) walk(child, (n) => n.matches(selector) && found.push(n));
+    return found;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+}
+
+class FakeEventSource {
+  static last = null;
+  constructor(url) {
+    this.url = url;
+    this.readyState = 1;
+    this.listeners = {};
+    FakeEventSource.last = this;
+  }
+  addEventListener(type, listener) { (this.listeners[type] ??= []).push(listener); }
+  close() { this.readyState = 2; }
+  emit(type, payload) { for (const listener of this.listeners[type] ?? []) listener({ data: JSON.stringify(payload) }); }
+}
+
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const actionButtons = (node) => node.querySelectorAll('button[data-action]');
+const enabledRelease = (node) => node.querySelectorAll('button[data-action]')
+  .filter((b) => b.getAttribute('data-action') === 'ticket.release' && b.disabled !== true && b.getAttribute('disabled') === null);
+
+/** Render the ticket view for `answer`; a `pending` path gets a fetch that ends only when the test ends it. */
+async function renderLive(answer, { pending = [] } = {}) {
+  const { getView } = await import('../web/router.js');
+  const saved = { document: globalThis.document, fetch: globalThis.fetch, EventSource: globalThis.EventSource };
+  globalThis.document = {
+    createElement: (tag) => new LiveNode(tag),
+    createElementNS: (namespace, tag) => new LiveNode(tag),
+    createTextNode: (text) => new LiveNode('#text', text),
+  };
+  globalThis.EventSource = FakeEventSource;
+  FakeEventSource.last = null;
+  const held = [];
+  globalThis.fetch = async (url) => {
+    if (url === `/api/v1/tickets/${answer.id}`) return { ok: true, status: 200, json: async () => ({ data: answer }) };
+    if (pending.includes(url)) return new Promise((resolve, reject) => held.push(() => reject(new TypeError('ended'))));
+    return { ok: false, status: 404, json: async () => ({ error: { code: 'not_found' } }) };
+  };
+  const container = new LiveNode('main');
+  getView('ticket').render(container, { id: answer.id });
+  for (let i = 0; i < 5; i += 1) await settle();
+  const body = container.querySelectorAll('[class]').find((n) => n.getAttribute('class') === 'detail-body');
+  return {
+    body,
+    source: () => FakeEventSource.last,
+    endHeld: async () => {
+      for (const end of held.splice(0)) end();
+      for (let i = 0; i < 5; i += 1) await settle();
+    },
+    restore: () => {
+      getView('ticket').leave();
+      Object.assign(globalThis, saved);
+    },
+  };
+}
+
+const READY = () => ticket('in-work', [bead(1), bead(2)], RELEASED);
+const RUNNING = { groups: { execution: [lead('lead-1', 'SPEC-e001'), lead('lead-2', 'SPEC-e002')] } };
+const controlsOf = (body) => [...actionButtons(body.querySelector('[data-next-card]')), ...actionButtons(body.querySelector('[data-release]'))];
+
+test('A live change from ready to release to running redraws the card with no enabled release button', async () => {
+  const page = await renderLive(READY());
+  try {
+    const card = page.body.querySelector('[data-next-card]');
+    assert.ok(card, 'the human ticket shows the card');
+    const before = card.textContent;
+    assert.match(before, /Nächste bereite Aufgaben starten \(2\)/);
+    assert.equal(enabledRelease(page.body).length, 2, 'the card and the section each offer the release');
+    page.source().emit('snapshot', { data: RUNNING });
+    const redrawn = page.body.querySelector('[data-next-card]');
+    assert.notEqual(redrawn, card, 'the card is redrawn');
+    assert.notEqual(redrawn.textContent, before, 'the card shows its new summary');
+    assert.doesNotMatch(redrawn.textContent, /Nächste bereite Aufgaben starten/);
+    assert.deepEqual(enabledRelease(page.body), [], 'no enabled release button in the card or the section');
+  } finally {
+    page.restore();
+  }
+});
+
+test('A live change during a running action keeps the card and section controls disabled until it ends', async () => {
+  const page = await renderLive(READY(), { pending: ['/api/v1/tickets', '/api/v1/routing'] });
+  try {
+    const control = page.body.querySelector('[data-next-card]').querySelector('button[data-action]');
+    for (const listener of control.listeners.click) listener({ target: control });
+    await settle();
+    // A Lead starts on one Bead: one task stays ready, so both nodes still carry a release control.
+    page.source().emit('snapshot', { data: { groups: { execution: [lead('lead-1', 'SPEC-e001')] } } });
+    assert.ok(actionButtons(page.body.querySelector('[data-next-card]')).length > 0);
+    assert.ok(actionButtons(page.body.querySelector('[data-release]')).length > 0);
+    for (const b of controlsOf(page.body)) assert.equal(b.disabled, true, 'disabled while the action runs');
+    page.source().emit('change', { event: { type: 'session.changed', session: { ...lead('lead-1', 'SPEC-e001', 'blocked'), group: 'execution' } } });
+    for (const b of controlsOf(page.body)) assert.equal(b.disabled, true, 'still disabled after a second live change');
+    await page.endHeld();
+    page.source().emit('heartbeat', {});
+    const after = controlsOf(page.body);
+    assert.ok(after.length > 0);
+    for (const b of after) assert.notEqual(b.disabled, true, 'enabled again once the action ended');
+  } finally {
+    page.restore();
+  }
+});
+
+test('A live change on a page without a card changes nothing else', async () => {
+  const page = await renderLive({ ...READY(), kind: 'execution' });
+  try {
+    assert.equal(page.body.querySelector('[data-next-card]'), null);
+    const others = page.body.children.filter((n) => !n.matches('[data-release]') && n.querySelector('[data-release]') === null);
+    const texts = others.map((n) => n.textContent);
+    page.source().emit('snapshot', { data: RUNNING });
+    assert.equal(page.body.querySelector('[data-next-card]'), null, 'no card appears');
+    assert.deepEqual(page.body.children.filter((n) => others.includes(n)), others, 'the other nodes stay in place');
+    assert.deepEqual(others.map((n) => n.textContent), texts, 'and unchanged');
+  } finally {
+    page.restore();
+  }
+});

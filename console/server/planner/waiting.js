@@ -42,12 +42,15 @@ function revisionOf(value) {
   return value;
 }
 
+// An ISO date and time with a zone (Z or ±hh:mm); a zone-less or free-form time is refused.
+const ISO_ZONED = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
 export const MAX_DEFER_MS = 7 * 24 * 60 * 60 * 1000;
 
 function untilOf(value, nowMs) {
   if (value === null || value === undefined) return null;
-  if (typeof value !== 'string' || value.length > 64 || !Number.isFinite(Date.parse(value))) {
-    throw new WaitingRefused(400, 'bad_request', 'a return time is an ISO time or null');
+  if (typeof value !== 'string' || value.length > 64 || !ISO_ZONED.test(value) || !Number.isFinite(Date.parse(value))) {
+    throw new WaitingRefused(400, 'bad_request', 'a return time is an ISO date and time with a zone, or null');
   }
   const at = Date.parse(value);
   if (at <= nowMs || at > nowMs + MAX_DEFER_MS) {
@@ -77,17 +80,33 @@ export function createWaiting(state, { now = Date.now } = {}) {
   };
   return {
     list,
-    /** Upsert one dismissal (until null) or deferral; it becomes the newest entry. */
-    put(owner, { key, revision, until } = {}) {
+    /**
+     * Upsert one dismissal (until null) or deferral; it becomes the newest entry. `live` is the set
+     * of row keys of the waiting list built from the reads the Console holds, or null without one.
+     */
+    put(owner, { key, revision, until } = {}, { live = null } = {}) {
       const nowMs = now();
       const entry = { key: keyOf(key), revision: revisionOf(revision), until: untilOf(until, nowMs), at: new Date(nowMs).toISOString() };
       if (sizeOf([entry]) > MAX_BYTES) throw new WaitingRefused(413, 'too_large', 'the entry is too large');
       let entries = list(owner).filter((e) => e.key !== entry.key);
       entries.push(entry);
       const over = () => entries.length > MAX_ENTRIES || sizeOf(entries) > MAX_BYTES;
-      // Expired deferrals leave first, then the oldest entries.
+      // Expired deferrals leave first, then entries naming no live row (oldest first), then the oldest.
       if (over()) entries = entries.filter((e) => e === entry || e.until === null || !(Date.parse(e.until) <= nowMs));
-      while (entries.length > MAX_ENTRIES || sizeOf(entries) > MAX_BYTES) entries.shift();
+      if (over() && live instanceof Set) {
+        const drop = new Set();
+        let count = entries.length;
+        let bytes = sizeOf(entries);
+        for (const e of entries) {
+          if (count <= MAX_ENTRIES && bytes <= MAX_BYTES) break;
+          if (e === entry || live.has(e.key)) continue;
+          drop.add(e);
+          count -= 1;
+          bytes -= Buffer.byteLength(JSON.stringify(e), 'utf8') + 1;
+        }
+        entries = entries.filter((e) => !drop.has(e));
+      }
+      while (over()) entries.shift();
       return save(owner, entries);
     },
     /** Forget one entry, so its row shows again. Unknown keys are not an error. */

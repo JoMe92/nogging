@@ -181,3 +181,22 @@ test('the English catalog holds no German copy, and plan tabs and push texts com
   assert.ok(sw.includes(`'${message('notify.push.generic')}'`), 'the worker\'s generic text is the table\'s');
   assert.ok(sw.includes(`\`${message('notify.push.count', { count: '${count}' })}\``), 'the worker\'s count text is the table\'s');
 });
+
+// TASK-AIC-005: a key written twice in one catalog silently keeps only its last text.
+test('each message key is written once per catalog, and both catalogs hold the same keys', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(new URL('../web/messages.js', import.meta.url), 'utf8');
+  for (const name of ['EN', 'DE']) {
+    const start = source.indexOf(`const ${name} = Object.freeze({`);
+    const body = source.slice(start, source.indexOf('\n});', start));
+    const keys = [...body.matchAll(/['"]([\w.-]+)['"]\s*:\s*['"`]/g)].map((m) => m[1]);
+    const twice = keys.filter((key, i) => keys.indexOf(key) !== i);
+    assert.deepEqual(twice, [], `${name} writes these keys more than once`);
+  }
+  const { CATALOGS } = await import('../web/messages.js');
+  assert.deepEqual(Object.keys(CATALOGS.de).sort(), Object.keys(CATALOGS.en).sort());
+  assert.equal(message('settings.refreshNote', {}, 'en'), 'Refresh reads the evidence once, now. It never changes a worker.');
+  assert.equal(message('settings.refreshNote'), 'Aktualisieren liest jetzt einmal den Stand. Ein Agent wird dadurch nicht verändert.');
+  assert.equal(message('review.criteria.failed'), 'fehlgeschlagen');
+  assert.equal(message('roadmap.tasksClosed', { count: 3 }, 'en'), '3 tasks closed');
+});

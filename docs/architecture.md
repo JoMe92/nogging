@@ -77,6 +77,18 @@ the session launcher and the Antigravity guard. `nogg task-tick-check` does
 the same. The trust argument is in
 [security-model.md](security-model.md#where-compiled-code-lives).
 
+The Console's reader is the one long-lived use of the launcher
+(`nogg_launch.py --reader scripts/nogg`, `scripts/lib/nogg_reader.py`). It
+compiles `scripts/nogg` from source once, keeps only the code object, and for
+each `nogg api` read the Console sends it forks a child in its own process
+group that runs the code as `__main__` with that read's arguments. Module
+state is therefore fresh for every read, as in a separate process; library
+modules are imported and compiled in the child. Before each fork it compares
+the script's device, inode, size and modification time and compiles again on
+a change. It serves only the Console's `api` read verbs without `caller` and
+`watch`, at most four children at once, each ended with its group at its
+deadline or past its output cap. It reads and writes no cache entry.
+
 ### Closed-Bead reconciliation
 
 The sync pass enumerates every mapped Bead whose status is `closed`, alongside
