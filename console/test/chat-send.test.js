@@ -1,6 +1,6 @@
 // TASK-CVS-002: one confirmed message to the recorded orchestrator from an enrolled device; since
 // TASK-CCC-004 the send needs no terminal-code step-up; since TASK-CVD-001 dictation needs none either, while
-// the step-up endpoint itself stays for chat access.
+// the step-up endpoint itself stays until a follow-up removes it.
 // Small: the step-up grant (expiry, one use, session/device/origin binding), the body bounds, the
 // audit's allow-list. Medium: the routes on a real server on 127.0.0.1 port 0 with a fake nogg; the
 // sentinel text never reaches a stored record. Nothing sleeps: the clock is injected.

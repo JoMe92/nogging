@@ -9,7 +9,7 @@
 // device, then for a send the idempotency key (a repeat returns the first result and sends nothing),
 // and the body with its explicit confirmation. Since TASK-CCC-004 (console-chat-copyable-commands
 // Decision 5) a send needs no step-up grant: the valid login on an enrolled device plus the in-app
-// confirmation suffice. The step-up endpoint stays for dictation. Nothing reaches nogg before every
+// confirmation suffice. Dictation needs none either (TASK-CVD-001); the step-up endpoint has no consumer left. Nothing reaches nogg before every
 // check has passed.
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter, redeemLoginCode } from '../login-codes.js';
