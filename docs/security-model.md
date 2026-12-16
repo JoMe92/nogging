@@ -899,7 +899,9 @@ reclassified. A user-role row is `system` only in these exact shapes: Claude's o
 `<user_instructions>`); or text that is nothing but closed harness tags (`<system-reminder>`,
 `<task-notification>`, `<command-…>`, `<local-command-…>`). Every other user-role row stays
 `owner`. So no agent-written row can be shown as the owner, and a line of the owner's that merely
-mentions `[nogg` or a tag mid-text is not folded away. A system row is redacted, bounded and
+mentions `[nogg` or a tag mid-text is not folded away. An owner's own line that starts with
+`[nogg ` is folded as a system row too; nothing is lost, because it expands on tap. The tag rule is
+a forward scan, so its time grows with the row's length. A system row is redacted, bounded and
 cleaned exactly like any other row, and the view folds it to one line that expands on tap, so it
 stays readable. The view accepts only `owner`, `agent` and `system` and drops any other sender.
 
