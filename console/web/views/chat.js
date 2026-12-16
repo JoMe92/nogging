@@ -9,13 +9,13 @@
 import { registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { chatChoices, chatHref, createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { createReplyFlow } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
-import { createChatSwitcher } from '../chat-switcher.js';
+import { createChatSwitcher, choiceLabel } from '../chat-switcher.js';
 import { runningStrip } from '../running-strip.js';
 import { chatAccessState, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
@@ -93,6 +93,13 @@ registerView('chat', {
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
+            const others = chatChoices(answer?.data?.groups).filter((choice) => choice.role !== 'orchestrator');
+            if (others.length) {
+              status.textContent = message('chat.noOrchestrator');
+              container.append(el('ul', { class: 'chat-landing-list' }, others.map((choice) =>
+                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice))))));
+              return;
+            }
             status.textContent = message('chat.none');
             addGuide(container, () => closed);
           }
