@@ -9,6 +9,20 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.38.0] - 2026-12-16
+
+### Changed
+
+- The Console chat composer is in view from the first paint, and the send tap is the confirmation: no separate confirm row or second tap. (CPY-001)
+- After a send the page shows the sent message instead of a success notice; the sending state resets even when a send fails.
+- The chat view is split into landing and conversation, and the chat route builds its error answer in one place. (AIK-005)
+
+### Fixed
+
+- The chat poll reads its own record, opens the transcript once and redacts only what it answers. (AIK-002)
+- Chat date formatters are reused and the chat history's ordered list stays frozen until it changes. (AIK-001)
+- Push contacts are restricted to printable ASCII and a plain mailto local part. (AIK-003)
+
 ## [3.37.0] - 2026-12-16
 
 ### Added
