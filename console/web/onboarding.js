@@ -1,0 +1,104 @@
+// The first steps of a new owner (TASK-CAX-009, console-agentic-ux): the five-step guide on Chat
+// and Ideen, the three starter ideas of Ideen and the actions that fill an empty state. Pure rules
+// plus small builders; a guide link or a starter only opens a page or fills a field and never
+// sends, creates or starts anything.
+import { el } from './dom.js';
+import { button, panel } from './components.js';
+import { message } from './messages.js';
+
+/** The guide's steps, in order: Idee → Plan → Freigabe → Umsetzung → Abnahme. */
+export const GUIDE_STEPS = Object.freeze([
+  Object.freeze({ id: 'idea', href: '#/planner/new' }),
+  Object.freeze({ id: 'plan', href: '#/planner' }),
+  Object.freeze({ id: 'release', href: '#/board' }),
+  Object.freeze({ id: 'work', href: '#/agents' }),
+  Object.freeze({ id: 'accept', href: '#/reviews' }),
+]);
+
+/** The three starter ideas; each text ends with the check that proves it done. */
+export const STARTER_IDEAS = Object.freeze(['one', 'two', 'three']);
+
+/** The key under which this browser remembers that the owner hid the guide. */
+export const GUIDE_HIDDEN_KEY = 'nogging.console.guideHidden';
+
+/** The action that fills an empty state where new work begins: the "Neue Idee" form. */
+export const newIdeaAction = () => ({ label: message('idea.title'), href: '#/planner/new' });
+
+/** True when the project holds a human ticket: one entry of /api/v1/tickets of kind `ticket`. */
+export function hasHumanTicket(ticketsData) {
+  const tickets = Array.isArray(ticketsData?.tickets) ? ticketsData.tickets : [];
+  return tickets.some((ticket) => ticket?.kind === 'ticket');
+}
+
+/**
+ * Whether the guide shows: only while the project has no human ticket and the owner no draft, and
+ * only until the owner hides it in this browser. An unknown count (a failed read) shows nothing.
+ * @param {{tickets: boolean | null, drafts: boolean | null, hidden: boolean}} facts
+ */
+export function guideVisible({ tickets, drafts, hidden }) {
+  return tickets === false && drafts === false && !hidden;
+}
+
+/** The browser's memory of a hidden guide; a storage that fails keeps the guide shown. */
+export function guideMemory(storage) {
+  return {
+    hidden() {
+      try { return storage?.getItem(GUIDE_HIDDEN_KEY) === '1'; } catch { return false; }
+    },
+    hide() {
+      try { storage?.setItem(GUIDE_HIDDEN_KEY, '1'); } catch { /* the guide hides for this page only */ }
+    },
+  };
+}
+
+/** The guide: five steps, one sentence and one link each, and a control that hides it. */
+export function guideNodes({ onHide }) {
+  const node = panel({ title: message('guide.title'), class: 'owner-guide' },
+    el('p', null, message('guide.intro')),
+    el('ol', { class: 'owner-guide-steps' }, ...GUIDE_STEPS.map((step) => el('li', { 'data-step': step.id },
+      el('strong', null, message(`guide.${step.id}`)), ' ',
+      el('span', null, message(`guide.${step.id}.text`)), ' ',
+      el('a', { href: step.href }, message(`guide.${step.id}.link`))))),
+    button({ label: message('guide.hide'), variant: 'quiet', class: 'owner-guide-hide', on: { click: () => { node.remove?.(); onHide(); } } }));
+  return node;
+}
+
+/** The starter ideas: a press puts the idea in the field (`onPick`), nothing is sent. */
+export function starterNodes({ onPick }) {
+  return el('div', { class: 'starter-ideas' },
+    el('p', { class: 'ds-hint' }, message('starter.intro')),
+    el('ul', { class: 'starter-list' }, ...STARTER_IDEAS.map((id) => el('li', { 'data-starter': id },
+      button({ label: message(`starter.${id}.title`), class: 'starter-pick', on: { click: () => onPick(starterText(id)) } }),
+      el('span', { class: 'ds-hint' }, ` ${message('starter.check', { check: message(`starter.${id}.check`) })}`)))));
+}
+
+/** The text a starter idea puts into the field: the idea, then its acceptance check. */
+export function starterText(id) {
+  return `${message(`starter.${id}.title`)}\n\n${message(`starter.${id}.body`)}\n${message('starter.check', { check: message(`starter.${id}.check`) })}`;
+}
+
+/** What a draft-list answer of the planner client says: drafts exist, none, or unknown (null). */
+export function draftsKnown(result) {
+  if (result?.ok) return (result.body?.drafts?.length ?? 0) > 0;
+  return result?.code === 'owner_required' ? false : null;
+}
+
+/**
+ * The guide node for this browser, or null: reads the tickets and the drafts only while the guide
+ * is not hidden. `readTickets` answers the data of /api/v1/tickets or null, `readDrafts` a planner
+ * client list result; a read that fails keeps the guide away.
+ */
+export async function loadGuide({ readTickets, readDrafts, storage }) {
+  const memory = guideMemory(storage);
+  if (memory.hidden()) return null;
+  const [tickets, drafts] = await Promise.all([
+    Promise.resolve().then(readTickets).then((data) => (data ? hasHumanTicket(data) : null), () => null),
+    Promise.resolve().then(readDrafts).then(draftsKnown, () => null),
+  ]);
+  return guideVisible({ tickets, drafts, hidden: memory.hidden() }) ? guideNodes({ onHide: () => memory.hide() }) : null;
+}
+
+/** The browser's local storage, or null where it is refused. */
+export function localStore() {
+  try { return globalThis.window?.localStorage ?? null; } catch { return null; }
+}

@@ -3,6 +3,7 @@
 // own, so a source that fails leaves the others usable. Every section shows how fresh its read is,
 // says in words what it could not read, and links each row to the object it names; a link opens
 // a page and never starts work. Strings from an answer go in as text (dom.js).
+import { newIdeaAction } from '../onboarding.js';
 import { el } from '../dom.js';
 import { emptyState, errorState, loadingState, panel, table, time } from '../components.js';
 import {
@@ -31,7 +32,7 @@ export function developmentNodes(state, nowMs) {
       freshnessNode(freshnessLine(reply, nowMs, { what: 'Roadmap', failure: state.failure })),
       el('p', { class: 'cockpit-summary' }, developmentSummary(rows)),
       rows.length === 0
-        ? emptyState({ title: t('overview.dev.emptyTitle'), text: t('overview.dev.emptyText') })
+        ? emptyState({ title: t('overview.dev.emptyTitle'), text: t('overview.dev.emptyText'), action: newIdeaAction() })
         : table({
           caption: t('overview.dev.caption'),
           head: [t('overview.dev.headChange'), t('overview.dev.headProgress'), t('overview.dev.headRunning')],
@@ -58,7 +59,7 @@ export function eligibleNodes(state, nowMs) {
       freshnessNode(freshnessLine(reply, nowMs, { what: 'Roadmap', failure: state.failure })),
       el('p', { class: 'cockpit-summary' }, eligibleSummary(reply.data, rows)),
       rows.length === 0
-        ? emptyState({ title: t('overview.next.emptyTitle'), text: t('overview.next.emptyText') })
+        ? emptyState({ title: t('overview.next.emptyTitle'), text: t('overview.next.emptyText'), action: { label: t('overview.openRoadmap'), href: '#/roadmap' } })
         : table({
           caption: t('overview.next.caption'),
           head: [t('overview.next.headTask'), t('overview.next.headChange'), t('overview.next.headSize')],
@@ -87,7 +88,7 @@ export function resultNodes(delivery, roadmap, nowMs) {
       freshnessNode(line),
       el('p', { class: 'cockpit-summary' }, resultsSummary(roadmap?.reply?.data, rows)),
       rows.length === 0
-        ? emptyState({ title: t('overview.results.emptyTitle'), text: t('overview.results.emptyText') })
+        ? emptyState({ title: t('overview.results.emptyTitle'), text: t('overview.results.emptyText'), action: { label: t('overview.openBoard'), href: '#/board' } })
         : table({
           caption: t('overview.results.caption'),
           head: [t('overview.results.headPr'), t('overview.results.headTicket'), t('overview.results.headMerged')],

@@ -62,3 +62,17 @@ test('remaining Console sections share German messages and keep English fallback
   assert.equal(message('design.title', {}, 'en'), 'Design system');
   assert.equal(statusMessage('deferred'), 'Zurückgestellt');
 });
+
+// TASK-CAX-009: the Console page is German, and the default catalog speaks for it.
+test('the page declares German', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { CONSOLE_DIR } = await import('./helpers/root.js');
+  const html = readFileSync(join(CONSOLE_DIR, 'web', 'index.html'), 'utf8');
+  assert.match(html, /<html lang="de">/);
+  assert.doesNotMatch(html, /lang="en"/);
+  assert.equal(DEFAULT_LOCALE, 'de');
+  const { CATALOGS } = await import('../web/messages.js');
+  const missing = Object.keys(CATALOGS.en).filter((key) => !Object.hasOwn(CATALOGS.de, key));
+  assert.deepEqual(missing, [], 'every English entry has a German one');
+});
