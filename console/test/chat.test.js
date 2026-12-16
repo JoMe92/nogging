@@ -2861,3 +2861,62 @@ test('TASK-CPY-003: back leads to the previous Console page, else to Wartet auf 
     assert.equal(findAll(run.container, hasCls('chat-back'))[0].getAttribute('href'), '#/board');
   } finally { run.restore(); rememberConsolePage(null); }
 });
+
+test('TASK-CPY-004: the reader scrolling up near the top reads one older page and keeps the message in view', async () => {
+  const source = fakeTranscript(180);
+  const requested = [];
+  let fail = false;
+  let release;
+  const panel = createChatPanel({ identity: source.identity, isPhone: () => false, clock,
+    loadPage: (before) => { requested.push(before); if (fail) return Promise.reject(new Error('read failed')); return new Promise((resolve) => { release = () => resolve(source.page(before)); }); } });
+  panel.apply(source.snapshot());
+  const shown = panel.messages.length;
+  Object.defineProperty(panel.pane, 'scrollHeight', { configurable: true, get: () => 5000 + (panel.messages.length - shown) * 40 });
+  panel.pane.clientHeight = 100;
+  panel.pane.scrollTop = 4900;
+  for (const listener of panel.pane.listeners.scroll ?? []) listener({});
+  panel.apply(source.snapshot());
+  assert.equal(requested.length, 0, 'the open, a repaint and a programmatic scroll read nothing');
+  readerScroll(panel.pane, 300);
+  readerScroll(panel.pane, 400);
+  assert.equal(requested.length, 0, 'far from the top or scrolling down reads nothing');
+  readerScroll(panel.pane, 90);
+  readerScroll(panel.pane, 60);
+  readerScroll(panel.pane, 20);
+  assert.equal(requested.length, 1, 'one read at a time');
+  release();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(panel.pane.scrollTop, 2020, 'the scroll top grows by the added height');
+  fail = true;
+  readerScroll(panel.pane, 2500);
+  readerScroll(panel.pane, 50);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(requested.length, 2);
+  assert.match(textOf(panel.node), /read failed/);
+  const control = byText(panel.pane, 'Ältere Nachrichten laden');
+  assert.ok(control, 'the control stays after a failure');
+  readerScroll(panel.pane, 200);
+  readerScroll(panel.pane, 10);
+  assert.equal(requested.length, 2, 'a failed read is not retried by scrolling');
+  fail = false;
+  const keyed = panel.loadOlder();
+  release();
+  assert.equal(await keyed, true, 'the control reads the page');
+  while (panel.older !== null) { const next = panel.loadOlder(); release(); await next; }
+  const count = requested.length;
+  readerScroll(panel.pane, 500);
+  readerScroll(panel.pane, 0);
+  assert.equal(requested.length, count, 'at the beginning of the conversation nothing is read');
+});
+
+test('TASK-CPY-004: a short transcript never reads an older page by scrolling', () => {
+  const source = fakeTranscript(10);
+  const requested = [];
+  const panel = createChatPanel({ identity: source.identity, isPhone: () => false, clock,
+    loadPage: async (before) => { requested.push(before); return source.page(before); } });
+  panel.apply(source.snapshot());
+  panel.pane.clientHeight = 100; panel.pane.scrollHeight = 100;
+  readerScroll(panel.pane, 50);
+  readerScroll(panel.pane, 0);
+  assert.equal(requested.length, 0);
+});
