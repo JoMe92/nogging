@@ -84,18 +84,22 @@ one `rev-parse` in the main checkout (top level, common directory). When a
 combined question fails or answers unexpectedly (a bare repository, a
 directory outside a work tree, a Git 2.30 that echoes `--path-format`), the
 individual questions run as before, so every refusal keeps its message. The
-web request library is imported only where the GitHub App request is made.
+web request library and URL parser are imported only where the GitHub App
+request is made, and the thread pool only where it runs.
 
 Some commands live in library modules beside `scripts/nogg`, which loads each
 only when its command runs, so every other command compiles less:
 `scripts/lib/worktree_cli.py` (`worktree`, `pr`), `scripts/lib/testing_cli.py`
-(`test`, `run-quiet`), `scripts/lib/ceremony_cli.py` (`ceremony`) and
+(`test`, `run-quiet`), `scripts/lib/ceremony_cli.py` (`ceremony`),
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
-the host diagnostics only the doctor runs). A module reaches `scripts/nogg`'s
+the host diagnostics only the doctor runs) and `scripts/lib/ticket_cli.py`
+(`ticket`: its board, plan and release verbs, with the one live-Lead rule and
+the Lead launch and kickoff that release, rework and settings share; `answer`,
+`intervene` and `chat-send` stay in `scripts/nogg`). A module reaches `scripts/nogg`'s
 helpers through a host object that looks each name up when it is used, so the
 configuration, `ROOT` and a test's replacement apply. Diagnostics another
 command also uses stay in `scripts/nogg`. Without its module a command is
-absent or, for `doctor`, fails naming the module; every other command still
+absent or, for `doctor` and `ticket`, fails naming the module; every other command still
 runs.
 
 The Console's reader is the one long-lived use of the launcher
