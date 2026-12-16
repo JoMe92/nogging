@@ -54,6 +54,25 @@ def _lib_module(name, missing_label):
         sys.modules.pop(name, None)
         raise
     return module
+def _lib_import(*names):
+    """The one rule for a lazily imported library module: scripts/lib/<name>.py of the running
+    copy, ahead of any same-named module elsewhere on the import path, imported with no
+    __pycache__ written. Run through the launcher, its finder serves the module from its cache;
+    a missing module raises ModuleNotFoundError naming it. One name gives the module, several a
+    tuple in the order given."""
+    lib = str(Path(__file__).resolve().parent / "lib")
+    if sys.path[:1] != [lib]:
+        with contextlib.suppress(ValueError):
+            sys.path.remove(lib)
+        sys.path.insert(0, lib)
+    sys.dont_write_bytecode = True
+    modules = []
+    for name in names:
+        loaded = sys.modules.get(name)
+        if loaded is not None and os.path.dirname(os.path.realpath(getattr(loaded, "__file__", None) or "")) != lib:
+            del sys.modules[name]   # a same-named module from elsewhere: load this copy's own
+        modules.append(importlib.import_module(name))
+    return modules[0] if len(modules) == 1 else tuple(modules)
 _OPENSPEC_GUARD = _lib_module("openspec_guard", "OpenSpec boundary")
 _READ_ONLY = _lib_module("read_only", "read-only message")
 read_only_message, read_only_error = _READ_ONLY.read_only_message, _READ_ONLY.read_only_error
@@ -214,11 +233,7 @@ STARTUP_PROGRESS = None
 @contextlib.contextmanager
 def startup_progress(command):
     global STARTUP_PROGRESS
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import startup_progress as sp
+    sp = _lib_import("startup_progress")
     previous = STARTUP_PROGRESS
     if previous is None and sp.wanted(os.environ, sys.stderr):
         STARTUP_PROGRESS = sp.StartupProgress(command)
@@ -624,17 +639,10 @@ def worktree_module_cli():
     """Import scripts/lib/worktree_cli.py, the `worktree` and `pr` commands, or None where it
     is not installed beside this script (a bare copy of `nogg`): the two commands are then
     absent and every other command runs. Like testing_module_cli, it writes no __pycache__."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
-        import worktree_cli
+        return _lib_import("worktree_cli")
     except ImportError:
         return None
-    finally:
-        sys.dont_write_bytecode = previous
-    return worktree_cli
 
 class WorktreeHost:
     """The helpers scripts/lib/worktree_cli.py runs with. Every name is looked up in this
@@ -1935,11 +1943,7 @@ class NotePrivacyError(Exception):
     """The note filter could not run or could not prove its output clean. The
     message is a fixed, safe reason: it never carries any note text."""
 def _note_signals():
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_signals
+    session_signals = _lib_import("session_signals")
     return session_signals
 def _note_safe_address(address, scoped=False):
     local, _, domain = address.rpartition("@")
@@ -2200,10 +2204,7 @@ def task_sizing(cfg=None):
 # block. The default `always-full` leaves every other behaviour as it is.
 def ceremony_module():
     """Import the pure ceremony module, with the shipped scripts/lib importable."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import ceremony
+    ceremony = _lib_import("ceremony")
     return ceremony
 
 def ceremony_module_cli():
@@ -2211,33 +2212,19 @@ def ceremony_module_cli():
     or None where it is not installed beside this script (a bare copy of `nogg`): the family
     is then absent and every other command runs. Every call parses arguments with it, so it
     writes no __pycache__ into the scripts/lib of the checkout it runs in."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
-        import ceremony_cli
+        return _lib_import("ceremony_cli")
     except ImportError:
         return None
-    finally:
-        sys.dont_write_bytecode = previous
-    return ceremony_cli
 
 def testing_module_cli():
     """Import scripts/lib/testing_cli.py, the `run-quiet` and `test` commands, or None where
     it is not installed beside this script (a bare copy of `nogg`): the two commands are then
     absent and every other command runs. Like ceremony_module_cli, it writes no __pycache__."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
-        import testing_cli
+        return _lib_import("testing_cli")
     except ImportError:
         return None
-    finally:
-        sys.dont_write_bytecode = previous
-    return testing_cli
 
 def testing_cli_host():
     """The helpers scripts/lib/testing_cli.py dispatches with; `config` reads CFG on every call."""
@@ -2278,10 +2265,7 @@ BEAD_CONTEXT_SECTIONS = ("bead", "task", "requirements", "non-goals", "dependenc
                          "discoveries", "rules", "progress", "checks", "next-step")
 BEAD_CONTEXT_HOOKS = ("claude", "codex", "pi")   # the module's HOOK_RUNTIMES
 def bead_context_module():
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import bead_context
+    bead_context = _lib_import("bead_context")
     return bead_context
 
 def bead_context_show(bead_id):
@@ -2431,10 +2415,7 @@ def bead_context_hook(args):
 # validated Beads writes. The rules live in scripts/lib/bead_writes.py; this is the
 # wiring: the caller proven by process ancestry, the Bead's places, one `bd` call.
 def bead_writes_module():
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import bead_writes
+    bead_writes = _lib_import("bead_writes")
     return bead_writes
 
 def bead_write_places(bead_id, records):
@@ -3835,11 +3816,7 @@ def resolve_launch_file(value, dir_key, default_dir, suffix):
         f"{candidate} exists")
 def session_backend_module():
     """Load substrate modules beside this script, including installed copies."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_backend
+    session_backend = _lib_import("session_backend")
     return session_backend
 
 def session_backend(backend=None):
@@ -3967,11 +3944,7 @@ def tmux_server_sessions():
 
 def tmux_server_namespace():
     """Read-only classification of the process behind the dedicated socket."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_backend_tmux
+    session_backend_tmux = _lib_import("session_backend_tmux")
     config = {**CFG, "session_tmux_socket": scfg("session_tmux_socket", "nogging")}
     return session_backend_tmux.server_namespace(config)
 
@@ -4423,11 +4396,7 @@ def prepare_antigravity_trust(workdir, approval):
 
 def session_hooks_module():
     """Load the Codex hook helpers from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_hooks
+    session_hooks = _lib_import("session_hooks")
     return session_hooks
 def _codex_app_server():
     """One bounded app-server conversation. The test runner may only shorten the
@@ -4650,7 +4619,6 @@ MODEL_SELECTION_AGENTS = ("claude", "codex", "antigravity", "pi")
 # installed table, which `update` never overwrites, may still lack it: that
 # table stays valid and only a Pi lookup refuses, naming the merge.
 MODEL_SELECTION_OPTIONAL_AGENTS = ("pi",)
-CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Pi's effort is its thinking level (`pi --thinking`), the values Pi 1.4 accepts.
 PI_THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 # A Pi provider ID as Pi names it (`zai`, `openai-codex`, `zai-coding-cn`); the same
@@ -4778,10 +4746,7 @@ def load_model_selection(path=None):
     return table
 def tier_overrides_module():
     """Import the pure tier-override rules, with the shipped scripts/lib importable."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import tier_overrides
+    tier_overrides = _lib_import("tier_overrides")
     return tier_overrides
 def tier_overrides_errors(block):
     """Validate project tier overrides (`model`, `effort` or both per tier and
@@ -4980,10 +4945,7 @@ HERDR_RECORDER_AGENTS = frozenset({"claude", "codex", "antigravity", "pi"})
 
 def agent_routing_module():
     """Import the pure routing loader, with the shipped scripts/lib importable."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import agent_routing
+    agent_routing = _lib_import("agent_routing")
     return agent_routing
 
 def agent_routing_path(path=None):
@@ -6742,11 +6704,7 @@ _USAGE_PENDING = {}
 
 def usage_collection_module():
     """Load the host usage collector from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import token_usage_collect
+    token_usage_collect = _lib_import("token_usage_collect")
     return token_usage_collect
 def boot_id():
     try:
@@ -7296,19 +7254,11 @@ def usage_drain_command(args):
 def dashboard_secret_path():
     return ORCHESTRATOR_HOME / ".nogging/state/dashboard/secret"
 def dashboard_retired_module():
-    sys.dont_write_bytecode = True
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import dashboard_retired
+    dashboard_retired = _lib_import("dashboard_retired")
     return dashboard_retired
 def operator_terminal_module():
     """The operator-terminal proof and secret mode check shared by CLI callers."""
-    sys.dont_write_bytecode = True
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import operator_terminal
+    operator_terminal = _lib_import("operator_terminal")
     return operator_terminal
 def dashboard_retired_paths():
     config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
@@ -7407,11 +7357,7 @@ def operator_terminal(records=None, **facts):
     """Whether a person at a login terminal runs this process; see operator_terminal_refusal."""
     return operator_terminal_refusal(records, **facts) is None
 def console_api_modules():
-    sys.dont_write_bytecode = True
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import console_api
+    console_api = _lib_import("console_api")
     return console_api
 def console_unmanaged_agents(managed_names):
     """Read agents from this checkout's dedicated herdr workspace only."""
@@ -8597,10 +8543,7 @@ def console_insights_data(api, now_fn):
     import console_api_insights as insights
     import console_api_insights_sources as readers
     import session_signals as signals
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import dashboard_model
+    dashboard_model = _lib_import("dashboard_model")
     home = ORCHESTRATOR_HOME
     cache_home = insights.cache_home(os.environ.get("XDG_CACHE_HOME"), Path.home())
     source = insights.InsightsSources(
@@ -8629,10 +8572,7 @@ def console_work_record_command(api, signals, name, now_fn):
                                       now=now_fn), ensure_ascii=False))
         return 1
     import console_api_insights_sources as readers
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import dashboard_cache
+    dashboard_cache = _lib_import("dashboard_cache")
     home = ORCHESTRATOR_HOME
     cache_home = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "nogging"
     clean = lambda text: api.clean(text, redact, signals.scrub_secrets)
@@ -10007,11 +9947,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
 def console_loops_data(api, signals):
     """`nogg api loops`: the loop definitions as `nogg loop list` reads them (read only; a missing
     definitions file is an empty list)."""
-    lib = str(ROOT / "scripts/lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import loop_cli
-    import loop_config
+    loop_cli, loop_config = _lib_import("loop_cli", "loop_config")
     defs = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
     config = loop_config.load(defs) if defs.resolve().is_relative_to(ORCHESTRATOR_HOME.resolve()) else None
     entries = loop_cli.list_entries(ORCHESTRATOR_HOME, defs, config, current_pause()) if config else []
@@ -10348,10 +10284,7 @@ def loop_launch_model(run):
     return run.get("model") or resolve_launch_tier(run["tier"], resolve_agent(run["agent"]))["model"]
 
 def loop_runner_module():
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import loop_runner
+    loop_runner = _lib_import("loop_runner")
     return loop_runner
 
 def orchestrator_target():
@@ -10713,11 +10646,7 @@ def validate_launch_resume(agent, resume):
 
 def pi_session_module():
     """Load the Pi session resolver (shared with the Pi token adapter) from scripts/lib."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import pi_session
+    pi_session = _lib_import("pi_session")
     return pi_session
 
 def require_pi_session_id_option():
@@ -13074,19 +13003,11 @@ def await_antigravity_first_turn(name, timeout=None):
 
 def signals_module():
     """Load the pure lifecycle-event mapping from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_signals
+    session_signals = _lib_import("session_signals")
     return session_signals
 def dispatch_module():
     """Load the pure dispatch decision from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_dispatch
+    session_dispatch = _lib_import("session_dispatch")
     return session_dispatch
 def wake_module():
     """Load the pure wake digest from scripts/lib beside this script."""
@@ -14724,19 +14645,11 @@ CODEX_QUEUE_REFUSALS = (
 )
 def codex_delivery_module():
     """Load the pure Codex receipt reader from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_codex_delivery
+    session_codex_delivery = _lib_import("session_codex_delivery")
     return session_codex_delivery
 def pi_inbox_module():
     """Load the Pi inbox decisions from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import session_pi_inbox
+    session_pi_inbox = _lib_import("session_pi_inbox")
     return session_pi_inbox
 def _codex_rollout_path(thread_id, cwd):
     """The rollout file whose own session_meta names exactly this thread and cwd."""
@@ -18482,10 +18395,7 @@ def loop_timer_state():
 def loop_health_diagnostics(now=None):
     """Advisory loop health as `(warnings, notes)`: never a FAIL. An invalid file
     is the FAIL of `loop_config_diagnostics`, so it adds nothing here."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import loop_config, loop_state
+    loop_config, loop_state = _lib_import("loop_config", "loop_state")
     now = now or dt.datetime.now(dt.timezone.utc)
     definitions = ORCHESTRATOR_HOME / scfg("loops_file", ".nogging/loops.json")
     try:
@@ -19251,11 +19161,7 @@ SECRET_VALUE_RE = re.compile(r"(?i)\b(bearer|basic|token)\s+\S+|\b(gh[pousr]_|gi
 TEST_STATE = ORCHESTRATOR_HOME / ".nogging/state/testing"
 def testing_modules():
     """Load the `nogg test` logic from scripts/lib beside this script."""
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    sys.dont_write_bytecode = True
-    import testing_runs, testing_slots, testing_stages
+    testing_runs, testing_slots, testing_stages = _lib_import("testing_runs", "testing_slots", "testing_stages")
     return testing_stages, testing_runs, testing_slots
 def testing_resolved():
     """(settings, sources, problems) of the `testing` block with the host-local capacity file
@@ -20001,10 +19907,7 @@ def main():
     elif args.command == "dashboard":
         dashboard_command(args)
     elif args.command == "loop":
-        lib = str(ROOT / "scripts/lib")
-        if lib not in sys.path:
-            sys.path.insert(0, lib)
-        from loop_cli import command as loop_command
+        loop_command = _lib_import("loop_cli").command
         try:
             canonical_sessions = [rec for _, rec in session_records(orchestrator_sessions_dir())]
             record = None
