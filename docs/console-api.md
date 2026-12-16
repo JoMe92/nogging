@@ -694,6 +694,37 @@ malformed name, `archive`, or a name with no change on `develop` answers the err
 `unknown_change` with exit 1; a `develop` that cannot be read answers `source_error`. Schema:
 `plan.schema.json`.
 
+## diff
+
+`nogg api diff <bead>` returns the changed files of one Bead's work for the Console's changes page.
+The id only selects; no path or revision is taken from the request. The work is read in the
+canonical checkout like the ticket's checks read it: the branch the Bead's worktree record names,
+at its head, against its merge base with local `develop`. When that branch is gone after a merge,
+or adds nothing over `develop`, the work is the commits on `develop` whose subject carries
+`[<bead>]` (at most 200, merges left out), each against its parent. Git runs without optional locks,
+with an 8-second timeout, with no external diff or textconv driver, and never fetches. The `data`
+holds:
+
+- `bead`: the id asked for.
+- `source`: `kind` (`branch` or `commits`), `branch`, `base` (the merge base), `head` (the newest
+  commit read) and `commits` (the token commits, oldest first); the fields a kind does not use are
+  `null` or empty.
+- `files`: per file `path`, `old_path` (for a rename), `status` (`added`, `modified`, `deleted` or
+  `renamed`), `added` and `removed` line counts (`null` for a binary file), `binary`, `hidden`,
+  `lines` (the diff's line count before any cut), `text` (its unified diff) and `truncated`. With
+  token commits a file's diffs are joined in commit order and its counts summed.
+- `file_count`: how many files changed; `text_bytes`: the UTF-8 bytes of every `text` together;
+  `truncated`: whether anything was cut or left out.
+
+Bounds: at most 300 files (sorted by path), 512 KiB of diff text per answer and 4,000 lines per
+file, each cut marked `truncated`; once the budget is spent later files keep their entry with empty
+text. A binary file is listed without content. A sensitive path — a file named `.env*`, `*.pem`,
+`*.key` or `id_*`, or anything under `.nogging/state/` or `.beads/` — is listed with its counts and
+`hidden: true`, and its diff is never read. Every text passes the redactor and the secret scrubber
+before it is cut and keeps newlines and tabs only among control and bidi characters; markup stays
+text. A malformed id answers `invalid_bead`, a Bead with neither a branch nor a token commit
+`no_work`, an unreadable repository `source_error`, each with exit 1. Schema: `diff.schema.json`.
+
 ## health
 
 `nogg api health` reports the system's health for the health panel of the Cockpit's "Today" page. It
