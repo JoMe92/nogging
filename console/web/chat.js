@@ -312,6 +312,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!missing && historyStatus.textContent === msg('chat.recoveryIncomplete')) historyStatus.textContent = '';
   }
 
+  let painted = null;
+  /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
+  const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor]);
+
   function apply(data) {
     if (!data || !Array.isArray(data.messages)) return;
     const before = pane.scrollTop ?? 0;
@@ -326,7 +330,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else history.resume(data);
     const messages = history.messages;
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
-    paint();
+    // TASK-AIG-001: a poll that brings nothing new keeps the list, so selection, focus and "Copied" survive.
+    const view = shown();
+    if (!loaded || data.reset || view !== painted) paint();
+    painted = view;
     if (!loaded) {
       alignLatest();
       alignAfterLayout();
