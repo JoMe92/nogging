@@ -32,9 +32,10 @@ try {
   const messages = Array.from({ length: 40 }, (_, i) => ({ cursor: i + 1, sender: i % 2 ? 'owner' : 'agent',
     text: i % 3 ? long.repeat(2) : 'kurz ' + i, time: '2026-12-14T20:01:00Z' }));
   // TASK-CPX-005: one agent message with a long command and a wide table.
-  messages[0].text = '## Offene Reviews\n\n```sh\n' + './scripts/nogg session launch --agent claude --role lead --bead SPEC-abc '.repeat(4)
-    + '\n```\n\n| ' + Array.from({ length: 8 }, (_, k) => 'Spalte-mit-langem-Namen-' + k).join(' | ') + ' |\n|'
-    + '---|'.repeat(8) + '\n| ' + Array.from({ length: 8 }, (_, k) => 'Wert ' + k).join(' | ') + ' |';
+  const NL = String.fromCharCode(10);
+  messages[0].text = ['## Offene Reviews', '', '~~~sh', './scripts/nogg session launch --agent claude --role lead --bead SPEC-abc '.repeat(4), '~~~', '',
+    '| ' + Array.from({ length: 8 }, (_, k) => 'Spalte-mit-langem-Namen-' + k).join(' | ') + ' |', '|' + '---|'.repeat(8),
+    '| ' + Array.from({ length: 8 }, (_, k) => 'Wert ' + k).join(' | ') + ' |'].join(NL);
   await Promise.all([400, 700].map((weight) => document.fonts.load(weight + ' 16px Poppins')));
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
