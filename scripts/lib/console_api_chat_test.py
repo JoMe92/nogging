@@ -467,7 +467,30 @@ class SenderClassifierTests(unittest.TestCase):
         "<system-reminder>x</system-reminder> and please also fix the test",
         "see # AGENTS.md instructions",
         "<system-reminder>unclosed",
+        "<system-reminder>x</task-notification>",
+        "<unknown-tag>x</unknown-tag>",
+        "<system-reminder>a</system-reminder> <task-notification>b",
     ]
+
+    def test_closed_tags_with_blanks_are_system(self):
+        text = ("<system-reminder>a</system-reminder>\n \t<task-notification>b</task-notification>\n\n"
+                "<command-name>/x</command-name> <local-command-stdout>ok</local-command-stdout>\n")
+        self.assertEqual(chat.claude_message(claude("user", text))["sender"], "system")
+        self.assertEqual(chat.codex_message(codex_user(text))["sender"], "system")
+        self.assertEqual(chat.pi_message(pi_msg("user", text))["sender"], "system")
+
+    def test_long_row_of_unclosed_openers_is_fast(self):
+        import time
+        opener = "<system-reminder>"
+        text = opener * (256 * 1024 // len(opener))
+        start = time.monotonic()
+        self.assertEqual(chat.user_sender(text), "owner")
+        self.assertLess(time.monotonic() - start, 5.0)
+
+    def test_claude_tool_result_only_row_is_no_message(self):
+        row = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "output"}]}}
+        self.assertIsNone(chat.claude_message(row))
 
     def test_each_adapter_maps_machine_rows_to_system(self):
         for text in self.MACHINE:
