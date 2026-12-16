@@ -160,3 +160,95 @@ test('medium: after a restart on a new build, the page an old worker passes thro
     await second.close();
   }
 });
+
+// ---- The open page: one safe tap to the new build -------------------------------------------------
+
+import { findAll, hasClass, textOf } from './helpers/fake-dom.js';
+import { createBuildWatch, holdReload, reloadBlocked, serviceBuildOf } from '../web/build-refresh.js';
+import { createReplyFlow } from '../web/chat-reply.js';
+import { message } from '../web/messages.js';
+
+const PAGE = 'aaaaaaaaaaaa';
+const NEW = 'bbbbbbbbbbbb';
+const noFields = { querySelectorAll: () => [] };
+
+function watchWith(answers, { pageId = PAGE } = {}) {
+  let reloads = 0;
+  const watch = createBuildWatch({ pageId, read: async () => { const next = answers.shift(); if (next instanceof Error) throw next; return next; },
+    blocked: () => reloadBlocked(noFields), reload: () => { reloads += 1; } });
+  const button = findAll(watch.node, (node) => hasClass(node, 'build-refresh-action'))[0];
+  return { watch, button, reloads: () => reloads };
+}
+
+test('an unchanged build, an unreadable build and a page without a build id show nothing', async () => {
+  const run = watchWith([PAGE, null, new TypeError('offline')]);
+  for (let i = 0; i < 3; i += 1) assert.equal(await run.watch.check(), 'current');
+  assert.equal(run.watch.node.getAttribute('hidden'), '');
+  assert.equal(run.watch.tap(), false);
+  assert.equal(run.reloads(), 0);
+  const unknown = watchWith([NEW], { pageId: null });
+  assert.equal(await unknown.watch.check(), 'current', 'a page that names no build never claims an update');
+  assert.equal(serviceBuildOf({ data: { service: { build_id: NEW } } }), NEW);
+  assert.equal(serviceBuildOf({ data: { service: { build_id: 'nope' } } }), null);
+});
+
+test('a new build shows a compact notice; with an empty composer and nothing in flight one tap reloads', async () => {
+  const run = watchWith([NEW, null]);
+  assert.equal(await run.watch.check(), 'update');
+  assert.equal(run.watch.node.getAttribute('hidden'), null);
+  assert.equal(run.watch.node.getAttribute('role'), 'status');
+  assert.match(textOf(run.watch.node), new RegExp(message('refresh.available')));
+  assert.equal(await run.watch.check(), 'update', 'an unreadable build later neither confirms nor withdraws it');
+  for (const listener of run.button.listeners.click) listener({});
+  assert.equal(run.reloads(), 1);
+});
+
+test('a draft or an action in flight keeps the page; the update stays until the reload is safe', async () => {
+  let busy = true;
+  const release = holdReload(() => busy);
+  try {
+    const run = watchWith([NEW]);
+    await run.watch.check();
+    assert.equal(run.watch.tap(), false);
+    assert.equal(run.reloads(), 0, 'the draft and the action are untouched');
+    assert.equal(run.watch.state, 'held');
+    assert.match(textOf(run.watch.node), new RegExp(message('refresh.held').slice(0, 20)));
+    busy = false;
+    assert.equal(run.watch.tap(), true);
+    assert.equal(run.reloads(), 1);
+  } finally {
+    release();
+  }
+  assert.equal(reloadBlocked(noFields), false, 'a released hold no longer counts');
+  assert.equal(reloadBlocked({ querySelectorAll: () => [{ value: '  Notiz ' }] }), true, 'any composer with text counts as a draft');
+  assert.equal(reloadBlocked({ querySelectorAll: () => [{ value: '  ' }] }), false);
+  const failing = holdReload(() => { throw new Error('unknown'); });
+  assert.equal(reloadBlocked(noFields), true, 'an unknown state counts as busy');
+  failing();
+});
+
+test('the chat composer is busy with a draft or a send in flight, and idle when empty', async () => {
+  let answer;
+  const deps = {
+    confirm: () => true, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D',
+    fetch: async (path) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      await new Promise((resolve) => { answer = resolve; });
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+  };
+  const flow = createReplyFlow({ target: 'nogg-x', identity: { agent: 'codex', conversation: 'c' }, deps });
+  const field = () => findAll(flow.node, (node) => hasClass(node, 'chat-reply-text'))[0];
+  assert.equal(flow.busy, false, 'empty composer, nothing in flight');
+  field().value = 'Entwurf';
+  for (const listener of field().listeners.input) listener({});
+  assert.equal(flow.busy, true, 'a draft holds the reload');
+  const send = findAll(flow.node, (node) => hasClass(node, 'chat-reply-send'))[0];
+  const tapped = send.listeners.click[0]({});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(flow.busy, true, 'a send in flight holds the reload');
+  answer();
+  await tapped;
+  assert.equal(flow.draft, '');
+  assert.equal(flow.busy, false, 'after the send the update may reload');
+});
