@@ -103,10 +103,15 @@ The Console's reader is the one long-lived use of the launcher
 compiles `scripts/nogg` from source once, keeps only the code object, and for
 each `nogg api` read the Console sends it forks a child in its own process
 group that runs the code as `__main__` with that read's arguments. Module
-state is therefore fresh for every read, as in a separate process; library
-modules are imported and compiled in the child. Before each fork it compares
-the script's device, inode, size and modification time and compiles again on
-a change. It serves only the Console's `api` read verbs without `caller` and
+state is therefore fresh for every read, as in a separate process. It also
+compiles the non-test modules of `scripts/lib` once, in memory only, and hands
+the child those code objects: the launcher's finder and `scripts/nogg`'s own
+library loader take an inherited code object whose path matches, and a module
+without one (it failed to compile, or is new to the child) is compiled from
+source in the child as before. Before each fork it compares the device, inode,
+size, modification time and change time of the script and of every library
+module and compiles a changed one again, so a same-size edit with its old
+modification time is still seen. A failed pipe or fork refuses only that read. It serves only the Console's `api` read verbs without `caller` and
 `watch`, at most four children at once, each ended with its group at its
 deadline or past its output cap. It reads and writes no cache entry.
 

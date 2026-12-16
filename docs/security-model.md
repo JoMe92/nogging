@@ -615,7 +615,13 @@ starts no reader: the Console does not try and the reader refuses.
 A child's deadline runs from the moment the reader receives the request, so a
 read that waited in the queue past it answers as a timeout. When the Console
 gives up on a reader it closes its input and sends SIGTERM, and the reader ends
-every child's process group before it exits. Two known differences from a
+every child's process group before it exits. A read's process group is also
+ended when its read ends, at the end of its drain included, and always while
+the exited child is still unreaped, so its process ID cannot have been reused
+by an unrelated process when the group is signalled. The reader's in-memory
+code for the `scripts/lib` modules is compiled from the same files the child
+would read, checked by identity (change time included) before each fork, and
+never written anywhere; a failed pipe or fork refuses only that read. Two known differences from a
 separate process: a child's standard error is discarded (the Console never
 reads it), and it exits with `os._exit`, so `atexit` handlers do not run.
 
