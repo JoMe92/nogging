@@ -381,3 +381,61 @@ test('badges come from the roadmap, sessions and delivery reads and a missing re
     .get('SPEC-h1');
   assert.deepEqual(idle, { tasks: { done: 2, total: 5 }, leadRunning: false, ci: null });
 });
+
+// TASK-AIC-003: the Board applies an answer of its extra reads only when it is newer than the
+// last one applied, so a slow older answer never brings back older facts.
+test('extra reads that answer in reverse order show the newer facts, and a failed newer read keeps an older one out', async () => {
+  const realFetch = globalThis.fetch;
+  const realSetInterval = globalThis.setInterval;
+  globalThis.document.hidden = false;
+  const human = { ...ticket, id: 'SPEC-h1', change: 'alpha' };
+  const roadmapOf = (done) => ({ changes: [{ name: 'alpha', tasks_done: done, tasks_total: 5, linked_tickets: ['SPEC-h1'] }] });
+  const pending = [];
+  let poll = 0;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/tickets') return { ok: true, status: 200, json: async () => ({ data: { tickets: [human] }, fetched_at: new Date().toISOString() }) };
+    const round = poll;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    pending.push({ round, url, release });
+    await gate;
+    if (url === '/api/v1/roadmap') {
+      if (round === 4) return { ok: false, status: 503, json: async () => ({ error: { message: 'down' } }) };
+      return { ok: true, status: 200, json: async () => ({ data: roadmapOf(round) }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ data: null }) };
+  };
+  let tick = null;
+  globalThis.setInterval = (fn) => { tick = fn; return 0; };
+  const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const releaseRound = async (round) => { pending.filter((p) => p.round === round).forEach((p) => p.release()); await settle(); };
+  const container = new FakeNode('main');
+  try {
+    poll = 1;
+    getView('board').render(container);
+    await settle();
+    poll = 2;
+    tick();
+    await settle();
+    await releaseRound(2);
+    assert.ok(textOf(container).includes('2 von 5 Aufgaben'), 'the newer answer is shown');
+    await releaseRound(1);
+    assert.ok(textOf(container).includes('2 von 5 Aufgaben'), 'the older answer arriving later is dropped');
+    assert.ok(!textOf(container).includes('1 von 5 Aufgaben'));
+    // A newer read whose roadmap fails is applied first; the older answer arriving later stays out.
+    poll = 3;
+    tick();
+    await settle();
+    poll = 4;
+    tick();
+    await settle();
+    await releaseRound(4);
+    assert.ok(!/\d von 5 Aufgaben/.test(textOf(container)), 'the failed newer read drops the badge');
+    await releaseRound(3);
+    assert.ok(!textOf(container).includes('3 von 5 Aufgaben'), 'a failed newer read does not bring back an older answer');
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+    globalThis.setInterval = realSetInterval;
+  }
+});
