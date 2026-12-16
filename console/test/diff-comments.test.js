@@ -7,10 +7,11 @@ import {
   QUOTE_HEADING, clearComments, clearsComments, loadComments, numberLines, quoteComments, saveComments, setComment, storageKey,
 } from '../web/diff-comments.js';
 import { noteFacts } from '../web/ticket-review.js';
+import { message } from '../web/messages.js';
 import { runAction } from '../web/actions.js';
 import { rejectThenSendBack } from '../web/ticket-sendback.js';
 
-const { commentsPanel, changesNodes } = await import('../web/views/changes.js');
+const { commentsPanel, commentsUnavailable, changesNodes } = await import('../web/views/changes.js');
 const { reviewSection } = await import('../web/views/ticket.js');
 
 const PLAN = 'a'.repeat(40);
@@ -140,4 +141,48 @@ test('the own text keeps a typed heading; only a final quoted block is replaced'
 test('one key for both pages: none without a plan commit', () => {
   assert.equal(storageKey('SPEC-ab12', null), null);
   assert.equal(storageKey('SPEC-ab12', ''), null);
+});
+
+// TASK-AIL-004: hidden characters leave a comment on save and on read; the separators become new quoted lines.
+test('a comment loses hidden characters; separators become quoted lines and the note passes', () => {
+  const storage = memoryStorage();
+  const key = storageKey('SPEC-ab12', PLAN);
+  const comments = setComment([], { path: 'a.js', line: 3, text: 'one\u200b\u202e two\u2028three\r\nfour\u2029five' });
+  assert.equal(comments[0].text, 'one two\nthree\nfour\nfive');
+  saveComments(key, comments, storage);
+  const read = loadComments(key, storage);
+  const note = quoteComments('No.', read);
+  assert.equal(note, ['No.', '', QUOTE_HEADING, '> a.js:3: one two', '> three', '> four', '> five'].join('\n'));
+  assert.equal(noteFacts(note).ready, true, noteFacts(note).problem);
+});
+
+test('a stored comment from before the rule is cleaned on read', () => {
+  const storage = memoryStorage();
+  const key = storageKey('SPEC-ab12', PLAN);
+  storage.setItem(key, JSON.stringify([{ path: 'a\tb\u200b.js', line: 1, text: 'x\u200by\u2028z' }]));
+  const [comment] = loadComments(key, storage);
+  assert.equal(comment.text, 'xy\nz');
+  assert.ok(!/[\t\u200b\n]/.test(comment.path), comment.path);
+  assert.equal(quoteComments('', [comment]).split('\n')[2], `> ${comment.path}:1: xy`);
+  assert.equal(noteFacts(quoteComments('No.', [comment])).ready, true);
+});
+
+test('text without hidden characters quotes as before', () => {
+  const comments = setComment([], { path: 'a.js', line: 2, text: 'plain\ttab\nnext' });
+  assert.equal(quoteComments('No.', comments), ['No.', '', QUOTE_HEADING, '> a.js:2: plain\ttab', '> next'].join('\n'));
+});
+
+test('without a plan commit or a ticket read the page says why and no line is commentable', () => {
+  const data = { bead: 'SPEC-x', files: [{ path: 'a.js', status: 'modified', added: 1, removed: 0, text: '@@ -1,1 +1,2 @@\n x\n+y\n' }] };
+  for (const [reason, words] of [['noPlan', message('comments.unavailablePlan')], ['ticketFailed', message('comments.unavailableTicket')]]) {
+    const root = { children: changesNodes(data, 'SPEC-ab12', commentsUnavailable(reason)).filter(Boolean), tag: 'root', attrs: {}, listeners: {} };
+    const hint = find(root, (n) => n.attrs?.['data-comments-unavailable'] === reason);
+    assert.equal(hint.length, 1, reason);
+    assert.ok(textOf(hint[0]).includes(words), textOf(hint[0]));
+    assert.equal(find(root, (n) => n.attrs?.['data-diff-line']).length, 0, reason);
+  }
+  const panel = commentsPanel(storageKey('SPEC-ab12', PLAN), 'SPEC-ab12', memoryStorage());
+  const root = { children: changesNodes(data, 'SPEC-ab12', panel).filter(Boolean), tag: 'root', attrs: {}, listeners: {} };
+  assert.ok(find(root, (n) => n.attrs?.['data-diff-line']).length > 0, 'with a plan commit lines are commentable');
+  assert.equal(find(root, (n) => n.attrs?.['data-comments-unavailable']).length, 0);
 });
