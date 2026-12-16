@@ -1275,6 +1275,18 @@ test('TASK-CCU-006, TASK-CCC-004: gated, ready, confirm and sent composer states
   assert.equal(flow.state, 'ready', 'the next message needs no code either');
 });
 
+test('SPEC-2owtx: resultText maps owner_required and login_required to distinct texts; owner_required carries the enrol link', async () => {
+  const { resultText } = await import('../web/chat-reply.js');
+  const { message: m } = await import('../web/messages.js');
+  const owner = resultText({ error: { code: 'owner_required' } });
+  const login = resultText({ error: { code: 'login_required' } });
+  assert.equal(owner.text, m('reply.notEnrolled'));
+  assert.equal(login.text, m('reply.loginEnded'));
+  assert.notEqual(owner.text, login.text);
+  assert.deepEqual(owner.action, { href: '#/devices', label: m('waiting.enrol') });
+  assert.equal(login.action.href, '#/login');
+});
+
 test('TASK-CCC-004: a revoked device or ended login is reported and never retried', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const { message: m } = await import('../web/messages.js');
@@ -1286,7 +1298,13 @@ test('TASK-CCC-004: a revoked device or ended login is reported and never retrie
     await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
     await click(findAll(flow.node, hasCls('chat-reply-confirm-send'))[0]);
     assert.equal(posts.length, 1, `${code}: one attempt, no retry`);
-    assert.equal(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), m('reply.revoked'));
+    const own = code === 'owner_required' ? { key: 'reply.notEnrolled', href: '#/devices', label: 'waiting.enrol' }
+      : { key: 'reply.loginEnded', href: '#/login', label: 'chat.loginAction' };
+    const result = findAll(flow.node, hasCls('chat-reply-result'))[0];
+    assert.ok(textOf(result).includes(m(own.key)), `${code}: its own text`);
+    const link = findAll(result, hasCls('chat-reply-result-action'))[0];
+    assert.equal(link.attributes?.href ?? link.getAttribute?.('href'), own.href, `${code}: the way forward`);
+    assert.equal(textOf(link), m(own.label));
     assert.equal(flow.draft, 'Weiter.', `${code}: a refused draft is kept`);
   }
 });
