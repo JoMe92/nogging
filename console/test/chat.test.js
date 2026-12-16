@@ -5,7 +5,7 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
 import { createChatHistory } from '../web/chat-history.js';
-import { chatAtBottom, chatCursorKey, createChatPanel, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
+import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesByline, formatChatShortTime, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
@@ -1082,13 +1082,60 @@ test('TASK-CCU-005: bubbles show sender and localized source time; a missing tim
   assert.equal(textOf(findAll(owner, hasCls('chat-message-sender'))[0]), 'Du');
   const time = findAll(owner, (n) => n.tag === 'time')[0];
   assert.equal(time.getAttribute('datetime'), STAMP);
-  assert.equal(textOf(time), '14 Dec 2026, 20:01');
+  assert.equal(textOf(time), '20:01');
+  assert.equal(time.getAttribute('aria-label'), '14 Dec 2026, 20:01', 'the full date and time is the accessible name');
   assert.equal(textOf(findAll(agent, hasCls('chat-message-sender'))[0]), 'Pi');
   assert.equal(findAll(agent, (n) => n.tag === 'time').length, 0, 'no time is invented');
   assert.equal(textOf(findAll(agent, hasCls('is-unavailable'))[0]), 'Zeit nicht verfügbar');
   assert.equal(findAll(panel.node, (n) => n.tag === 'b').length, 0, 'message content stays inert text');
-  assert.match(textOf(owner), /Du.*14 Dec 2026, 20:01.*hello <b>x<\/b>/s);
+  assert.match(textOf(owner), /Du.*20:01.*hello <b>x<\/b>/s);
   assert.match(textOf(agent), /Pi.*Zeit nicht verfügbar.*reply/s);
+});
+
+test('TASK-CPX-006: day labels, short German times, grouped bylines and the beginning marker', () => {
+  const now = Date.parse('2026-12-17T10:00:00Z');
+  const de = { timeZone: 'Europe/Berlin', now };
+  assert.equal(chatDayLabel('2026-12-17T08:00:00Z', de), 'Heute');
+  assert.equal(chatDayLabel('2026-12-16T23:30:00Z', de), 'Heute', 'the local day, not the UTC day');
+  assert.equal(chatDayLabel('2026-12-16T08:00:00Z', de), 'Gestern');
+  assert.equal(chatDayLabel('2026-12-10T08:00:00Z', de), '10. Dez.');
+  assert.equal(chatDayLabel('2025-12-10T08:00:00Z', de), '10. Dez. 2025');
+  assert.equal(chatDayLabel('nope', de), null);
+  assert.equal(formatChatShortTime('2026-12-17T15:03:00Z', de), '16:03');
+  assert.equal(formatChatTime('2026-12-17T15:03:00Z', de), '17.12.2026, 16:03');
+  const at = (m) => new Date(Date.parse('2026-12-17T08:00:00Z') + m * 60_000).toISOString();
+  assert.equal(chatSharesByline({ sender: 'agent', time: at(0) }, { sender: 'agent', time: at(3) }), true);
+  assert.equal(chatSharesByline({ sender: 'agent', time: at(0) }, { sender: 'agent', time: at(6) }), false);
+  assert.equal(chatSharesByline({ sender: 'owner', time: at(0) }, { sender: 'agent', time: at(1) }), false);
+  assert.equal(chatSharesByline({ sender: 'agent', time: null }, { sender: 'agent', time: at(1) }), false);
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 60, clock: de });
+  const messages = [
+    { cursor: 10, sender: 'agent', text: 'y', time: '2026-12-16T08:00:00Z' },
+    { cursor: 20, sender: 'agent', text: 'a', time: at(0) },
+    { cursor: 30, sender: 'agent', text: 'b', time: at(3) },
+    { cursor: 40, sender: 'agent', text: 'c', time: at(9) },
+    { cursor: 50, sender: 'agent', text: 'd', time: null },
+    { cursor: 60, sender: 'agent', text: 'e', time: null }];
+  panel.apply({ identity, first: messages[0], latest: messages[5], messages, cursor: 60, floor: 10 });
+  const items = panel.pane.children[0].children;
+  const kinds = items.map((n) => n.className.includes('chat-day') ? 'day:' + textOf(n)
+    : n.className.includes('chat-history-start') ? 'start' : n.getAttribute('data-message-cursor'));
+  assert.deepEqual(kinds, ['start', 'day:Gestern', '10', 'day:Heute', '20', '30', '40', '50', '60']);
+  assert.equal(textOf(items[0]), 'Beginn des Gesprächs');
+  const meta = (cursor) => findAll(items.find((n) => n.getAttribute('data-message-cursor') === cursor), hasCls('chat-message-meta')).length;
+  assert.equal(meta('30'), 0, 'three minutes later shares the byline');
+  assert.equal(meta('40'), 1, 'six minutes later has its own byline');
+  assert.equal(meta('50'), 1);
+  assert.equal(meta('60'), 1, 'without times nothing is grouped');
+  const unavailable = findAll(items.find((n) => n.getAttribute('data-message-cursor') === '50'), hasCls('is-unavailable'))[0];
+  assert.equal(textOf(unavailable), 'Zeit nicht verfügbar');
+  const time = findAll(items.find((n) => n.getAttribute('data-message-cursor') === '20'), (n) => n.tag === 'time')[0];
+  assert.equal(textOf(time), '09:00');
+  assert.equal(time.getAttribute('aria-label'), '17.12.2026, 09:00');
+  const partial = createChatPanel({ identity, readCursor: 60, clock: de, loadPage: async () => ({}) });
+  partial.apply({ identity, first: messages[0], latest: messages[5], messages: messages.slice(2), cursor: 60, floor: 30, older: 20 });
+  assert.equal(findAll(partial.node, hasCls('chat-history-start')).length, 0, 'no beginning marker before the first message is loaded');
 });
 
 test('TASK-CCU-005: the unread divider precedes the first unread message and is a labelled separator', () => {
@@ -2184,7 +2231,7 @@ test('TASK-CPX-001: the German and English catalogs hold the placeholder', async
 });
 
 // TASK-CPX-002: read means seen. A fake layout: the pane shows 400 px, each message is 100 px and
-// every other row (history start, unread divider) 20 px, in list order.
+// every other row (history start, day label, unread divider) 20 px, in list order.
 function cpxLayout(panel) {
   const list = panel.pane.children[0];
   const height = (node) => (node.getAttribute('data-message-cursor') !== null ? 100 : 20);
@@ -2218,9 +2265,9 @@ test('TASK-CPX-002: a phone advances the cursor only over messages fully shown i
     assert.ok(marker, 'the unread divider is shown');
     const box = marker.getBoundingClientRect();
     assert.ok(box.top >= 0 && box.bottom <= 400, 'the divider lies inside the pane');
-    cpxScroll(panel, 5440);
+    cpxScroll(panel, 5460); // +20: the day label row (TASK-CPX-006)
     assert.equal(panel.cursor, 58);
-    cpxScroll(panel, 5540);
+    cpxScroll(panel, 5560);
     assert.equal(panel.cursor, 59);
     cpxScroll(panel, panel.pane.scrollHeight - 400);
     assert.equal(panel.cursor, 63);

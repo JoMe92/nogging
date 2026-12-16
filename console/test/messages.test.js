@@ -230,3 +230,12 @@ test('TASK-CPX-004: the short status words and the empty text are in the German 
     }
   }
 });
+
+test('TASK-CPX-006: the day words and the beginning marker exist in German and English', () => {
+  assert.equal(message('chat.today', {}, 'de'), 'Heute');
+  assert.equal(message('chat.yesterday', {}, 'de'), 'Gestern');
+  assert.equal(message('chat.historyStart', {}, 'de'), 'Beginn des Gesprächs');
+  assert.equal(message('chat.today', {}, 'en'), 'Today');
+  assert.equal(message('chat.yesterday', {}, 'en'), 'Yesterday');
+  assert.equal(message('chat.historyStart', {}, 'en'), 'Beginning of the conversation');
+});
