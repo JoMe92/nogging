@@ -3,6 +3,7 @@ path-free keys, library-module loader, trust check and catalog skip (architectur
 the Git-directory location, run directory and boundary callers (architecture-improvements-6 Decisions 1 and 2)."""
 import importlib.util
 import io
+import json
 import marshal
 import traceback
 import types
@@ -653,6 +654,76 @@ class CommitCheckTests(unittest.TestCase):
             compile("raise SystemExit(95)\n", str(self.module), "exec"), int(info.st_mtime), info.st_size))
         self.assertTrue(self.check("task-tick-check"))
         self.assertEqual(len(sys.modules["task_tick"].CALLS), 1)
+
+
+class SessionHookTests(unittest.TestCase):
+    """A plain `session emit` hook runs from scripts/lib/session_emit.py without compiling
+    scripts/nogg; every other form goes to the full CLI before anything is written
+    (architecture-improvements-15 Decision 1)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        (self.dir / "scripts").mkdir()
+        (self.dir / "scripts/lib").symlink_to(Path(launch.__file__).resolve().parent)
+        (self.dir / ".git").mkdir()
+        (self.dir / ".nogging").mkdir()
+        (self.dir / ".nogging/config.json").write_text("{}")
+        self.nogg = str(self.dir / "scripts/nogg")
+        Path(self.nogg).write_text("raise SystemExit(99)\n")
+        self.events = self.dir / ".nogging/state/sessions/hk.events.jsonl"
+        saved_path, saved_meta = sys.path[:], sys.meta_path[:]
+        def restore():
+            sys.path[:], sys.meta_path[:] = saved_path, saved_meta
+        self.addCleanup(restore)
+
+    def hook(self, *args, **env):
+        env = {"NOGGING_ROOT": str(self.dir), "NOGG_SESSION_NAME": "hk", "NOGG_SESSION_AGENT": "claude", **env}
+        with mock.patch.object(sys, "stdin", io.StringIO("")):
+            return launch.session_hook(self.nogg, ["session", "emit", *args], {k: v for k, v in env.items() if v})
+
+    def lines(self):
+        return self.events.read_text().splitlines() if self.events.exists() else []
+
+    def test_the_plain_form_appends_without_compiling_scripts_nogg(self):
+        with mock.patch.object(launch, "load_code", side_effect=AssertionError("compiled scripts/nogg")):
+            self.assertTrue(self.hook("turn_start"))
+            self.assertTrue(self.hook("turn_end", "--runtime", "claude"))
+        self.assertEqual([json.loads(line)["event"] for line in self.lines()], ["turn_start", "turn_end"])
+
+    def test_another_runtime_writes_nothing(self):
+        self.assertTrue(self.hook("turn_end", "--runtime", "codex"))
+        self.assertEqual(self.lines(), [])
+
+    def test_every_other_form_goes_to_the_full_cli_before_a_write(self):
+        for args in (("turn_end", "--guard"), ("turn_end", "--guard", "--runtime", "codex"), ("-h",),
+                     ("turn_start", "--help"), ("turn_start", "--unknown"), ("turn_start", "extra"),
+                     ("turn_start", "--runtime", "agy"), ("turn_start", "--runtime=pi"), ("--runtime", "pi"), ()):
+            with self.subTest(args=args):
+                self.assertFalse(self.hook(*args))
+        self.assertFalse(self.hook("turn_end", NOGG_SESSION_ROLE="orchestrator"), "records the context size")
+        self.assertFalse(self.hook("turn_end", NOGG_SESSION_AGENT="antigravity"))
+        self.assertFalse(self.hook("turn_start", NOGG_SESSION_NAME=""), "the full CLI's refusal")
+        self.assertEqual(self.lines(), [])
+
+    def test_an_unreadable_configuration_or_unknown_main_checkout_goes_to_the_full_cli(self):
+        (self.dir / ".git").rmdir()
+        (self.dir / ".git").write_text("gitdir: /nowhere\n")
+        self.assertFalse(self.hook("turn_start"))
+        (self.dir / ".nogging/config.json").write_text("[]")
+        self.assertFalse(self.hook("turn_start"))
+        (self.dir / ".nogging/config.json").unlink()
+        self.assertFalse(self.hook("turn_start"))
+        self.assertEqual(self.lines(), [])
+
+    def test_a_missing_module_goes_to_the_full_cli(self):
+        (self.dir / "scripts/lib").unlink()
+        lib = self.dir / "scripts/lib"
+        lib.mkdir()
+        for name in ("session_signals", "secret_redaction", "session_pause", "read_only"):
+            shutil.copy(Path(launch.__file__).parent / f"{name}.py", lib)
+        self.assertFalse(self.hook("turn_start"))
+        self.assertEqual(self.lines(), [])
 
 
 class LazyImportTests(unittest.TestCase):

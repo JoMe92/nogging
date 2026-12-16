@@ -12338,42 +12338,13 @@ def warm_module():
     dispatch_module()
     import session_warm
     return session_warm
+def emit_module():
+    """Load the event append of `session emit` from scripts/lib beside this script."""
+    return _lib_import("session_emit")
 def _read_hook_stdin(limit, wait=1.0):
-    """At most `limit` bytes of hook JSON from stdin, or b'' for a terminal, a
-    closed stdin or a writer that stays silent for `wait` seconds."""
-    try:
-        fd = sys.stdin.fileno()
-        if os.isatty(fd):
-            return b""
-        chunks, size, deadline = [], 0, time.monotonic() + wait
-        while size < limit:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-                break
-            chunk = os.read(fd, limit - size)
-            if not chunk:
-                break
-            chunks.append(chunk)
-            size += len(chunk)
-        return b"".join(chunks)
-    except (OSError, ValueError, AttributeError):
-        return b""
+    return emit_module().read_hook_stdin(limit, wait)
 def _append_session_event(name, record):
-    """Append one event line, first rotating a file that reached the cap into
-    `<name>.events.jsonl.1` so the live file stays small."""
-    path = session_events_path(name)
-    try:
-        if path.stat().st_size >= signals_module().EVENTS_ROTATE_BYTES:
-            os.replace(path, path.with_name(path.name + ".1"))
-    except OSError:
-        pass
-    # The hook may run outside the session's sandbox and this file is the session's
-    # to replace, so a symlink must never redirect the append and a FIFO must never
-    # hold a `Stop` open.
-    pause_module().set_aside(path)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o644)
-    with os.fdopen(fd, "a") as fh:
-        fh.write(json.dumps(record) + "\n")
+    emit_module().append_event(session_events_path(name), record)
 def _supervised_session_name(command):
     name = os.environ.get("NOGG_SESSION_NAME")
     if not name:
@@ -12536,7 +12507,13 @@ def session_emit(event, guard=False, runtime=None):
         antigravity_stop_event(name, json.load(sys.stdin))
         return
     signals = signals_module()
-    payload = signals.read_payload(_read_hook_stdin(signals.STDIN_LIMIT))
+    raw = _read_hook_stdin(signals.STDIN_LIMIT)
+    orchestrator = event == "turn_end" and agent == "claude" and os.environ.get("NOGG_SESSION_ROLE") == "orchestrator"
+    if not ((guard and event == "turn_end") or orchestrator):
+        # The plain append: one definition, shared with the launcher's hook path.
+        emit_module().record_event(lambda: session_events_path(name), name, event, agent, raw)
+        return
+    payload = signals.read_payload(raw)
     if not signals.is_recorded(event, payload):
         return
     message = session_stop_guard(name, payload) if guard and event == "turn_end" else None
@@ -12545,7 +12522,7 @@ def session_emit(event, guard=False, runtime=None):
         print(json.dumps({"decision": "block", "reason": message}))
         return
     record = signals.build_event(name, event, payload, now(), agent, redact)
-    if event == "turn_end" and agent == "claude" and os.environ.get("NOGG_SESSION_ROLE") == "orchestrator":
+    if orchestrator:
         record["context_tokens"] = _hook_context_tokens(payload)
     _append_session_event(name, record)
 SIGNAL_NEXT_STEP = {
