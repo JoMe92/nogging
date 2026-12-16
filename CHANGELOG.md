@@ -9,6 +9,14 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.41.0] - 2026-12-16
+
+### Changed
+
+- An enrolled, logged-in device can dictate into a Console chat without a step-up code; dictation still needs an installed local recognizer. (CVD-001)
+- A Console chat read error shows as a compact notice that clears itself once reading works again, with automatic retry; the transcript and composer stay usable. (CERCHAT-001)
+- An open Console page detects that the Console restarted with a new build and offers one safe reload that keeps the draft; each build serves its assets under its own path, so no stale shell stays cached. (CERCHAT-002)
+
 ## [3.40.0] - 2026-12-16
 
 ### Changed
