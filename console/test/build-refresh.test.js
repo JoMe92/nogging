@@ -87,11 +87,11 @@ test('a stamped page loads its scripts and styles under its build prefix, and on
 });
 
 test('red first: a cache-first worker of the old build never sees the new page\'s scripts, so it cannot answer them', async () => {
-  const { one, two, b } = builds();
+  const { one, two, a, b } = builds();
   const old = worker(one, async (url) => `network ${url}`, { legacy: true });
   await old.fire('install');
-  // Before this task an old worker answered the plain path from its build: a mixed page.
-  assert.match(await old.get('/app.js'), /^nogging-shell-\w+ \/app\.js$/);
+  // A cache-first worker answers the paths of its own build from its cache.
+  assert.match(await old.get(scopedPath(a, '/app.js')), new RegExp(`^nogging-shell-\\w+ /b/${a}/app\\.js$`));
   for (const url of pageRefs(two)) assert.equal(await old.get(url), 'passed', `${url} goes to the network`);
   assert.equal(await old.get('/', 'navigate'), `network ${ORIGIN}/`, 'the page itself is read from the server');
   assert.ok(!shellList(one).some((url) => url.startsWith(`/b/${b}/`)));
@@ -102,7 +102,7 @@ test('online, the worker answers a shell file from the server and past the HTTP 
   const current = worker(one, async (url) => `server ${url}`);
   await current.fire('install');
   assert.equal(await current.get(scopedPath(a, '/app.js')), `server ${ORIGIN}${scopedPath(a, '/app.js')}`);
-  assert.equal(await current.get('/app.js'), `server ${ORIGIN}/app.js`, 'never this worker\'s older copy');
+  assert.equal(await current.get('/index.html'), `server ${ORIGIN}/index.html`, 'never this worker\'s older copy');
   assert.equal(current.fetched.at(-1)[1].cache, 'no-cache');
 });
 
@@ -155,7 +155,7 @@ test('medium: after a restart on a new build, the page an old worker passes thro
     const fresh = worker(two, async (url) => read(port, new URL(url).pathname));
     await fresh.fire('install');
     await fresh.fire('activate');
-    assert.match(await fresh.get('/app.js'), /build two/);
+    assert.match(await fresh.get(scopedPath(b, '/app.js')), /build two/);
   } finally {
     await second.close();
   }
