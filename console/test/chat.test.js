@@ -2438,6 +2438,61 @@ test('following the latest message is one smooth scroll the position does not ca
   assert.equal(panel.pane.scrollTop, 500);
 });
 
+// TASK-AIK-001: a repaint reuses date formatters, computes today once and reads one frozen ordered list.
+const dayKinds = (panel) => panel.pane.children[0].children.filter((n) => n.className.includes('chat-day')).map((n) => textOf(n));
+const spread = (count, step, start = Date.parse('2024-11-20T10:00:00Z')) => Array.from({ length: count }, (_, i) =>
+  ({ cursor: i + 1, sender: i % 3 ? 'agent' : 'owner', text: 'm' + i, time: new Date(start + i * step).toISOString() }));
+
+test('TASK-AIK-001: a panel of 1,000 messages builds no more date formatters per repaint than one of 100', () => {
+  const Real = Intl.DateTimeFormat;
+  let built = 0;
+  Intl.DateTimeFormat = function (...args) { built += 1; return new Real(...args); };
+  try {
+    const counts = [[100, 'America/Denver'], [1000, 'Asia/Tokyo']].map(([size, timeZone]) => {
+      const identity = { session: 's' + size, agent: 'pi', conversation: 'c' };
+      const messages = spread(size, Math.floor(800 * 86_400_000 / size));
+      const panel = createChatPanel({ identity, readCursor: 1, clock: { timeZone, now: Date.parse('2026-12-17T10:00:00Z') } });
+      built = 0;
+      panel.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: size, floor: 1 });
+      const first = built;
+      built = 0;
+      panel.apply({ identity, messages: [{ cursor: size + 1, sender: 'agent', text: 'n', time: '2026-12-17T09:00:00Z' }], cursor: size + 1 });
+      return { first, repaint: built };
+    });
+    assert.ok(counts[1].first <= counts[0].first, JSON.stringify(counts));
+    assert.ok(counts[1].repaint <= counts[0].repaint, JSON.stringify(counts));
+    assert.ok(counts[0].first <= 6, JSON.stringify(counts));
+  } finally { Intl.DateTimeFormat = Real; }
+});
+
+test('TASK-AIK-001: labels hold across daylight saving and a year boundary, follow the clock past midnight and each panel zone', () => {
+  const de = { timeZone: 'Europe/Berlin', now: Date.parse('2027-01-01T10:00:00Z') };
+  assert.equal(chatDayLabel('2026-12-31T22:59:00Z', de), 'Gestern');
+  assert.equal(chatDayLabel('2026-12-31T23:01:00Z', de), 'Heute');
+  assert.equal(chatDayLabel('2026-12-30T08:00:00Z', de), '30. Dez. 2026');
+  const dst = { timeZone: 'Europe/Berlin', now: Date.parse('2026-03-29T10:00:00Z') };
+  assert.equal(chatDayLabel('2026-03-28T22:30:00Z', dst), 'Gestern');
+  assert.equal(chatDayLabel('2026-03-28T23:30:00Z', dst), 'Heute');
+  assert.equal(formatChatShortTime('2026-03-29T01:30:00Z', dst), '03:30');
+  assert.equal(formatChatTime('2026-03-29T00:30:00Z', dst), '29.03.2026, 01:30');
+  let now = Date.parse('2026-12-17T22:00:00Z');
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 1, clock: { timeZone: 'Europe/Berlin', now: () => now } });
+  const first = { cursor: 1, sender: 'agent', text: 'a', time: '2026-12-17T20:00:00Z' };
+  panel.apply({ identity, first, latest: first, messages: [first], cursor: 1, floor: 1 });
+  assert.deepEqual(dayKinds(panel), ['Heute']);
+  now = Date.parse('2026-12-17T23:30:00Z');
+  panel.apply({ identity, messages: [{ cursor: 2, sender: 'agent', text: 'b', time: '2026-12-17T23:20:00Z' }], cursor: 2 });
+  assert.deepEqual(dayKinds(panel), ['Gestern', 'Heute']);
+  const both = ['Europe/Berlin', 'America/New_York'].map((timeZone) => {
+    const other = createChatPanel({ identity, readCursor: 1, clock: { timeZone, now: Date.parse('2026-12-17T12:00:00Z') } });
+    const message = { cursor: 1, sender: 'agent', text: 'a', time: '2026-12-17T03:00:00Z' };
+    other.apply({ identity, first: message, latest: message, messages: [message], cursor: 1, floor: 1 });
+    return dayKinds(other)[0];
+  });
+  assert.deepEqual(both, ['Heute', 'Gestern']);
+});
+
 test('TASK-AIK-001: the history hands out one frozen ordered list that keeps its order through every change', () => {
   const history = createChatHistory({ max: 4 });
   const m = (cursor) => ({ cursor, sender: 'agent', text: String(cursor) });
