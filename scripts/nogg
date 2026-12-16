@@ -3465,9 +3465,9 @@ def classify(pane_text, adapter):
 # decision and never mutates a Bead.
 
 SESSION_TERMINAL_STATES = {"stopped", "failed", "retired"}
-# The secret-redaction rule lives once in scripts/lib/secret_redaction.py
+# The secret-redaction rule lives once in scripts/lib/session_redaction.py
 # (architecture-improvements-15 Decision 2); these names bind it for callers and tests.
-_REDACTION = _lib_module("secret_redaction", "secret-redaction")
+_REDACTION = _lib_module("session_redaction", "secret-redaction")
 (SECRET_NAME_RE, NON_SECRET_NAMES, non_secret_name, SECRET_ASSIGN_MAX_NAME, secret_assign_name,
  redact_assignments, secret_values, redact) = (
     getattr(_REDACTION, name) for name in (

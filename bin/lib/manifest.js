@@ -96,7 +96,7 @@ module.exports = {
     'scripts/lib/session_pi_inbox.py',
     'scripts/lib/session_composer.py',
     'scripts/lib/session_signals.py',
-    'scripts/lib/secret_redaction.py',
+    'scripts/lib/session_redaction.py',
     'scripts/lib/session_emit.py',
     'scripts/lib/session_hooks.py',
     'scripts/lib/session_dispatch.py',

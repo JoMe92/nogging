@@ -721,7 +721,7 @@ class SessionHookTests(unittest.TestCase):
         (self.dir / "scripts/lib").unlink()
         lib = self.dir / "scripts/lib"
         lib.mkdir()
-        for name in ("session_signals", "secret_redaction", "session_pause", "read_only"):
+        for name in ("session_signals", "session_redaction", "session_pause", "read_only"):
             shutil.copy(Path(launch.__file__).parent / f"{name}.py", lib)
         self.assertFalse(self.hook("turn_start"))
         self.assertEqual(self.lines(), [])

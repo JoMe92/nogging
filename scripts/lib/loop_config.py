@@ -53,7 +53,7 @@ _TOKEN_RULES = (
 
 # The one secret-redaction rule, shared with scripts/nogg and the hook path
 # (architecture-improvements-15 Decision 2).
-from secret_redaction import (NON_SECRET_NAMES, SECRET_ASSIGN_MAX_NAME, SECRET_NAME_RE,  # noqa: F401
+from session_redaction import (NON_SECRET_NAMES, SECRET_ASSIGN_MAX_NAME, SECRET_NAME_RE,  # noqa: F401
                               non_secret_name, redact_assignments, secret_assign_name, secret_values)
 
 

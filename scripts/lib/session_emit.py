@@ -1,7 +1,7 @@
 """The event append of `nogg session emit` (architecture-improvements-15 Decision 1).
 
 One definition of what a lifecycle hook writes: the bounded hook input, the field
-whitelist (session_signals), the one redaction rule (secret_redaction), the store
+whitelist (session_signals), the one redaction rule (session_redaction), the store
 choice and the rotating, non-following, non-blocking append. scripts/nogg's
 `session emit` calls it for every event it does not handle itself (the stop check,
 the Antigravity path, an orchestrator's context size), and the launcher calls
@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 import read_only
-import secret_redaction
+import session_redaction
 import session_pause
 import session_signals
 
@@ -130,7 +130,7 @@ def record_event(path, name, event, agent, raw):
     if not session_signals.is_recorded(event, payload):
         return False
     append_event(path(), session_signals.build_event(name, event, payload, now(), agent,
-                                                     secret_redaction.redact))
+                                                     session_redaction.redact))
     return True
 
 

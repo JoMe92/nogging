@@ -649,7 +649,7 @@ def session_hook(path, args, env=os.environ):
         return False
     lib = os.path.join(os.path.dirname(os.path.abspath(path)), "lib")
     if not all(os.path.isfile(os.path.join(lib, f"{name}.py")) for name in (
-            "session_emit", "session_signals", "secret_redaction", "session_pause", "read_only")):
+            "session_emit", "session_signals", "session_redaction", "session_pause", "read_only")):
         return False
     import json, pathlib
     root = pathlib.Path(env.get("NOGGING_ROOT") or pathlib.Path(path).resolve().parents[1]).resolve()

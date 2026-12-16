@@ -605,7 +605,7 @@ rule as every other call, so nothing changes about who loads a cached entry. It
 appends only to the calling session's own events file (named by
 `NOGG_SESSION_NAME`, in the canonical store when that session's record is there,
 else in the checkout's), redacts with the one rule of
-`scripts/lib/secret_redaction.py`, sets aside a link or other non-regular file
+`scripts/lib/session_redaction.py`, sets aside a link or other non-regular file
 and opens with `O_NOFOLLOW | O_NONBLOCK`, exactly as `scripts/nogg` does through
 the same module. `--guard`, help, any other option or argument, an Antigravity
 session, a Claude orchestrator's `turn_end`, a missing module, an unreadable
@@ -1377,7 +1377,7 @@ beyond the CLI itself, and it replaces:
   `bypass=1` does not. The name is read as one run of name characters, so the
   rule takes linear time on any text; a run over 256 characters counts as
   secret whole (the same bound and rule are the one rule in
-  `scripts/lib/secret_redaction.py` that the log, command-line, excerpt and
+  `scripts/lib/session_redaction.py` that the log, command-line, excerpt and
   lifecycle-hook redaction and `scripts/lib/loop_config.py` share). The value is kept only if it
   is a placeholder such as `<your-token>`, `${API_KEY}` or `***REDACTED***`. A quoted value ends at its closing quote;
   an unquoted value may be several words (`password=correct horse battery`,
