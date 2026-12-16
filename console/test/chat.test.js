@@ -1758,3 +1758,61 @@ test('TASK-AIL-002: a finished send calls onSent so the Chat page reads at once'
   const view = (await import('node:fs')).readFileSync(new URL('../web/views/chat.js', import.meta.url), 'utf8');
   assert.match(view, /onSent: wake/);
 });
+
+// TASK-AID-001: the grant covers one recognized utterance; the composer follows the server.
+test('TASK-AID-001: a recognized or spent dictation offers the step-up again with the draft kept; a failure keeps Dictate', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const media = { async start() { return { async stop() { return new Int16Array([1, 2]); }, cancel() {} }; } };
+  const run = async (dictateAnswer) => {
+    const posts = [];
+    const deps = { confirm: () => true, randomUUID: () => 'x', media, fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      if (path === '/api/v1/planner/chat-voice/status') return { status: 200, json: async () => ({ local: { available: true }, cloud: { available: false } }) };
+      posts.push({ path, body: init?.body ? JSON.parse(init.body) : null });
+      if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
+      const [status, body] = dictateAnswer;
+      return { status, json: async () => body };
+    } };
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    await click(findAll(flow.node, hasCls('chat-reply-open'))[0]);
+    findAll(flow.node, hasCls('chat-reply-text'))[0].value = 'Entwurf';
+    for (const l of findAll(flow.node, hasCls('chat-reply-text'))[0].listeners.input ?? []) l({});
+    await click(findAll(flow.node, hasCls('chat-reply-voice-unlock'))[0]);
+    findAll(flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+    await click(findAll(flow.node, hasCls('chat-reply-step-up'))[0]);
+    await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+    await click(findAll(flow.node, hasCls('chat-voice-stop'))[0]);
+    return { flow, posts, draft: () => findAll(flow.node, hasCls('chat-reply-text'))[0].value };
+  };
+  const counts = (flow) => [findAll(flow.node, hasCls('chat-voice-start')).length, findAll(flow.node, hasCls('chat-reply-voice-unlock')).length];
+
+  const ok = await run([200, { text: 'gesprochen' }]);
+  assert.equal(ok.draft(), 'Entwurf gesprochen');
+  assert.deepEqual(counts(ok.flow), [0, 1], 'recognized: no Dictate, the step-up is offered again');
+  await click(findAll(ok.flow.node, hasCls('chat-reply-voice-unlock'))[0]);
+  assert.equal(ok.flow.state, 'step-up');
+  findAll(ok.flow.node, hasCls('chat-reply-code'))[0].value = 'A'.repeat(43);
+  await click(findAll(ok.flow.node, hasCls('chat-reply-step-up'))[0]);
+  assert.equal(ok.flow.state, 'ready');
+  assert.equal(ok.draft(), 'Entwurf gesprochen', 'the next step-up returns to the same draft');
+  assert.deepEqual(counts(ok.flow), [1, 0]);
+
+  const spent = await run([401, { error: { code: 'step_up_required', message: 'x' } }]);
+  assert.equal(spent.draft(), 'Entwurf');
+  assert.deepEqual(counts(spent.flow), [0, 1], 'a spent grant: the step-up is offered, the draft kept');
+
+  for (const answer of [[422, { error: { code: 'nothing_recognized' } }], [500, { error: { code: 'recognizer_failed' } }]]) {
+    const failed = await run(answer);
+    assert.equal(failed.draft(), 'Entwurf');
+    assert.deepEqual(counts(failed.flow), [1, 0], `${answer[1].error.code}: the grant and Dictate stay`);
+    await click(findAll(failed.flow.node, hasCls('chat-voice-start'))[0]);
+    await click(findAll(failed.flow.node, hasCls('chat-voice-stop'))[0]);
+    assert.equal(failed.posts.filter((p) => p.path.endsWith('/dictate')).at(-1).body.step_up, 'f'.repeat(64), 'the kept grant is reused');
+  }
+
+  // A cancel still drops the grant.
+  const cancelled = await run([422, { error: { code: 'nothing_recognized' } }]);
+  await click(findAll(cancelled.flow.node, hasCls('chat-reply-cancel'))[0]);
+  await click(findAll(cancelled.flow.node, hasCls('chat-reply-open'))[0]);
+  assert.deepEqual(counts(cancelled.flow), [0, 1], 'cancel drops the grant');
+});
