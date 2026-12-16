@@ -282,7 +282,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const node = el('div', { class: 'chat-panel' }, historyStatus, paneWrap);
 
   const rectOf = (node) => (typeof node?.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null);
-  const messageNodes = () => Array.from(list.children ?? []).filter((child) => child.getAttribute?.('data-message-cursor') !== null);
+  /** The pane's scroll end and the list's children, named once. */
+  const scrollEnd = () => Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+  const listChildren = () => Array.from(list.children ?? []);
+  const messageNodes = () => listChildren().filter((child) => child.getAttribute?.('data-message-cursor') !== null);
 
   /** Record each message fully inside the pane (or covering it, when taller) as seen. Without layout
    * geometry (no getBoundingClientRect) only the end of the transcript counts as everything seen. */
@@ -348,7 +351,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!messages.length) { jumpStatus.textContent = msg('chat.noMessages'); return; }
     const target = where === 'start' ? messages[0] : messages.at(-1);
     const item = findMessage(target.cursor);
-    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const end = scrollEnd();
     const destination = where === 'start' ? 0 : end;
     pane.scrollTo?.({ top: destination, behavior: 'instant' });
     pane.scrollTop = destination;
@@ -363,8 +366,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   /** The open position: the end, or (phone, an unread run taller than the pane) the unread divider near the top. */
   function alignLatest() {
-    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
-    const marker = openAtDivider && openTarget && Array.from(list.children ?? []).find((child) => child === openTarget);
+    const end = scrollEnd();
+    const marker = openAtDivider && openTarget && listChildren().find((child) => child === openTarget);
     const box = marker && rectOf(pane);
     const r = box && rectOf(marker);
     pane.scrollTop = r ? Math.min(end, Math.max(0, (pane.scrollTop ?? 0) + r.top - box.top - 8)) : end;
@@ -429,7 +432,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   }
 
   function findMessage(at) {
-    return Array.from(list.children ?? []).find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
+    return listChildren().find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
   }
 
   function advanceRead(value = latest?.cursor ?? 0) {
@@ -441,7 +444,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     onRead(cursor);
     if (!isPhone() || !history.messages.some((message) => message.cursor > cursor)) dividerAfter = cursor;
     paint();
-    pane.scrollTop = wasAtBottom ? Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0)) : before;
+    pane.scrollTop = wasAtBottom ? scrollEnd() : before;
   }
 
   function pageButton(label, onClick) {
@@ -454,7 +457,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   /** Order `list` as `next`, moving only elements out of place and removing the ones no longer shown. */
   function place(next) {
     const keep = new Set(next);
-    for (const child of Array.from(list.children ?? [])) if (!keep.has(child)) list.removeChild(child);
+    for (const child of listChildren()) if (!keep.has(child)) list.removeChild(child);
     next.forEach((item, at) => {
       const here = list.children[at];
       if (here === item) return;
@@ -574,7 +577,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     cancelAlignment();
     paint();
     painted = shown();
-    const end = Math.max(0, (pane.scrollHeight ?? 0) - (pane.clientHeight ?? 0));
+    const end = scrollEnd();
     follow(end);
     readSeen();
     syncLatest();
