@@ -6,6 +6,7 @@
 // an answer stays text in the view.
 import { formatAge } from './format.js';
 import { ticketHref, mergedRows } from './cockpit-model.js';
+import { message as t, relativeAgeText } from './messages.js';
 
 /** How often the Overview asks the Console for the roadmap; the server answers from one refresher. */
 export const ROADMAP_POLL_MS = 60_000;
@@ -15,13 +16,13 @@ export const SECTION_LIMIT = 5;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const count = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const plural = (n, key) => t(n === 1 ? `${key}.one` : `${key}.many`, { n });
 
 /** "Updated 40 s ago", "Not read yet", or the last good age with the failure marked. */
 export function freshnessLine(reply, nowMs, { what, failure } = {}) {
   const age = formatAge(reply?.fetched_at, nowMs);
-  const parts = [age ? `${what} read ${age === 'now' ? 'just now' : `${age} ago`}` : `${what} not read yet`];
-  if (reply?.stale || failure) parts.push('the last refresh failed; showing the last good reading');
+  const parts = [age ? t('ovm.read', { what, age: relativeAgeText(age) }) : t('ovm.notRead', { what })];
+  if (reply?.stale || failure) parts.push(t('ovm.refreshFailed'));
   return { text: parts.join(' · '), stale: Boolean(reply?.stale || failure) };
 }
 
@@ -44,7 +45,7 @@ export function developmentRows(data) {
     key: `change-${change.name}`,
     name: change.name,
     summary: typeof change.summary === 'string' ? change.summary : '',
-    progressText: total > 0 ? `${done} of ${plural(total, 'task', 'tasks')} done` : 'No task counted',
+    progressText: total > 0 ? t('ovm.progress', { done, total }) : t('ovm.noTask'),
     percent: total > 0 ? Math.round((done / total) * 100) : 0,
     known: total > 0,
     running: running.map((task) => ({
@@ -72,7 +73,7 @@ export function eligibleRows(data) {
         text: String(task.text ?? ''),
         bead: typeof task.bead_id === 'string' ? task.bead_id : null,
         href: ticketHref(task.bead_id) ?? '#/roadmap',
-        sizeText: Number.isInteger(task.size) ? `about ${task.size} lines` : 'size not known',
+        sizeText: Number.isInteger(task.size) ? t('ovm.size', { size: task.size }) : t('ovm.sizeUnknown'),
         tier: typeof task.tier === 'string' ? task.tier : '',
       });
     }
@@ -82,23 +83,23 @@ export function eligibleRows(data) {
 
 /** The sentence above the in-development rows: also says when nothing is running. */
 export function developmentSummary(rows) {
-  if (rows.length === 0) return 'No change has work running right now.';
+  if (rows.length === 0) return t('ovm.noneRunning');
   const running = rows.reduce((sum, row) => sum + row.runningCount, 0);
-  return `${plural(running, 'task is', 'tasks are')} running in ${plural(rows.length, 'change', 'changes')}.`;
+  return t('ovm.running', { tasks: plural(running, 'ovm.task'), changes: plural(rows.length, 'ovm.change') });
 }
 
 /** Why the next-work list is empty or short: held back by the roadmap, or nothing planned. */
 export function eligibleSummary(data, rows) {
   if (rows.length > 0) {
-    const cut = rows.length > SECTION_LIMIT ? ` The first ${SECTION_LIMIT} in roadmap order are shown.` : '';
-    return `${plural(rows.length, 'task is', 'tasks are')} ready to start.${cut}`;
+    const cut = rows.length > SECTION_LIMIT ? t('ovm.firstShown', { limit: SECTION_LIMIT }) : '';
+    return `${t('ovm.ready', { tasks: plural(rows.length, 'ovm.task') })}${cut}`;
   }
   const open = changesOf(data).filter(isOpen);
-  if (open.length === 0) return 'No change is planned.';
+  if (open.length === 0) return t('ovm.nonePlanned');
   const waiting = open.reduce((sum, change) => sum + count(change.waiting) + count(change.blocked), 0);
   return waiting > 0
-    ? `Nothing is ready: ${plural(waiting, 'task waits', 'tasks wait')} for another task or a decision.`
-    : 'Nothing is ready to start.';
+    ? t('ovm.waiting', { tasks: plural(waiting, 'ovm.task') })
+    : t('ovm.noneReady');
 }
 
 /** The recent results: the last merged pull requests of the delivery read, each with its Bead. */
@@ -109,14 +110,14 @@ export function resultRows(data, nowMs) {
 /** The sentence above the results: how many closed in 7 days (roadmap flow), or a plain fallback. */
 export function resultsSummary(roadmap, rows) {
   const closed = roadmap?.flow?.closed_7d;
-  if (Number.isInteger(closed) && closed >= 0) return `${plural(closed, 'task closed', 'tasks closed')} in the last 7 days.`;
-  return rows.length === 0 ? 'No result is recorded yet.' : `The last ${plural(rows.length, 'merged pull request', 'merged pull requests')}.`;
+  if (Number.isInteger(closed) && closed >= 0) return t('ovm.closed', { tasks: plural(closed, 'ovm.task') });
+  return rows.length === 0 ? t('ovm.noResult') : t('ovm.lastMerged', { prs: plural(rows.length, 'ovm.pr') });
 }
 
 /** The deep links the Overview keeps, one per sub-page. */
 export const DEEP_LINKS = Object.freeze([
-  { label: 'Delivery', href: '#/cockpit/delivery', text: 'Pull requests, checks and tests' },
-  { label: 'Discoveries', href: '#/cockpit/discoveries', text: 'What agents found while working' },
-  { label: 'Usage', href: '#/cockpit/usage', text: 'Quota windows and tokens' },
-  { label: 'Release', href: '#/cockpit/release', text: 'What the next release contains' },
+  { label: t('ovm.link.delivery'), href: '#/cockpit/delivery', text: t('ovm.link.deliveryText') },
+  { label: t('ovm.link.discoveries'), href: '#/cockpit/discoveries', text: t('ovm.link.discoveriesText') },
+  { label: t('ovm.link.usage'), href: '#/cockpit/usage', text: t('ovm.link.usageText') },
+  { label: t('ovm.link.release'), href: '#/cockpit/release', text: t('ovm.link.releaseText') },
 ]);

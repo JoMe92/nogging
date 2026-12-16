@@ -40,9 +40,9 @@ function card(session, nowMs, { nested = false } = {}) {
   const ended = sessionState(session) === 'ended';
   const age = formatAge(ended ? session.ended_at : session.started_at, nowMs);
   const facts = [
-    session.backend ? `on ${session.backend}` : null,
+    session.backend ? message('agents.on', { backend: session.backend }) : null,
     workId(session) || null,
-    age ? (ended ? `ended ${age} ago` : `up ${age}`) : null,
+    age ? (ended ? message('agents.endedAgo', { age }) : message('agents.up', { age })) : null,
   ].filter(Boolean);
   return cardBox({ nested, class: 'session-card' },
     el('div', { class: 'card-head' },
