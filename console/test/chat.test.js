@@ -698,7 +698,7 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
   const none = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
   try {
     assert.deepEqual(none.states(), ['none']);
-    assert.equal(findAll(none.container, (n) => n.tag === 'button').length, 0, 'nothing to retry, nothing is started');
+    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled')).length, 0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
 
@@ -1346,7 +1346,7 @@ test('TASK-CCU-006, TASK-CCC-004, TASK-CPX-001: ready, confirm and ready-with-re
     text: 'Weiter.', confirmed: true, agent: 'claude', conversation: 'c' });
   assert.equal(flow.state, 'ready', 'after a send the composer row is back');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, '', 'with an empty draft');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'the single-attempt result stays visible');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'TASK-CPY-001: a started send shows no notice above the row');
   assert.equal(findAll(flow.node, hasCls('chat-reply-code')).length, 0, 'the next message needs no code either');
 });
 
@@ -1924,7 +1924,7 @@ test('TASK-AIL-002: the Chat page reads every 3 s while the talk moves, then at 
 
 test('TASK-AIL-002: a finished send calls onSent so the Chat page reads at once', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../web/chat-reply.js', import.meta.url), 'utf8');
-  assert.match(src, /\{ refocus: true \}\);\n\s*try \{ deps\.onSent\?\.\(\);/);
+  assert.match(src, /\{ refocus: false, blur: Boolean\(answer\?\.result\) \}\);\n\s*try \{ deps\.onSent\?\.\(\);/);
   const view = (await import('node:fs')).readFileSync(new URL('../web/views/chat.js', import.meta.url), 'utf8');
   assert.match(view, /onSent: wake/);
 });
@@ -2038,7 +2038,9 @@ test('TASK-AIG-001: Retry clears the failed read card, failures show one card, b
   let m = 0;
   const busy = await renderChat('nogg-orchestrator-x', (path) => (path.startsWith('/api/v1/chat/') && ++m === 1 ? chatError(429, 'busy') : chatOk(chatSnapshot)));
   try {
-    assert.equal(findAll(busy.container, hasCls('chat-dock')).length, 0, 'nothing shown while waiting');
+    // TASK-CPY-001: the dock is drawn at once, but its field and icon stay inactive while waiting.
+    assert.equal(findAll(busy.container, hasCls('chat-reply-inactive')).length, 1, 'only the inactive composer while waiting');
+    assert.equal(findAll(busy.container, hasCls('chat-reply')).length, 0, 'nothing answerable while waiting');
     await new Promise((resolve) => setTimeout(resolve, 1100));
     await busy.settle();
     assert.deepEqual(busy.states(), []);

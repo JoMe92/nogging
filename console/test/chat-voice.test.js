@@ -446,7 +446,7 @@ test('TASK-CCU-006: a dictated draft goes only through the in-app confirmed send
   assert.deepEqual(where.sends, ['chat-send'], 'the dictated draft is sent once, by the confirmed route');
   assert.deepEqual(confirms, [], 'no browser dialog for a send');
   assert.equal(flow.state, 'ready', 'after a send the composer row is back');
-  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'the result stands above the row');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'TASK-CPY-001: a started send is shown by the pending message, not a notice');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, '', 'the sent draft is cleared');
   assert.equal(flow.stepUp, null, 'a dictation grant covers one message: the next dictation needs a fresh code');
   await until(() => findAll(flow.node, hasCls('chat-reply-voice-unlock')).length, 'the dictation slot after a send');

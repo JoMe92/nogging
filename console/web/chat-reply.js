@@ -6,8 +6,10 @@
 //            counter only near the limit; no Reply step, no heading, no visible label or hint
 //   step-up  the owner pastes a fresh code (or link) from `nogg console login`; the Console answers
 //            with a short grant bound to this browser session, device and origin
-//   confirm  the exact text, its target and the gated reason; Back returns the draft to the row
-//   result   started / queued / unverified, or the refusal; the grant is used up either way
+//   confirm  in place (TASK-CPY-001): one line above the read-only field names the recipient, with
+//            "Senden" and "Zurück"; the gated reason is the confirmation's accessible description
+//   result   started / queued go to the transcript as the pending message, with no notice; unverified
+//            and refusals keep a notice; after a send the field is empty and blurred, never refocused
 //
 // TASK-CCU-006: the flow lives in the chat dock, which stays at the edge of the chat view while the
 // transcript scrolls. `data-reply-state` names the step: `ready` (the composer row, also
@@ -28,6 +30,22 @@ export const REPLY_MAX_BYTES = 4096;
 /** The byte counter shows only from this many bytes on (TASK-CPX-001). */
 export const REPLY_COUNTER_FROM = REPLY_MAX_BYTES - 512;
 const CODE = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * The dock's composer before the first read names the conversation (TASK-CPY-001): the field and the
+ * send icon are there from the first paint, but inactive. It sends nothing and holds no draft.
+ */
+export function inactiveComposer() {
+  const text = textarea({ rows: 1, class: 'chat-reply-text', disabled: '', 'aria-label': msg('reply.textLabel') });
+  const send = button({ label: '\u27A4', variant: 'primary', class: 'chat-reply-send-inactive', 'aria-label': msg('reply.send'), title: msg('reply.send') });
+  send.setAttribute('disabled', '');
+  return el('div', { class: 'chat-reply-inactive' }, el('div', { class: 'chat-reply-row' }, text, send));
+}
+
+/** One short line for a conversation that cannot be answered from here (a Pi orchestrator, a specialist). */
+export function noReplyLine() {
+  return el('p', { class: 'ds-hint chat-reply-none' }, msg('reply.cannotAnswer'));
+}
 
 /** The code in what the owner pasted: a bare code, or a login link with `#login=<code>`. */
 export function stepUpCodeFrom(value) {
@@ -97,15 +115,15 @@ export function createReplyFlow({ target, identity, deps }) {
   const who = () => (identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude');
 
   /** The composer row again, with an optional result above it; focus only when asked (not on first draw). */
-  function idle(note = null, { refocus = false } = {}) {
+  function idle(note = null, { refocus = false, blur = false } = {}) {
     // A dictation grant covers one recognized utterance; a send or cancel drops it too.
     stepUp = null;
-    return openComposer(note, { refocus });
+    return openComposer(note, { refocus, blur });
   }
 
   // TASK-AIG-003: the composer is drawn at once; the dictation slot fills when its one status read answers.
-  function openComposer(note = null, { refocus = true } = {}) {
-    return showComposer(deps.media ? voiceStatus() : null, note, { refocus });
+  function openComposer(note = null, { refocus = true, blur = false } = {}) {
+    return showComposer(deps.media ? voiceStatus() : null, note, { refocus, blur });
   }
 
   /** Dictation's step-up; on success it returns to the composer with the draft and the microphone. */
@@ -161,7 +179,7 @@ export function createReplyFlow({ target, identity, deps }) {
   }
 
   /** `voice` is the status, null, or a pending status read whose answer fills the dictation slot. */
-  function showComposer(voice = null, note = null, { refocus = true } = {}) {
+  function showComposer(voice = null, note = null, { refocus = true, blur = false } = {}) {
     const mine = ++drawn; // a late status answer fills only the composer that asked for it
     clear(node);
     node.setAttribute('data-reply-state', 'ready');
@@ -186,6 +204,8 @@ export function createReplyFlow({ target, identity, deps }) {
       counter.textContent = `${bytes} / ${REPLY_MAX_BYTES}`;
       if (bytes >= REPLY_COUNTER_FROM) counter.removeAttribute('hidden'); else counter.setAttribute('hidden', '');
       if (draft) clearButton.removeAttribute('hidden'); else clearButton.setAttribute('hidden', '');
+      // TASK-CPY-001: a courtesy only; the checks below still run on tap.
+      if (draft.trim()) sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
       grow();
     };
     text.addEventListener('input', count);
@@ -219,14 +239,17 @@ export function createReplyFlow({ target, identity, deps }) {
     text.setAttribute('id', 'chat-reply-text');
     node.append(...(note ? [note] : []), problem, counter,
       el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), sendButton));
+    // Enter adds a new line on every width: no key handler sends, so a phone's return key never does.
     if (refocus) focus(text);
+    // After a send the field lets go of the focus, so a phone keyboard closes (TASK-CPY-001).
+    if (blur) { try { text.blur?.(); } catch { /* best effort */ } }
     if (known) fill(known);
     // The returned promise settles once the slot is filled, for a caller that wants to wait for it.
     else if (voice) return voice.then((status) => { if (drawn === mine) fill(status); });
     return Promise.resolve();
   }
 
-  /** The in-app confirmation of this one message: Back sends nothing and keeps the draft. */
+  /** The in-app confirmation of this one message, in place: Back sends nothing and keeps the draft. */
   function showConfirm(voice) {
     clear(node);
     node.setAttribute('data-reply-state', 'confirm');
@@ -234,7 +257,10 @@ export function createReplyFlow({ target, identity, deps }) {
     const sendNow = button({ label: msg('reply.confirmSend'), variant: 'primary', class: 'chat-reply-confirm-send' });
     const back = button({ label: msg('reply.confirmBack'), variant: 'quiet', class: 'chat-reply-confirm-back',
       on: { click: () => showComposer(voice, null) } });
+    let sent = false;
     sendNow.addEventListener('click', async () => {
+      if (sent) return; // one tap sends once; a second tap posts nothing more
+      sent = true;
       sendNow.setAttribute('disabled', '');
       back.setAttribute('disabled', '');
       // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
@@ -245,7 +271,8 @@ export function createReplyFlow({ target, identity, deps }) {
         const login = got.failed === 401 ? resultText({ error: { code: 'login_required' } }) : null;
         const text = login ? login.text : msg('reply.nothingSent');
         const link = login ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: login.action.href }, login.action.label) : null;
-        showComposer(voice, notice({ kind: login ? 'danger' : 'warning', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])));
+        showComposer(voice, notice({ kind: login ? 'danger' : 'warning', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])),
+          { refocus: false });
         return;
       }
       let answer;
@@ -267,16 +294,20 @@ export function createReplyFlow({ target, identity, deps }) {
       const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
         on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
       const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
-      idle(notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
-        { refocus: true });
+      // TASK-CPY-001: started or queued is shown by the pending message alone; unverified and refusals keep their notice.
+      const quiet = answer?.result === 'started' || answer?.result === 'queued';
+      idle(quiet ? null : notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
+        { refocus: false, blur: Boolean(answer?.result) });
       try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
     });
-    // textContent only: the message is shown exactly as typed, never as markup.
-    const exact = el('pre', { class: 'chat-reply-confirm-text' });
+    // The field keeps the exact text, read-only; textContent and value only, never markup.
+    const exact = textarea({ rows: 1, class: 'chat-reply-text chat-reply-confirm-text', readonly: '', 'aria-label': msg('reply.textLabel') });
     exact.textContent = shown;
-    node.append(el('h2', null, msg('reply.confirmTitle')),
-      el('p', { class: 'ds-hint chat-reply-confirm-to' }, msg('reply.confirmTo', { agent: who(), target, bytes: byteLength(shown) })),
-      exact, el('p', { class: 'ds-hint chat-reply-reason' }, msg('reply.gatedReason')), el('div', { class: 'chat-reply-actions' }, sendNow, back));
+    exact.value = shown;
+    const reason = el('p', { class: 'chat-reply-reason', id: 'chat-reply-reason' }, msg('reply.gatedReason'));
+    const to = el('p', { class: 'chat-reply-confirm-to', id: 'chat-reply-confirm-to' }, msg('reply.confirmTo', { agent: who(), target }));
+    node.append(el('div', { class: 'chat-reply-confirm', role: 'group', 'aria-labelledby': 'chat-reply-confirm-to', 'aria-describedby': 'chat-reply-reason' },
+      to, sendNow, back), reason, el('div', { class: 'chat-reply-row' }, exact));
     focus(sendNow);
   }
 
