@@ -9,6 +9,12 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.40.0] - 2026-12-16
+
+### Changed
+
+- On a phone (below 768 px) an open Console chat conversation fills the visible screen without the app header, bottom bar and running strip; the composer sits on the keyboard, and a one-row header shows back, agent name and status dot with the rest in an overflow menu. (CPY-003)
+
 ## [3.39.0] - 2026-12-16
 
 ### Changed
