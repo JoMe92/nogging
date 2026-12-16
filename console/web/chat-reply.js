@@ -78,7 +78,7 @@ export function createReplyFlow({ target, identity, deps }) {
   const who = () => (identity.agent === 'codex' ? 'Codex' : identity.agent === 'pi' ? 'Pi' : 'Claude');
 
   function idle(note = null, { sent = false, refocus = false } = {}) {
-    // A dictation grant covers one message, as before: any send or cancel drops it.
+    // A dictation grant covers one recognized utterance; a send or cancel drops it too.
     stepUp = null;
     clear(node);
     node.setAttribute('data-reply-state', sent ? 'sent' : 'gated');
@@ -159,10 +159,14 @@ export function createReplyFlow({ target, identity, deps }) {
     text.addEventListener('focus', () => reveal(text));
     count();
     // Dictation keeps its step-up: without a grant the composer offers a way to get one, not a microphone.
+    const unlockButton = () => button({ label: msg('reply.voiceUnlock'), variant: 'quiet', class: 'chat-reply-voice-unlock',
+      on: { click: () => { count(); showStepUp(); } } });
+    // Once the server spent the grant, swap the microphone for the step-up in place; the draft stays.
+    const voiceSlot = el('div', { class: 'chat-reply-voice' });
+    const spent = () => { stepUp = null; clear(voiceSlot); voiceSlot.append(unlockButton(), dictate.live); };
     const dictate = voice && stepUp ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status: voice,
-      setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } }) : null;
-    const unlock = voice && !stepUp ? button({ label: msg('reply.voiceUnlock'), variant: 'quiet', class: 'chat-reply-voice-unlock',
-      on: { click: () => { count(); showStepUp(); } } }) : null;
+      setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm }, onSpent: spent }) : null;
+    if (voice) voiceSlot.append(dictate ? dictate.node : unlockButton());
     sendButton.addEventListener('click', () => {
       count();
       if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
@@ -173,7 +177,7 @@ export function createReplyFlow({ target, identity, deps }) {
     });
     node.append(el('h2', null, msg('reply.composeTitle', { target })),
       field({ id: 'chat-reply-text', label: msg('reply.textLabel'), control: text, hint: msg('reply.textHint') }), counter,
-      ...(dictate ? [dictate.node] : []), ...(unlock ? [unlock] : []), problem,
+      ...(voice ? [voiceSlot] : []), problem,
       el('div', { class: 'chat-reply-actions' }, sendButton,
         button({ label: msg('reply.cancel'), variant: 'quiet', class: 'chat-reply-cancel',
           on: { click: () => { dictate?.capture.cancel(); draft = ''; idle(null, { refocus: true }); } } })));
