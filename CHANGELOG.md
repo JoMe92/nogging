@@ -9,6 +9,20 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.32.0] - 2026-12-16
+
+### Changed
+
+- The Console keeps one reader process that compiles `scripts/nogg` once and runs each `nogg api` read in a fresh forked child; `caller`, `watch`, `ticket` and `planner` calls and any read the reader cannot serve still run as separate processes. (AIC-001)
+- `scripts/nogg` loads every library module lazily through one rule, from the running copy's `scripts/lib`, with no `__pycache__` read or written; the duplicate constant is removed. (AIC-006)
+
+### Fixed
+
+- A ticket's title, description and move reason and the planner source path are refused for every hidden character of the one Console rule; chat send, voice draft and Pi search are tested against the shared fixture. (AIC-002)
+- A live ticket page redraws the "Nächster Schritt" card and keeps a running action's controls disabled; the Board applies its roadmap, sessions and delivery reads only when newer than the last applied. (AIC-003)
+- A full waiting record drops expired deferrals first, then keys no row of the waiting list holds, then the oldest; a return time must be an ISO date and time with a zone. (AIC-004)
+- The default confirmation question and the Roadmap move reasons come from the message table in German and English; each message key is written once per catalog. (AIC-005)
+
 ## [3.31.0] - 2026-12-16
 
 ### Fixed
