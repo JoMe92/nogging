@@ -94,6 +94,8 @@ with tempfile.TemporaryDirectory() as tmp:
     import shutil
     for rel in ('scripts/nogg','scripts/hooks/agy-guard'):
         shutil.copy2(root/rel,workdir/rel)
+    # scripts/nogg checks the session name with scripts/lib/session_signals.py, as every install has it.
+    shutil.copytree(root/'scripts/lib',workdir/'scripts/lib',ignore=shutil.ignore_patterns('__pycache__','*_test.py'))
     shutil.copy2(root/'templates/antigravity/hooks.json',workdir/'.agents/hooks.json')
     # Hooks execute in .agents, but session records belong to the launcher root.
     owner = tmp/'owner'; (owner/'.nogging').mkdir(parents=True)
