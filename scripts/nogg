@@ -14,7 +14,6 @@ exec python3 -I -B "$0" "$@"
 from __future__ import annotations
 
 import argparse, base64, contextlib, datetime as dt, errno, fcntl, marshal, fnmatch, getpass, hashlib, importlib.util, io, json, math, os, re, select, shlex, shutil, signal, socket, stat as stat_module, subprocess, sys, tempfile, time, uuid
-import concurrent.futures, urllib.parse
 from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -304,6 +303,7 @@ def github_api_base_url():
     base = os.environ.get("NOGGING_GITHUB_API_URL")
     if not base:
         return "https://api.github.com"
+    import urllib.parse
     parsed = urllib.parse.urlsplit(base)
     if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost") and parsed.port is not None and not parsed.path.strip("/"):
         return f"http://{parsed.hostname}:{parsed.port}"
@@ -443,6 +443,7 @@ def _classify_all(locations):
     # The first runs alone, so the shared upstream tree is resolved once before the pool.
     first = one(locations[0])
     workers = max(1, min(os.cpu_count() or 1, len(locations) - 1))
+    import concurrent.futures
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         return [first, *pool.map(one, locations[1:])]
 def _worktree_integrity_read():
