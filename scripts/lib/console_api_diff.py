@@ -36,7 +36,7 @@ TOKEN_COMMITS = 200
 # Seconds for every per-file read together; the files left then are listed with their diff cut.
 READ_SECONDS = 12.0
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029\u2060-\u2064\ufeff\u180e\u00ad\ufff9-\ufffb]")
 SENSITIVE_NAMES = (".env*", "*.pem", "*.key", "id_*")
 SENSITIVE_DIRS = (".nogging/state/", ".beads/")
 STATUS = {"A": "added", "C": "added", "D": "deleted", "M": "modified", "T": "modified", "R": "renamed"}
@@ -148,8 +148,12 @@ def clean_text(raw: bytes, src: DiffSources) -> str:
     return CONTROL.sub("", src.scrub_secrets(src.redact(text)))
 
 
+# A file name is one line: a tab or line break in it becomes "?", so it can never start a new line.
+LINE_BREAK = re.compile(r"[\t\n\r\v\f\x85\u2028\u2029]")
+
+
 def _label(value: Any, src: DiffSources) -> str:
-    return CONTROL.sub("", src.scrub_secrets(src.redact(str(value))))[:1024]
+    return CONTROL.sub("", LINE_BREAK.sub("?", src.scrub_secrets(src.redact(str(value)))))[:1024]
 
 
 def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:

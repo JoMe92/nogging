@@ -1801,6 +1801,22 @@ room left (Leads). It is one dialog; nothing is sent until you confirm. The Cons
 audit records. A refused reject sends nothing back, and the status line shows the verdict and then
 the send-back.
 
+### Comments on the changes
+
+On a task's changes page ("View changes") you can press a diff line to comment on it. A comment
+names its line as `path:line` (the new side for an added or unchanged line, the old side for a
+removed one). The page lists your comments under "Your comments", each with its text, to edit or
+remove. Comments stay in this browser, kept per ticket and plan commit; writing one sends no
+request, and another device does not see them.
+
+In the **Review** section, "Ergebnis zurückweisen: N Kommentare zitieren" (*Reject the result:
+quote my N comments*) fills the reject note: your own text stays on top, and the comments follow
+under the line `Comments on the changes:`, one `> path:line: text` each. Pressing it again
+replaces that block. The reject itself is unchanged: the same `ticket.reject` action, the same
+confirmation, the same send-back choices and the same 4 KiB note limit. A note over the limit is
+refused before anything is sent, naming the bytes to remove. Once a reject ends `done` the
+comments are cleared; a cancelled, refused or failed reject keeps them.
+
 While the ticket stays at stage `rejected` (decide later, a held planning lock, or a refused
 planner launch), the **Review** section keeps **Back to planner** and **Back to Leads**, each with
 its own confirmation. When the round's rework Bead exists but no Lead holds it (a full cap or a
