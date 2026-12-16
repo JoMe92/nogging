@@ -220,6 +220,25 @@ test('a code block has its copy row before the pre and copies exactly the code',
   assert.deepEqual(copied, ['make  test']);
 });
 
+test('TASK-AIJ-002: a long blank run in a heading or table separator parses in linear time', () => {
+  const timed = (text) => { const started = Date.now(); parseChatMarkdown(text); return Date.now() - started; };
+  assert.ok(timed('# a' + ' '.repeat(100000) + 'x') < 2000, 'heading with blanks');
+  assert.ok(timed('# a' + '\t'.repeat(100000) + 'x') < 2000, 'heading with tabs');
+  assert.ok(timed('| a |\n-' + ' '.repeat(100000) + 'x') < 2000, 'table separator with blanks');
+});
+
+test('TASK-AIJ-002: headings and table separators render as before', () => {
+  const head = (t) => parseChatMarkdown(t)[0];
+  assert.deepEqual(head('# Titel ##'), { type: 'heading', level: 1, text: 'Titel' });
+  assert.deepEqual(head('#  Titel  '), { type: 'heading', level: 1, text: 'Titel' });
+  assert.deepEqual(head('# a #b'), { type: 'heading', level: 1, text: 'a #b' });
+  assert.notEqual(head('###').type, 'heading');
+  assert.notEqual(head('####### x').type, 'heading');
+  assert.equal(head('| a | b |\n| :-- | --: |\n| 1 | 2 |').type, 'table');
+  assert.equal(head('| a | b |\n|  -  |   -   |').type, 'table');
+  assert.notEqual(head('| a |\n| - x |').type, 'table');
+});
+
 test('a pathological quote or pipe line stays bounded', () => {
   const started = Date.now();
   const deep = renderChatMarkdown('>'.repeat(20000) + ' tief\n' + '> x\n'.repeat(5000));

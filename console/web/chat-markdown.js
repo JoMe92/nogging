@@ -8,10 +8,26 @@ import { message as msg } from './messages.js';
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const BULLET = /^ {0,3}[-*+][ \t]+(.*)$/;
 const ORDERED = /^ {0,3}(\d{1,9})[.)][ \t]+(.*)$/;
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const HEADING_OPEN = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
+const isBlank = (c) => c === ' ' || c === '\t';
+/** TASK-AIJ-002: an ATX heading, matched in linear time; drops trailing blanks and a closing # run. */
+const HEADING = { exec(line) {
+  const open = HEADING_OPEN.exec(line);
+  if (!open) return null;
+  const rest = open[2];
+  let end = rest.length;
+  while (end > 0 && isBlank(rest[end - 1])) end -= 1;
+  let hashes = end;
+  while (hashes > 0 && rest[hashes - 1] === '#') hashes -= 1;
+  if (hashes < end && hashes > 0 && isBlank(rest[hashes - 1])) {
+    end = hashes;
+    while (end > 0 && isBlank(rest[end - 1])) end -= 1;
+  }
+  return [open[0], open[1], rest.slice(0, end)];
+} };
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
-const TABLE_SEPARATOR = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const TABLE_SEPARATOR = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$/;
 
 /** TASK-CPX-005: a table keeps at most this many columns and body rows; the rest stays paragraph text. */
 export const MAX_TABLE_COLUMNS = 12;
