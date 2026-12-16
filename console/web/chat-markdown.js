@@ -8,8 +8,40 @@ import { message as msg } from './messages.js';
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const BULLET = /^ {0,3}[-*+][ \t]+(.*)$/;
 const ORDERED = /^ {0,3}(\d{1,9})[.)][ \t]+(.*)$/;
+const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+const QUOTE = /^ {0,3}>[ \t]?(.*)$/;
+const TABLE_SEPARATOR = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
-/** Parse text into blocks: paragraph (lines), code (text), list (ordered, start, items). */
+/** TASK-CPX-005: a table keeps at most this many columns and body rows; the rest stays paragraph text. */
+export const MAX_TABLE_COLUMNS = 12;
+export const MAX_TABLE_ROWS = 100;
+
+/** Split a pipe-table row into cell texts at unescaped pipes; surplus cells join the last one. */
+export function tableCells(line) {
+  let row = line.trim();
+  if (row.startsWith('|')) row = row.slice(1);
+  if (row.endsWith('|') && !row.endsWith('\\|')) row = row.slice(0, -1);
+  const cells = [];
+  let cell = '';
+  for (let i = 0; i < row.length; i += 1) {
+    if (row[i] === '\\' && row[i + 1] === '|') { cell += '|'; i += 1; continue; }
+    if (row[i] === '|') { cells.push(cell.trim()); cell = ''; continue; }
+    cell += row[i];
+  }
+  cells.push(cell.trim());
+  if (cells.length > MAX_TABLE_COLUMNS) cells.splice(MAX_TABLE_COLUMNS - 1, Infinity, cells.slice(MAX_TABLE_COLUMNS - 1).join(' | '));
+  return cells;
+}
+
+/** A pipe row followed by a separator row with as many cells starts a table. */
+const isTableStart = (line, next) => line.includes('|') && next !== undefined && TABLE_SEPARATOR.test(next)
+  && tableCells(line).length === tableCells(next).length;
+
+/**
+ * Parse text into blocks: paragraph (lines), code (text), list (ordered, start, items),
+ * heading (level, text), rule, quote (lines) and table (head, rows).
+ */
 export function parseChatMarkdown(text) {
   const lines = String(text ?? '').split(/\r?\n/);
   const blocks = [];
@@ -19,6 +51,7 @@ export function parseChatMarkdown(text) {
   const endList = () => { list = null; };
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
+    if (blocks.at(-1)?.type === 'quote' && !QUOTE.test(line)) blocks.at(-1).open = false;
     const fence = FENCE.exec(line);
     if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
       endParagraph(); endList();
@@ -35,6 +68,30 @@ export function parseChatMarkdown(text) {
       continue;
     }
     if (!line.trim()) { endParagraph(); endList(); continue; }
+    const heading = HEADING.exec(line);
+    if (heading) { endParagraph(); endList(); blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] }); continue; }
+    if (RULE.test(line)) { endParagraph(); endList(); blocks.push({ type: 'rule' }); continue; }
+    const quote = QUOTE.exec(line);
+    if (quote) {
+      endParagraph(); endList();
+      const last = blocks.at(-1);
+      if (last?.type === 'quote' && last.open) last.lines.push(quote[1]);
+      else blocks.push({ type: 'quote', open: true, lines: [quote[1]] });
+      continue;
+    }
+    if (!paragraph && isTableStart(line, lines[i + 1])) {
+      endList();
+      const table = { type: 'table', head: tableCells(line), rows: [] };
+      let j = i + 2;
+      for (; j < lines.length && table.rows.length < MAX_TABLE_ROWS && lines[j].includes('|') && lines[j].trim(); j += 1) {
+        const cells = tableCells(lines[j]);
+        if (cells.length > table.head.length) cells.splice(table.head.length - 1, Infinity, cells.slice(table.head.length - 1).join(' | '));
+        table.rows.push(cells);
+      }
+      blocks.push(table);
+      i = j - 1;
+      continue;
+    }
     const bullet = BULLET.exec(line);
     const ordered = bullet ? null : ORDERED.exec(line);
     if (bullet || ordered) {
@@ -52,6 +109,7 @@ export function parseChatMarkdown(text) {
     if (!paragraph) { paragraph = { type: 'paragraph', lines: [] }; blocks.push(paragraph); }
     paragraph.lines.push(line);
   }
+  for (const block of blocks) delete block.open;
   return blocks;
 }
 
@@ -213,7 +271,17 @@ export function renderChatMarkdown(text, options = {}) {
   return el('div', { class: 'chat-message-text' }, ...parseChatMarkdown(text).map((block) => {
     if (block.type === 'code') {
       const code = el('code', null, block.text);
-      return el('div', { class: 'chat-code-block' }, el('pre', { class: 'chat-code' }, code), copyButton(code, block.text, options));
+      return el('div', { class: 'chat-code-block' }, el('div', { class: 'chat-code-bar' }, copyButton(code, block.text, options)),
+        el('pre', { class: 'chat-code' }, code));
+    }
+    if (block.type === 'heading') return el('p', { class: 'chat-heading-text', role: 'heading', 'aria-level': String(block.level) }, ...renderInline(parseInline(block.text), options));
+    if (block.type === 'rule') return el('hr', { class: 'chat-rule' });
+    if (block.type === 'quote') return el('blockquote', { class: 'chat-quote' }, ...renderLines(block.lines, options));
+    if (block.type === 'table') {
+      const width = block.head.length;
+      const row = (cells, tag) => el('tr', null, ...Array.from({ length: width }, (_, k) => el(tag, null, ...renderInline(parseInline(cells[k] ?? ''), options))));
+      return el('div', { class: 'chat-table-box' }, el('table', { class: 'chat-table' },
+        el('thead', null, row(block.head, 'th')), el('tbody', null, ...block.rows.map((cells) => row(cells, 'td')))));
     }
     if (block.type === 'list') {
       return el(block.ordered ? 'ol' : 'ul', { class: 'chat-list', start: block.ordered && block.start !== 1 ? block.start : null },
@@ -222,8 +290,6 @@ export function renderChatMarkdown(text, options = {}) {
     return el('p', null, ...renderLines(block.lines, options));
   }));
 }
-
-const HEADING = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 /**
  * Split a document into its ATX-heading sections (the plan reader, TASK-CAX-004): `[{heading,

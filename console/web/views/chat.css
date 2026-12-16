@@ -16,13 +16,27 @@
 .chat-messages { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
 .chat-message { min-width: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--surface); }
 .chat-message-text { margin: 0; overflow-wrap: anywhere; }
-.chat-message-text > p, .chat-message-text > .chat-list { margin: 0 0 var(--space-2); }
+.chat-message-text > p, .chat-message-text > .chat-list, .chat-message-text > .chat-quote,
+.chat-message-text > .chat-table-box { margin: 0 0 var(--space-2); }
+/* TASK-CPX-005: one heading style for every level, quotes, rules and a table that scrolls in its own box. */
+.chat-message-text > .chat-heading-text { margin: var(--space-3) 0 var(--space-1); font-weight: var(--weight-bold); }
+.chat-message-text > .chat-heading-text:first-child { margin-top: 0; }
+.chat-quote { padding-left: var(--space-3); border-left: 3px solid var(--border); color: var(--text-2); }
+.chat-rule { height: 0; margin: var(--space-3) 0; border: 0; border-top: 1px solid var(--border); }
+.chat-table-box { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.chat-table { border-collapse: collapse; overflow-wrap: normal; }
+.chat-table th, .chat-table td { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); text-align: left;
+  vertical-align: top; white-space: nowrap; }
+.chat-table th { font-weight: var(--weight-bold); background: var(--surface-2); }
 .chat-message-text > :last-child { margin-bottom: 0; }
 .chat-list { padding-left: var(--space-5); }
 .chat-code, .chat-code-inline { font-family: var(--font-mono); white-space: pre; overflow-wrap: normal; }
 .chat-code-inline { padding: 0 var(--space-1); border-radius: var(--radius-1); background: var(--surface-2); }
-.chat-code-block { display: flex; gap: var(--space-2); align-items: flex-start; margin: 0 0 var(--space-2); }
-.chat-code { flex: 1 1 auto; min-width: 0; margin: 0; padding: var(--space-2) var(--space-3); overflow-x: auto; border-radius: var(--radius-1);
+/* TASK-CPX-005: the code spans the message width; Kopieren sits in a small row above it. */
+.chat-code-block { display: grid; min-width: 0; margin: 0 0 var(--space-2); }
+.chat-code-bar { display: flex; justify-content: flex-end; }
+.chat-code-bar > .chat-copy { padding-block: 0; font-size: var(--type-2); }
+.chat-code { min-width: 0; margin: 0; padding: var(--space-2) var(--space-3); overflow-x: auto; border-radius: var(--radius-1);
   background: var(--surface-2); }
 .chat-code-command { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; }
 .chat-code-command > .chat-code-inline { overflow-x: auto; min-width: 0; }
