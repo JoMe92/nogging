@@ -2920,3 +2920,15 @@ test('TASK-CPY-004: a short transcript never reads an older page by scrolling', 
   readerScroll(panel.pane, 0);
   assert.equal(requested.length, 0);
 });
+
+test('TASK-CERCHAT-001: a compact notice is one status line with its retry; access states keep their full notice', async () => {
+  const { chatStateNotice } = await import('../web/chat-access.js');
+  let retried = 0;
+  const line = chatStateNotice('offline', { compact: true, onRetry: () => { retried += 1; } });
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.ok(String(line.className).includes('chat-state-compact'));
+  await click(findAll(line, hasCls('chat-state-action'))[0]);
+  assert.equal(retried, 1);
+  const login = chatStateNotice('login', { compact: true });
+  assert.ok(!String(login.className).includes('chat-state-compact'), 'a login refusal is never shrunk');
+});

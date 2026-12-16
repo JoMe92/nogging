@@ -82,9 +82,17 @@ const STATE_TEXT = Object.freeze({
  * @param {typeof CHAT_STATES[number]} state
  * @param {{onRetry?: () => void, detail?: string}} [options]
  */
-export function chatStateNotice(state, { onRetry, detail } = {}) {
+export function chatStateNotice(state, { onRetry, detail, compact = false } = {}) {
   const [kind, title, text] = STATE_TEXT[state] ?? STATE_TEXT.unavailable;
   const known = Object.hasOwn(STATE_TEXT, state) ? state : 'unavailable';
+  // TASK-CERCHAT-001: over a loaded transcript a transient read failure is one quiet line, never an
+  // alert box over the conversation; it clears itself once a read succeeds.
+  if (compact && chatRetryable(known)) {
+    return el('div', { class: 'chat-state chat-state-compact chat-state-' + known, 'data-chat-state': known, role: 'status' },
+      el('span', { class: 'chat-state-line' }, msg(title) + (detail ? ' – ' + String(detail) : '')),
+      onRetry ? button({ label: msg(known === 'stale' ? 'chat.staleAction' : 'chat.retry'), variant: 'quiet',
+        class: 'chat-state-action', on: { click: () => onRetry() } }) : null);
+  }
   const action = known === 'login' ? el('a', { class: 'ds-btn ds-btn-primary chat-state-action', href: '#/login' }, msg('chat.loginAction'))
     : known === 'enroll' ? el('a', { class: 'ds-btn ds-btn-secondary chat-state-action', href: '#/devices' }, msg('chat.enrollAction'))
       : chatRetryable(known) && onRetry ? button({ label: msg(known === 'stale' ? 'chat.staleAction' : 'chat.retry'),
