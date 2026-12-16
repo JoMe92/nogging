@@ -1,6 +1,6 @@
 // Why the owner cannot read or reply in Chat, and the safe next step (console-chat-ux Decision 2,
 // TASK-CCU-009). Pure helpers: they classify an answer the Console already gave and keep the
-// selected Chat route across a login. Nothing here changes login, cookies, step-up or a send check.
+// selected Chat route across a login. Nothing here changes login, cookies or a send check.
 import { parseRoute } from './router.js';
 import { el } from './dom.js';
 import { button, notice } from './components.js';
@@ -9,7 +9,7 @@ import { message as msg } from './messages.js';
 export const RETURN_KEY = 'nogging-console-return:v1';
 
 /** The access and read states the Chat view keeps apart. */
-export const CHAT_STATES = Object.freeze(['login', 'https-required', 'enroll', 'step-up', 'none', 'stale', 'offline', 'unavailable']);
+export const CHAT_STATES = Object.freeze(['login', 'https-required', 'enroll', 'none', 'stale', 'offline', 'unavailable']);
 
 /** Hosts that stay usable over plain HTTP: this machine only. */
 export function isLoopbackHost(hostname) {
@@ -30,9 +30,8 @@ export function needsHttps(location) {
  */
 export function chatAccessState({ status, code, offline } = {}) {
   if (offline) return 'offline';
-  if (code === 'login_required' || (status === 401 && code !== 'step_up_required' && code !== 'bad_code')) return 'login';
+  if (code === 'login_required' || (status === 401 && code !== 'bad_code')) return 'login';
   if (code === 'owner_required') return 'enroll';
-  if (code === 'step_up_required') return 'step-up';
   if (code === 'unknown_session' || code === 'transcript_missing' || status === 404) return 'none';
   if (code === 'bad_cursor') return 'stale';
   return 'unavailable';
@@ -69,7 +68,6 @@ const STATE_TEXT = Object.freeze({
   login: ['warning', 'chat.loginTitle', 'chat.loginText'],
   'https-required': ['warning', 'chat.httpsTitle', 'chat.httpsText'],
   enroll: ['warning', 'chat.enrollTitle', 'chat.enrollText'],
-  'step-up': ['warning', 'reply.stepUpTitle', 'reply.stepUpAgain'],
   none: ['info', 'chat.noneTitle', 'chat.noneText'],
   stale: ['warning', 'chat.staleTitle', 'chat.staleText'],
   offline: ['danger', 'chat.offlineTitle', 'chat.refreshOffline'],

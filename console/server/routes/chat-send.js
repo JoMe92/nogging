@@ -1,49 +1,36 @@
 // The orchestrator message routes (console-chat-send-and-voice Decision 2, TASK-CVS-002):
 //
-//   POST /api/v1/planner/chat-send/step-up   {code}   a fresh step-up grant for this session and device
 //   POST /api/v1/planner/chat-send/<session> {idempotency_key, text, confirmed, agent, conversation}
 //
 // They live under the planner path so that the enrolled device's owner cookie (Path=/api/v1/planner)
 // reaches them. server.js has checked the Host, the Origin (required on a POST), the JSON content
 // type, the body size and the login session. Here, in this order: the CSRF token, the enrolled
-// device, then for a send the idempotency key (a repeat returns the first result and sends nothing),
+// device, then the idempotency key (a repeat returns the first result and sends nothing),
 // and the body with its explicit confirmation. Since TASK-CCC-004 (console-chat-copyable-commands
 // Decision 5) a send needs no step-up grant: the valid login on an enrolled device plus the in-app
-// confirmation suffice. Dictation needs none either (TASK-CVD-001); the step-up endpoint has no consumer left. Nothing reaches nogg before every
+// confirmation suffice. Dictation needs none either (TASK-CVD-001), and since TASK-AIP-002 the Console
+// has no step-up grant at all: a body posted to the old `step-up` path is an ordinary send body and is
+// refused by its checks, so a login code in it is never redeemed. Nothing reaches nogg before every
 // check has passed.
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { createFailureLimiter, redeemLoginCode } from '../login-codes.js';
 import { secretsFor } from './actions.js';
 import { identityOf } from './planner.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
-import { sessionHash } from '../actions.js';
-import { appendChatAudit, createChatSender, createStepUps, deviceHash, parseSendBody } from '../chat-send.js';
+import { createChatSender, parseSendBody } from '../chat-send.js';
 
-const PATH = /^\/api\/v1\/planner\/chat-send\/(step-up|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
+const PATH = /^\/api\/v1\/planner\/chat-send\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
 const parts = new WeakMap();
 
-/** The step-ups, sender and limiter of one server (tests hand theirs in through deps). */
+/** The sender of one server (tests hand theirs in through deps). */
 export function chatSendFor(deps) {
   if (!parts.has(deps)) {
     const now = deps.now ?? Date.now;
     parts.set(deps, {
-      stepUps: deps.stepUps ?? createStepUps({ now }),
       sender: deps.chatSender ?? (deps.nogg && deps.stateDir ? createChatSender({ nogg: deps.nogg, stateDir: deps.stateDir, now }) : null),
-      limiter: deps.stepUpLimiter ?? createFailureLimiter({ max: 5, globalMax: 20, windowMs: 10 * 60_000, now }),
     });
   }
   return parts.get(deps);
-}
-
-function codeOf(body) {
-  try {
-    const doc = JSON.parse(body ? body.toString('utf8') : '');
-    return doc && typeof doc === 'object' && !Array.isArray(doc) && Object.keys(doc).length === 1 && typeof doc.code === 'string'
-      ? doc.code : null;
-  } catch {
-    return null;
-  }
 }
 
 export default {
@@ -53,7 +40,7 @@ export default {
   match(pathname) {
     const found = PATH.exec(pathname);
     if (!found) return null;
-    return found[1] === 'step-up' ? { kind: 'step-up' } : { kind: 'send', target: found[1] };
+    return { kind: 'send', target: found[1] };
   },
   /** @param {import('../server.js').RouteContext} ctx */
   async handle(ctx) {
@@ -78,28 +65,8 @@ export default {
       return refuse(503, 'send_unavailable', 'the enrolled devices cannot be read');
     }
     if (!identity) return refuse(403, 'owner_required', 'only an enrolled device sends a message; enrol or pair this device first');
-    const { stepUps, sender, limiter } = chatSendFor(ctx.deps);
+    const { sender } = chatSendFor(ctx.deps);
     const sessionId = ctx.session.id;
-    const now = ctx.deps.now ?? Date.now;
-
-    if (ctx.params.kind === 'step-up') {
-      const who = sessionHash(sessionId);
-      const wait = limiter.retryAfter(who);
-      if (wait > 0) {
-        const retryAfterS = Math.ceil(wait / 1000);
-        return refuse(429, 'too_many_attempts', `too many failed step-ups; try again in ${retryAfterS} s`, { 'Retry-After': String(retryAfterS) });
-      }
-      const code = codeOf(ctx.body);
-      if (code === null) return refuse(400, 'bad_request', 'a step-up takes {"code": "<code>"}');
-      if (!redeemLoginCode(ctx.deps.stateDir, code, { now })) {
-        limiter.fail(who);
-        audit(ctx, { act: 'chat-step-up', sessionHash: who, device: deviceHash(identity.device), outcome: 'bad_code' });
-        return refuse(401, 'bad_code', 'this code was used, has expired or was never issued; run `nogg console login` for a new one');
-      }
-      const grant = stepUps.issue({ sessionId, device: identity.device, origin });
-      audit(ctx, { act: 'chat-step-up', sessionHash: who, device: deviceHash(identity.device), outcome: 'granted' });
-      return ctx.sendJson(200, { step_up: grant.id, expires_at: new Date(grant.expiresAt).toISOString() }, { 'Cache-Control': 'no-store' });
-    }
 
     if (!sender) return refuse(503, 'send_unavailable', 'this Console cannot send messages');
     const request = parseSendBody(ctx.body);
@@ -116,11 +83,3 @@ export default {
     return ctx.sendJson(sent.status, sent.body, { 'Cache-Control': 'no-store' });
   },
 };
-
-function audit(ctx, entry) {
-  try {
-    (ctx.deps.chatAudit ?? ((line) => appendChatAudit(ctx.deps.stateDir, line, { now: ctx.deps.now ?? Date.now })))(entry);
-  } catch {
-    // an audit line that cannot be written does not grant anything; refusals stay refusals
-  }
-}

@@ -919,10 +919,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   **no per-message terminal-code step-up**: a valid, unexpired Console login on an enrolled,
   unrevoked device plus the explicit send tap suffice. Login expiry and device revocation stay
   the controls. Dictation follows the same rule (console-chat-voice-direct): no terminal code.
-  Every other privileged act keeps its step-up; a step-up redeems a fresh one-time code from
-  `nogg console login` for a grant that lives three minutes in the Console's memory, bound to the
-  session (by hash), the device and the Origin. A failed step-up counts against a per-session
-  limiter (five per ten minutes).
+  No Console act asks for a step-up: the Console keeps no step-up grant, and the only redemption
+  of a one-time code from `nogg console login` is the login itself.
 - **What.** Each message is confirmed by the owner's explicit tap on the send icon (Product
   Owner decision 2026-12-16; there is no separate confirm step): the exact text in the field, shown
   as text, is what is sent, and the recipient is the icon's accessible description. Nothing sends
@@ -953,7 +951,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   login session, the CSRF token, the exact Origin and an unambiguous owner cookie, all checked
   before any recognizer runs; no terminal step-up is asked for. One dictation runs at a time per
   Console; dictation and consent requests are each limited to 10 per login session (keyed by its
-  hash) and 30 per Console in 60 s, and one over the limit gets `429 too_many_dictations` with a
+  hash) and 30 per Console in 60 s, checked after the bounded body read and before any parse or
+  recognizer, and one over the limit gets `429 too_many_dictations` with a
   `Retry-After` without running a recognizer or issuing a consent; and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
@@ -978,8 +977,8 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
 Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
 in-app confirmation; the confirmation does not protect against a person holding that phone. Login
 expiry, device revocation (Devices, or `nogg console login --rotate`) and the text-free send audit
-are the mitigations; the same holds for dictation, which only fills a draft. A step-up code
-(for the remaining privileged acts) comes from the same login-code source as a login link. Create it
+are the mitigations; the same holds for dictation, which only fills a draft. A login code
+comes from `nogg console login`. Create it
 at your own terminal; a code the Orchestration Agent prints passes through its transcript (see
 above), and an agent that already runs as your user could reach the agent directly anyway. The
 gate protects against a stolen or left-open browser session and against cross-site requests,

@@ -5,9 +5,7 @@
 // Authority (console-chat-copyable-commands Decision 5, TASK-CCC-004). A send needs the valid login
 // session, the enrolled device's owner cookie, the CSRF token, the same Origin and the owner's explicit
 // in-app confirmation of this one message (`confirmed: true`); it no longer needs a terminal-code
-// step-up. The step-up grants below are no longer used by dictation either (TASK-CVD-001); the endpoint stays pending a follow-up.
-// A grant lives only in this process's memory, lasts STEP_UP_TTL_MS, is bound to the browser session
-// (by hash), the enrolled device and the request Origin.
+// step-up. Dictation needs none either (TASK-CVD-001), and the Console keeps no step-up grant (TASK-AIP-002).
 //
 // Sending. The single-use file grant of grants.js (0600, removed after the call) holds the target,
 // the length and SHA-256 of the text and the idempotency key, never the text. The text travels to nogg
@@ -16,17 +14,15 @@
 // attempts delivery once. A repeated idempotency key of the same session returns the first result and
 // never sends again. A transport that cannot acknowledge the message is `unverified`, never retried.
 //
-// Audit. One line per step-up and per send in `<state>/audit.jsonl`: time, session hash, a short
+// Audit. One line per send in `<state>/audit.jsonl`: time, session hash, a short
 // device id, the target, the outcome, the length and the SHA-256 of the text. Its fields are an
 // allow-list; there is no place for the text.
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { appendAuditLine } from './audit.js';
 import { removeGrant, writeGrant } from './grants.js';
 import { IDEMPOTENCY_KEY, SESSION_NAME, sessionHash } from './actions.js';
 import { hasHidden } from '../web/hidden-chars.js';
 
-export const STEP_UP_TTL_MS = 3 * 60_000;
-export const STEP_UP_MAX = 64;
 export const TEXT_MAX_BYTES = 4096;
 export const SEND_KEEP = 200;
 export const SEND_IDEMPOTENCY_MS = 10 * 60_000;
@@ -38,7 +34,6 @@ export const AGENTS = Object.freeze(['claude', 'codex']);
  */
 export const SEND_AGENTS = Object.freeze(['claude', 'codex', 'pi']);
 export const OUTCOMES = Object.freeze(['started', 'queued', 'unverified']);
-const STEP_UP_ID = /^[0-9a-f]{64}$/;
 const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 /** The first non-blank character switches Claude Code into shell (`!`) or slash-command (`/`) mode. */
 export const COMMAND_PREFIX = /^\s*[!/]/;
@@ -53,94 +48,6 @@ export function textDigest(text) {
 /** A short audit name of an enrolled device. */
 export function deviceHash(device) {
   return createHash('sha256').update(`nogg-console-device\0${device}`).digest('hex').slice(0, 16);
-}
-
-/**
- * The step-up grants of one Console process.
- * @param {{now?: () => number, ttlMs?: number}} [options]
- */
-export function createStepUps({ now = Date.now, ttlMs = STEP_UP_TTL_MS } = {}) {
-  /** @type {Map<string, {session: string, device: string, origin: string, expiresAt: number}>} */
-  const grants = new Map();
-  const prune = (at) => {
-    for (const [id, grant] of grants) if (grant.expiresAt <= at) grants.delete(id);
-  };
-  return {
-    /** Issue a grant for this session, device and origin; an older one of the same session is replaced. */
-    issue({ sessionId, device, origin }) {
-      const at = now();
-      prune(at);
-      const session = sessionHash(sessionId);
-      for (const [id, grant] of grants) if (grant.session === session) grants.delete(id);
-      while (grants.size >= STEP_UP_MAX) grants.delete(grants.keys().next().value);
-      const id = randomBytes(32).toString('hex');
-      const expiresAt = at + ttlMs;
-      grants.set(id, { session, device, origin, expiresAt });
-      return { id, expiresAt };
-    },
-    /**
-     * Consume a grant. Any presented, known grant is removed first, so a refused one is gone too.
-     * @returns {{ok: true} | {ok: false, reason: string}}
-     */
-    consume(id, { sessionId, device, origin }) {
-      const at = now();
-      if (typeof id !== 'string' || !STEP_UP_ID.test(id)) return { ok: false, reason: 'missing' };
-      const grant = grants.get(id);
-      grants.delete(id);
-      prune(at);
-      if (!grant) return { ok: false, reason: 'unknown' };
-      if (grant.expiresAt <= at) return { ok: false, reason: 'expired' };
-      if (!same(grant.session, sessionHash(sessionId))) return { ok: false, reason: 'wrong_session' };
-      if (!same(grant.device, String(device ?? ''))) return { ok: false, reason: 'wrong_device' };
-      if (!same(grant.origin, String(origin ?? ''))) return { ok: false, reason: 'wrong_origin' };
-      return { ok: true };
-    },
-    /**
-     * Check a grant without consuming it. Dictation no longer uses grants (TASK-CVD-001); this stays
-     * for any future step-up consumer bound to this session, device and origin.
-     * @returns {{ok: true} | {ok: false, reason: string}}
-     */
-    check(id, { sessionId, device, origin }) {
-      if (typeof id !== 'string' || !STEP_UP_ID.test(id)) return { ok: false, reason: 'missing' };
-      const grant = grants.get(id);
-      if (!grant) return { ok: false, reason: 'unknown' };
-      if (grant.expiresAt <= now()) return { ok: false, reason: 'expired' };
-      if (!same(grant.session, sessionHash(sessionId)) || !same(grant.device, String(device ?? ''))
-        || !same(grant.origin, String(origin ?? ''))) return { ok: false, reason: 'wrong_binding' };
-      return { ok: true };
-    },
-    /**
-     * Take a grant out for one dictation (SPEC-fmt6x): it is removed at once, so nothing else can
-     * use it while the utterance is recognized. A failed recognition hands the returned ticket to
-     * restore(); a successful one simply drops it.
-     * @returns {{ok: true, ticket: {id: string, grant: object}} | {ok: false, reason: string}}
-     */
-    take(id, who) {
-      const verdict = this.check(id, who);
-      if (!verdict.ok) return verdict;
-      const grant = grants.get(id);
-      grants.delete(id);
-      return { ok: true, ticket: { id, grant } };
-    },
-    /**
-     * Put a taken grant back after a failed dictation, unchanged TTL. Not when it has expired or a
-     * newer grant was issued for the same session meanwhile (one grant per session).
-     */
-    restore(ticket) {
-      if (!ticket || ticket.grant.expiresAt <= now() || grants.has(ticket.id)) return false;
-      for (const grant of grants.values()) if (grant.session === ticket.grant.session) return false;
-      if (grants.size >= STEP_UP_MAX) return false;
-      grants.set(ticket.id, ticket.grant);
-      return true;
-    },
-    get size() { return grants.size; },
-  };
-}
-
-function same(a, b) {
-  const left = Buffer.from(String(a));
-  const right = Buffer.from(String(b));
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 /**
@@ -186,11 +93,11 @@ function bad(message) {
 /**
  * Append one chat line to the audit: an allow-list of fields, never the text.
  * @param {string} stateDir
- * @param {{act: 'chat-step-up' | 'chat-send', sessionHash: string, device: string, target?: string | null,
+ * @param {{act: 'chat-send', sessionHash: string, device: string, target?: string | null,
  *          agent?: string | null, outcome: string, length?: number | null, digest?: string | null}} entry
  */
 export function appendChatAudit(stateDir, entry, { now = Date.now } = {}) {
-  if (entry.act !== 'chat-step-up' && entry.act !== 'chat-send') throw new Error(`not a chat act: ${entry.act}`);
+  if (entry.act !== 'chat-send') throw new Error(`not a chat act: ${entry.act}`);
   return appendAuditLine(stateDir, {
     at: new Date(now()).toISOString(),
     act: entry.act,

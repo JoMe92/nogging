@@ -372,8 +372,7 @@ composer, and no other page (a session detail, the planner chat) has one.
 
 1. The composer is ready when this browser has a valid Console login on an enrolled or paired
    device (see Devices). A chat send needs **no terminal code**: the per-message
-   step-up was removed for chat sends and for dictation. Every other privileged action keeps its
-   step-up.
+   step-up was removed for chat sends and for dictation, and no Console act asks for a step-up.
 2. Type the message: plain text, at most 4096 bytes. The clear control (**×**) empties the row.
    A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
    slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one

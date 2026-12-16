@@ -583,7 +583,10 @@ test('TASK-CCU-009: access and read states stay distinct, each with its own safe
   assert.equal(chatAccessState({ status: 401, code: 'login_required' }), 'login');
   assert.equal(chatAccessState({ status: 401 }), 'login');
   assert.equal(chatAccessState({ status: 403, code: 'owner_required' }), 'enroll');
-  assert.equal(chatAccessState({ status: 401, code: 'step_up_required' }), 'step-up');
+  // TASK-AIP-002: no server path answers step_up_required; a 401 without login_required is the login state.
+  assert.equal(chatAccessState({ status: 401, code: 'step_up_required' }), 'login');
+  assert.equal(chatAccessState({ status: 403, code: 'step_up_required' }), 'unavailable');
+  assert.ok(!CHAT_STATES.includes('step-up'));
   assert.equal(chatAccessState({ status: 404, code: 'unknown_session' }), 'none');
   assert.equal(chatAccessState({ status: 503, code: 'transcript_missing' }), 'none');
   assert.equal(chatAccessState({ status: 400, code: 'bad_cursor' }), 'stale');
@@ -2214,7 +2217,10 @@ test('TASK-CPX-001: the German and English catalogs hold the placeholder', async
     assert.equal(typeof CATALOGS.de[key], 'string', `de ${key}`);
     assert.equal(typeof CATALOGS.en[key], 'string', `en ${key}`);
   }
-  // TASK-CVD-001: the dictation code prompt's texts are gone.
+  // TASK-CVD-001: the dictation code prompt's texts are gone; TASK-AIP-002: no step-up text is left at all.
+  for (const lang of ['de', 'en']) {
+    assert.deepEqual(Object.keys(CATALOGS[lang]).filter((key) => /step.?up/i.test(key)), [], `${lang}: no step-up key`);
+  }
   for (const key of ['reply.voiceUnlock', 'reply.stepUpHint', 'reply.codeLabel', 'reply.stepUp', 'reply.badCode', 'reply.stepUpFailed', 'voice.failed.step_up_required']) {
     assert.equal(CATALOGS.de[key], undefined, `de ${key}`);
     assert.equal(CATALOGS.en[key], undefined, `en ${key}`);
