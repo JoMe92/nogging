@@ -53,3 +53,10 @@ test('ports from 0 to 65535', () => {
   assert.throws(() => parsePort('65536'), UsageError);
   assert.throws(() => parsePort(' 80'), UsageError);
 });
+
+test('only serve starts a reader; login and the service actions read without one', async () => {
+  const { readerFor } = await import('../bin/nogg-console.js');
+  assert.deepEqual(readerFor('serve'), {});
+  assert.deepEqual(readerFor('login'), { reader: null });
+  assert.deepEqual(readerFor('service'), { reader: null });
+});

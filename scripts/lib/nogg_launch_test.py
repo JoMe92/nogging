@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 from unittest import mock
 
@@ -893,6 +894,27 @@ class ReaderTests(unittest.TestCase):
         else:
             self.fail("the sleeping process outlived the read")
 
+    def test_a_read_whose_output_closed_holds_no_other_read_and_ends_at_its_deadline(self):
+        import json
+        self.write_script('import os, sys, time\n'
+                          'if sys.argv[2] == "sessions":\n    os.close(1)\n    time.sleep(30)\n'
+                          'elif sys.argv[2] == "usage":\n    os.close(1)\n    time.sleep(0.3)\n    os._exit(3)\n'
+                          'print("ok")\n')
+        proc = self.start()
+        line = json.dumps({"id": 1, "argv": ["api", "sessions"], "deadline_ms": 1500, "max_bytes": 100}).encode()
+        proc.stdin.write(line + b"\n")
+        proc.stdin.flush()
+        time.sleep(0.3)
+        started = time.monotonic()
+        header, out = self.ask(proc, ["api", "version"], ident=2)
+        self.assertEqual((header["id"], header["status"], out), (2, 0, b"ok\n"))
+        self.assertLess(time.monotonic() - started, 1.0, "the closed-output read held the other")
+        header = json.loads(proc.stdout.readline())
+        self.assertEqual((header["id"], header["error"]), (1, "timeout"))
+        self.assertLess(time.monotonic() - started, 3.0)
+        header, _ = self.ask(proc, ["api", "usage"], ident=3)
+        self.assertEqual((header["id"], header["status"], header["error"]), (3, 3, None))
+
     def test_a_restricted_environment_refuses_to_start_a_reader(self):
         for env in ({"NOGG_SESSION_AUTHORITY": "restricted"}, {"CODEX_SANDBOX": "seatbelt"}):
             proc = self.start(env)
@@ -907,10 +929,6 @@ class ReaderTests(unittest.TestCase):
         source = (Path(self.LAUNCHER).parents[2] / "console" / "server" / "nogg-client.js").read_text()
         verbs = set(re.findall(r"'([a-z-]+)'", re.search(r"export const API_VERBS = Object.freeze\(\[(.*?)\]", source).group(1)))
         self.assertEqual(nogg_reader.READ_VERBS, verbs - {"caller", "watch"})
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class ReaderUnitTests(unittest.TestCase):
@@ -967,6 +985,36 @@ class ReaderUnitTests(unittest.TestCase):
         self.assertIn(os.path.join(os.path.realpath(self.dir), "lib", "good.py"), codes)
         self.assertFalse(any(p.endswith(("bad.py", "_test.py")) for p in codes))
 
+    def test_any_library_compile_failure_leaves_that_module_to_the_child(self):
+        Path(self.dir, "lib", "good.py").write_text("X = 1\n")
+        Path(self.dir, "lib", "deep.py").write_text("X = 1\n")
+        reader, _ = self.reader(os.fork)
+        real = compile
+        for error in (RecursionError, MemoryError):
+            def failing(source, path, *args, **kwargs):
+                if path.endswith("deep.py"):
+                    raise error("too deep")
+                return real(source, path, *args, **kwargs)
+            with unittest.mock.patch("builtins.compile", failing):
+                reader.modules = {}
+                codes = reader.library()
+            self.assertIn(os.path.join(self.dir, "lib", "good.py"), codes)
+            self.assertFalse(any(p.endswith("deep.py") for p in codes))
+
+    def test_a_script_compile_failure_refuses_that_read_only(self):
+        import json
+        reader, out = self.reader(lambda: (_ for _ in ()).throw(OSError(11, "no fork")))
+        real = compile
+        def failing(source, path, *args, **kwargs):
+            raise RecursionError("too deep")
+        with unittest.mock.patch("builtins.compile", failing):
+            reader.fork(1, ["api", "version"], time.monotonic() + 10, 100)
+        header = json.loads(os.read(out, 65536).split(b"\n")[0])
+        self.assertEqual((header["id"], header["error"]), (1, "refused"))
+        self.assertIsNone(reader.code)
+        reader.fork(2, ["api", "version"], time.monotonic() + 10, 100)
+        self.assertIsNotNone(reader.code, "the next read compiles the script again")
+
     def test_the_group_is_signalled_while_the_exited_child_is_unreaped(self):
         import subprocess
         reader, _ = self.reader(os.fork)
@@ -982,3 +1030,7 @@ class ReaderUnitTests(unittest.TestCase):
         self.assertEqual(seen, ["Z"])
         self.assertFalse(os.path.exists(f"/proc/{proc.pid}/stat") and
                          Path(f"/proc/{proc.pid}/stat").read_text().split(")")[-1].split()[0] == "Z")
+
+
+if __name__ == "__main__":
+    unittest.main()
