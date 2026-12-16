@@ -27,6 +27,7 @@ import * as service from '../server/service.js';
 import { tailscaleDisable, tailscaleEnable, tailscaleStatus } from '../server/tailscale-serve.js';
 import { NotBuilt } from '../server/not-built.js';
 import { sweepVoiceTemp } from '../server/chat-voice.js';
+import { notificationsEnabled } from '../server/notifications/config.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const WEB_DIR = join(HERE, '..', 'web');
@@ -248,6 +249,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     identity, startedVersion: version?.nogging_version ?? null,
     readVersion: () => nogg.call('version', [], { anyVersion: true }), readAssets: () => loadAssets(WEB_DIR),
   });
+  const canonicalRoot = isAbsolute(version?.root ?? '') ? version.root : root;
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
@@ -256,7 +258,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     assets,
     sessionCheck: auth,
     // The planner binds its private state to the canonical root `nogg api version` names.
-    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: isAbsolute(version?.root ?? '') ? version.root : root },
+    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: canonicalRoot, notifications: notificationsEnabled(canonicalRoot) },
   });
   let bound;
   try {

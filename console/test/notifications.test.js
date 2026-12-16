@@ -5,10 +5,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createPublicKey, verify } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createConsoleServer } from '../server/server.js';
+import { csrfToken } from '../server/csrf.js';
+import plannerRoute from '../server/routes/planner.js';
+import notificationsRoute, { notifierFor } from '../server/routes/notifications.js';
 import { allowedEndpoint, loadVapid, pushHeaders, sendPush } from '../server/notifications/push.js';
 import { DEVICE_GAP_MS, READ_MS, createNotifier, summaryOf } from '../server/notifications/notifier.js';
 import { notificationsEnabled } from '../server/notifications/config.js';
@@ -16,6 +20,7 @@ import { notificationsEnabled } from '../server/notifications/config.js';
 const NOW = Date.parse('2026-12-16T12:00:00Z');
 const FCM = 'https://fcm.googleapis.com/fcm/send/device-one';
 const MOZ = 'https://updates.push.services.mozilla.com/wpush/v2/device-two';
+const SECRET = Buffer.alloc(32, 7);
 const cleanups = [];
 after(() => {
   for (const fn of cleanups.splice(0)) fn();
@@ -154,3 +159,143 @@ test('console.notifications is on only when it is literally true', () => {
   assert.equal(notificationsEnabled(root), true);
 });
 
+// --- medium: the routes on a real server ------------------------------------------------------------
+
+async function startServer(where, { notifications = true, push = stubPushService(), items = [row('SPEC-a')] } = {}) {
+  const sessionCheck = {
+    check: (req) => (req.headers['x-test-session']
+      ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
+      : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
+  };
+  const attention = { list: items, current: async () => ({ at: NOW, data: { items: attention.list }, stale: false, error: null }), snapshot: () => null };
+  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, now: () => NOW, notifications, pushRequest: push.request, attentionSource: attention };
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [notificationsRoute, plannerRoute], deps });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  return { port, deps, push, attention };
+}
+
+function device(port, session) {
+  let cookie = null;
+  const origin = `http://127.0.0.1:${port}`;
+  const answers = [];
+  const call = async (method, path, body) => {
+    const headers = { 'x-test-session': session };
+    if (cookie) headers.cookie = cookie;
+    if (method === 'POST') Object.assign(headers, { origin, 'content-type': 'application/json', 'x-nogg-csrf': csrfToken(SECRET, session) });
+    const answer = await fetch(`${origin}${path}`, { method, headers, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
+    const set = answer.headers.get('set-cookie');
+    if (set) {
+      const [pair] = set.split(';');
+      cookie = pair.endsWith('=') ? null : pair;
+    }
+    const text = await answer.text();
+    answers.push(text);
+    return { status: answer.status, body: JSON.parse(text) };
+  };
+  return { get: (path) => call('GET', path), post: (path, body) => call('POST', path, body), answers };
+}
+
+const N = '/api/v1/planner/owner/notifications';
+
+test('with the setting off every route answers `unavailable` and no request leaves the host', async () => {
+  const where = project();
+  const push = stubPushService();
+  const { port, deps } = await startServer(where, { notifications: false, push });
+  const laptop = device(port, 'session-laptop');
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', {})).status, 201);
+  for (const [method, path] of [['GET', N], ['GET', `${N}/summary`], ['POST', `${N}/subscribe`], ['POST', `${N}/unsubscribe`]]) {
+    const answer = method === 'GET' ? await laptop.get(path) : await laptop.post(path, { endpoint: FCM, kind: 'all' });
+    assert.equal(answer.status, 503, path);
+    assert.equal(answer.body.error.code, 'unavailable');
+  }
+  assert.equal(existsSync(join(where.stateDir, 'notifications')), false, 'no key is made');
+  assert.equal(push.calls.length, 0);
+  assert.equal(notificationsRoute.start(deps)(), undefined, 'start makes no notifier');
+  assert.equal(push.calls.length, 0);
+});
+
+test('a subscription is stored per device, refused for a foreign endpoint, and needs the owner checks', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  assert.equal((await laptop.get(N)).body.error.code, 'owner_required', 'a login alone subscribes nothing');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: 'http://fcm.googleapis.com/x', kind: 'all' })).body.error.code, 'endpoint_refused');
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: 'https://10.0.0.1/x', kind: 'all' })).body.error.code, 'endpoint_refused');
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'everything' })).status, 400);
+  assert.deepEqual((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'needs_you' })).body, { subscribed: true, kind: 'needs_you' });
+  const status = (await laptop.get(N)).body;
+  assert.equal(status.subscribed, true);
+  assert.match(status.public_key, /^[A-Za-z0-9_-]{87}$/);
+  assert.deepEqual((await laptop.get(`${N}/summary`)).body, { needs_you: 1, info: 0 });
+  // Without the CSRF token nothing changes.
+  const raw = await fetch(`http://127.0.0.1:${port}${N}/unsubscribe`, { method: 'POST', headers: { 'x-test-session': 'session-laptop', origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' });
+  assert.equal(raw.status, 403);
+  assert.equal((await laptop.post(`${N}/unsubscribe`, {})).body.subscribed, false);
+  assert.equal((await laptop.get(N)).body.subscribed, false);
+});
+
+test('a stub push service answering 410 removes the subscription', async () => {
+  const where = project();
+  const push = stubPushService((url) => (url === FCM ? 410 : 201));
+  const { port, deps, attention } = await startServer(where, { push });
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'all' });
+  let now = NOW;
+  const notifier = notifierFor({ ...deps, now: () => now });
+  await notifier.tick();
+  attention.list = [...attention.list, row('SPEC-new')];
+  now += READ_MS;
+  assert.equal((await notifier.tick()).sent, 1);
+  assert.equal(push.calls.length, 1);
+  assert.equal(push.calls[0].body.length, 0);
+  assert.equal((await laptop.get(N)).body.subscribed, false, 'dropped after 410');
+});
+
+test('revoking a device deletes its subscription', async () => {
+  const where = project();
+  const { port } = await startServer(where);
+  const laptop = device(port, 'session-laptop');
+  const phone = device(port, 'session-phone');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  const { code } = (await laptop.post('/api/v1/planner/owner/pair-code', {})).body;
+  const paired = await phone.post('/api/v1/planner/owner/pair', { code });
+  assert.equal(paired.status, 201);
+  await phone.post(`${N}/subscribe`, { endpoint: MOZ, kind: 'all' });
+  const pushDir = () => readdirSync(join(where.stateDir, 'planner', 'owners')).flatMap((owner) => {
+    const dir = join(where.stateDir, 'planner', 'owners', owner, 'push');
+    return existsSync(dir) ? readdirSync(dir) : [];
+  });
+  assert.deepEqual(pushDir(), [`${paired.body.device}.json`]);
+  assert.equal((await laptop.post(`/api/v1/planner/owner/devices/${paired.body.device}/revoke`, {})).status, 200);
+  assert.deepEqual(pushDir(), []);
+});
+
+test('the key file is created with mode 0600 and never appears in an answer or the audit', async () => {
+  const where = project();
+  const { port, deps } = await startServer(where);
+  notificationsRoute.start(deps)();
+  const path = join(where.stateDir, 'notifications', 'vapid.json');
+  // eslint-disable-next-line no-bitwise
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  // eslint-disable-next-line no-bitwise
+  assert.equal(statSync(join(where.stateDir, 'notifications')).mode & 0o777, 0o700);
+  const { d } = JSON.parse(readFileSync(path, 'utf8'));
+  const laptop = device(port, 'session-laptop');
+  await laptop.post('/api/v1/planner/owner/enrol', {});
+  await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'all' });
+  await laptop.get(N);
+  await laptop.get(`${N}/summary`);
+  await laptop.post(`${N}/unsubscribe`, {});
+  const audit = join(where.stateDir, 'planner', 'audit.jsonl');
+  const seen = [...laptop.answers, existsSync(audit) ? readFileSync(audit, 'utf8') : ''].join('\n');
+  assert.equal(seen.includes(d), false);
+  assert.equal(seen.includes('secret title'), false, 'no row text either');
+  // A second start reuses the key; a key file others may read is refused.
+  assert.equal(loadVapid(where.stateDir).publicKey, (await laptop.get(N)).body.public_key);
+  const { chmodSync } = await import('node:fs');
+  chmodSync(path, 0o644);
+  assert.throws(() => loadVapid(where.stateDir), /private/);
+});
