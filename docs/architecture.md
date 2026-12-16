@@ -86,6 +86,18 @@ directory outside a work tree, a Git 2.30 that echoes `--path-format`), the
 individual questions run as before, so every refusal keeps its message. The
 web request library is imported only where the GitHub App request is made.
 
+Some commands live in library modules beside `scripts/nogg`, which loads each
+only when its command runs, so every other command compiles less:
+`scripts/lib/worktree_cli.py` (`worktree`, `pr`), `scripts/lib/testing_cli.py`
+(`test`, `run-quiet`), `scripts/lib/ceremony_cli.py` (`ceremony`) and
+`scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
+the host diagnostics only the doctor runs). A module reaches `scripts/nogg`'s
+helpers through a host object that looks each name up when it is used, so the
+configuration, `ROOT` and a test's replacement apply. Diagnostics another
+command also uses stay in `scripts/nogg`. Without its module a command is
+absent or, for `doctor`, fails naming the module; every other command still
+runs.
+
 The Console's reader is the one long-lived use of the launcher
 (`nogg_launch.py --reader scripts/nogg`, `scripts/lib/nogg_reader.py`). It
 compiles `scripts/nogg` from source once, keeps only the code object, and for
