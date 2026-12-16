@@ -384,11 +384,17 @@ registerView('board', {
       paint(first || changed || !bar.contains(document.activeElement));
     };
     // The badge reads never hold the cards back: they repaint the columns when they arrive.
+    // Each poll's extra reads carry a sequence number: an answer older than the last one applied
+    // (a success or a failure) is dropped, so a slow older read never overwrites newer facts.
+    let extrasAsked = 0;
+    let extrasApplied = 0;
     function readExtras() {
+      const seq = ++extrasAsked;
       const dataOf = (result) => (result && !result.failure ? result.body?.data ?? null : null);
       Promise.all(['/api/v1/roadmap', '/api/v1/sessions', '/api/v1/delivery'].map((path) => readJson(path).catch(() => null)))
         .then(([roadmap, sessions, delivery]) => {
-          if (closed) return;
+          if (closed || seq <= extrasApplied) return;
+          extrasApplied = seq;
           extras = { roadmap: dataOf(roadmap), sessions: dataOf(sessions), delivery: dataOf(delivery) };
           paintColumns();
         });

@@ -623,14 +623,28 @@ registerView('ticket', {
     let shown = null;
     let liveState = null;
     let live = null;
-    // Only the release section follows the live stream; the rest of the view stays as read.
+    // The release section and the "Nächster Schritt" card follow the live stream, since both
+    // read the live state; the rest of the view stays as read.
+    const disableIfActing = (node) => {
+      // A redraw during an action keeps its controls disabled until the action ends.
+      if (acting) node.querySelectorAll?.('button[data-action]').forEach((control) => { control.disabled = true; });
+    };
     const redrawRelease = () => {
+      if (!shown) return;
+      const card = body.querySelector?.('[data-next-card]');
+      if (card) {
+        const nextCard = nextStepCard(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept,
+          onSendBack: sendBack, liveState });
+        if (nextCard) {
+          card.replaceWith(nextCard);
+          disableIfActing(nextCard);
+        }
+      }
       const current = body.querySelector?.('[data-release]');
-      if (!current || !shown) return;
+      if (!current) return;
       const next = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
       current.replaceWith(next);
-      // A redraw during an action keeps its control disabled until the action ends.
-      if (acting) next.querySelectorAll?.('button[data-action]').forEach((node) => { node.disabled = true; });
+      disableIfActing(next);
     };
     const follow = () => {
       if (live || closed || !shown?.plan?.change) return;
