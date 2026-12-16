@@ -107,6 +107,7 @@
   --measure: 40rem;
   --rail-width: 216px;
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
   --bottom-bar: calc(var(--target) + var(--space-2) + var(--safe-bottom));
   --z-bar: 20;
   --z-scrim: 30;
