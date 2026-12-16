@@ -2512,3 +2512,21 @@ test('TASK-AIK-001: the history hands out one frozen ordered list that keeps its
   history.resume({ messages: [m(80)], cursor: 80 });
   assert.deepEqual(history.messages.map((x) => x.cursor), [30, 40, 50, 80]);
 });
+
+test('a chat read whose source throws and one whose read rejects answer the same error', async () => {
+  const answer = async (call, name) => {
+    const sent = [];
+    await chatRoute.handle({ params: { name }, req: { url: '/api/v1/chat/' + name },
+      deps: { nogg: { call } }, sendJson: (status, body, headers) => sent.push({ status, body, headers }) });
+    return sent;
+  };
+  for (const code of ['unknown_session', 'bad_cursor', 'transcript_missing', 'strange_code']) {
+    const failure = () => Object.assign(new Error('x'), { code });
+    const thrown = await answer(() => { throw failure(); }, 'throws-' + code);
+    const rejected = await answer(async () => { throw failure(); }, 'rejects-' + code);
+    assert.equal(thrown.length, 1);
+    assert.deepEqual(thrown, rejected);
+    assert.equal(thrown[0].status, code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503);
+    assert.equal(thrown[0].body.error.code, code === 'strange_code' ? 'source_error' : code);
+  }
+});
