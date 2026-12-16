@@ -148,8 +148,12 @@ def clean_text(raw: bytes, src: DiffSources) -> str:
     return CONTROL.sub("", src.scrub_secrets(src.redact(text)))
 
 
+# A file name is one line: a tab or line break in it becomes "?", so it can never start a new line.
+LINE_BREAK = re.compile(r"[\t\n\r\v\f\x85\u2028\u2029]")
+
+
 def _label(value: Any, src: DiffSources) -> str:
-    return CONTROL.sub("", src.scrub_secrets(src.redact(str(value))))[:1024]
+    return CONTROL.sub("", LINE_BREAK.sub("?", src.scrub_secrets(src.redact(str(value)))))[:1024]
 
 
 def diff_data(bead: Any, src: DiffSources) -> dict[str, Any]:

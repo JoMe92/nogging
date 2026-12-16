@@ -11,6 +11,8 @@ export const MAX_TEXT = 2000;
 /** The line that opens the quoted block; a second prefill replaces the block under it. */
 export const QUOTE_HEADING = 'Comments on the changes:';
 
+import { oneLine } from './diff-reader.js';
+
 const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 const defaultStorage = () => {
@@ -24,7 +26,9 @@ const defaultStorage = () => {
 /** The storage key of one ticket's comments at one plan commit, or null for a malformed id. */
 export function storageKey(ticketId, planCommit) {
   if (typeof ticketId !== 'string' || !ID.test(ticketId)) return null;
-  const commit = typeof planCommit === 'string' && /^[0-9a-f]{7,64}$/.test(planCommit) ? planCommit : 'none';
+  // Without a plan commit there is no key: the changes page and the ticket page agree on none.
+  if (typeof planCommit !== 'string' || !/^[0-9a-f]{7,64}$/.test(planCommit)) return null;
+  const commit = planCommit;
   return `${STORAGE_PREFIX}.${ticketId}.${commit}`;
 }
 
@@ -55,7 +59,7 @@ export function numberLines(lines) {
 }
 
 /** The `path:line` reference of a comment. */
-export const commentRef = (comment) => `${comment.path}:${comment.line}`;
+export const commentRef = (comment) => `${oneLine(String(comment.path))}:${comment.line}`;
 
 const clean = (value) => String(value ?? '').replace(/\r\n?/g, '\n').slice(0, MAX_TEXT);
 
@@ -65,7 +69,7 @@ function commentOf(value) {
   if (typeof value.path !== 'string' || !value.path || value.path.length > 1024) return null;
   if (!Number.isInteger(value.line) || value.line < 0) return null;
   const text = clean(value.text);
-  return text.trim() ? { path: value.path, line: value.line, text } : null;
+  return text.trim() ? { path: oneLine(value.path), line: value.line, text } : null;
 }
 
 /** The comments in order of path, then line. */
@@ -121,8 +125,14 @@ export const clearsComments = (rejectEnd) => rejectEnd?.state === 'done';
  */
 export function quoteComments(note, comments) {
   const text = String(note ?? '');
-  const at = text.indexOf(QUOTE_HEADING);
-  const own = (at >= 0 ? text.slice(0, at) : text).replace(/\s+$/, '');
+  // Only a final block is replaced: the heading on a line of its own, then quoted lines to the end.
+  const lines = text.split('\n');
+  let at = lines.length;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i] === QUOTE_HEADING) { at = i; break; }
+    if (!lines[i].startsWith('>')) break;
+  }
+  const own = lines.slice(0, at).join('\n').replace(/\s+$/, '');
   if (!comments?.length) return own;
   const quoted = sortComments(comments).map((comment) => {
     const [first, ...more] = comment.text.split('\n');

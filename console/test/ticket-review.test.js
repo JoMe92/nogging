@@ -186,7 +186,7 @@ test('the accept dialog says it signs nothing', () => {
 test('the reject note limit and its counter', () => {
   assert.deepEqual(noteFacts(''), { count: '0 / 4096 bytes', problem: 'A rejection needs a note.', ready: false });
   assert.deepEqual(noteFacts('é'.repeat(2048)), { count: '4096 / 4096 bytes', problem: '', ready: true });
-  assert.equal(noteFacts('é'.repeat(2048) + 'x').problem, 'A note is at most 4096 bytes; remove 1 bytes before sending.');
+  assert.equal(noteFacts('é'.repeat(2048) + 'x').problem, 'A note is at most 4096 bytes; remove 1 byte before sending.');
   assert.equal(noteFacts('bell\x07').ready, false);
   assert.equal(noteFacts('zero\u200bwidth').ready, false);
   assert.equal(noteFacts('tab\tand\nline').ready, true);

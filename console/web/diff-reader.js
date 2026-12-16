@@ -34,6 +34,9 @@ export const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u
 /** A string without those characters. */
 export const stripInvisible = (value) => value.replace(INVISIBLE, '');
 
+/** A file name as one line: a tab or line break becomes "?". */
+export const oneLine = (value) => value.replace(/[\t\n\r\v\f\u0085\u2028\u2029]/g, '?');
+
 const count = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
 const text = (value, max = 4096) => (typeof value === 'string' ? stripInvisible(value).slice(0, max) : '');
 
@@ -58,8 +61,8 @@ function fileModel(file, index) {
   const lines = body ? body.replace(/\n$/, '').split('\n').map((line) => ({ cls: lineClass(line), text: line })) : [];
   return {
     id: `diff-file-${index}`,
-    path: text(file?.path, 1024),
-    oldPath: status === 'renamed' && typeof file?.old_path === 'string' ? text(file.old_path, 1024) : null,
+    path: oneLine(text(file?.path, 1024)),
+    oldPath: status === 'renamed' && typeof file?.old_path === 'string' ? oneLine(text(file.old_path, 1024)) : null,
     status, statusLabel: message(`changes.status.${status}`), counts,
     binary, hidden, truncated: file?.truncated === true,
     note: binary ? message('changes.binary') : hidden ? message('changes.hidden') : null,
