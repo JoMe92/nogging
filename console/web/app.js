@@ -13,6 +13,7 @@ import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
 import { message } from './messages.js';
 import { bindConnection, registerWorker } from './offline.js';
+import { buildNotificationControl, notificationApi } from './notifications.js';
 
 const THEME_LABELS = { system: message('nav.theme.system'), light: message('nav.theme.light'), dark: message('nav.theme.dark') };
 
@@ -42,8 +43,17 @@ function boot() {
     el('span', { class: 'brand-name' }, 'Nogging Console'));
   const main = el('main', { id: 'view', class: 'app-main', tabindex: '-1' });
   const desktop = window.matchMedia(`(min-width: ${DESKTOP_MIN_WIDTH}px)`);
+  // Mehr: the notification opt-in of this device (TASK-CAX-008).
+  const notifications = buildNotificationControl({
+    api: notificationApi((url, init) => fetch(url, init)),
+    env: {
+      supported: 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window,
+      registration: () => navigator.serviceWorker.ready,
+      permission: () => Notification.requestPermission(),
+    },
+  });
   const shell = buildShell({
-    brand, themeButton, moreThemeButton, main,
+    brand, themeButton, moreThemeButton, main, moreExtras: [notifications.node],
     env: {
       desktop: () => desktop.matches,
       phone: () => window.matchMedia('(max-width: 767px)').matches,
@@ -65,6 +75,10 @@ function boot() {
     if (route.view !== 'login') {
       attentionFeed.start();
       ticketsFeed.start();
+      if (!notifications.started) {
+        notifications.started = true;
+        notifications.render();
+      }
       dismissals.sync();
     }
     if (route.view === 'dashboard') dashboardFeed.start();

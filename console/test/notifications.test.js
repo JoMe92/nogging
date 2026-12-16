@@ -290,3 +290,83 @@ test('the key file is created with mode 0600 and never appears in an answer or t
   assert.throws(() => loadVapid(where.stateDir), /private/);
 });
 
+// --- small: the worker's push handler and the Mehr control ----------------------------------------
+
+import { runInNewContext } from 'node:vm';
+import { loadAssets } from '../server/assets.js';
+import { stampBuild } from '../server/build-info.js';
+import { find, findAll, textOf } from './helpers/fake-dom.js';
+import { buildNotificationControl, stateOf } from '../web/notifications.js';
+
+const WEB_DIR = new URL('../web/', import.meta.url).pathname;
+
+/** The stamped sw.js in a sandbox whose fetch answers `answer`; records what it shows and opens. */
+function pushWorker(answer) {
+  const assets = loadAssets(WEB_DIR);
+  stampBuild(assets);
+  const listeners = {};
+  const shown = [];
+  const opened = [];
+  const fetched = [];
+  const self = {
+    location: { origin: 'http://127.0.0.1:8080' },
+    addEventListener: (type, fn) => { listeners[type] = fn; },
+    registration: { showNotification: async (title, options) => { shown.push({ title, options }); } },
+    clients: { matchAll: async () => [], openWindow: async (url) => { opened.push(url); } },
+  };
+  runInNewContext(assets.get('/sw.js').body.toString('utf8'), { self, URL, Promise, fetch: async (url, init) => { fetched.push([url, init]); return answer(); } });
+  const fire = async (type, extra = {}) => {
+    let waited = null;
+    listeners[type]({ ...extra, waitUntil: (p) => { waited = p; } });
+    await waited;
+  };
+  return { fire, shown, opened, fetched };
+}
+
+test('a push shows a German count from the counts-only summary, or the generic text, and never an action', async () => {
+  const ok = (body) => async () => ({ ok: true, json: async () => body });
+  let worker = pushWorker(ok({ needs_you: 3, info: 2 }));
+  await worker.fire('push', { data: null });
+  assert.equal(worker.shown[0].title, 'Wartet auf dich: 3');
+  assert.equal(worker.shown[0].options.actions, undefined, 'no action buttons');
+  assert.deepEqual(worker.fetched[0][0], '/api/v1/planner/owner/notifications/summary');
+  worker = pushWorker(ok({ needs_you: 0, info: 2 }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging');
+  worker = pushWorker(async () => { throw new TypeError('offline'); });
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging', 'unreachable: the generic text');
+  worker = pushWorker(async () => ({ ok: false, json: async () => ({}) }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, 'Neuigkeiten in Nogging', 'login expired: the generic text');
+  let closed = 0;
+  await worker.fire('notificationclick', { notification: { close: () => { closed += 1; } }, action: '' });
+  assert.equal(closed, 1);
+  assert.deepEqual(worker.opened, ['/#/inbox'], 'a tap opens the waiting list');
+});
+
+test('Mehr offers the choice only on an enrolled device with notifications on', async () => {
+  assert.deepEqual(stateOf({ status: 503, body: { error: { code: 'unavailable' } } }), { state: 'off' });
+  assert.deepEqual(stateOf({ status: 403, body: { error: { code: 'owner_required' } } }), { state: 'enrol' });
+  assert.deepEqual(stateOf({ status: 200, body: { public_key: 'AQ', subscribed: true, kind: 'all' } }), { state: 'ready', choice: 'all', key: 'AQ' });
+  const env = { supported: true, permission: async () => 'granted', registration: async () => registration };
+  const posted = [];
+  const registration = { pushManager: { getSubscription: async () => null, subscribe: async (options) => ({ endpoint: FCM, options }) } };
+  let status = { status: 503, body: { error: { code: 'unavailable' } } };
+  const api = { status: async () => status, post: async (path, body) => { posted.push([path, body]); return { status: 200, body: {} }; } };
+  const control = buildNotificationControl({ api, env });
+  await control.render();
+  assert.match(textOf(control.node), /aus \(console\.notifications\)/);
+  assert.equal(find(control.node, (n) => n.tag === 'select'), null);
+  status = { status: 403, body: { error: { code: 'owner_required' } } };
+  await control.render();
+  assert.match(textOf(control.node), /zuerst unter Ideen an/);
+  status = { status: 200, body: { public_key: Buffer.alloc(65, 4).toString('base64url'), subscribed: false, kind: null } };
+  await control.render();
+  const select = find(control.node, (n) => n.tag === 'select');
+  assert.deepEqual(findAll(select, (n) => n.tag === 'option').map(textOf), ['Aus', 'Braucht dich', 'Braucht dich und Info']);
+  select.value = 'needs_you';
+  await select.listeners.change[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you' }]], 'only the endpoint and the kind go to the Console');
+});
