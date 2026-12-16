@@ -2,7 +2,7 @@
 // TASK-CVS-003).
 //
 // Local first. The owner's phone captures one utterance only after an explicit Dictate action and
-// hands it, as 16 kHz mono 16-bit PCM inside the step-up-protected composer, to this Console. The
+// hands it, as 16 kHz mono 16-bit PCM inside the composer of a logged-in, enrolled owner, to this Console. The
 // Console runs the operator's configured local German recognizer once per utterance (not a streaming
 // recognizer: the whole recorded utterance is recognized after Stop): the audio is
 // written to a private temporary directory (0700, the file 0600), the recognizer reads it, and the
@@ -107,14 +107,14 @@ export function voiceStatus(config) {
 
 /**
  * The fields of a dictation request, or a refusal.
- * @returns {{ok: true, stepUp: string, audio: Buffer, via: 'local' | 'cloud', consent: string | null}
+ * @returns {{ok: true, audio: Buffer, via: 'local' | 'cloud', consent: string | null}
  *         | {ok: false, status: number, code: string, message: string}}
  */
 export function parseVoiceBody(body) {
   let doc;
   try { doc = JSON.parse(body ? body.toString('utf8') : ''); } catch { return bad('dictation takes a JSON object'); }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('dictation takes a JSON object');
-  const allowed = ['step_up', 'audio', 'via', 'consent'];
+  const allowed = ['audio', 'via', 'consent'];
   if (Object.keys(doc).some((key) => !allowed.includes(key))) return bad(`dictation takes only ${allowed.join(', ')}`);
   if (doc.via !== 'local' && doc.via !== 'cloud') return bad('via is local or cloud');
   if (doc.via === 'local' && doc.consent !== undefined) return bad('local dictation takes no consent');
@@ -124,7 +124,7 @@ export function parseVoiceBody(body) {
   const audio = Buffer.from(doc.audio, 'base64');
   if (audio.length > MAX_AUDIO_BYTES) return { ok: false, status: 413, code: 'too_long', message: `one utterance lasts at most ${MAX_SECONDS} s` };
   if (audio.length % 2 !== 0) return bad('audio is base64 16 kHz mono 16-bit PCM');
-  return { ok: true, stepUp: typeof doc.step_up === 'string' ? doc.step_up : '', audio, via: doc.via,
+  return { ok: true, audio, via: doc.via,
     consent: typeof doc.consent === 'string' ? doc.consent : null };
 }
 
@@ -227,9 +227,9 @@ export function parseConsentBody(body) {
   let doc;
   try { doc = JSON.parse(body ? body.toString('utf8') : ''); } catch { return bad('a consent takes a JSON object'); }
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('a consent takes a JSON object');
-  if (Object.keys(doc).some((k) => !['step_up', 'provider'].includes(k))) return bad('a consent takes only step_up, provider');
+  if (Object.keys(doc).some((k) => k !== 'provider')) return bad('a consent takes only provider');
   if (typeof doc.provider !== 'string' || !doc.provider) return bad('a consent names the provider');
-  return { ok: true, stepUp: typeof doc.step_up === 'string' ? doc.step_up : '', provider: doc.provider };
+  return { ok: true, provider: doc.provider };
 }
 
 /**

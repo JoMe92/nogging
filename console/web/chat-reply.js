@@ -1,11 +1,11 @@
 // Replying to the recorded orchestrator, Planner or Lead from the chat view (console-chat-send-and-voice Decision 2,
-// TASK-CVS-002; console-agent-chat Decision 2, TASK-CAG-002). The transcript stays read-only; this flow sits below it and has four steps:
+// TASK-CVS-002; console-agent-chat Decision 2, TASK-CAG-002). The transcript stays read-only; this flow sits below it and has these steps:
 //
 //   compose  one compact row at once (TASK-CPX-001): a text field that grows with its text to a
 //            bounded height, a 44 px send control, dictation as an icon when offered, and the byte
 //            counter only near the limit; no Reply step, no heading, no visible label or hint
-//   step-up  the owner pastes a fresh code (or link) from `nogg console login`; the Console answers
-//            with a short grant bound to this browser session, device and origin
+//   dictate  the microphone sits in the row: a logged-in owner on an enrolled device dictates
+//            into the draft directly, without a terminal code (TASK-CVD-001); dictation never sends
 //   send     the explicit tap on the send icon IS the owner's confirmation (PO decision 2026-12-16):
 //            it posts at once with `confirmed: true`; the field stays editable at all times, and a
 //            second tap while a send is in flight posts nothing
@@ -14,7 +14,7 @@
 //
 // TASK-CCU-006: the flow lives in the chat dock, which stays at the edge of the chat view while the
 // transcript scrolls. `data-reply-state` names the step: `ready` (the composer row, also
-// after a send, with its result above the row), `step-up`. Focus follows the step, and the composer stays above an open phone keyboard.
+// after a send, with its result above the row). Focus follows the step, and the composer stays above an open phone keyboard.
 //
 // The send tap is the explicit confirmation of this one message. The draft lives only in this
 // page's memory: it is never written to storage, and it is cleared after a send. After an unverified
@@ -22,15 +22,13 @@
 // flow's memory only and is dropped with the page or by a later started or queued send. Every browser
 // facility is passed in, so the flow is testable without a browser.
 import { el, clear } from './dom.js';
-import { button, field, notice, textarea, input } from './components.js';
+import { button, notice, textarea } from './components.js';
 import { message as msg } from './messages.js';
 import { createDictateControl } from './chat-voice.js';
-import { chatAccessState, chatStateNotice } from './chat-access.js';
 
 export const REPLY_MAX_BYTES = 4096;
 /** The byte counter shows only from this many bytes on (TASK-CPX-001). */
 export const REPLY_COUNTER_FROM = REPLY_MAX_BYTES - 512;
-const CODE = /^[A-Za-z0-9_-]{43}$/;
 
 /**
  * The dock's composer before the first read names the conversation (TASK-CPY-001): the field and the
@@ -46,15 +44,6 @@ export function inactiveComposer() {
 /** One short line for a conversation that cannot be answered from here (a Pi orchestrator, a specialist). */
 export function noReplyLine() {
   return el('p', { class: 'ds-hint chat-reply-none' }, msg('reply.cannotAnswer'));
-}
-
-/** The code in what the owner pasted: a bare code, or a login link with `#login=<code>`. */
-export function stepUpCodeFrom(value) {
-  const text = String(value ?? '').trim();
-  if (CODE.test(text)) return text;
-  const at = text.lastIndexOf('#login=');
-  const code = at >= 0 ? text.slice(at + '#login='.length) : '';
-  return CODE.test(code) ? code : null;
 }
 
 export const byteLength = (text) => new TextEncoder().encode(String(text ?? '')).length;
@@ -80,7 +69,6 @@ export function resultText(answer) {
  */
 export function createReplyFlow({ target, identity, deps }) {
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
-  let stepUp = null;
   let draft = '';
   let drawn = 0;
   let sending = false;
@@ -118,55 +106,12 @@ export function createReplyFlow({ target, identity, deps }) {
 
   /** The composer row again, with an optional result above it; focus only when asked (not on first draw). */
   function idle(note = null, { refocus = false, blur = false } = {}) {
-    // A dictation grant covers one recognized utterance; a send or cancel drops it too.
-    stepUp = null;
     return openComposer(note, { refocus, blur });
   }
 
   // TASK-AIG-003: the composer is drawn at once; the dictation slot fills when its one status read answers.
   function openComposer(note = null, { refocus = true, blur = false } = {}) {
     return showComposer(deps.media ? voiceStatus() : null, note, { refocus, blur });
-  }
-
-  /** Dictation's step-up; on success it returns to the composer with the draft and the microphone. */
-  function showStepUp() {
-    clear(node);
-    node.setAttribute('data-reply-state', 'step-up');
-    const code = input({ autocomplete: 'one-time-code', spellcheck: 'false', class: 'chat-reply-code' });
-    const problem = el('p', { class: 'ds-problem', role: 'alert' });
-    const access = el('div', { class: 'chat-reply-access' });
-    const confirmButton = button({ label: msg('reply.stepUp'), variant: 'primary', class: 'chat-reply-step-up' });
-    confirmButton.addEventListener('click', async () => {
-      const value = stepUpCodeFrom(code.value);
-      if (!value) { problem.textContent = msg('reply.badCode'); return; }
-      confirmButton.setAttribute('disabled', '');
-      try {
-        const answer = await post('/api/v1/planner/chat-send/step-up', { code: value });
-        code.value = '';
-        if (answer.status !== 200 || typeof answer.body.step_up !== 'string') {
-          const state = chatAccessState({ status: answer.status, code: answer.body?.error?.code });
-          // An unenrolled device or an ended login needs the owner elsewhere, not another code.
-          if (state === 'enroll' || state === 'login') {
-            problem.textContent = '';
-            clear(access);
-            access.appendChild(chatStateNotice(state));
-          } else problem.textContent = answer.body?.error?.message ?? msg('reply.stepUpFailed');
-          return;
-        }
-        stepUp = answer.body.step_up;
-        await openComposer();
-      } catch {
-        problem.textContent = msg('reply.stepUpFailed');
-      } finally {
-        confirmButton.removeAttribute('disabled');
-      }
-    });
-    node.append(el('h2', null, msg('reply.stepUpTitle')), el('p', { class: 'ds-hint' }, msg('reply.stepUpHint')),
-      field({ id: 'chat-reply-code', label: msg('reply.codeLabel'), control: code }), problem, access,
-      el('div', { class: 'chat-reply-actions' }, confirmButton,
-        button({ label: msg('reply.cancel'), variant: 'quiet', on: { click: () => openComposer() } })));
-    code.addEventListener('focus', () => reveal(code));
-    focus(code);
   }
 
   /** What dictation offers, or null: then the composer is typed-only. */
@@ -213,22 +158,17 @@ export function createReplyFlow({ target, identity, deps }) {
     text.addEventListener('input', count);
     text.addEventListener('focus', () => reveal(text));
     count();
-    // Dictation keeps its step-up: without a grant the composer offers a way to get one, not a microphone.
-    const unlockButton = () => button({ label: '\u{1F3A4}', variant: 'quiet', class: 'chat-reply-voice-unlock',
-      'aria-label': msg('reply.voiceUnlock'), title: msg('reply.voiceUnlock'),
-      on: { click: () => { count(); showStepUp(); } } });
-    // Once the server spent the grant, swap the microphone for the step-up in place; the draft stays.
     const voiceSlot = el('div', { class: 'chat-reply-voice' });
-    const spent = () => { stepUp = null; clear(voiceSlot); voiceSlot.append(unlockButton(), dictate.live); };
     let dictate = null;
     let known = voice && typeof voice.then === 'function' ? null : voice;
     const fill = (status) => {
       known = status;
       if (!status) { clear(voiceSlot); return; }
-      dictate = stepUp ? createDictateControl({ stepUp: () => stepUp, getDraft: () => text.value ?? '', post, status,
-        setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm }, onSpent: spent }) : null;
+      // TASK-CVD-001: the microphone is offered directly; the server checks login, device, CSRF and origin.
+      dictate = createDictateControl({ getDraft: () => text.value ?? '', post, status,
+        setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } });
       clear(voiceSlot);
-      voiceSlot.append(dictate ? dictate.node : unlockButton());
+      voiceSlot.append(dictate.node);
     };
     sendButton.addEventListener('click', async () => {
       count();
@@ -304,5 +244,5 @@ export function createReplyFlow({ target, identity, deps }) {
   }
 
   openComposer(null, { refocus: false });
-  return { node, get draft() { return draft; }, get kept() { return kept; }, get stepUp() { return stepUp; }, get state() { return node.getAttribute('data-reply-state'); } };
+  return { node, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
 }

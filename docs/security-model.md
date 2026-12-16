@@ -918,10 +918,11 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   enrolled or paired device. A chat send needs
   **no per-message terminal-code step-up**: a valid, unexpired Console login on an enrolled,
   unrevoked device plus the explicit send tap suffice. Login expiry and device revocation stay
-  the controls. Every other privileged act keeps its step-up; dictation still redeems a fresh
-  one-time code from `nogg console login` for a grant that lives three minutes in the Console's
-  memory, bound to the session (by hash), the device and the Origin. A failed step-up counts
-  against a per-session limiter (five per ten minutes).
+  the controls. Dictation follows the same rule (console-chat-voice-direct): no terminal code.
+  Every other privileged act keeps its step-up; a step-up redeems a fresh one-time code from
+  `nogg console login` for a grant that lives three minutes in the Console's memory, bound to the
+  session (by hash), the device and the Origin. A failed step-up counts against a per-session
+  limiter (five per ten minutes).
 - **What.** Each message is confirmed by the owner's explicit tap on the send icon (Product
   Owner decision 2026-12-16; there is no separate confirm step): the exact text in the field, shown
   as text, is what is sent, and the recipient is the icon's accessible description. Nothing sends
@@ -947,23 +948,34 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   text exists on the host only in the memory of the two processes for the duration of the call
   and in the agent's own conversation, which is its purpose. The
   browser keeps the draft only in page memory.
-- **Dictation.** The microphone opens only on an explicit Dictate inside the composer, which
-  is offered only after a step-up; a dictation request needs the CSRF token, Origin, enrolled
-  device and live step-up grant, taken server-side before recognition (so no consent or cloud request can
-  use it meanwhile), kept spent on success and put back only after a failure: one step-up
-  dictates one utterance, and a client that keeps the grant id cannot reuse it. The utterance goes to a
+- **Dictation.** The microphone opens only on an explicit Dictate inside the composer of a
+  logged-in owner on an enrolled, unrevoked device. A dictation or consent request needs the
+  login session, the CSRF token, the exact Origin and an unambiguous owner cookie, all checked
+  before any recognizer runs; no terminal step-up is asked for. One dictation runs at a time per
+  Console, and one utterance is at most 30 s (960 KB of PCM). The utterance goes to a
   local recognizer the operator configured, only when its model is already on the host (never
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
   audited or stored. Recognition produces draft text only; the send keeps its own explicit send tap.
   A cloud provider exists only with a recorded Product Owner enablement and then needs the
-  owner's consent naming that provider, per utterance; without both no audio leaves the host. See
+  owner's in-app consent naming that provider, per utterance: a one-use nonce bound to the session,
+  device, Origin and provider; a declined, missing, replayed, expired or mismatched consent sends
+  no audio, and a failed local recognition never falls back to the cloud on its own. See
   [Console › Dictating a message](console.md#dictating-a-message).
+
+  Residual risk of dictation: the cloud consent is an in-app confirmation plus a one-use server
+  nonce bound to the session, device, Origin and provider, so anything that holds this browser's
+  session, CSRF token and device cookie (a stolen or left-open session, a malicious script on the
+  Console origin) could mint a consent and send one utterance to the provider without the owner's
+  tap. Cloud recognition stays off unless the Product Owner enables a provider, which is the main
+  mitigation. Dictation has no per-device or per-session rate limit: the bounds are single flight
+  (one recognition at a time per Console) and the 30 s / 960 KB cap per utterance.
 
 Residual risk: an unlocked phone with a valid enrolled-device login can send messages after the
 in-app confirmation; the confirmation does not protect against a person holding that phone. Login
 expiry, device revocation (Devices, or `nogg console login --rotate`) and the text-free send audit
-are the mitigations. The dictation step-up code comes from the same login-code source as a login link. Create it
+are the mitigations; the same holds for dictation, which only fills a draft. A step-up code
+(for the remaining privileged acts) comes from the same login-code source as a login link. Create it
 at your own terminal; a code the Orchestration Agent prints passes through its transcript (see
 above), and an agent that already runs as your user could reach the agent directly anyway. The
 gate protects against a stolen or left-open browser session and against cross-site requests,

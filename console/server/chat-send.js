@@ -5,7 +5,7 @@
 // Authority (console-chat-copyable-commands Decision 5, TASK-CCC-004). A send needs the valid login
 // session, the enrolled device's owner cookie, the CSRF token, the same Origin and the owner's explicit
 // in-app confirmation of this one message (`confirmed: true`); it no longer needs a terminal-code
-// step-up. The step-up grants below remain for the other privileged acts that use them (dictation).
+// step-up. The step-up grants below are no longer used by dictation either (TASK-CVD-001); the endpoint stays pending a follow-up.
 // A grant lives only in this process's memory, lasts STEP_UP_TTL_MS, is bound to the browser session
 // (by hash), the enrolled device and the request Origin.
 //
@@ -96,8 +96,8 @@ export function createStepUps({ now = Date.now, ttlMs = STEP_UP_TTL_MS } = {}) {
       return { ok: true };
     },
     /**
-     * Check a grant without consuming it: dictation into the composer (TASK-CVS-003) needs the
-     * live step-up of this session, device and origin; a successful transcription then consumes it.
+     * Check a grant without consuming it. Dictation no longer uses grants (TASK-CVD-001); this stays
+     * for any future step-up consumer bound to this session, device and origin.
      * @returns {{ok: true} | {ok: false, reason: string}}
      */
     check(id, { sessionId, device, origin }) {
