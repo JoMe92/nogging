@@ -874,6 +874,21 @@ off `node:https`.
 - **No act.** A notification has no action button and the notifier only reads the attention read;
   it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
 
+### The sender shown in a Console chat
+
+The sender a chat row shows is a trust signal: **Du** must mean the owner wrote it. `nogg api chat`
+decides it on the host, in one classifier the Claude, Codex and Pi adapters share
+(`scripts/lib/console_api_chat.py`). An assistant row is always the agent and is never
+reclassified. A user-role row is `system` only in these exact shapes: Claude's own `isMeta` or
+`isCompactSummary` flag set to true; text that starts (after blanks) with a Nogging delivery
+`[nogg ` or an injected instruction block (`# AGENTS.md instructions`, `<environment_context>`,
+`<user_instructions>`); or text that is nothing but closed harness tags (`<system-reminder>`,
+`<task-notification>`, `<command-…>`, `<local-command-…>`). Every other user-role row stays
+`owner`. So no agent-written row can be shown as the owner, and a line of the owner's that merely
+mentions `[nogg` or a tag mid-text is not folded away. A system row is redacted, bounded and
+cleaned exactly like any other row, and the view folds it to one line that expands on tap, so it
+stays readable. The view accepts only `owner`, `agent` and `system` and drops any other sender.
+
 ### Orchestrator messages from the Console
 
 A Console message is an agent instruction, so it has its own gates (the

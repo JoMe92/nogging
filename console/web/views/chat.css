@@ -79,6 +79,15 @@
 .chat-message-owner .chat-message-meta { justify-content: flex-end; color: inherit; }
 .chat-message-owner .chat-message-meta .chat-message-sender { color: inherit; }
 .chat-message-time.is-unavailable { font-style: italic; }
+/* TASK-CPX-003: a machine-made row is one quiet folded line that expands on tap; never an owner bubble. */
+.chat-message-system { justify-self: stretch; font-size: var(--type-1); color: var(--text-2); }
+.chat-system-toggle { display: flex; gap: var(--space-2); align-items: baseline; width: 100%; min-height: 44px; padding: var(--space-1) 0;
+  background: none; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.chat-system-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.chat-system-label { flex: none; font-weight: var(--weight-bold); }
+.chat-system-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-system-body { padding: var(--space-1) var(--space-2); border-inline-start: 2px solid var(--border, currentColor); overflow-wrap: anywhere; }
+.chat-system-body[hidden] { display: none; }
 .chat-unread-marker { font-weight: var(--weight-bold); color: var(--text); border-block-color: var(--accent); }
 .chat-unread-marker { display: grid; justify-items: center; gap: var(--space-1); }
 .chat-unread-divider { display: block; width: 100%; padding-block: var(--space-1); border-block: 1px solid var(--accent); text-align: center; }

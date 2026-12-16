@@ -925,7 +925,7 @@ test('TASK-CCU-004: the history model orders by cursor, suppresses duplicates an
   const history = createChatHistory();
   history.snapshot({ messages: [{ cursor: 30, sender: 'agent', text: 'c' }, { cursor: 10, sender: 'owner', text: 'a' }], cursor: 30, older: 5 });
   history.resume({ messages: [{ cursor: 30, sender: 'agent', text: 'c' }, { cursor: 40, sender: 'agent', text: 'd' },
-    { cursor: -1, sender: 'agent', text: 'bad' }, { cursor: 1.5, sender: 'agent', text: 'bad' }, { cursor: 50, sender: 'system', text: 'bad' }], cursor: 40 });
+    { cursor: -1, sender: 'agent', text: 'bad' }, { cursor: 1.5, sender: 'agent', text: 'bad' }, { cursor: 50, sender: 'admin', text: 'bad' }], cursor: 40 });
   history.resume({ messages: [{ cursor: 40, sender: 'agent', text: 'd' }, { cursor: 20, sender: 'owner', text: 'late' }], cursor: 40 });
   assert.deepEqual(history.messages.map((m) => m.text), ['a', 'c', 'd'], 'a resume never inserts below its cursor or twice');
   history.page(null, { page: true, older: null, messages: [{ cursor: 5, sender: 'owner', text: 'zero' }, { cursor: 10, sender: 'owner', text: 'a' },
@@ -2167,4 +2167,37 @@ test('TASK-CPX-002: new messages below count on the latest control until it is u
     assert.equal(textOf(findAll(latest, hasCls('chat-jump-count'))[0]), '');
     assert.equal(latest.getAttribute('aria-label'), 'Zur neuesten Nachricht');
   } finally { restore(); }
+});
+
+test('TASK-CPX-003: a system row is folded, expands on tap, is never the owner and never unread', async () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 10, isPhone: () => false });
+  const messages = [{ cursor: 10, sender: 'owner', text: 'hello' },
+    { cursor: 20, sender: 'system', text: '[nogg wake] SPEC-abc is ready\nsecond line' },
+    { cursor: 30, sender: 'system', text: '<system-reminder>x</system-reminder>' }];
+  panel.apply({ identity, messages, latest: messages[2], cursor: 30, floor: 10 });
+  const rows = findAll(panel.node, hasCls('chat-message-system'));
+  assert.equal(rows.length, 2);
+  assert.equal(findAll(panel.node, hasCls('chat-message-owner')).length, 1, 'system rows are never owner bubbles');
+  assert.equal(findAll(panel.node, hasCls('chat-unread-marker')).length, 0, 'an unread run of system rows shows no divider');
+  assert.doesNotMatch(textOf(panel.node), /ungelesen/);
+  assert.match(textOf(rows[0]), /Nogging/);
+  assert.match(textOf(rows[1]), /System/);
+  const body = findAll(rows[0], hasCls('chat-system-body'))[0];
+  assert.equal(body.getAttribute('hidden'), '', 'folded at first');
+  const toggle = findAll(rows[0], hasCls('chat-system-toggle'))[0];
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  for (const listener of toggle.listeners.click ?? []) await listener({});
+  const open = findAll(panel.node, hasCls('chat-message-system'))[0];
+  assert.equal(findAll(open, hasCls('chat-system-body'))[0].getAttribute('hidden'), null, 'expanded on tap');
+  assert.equal(findAll(open, hasCls('chat-system-toggle'))[0].getAttribute('aria-expanded'), 'true');
+  assert.match(textOf(open), /second line/, 'the folded row stays readable');
+});
+
+test('TASK-CPX-003: chat history keeps owner, agent and system and drops any other sender', () => {
+  const kept = ['owner', 'agent', 'system', 'admin'];
+  const panel = createChatPanel({ identity: { session: 's', agent: 'codex', conversation: 'c' }, readCursor: 0 });
+  panel.apply({ messages: kept.map((sender, i) => ({ cursor: i + 1, sender, text: sender })), cursor: 4 });
+  assert.equal(findAll(panel.node, (node) => node.getAttribute?.('data-message-cursor') !== null && node.getAttribute?.('data-message-cursor') !== undefined).length, 3);
+  assert.doesNotMatch(textOf(panel.node), /admin/);
 });

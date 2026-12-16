@@ -1246,3 +1246,45 @@ assert reader.wait(timeout=30) == 0
 PY
 )
 echo "ok   - nogg api through the Console reader: same bytes as direct calls, a config edit is seen"
+
+# TASK-CPX-003: `nogg api chat` names a Nogging delivery `system` and the owner's own line `owner`.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT|XDG_CACHE_HOME) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cchat.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/repo/scripts" "$work/home"
+  cp "$here/nogg" "$work/repo/scripts/nogg"
+  cp "$here/../package.json" "$work/repo/package.json"
+  ln -s "$here/lib" "$work/repo/scripts/lib"
+  mkdir -p "$work/repo/.nogging"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/repo/.nogging/config.json" tmux
+  python3 - "$work" <<'PY'
+import json, re, sys
+from pathlib import Path
+work = Path(sys.argv[1]); repo = work / "repo"
+ident = "123e4567-e89b-42d3-a456-426614174000"
+record = {"name": "nogg-orchestrator-claude", "role": "orchestrator", "agent": "claude",
+          "working_dir": str(repo), "claude_session_id": ident}
+records = repo / ".nogging" / "state" / "sessions"
+records.mkdir(parents=True)
+(records / "nogg-orchestrator-claude.json").write_text(json.dumps(record))
+project = work / "home" / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(repo))
+project.mkdir(parents=True)
+rows = [{"type": "user", "message": {"role": "user", "content": "[nogg wake] SPEC-abc is ready"}},
+        {"type": "user", "message": {"role": "user", "content": "please check the build"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}]
+(project / f"{ident}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+PY
+  out="$(cd "$work/repo" && HOME="$work/home" NOGGING_ROOT="$work/repo" ./scripts/nogg api chat nogg-orchestrator-claude </dev/null)"
+  python3 - "$out" <<'PY'
+import json, sys
+data = json.loads(sys.argv[1])["data"]
+assert [(m["sender"], m["text"]) for m in data["messages"]] == [
+    ("system", "[nogg wake] SPEC-abc is ready"), ("owner", "please check the build"), ("agent", "ok")], data
+PY
+)
+echo "ok   - nogg api chat: a delivery is system, the owner's line is owner"

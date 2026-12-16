@@ -284,6 +284,18 @@ or a return to the page reads at once and restores the 3-second pace. Browsers a
 session and cursor at the same moment share one read on the Console. The named chat route remains
 available for links from sessions and external bookmarks.
 
+### Who a row is from
+
+Each row names its sender: **Du** (the owner), the agent, or **System**. A user-role row the
+runtime or Nogging made rather than the owner is a system row: a Nogging delivery (text starting
+`[nogg `, labelled **Nogging**), a row Claude marks as meta or as a compaction summary, a row that
+holds only harness tags (`<system-reminder>`, `<task-notification>`, `<command-…>`,
+`<local-command-…>`), or an injected instruction block (`# AGENTS.md instructions`,
+`<environment_context>`, `<user_instructions>`). A system row shows as one folded line, its label
+and first line; a tap expands the full text, so nothing is hidden for good. It is never drawn as
+the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
+own row is never reclassified.
+
 ### Markdown and copying code
 
 Message text renders a small Markdown subset: paragraphs, line breaks, inline code, fenced code
