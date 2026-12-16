@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Early Claude tool signal; supervised execution also has an OS mount fence.
+# Isolated (-I -B): no module from the working directory or PYTHONPATH; any failure blocks.
 root="${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 helper="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/openspec_guard.py"
-python3 -B -c '
-import json, sys
+python3 -I -B -c '
+import sys
 try:
+    import json
     payload=json.load(sys.stdin)
     target=payload.get("tool_input",{}).get("file_path")
     if not target: sys.exit(0)
