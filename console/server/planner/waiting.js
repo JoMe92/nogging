@@ -82,7 +82,8 @@ export function createWaiting(state, { now = Date.now } = {}) {
     list,
     /**
      * Upsert one dismissal (until null) or deferral; it becomes the newest entry. `live` is the set
-     * of row keys of the waiting list built from the reads the Console holds, or null without one.
+     * of row keys of the waiting list built from the reads the Console holds, or null without one;
+     * a function returning it is called only when the record passes its bound.
      */
     put(owner, { key, revision, until } = {}, { live = null } = {}) {
       const nowMs = now();
@@ -93,6 +94,7 @@ export function createWaiting(state, { now = Date.now } = {}) {
       const over = () => entries.length > MAX_ENTRIES || sizeOf(entries) > MAX_BYTES;
       // Expired deferrals leave first, then entries naming no live row (oldest first), then the oldest.
       if (over()) entries = entries.filter((e) => e === entry || e.until === null || !(Date.parse(e.until) <= nowMs));
+      if (over() && typeof live === 'function') live = live();
       if (over() && live instanceof Set) {
         const drop = new Set();
         let count = entries.length;

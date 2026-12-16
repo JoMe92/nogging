@@ -153,3 +153,31 @@ test('the live keys of a dismissal come from held answers and start no read', as
   assert.ok(keys instanceof Set);
   assert.equal(reads, 0);
 });
+
+// ---- TASK-AID-006: the live keys are built only when the record passes its bound -------------
+test('a dismissal into a record of 10 entries reads no held answer', () => {
+  const { waiting } = setup();
+  for (let i = 0; i < 10; i += 1) waiting.put(OWNER, { key: `k${i}`, revision: '' });
+  let calls = 0;
+  const keys = waiting.put(OWNER, { key: 'new', revision: '' }, { live: () => { calls += 1; return new Set(); } }).map((e) => e.key);
+  assert.equal(calls, 0);
+  assert.equal(keys.length, 11);
+});
+
+test('a full record built on demand keeps its live dismissals; a null answer drops the oldest', () => {
+  const { state, waiting } = setup();
+  const entries = [];
+  for (let i = 0; i < 300; i += 1) entries.push({ key: `live${i}`, revision: '', until: null, at: '2026-12-01T00:00:00.000Z' });
+  for (let i = 0; i < 200; i += 1) entries.push({ key: `junk${i}`, revision: '', until: null, at: '2026-12-02T00:00:00.000Z' });
+  state.ensure('owners', OWNER);
+  writeDoc(state.path('owners', OWNER, 'waiting.json'), { entries });
+  let calls = 0;
+  const live = () => { calls += 1; return new Set(entries.slice(0, 300).map((e) => e.key)); };
+  let keys = waiting.put(OWNER, { key: 'new', revision: '' }, { live }).map((e) => e.key);
+  assert.equal(calls, 1);
+  assert.equal(keys.length, MAX_ENTRIES);
+  for (let i = 0; i < 300; i += 1) assert.ok(keys.includes(`live${i}`));
+  assert.ok(!keys.includes('junk0'));
+  keys = waiting.put(OWNER, { key: 'n2', revision: '' }, { live: () => null }).map((e) => e.key);
+  assert.ok(!keys.includes('live0') && keys.includes('n2'));
+});
