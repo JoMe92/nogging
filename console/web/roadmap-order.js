@@ -5,7 +5,7 @@
 // (`nogg ticket roadmap`, against the Beads of that moment) stays the authority. No dates, no durations,
 // no DOM: views/roadmap.js draws it. Every string is plain text; nothing here builds markup.
 import { plainText } from './ticket-format.js';
-import { message as uiMessage } from './messages.js';
+import { DEFAULT_LOCALE, message as uiMessage } from './messages.js';
 
 export const ORDER_NOTE = uiMessage('order.note');
 /** What a chart edit never does: the roadmap and the graph show work, they do not authorise it. */
@@ -149,36 +149,36 @@ const sameOrder = (a, b) => a.size === b.size && [...a].every(([key, value]) => 
  * @param {string} change
  * @param {'join' | 'before' | 'after'} placement
  * @param {number} step
+ * @param {string} [locale]
  */
-export function targetCheck(context, change, placement, step) {
-  if (!context || !context.steps.has(change)) return { allowed: false, code: 'unknown_change', reason: `${name(change)} is not open on the Roadmap` };
+export function targetCheck(context, change, placement, step, locale = DEFAULT_LOCALE) {
+  const refused = (code, key, values) => ({ allowed: false, code, reason: uiMessage(`order.refused.${key}`, values, locale) });
+  if (!context || !context.steps.has(change)) return refused('unknown_change', 'unknown', { change: name(change) });
   if (!PLACEMENTS.includes(placement) || !Number.isInteger(step) || step < 1 || step > context.last) {
-    return { allowed: false, code: 'plan_changed', reason: 'That step is not in the order shown; read it again.' };
+    return refused('plan_changed', 'planChanged', {});
   }
   const steps = proposedSteps(context.steps, change, placement, step);
-  if (sameOrder(steps, context.steps)) return { allowed: false, code: 'unchanged', reason: `${change} already is there.` };
+  if (sameOrder(steps, context.steps)) return refused('unchanged', 'unchanged', { change });
   const mine = steps.get(change);
   for (const other of [...steps.keys()].sort()) {
     if (other === change || steps.get(other) !== mine) continue;
     const dep = context.deps.find((d) => (d.change === change && d.dependsOn === other) || (d.change === other && d.dependsOn === change));
     if (dep) {
-      return { allowed: false, code: 'must_not_run_in_parallel',
-        reason: `${change} must not run in parallel with ${other}: ${dep.change} depends on ${dep.dependsOn} (${evidenceText(dep.evidence)})` };
+      return refused('must_not_run_in_parallel', 'dependsParallel',
+        { change, other, dependent: dep.change, prerequisite: dep.dependsOn, evidence: evidenceText(dep.evidence) });
     }
     const conflict = context.conflicts.find((c) => c.pair.includes(change) && c.pair.includes(other));
     if (conflict) {
-      return { allowed: false, code: 'must_not_run_in_parallel',
-        reason: `${change} must not run in parallel with ${other}: ${conflict.reason || 'a recorded conflict'}` };
+      return refused('must_not_run_in_parallel', 'conflict',
+        { change, other, reason: conflict.reason || uiMessage('order.refused.conflictUnnamed', {}, locale) });
     }
   }
   for (const dep of context.deps) {
     if (dep.change === change && mine < steps.get(dep.dependsOn)) {
-      return { allowed: false, code: 'would_run_before_prerequisite',
-        reason: `${change} would run before ${dep.dependsOn}, which it depends on (${evidenceText(dep.evidence)})` };
+      return refused('would_run_before_prerequisite', 'before', { change, prerequisite: dep.dependsOn, evidence: evidenceText(dep.evidence) });
     }
     if (dep.dependsOn === change && mine > steps.get(dep.change)) {
-      return { allowed: false, code: 'would_run_before_prerequisite',
-        reason: `${change} would run after ${dep.change}, which depends on it (${evidenceText(dep.evidence)})` };
+      return refused('would_run_before_prerequisite', 'after', { change, dependent: dep.change, evidence: evidenceText(dep.evidence) });
     }
   }
   return { allowed: true };
