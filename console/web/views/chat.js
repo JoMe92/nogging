@@ -294,7 +294,7 @@ function renderConversation(container, name) {
           } }).node);
         }
         say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'), 'connected');
-        onVisibilityChange = () => { if (!document.hidden) wake(); };
+        onVisibilityChange = () => { if (!document.hidden) { panel?.foreground(); wake(); } };
         document.addEventListener('visibilitychange', onVisibilityChange);
         timer = setInterval(tick, POLL_MS);
         timer.unref?.();
