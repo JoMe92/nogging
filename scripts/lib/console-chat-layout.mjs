@@ -212,7 +212,7 @@ async function main() {
   try {
     const endpoint = await new Promise((resolve, reject) => {
       let log = '';
-      const timer = setTimeout(() => reject(new Error('Chromium did not start: ' + log.slice(-400))), 20000);
+      const timer = setTimeout(() => reject(new Error('Chromium did not start: ' + log.slice(-400))), 60000);
       browser.stderr.on('data', (chunk) => {
         log += chunk;
         const found = /DevTools listening on (ws:\/\/\S+)/.exec(log);
