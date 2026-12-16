@@ -7376,7 +7376,7 @@ def console_last_output(rec):
     path = str(canonical_sessions_dir() / f"{rec['name']}.log")
     text, cut = detail.read_log(path, 0, 8192)
     return detail.last_output_line(text, cut, redact, signals.scrub_secrets)
-def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
+def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn, rebuild_started=lambda: None):
     """`nogg api watch` (TASK-CON-004): wire this checkout's readers into the
     read-only watcher. herdr is reached only through an existing server whose
     socket matches its receipt; the receipt is read, never rewritten."""
@@ -7421,7 +7421,8 @@ def console_api_watch(api, classify, latest_signal, scrub_secrets, now_fn):
         classify=classify, latest_signal=latest_signal, unmanaged=console_unmanaged_agents,
         fingerprint=lambda records: watch.stat_fingerprint(store, session_events_path, records),
         herdr_target=herdr_target, known_panes=known_panes,
-        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output)
+        redact=redact, scrub_secrets=scrub_secrets, now=now_fn, last_output=console_last_output,
+        rebuild_started=rebuild_started)
     return watch.run(api, sources)
 def console_api_detail(api, verb, name, records, signals, now_fn, lines=None):
     """`nogg api session` and `nogg api output` (TASK-CON-006): wire this checkout's
@@ -9805,7 +9806,11 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                     if not live_names:
                         live_names.append(tmux_sessions())
                     return classify_session_detail(rec, live_names[0])
-                return classify_session_detail(rec)
+                # `watch`: one liveness read per rebuild, dropped when the next
+                # rebuild starts (TASK-AIN-001).
+                if not live_names:
+                    live_names.append(tmux_sessions())
+                return classify_session_detail(rec, live_names[0])
             except Exception:
                 return {"state": rec.get("state", "unknown"), "source": "record"}
         def signal_api(rec):
@@ -9814,7 +9819,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
             except Exception:
                 return None
         if verb == "watch":
-            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn)
+            return console_api_watch(api, classify_api, signal_api, signals.scrub_secrets, now_fn,
+                                     rebuild_started=live_names.clear)
         data = api.sessions_data(records, classify_api, signal_api, console_unmanaged_agents,
                                  redact, signals.scrub_secrets, now_fn, last_output=console_last_output)
     elif verb == "routing":

@@ -100,7 +100,10 @@ read through watch's own read-only client (the socket must be owned by the
 user, mode `0600`, not a symlink, under 108 bytes, and the same socket the
 server receipt records); a stat check every 2 seconds of the records directory
 and each active session's events file, re-reading only the changed sessions;
-and a full re-read every 60 seconds. A new pane renews the subscription; a
+and a full re-read every 60 seconds. One rebuild (the first snapshot, a full
+re-read, or a re-read of the changed sessions) asks tmux and herdr which sessions
+are alive at most once and classifies each re-read session against that answer;
+a session that ends after that read shows as ended in the next rebuild. A new pane renews the subscription; a
 subscription refused because a pane vanished is renewed without it. Any end of
 the herdr stream (end of file, an error, a lost-events notice, a server restart)
 counts as lost events: watch reconnects with backoff (0.5 s doubling to 30 s)

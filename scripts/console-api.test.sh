@@ -153,6 +153,9 @@ echo "ok   - nogg api work-record: two commits with lines, valid document; a mal
   cp "$here/../package.json" "$work/"
   printf '#!/bin/sh\nexport HERDR_STUB_DIR=%q\nexec %q "$@"\n' "$work/stub" "$here/fixtures/herdr/bin/herdr" >"$work/bin/herdr"
   chmod +x "$work/bin/herdr"
+  # A stub tmux that logs each call and knows no session (TASK-AIN-001).
+  printf '#!/bin/sh\necho "$*" >>%q\nexit 1\n' "$work/tmux.log" >"$work/bin/tmux"
+  chmod +x "$work/bin/tmux"
   # shellcheck source=scripts/lib/test-fixture-config.sh
   source "$here/lib/test-fixture-config.sh"
   copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
@@ -161,7 +164,11 @@ import json, sys
 from pathlib import Path
 work = Path(sys.argv[1])
 config = json.loads((work / ".nogging/config.json").read_text())
-config.update({"session_herdr_command": str(work / "bin/herdr"),
+for name in ("lead-b", "lead-c"):
+    (work / ".nogging/state/sessions" / f"{name}.json").write_text(json.dumps({
+        "name": name, "role": "lead", "bead_id": "SPEC-2", "state": "running",
+        "started_at": "2026-12-08T10:00:00Z", "agent": "claude"}))
+config.update({"session_herdr_command": str(work / "bin/herdr"), "session_tmux_command": str(work / "bin/tmux"),
                "session_herdr_session": "cwatch", "session_repository_root": str(work),
                "session_state_dir": ".nogging/state/sessions"})
 (work / ".nogging/config.json").write_text(json.dumps(config))
@@ -177,8 +184,10 @@ events = [json.loads(line) for line in sys.argv[1].splitlines()]
 assert [e["type"] for e in events] == ["snapshot"], events
 data = events[0]["data"]
 assert data["herdr_down"] is True, data
-assert [s["name"] for s in data["groups"]["execution"]] == ["lead-a"], data
+assert sorted(s["name"] for s in data["groups"]["execution"]) == ["lead-a", "lead-b", "lead-c"], data
 PY
+  # One snapshot, one liveness read: tmux lists its sessions once, not once per session.
+  [[ "$(grep -c 'list-sessions' "$work/tmux.log")" == 1 ]] || { cat "$work/tmux.log"; exit 1; }
   [[ ! -e "$work/stub/calls.log" ]] || ! grep -q ' server' "$work/stub/calls.log"
   [[ ! -e "$work/.nogging/state/herdr" ]]
 )
