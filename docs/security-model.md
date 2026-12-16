@@ -600,7 +600,8 @@ write no compiled file:
 
 - the Claude write guard (`scripts/hooks/pre-tool-use-openspec-guard`);
 - the OpenSpec sandbox broker (`scripts/openspec-sandbox`);
-- the commit hook's `nogg task-tick-check`;
+- the commit hooks' `nogg writer-check`, `nogg task-tick-check` and `nogg
+  fast-lane-check`;
 - every load in the session launcher (`scripts/session-launch`);
 - the Antigravity guard (`scripts/hooks/agy-guard`).
 
@@ -611,6 +612,23 @@ the path beside the hook, and write no compiled file. The CLI imports the same
 functions, so both take one decision. When the module is missing or fails to
 load, the Claude guard blocks with its boundary message and the Antigravity
 guard denies.
+
+The three commit checks do not compile `scripts/nogg` either. For their plain
+form (`writer-check planning|sync`, `task-tick-check`, `fast-lane-check
+<bead>`), the launcher runs the check from its own module beside it:
+`scripts/lib/writer_check.py`, `task_tick.py` or `fast_lane.py`, with
+`plan_records.py`, `openspec_guard.py`, `ceremony.py` and `writer_authority.py`
+as siblings. Each is compiled from source with no cache entry read or written,
+whoever calls, and a compiled file in `scripts/lib/__pycache__` is never run.
+`scripts/nogg` starts every command, these three included, as `python3 -I -B`,
+so a module planted in `PYTHONPATH`, the user site or the working directory
+cannot shadow the standard library or `scripts/lib`, and no compiled file is
+written.
+Help, a usage error, a copy without the module and a configuration that cannot
+be read still go to `scripts/nogg`. The installed hooks keep calling `"$nogg"
+<command>`, so hooks installed before this change gain too. `task-done`, `sync`
+and the tick writer import the same functions, so writer and check share one
+record format.
 
 **Residual.** A restricted session can still plant an entry, but only another
 restricted caller runs it, and that caller is already at the lowest trust
@@ -799,6 +817,28 @@ Console may serve actions.
 **Agents and the Console state.** Which runtimes keep an agent's file tools out of
 `.nogging/state/console/`, and what stays a residual risk, is in
 [Console actions](#console-actions) below.
+
+### Console notifications
+
+Off by default (`console.notifications`). When on, the push sender (`console/server/notifications/push.js`)
+is the one Console module that opens an outbound connection; a contract test keeps every other module
+off `node:https`.
+
+- **The push service learns timing only.** A push has an empty body (`Content-Length: 0`), a TTL,
+  the VAPID authorisation and a timeout. The browser vendor's push service learns that one
+  subscription got a message at a time, nothing about what waits; the count is fetched by the
+  device from the Console itself over the tailnet, and the summary holds counts only.
+- **The endpoint allow-list.** A subscription is accepted, and a push sent, only to an `https`
+  endpoint on the default port of `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `*.push.apple.com` or `*.notify.windows.com`, without user info, so a crafted subscription cannot
+  make the host call an address on the tailnet or the internet of an attacker's choosing. A
+  subscription answered 404 or 410 is dropped.
+- **The key.** The VAPID key pair is generated on the host and stored in
+  `<console state>/notifications/vapid.json`, mode `0600` in a `0700` directory; a key file others
+  may read is refused. Only the public key appears in an answer; the private key never leaves the
+  host and is never written to an answer or the audit.
+- **No act.** A notification has no action button and the notifier only reads the attention read;
+  it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
 
 ### Orchestrator messages from the Console
 

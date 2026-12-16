@@ -770,6 +770,61 @@ PY
   [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./cache -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
 )
 echo "ok   - nogg api release: schema, tag commits by type, archive rule, newest report, one gh call pair, no fetch, repository unchanged"
+# `nogg api plan` in a temporary repository whose change has an uncommitted edit (TASK-CAX-004): the
+# answer holds develop's objects and names its commit, a malformed name is `unknown_change` with
+# exit 1, Git never fetches, and nothing in the repository changes.
+(
+  while IFS='=' read -r name _; do
+    case "$name" in NOGG_*|HERDR_*|TMUX|NOGGING_ROOT) unset "$name" ;; esac
+  done < <(env)
+  work="$(mktemp -d /tmp/cplan.XXXXXX)"
+  trap 'rm -r -- "$work"' EXIT
+  mkdir -p "$work/scripts" "$work/.nogging/state/sessions" "$work/bin" "$work/openspec/changes/board-filters/specs/board"
+  cp "$here/nogg" "$here/nogg_usage.py" "$work/scripts/"
+  ln -s "$here/lib" "$work/scripts/lib"
+  cp "$here/../package.json" "$work/"
+  # shellcheck source=scripts/lib/test-fixture-config.sh
+  source "$here/lib/test-fixture-config.sh"
+  copy_host_config "$here/../.nogging/config.json" "$work/.nogging/config.json" tmux
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase "$*" in *fetch*|*pull*|*push*|*clone*) echo "refused: $*" >>"$STUB_LOG"; exit 9 ;; esac\nexec %q "$@"\n' "$real_git" >"$work/bin/git"
+  chmod +x "$work/bin/git"
+  printf '## Why\n\nCommitted <img src=x onerror=alert(1)>.\n' >"$work/openspec/changes/board-filters/proposal.md"
+  printf '### Requirement: Filters\n' >"$work/openspec/changes/board-filters/specs/board/spec.md"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+  "$real_git" init -q -b develop "$work"
+  "$real_git" -C "$work" add -A
+  "$real_git" -C "$work" commit -q -m "chore: plan"
+  head="$("$real_git" -C "$work" rev-parse develop)"
+  printf 'An unfinished edit.\n' >"$work/openspec/changes/board-filters/proposal.md"
+  printf 'Not committed.\n' >"$work/openspec/changes/board-filters/design.md"
+  export STUB_LOG="$work/log" PATH="$work/bin:$PATH"
+  before="$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)"
+  doc="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan board-filters)"
+  set +e
+  bad="$(cd "$work" && NOGGING_ROOT="$work" ./scripts/nogg api plan ../x)"; code=$?
+  set -e
+  [[ "$code" -eq 1 ]]
+  python3 - "$here" "$head" "$doc" "$bad" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+here, head, raw, bad = Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+spec = importlib.util.spec_from_file_location("console_api_test", here / "lib/console_api_test.py")
+helpers = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helpers)
+schema = json.loads((here.parent / "schemas/console-api/v1/plan.schema.json").read_text())
+doc = json.loads(raw)
+assert "error" not in doc and helpers.validate_subset(doc, schema, schema), raw
+data = doc["data"]
+assert data["commit"] == head, data
+assert [(d["kind"], d["text"]) for d in data["documents"]] == [
+    ("proposal", "## Why\n\nCommitted <img src=x onerror=alert(1)>.\n"), ("spec", "### Requirement: Filters\n")], data
+assert json.loads(bad)["error"]["code"] == "unknown_change", bad
+PY
+  [[ ! -e "$work/log" ]] || ! grep -q '^refused' "$work/log"
+  [[ "$(cd "$work" && find . -path ./.git -prune -o -path ./bin -prune -o -type f ! -name log -print | sort | xargs sha256sum)" == "$before" ]]
+)
+echo "ok   - nogg api plan: develop's objects and commit, not the working tree, unknown_change, no fetch, repository unchanged"
 # `nogg api usage` in a temporary repository with empty provider caches (TASK-CKP-003): one valid
 # document, every harness said as it is (never zero), no provider started (`agy`, `pi` and `curl`
 # are stubs that record a call and fail), and nothing in the repository changed.

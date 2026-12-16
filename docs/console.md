@@ -121,22 +121,40 @@ There is no control socket: `nogg console login` writes the code's hash itself, 
 server deletes it on redemption. Any process running as the operator's user can read these
 files, as for the dashboard; see Security.
 
+## Installing the Console
+
+The Console can be installed as an app. It serves a web app manifest
+(`/manifest.webmanifest`: name *Nogging Konsole*, `start_url` `/#/`, standalone, the brand colours
+and the brand mark as icon) and a service worker (`/sw.js`), both from the fixed static map. On a
+phone, open the Console over its HTTPS address (Tailscale Serve, below), then choose *Zum
+Startbildschirm hinzufügen* in the browser menu (Safari: Teilen, then *Zum Home-Bildschirm*); the
+Mehr drawer says the same. A plain-HTTP address other than loopback cannot install it, because a
+browser registers a service worker only on a secure origin.
+
+The worker caches only the static shell files of the running build, under a cache named after the
+build id, and never anything under `/api/` or the login. A new build installs a new cache and
+deletes the earlier ones. Offline, the app opens its shell and shows *Keine Verbindung zur
+Console* in place of every view, with no earlier answer; it reloads when the connection is back.
+The policy line gains only `manifest-src 'self'` and `worker-src 'self'` (see Security).
+
 ## Navigation
 
 The desktop rail keeps its existing destinations and order. The phone's More drawer adds **Chat**
 (`#/`, `#/chat`, `#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
 available recorded Orchestration Agent transcript through the authenticated read-only chat API; if
 none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
-that transcript. **Planner** (`#/planner`, `#/planner/<id>`; see Planner) contains private drafts;
+that transcript. **Ideen** (the Planner section, named Ideen at every width: `#/planner`,
+`#/planner/<id>`, `#/planner/new?q=`; see Planner) opens with the "Neue Idee" form and contains private drafts;
 device pairing and revocation are on Devices and retain the same owner checks and server routes.
-The existing **Overview** (`#/cockpit`), **Inbox** (`#/inbox`, `#/inbox/<kind>/<ref>`), **Features**
+The existing **Overview** (`#/cockpit`, the waiting list Wartet auf dich), **Features**
 (`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
 **Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
 `#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
-**Settings** (`#/settings/…`). Every
-address that worked before still works. A detail page keeps its parent selected: a ticket keeps
-Features current, a session keeps Agents current, a named chat keeps Chat current, and Planner or
-Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
+**Settings** (`#/settings/…`). Inbox and Reviews are no destinations of their own: `#/inbox`,
+`#/inbox/<kind>/<ref>` and `#/reviews` open Wartet auf dich with the matching row expanded and keep
+it current. Every address that worked before still works. A detail page keeps its parent selected: a ticket keeps
+Features current, a session keeps Agents current, a named chat keeps Chat current, Planner draft and
+new-idea links keep Ideen current, and Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
 `aria-current="true"` anywhere deeper. Login and unknown addresses select no section. The theme
 control is in the navigation drawer.
 
@@ -144,22 +162,24 @@ control is in the navigation drawer.
 | --- | --- |
 | 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
 | 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
-| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit and More. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details. More opens the drawer with Planner, Design, Settings, Devices and secondary pages, plus the theme control. |
+| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit, Ideen and Mehr. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details; Ideen opens `#/planner`. Mehr opens the drawer with Settings, Devices, Design, Delivery and usage, Dashboard, Queue and Roadmap and the other sections, plus the theme control. The five entries share 320 px (64 px each); a label wraps to two lines and every entry stays at least 44 px high, with no horizontal scroll. |
 
 The phone entries map to these destinations:
 
 | Phone entry | Opens | Also stays selected for |
 | --- | --- | --- |
 | Chat | `#/` or `#/chat` | `#/chat/<name>` recorded transcripts |
-| Wartet auf dich | `#/cockpit` | The current Cockpit waiting view |
+| Wartet auf dich | `#/cockpit` | The waiting list, and the old `#/inbox`, `#/inbox/<kind>/<ref>` and `#/reviews` |
 | Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
-| More | Opens the navigation drawer | Planner, Design, Devices, Settings and other secondary pages |
+| Ideen | `#/planner` | `#/planner?archived=1`, `#/planner/<id>` drafts and the `#/planner/new?q=` new-idea form |
+| Mehr | Opens the navigation drawer | Design, Devices, Settings, Delivery and usage, Dashboard and other secondary pages |
 
 Console-owned labels and messages use the shared German catalog by default. A missing German
 message falls back to English; user and repository content such as task titles, Bead names, pull
 request titles, transcript text and command output stays unchanged. The phone's waiting-list count
-matches its visible rows. Dismissing a row is local to this browser and lasts until the source record
-changes; it does not acknowledge the item or write to the server or a Bead. The Console's existing
+matches its visible rows. Dismissing or deferring a row is held for an enrolled owner on the host and
+on a device that is not enrolled in this browser (see the waiting list below); it does not
+acknowledge the item or write to a Bead. The Console's existing
 authentication, owner checks, confirmation, audit and read/write boundaries continue to govern every
 action. The mobile layout does not grant access or add an action.
 
@@ -171,7 +191,7 @@ Direct links retain their parent destinations as follows:
 | `#/session/<name>` | Agents | Arbeit |
 | `#/ticket/<id>` | Features | Arbeit |
 | `#/queue`, `#/roadmap`, `#/graph/<id>` | Queue and Roadmap | Arbeit |
-| `#/planner/<id>` | Planner | More |
+| `#/planner/<id>`, `#/planner/new` | Ideen | Ideen |
 | `#/devices` | Devices | More |
 | `#/settings/<page>` | Settings | More |
 
@@ -197,8 +217,8 @@ root selector tries recorded Orchestration Agent entries newest first and stops 
 read that succeeds. A failed session-list read, an empty orchestrator list, or unavailable
 transcripts all end in a safe empty state; none of those cases start an agent or create a chat.
 
-Planner and Devices are separate routes with distinct navigation parents. `#/planner` and
-`#/planner/<id>` keep Planner selected in the desktop rail and More selected in the phone bar.
+Planner and Devices are separate routes with distinct navigation parents. `#/planner`,
+`#/planner/<id>` and `#/planner/new` keep Ideen selected in the desktop rail and in the phone bar.
 `#/devices` keeps Devices selected in the drawer and More selected in the phone bar. Existing
 Settings sub-pages keep Settings selected, and `#/design` now selects Design under More. These
 selection rules apply to bookmarks and links opened directly, not just clicks made from the drawer.
@@ -228,6 +248,12 @@ the page explains that there is no conversation to show and that it will not sta
 session list cannot be read, it shows a safe empty state rather than treating the failure as an
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.
+
+Above the conversation a one-line **Läuft gerade** strip counts the Leads and planners that run
+now, from one read of the session list, with a short label per session that links to its ticket
+(when it works a Bead) or to its session page. It is collapsed when nothing runs. The strip is
+read-only: it holds no control and cannot wake, nudge or steer a session; without the session read
+it is left out.
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
@@ -386,7 +412,7 @@ their existing refusal responses, owner checks, audit records and server routes.
 ends that device's draft access immediately while leaving its Console login in place. These controls
 are reachable from Devices without moving or weakening the owner boundary.
 
-Design and Settings, along with Inbox, Reviews, Dashboard, Delivery and other secondary pages, stay
+Design and Settings, along with Dashboard, Delivery and other secondary pages, stay
 available from More. The theme button shown in the phone drawer changes the same saved theme as the
 desktop header button; both controls stay in sync.
 
@@ -396,6 +422,45 @@ focus on the card that was opened, as soon as the list has loaded (scrolling by 
 new visit starts at the top with the focus on the page. The Board's filters are kept while the owner
 is on a ticket. The code is `web/router.js` (sections), `web/shell.js` (rail and drawer),
 `web/navigation.js` (Back) and `web/css/shell.css`.
+
+## Notifications
+
+Two ways were weighed. Self-hosted only (the page or app open) leaves nothing on the tailnet but
+cannot reach a closed phone app. A browser push service (Web Push) reaches a closed app, at the cost
+of one HTTPS request per notification from the host to the browser vendor's service, which learns
+only that a push went to one subscription at a given time, because the payload is empty. The
+Console uses Web Push, off by default; it stays on its bind and the tailnet, and only these
+outbound requests leave the host.
+
+An enrolled device can ask to be told when something waits, without keeping the page open. It is
+off until the operator sets `console.notifications` to `true` in `.nogging/config.json` and
+restarts the Console; until then every notification route answers `unavailable`, no key is made
+and no request leaves the host.
+
+On Mehr, an enrolled device picks **Aus**, **Braucht dich** (only rows that ask something of the
+owner: a decision, a review, a problem) or **Braucht dich und Info** (also rows that only inform).
+The browser asks for permission and makes a push subscription with the host's public VAPID key;
+only its endpoint and the choice go to the Console, stored with the device in the owner's private
+state (`planner/owners/<owner>/push/<device>.json`). Opting out or revoking the device removes it.
+A device that is not enrolled is asked to enrol under Ideen first. On an iPhone the Console must be
+on the home screen before the browser offers notifications.
+
+While at least one subscription exists, the Console reads the attention read at most once a minute
+and pushes for rows that are new since its last read, at most once per device every five minutes;
+rows that arrive in between are folded into the next push. A push carries no payload. On a push the
+service worker asks the Console, over the tailnet with the device's cookies, for a summary of
+counts only (`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`) and shows
+"Wartet auf dich: N", or "Neuigkeiten in Nogging" when nothing needs the owner or the Console
+cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
+approves, answers, releases or acts. The notifier writes no Bead, signals no session and is no part
+of dispatch, loops or session wake.
+
+The routes, all behind the login, the owner cookie and (for a change) the CSRF token:
+`GET /api/v1/planner/owner/notifications` (available, public key, this device's choice),
+`POST …/subscribe` `{endpoint, kind}` (`kind` is `needs_you` or `all`), `POST …/unsubscribe` and
+`GET …/summary`. The code is `server/notifications/`, `server/routes/notifications.js`,
+`web/notifications.js` and `web/sw.js`; the security side is in
+[Security model](security-model.md#console-notifications).
 
 ## Cockpit
 
@@ -424,9 +489,20 @@ Cockpit), and how long it has been waiting. The kinds are:
 | `develop-diverged` | watch | local `develop` is both ahead of and behind `origin/develop` (local refs; the Console never fetches) |
 | `ci-failing` | act now | an open pull request against `develop` has failing checks; the row links to the pull request |
 
-The list is computed from current reads. Dismiss hides one row in this browser until its source
-record changes; the dismissal is stored locally and writes nothing to the server or a Bead. It does
-not acknowledge or resolve the underlying fact. When nothing waits, the page says so in words. A
+The list is computed from current reads: the attention read, the delivery read (to leave out merged
+work and closed pull requests) and the review-stage tickets of `/api/v1/tickets`, one row per Bead or
+ticket. It is the one list of what needs the owner: owner decisions, results to review and
+unresolved failures. **Details** opens a row in place: for an attention record the Inbox report's
+age, source, impact, recommendation and one safe next step, with the existing answer panel of a
+blocked Lead; for a review-stage ticket its review evidence and a link to the ticket, where its
+actions are (deferring a review stays the confirmed ticket move there). The Pi search approval
+panel stands above the list. **Erledigt für mich** hides a row until its source revision changes;
+**Später** hides it for 1 hour, 4 hours or 1 day, or until its source changes. For an enrolled owner
+both are one owner-held record (row key, source revision, return time; never a title or text) stored
+through `/api/v1/planner/owner/waiting` (see the Planner route table), so every paired device hides
+the same rows; a device that is not enrolled keeps them in this browser and the list says so, with
+a link to enrol or pair on Devices. Neither writes to a Bead, acknowledges a discovery, answers a
+question or changes a producer. It does not acknowledge or resolve the underlying fact. When nothing waits, the page says so in words. A
 source that cannot be read is named above the list ("Could not read ...") and only its own items are
 missing. The phone navigation count follows the visible, non-dismissed rows and has no number at
 zero.
@@ -591,7 +667,9 @@ read and cache contract.
 
 ## Inbox
 
-The Inbox (`#/inbox`) is where the owner triages what waits for them. It reads the same
+Since console-agentic-ux the Inbox and Reviews are part of Wartet auf dich (above): `#/inbox`,
+`#/inbox/<kind>/<ref>` and `#/reviews` open that list with the matching row expanded, and a row shows
+the report facts below. The Inbox (`#/inbox`) was where the owner triaged what waits for them. It reads the same
 `/api/v1/attention` answer as the Cockpit's "Needs you" list, one read per 30 seconds, and groups
 each report by what it asks: **Owner decisions**, **Reviews**, **Operational problems** and **Watch**.
 A report shows its risk (one step higher once it is a day old), its source, its age, the impact if it
@@ -959,6 +1037,12 @@ at most once every 30 seconds, from one refresher, and only while a browser look
 fails the page keeps the last good board and says so; with no good board yet it shows the error
 and the command to try. Every Bead string is shown as text.
 
+A human ticket's card also shows its progress at a glance, from reads the Console already makes:
+**tasks done of total** for its linked change (the roadmap read), a **Lead läuft** mark when a Lead
+of that change runs now (the sessions read) and the **CI state** of the open pull requests of the
+change's Beads, the worst one first (the delivery read). These reads never hold the cards back, and
+a read that is missing or failed leaves only its own badge out; nothing is guessed.
+
 **When a page reads.** The Board, Settings, Agents, Graph, Roadmap and Queue pages read on their
 own interval (Board and Settings every 30 s, Agents' session list every 15 s, the rest every
 60 s), never while the tab is hidden, and once at once when the tab becomes visible again, so an
@@ -1238,6 +1322,15 @@ and the release control (see [Releasing a plan](#releasing-a-plan)), each runnin
 [action](#actions); `/api/v1/tickets/<id>` itself accepts GET and HEAD only. The page and all its
 forms use the shared components of the [design system](console-design-system.md): a button whose
 action runs says what runs and waits, and the reject note explains its problem in its field.
+
+A human ticket opens on a **Nächster Schritt** card directly below its title: the stage, one
+sentence of what happens next and, when you can act, the primary control of the stage (Hand to
+planner, Release, Accept with a link to Reject in the Review section, or Back to Leads). The card's
+control is the section's own: built from the same action and bound to the same handler, so its
+confirmation, single-use grant, idempotency key and refusal texts are exactly those of the
+section. When the agents work (a planner plans, the Leads build) the card says who and links to
+the progress, with no control. Below the card, the section navigation stays; every section is a
+collapsed disclosure except the one holding the next step, and a section link opens its section.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
@@ -1775,6 +1868,32 @@ becomes *Plan review*. Only the ticket's own planner, proven from its session re
 ancestry, or the operator at a login terminal may link: `nogg ticket link <id> --change <name>`.
 Any other session, the Console and the Orchestration Agent are refused.
 
+## Reading a plan
+
+`#/plan/<change>` shows a change's plan in four tabs: **Vorschlag** (`proposal.md`), **Design**
+(`design.md`), **Aufgaben** (`tasks.md`) and **Anforderungen** (each `specs/<capability>/spec.md`
+under its capability's name). The page reads `GET /api/v1/plans/<change>`, which runs
+`nogg api plan <change>` ([Console API](console-api.md#plan)): the documents come from the Git
+objects of local `develop`, never a working tree, so a planner's unfinished edits never show, and
+the page names the `develop` commit it shows. An archived change is read by its archived directory,
+like `#/plan/2026-09-02-end-to-end-acceptance`. A document cut at the reader's bounds (256 KiB per
+document, 1 MiB per answer, 50 spec files) says so.
+
+The text goes through the chat's safe Markdown renderer: paragraphs, lists, emphasis and code, as
+text nodes only. A heading in a document is shown as a heading; HTML in a plan stays visible
+characters. Lines wrap and code blocks scroll inside themselves, so a phone at 360 CSS pixels never
+scrolls the page sideways.
+
+The reader is linked from the ticket's plan section (once the change is on `develop`), from the
+*Nächster Schritt* card at *Plan review*, beside the release control, and from each change and
+recently archived change on the Roadmap.
+
+**Kommentar an Planner.** Each heading offers *Kommentar an Planner*. It is a plain link to the
+"Neue Idee" form (`#/planner/new?q=`, see [Neue Idee](#neue-idee)) with the change and the document
+named and the heading and its passage quoted, cut to the prefill's 2,000 characters. Commenting
+sends nothing: you add your own words there and choose "Mit dem Planer ausarbeiten" or "Direkt als
+Ticket anlegen", and only that choice creates anything.
+
 ## Releasing a plan
 
 At *Plan review* nothing has started: no Lead runs for the change until you release it. The
@@ -1979,6 +2098,31 @@ removes every owner record with no active device and no draft that has not chang
 (its newest device enrolment or revocation), and then goes ahead. An owner that holds a draft is
 never removed this way; old drafts go only by the draft retention rules.
 
+### Neue Idee
+
+The Planner section is named **Ideen** at every width. Its page opens with a **Neue Idee** form: one
+field, *Was soll gebaut werden?*, and two choices. Typing creates and sends nothing.
+
+- **Mit dem Planer ausarbeiten** creates one private draft through the existing
+  `POST /api/v1/planner/drafts` with a request id, titled from the idea's first line (at most 120
+  characters), and opens it at `#/planner/<id>` with the whole idea in the planning chat's composer,
+  unsent. A repeated press for the same idea sends the same request id and gets the same draft back.
+  With `console.planner_chat` off the draft opens with the idea kept in the composer's saved text and
+  the existing "chat is off" notice.
+- **Direkt als Ticket anlegen** opens the Board's existing **New ticket** form with the first line as
+  title and the idea as description; its limits, its **Create** confirmation and the `ticket.create`
+  action are unchanged, and no ticket exists before **Create**.
+- A device that is not enrolled sees the existing **Enrol this device** and pairing controls inside
+  the form; the typed idea stays in the field across the enrolment, and the planner choice opens
+  once the device is enrolled. The ticket choice needs no enrolment.
+
+**Prefill link.** `#/planner/new?q=<text>` opens the form with the field prefilled. The text is
+decoded once, its control and format characters (`\p{Cc}`, `\p{Cf}`, line and paragraph
+separators) are removed (a line feed is kept as a line break), it is cut to 2,000 characters and it
+is set as the field's text, never as markup. A prefill never creates a draft or a ticket and never
+sends a chat turn: each still needs the owner's press, and the ticket its confirmation. Draft ids
+are 32 hex characters, so `new` is never a draft.
+
 ### How it is kept
 
 Each device holds a random 32-byte owner key in the cookie `nogg-owner-<port>`: `HttpOnly`,
@@ -2025,7 +2169,7 @@ downgrade never misreads newer data.
 ### Routes
 
 Every route needs the login. Every `POST` also needs an `Origin` of the Console, a JSON body and the
-session's `X-Nogg-Csrf` token; every route below `owner/devices` and `drafts` also needs the owner
+session's `X-Nogg-Csrf` token; every route below `owner/devices`, `owner/waiting` and `drafts` also needs the owner
 cookie, and takes the owner only from it. The shapes are in
 `schemas/console-api/v1/planner.schema.json`, with an example in each definition.
 
@@ -2037,6 +2181,9 @@ cookie, and takes the owner only from it. The shapes are in
 | `POST /api/v1/planner/owner/pair` `{"code", "label"}` | `201`, sets the owner cookie; `401 bad_code`, `429 too_many_attempts` |
 | `GET /api/v1/planner/owner/devices` | `{"devices": [...]}` without key material |
 | `POST /api/v1/planner/owner/devices/<id>/revoke` | `{"device": {"id", "revoked_at"}}` |
+| `GET /api/v1/planner/owner/waiting` | `{"entries": [{"key", "revision", "until", "at"}]}`, the owner's dismissed (`until` null) and deferred rows of Wartet auf dich, oldest first |
+| `POST /api/v1/planner/owner/waiting/dismiss` `{"key", "revision", "until"}` | `{"entries"}`; at most 500 entries and 64 KiB per owner, the oldest dropped first; `400 bad_request`, `413 too_large` store nothing |
+| `POST /api/v1/planner/owner/waiting/restore` `{"key"}` | `{"entries"}` without that row |
 | `GET /api/v1/planner/drafts?q=&archived=1` | `{"drafts": [...], "total", "truncated"}` (at most 200) |
 | `POST /api/v1/planner/drafts` `{"title", "request_id"}` | `201 {"draft"}`; a repeat with the same `request_id` answers `200` with the same draft |
 | `GET /api/v1/planner/drafts/<id>` | `{"draft"}`; `404 unknown_draft` for another owner's draft |
@@ -2391,8 +2538,9 @@ version, on loopback too.
   time are bounded.
 - **Responses carry a strict policy.** Every answer carries
   `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self';
-  img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none';
-  frame-ancestors 'none'; require-trusted-types-for 'script'`, `X-Content-Type-Options:
+  img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self';
+  base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'`,
+  `X-Content-Type-Options:
   nosniff` and `Referrer-Policy: no-referrer`. API answers also carry
   `Cache-Control: no-store`. Fonts and the logo are local copies; nothing loads from
   another origin.

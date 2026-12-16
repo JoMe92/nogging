@@ -36,6 +36,8 @@ test('Only three command words are started', async () => {
   assert.ok(API_VERBS.includes('insights'));
   // TASK-CDB-003: one Bead's Work record is an allowed read verb.
   assert.ok(API_VERBS.includes('work-record'));
+  // TASK-CAX-004: the plan reader is an allowed read verb.
+  assert.ok(API_VERBS.includes('plan'));
   // The planning chat (TASK-NCW-008): its read and its one turn; the chooser's read-only source
   // reader (TASK-NCW-010); nothing else.
   assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source', 'web-search']);
@@ -60,6 +62,9 @@ test('Only three command words are started', async () => {
 // socket in the state directory. That module may import only `createServer` from node:net, never
 // connect anywhere, and no other module may import node:net.
 const SOCKET_EXCEPTION = 'server/pi-search.js';
+// And one outbound exception (console-agentic-ux Decision 10): the push sender may import only
+// `request` from node:https; it calls only an allow-listed push service endpoint.
+const PUSH_EXCEPTION = 'server/notifications/push.js';
 
 test('no module opens another socket or worker', () => {
   for (const file of SOURCE) {
@@ -69,9 +74,15 @@ test('no module opens another socket or worker', () => {
       assert.doesNotMatch(text, /(['"])(node:)?(dgram|tls|https?|worker_threads|cluster|vm)\1|\b(connect|createConnection)\s*\(|\.listen\(\s*\{|\.listen\(\s*\d/, rel(file));
       continue;
     }
+    if (rel(file) === PUSH_EXCEPTION) {
+      assert.match(text, /^import \{ request as httpsRequest \} from 'node:https';$/m, rel(file));
+      assert.doesNotMatch(text, /(['"])(node:)?(net|dgram|tls|http|worker_threads|cluster|vm)\1|\b(connect|createConnection|createServer)\s*\(/, rel(file));
+      continue;
+    }
     assert.doesNotMatch(text, /(['"])(node:)?(net|dgram|tls|https|worker_threads|cluster|vm)\1/, rel(file));
   }
   assert.ok(SOURCE.some((file) => rel(file) === SOCKET_EXCEPTION), 'the exception names a real module');
+  assert.ok(SOURCE.some((file) => rel(file) === PUSH_EXCEPTION), 'the push exception names a real module');
 });
 
 test('no module reads Nogging state, Beads or the herdr socket directly', () => {
@@ -135,7 +146,9 @@ test('index.html lists every script and stylesheet, and nothing else', () => {
   const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map((m) => m[1]);
   const web = join(CONSOLE_DIR, 'web');
   const onDisk = (ext) => files(web, (f) => extname(f) === ext).map((f) => `/${relative(web, f)}`).sort();
-  assert.deepEqual([...scripts].sort(), onDisk('.js'));
+  // The service worker runs in its own context and is registered by offline.js, never loaded as a page script.
+  assert.deepEqual([...scripts].sort(), onDisk('.js').filter((url) => url !== '/sw.js'));
+  assert.ok(!scripts.includes('/sw.js'), 'the worker is not a page script');
   assert.deepEqual([...styles].sort(), onDisk('.css'));
   assert.equal(scripts.at(-1), '/app.js', 'the shell starts the router after every view registered');
   for (const ref of html.matchAll(/(?:src|href)="(\/[^"]+)"/g)) {
@@ -155,7 +168,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'evidence', 'build', 'chat-send', 'chat-voice', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'plan', 'evidence', 'build', 'chat-send', 'chat-voice', 'notifications', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

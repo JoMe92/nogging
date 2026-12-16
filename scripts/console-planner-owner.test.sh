@@ -124,6 +124,9 @@ got="$(call "$port" "$phone" GET /api/v1/planner/drafts)"
 expect "$got" 403 "a signed-in device without a pairing grant lists drafts"
 [[ "$(field "$got" 'd.error.code')" == owner_required ]]
 expect "$(call "$port" "$phone" GET "/api/v1/planner/drafts/$draft")" 403 "a signed-in device without a pairing grant reads a draft"
+got="$(call "$port" "$phone" GET /api/v1/planner/owner/waiting)"
+expect "$got" 403 "a signed-in device without a pairing grant reads the waiting dismissals"
+[[ "$(field "$got" 'd.error.code')" == owner_required ]]
 echo "ok   - planner owner: a second device signed in without a pairing grant cannot enumerate chats"
 
 got="$(call "$port" "$laptop" POST /api/v1/planner/owner/pair-code)"
@@ -273,3 +276,18 @@ left="$(find "$dstate/planner/owners" -mindepth 1 -maxdepth 1 -type d | wc -l)"
 [[ "$left" -eq 2 ]] || { echo "FAIL - expected the kept owner and the new one, found $left" >&2; exit 1; }
 stop_console
 echo "ok   - planner owner: empty owners at the folder limit are pruned, an owner with a draft is kept"
+
+# Notifications (console-agentic-ux TASK-CAX-008): the stub nogg reports no `notifications`, so the
+# real Console keeps every notification route `unavailable` and makes no key, even for an enrolled
+# device.
+echo_repo="$(make_repo echo)"
+start_console "$echo_repo" 0
+eport="$started"
+ejar="$work/echo.jar"
+login "$echo_repo" "$eport" "$ejar"
+expect "$(call "$eport" "$ejar" POST /api/v1/planner/owner/enrol '{"label":"Phone"}')" 201 "enrol before notifications"
+expect "$(call "$eport" "$ejar" GET /api/v1/planner/owner/notifications)" 503 "notifications off: status unavailable"
+expect "$(call "$eport" "$ejar" POST /api/v1/planner/owner/notifications/subscribe '{"endpoint":"https://fcm.googleapis.com/x","kind":"all"}')" 503 "notifications off: subscribe unavailable"
+[[ -z "$(find "$echo_repo" -name vapid.json)" ]] || { echo "FAIL - a VAPID key was made while notifications are off" >&2; exit 1; }
+stop_console
+echo "ok   - planner owner: with notifications off every notification route answers unavailable"

@@ -34,6 +34,7 @@ import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
+import { planHref } from '../plan-reader.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
@@ -124,7 +125,8 @@ export function planSection(ticket, { onHandToPlanner = null } = {}) {
   section.append(el('h3', null, message('ticket.change')),
     panel.change
       ? el('p', null, el('span', { class: 'plan-change' }, panel.change), ' ',
-        el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'))
+        el('span', { class: 'detail-none' }, panel.onDevelop ? 'on develop' : 'not on develop yet'),
+        panel.onDevelop && planHref(panel.change) ? [' ', el('a', { class: 'plan-read-link', href: planHref(panel.change) }, message('plan.read'))] : null)
       : el('p', { class: 'detail-none' }, message('ticket.noChangeLinked')));
   if (panel.change) {
     const integration = panel.integration;
@@ -434,12 +436,88 @@ export function stageSection(ticket, { liveState = null } = {}) {
       : null);
 }
 
+// The section that holds a primary action's control, and the one an agents' stage reports in.
+const ACTION_SECTION = Object.freeze({
+  handoff: 'ticket-plan', release: 'ticket-release', accept: 'ticket-review', 'sendback-leads': 'ticket-review',
+});
+const STAGE_SECTION = Object.freeze({
+  none: 'ticket-plan', planning: 'ticket-plan', 'planner-ended': 'ticket-plan', 'plan-review': 'ticket-release',
+  'in-work': 'ticket-release', review: 'ticket-review', rejected: 'ticket-review',
+});
+// Who works when it is the agents' turn, and where their progress shows.
+const AGENTS_TURN = Object.freeze({
+  planning: { text: 'next.agentsPlanner', section: 'ticket-plan' },
+  'in-work': { text: 'next.agentsLeads', section: 'ticket-release' },
+});
+
+/** A link to a section of this page: it opens the disclosure and moves focus there, never the route. */
+function sectionLink(id, text) {
+  const link = el('a', { href: `#${id}`, class: 'next-card-link' }, text);
+  link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const target = globalThis.document?.getElementById?.(id);
+    if (target && 'open' in target) target.open = true;
+    target?.scrollIntoView?.({ block: 'start' });
+    target?.focus?.({ preventScroll: true });
+  });
+  return link;
+}
+
+/** The id of the section that holds the next step's details, or null (console-agentic-ux Decision 4). */
+export function nextSectionId(ticket, liveState = null) {
+  if (ticket?.kind !== 'ticket' || ticket.status === 'closed') return null;
+  const step = nextStep(ticket, liveState);
+  if (step.primary) return ACTION_SECTION[step.primary.id] ?? null;
+  return STAGE_SECTION[ticket.stage] ?? null;
+}
+
+/**
+ * The "Nächster Schritt" card below a human ticket's title (console-agentic-ux Decision 4): the
+ * stage, one sentence of what happens next and, when the owner can act, the section's own control
+ * built the same way and bound to the same handler, so its confirmation, grant, idempotency key
+ * and refusals are the section's. When the agents work it names who and links to the progress,
+ * with no control. Null for an execution Bead.
+ */
+export function nextStepCard(ticket, { onHandToPlanner = null, onRelease = null, onAccept = null, onSendBack = null, liveState = null } = {}) {
+  if (ticket?.kind !== 'ticket') return null;
+  const step = nextStep(ticket, liveState);
+  const on = (handler) => (handler ? { click: handler } : null);
+  const controls = {
+    handoff: () => button({ label: step.primary.label, variant: 'primary', class: 'plan-hand', 'data-action': 'ticket.plan', on: on(onHandToPlanner) }),
+    release: () => button({ label: step.primary.label, variant: 'primary', class: 'release-start', 'data-action': 'ticket.release', on: on(onRelease) }),
+    accept: () => button({ label: step.primary.label, variant: 'primary', class: 'review-accept', 'data-action': 'ticket.accept', on: on(onAccept) }),
+    'sendback-leads': () => button({ label: step.primary.label, class: 'sendback-leads', 'data-action': 'ticket.rework',
+      on: onSendBack ? { click: (event) => onSendBack('leads', event) } : null }),
+  };
+  const agents = !step.primary && ticket.status !== 'closed' ? AGENTS_TURN[ticket.stage] : null;
+  const box = card({ tag: 'section', class: 'ticket-next-card', 'aria-label': message('next.card'), 'data-next-card': '' },
+    el('h2', { class: 'next-card-title' }, message('next.card')),
+    el('p', { class: 'stage-now' }, chip({ kind: 'status', value: ticket.status === 'closed' ? 'closed' : 'open',
+      text: step.stage.label || message('ticket.unknownStage') })),
+    el('p', { class: 'next-card-text' }, step.primary ? `${message('next.ownerTurn', { label: step.primary.label })} ` : '', step.summary));
+  // At plan review the plan is what the owner decides on, so the card links to the reader.
+  const planned = ticket.stage === 'plan-review' ? planPanel(ticket) : null;
+  const readPlan = planned?.change && planned.onDevelop ? planHref(planned.change) : null;
+  if (step.primary && controls[step.primary.id]) {
+    box.append(el('p', { class: 'ds-actions next-card-actions' }, controls[step.primary.id](),
+      readPlan ? [' ', el('a', { class: 'next-card-link plan-read-link', href: readPlan }, message('plan.read'))] : null,
+      step.primary.id === 'accept' && reviewPanel(ticket).reject
+        ? [' ', sectionLink('ticket-review', message('next.rejectBelow'))] : null));
+  } else if (agents) {
+    box.append(el('p', { class: 'next-card-agents' }, message(agents.text), ' ',
+      sectionLink(agents.section, message('next.progress'))));
+  } else {
+    box.append(el('p', { class: 'detail-none' }, message('next.noAction')));
+  }
+  return box;
+}
+
 /** The detail for one answer of /api/v1/tickets/<id>. */
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
+  const lead = el('p', { class: 'detail-lead' }, chip({ kind: 'status', value: ticket.status, text: statusLabel(ticket.status) }), ' ',
+    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)));
   const sections = [
-    el('p', { class: 'detail-lead' }, chip({ kind: 'status', value: ticket.status, text: statusLabel(ticket.status) }), ' ',
-      el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300))),
     stageSection(ticket, actions),
     el('section', { class: 'detail-section', 'aria-labelledby': 'ticket-fields' },
       el('h2', { id: 'ticket-fields' }, message('ticket.fields')), fieldsList(ticket),
@@ -455,14 +533,19 @@ export function ticketNodes(ticket, actions = {}) {
     resultsSection(ticket),
     reviewSection(ticket, actions),
   ].filter(Boolean);
+  // A human ticket opens only the section that holds its next step; an execution Bead keeps all open.
+  const human = ticket?.kind === 'ticket';
+  const openId = human ? nextSectionId(ticket, actions.liveState ?? null) : null;
   return [
+    lead,
+    nextStepCard(ticket, actions),
     sectionNavigation(sections),
-    ...sections.map(collapsibleSection),
-  ];
+    ...sections.map((section) => collapsibleSection(section, human ? openId : undefined)),
+  ].filter(Boolean);
 }
 
 /** Native disclosures preserve their children and expose expanded state to assistive technology. */
-function collapsibleSection(section) {
+function collapsibleSection(section, openId = undefined) {
   const attr = (node, name) => node.getAttribute?.(name) ?? node.attrs?.[name] ?? null;
   const headingId = attr(section, 'aria-labelledby');
   const children = Array.from(section.children ?? []);
@@ -475,7 +558,7 @@ function collapsibleSection(section) {
   attrs.class = `${attrs.class ?? ''} ticket-detail-section`.trim();
   attrs.tabindex = '-1';
   const disclosure = el('details', attrs);
-  disclosure.open = true;
+  disclosure.open = openId === undefined || openId === headingId;
   const summary = el('summary', { class: 'detail-section-summary' });
   heading.setAttribute('id', `${headingId}-heading`);
   summary.append(heading);
@@ -498,6 +581,7 @@ function sectionNavigation(sections) {
       link.addEventListener('click', (event) => {
         event.preventDefault();
         const target = globalThis.document?.getElementById?.(id);
+        if (target && 'open' in target) target.open = true;
         target?.scrollIntoView?.({ block: 'start' });
         target?.focus?.({ preventScroll: true });
       });

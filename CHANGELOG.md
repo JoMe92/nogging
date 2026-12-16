@@ -9,6 +9,21 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.28.0] - 2026-12-15
+
+### Added
+
+- Open a ticket in the Console on a **Nächster Schritt** card that holds the next action with the section's own control; Board cards of human tickets show task progress, a running Lead and CI badges, and Chat shows a read-only **Läuft gerade** strip. (CAX-003, PR #866)
+- Add **Ideen** to the Console phone bar (Chat · Wartet auf dich · Arbeit · Ideen · Mehr) and a **Neue Idee** form that takes an idea to a planner draft or a prefilled New ticket form; `#/planner/new?q=` prefills the idea as text and never acts. (CAX-002, PR #868)
+- Install the Console as an app: a German web manifest and a service worker that caches only the running build's app shell, never `/api/` or login; offline it shows *Keine Verbindung zur Console*. The CSP adds only `manifest-src 'self'` and `worker-src 'self'`. (CAX-007, PR #870)
+- Read a plan in the Console at `#/plan/<change>` (Vorschlag, Design, Aufgaben, Anforderungen) through the new read-only `nogg api plan <change>` and `GET /api/v1/plans/<change>`; *Kommentar an Planer* opens a prefilled Neue Idee and sends nothing. (CAX-004, PR #871)
+- Opt in to Console push notifications for *Braucht dich* and *Info* on an enrolled device; off by default. A push carries no payload: the service worker fetches only counts over the tailnet, and a tap opens Wartet auf dich. Pushes go only to allow-listed push services. (CAX-008, PR #874)
+
+### Changed
+
+- Make **Wartet auf dich** the one Console list for decisions, reviews and failures; old Inbox and Reviews addresses open it with the matching row expanded, and dismissals and deferrals are held per enrolled owner across devices. (CAX-001, PR #867)
+- Run `writer-check`, `task-tick-check` and `fast-lane-check` from small `scripts/lib` modules without compiling `scripts/nogg`; every `nogg` command starts as `python3 -I -B`. (AIE-002, PR #865)
+
 ## [3.27.0] - 2026-12-15
 
 ### Added

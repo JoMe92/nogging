@@ -14,6 +14,9 @@
 //   POST /api/v1/planner/owner/pair               {code, label?} join the code's owner
 //   GET  /api/v1/planner/owner/devices            this owner's devices
 //   POST /api/v1/planner/owner/devices/<id>/revoke {}            revoke one of them
+//   GET  /api/v1/planner/owner/waiting            this owner's dismissed and deferred waiting rows (TASK-CAX-001)
+//   POST /api/v1/planner/owner/waiting/dismiss    {key, revision, until?} hide a row until its revision changes or until
+//   POST /api/v1/planner/owner/waiting/restore    {key}          show the row again
 //   GET  /api/v1/planner/drafts?q=&archived=1     list and search
 //   POST /api/v1/planner/drafts                   {title?}       a new draft
 //   GET  /api/v1/planner/drafts/<id>              one draft
@@ -33,6 +36,7 @@ import { secretsFor } from './actions.js';
 import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
+import { WaitingRefused, createWaiting } from '../planner/waiting.js';
 import { createPlanArtifacts } from '../planner/artifacts.js';
 import { chatCapabilities, streamTurn, turnsFor } from '../planner/chat-route.js';
 import { MESSAGE_MAX_BYTES } from '../planner/chat.js';
@@ -72,7 +76,8 @@ export function plannerRoute(pathname) {
   const rest = pathname.slice(PREFIX.length);
   const fixed = {
     owner: 'owner', 'owner/enrol': 'enrol', 'owner/pair-code': 'pair-code', 'owner/pair': 'pair',
-    'owner/devices': 'devices', drafts: 'drafts', chat: 'chat',
+    'owner/devices': 'devices', 'owner/waiting': 'waiting',
+    'owner/waiting/dismiss': 'waiting-dismiss', 'owner/waiting/restore': 'waiting-restore', drafts: 'drafts', chat: 'chat',
   };
   if (fixed[rest]) return { kind: fixed[rest] };
   let m = /^owner\/devices\/([0-9a-f]{32})\/revoke$/.exec(rest);
@@ -84,8 +89,8 @@ export function plannerRoute(pathname) {
   return conversation.conversationRoute(rest) ?? context.contextRoute(rest) ?? comparison.comparisonRoute(rest) ?? research.researchRoute(rest);
 }
 
-const POSTS = new Set(['enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS, ...context.POSTS, ...comparison.POSTS, ...research.POSTS]);
-const GETS = new Set(['owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS, ...context.GETS, ...comparison.GETS, ...research.GETS]);
+const POSTS = new Set(['waiting-dismiss', 'waiting-restore', 'enrol', 'pair-code', 'pair', 'revoke', 'drafts', 'rename', 'archive', 'turn', 'cancel', ...conversation.POSTS, ...context.POSTS, ...comparison.POSTS, ...research.POSTS]);
+const GETS = new Set(['waiting', 'owner', 'devices', 'drafts', 'draft', 'chat', ...conversation.GETS, ...context.GETS, ...comparison.GETS, ...research.GETS]);
 
 function bodyOf(ctx) {
   if (!ctx.body || ctx.body.length === 0) return {};
@@ -152,7 +157,7 @@ export default {
     const port = ctx.req.socket?.localPort;
     const now = ctx.deps.now ?? Date.now;
     const failed = (error) => {
-      if (error instanceof OwnerRefused || error instanceof DraftRefused) {
+      if (error instanceof OwnerRefused || error instanceof DraftRefused || error instanceof WaitingRefused) {
         return refuse(error.status, error.code, error.message, error.extra ?? {});
       }
       if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
@@ -235,6 +240,12 @@ export default {
           const { code, expiresAt } = owners.createPairCode(identity);
           return ctx.sendJson(201, { code: displayCode(code), expires_at: new Date(expiresAt).toISOString(), ttl_s: PAIR_TTL_MS / 1000 });
         }
+        case 'waiting':
+          return ctx.sendJson(200, { entries: createWaiting(state, { now }).list(identity.owner) });
+        case 'waiting-dismiss':
+          return ctx.sendJson(200, { entries: createWaiting(state, { now }).put(identity.owner, { key: body.key, revision: body.revision, until: body.until }) });
+        case 'waiting-restore':
+          return ctx.sendJson(200, { entries: createWaiting(state, { now }).remove(identity.owner, body.key) });
         case 'devices':
           return ctx.sendJson(200, { devices: owners.devices(identity) });
         case 'revoke': {

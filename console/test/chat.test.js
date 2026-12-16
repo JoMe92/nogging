@@ -1516,3 +1516,21 @@ test('TASK-CCC-003: owner and agent messages keep order, text, sender, time and 
   }
   assert.ok(textOf(items[2]).includes(long), 'a long message keeps its whole text');
 });
+
+// TASK-CAX-003: the "Läuft gerade" strip counts running Leads and planners, links each to its
+// ticket or session, is collapsed when nothing runs and never holds a control.
+test('the strip is collapsed and control-free when nothing runs', async () => {
+  const { runningStrip, runningAgents } = await import('../web/running-strip.js');
+  const nodes = (node) => [node, ...(node.children ?? []).flatMap(nodes)];
+  const idle = runningStrip({ groups: { execution: [{ name: 'lead-old', role: 'lead', active: false, bead_id: 'SPEC-a1' }], planning: [] } });
+  assert.equal(idle.open, false, 'collapsed when nothing runs');
+  assert.ok(!nodes(idle).some((n) => ['button', 'input', 'select', 'textarea', 'form'].includes(n.tagName?.toLowerCase?.() ?? n.tag)));
+  const groups = { execution: [{ name: 'lead-a', role: 'lead', active: true, bead_id: 'SPEC-a1' }, { name: 'spec-a', role: 'specialist:architect', active: true }],
+    planning: [{ name: 'plan-b', role: 'planning', active: true, bead_id: null }], loop: [{ name: 'loop-a', role: 'loop', active: true }] };
+  const busy = runningAgents({ groups });
+  assert.deepEqual([busy.leads, busy.planners], [1, 1]);
+  assert.deepEqual(busy.items.map((i) => i.href), ['#/ticket/SPEC-a1', '#/session/plan-b']);
+  const open = runningStrip({ groups });
+  assert.equal(open.open, true);
+  assert.ok(!nodes(open).some((n) => ['button', 'input', 'select', 'textarea', 'form'].includes(n.tagName?.toLowerCase?.() ?? n.tag)), 'no control');
+});

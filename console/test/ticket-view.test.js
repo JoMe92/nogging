@@ -112,7 +112,7 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
     assert.equal(target.attrs.tabindex, '-1', 'the target can receive focus');
     assert.equal(target.children[0].tag, 'summary', 'its heading uses a native disclosure control');
     assert.equal(target.children[0].children[0].tag, 'h2', 'the section heading remains semantic');
-    assert.equal(target.open, true, 'sections start expanded');
+    assert.equal(target.open, link.attrs.href === '#ticket-plan', 'only the section holding the next step starts expanded');
     let prevented = false;
     let scrolled = false;
     let focused = false;
@@ -121,6 +121,7 @@ test('Ticket section navigation scrolls to and focuses each existing section', (
     document.getElementById = (id) => id === target.attrs.id ? target : null;
     link.handlers.click({ preventDefault() { prevented = true; } });
     assert.ok(prevented && scrolled && focused, 'the link scrolls to and focuses its section without changing the route');
+    assert.equal(target.open, true, 'following the link opens a collapsed section');
     const before = texts([target]).join('');
     target.open = false;
     assert.equal(target.open, false, 'native expanded state changes when collapsed');
@@ -351,4 +352,189 @@ test('the fifth parallel work-record read is told to try again', async () => {
   await workRecordRoute.handle(ctx(null));
   assert.equal(answers.at(-1).status, 404);
   assert.equal(pending.length, 4, 'a malformed id starts no process');
+});
+
+// TASK-CAX-003: the "Nächster Schritt" card holds the section's own control, bound to the same
+// handler, so one stubbed action runner sees equal requests and equal confirmation text.
+const { releaseConfirmation } = await import('../web/ticket-release.js');
+const { acceptConfirmation } = await import('../web/ticket-review.js');
+const { nextStepCard } = await import('../web/views/ticket.js');
+const atReview = (stage, extra = {}) => unplanned('feature', { stage, ...extra },
+  { change: 'a-change', on_develop: true, plan_commit: 'abc1234', tasks: [{ id: 'TASK-A-001', done: false, text: 'one', bead_id: 'SPEC-t1' }] });
+const findNode = (nodes, match) => {
+  let found = null;
+  for (const node of nodes) walk(node, (n) => { if (!found && match(n)) found = n; });
+  return found;
+};
+const cardOf = (nodes) => findNode(nodes, (n) => n.attrs && 'data-next-card' in n.attrs);
+const press = (node) => node.handlers.click({ preventDefault() {}, target: node });
+
+test('the card\'s control and the section\'s control send equal requests with equal confirmation text against one stubbed runner', () => {
+  const board = { settings: { max_leads: 2, lead_access: 'restricted' }, live_leads: 0 };
+  for (const [stage, attr, name] of [['plan-review', 'data-release', 'ticket.release'], ['review', 'data-review', 'ticket.accept']]) {
+    const shown = atReview(stage);
+    const sent = [];
+    // The stubbed runner records what the view would hand runAction, with its confirmation.
+    const runner = (request) => sent.push(JSON.stringify(request));
+    const onRelease = () => {
+      const c = releaseConfirmation(shown, board, null, null, null);
+      runner({ name: 'ticket.release', ticket: shown.id, planCommit: c.planCommit, fields: c.fields, title: c.title, lines: c.lines });
+    };
+    const onAccept = () => {
+      const c = acceptConfirmation(shown);
+      runner({ name: 'ticket.accept', ticket: shown.id, fields: {}, title: c.title, lines: c.lines });
+    };
+    const nodes = ticketNodes(shown, { onRelease, onAccept });
+    const fromCard = buttonsOf([cardOf(nodes)]);
+    assert.equal(fromCard.length, 1, `${stage}: the card holds exactly the primary control`);
+    const section = findNode(nodes, (n) => n.attrs && attr in n.attrs);
+    const fromSection = buttonsOf([section]).find((b) => b.attrs['data-action'] === name);
+    assert.equal(fromCard[0].attrs['data-action'], name);
+    assert.deepEqual(texts([fromCard[0]]), texts([fromSection]), 'the same label');
+    assert.equal(fromCard[0].handlers.click, fromSection.handlers.click, 'the same handler, no second implementation');
+    press(fromCard[0]);
+    press(fromSection);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0], sent[1], `${stage}: equal requests and confirmation text`);
+    assert.equal(section.open, true, 'the section holding the next step stays open');
+  }
+});
+
+test('a stage without an owner action renders no control and names who works', () => {
+  for (const [stage, who] of [['planning', /Der Planer arbeitet am Plan/], ['in-work', /Die Leads arbeiten an den Aufgaben/]]) {
+    const nodes = ticketNodes(atReview(stage), { onRelease: () => {}, onAccept: () => {}, onHandToPlanner: () => {}, onSendBack: () => {} });
+    const box = cardOf(nodes);
+    assert.equal(buttonsOf([box]).length, 0, `${stage}: no control on the card`);
+    assert.match(texts([box]).join(''), who);
+    const link = findNode([box], (n) => n.tag === 'a');
+    assert.match(link.attrs.href, /^#ticket-(plan|release)$/, 'it links to the progress');
+  }
+  const closed = nextStepCard(unplanned('feature', { status: 'closed', stage: 'done' }));
+  assert.equal(buttonsOf([closed]).length, 0);
+  assert.equal(nextStepCard({ ...unplanned('task'), kind: 'execution' }), null);
+});
+
+test('a phone ticket at plan review shows the card above the fold at 360 × 800 and the release confirmation is unchanged', async () => {
+  const { readFileSync } = await import('node:fs');
+  const shown = atReview('plan-review');
+  const nodes = ticketNodes(shown, { onRelease: () => {} });
+  // Only the title precedes the card, and every other section starts collapsed, so at 360 × 800
+  // the card is in view before any section content.
+  assert.ok('data-next-card' in nodes[1].attrs, 'the card follows the title directly');
+  assert.equal(nodes[0].attrs.class, 'detail-lead');
+  const open = nodes.filter((n) => n.tag === 'details' && n.open).map((n) => n.attrs.id);
+  assert.deepEqual(open, ['ticket-release'], 'only the release section is expanded');
+  const css = readFileSync(new URL('../web/views/ticket.css', import.meta.url), 'utf8');
+  assert.ok(!/\.ticket-next-card[^{]*\{[^}]*(display:\s*none|position:\s*(fixed|absolute))/.test(css), 'the card is in the flow, never hidden');
+  const board = { settings: { max_leads: 2, lead_access: 'restricted' }, live_leads: 0 };
+  const dialog = releaseConfirmation(shown, board, null, null, null);
+  assert.deepEqual(releaseConfirmation(atReview('plan-review'), board, null, null, null), dialog, 'the confirmation is the section\'s own');
+  assert.match(dialog.lines.join('\n'), /abc1234/);
+});
+
+// TASK-CAX-004: GET /api/v1/plans/<change> checks the name before any process and maps
+// `unknown_change` to 404.
+test('the plan route reads a kebab-case change and refuses anything else before a process', async () => {
+  const { default: planRoute } = await import('../server/routes/plan.js');
+  const calls = [];
+  const nogg = { call: async (verb, args) => {
+    calls.push([verb, ...args]);
+    if (args[0] === 'gone') throw Object.assign(new Error('x'), { code: 'unknown_change' });
+    return { change: args[0], documents: [] };
+  } };
+  const answers = [];
+  const run = async (path) => {
+    const params = planRoute.match(path);
+    await planRoute.handle({ params, deps: { nogg }, req: { method: 'GET' }, sendJson: (status, body) => answers.push({ status, body }) });
+    return answers.at(-1);
+  };
+  assert.equal((await run('/api/v1/plans/board-filters')).status, 200);
+  for (const bad of ['/api/v1/plans/..%2Fx', '/api/v1/plans/Board', '/api/v1/plans/archive', '/api/v1/plans/a_b', '/api/v1/plans/%E0']) {
+    const answer = await run(bad);
+    assert.equal(answer.status, 404, bad);
+    assert.equal(answer.body.error.code, 'unknown_change');
+  }
+  assert.equal((await run('/api/v1/plans/gone')).status, 404);
+  assert.deepEqual(calls, [['plan', 'board-filters'], ['plan', 'gone']]);
+  assert.equal(planRoute.match('/api/v1/plans/a/b'), null);
+});
+
+// TASK-CAX-004: the plan reader's page and "Kommentar an Planner".
+const { planNodes } = await import('../web/views/plan.js');
+const { commentHref, commentText, planHref, PLAN_TABS } = await import('../web/plan-reader.js');
+const { parseRoute } = await import('../web/router.js');
+const PLAN = {
+  change: 'board-filters', archived: false, commit: '0123456789abcdef0123456789abcdef01234567', spec_files: 2, truncated: false,
+  documents: [
+    { kind: 'proposal', capability: null, path: 'proposal.md', text: '## Why\n\nThe Board needs filters.', truncated: false },
+    { kind: 'design', capability: null, path: 'design.md', text: '## Decisions\n\n### 1. One bar\n\nA bar <img src=x onerror=alert(1)>.', truncated: true },
+    { kind: 'tasks', capability: null, path: 'tasks.md', text: '- [ ] TASK-BF-001 A bar.', truncated: false },
+    { kind: 'spec', capability: 'board', path: 'specs/board/spec.md', text: '### Requirement: Filters', truncated: false },
+    { kind: 'spec', capability: 'cards', path: 'specs/cards/spec.md', text: '### Requirement: Cards', truncated: false },
+  ],
+};
+const linksOf = (nodes) => {
+  const out = [];
+  for (const node of nodes) walk(node, (n) => { if (n.tag === 'a') out.push(n); });
+  return out;
+};
+
+test('the Console page shows four tabs and the commit for a fixture change at 360 × 800 without horizontal scroll', async () => {
+  const { readFileSync } = await import('node:fs');
+  for (const entry of PLAN_TABS) {
+    const nodes = planNodes(PLAN, entry.id);
+    const tabLinks = linksOf(nodes).filter((a) => 'data-plan-tab' in a.attrs);
+    assert.deepEqual(tabLinks.map((a) => texts([a]).join('')), ['Vorschlag', 'Design', 'Aufgaben', 'Anforderungen']);
+    assert.deepEqual(tabLinks.filter((a) => a.attrs['aria-current'] === 'page').map((a) => a.attrs['data-plan-tab']), [entry.id]);
+    assert.match(allText(nodes), /0123456789ab/, 'the page names the commit');
+  }
+  const specs = planNodes(PLAN, 'specs');
+  assert.deepEqual(tags(specs).filter((t) => t === 'article').length, 2, 'each spec file is its own document');
+  const design = planNodes(PLAN, 'design');
+  assert.match(allText(design), /<img src=x onerror=alert\(1\)>/, 'markup stays text');
+  assert.ok(!tags(design).includes('img'));
+  assert.match(allText(design), /gekürzt/, 'a cut document says so');
+  const css = readFileSync(new URL('../web/views/plan.css', import.meta.url), 'utf8');
+  assert.match(css, /\.plan-reader\s*\{[^}]*overflow-wrap:\s*anywhere/, 'long words wrap');
+  assert.match(css, /\.plan-reader pre\s*\{[^}]*overflow-x:\s*auto/, 'a code block scrolls inside itself');
+  assert.ok(!/(?:^|[^-])(?:min-)?width:\s*(?:[4-9]\d{2}|\d{4,})px/.test(css), 'no width wider than a 360 px phone');
+});
+
+test('a comment opens the prefill with the passage and sends nothing', async () => {
+  const calls = [];
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = (...args) => { calls.push(args); return Promise.reject(new Error('no request expected')); };
+  try {
+    const nodes = planNodes(PLAN, 'design');
+    const comments = linksOf(nodes).filter((a) => 'data-plan-comment' in a.attrs);
+    assert.deepEqual(comments.map((a) => texts([a]).join('')), ['Kommentar an Planner', 'Kommentar an Planner']);
+    assert.ok(comments.every((a) => a.listeners.length === 0), 'a comment is a plain link with no handler');
+    const route = parseRoute(comments[1].attrs.href);
+    assert.equal(route.view, 'planner');
+    assert.equal(route.params.new, '1');
+    assert.match(route.params.q, /board-filters/);
+    assert.match(route.params.q, /Design/);
+    assert.match(route.params.q, /^> 1\. One bar$/m);
+    assert.match(route.params.q, /^> A bar <img src=x onerror=alert\(1\)>\.$/m);
+    assert.equal(calls.length, 0, 'commenting sent no request');
+  } finally {
+    globalThis.fetch = fetchBefore;
+  }
+  const long = commentText({ change: 'x', document: 'Design', heading: 'H', body: 'y'.repeat(5000) });
+  assert.ok([...long].length <= 2000);
+  assert.match(long, /> …/);
+  assert.ok(commentHref({ change: 'x', document: 'D', heading: 'H', body: 'b' }).startsWith('#/planner/new?q='));
+  assert.equal(planHref('../x'), null);
+});
+
+test('the ticket plan section, the next-step card at plan review and the Roadmap link to the reader', () => {
+  const shown = atReview('plan-review');
+  const nodes = ticketNodes(shown, { onRelease: () => {} });
+  const hrefs = linksOf(nodes).filter((a) => /plan-read-link/.test(a.attrs.class ?? '')).map((a) => a.attrs.href);
+  assert.deepEqual(hrefs, ['#/plan/a-change', '#/plan/a-change'], 'the card and the plan section');
+  assert.ok(linksOf([cardOf(nodes)]).some((a) => a.attrs.href === '#/plan/a-change'));
+  const roadmap = roadmapNodes({ changes: [{ name: 'a-change', state: 'open', tasks: [] }],
+    archived: [{ name: 'old-change', date: '2026-09-02' }] });
+  const reader = linksOf(roadmap).filter((a) => /plan-read-link/.test(a.attrs.class ?? '')).map((a) => a.attrs.href);
+  assert.deepEqual(reader, ['#/plan/a-change', '#/plan/2026-09-02-old-change']);
 });

@@ -38,9 +38,9 @@ test('an unknown or unsafe address is not found', () => {
 });
 
 test('the navigation names every parent section, each of which opens a view that exists', () => {
-  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Planner', 'Inbox', 'Reviews', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
+  assert.deepEqual(SECTIONS.map((entry) => entry.label), ['Overview', 'Ideen', 'Features', 'Queue and Roadmap', 'Agents', 'Delivery and usage', 'Dashboard', 'Settings', 'Chat', 'Design', 'Devices']);
   for (const entry of SECTIONS) assert.equal(parseRoute(entry.href).view, entry.view, entry.id);
-  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Chat', 'Wartet auf dich', 'Arbeit', 'More']);
+  assert.deepEqual(BOTTOM_BAR.map((item) => item.label), ['Chat', 'Wartet auf dich', 'Arbeit', 'Ideen', 'More']);
   for (const item of BOTTOM_BAR.filter((entry) => entry.section)) {
     assert.equal(item.href, sectionById(item.section).href, item.id);
   }
@@ -50,14 +50,14 @@ test('the navigation names every parent section, each of which opens a view that
 });
 
 test('the original desktop sections keep their order and the three extra destinations are phone-only', () => {
-  assert.deepEqual(SECTIONS.slice(0, 10).map(({ id, label, href }) => [id, label, href]), [
-    ['overview', 'Overview', '#/cockpit'], ['planner', 'Planner', '#/planner'],
-    ['inbox', 'Inbox', '#/inbox'], ['reviews', 'Reviews', '#/reviews'],
+  // Inbox and Reviews left the rail (TASK-CAX-001); their addresses open Wartet auf dich.
+  assert.deepEqual(SECTIONS.slice(0, 8).map(({ id, label, href }) => [id, label, href]), [
+    ['overview', 'Overview', '#/cockpit'], ['planner', 'Ideen', '#/planner'],
     ['features', 'Features', '#/board'], ['queue', 'Queue and Roadmap', '#/queue'],
     ['agents', 'Agents', '#/agents'], ['delivery', 'Delivery and usage', '#/cockpit/delivery'],
     ['dashboard', 'Dashboard', '#/dashboard'], ['settings', 'Settings', '#/settings'],
   ]);
-  assert.deepEqual(SECTIONS.slice(10).map(({ id, href, group }) => [id, href, group]), [
+  assert.deepEqual(SECTIONS.slice(8).map(({ id, href, group }) => [id, href, group]), [
     ['chat', '#/chat', 'chat'], ['design', '#/design', 'more'], ['devices', '#/devices', 'more'],
   ]);
 });
@@ -66,7 +66,7 @@ test('the new deep links keep their owner parent and phone group selected', () =
   const cases = [
     ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'],
     ['#/session/sf-lead-1', 'agents', 'work'],
-    ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'more'],
+    ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'ideas'], ['#/planner/new?q=x', 'planner', 'ideas'],
     ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'],
   ];
   for (const [hash, parent, group] of cases) {
@@ -78,7 +78,7 @@ test('the new deep links keep their owner parent and phone group selected', () =
   assert.equal(navCurrent(sectionById('planner'), parseRoute('#/planner'), '#/planner'), 'page');
   assert.equal(navCurrent(sectionById('devices'), parseRoute('#/devices'), '#/devices'), 'page');
   assert.equal(bottomCurrent(parseRoute('#/cockpit')), 'attention');
-  assert.equal(bottomCurrent(parseRoute('#/planner')), 'more');
+  assert.equal(bottomCurrent(parseRoute('#/planner')), 'ideas');
 });
 
 test('every legacy address selects its parent section, and a detail keeps its parent selected', () => {
@@ -86,7 +86,7 @@ test('every legacy address selects its parent section, and a detail keeps its pa
   const expected = {
     '#/': ['chat'], '#/chat': ['chat'], '#/chat/nogg-orchestrator-codex': ['chat'], '#/cockpit': ['overview'], '#/cockpit/delivery': ['delivery'], '#/cockpit/discoveries': ['delivery'],
     '#/cockpit/usage': ['delivery'], '#/cockpit/release': ['delivery'],
-    '#/inbox': ['inbox'], '#/inbox/ci-failing/pr-12': ['inbox'], '#/reviews': ['reviews'],
+    '#/inbox': ['overview'], '#/inbox/ci-failing/pr-12': ['overview'], '#/reviews': ['overview'],
     '#/board': ['features'], '#/ticket/SPEC-ab12': ['features'], '#/roadmap': ['queue'], '#/graph': ['queue'], '#/graph/SPEC-ab12': ['queue'],
     '#/agents': ['agents'], '#/overview': ['agents'], '#/session/sf-lead-spec-8s54-20261208t1': ['agents'],
     '#/settings': ['settings'], '#/settings/models': ['settings'], '#/settings/routing': ['settings'], '#/settings/defaults': ['settings'],
@@ -211,4 +211,62 @@ test('the login view says what went wrong, and nothing on success', async () => 
   assert.match(loginOutcome(429).title, /Too many/);
   assert.match(loginOutcome(0).title, /did not answer/);
   for (const status of [0, 401, 429]) assert.equal(loginOutcome(status).hint, 'nogg console login');
+});
+
+// ---- The installable Console's offline cache (console-agentic-ux TASK-CAX-007) ----
+
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
+import { loadAssets } from '../server/assets.js';
+import { stampBuild } from '../server/build-info.js';
+import { cacheName, isShellFile, shellList, staleCaches, WORKER_PATH } from '../server/offline-shell.js';
+
+const fresh = () => loadAssets(join(CONSOLE_DIR, 'web'));
+
+test('the cache list holds shell files only and no /api/ or login path', () => {
+  const assets = fresh();
+  assets.set('/api/v1/sessions', { body: Buffer.from('{}'), type: 'application/json' });
+  assets.set('/api/v1/login', { body: Buffer.from('{}'), type: 'application/json' });
+  assets.set('/login.html', { body: Buffer.from(''), type: 'text/html' });
+  const list = shellList(assets);
+  assert.equal(list[0], '/');
+  assert.ok(list.includes('/index.html') && list.includes('/app.js') && list.includes('/css/shell.css'));
+  for (const url of list) {
+    assert.ok(!url.startsWith('/api'), url);
+    assert.ok(!/login/i.test(url), url);
+    assert.notEqual(url, WORKER_PATH);
+    assert.ok(url === '/' || assets.has(url), `${url} is a file of the static map`);
+  }
+  for (const bad of ['/api', '/api/', '/api/v1/build', '/login.js', '/sw.js', 'relative.js', undefined]) {
+    assert.equal(isShellFile(bad), false, String(bad));
+  }
+});
+
+test('a new build id drops the old cache and keeps the current one and foreign caches', () => {
+  const names = [cacheName('aaaaaaaaaaaa'), cacheName('bbbbbbbbbbbb'), 'someone-else'];
+  assert.deepEqual(staleCaches(names, 'bbbbbbbbbbbb'), [cacheName('aaaaaaaaaaaa')]);
+  assert.deepEqual(staleCaches([cacheName('bbbbbbbbbbbb')], 'bbbbbbbbbbbb'), []);
+});
+
+test('the stamped worker names its build and exactly the shell list', () => {
+  const assets = fresh();
+  const { id } = stampBuild(assets);
+  const source = assets.get(WORKER_PATH).body.toString('utf8');
+  assert.ok(source.includes(`const BUILD = '${id}';`));
+  assert.ok(!source.includes('__NOGGING_'));
+  const line = source.split('\n').find((text) => text.startsWith('const SHELL = '));
+  assert.deepEqual(JSON.parse(line.slice('const SHELL = '.length, -1)), shellList(assets));
+});
+
+test('the manifest is German, starts at /#/, runs standalone and uses the brand icons', () => {
+  const assets = fresh();
+  const manifest = JSON.parse(assets.get('/manifest.webmanifest').body.toString('utf8'));
+  assert.equal(manifest.lang, 'de');
+  assert.equal(manifest.name, 'Nogging Konsole');
+  assert.equal(manifest.start_url, '/#/');
+  assert.equal(manifest.display, 'standalone');
+  assert.match(manifest.theme_color, /^#[0-9A-Fa-f]{6}$/);
+  assert.match(manifest.background_color, /^#[0-9A-Fa-f]{6}$/);
+  assert.ok(manifest.icons.length > 0);
+  for (const icon of manifest.icons) assert.ok(assets.has(icon.src), icon.src);
 });

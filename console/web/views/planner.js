@@ -7,8 +7,10 @@ import { registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
-  button, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel, row, time,
+  button, emptyState, errorState, field, input, loadingState, notice, pageHeading, panel, row, textarea, time,
 } from '../components.js';
+import { ideaRequests, ideaTitle, leaveForTicket } from '../new-idea.js';
+import { composerKeeper } from '../planner-resume.js';
 import { deviceLabel, plannerClient } from '../planner-client.js';
 import { readJson } from '../ticket-read.js';
 import { mountChat } from './planner-chat-panel.js';
@@ -21,21 +23,56 @@ import { lifetimeNodes, retentionNodes } from './planner-lifetime.js';
 
 const PRIVATE_NOTE = message('planner.privateNote');
 
-/** The page of a device that is not enrolled: what a login does not show, and the two ways in. */
-export function enrolNodes({ problem = null, onEnrol, onPair }) {
+/** The two ways in for a device that is not enrolled: enrol it, or pair it with a code. */
+function enrolPanels({ onEnrol, onPair }) {
   const code = input({ name: 'code', autocomplete: 'one-time-code', inputmode: 'text', spellcheck: 'false', maxlength: '16' });
   const form = el('form', { class: 'planner-pair', on: { submit: (event) => { event.preventDefault(); onPair(code.value); } } },
     field({ id: 'planner-pair-code', label: message('planner.pairCode'), hint: message('planner.pairHint'), control: code }),
     button({ label: message('planner.pairThis'), type: 'submit' }));
   return [
-    pageHeading(message('nav.planner')),
-    problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
     panel({ title: message('planner.notEnrolled') },
       el('p', null, message('planner.ownerNotLogin')),
       el('p', null, message('planner.enrolExplain')),
       el('div', { class: 'ds-actions' }, button({ label: message('planner.enrol'), variant: 'primary', on: { click: () => onEnrol() } }))),
     panel({ title: message('planner.pairWithEnrolled') }, form),
   ];
+}
+
+/** The page of a device that is not enrolled: what a login does not show, and the two ways in. */
+export function enrolNodes({ problem = null, onEnrol, onPair }) {
+  return [
+    pageHeading(message('nav.planner')),
+    problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
+    ...enrolPanels({ onEnrol, onPair }),
+  ];
+}
+
+/**
+ * The "Neue Idee" form at the top of Ideen (TASK-CAX-002): one field and two choices. Typing only
+ * reports the text (`on.input`); a draft or the New ticket form follows only a press. A device that
+ * is not enrolled gets the enrol and pair controls inside the form, and the planner choice waits
+ * for them; the field keeps what was typed because the caller paints it from its own state.
+ * @param {{idea?: string, enrolled: boolean, busy?: boolean}} state
+ * @param {{input: (text: string) => void, plan: (text: string) => void, ticket: (text: string) => void,
+ *          onEnrol?: () => void, onPair?: (code: string) => void}} on
+ */
+export function newIdeaNodes({ idea = '', enrolled, busy = false }, on) {
+  const text = textarea({ name: 'idea', rows: '4', value: idea });
+  text.value = idea; // as text, never as markup
+  const plan = button({ label: message('idea.plan'), variant: 'primary', class: 'new-idea-plan', on: { click: () => on.plan(text.value) } });
+  const ticket = button({ label: message('idea.ticket'), class: 'new-idea-ticket', on: { click: () => on.ticket(text.value) } });
+  const sync = () => {
+    plan.disabled = !enrolled || busy || !ideaTitle(text.value);
+    ticket.disabled = busy || !text.value.trim();
+  };
+  sync();
+  text.addEventListener('input', () => { on.input(text.value); sync(); });
+  return panel({ title: message('idea.title'), class: 'new-idea' },
+    field({ id: 'new-idea-text', label: message('idea.field'), hint: message('idea.hint'), control: text }),
+    el('div', { class: 'ds-actions' }, plan, ticket),
+    enrolled ? null : el('div', { class: 'new-idea-enrol' },
+      el('p', null, message('idea.enrolFirst')),
+      ...enrolPanels({ onEnrol: on.onEnrol, onPair: on.onPair })));
 }
 
 /** One draft in the list. */
@@ -47,7 +84,7 @@ function draftRow(draft, nowMs, onArchive) {
 }
 
 /** The draft list: New chat, search, the archived switch, the rows, and the devices panel. */
-export function listNodes({ list, query = '', archived = false, problem = null, nowMs = Date.now() }, on) {
+export function listNodes({ list, query = '', archived = false, problem = null, nowMs = Date.now(), top = null }, on) {
   const search = input({ type: 'search', name: 'q', value: query, maxlength: '120' });
   const form = el('form', { class: 'planner-search', role: 'search', on: { submit: (event) => { event.preventDefault(); on.search(search.value); } } },
     field({ id: 'planner-search', label: message('planner.searchTitle'), control: search }),
@@ -58,6 +95,7 @@ export function listNodes({ list, query = '', archived = false, problem = null, 
     : emptyState({ title: archived ? message('planner.noArchived') : message('planner.noDrafts'), text: query ? message('planner.noMatch') : message('planner.startNew') });
   return [
     pageHeading(message('nav.planner'), { actions: [button({ label: message('planner.newChat'), variant: 'primary', on: { click: () => on.create() } })] }),
+    top,
     el('p', { class: 'planner-note' }, PRIVATE_NOTE),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
     form,
@@ -106,7 +144,11 @@ registerView('planner', {
   title: message('nav.planner'),
   render(container, params) {
     const api = plannerClient((url, init) => window.fetch(url, init));
-    const state = { query: '', archived: params.archived === '1', problem: null, pairing: null, preview: null, pane: 'chat' };
+    const state = { query: '', archived: params.archived === '1', problem: null, pairing: null, preview: null, pane: 'chat',
+      idea: params.new === '1' ? String(params.q ?? '') : '', busy: false };
+    // A repeated "Mit dem Planer ausarbeiten" for the same idea sends the same request id, so the
+    // draft route answers with the draft the first press made (TASK-CAX-002).
+    const requests = ideaRequests(() => window.crypto.randomUUID());
     let closed = false;
     const show = (nodes) => {
       if (closed) return;
@@ -173,7 +215,7 @@ registerView('planner', {
     const paintList = async () => {
       const [list, retention] = await Promise.all([api.list({ q: state.query, archived: state.archived }), api.retention()]);
       if (!list.ok) return list.code === 'owner_required' ? start() : fail(list);
-      show([...listNodes({ list: list.body, ...state }, listOn),
+      show([...listNodes({ list: list.body, ...state, top: ideaNode(true) }, listOn),
         retention.ok ? retentionNodes({ retention: retention.body.retention }, listOn) : null]);
     };
 
@@ -181,10 +223,44 @@ registerView('planner', {
       onEnrol: async () => { const r = await api.enrol(deviceLabel()); note(r); start(); },
       onPair: async (code) => { const r = await api.pair(code, deviceLabel()); note(r); start(); },
     };
+    const store = () => { try { return window.sessionStorage ?? null; } catch { return null; } };
+    const ideaOn = (enrolled) => ({
+      ...enrolOn,
+      input: (text) => { state.idea = text; },
+      // One private draft through the existing route; the idea waits unsent in its composer.
+      plan: async (text) => {
+        if (state.busy || !enrolled || !ideaTitle(text)) return;
+        state.idea = text;
+        state.busy = true;
+        let r;
+        try {
+          r = await api.create(ideaTitle(text), requests.idFor(text));
+        } finally {
+          state.busy = false;
+        }
+        if (r.ok) {
+          composerKeeper(store(), r.body.draft.id).write(text.trim());
+          window.location.hash = `#/planner/${encodeURIComponent(r.body.draft.id)}`;
+          return;
+        }
+        note(r);
+        start();
+      },
+      // The Board's existing New ticket form, filled in; nothing is created before its Create.
+      ticket: (text) => {
+        if (!text.trim()) return;
+        state.idea = text;
+        if (!leaveForTicket(store(), text)) { state.problem = message('idea.noStorage'); start(); return; }
+        window.location.hash = '#/board';
+      },
+    });
+    const ideaNode = (enrolled) => newIdeaNodes({ idea: state.idea, enrolled, busy: state.busy }, ideaOn(enrolled));
     const start = async () => {
       const owner = await api.owner();
       if (!owner.ok) return fail(owner);
-      if (!owner.body.enrolled) return show(enrolNodes({ problem: state.problem, ...enrolOn }));
+      if (!owner.body.enrolled) {
+        return show([pageHeading(message('nav.planner')), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null, ideaNode(false)]);
+      }
       if (!params.id) return paintList();
       const one = await api.get(params.id);
       if (!one.ok) return show([el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))), errorState({ title: message('planner.draftUnavailable'), text: one.text })]);

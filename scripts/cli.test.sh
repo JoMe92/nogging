@@ -917,16 +917,16 @@ if (sectionOf(chatRoute) !== 'chat' || bottomCurrent(chatRoute) !== 'chat') thro
 if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe chat name accepted');
 const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
 if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
-const desktopNavigation = SECTIONS.slice(0, 10).map(({ label, href }) => [label, href]);
-const expectedDesktop = [['Overview', '#/cockpit'], ['Planner', '#/planner'], ['Inbox', '#/inbox'],
-  ['Reviews', '#/reviews'], ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
+const desktopNavigation = SECTIONS.slice(0, 8).map(({ label, href }) => [label, href]);
+const expectedDesktop = [['Overview', '#/cockpit'], ['Ideen', '#/planner'],
+  ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
   ['Agents', '#/agents'], ['Delivery and usage', '#/cockpit/delivery'], ['Dashboard', '#/dashboard'],
   ['Settings', '#/settings']];
 if (JSON.stringify(desktopNavigation) !== JSON.stringify(expectedDesktop)) throw new Error('desktop navigation changed');
-if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,More') throw new Error('phone bar changed');
+if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,Ideen,More') throw new Error('phone bar changed');
 const parentCases = [
   ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'agents', 'work'],
-  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'more'],
+  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'ideas'], ['#/planner/new?q=x', 'planner', 'ideas'],
   ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'], ['#/cockpit/delivery', 'delivery', 'more'],
 ];
 for (const [hash, parent, phone] of parentCases) {
@@ -983,12 +983,13 @@ for (const relative of webFiles) {
   const recordedDigest = installedManifest.files[`console/web/${relative}`];
   const actualDigest = createHash('sha256').update(contents).digest('hex');
   if (recordedDigest !== actualDigest) throw new Error(`installed manifest does not record ${relative}`);
-  if (['.html', '.js', '.css', '.svg', '.png', '.woff2', '.txt'].includes(extname(relative))) {
+  if (['.html', '.js', '.css', '.svg', '.png', '.woff2', '.txt', '.webmanifest'].includes(extname(relative))) {
     const response = await get('/' + relative.split('/').map(encodeURIComponent).join('/'));
     if (response.status !== 200) throw new Error(`packed Console does not serve ${relative}: ${response.status}`);
     const served = Buffer.from(await response.arrayBuffer());
-    // The server stamps the installed version into index.html at startup.
-    if (relative !== 'index.html' && !contents.equals(served)) throw new Error(`served Console asset differs: ${relative}`);
+    // The server stamps the build into index.html and sw.js (its build id and shell list) at startup.
+    if (relative === 'sw.js' && (served.includes('__NOGGING_') || !served.includes('const BUILD = '))) throw new Error('served worker is not stamped');
+    if (relative !== 'index.html' && relative !== 'sw.js' && !contents.equals(served)) throw new Error(`served Console asset differs: ${relative}`);
   }
 }
 for (const verb of ['attention', 'health', 'usage', 'delivery', 'discoveries', 'release', 'roadmap']) {

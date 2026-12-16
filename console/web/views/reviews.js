@@ -1,13 +1,13 @@
 // A bounded owner queue for feature reviews (TASK-NCW-029). The queue is built from open
 // human tickets at stage review; each row reads its full ticket projection for scoped evidence.
 // Actions remain on ticket detail, where the existing grant, confirmation and rework paths live.
-import { registerView } from '../router.js';
-import { el, clear } from '../dom.js';
-import { button, card, emptyState, errorState, loadingState, pageHeading, panel } from '../components.js';
+// Since console-agentic-ux TASK-CAX-001 this is no page of its own: #/reviews opens "Wartet auf
+// dich", whose review rows show evidenceCard() in place.
+import { el } from '../dom.js';
+import { button, card, emptyState, errorState, loadingState, panel } from '../components.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { evidenceSrc, safePrUrl, sizeLabel } from '../ticket-results.js';
-import { deferReviewRequest, reviewCandidates, reviewEvidence } from '../workspace-review.js';
-import { browserDeps, networkError, runAction } from '../actions.js';
+import { reviewCandidates, reviewEvidence } from '../workspace-review.js';
 import { message, relativeAgeText, statusMessage } from '../messages.js';
 
 const MAX_DETAILS = 20;
@@ -19,7 +19,9 @@ function evidenceAge(seconds) {
   return relativeAgeText(`${Math.floor(seconds / 86400)} d`);
 }
 
-function evidenceCard(ticket, evidence, onDefer, busy) {
+/** One ticket's review evidence; without `onDefer` it offers no defer button (the waiting list
+ * links to the ticket, whose confirmed move defers it). */
+export function evidenceCard(ticket, evidence, onDefer, busy) {
   const beads = evidence.beads.map((bead) => {
     const prUrl = safePrUrl(bead.pr?.url, ticket.results?.pr_host, bead.pr?.number) ?? null;
     const screenshots = bead.screenshots.map((shot) => {
@@ -49,7 +51,7 @@ function evidenceCard(ticket, evidence, onDefer, busy) {
         el('p', { class: 'detail-none' }, `${ticket.id}${evidence.change ? ` · ${evidence.change}` : ''}`)),
       el('div', { class: 'review-card-actions' },
         button({ label: message('review.openActions'), variant: 'primary', class: 'review-open', on: { click: () => { globalThis.location.hash = `#/ticket/${encodeURIComponent(ticket.id)}`; } } }),
-        button({ label: busy ? message('review.deferring') : message('review.defer'), disabled: busy, class: 'review-defer', on: { click: () => onDefer(ticket) } }))),
+        onDefer ? button({ label: busy ? message('review.deferring') : message('review.defer'), disabled: busy, class: 'review-defer', on: { click: () => onDefer(ticket) } }) : null)),
     panel({ title: message('review.evidence'), id: `review-evidence-${ticket.id}` },
       beads.length ? el('ul', { class: 'task-list review-evidence-list' }, beads) : el('p', { class: 'review-gap' }, message('review.noScopedEvidence'))),
     panel({ title: message('review.criteriaGaps'), id: `review-gaps-${ticket.id}` },
@@ -119,48 +121,3 @@ export function reviewsNodes(state) {
     ...state.tickets.map(({ ticket, evidence }) => evidenceCard(ticket, evidence, state.onDefer, state.busyId === ticket.id)),
   ].filter(Boolean);
 }
-
-registerView('reviews', {
-  title: message('review.title'),
-  render(container) {
-    const body = el('div', { class: 'reviews' });
-    const refresh = button({ label: message('review.refresh') });
-    container.append(pageHeading(message('review.title'), { actions: refresh }), body);
-    const state = { loading: true, failure: null, tickets: [], omitted: 0, fetchedAt: null, notice: '', busyId: null };
-    const paint = () => { clear(body); body.append(...reviewsNodes(state)); };
-    const deferReview = async (ticket) => {
-      if (state.busyId) return;
-      state.busyId = ticket.id;
-      state.notice = '';
-      paint();
-      const request = deferReviewRequest(ticket);
-      let action = networkError();
-      try {
-        action = request ? await runAction(request, browserDeps()) : { state: 'refused', message: message('review.ticketNoLongerReview') };
-      } catch {
-        // ended stays the network error
-      } finally {
-        state.busyId = null;
-      }
-      state.notice = action.state === 'done' ? message('review.ticketDeferred', { ticket: ticket.id })
-        : action.state === 'cancelled' ? '' : message('review.deferRefused', { reason: action.message || action.code || action.state });
-      try {
-        Object.assign(state, await readReviews(), { loading: false, onDefer: deferReview });
-      } finally {
-        paint();
-      }
-    };
-    const load = async () => {
-      refresh.disabled = true;
-      state.loading = true;
-      paint();
-      const result = await readReviews();
-      Object.assign(state, result, { loading: false });
-      state.onDefer = deferReview;
-      refresh.disabled = false;
-      paint();
-    };
-    refresh.addEventListener('click', load);
-    load();
-  },
-});

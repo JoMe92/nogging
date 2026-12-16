@@ -11,7 +11,7 @@ from typing import Any, Callable
 
 API_VERSION = 1
 VERBS = ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
-         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "insights", "work-record", "loops", "release", "health", "question")
+         "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "insights", "work-record", "loops", "release", "health", "question", "plan")
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]")
 # The one session state (design Decision 2 of console-flow-and-graph). The three words every
 # page, count and card uses; `status` stays the note after the word.
@@ -41,11 +41,15 @@ def envelope(data: dict[str, Any] | None = None, *, error: dict[str, str] | None
 
 def version_data(root: str, state_dir: str, nogging_version: str,
                  redact: Callable[[str], str] = lambda s: s,
-                 scrub_secrets: Callable[[str], str] = lambda s: s) -> dict[str, Any]:
+                 scrub_secrets: Callable[[str], str] = lambda s: s,
+                 notifications: Any = False) -> dict[str, Any]:
+    """`notifications` is `console.notifications` (console-agentic-ux Decision 10): only the literal
+    `true` turns the Console's push notifications on."""
     return {"supported": [API_VERSION],
             "nogging_version": clean(nogging_version, redact, scrub_secrets),
             "root": clean(root, redact, scrub_secrets),
-            "console_state_dir": clean(state_dir, redact, scrub_secrets)}
+            "console_state_dir": clean(state_dir, redact, scrub_secrets),
+            "notifications": notifications is True}
 
 
 CALLER_CLASSES = ("orchestrator", "session", "operator", "unknown")

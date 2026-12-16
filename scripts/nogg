@@ -4,8 +4,10 @@
 # (scripts/lib/nogg_launch.py) so a call skips compiling this large file again.
 # `python3 scripts/nogg` and imports read the lines below as a string literal.
 here=$(dirname -- "$0")
-if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 "$here/lib/nogg_launch.py" "$0" "$@"; fi
-exec python3 "$0" "$@"
+# Isolated (-I -B): no PYTHONPATH, user site or working directory on the path, so a module
+# planted there cannot shadow the standard library or scripts/lib, and no compiled file is written.
+if [ -f "$here/lib/nogg_launch.py" ]; then exec python3 -I -B "$here/lib/nogg_launch.py" "$0" "$@"; fi
+exec python3 -I -B "$0" "$@"
 ":"""
 # Small deterministic bridge between OpenSpec and Beads.
 # It intentionally contains no LLM call and makes no semantic product decision.
@@ -21,28 +23,40 @@ from pathlib import Path
 # script lives in; NOGGING_ROOT overrides it so the test suite can point the
 # bridge at a scratch repository.
 ROOT = Path(os.environ.get("NOGGING_ROOT") or Path(__file__).resolve().parents[1]).resolve()
-def _openspec_guard_module():
-    """scripts/lib/openspec_guard.py, compiled from source beside this file: the boundary
-    decision the tool guards load without this CLI (architecture-improvements-8 Decision 1)."""
+def _lib_module(name, missing_label):
+    """scripts/lib/<name>.py, compiled from source beside this file and registered under its
+    own name, so its siblings import the same objects: the OpenSpec boundary the tool guards
+    load and the commit checks the launcher runs without this CLI (architecture-improvements-8
+    Decisions 1 and 2). Nothing is read from or written to a __pycache__."""
     import types
-    path = Path(__file__).resolve().parent / "lib" / "openspec_guard.py"
-    module = types.ModuleType("openspec_guard")
+    path = Path(__file__).resolve().parent / "lib" / f"{name}.py"
+    loaded = sys.modules.get(name)
+    if loaded is not None and getattr(loaded, "__file__", None) == str(path):
+        return loaded
+    module = types.ModuleType(name)
     module.__file__ = str(path)
     try:
         source = path.read_bytes()
     except OSError:
-        # A lone scripts/nogg still prints help; every boundary call refuses.
+        # A lone scripts/nogg still prints help; every call that needs the module refuses.
         def missing(*_args, **_kwargs):
-            raise RuntimeError(f"the OpenSpec boundary module is missing: {path}")
-        for name in ("_worktrees_signature", "canonical_repository_state", "_canonical_repository_state",
-                     "pid_alive", "process_start", "pid_namespace", "planning_lock_live",
-                     "planning_session_context", "openspec_tool_decision", "planning_lock_owned"):
-            setattr(module, name, missing)
+            raise RuntimeError(f"the {missing_label} module is missing: {path}")
+        class Missing(RuntimeError):
+            """Stands in for a class of the missing module: it never matches an exception."""
+        module.__getattr__ = lambda attr: Missing if attr[:1].isupper() else missing
         module._CANONICAL_STATE, module.SESSION_ACTIVE_STATES = {}, frozenset()
+        sys.modules[name] = module
         return module
-    exec(compile(source, str(path), "exec"), module.__dict__)
+    sys.modules[name] = module
+    try:
+        exec(compile(source, str(path), "exec"), module.__dict__)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
     return module
-_OPENSPEC_GUARD = _openspec_guard_module()
+_OPENSPEC_GUARD = _lib_module("openspec_guard", "OpenSpec boundary")
+_READ_ONLY = _lib_module("read_only", "read-only message")
+read_only_message, read_only_error = _READ_ONLY.read_only_message, _READ_ONLY.read_only_error
 (_CANONICAL_STATE, _worktrees_signature, canonical_repository_state, _canonical_repository_state,
  SESSION_ACTIVE_STATES, pid_alive, process_start, pid_namespace, planning_lock_live,
  planning_session_context, openspec_tool_decision, planning_lock_owned) = (
@@ -52,6 +66,40 @@ _OPENSPEC_GUARD = _openspec_guard_module()
     _OPENSPEC_GUARD.pid_namespace, _OPENSPEC_GUARD.planning_lock_live,
     _OPENSPEC_GUARD.planning_session_context, _OPENSPEC_GUARD.openspec_tool_decision,
     _OPENSPEC_GUARD.planning_lock_owned)
+# The plan records and the three commit checks (architecture-improvements-8 Decision 2): one
+# definition each, shared by task-done, sync, the tick writer and the checks.
+# Their siblings load the same way first; a lazy sibling import finds scripts/lib on the path.
+if str(Path(__file__).resolve().parent / "lib") not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+_PLAN_RECORDS, _TASK_TICK, _WRITER_CHECK, _FAST_LANE = tuple(
+    _lib_module(name, "commit check") for name in ("ceremony", "writer_authority", "plan_records", "task_tick",
+                                                   "writer_check", "fast_lane"))[2:]
+(TASK_RE, ARCHIVE_DATE_PREFIX_RE, changes, task_map, TASK_ROW_MARK, tick_task_bytes, MappingDiagnostic,
+ BeadMapping, issue_id, classify_mapping, mapping) = (
+    getattr(_PLAN_RECORDS, name) for name in (
+        "TASK_RE", "ARCHIVE_DATE_PREFIX_RE", "changes", "task_map", "TASK_ROW_MARK", "tick_task_bytes",
+        "MappingDiagnostic", "BeadMapping", "issue_id", "classify_mapping", "mapping"))
+(TASK_TICK_PROOF_VERSION, _TASK_TICK_HOOK_INDEX, TaskTickRefusal, TASK_TICK_GIT, _task_tick_git_env, _git_out,
+ _task_tick_state_dir, _task_tick_proof_path, _refuse_specialist_tick, _task_file_facts, _closed_bead,
+ _bead_mapping_for_tick, _assigned_bead_refusal, _write_task_tick_proof, _discard_task_tick_proof,
+ _tick_and_stage, task_tick_check) = (
+    getattr(_TASK_TICK, name) for name in (
+        "TASK_TICK_PROOF_VERSION", "_TASK_TICK_HOOK_INDEX", "TaskTickRefusal", "TASK_TICK_GIT",
+        "_task_tick_git_env", "_git_out", "_task_tick_state_dir", "_task_tick_proof_path",
+        "_refuse_specialist_tick", "_task_file_facts", "_closed_bead", "_bead_mapping_for_tick",
+        "_assigned_bead_refusal", "_write_task_tick_proof", "_discard_task_tick_proof", "_tick_and_stage",
+        "task_tick_check"))
+(SYNC_COMMIT_PROOF_VERSION, _sync_commit_proof_path, _record_sync_commit, process_cmdline, _parent_pid,
+ _process_ancestors, _is_sync_command, _lock_age, _planning_writer_refusal, _sync_writer_refusal,
+ writer_check) = (
+    getattr(_WRITER_CHECK, name) for name in (
+        "SYNC_COMMIT_PROOF_VERSION", "_sync_commit_proof_path", "_record_sync_commit", "process_cmdline",
+        "_parent_pid", "_process_ancestors", "_is_sync_command", "_lock_age", "_planning_writer_refusal",
+        "_sync_writer_refusal", "writer_check"))
+(ceremony_mode, fast_lane_bead, bead_record, fast_lane_merge_point, fast_lane_finding, fast_lane_check) = (
+    getattr(_FAST_LANE, name) for name in (
+        "ceremony_mode", "fast_lane_bead", "bead_record", "fast_lane_merge_point", "fast_lane_finding",
+        "fast_lane_check"))
 def help_only_argv(argv):
     """True when argv only asks for usage (`nogg [group ...] -h|--help`): no state is needed."""
     if "--" in argv or not any(arg in ("-h", "--help") for arg in argv):
@@ -75,7 +123,6 @@ except RuntimeError:
 ORCHESTRATOR_LOCKS = ORCHESTRATOR_HOME / ".nogging/locks"
 WORKTREE_STATE = STATE / "worktrees"
 PR_STATE = STATE / "pull-requests"
-TASK_RE = re.compile(r"^- \[[ x]\] (TASK-[A-Z0-9-]+)\s+(.+)$", re.M)
 # Beads scopes `bd list` to non-closed issues by default. The mechanical sync
 # must see closed mapped Beads too (a closed Bead is exactly what gets mirrored),
 # so every read that feeds reconciliation asks for the full status set.
@@ -189,24 +236,6 @@ def startup_phase(label, timeout=None, observe=None):
     else:
         with STARTUP_PROGRESS.phase(label, timeout, observe=observe):
             yield
-def read_only_message(path):
-    """One explanation for a write that met a read-only file system: the path, the
-    sandbox, and the next step. An `openspec/` path points to a discovery note."""
-    path = str(path)
-    quoted = shlex.quote(path)
-    if "/openspec/" in path or path.endswith("/openspec") or path.startswith("openspec/"):
-        return (f"cannot write {quoted}: the file system is read-only here, and openspec/ opens only in a "
-                "planning session. Record the need as a discovery note on your Bead "
-                "(`bd update <id> --add-label discovery --append-notes \"<prose>\"`) instead.")
-    return (f"cannot write {quoted}: the file system is read-only here, so this path lies outside the "
-            "session's writable roots (its sandbox). Next step: ask the operator to run the command "
-            "or to grant the path, or signal blocked naming it: "
-            f"`./scripts/nogg session signal blocked \"read-only file system: {quoted}\"`.")
-def read_only_error(exc):
-    """A RuntimeError carrying `read_only_message` for an EROFS OSError, else None."""
-    if isinstance(exc, OSError) and exc.errno == errno.EROFS:
-        return RuntimeError(read_only_message(exc.filename or exc.filename2 or "(unknown path)"))
-    return None
 def data_dir(path):
     try:
         path.mkdir(parents=True, exist_ok=True)
@@ -596,6 +625,8 @@ class WorktreeHost:
             raise AttributeError(name) from None
     def config(self):
         return CFG
+    def ceremony_mode(self):
+        return ceremony_mode(CFG)
 WORKTREE_HOST = WorktreeHost()
 
 def _worktree_cli():
@@ -679,36 +710,6 @@ def launch_profile_notes():
                 f"launch profile {path.name} has permissions.defaultMode "
                 f"{mode!r}, expected {expected!r} per docs/security-model.md")
     return notes
-def changes():
-    base = ROOT / "openspec/changes"
-    return [p for p in base.iterdir() if p.is_dir() and p.name != "archive"] if base.exists() else []
-# `openspec archive <name>` moves a completed change to
-# `openspec/changes/archive/YYYY-MM-DD-<name>/`. This strips that date prefix
-# back to the original change name so an archived task still matches the
-# `openspec:change:` label on its (closed) Beads.
-ARCHIVE_DATE_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}-")
-def task_map(include_archived=False):
-    found, duplicates = {}, []
-    for change in changes():
-        file = change / "tasks.md"
-        if not file.exists(): continue
-        for task, title in TASK_RE.findall(file.read_text()):
-            if task in found: duplicates.append(task)
-            found[task] = {"change": change.name, "file": file, "title": title}
-    if include_archived:
-        archive_base = ROOT / "openspec/changes/archive"
-        if archive_base.is_dir():
-            for change in sorted(p for p in archive_base.iterdir() if p.is_dir()):
-                file = change / "tasks.md"
-                if not file.exists(): continue
-                name = ARCHIVE_DATE_PREFIX_RE.sub("", change.name)
-                for task, title in TASK_RE.findall(file.read_text()):
-                    # A live task with the same ID always wins; an archived
-                    # same-ID pair is normal after archiving and is not a
-                    # duplicate, so it never touches `duplicates`.
-                    if task in found: continue
-                    found[task] = {"change": name, "file": file, "title": title, "archived": True}
-    return found, duplicates
 def task_map_at_ref(ref, include_archived=False):
     """Read task mappings from a committed ref without switching worktrees: one
     listing and one batch read for all changes (architecture-improvements-5 Decision 3)."""
@@ -750,23 +751,6 @@ def git_blobs_at_ref(ref, names):
         if name not in batch:
             texts[name] = run("git", "show", f"{ref}:{name}", check=False).stdout
     return texts
-TASK_ROW_MARK = rb"[ xX]"
-def tick_task_bytes(data, task):
-    """The one byte-preserving checkbox transform, shared by generation and validation.
-
-    Finds the rows `- [ ] <task>` / `- [x] <task>` whose ID is exactly `task` (a
-    longer ID such as `<task>-B` is another task) and returns `(state, result)`:
-    `("unticked", <data with that one space turned into x>)`, `("ticked", data)`,
-    `("missing", None)` or `("duplicate", None)` for more than one row. Line
-    endings and every other byte are left as they are.
-    """
-    pattern = re.compile(rb"^- \[(" + TASK_ROW_MARK + rb")\] " + re.escape(task.encode()) + rb"(?=[ \t\r\n]|\Z)", re.M)
-    rows = list(pattern.finditer(data))
-    if not rows: return "missing", None
-    if len(rows) > 1: return "duplicate", None
-    if rows[0].group(1) != b" ": return "ticked", data
-    at = rows[0].start(1)
-    return "unticked", data[:at] + b"x" + data[at + 1:]
 def tick_task_line(path, task):
     """Flip the one unticked `- [ ] <task>` line in `path` to `- [x]`.
 
@@ -780,192 +764,6 @@ def tick_task_line(path, task):
     if state != "unticked": return False
     path.write_bytes(updated)
     return True
-# The verified mechanical tick (repair-lead-completion, design §1). task-done
-# generates the checkbox, stages exactly that blob and records a proof binding
-# it to the Bead, the checkout, the base commit and the old and new blobs. The
-# pre-commit hook asks `task-tick-check` to recheck the staged result against
-# Git and the tracker; the proof only names the operation, it is never trusted
-# on its own.
-TASK_TICK_PROOF_VERSION = 1
-_TASK_TICK_HOOK_INDEX = [False]  # True only inside task-tick-check (the commit hook)
-class TaskTickRefusal(RuntimeError):
-    pass
-# Git as the tick path runs it, also host-side in the sandbox broker: no hook
-# (update-index would run post-index-change), no fsmonitor command and no
-# inherited Git environment (GIT_CONFIG_*, GIT_DIR, ...), as the Pi specialist
-# layer refuses them. Only the commit hook's own temporary index is kept, so
-# the verifier reads what this commit stages.
-TASK_TICK_GIT = ("git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
-def _task_tick_git_env(keep_index=False):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    if keep_index and os.environ.get("GIT_INDEX_FILE"):
-        env["GIT_INDEX_FILE"] = os.environ["GIT_INDEX_FILE"]
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
-def _git_out(*args, binary=False, input=None):
-    result = subprocess.run([*TASK_TICK_GIT, *args], cwd=ROOT, capture_output=True, input=input,
-                            text=not binary, timeout=30, env=_task_tick_git_env(_TASK_TICK_HOOK_INDEX[0]))
-    if result.returncode:
-        raise TaskTickRefusal(f"git {args[0]} failed: "
-                              + (result.stderr.decode(errors="replace") if binary else result.stderr).strip())
-    return result.stdout
-def _task_tick_state_dir():
-    return Path(canonical_repository_state(ROOT)["state_dir"]) / "task-ticks"
-def _task_tick_proof_path(bead_id):
-    return _task_tick_state_dir() / f"{bead_id}.json"
-def _refuse_specialist_tick(command):
-    if (os.environ.get("NOGG_SESSION_ROLE") or "").startswith("specialist"):
-        raise TaskTickRefusal(f"{command}: a specialist cannot tick or commit a task; leave it uncommitted and "
-                              "name the close in your result for the Lead")
-def _task_file_facts(rel):
-    """HEAD, index and working-tree facts for one tracked `tasks.md` path."""
-    base = _git_out("rev-parse", "--verify", "--quiet", "HEAD^{commit}").strip()
-    tree = [e for e in _git_out("ls-tree", "-z", "HEAD", "--", rel).split("\0") if e]
-    if len(tree) != 1:
-        raise TaskTickRefusal(f"{rel} is not committed at HEAD")
-    meta, _, name = tree[0].partition("\t")
-    mode, kind, blob = meta.split(" ")
-    if name != rel or kind != "blob" or mode not in ("100644", "100755"):
-        raise TaskTickRefusal(f"{rel} is not a regular tracked file at HEAD")
-    index = [e for e in _git_out("ls-files", "-s", "-z", "--", rel).split("\0") if e]
-    entries = []
-    for entry in index:
-        meta, _, name = entry.partition("\t")
-        imode, iblob, stage = meta.split(" ")
-        if name == rel: entries.append((imode, iblob, stage))
-    if len(entries) != 1 or entries[0][2] != "0":
-        raise TaskTickRefusal(f"{rel} has a conflicting or missing index entry")
-    head_bytes = _git_out("cat-file", "blob", blob, binary=True)
-    return {"base": base, "mode": mode, "old_blob": blob, "head": head_bytes,
-            "index_mode": entries[0][0], "index_blob": entries[0][1]}
-def _bead_mapping_for_tick(bead_id, issue=None):
-    """The closed, uniquely mapped Bead's (change, task, live tasks.md entry)."""
-    issue = issue or _closed_bead(bead_id)
-    classified = classify_mapping(issue)
-    if classified.kind != "mapped":
-        raise TaskTickRefusal(f"{bead_id} has no single mapped task")
-    tasks, duplicates = task_map()
-    entry = tasks.get(classified.task)
-    if (classified.task in duplicates or entry is None or entry.get("archived")
-            or entry.get("change") != classified.change):
-        raise TaskTickRefusal(f"ambiguous or mismatched approved task {classified.task}")
-    return classified.change, classified.task, entry
-def _assigned_bead_refusal(bead_id, change):
-    """The tick must belong to the Bead this checkout and session are assigned.
-
-    A worktree record for this checkout and the running session's record each
-    name a Bead; when they do, it must be `bead_id`. A session whose kickoff
-    authorized the whole change (`authorized_change`) holds every Bead of that
-    change, the rule `bead_handoff_holds` applies.
-    """
-    state = canonical_repository_state(ROOT)
-    main = Path(state["main_checkout"])
-    holds_change = False
-    name = os.environ.get("NOGG_SESSION_NAME")
-    if name:
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name):
-            return "the running session has an unreadable name"
-        try:
-            session = json.loads((main / scfg("session_state_dir", ".nogging/state/sessions")
-                                  / f"{name}.json").read_text())
-        except (OSError, ValueError):
-            return f"the running session {name} has no readable record"
-        if not isinstance(session, dict) or session.get("name") != name:
-            return f"the running session {name} has no readable record"
-        holds_change = bool(change and session.get("authorized_change") == change)
-        assigned = session.get("bead_id")
-        if assigned and assigned != bead_id and not holds_change:
-            return f"this session is assigned {assigned}, not {bead_id}"
-    records = Path(state["state_dir"]) / "worktrees"
-    for path in sorted(records.glob("implementation--*.json")) if records.is_dir() else []:
-        try:
-            record = json.loads(path.read_text())
-            if Path(record["path"]).resolve() != Path(state["checkout_root"]): continue
-            owner = record["bead_id"]
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if owner != bead_id and not holds_change:
-            return f"this checkout is registered for {owner}, not {bead_id}"
-    return None
-def _write_task_tick_proof(proof):
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", proof["bead_id"]) or ".." in proof["bead_id"]:
-        raise TaskTickRefusal("the Bead identifier cannot name a tick record")
-    directory = _task_tick_state_dir()
-    directory.mkdir(parents=True, exist_ok=True)
-    os.chmod(directory, 0o700)
-    target = directory / f"{proof['bead_id']}.json"
-    tmp = directory / f".{proof['bead_id']}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(json.dumps(proof, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, target)
-def _discard_task_tick_proof(bead_id):
-    try:
-        _task_tick_proof_path(bead_id).unlink()
-    except (FileNotFoundError, RuntimeError):
-        pass
-def _tick_and_stage(bead_id, change, task, rel):
-    """Generate, stage and record the tick; return the line to print."""
-    facts = _task_file_facts(rel)
-    path = ROOT / rel
-    state, expected = tick_task_bytes(facts["head"], task)
-    if state in ("missing", "duplicate"):
-        raise TaskTickRefusal(f"ambiguous or mismatched approved task {task}")
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        raise TaskTickRefusal(f"{rel} is missing from the working tree") from None
-    if Path(os.path.realpath(path)) != ROOT / rel:
-        raise TaskTickRefusal(f"{rel} resolves outside this checkout")
-    if (info.st_mode & 0o170000) != 0o100000 or bool(info.st_mode & 0o100) != (facts["mode"] == "100755"):
-        raise TaskTickRefusal(f"{rel} changed type or mode since HEAD")
-    work = path.read_bytes()
-    if state == "ticked":
-        _discard_task_tick_proof(bead_id)
-        if work != facts["head"] or (facts["index_mode"], facts["index_blob"]) != (facts["mode"], facts["old_blob"]):
-            print(f"task-done: WARN {rel} has other uncommitted changes; they are not part of any tick",
-                  file=sys.stderr)
-        return f"task-done: {task} already ticked in {rel}"
-    new_blob = _git_out("hash-object", "--no-filters", "--stdin", binary=True, input=expected).decode().strip()
-    if work not in (facts["head"], expected):
-        raise TaskTickRefusal(f"{rel} has uncommitted changes other than the tick")
-    if facts["index_mode"] != facts["mode"] or facts["index_blob"] not in (facts["old_blob"], new_blob):
-        raise TaskTickRefusal(f"the index entry of {rel} differs from HEAD")
-    binding = _assigned_bead_refusal(bead_id, change)
-    if binding:
-        raise TaskTickRefusal(binding)
-    pending = work == expected
-    if not pending:
-        with open(path, "r+b") as fh:
-            fh.write(expected); fh.truncate()
-    staged = _git_out("hash-object", "-w", "--no-filters", "--stdin", binary=True, input=expected).decode().strip()
-    if staged != new_blob:
-        raise TaskTickRefusal("the generated tick did not hash consistently")
-    _git_out("update-index", "--cacheinfo", f"{facts['mode']},{new_blob},{rel}")
-    _write_task_tick_proof({"version": TASK_TICK_PROOF_VERSION, "bead_id": bead_id, "change": change,
-                            "task": task, "path": rel, "checkout": str(ROOT), "base": facts["base"],
-                            "mode": facts["mode"], "old_blob": facts["old_blob"], "new_blob": new_blob,
-                            "created_at": now()})
-    done = f"{task} already ticked in {rel}, not yet committed" if pending else f"ticked {task} in {rel}"
-    return f"task-done: {done}; the tick is staged and verified: commit it unchanged with the Bead's last commit"
-def _closed_bead(bead_id, require_closed=True):
-    out = run(CFG["beads_command"], "show", bead_id, "--json").stdout.strip()
-    try:
-        decoded = json.loads(out)
-    except ValueError as exc:
-        raise RuntimeError("task-done: unreadable tracker response") from exc
-    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
-    if isinstance(records, dict): records = [records]
-    if records == []:
-        raise RuntimeError(f"task-done: no such Bead {bead_id}")
-    if (not isinstance(records, list) or len(records) != 1
-            or not isinstance(records[0], dict) or issue_id(records[0]) != bead_id):
-        raise RuntimeError("task-done: unreadable tracker response")
-    issue = records[0]
-    if require_closed and issue.get("status") != "closed":
-        raise RuntimeError(f"task-done: {bead_id} is not closed (status: "
-                            f"{issue.get('status')!r}); run `bd close {bead_id}` first")
-    return issue
 def task_done(bead_id):
     """`scripts/nogg task-done <bead-id>`: tick the Bead's mapped `tasks.md`
     line, stage exactly that change and record its proof. Called by the Lead
@@ -1000,7 +798,7 @@ def task_done(bead_id):
                                "is written but neither staged nor verified, so the commit hook will refuse it; "
                                "relaunch the session and run task-done again; nothing was staged")
         return
-    issue = _closed_bead(bead_id)
+    issue = _closed_bead(ROOT, CFG, bead_id)
     classified = classify_mapping(issue)
     if classified.kind == "invalid":
         raise RuntimeError("task-done: " + "; ".join(d.message for d in classified.diagnostics)
@@ -1010,12 +808,12 @@ def task_done(bead_id):
     if fast_count and (fast_count != 1 or classified.kind != "unmapped"
                        or any(label.startswith("openspec:") for label in ls)):
         raise RuntimeError("task-done: ambiguous ceremony:fast labels")
-    if fast_count and fast_lane_bead(issue):
+    if fast_count and fast_lane_bead(CFG, issue):
         # A fast-lane Bead (adaptive-ceremony, design Decision 3) has no change and
         # no tasks.md line, so there is nothing to tick.
         # The backstop of design Decision 4: this repository's hooks path does not run the
         # Nogging hooks, so a branch over a fast-lane limit is refused here.
-        finding, note = fast_lane_finding(bead_id)
+        finding, note = fast_lane_finding(ROOT, CFG, bead_id)
         if finding:
             raise RuntimeError(f"task-done: {finding}")
         if note:
@@ -1028,7 +826,7 @@ def task_done(bead_id):
         print(f"task-done: {bead_id} has no task to tick")
         return
     _change, task = classified.change, classified.task
-    tasks, duplicates = task_map()
+    tasks, duplicates = task_map(ROOT)
     entry = tasks.get(task)
     if task in duplicates or (entry and entry.get("change") != _change):
         raise RuntimeError(f"task-done: ambiguous or mismatched approved task {task}")
@@ -1037,259 +835,10 @@ def task_done(bead_id):
         return
     rel = entry["file"].relative_to(ROOT).as_posix()
     try:
-        print(_tick_and_stage(bead_id, _change, task, rel))
+        print(_tick_and_stage(ROOT, CFG, bead_id, _change, task, rel))
     except TaskTickRefusal as exc:
         raise RuntimeError(f"task-done: {exc}; nothing was ticked or staged, and your files and index are "
                            "untouched; if the plan text itself is wrong, record a discovery") from exc
-def task_tick_check():
-    """`nogg task-tick-check`: the pre-commit hook's one OpenSpec exception.
-
-    Exit 0 only when the staged OpenSpec delta is exactly the checkbox
-    task-done generated and recorded for this checkout, its closed mapped Bead
-    and the current HEAD; anything else exits 1 with the reason.
-    """
-    _TASK_TICK_HOOK_INDEX[0] = True
-    try:
-        _refuse_specialist_tick("task-tick-check")
-        try:
-            raw = _git_out("diff", "--cached", "--no-ext-diff", "--name-status", "-z", "--no-renames", "HEAD")
-        except TaskTickRefusal:
-            raise TaskTickRefusal("there is no HEAD commit to compare the staged plan with") from None
-        fields = raw.split("\0")
-        staged = [(fields[i], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
-        plan = [(status, path) for status, path in staged if path == "openspec" or path.startswith("openspec/")]
-        unmerged = [e for e in _git_out("ls-files", "-u", "-z").split("\0") if e]
-        if unmerged:
-            raise TaskTickRefusal("the index holds unresolved conflict entries")
-        if not plan:
-            return
-        if len(plan) != 1 or plan[0][0] != "M":
-            raise TaskTickRefusal("the staged OpenSpec change is more than one modified file: "
-                                  + ", ".join(f"{s} {p}" for s, p in plan))
-        rel = plan[0][1]
-        proofs = []
-        directory = _task_tick_state_dir()
-        for path in sorted(directory.glob("*.json")) if directory.is_dir() else []:
-            try:
-                proof = json.loads(path.read_text())
-            except (OSError, ValueError):
-                continue
-            if (isinstance(proof, dict) and proof.get("path") == rel and proof.get("checkout") == str(ROOT)
-                    and path.name == f"{proof.get('bead_id')}.json"):
-                proofs.append(proof)
-        if len(proofs) != 1:
-            raise TaskTickRefusal(f"no single task-done tick is recorded for {rel} in this checkout; "
-                                  "run `./scripts/nogg task-done <id>` after `bd close`")
-        proof = proofs[0]
-        if proof.get("version") != TASK_TICK_PROOF_VERSION:
-            raise TaskTickRefusal("the recorded tick has an unsupported format; run task-done again")
-        facts = _task_file_facts(rel)
-        if facts["base"] != proof.get("base"):
-            raise TaskTickRefusal("HEAD moved since task-done recorded the tick; run task-done again")
-        if (facts["old_blob"], facts["mode"]) != (proof.get("old_blob"), proof.get("mode")):
-            raise TaskTickRefusal(f"{rel} at HEAD is not the file task-done ticked")
-        if (facts["index_mode"], facts["index_blob"]) != (facts["mode"], proof.get("new_blob")):
-            raise TaskTickRefusal(f"the staged {rel} is not the exact tick task-done generated")
-        state, expected = tick_task_bytes(facts["head"], str(proof.get("task")))
-        if state != "unticked" or _git_out("hash-object", "--no-filters", "--stdin", binary=True,
-                                           input=expected).decode().strip() != proof.get("new_blob"):
-            raise TaskTickRefusal(f"the staged {rel} is not the mechanical tick of {proof.get('task')}")
-        try:
-            change, task, entry = _bead_mapping_for_tick(proof["bead_id"])
-        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-            raise TaskTickRefusal(f"the Bead cannot be confirmed: {exc}") from exc
-        if (change, task) != (proof.get("change"), proof.get("task")) or \
-                entry["file"].relative_to(ROOT).as_posix() != rel:
-            raise TaskTickRefusal(f"{proof['bead_id']} no longer maps to {proof.get('task')} in {rel}")
-        binding = _assigned_bead_refusal(proof["bead_id"], change)
-        if binding:
-            raise TaskTickRefusal(binding)
-    except TaskTickRefusal as exc:
-        print(f"task-tick-check: refused: {exc}; nothing was committed and the index is untouched", file=sys.stderr)
-        sys.exit(1)
-    print(f"task-tick-check: {rel} carries only the verified task-done tick of {task} ({proof['bead_id']})",
-          file=sys.stderr)
-# Writer authority at commit time (protect-consumer-workflows, design §2). The
-# pre-commit hook asks `writer-check` before a commit that claims the planning
-# or sync writer may change openspec/: an environment string proves nothing, so
-# the claim must match live planning ownership of this checkout, or a running
-# sync operation of this checkout and exactly the evidence it generated. The
-# commit-msg hook and the CI audit keep their own, history-only rule.
-SYNC_COMMIT_PROOF_VERSION = 1
-def writer_authority_module():
-    lib = str(Path(__file__).resolve().parent / "lib")
-    if lib not in sys.path:
-        sys.path.insert(0, lib)
-    import writer_authority
-    return writer_authority
-def _sync_commit_proof_path(checkout):
-    digest = hashlib.sha256(str(checkout).encode()).hexdigest()[:24]
-    return _task_tick_state_dir().parent / "sync-commits" / f"{digest}.json"
-def _record_sync_commit(rels):
-    """Record the evidence this sync staged, for the commit hook; returns the record path."""
-    checkout = canonical_repository_state(ROOT)["checkout_root"]
-    base = subprocess.run([*TASK_TICK_GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=ROOT,
-                          capture_output=True, text=True, timeout=30, env=_task_tick_git_env()).stdout.strip()
-    paths = {}
-    for entry in [e for e in _git_out("ls-files", "-s", "-z", "--", *rels).split("\0") if e]:
-        meta, _, name = entry.partition("\t")
-        mode, blob, stage = meta.split(" ")
-        if stage != "0" or name in paths:
-            raise RuntimeError(f"sync: {name} has a conflicting index entry; nothing was committed")
-        paths[name] = {"mode": mode, "blob": blob}
-    target = _sync_commit_proof_path(checkout)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(target.parent, 0o700)
-    tmp = target.parent / f".{target.stem}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(json.dumps({"version": SYNC_COMMIT_PROOF_VERSION, "operation": "sync", "checkout": str(checkout),
-                             "base": base or None, "pid": os.getpid(), "pid_start": process_start(os.getpid()),
-                             "host": socket.gethostname(), "paths": paths, "created_at": now()},
-                            indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, target)
-    return target
-def _parent_pid(pid):
-    try:
-        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-    except (OSError, IndexError, ValueError):
-        pass
-    try:
-        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
-        return int(out.stdout.strip())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return None
-def _process_ancestors(limit=32):
-    """This process's ancestors, nearest first, as far as they can be read."""
-    found, pid = [], os.getppid()
-    while pid and pid > 1 and pid not in found and len(found) < limit:
-        found.append(pid)
-        pid = _parent_pid(pid)
-    return found
-def _is_sync_command(pid):
-    parts = process_cmdline(pid)
-    if parts is None:
-        try:
-            parts = subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True,
-                                   timeout=5).stdout.split()
-        except (OSError, subprocess.SubprocessError):
-            return False
-    for at, arg in enumerate(parts or []):
-        if Path(arg).name == "nogg":
-            rest = [a for a in parts[at + 1:] if not a.startswith("-")]
-            return bool(rest) and rest[0] == "sync"
-    return False
-def _lock_age(record, ttl):
-    if isinstance(ttl, bool) or not isinstance(ttl, (int, float)) or not 0 < ttl < float("inf"):
-        raise ValueError("the lock lifetime is not configured validly")
-    then = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
-    age = (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
-    return 0 <= age < ttl
-def _planning_writer_refusal():
-    """Why the planning writer claim fails here, or None: plan-begin's own rules."""
-    role = os.environ.get("NOGG_SESSION_ROLE") or ""
-    if role and role != "planning":
-        return f"is claimed inside a {role} session; only a planning session commits plan changes"
-    state = canonical_repository_state(ROOT)
-    checkout = Path(state["checkout_root"]).resolve()
-    locks = Path(state["locks_dir"])
-    if any(os.path.lexists(p) for p in (locks / "openspec.readonly", checkout / ".nogging/locks/openspec.readonly")):
-        return "has no open planning boundary (the read-only sentinel is present; run plan-begin first)"
-    config = json.loads(Path(state["config_path"]).read_text())
-    try:
-        record = json.loads((locks / "planning.lock").read_text())
-    except FileNotFoundError:
-        return "holds no planning lock (run plan-begin in this checkout first)"
-    except ValueError:
-        return "cannot read the planning lock; preserve and repair it"
-    if not isinstance(record, dict):
-        return "cannot read the planning lock; preserve and repair it"
-    if not _lock_age(record, config.get("planning_lock_ttl_seconds", 7200) if isinstance(config, dict) else None):
-        return "holds only a stale planning lock (run plan-end, then plan-begin)"
-    recorded = record.get("checkout")
-    if recorded is not None and Path(str(recorded)).resolve() != checkout:
-        return f"is in {checkout}, but the planning lock opened {recorded}"
-    if record.get("session_name") or os.environ.get("NOGG_SESSION_NAME"):
-        try:
-            context = planning_session_context(ROOT)
-        except RuntimeError as exc:
-            return f"cannot establish its planning session ({exc})"
-        if not planning_lock_owned(record, context):
-            return "is not the planning session that owns the planning lock"
-        if not planning_lock_live(record):
-            return "owns a planning lock whose session is no longer alive"
-        if Path(context.get("working_dir") or "").resolve() != checkout:
-            return "is outside its planning session's dedicated worktree"
-        return None
-    if record.get("host") != socket.gethostname():
-        return "cannot prove a planning lock taken on another host"
-    if recorded is None:
-        return "holds a planning lock that names no checkout (an older plan-begin took it: run plan-end, then plan-begin here)"
-    return None
-def _sync_writer_refusal():
-    """Why the sync writer claim fails here, or None: a running sync and only its evidence."""
-    if (os.environ.get("NOGG_SESSION_ROLE") or "").startswith("specialist"):
-        return "is claimed by a specialist, which never commits"
-    checkout = canonical_repository_state(ROOT)["checkout_root"]
-    try:
-        proof = json.loads(_sync_commit_proof_path(checkout).read_text())
-    except FileNotFoundError:
-        return "has no running sync operation for this checkout (only `nogg sync` commits as the sync writer)"
-    except ValueError:
-        return "has an unreadable sync record"
-    if (not isinstance(proof, dict) or proof.get("version") != SYNC_COMMIT_PROOF_VERSION
-            or proof.get("operation") != "sync" or proof.get("checkout") != str(checkout)):
-        return "has no sync record for this checkout"
-    pid = proof.get("pid")
-    if type(pid) is not int or pid <= 0 or proof.get("host") != socket.gethostname():
-        return "has a sync record that names no local process"
-    if pid not in _process_ancestors():
-        return "is not committing from inside the sync operation that recorded the evidence"
-    if not _is_sync_command(pid) or (proof.get("pid_start") and process_start(pid) != proof.get("pid_start")):
-        return "names a process that is not the recorded `nogg sync` run"
-    try:
-        held = json.loads((LOCKS / "sync.lock").read_text())
-    except (OSError, ValueError):
-        return "runs without the sync lock of this checkout"
-    if not isinstance(held, dict) or held.get("pid") != pid or held.get("host") != proof.get("host") \
-            or not _lock_age(held, CFG["sync_lock_ttl_seconds"]):
-        return "runs without a fresh sync lock held by the recorded sync process"
-    head = subprocess.run([*TASK_TICK_GIT, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=ROOT,
-                          capture_output=True, text=True, timeout=30, env=_task_tick_git_env(True)).stdout.strip()
-    if not head or head != proof.get("base"):
-        return "commits onto a HEAD other than the one sync recorded"
-    if [e for e in _git_out("ls-files", "-u", "-z").split("\0") if e]:
-        return "commits an index that holds unresolved conflict entries"
-    fields = _git_out("diff-index", "--cached", "--no-renames", "--no-ext-diff", "-z", "HEAD").split("\0")
-    entries = []
-    for at in range(0, len(fields) - 1, 2):
-        meta = fields[at].lstrip(":").split(" ")
-        if len(meta) != 5:
-            return "cannot read the staged change"
-        entries.append((*meta, fields[at + 1]))
-    blob = lambda sha: _git_out("cat-file", "blob", sha, binary=True)
-    reason, ticks = writer_authority_module().sync_delta_refusal(entries, proof, blob)
-    if reason:
-        return f"stages more than its generated evidence ({reason})"
-    if ticks:
-        closed = {mapping(issue) for issue in beads() if issue.get("status") == "closed"}
-        unconfirmed = sorted(t for change, tasks in ticks.items() for t in tasks if (change, t) not in closed)
-        if unconfirmed:
-            return "ticks a task no closed Bead maps: " + ", ".join(unconfirmed)
-    return None
-def writer_check(writer):
-    """`nogg writer-check planning|sync`: the pre-commit hook's writer verification."""
-    _TASK_TICK_HOOK_INDEX[0] = True
-    try:
-        refusal = _planning_writer_refusal() if writer == "planning" else _sync_writer_refusal()
-    except (RuntimeError, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, AuditError,
-            TaskTickRefusal) as exc:
-        refusal = f"cannot be verified here ({exc})"
-    if refusal:
-        print(f"writer-check: refused: the {writer} writer {refusal}; nothing was committed and the index is "
-              "untouched", file=sys.stderr)
-        sys.exit(1)
-    print(f"writer-check: the {writer} writer is verified for this checkout", file=sys.stderr)
 def beads():
     return shared_read(("beads",), _read_beads)
 def _read_beads():
@@ -1481,71 +1030,6 @@ def show_discoveries(ids):
             print()
         print_discovery_block(known[identifier], notes[identifier])
     return 1 if missing else 0
-@dataclass(frozen=True)
-class MappingDiagnostic:
-    """A mapping defect with explicit Bead and identifiable change scope."""
-    code: str
-    message: str
-    bead_ids: tuple[str, ...] = ()
-    changes: tuple[str, ...] = ()
-    task_ids: tuple[str, ...] = ()
-    repository_wide: bool = False
-
-@dataclass(frozen=True)
-class BeadMapping:
-    kind: str  # mapped, followup, unmapped, invalid
-    change: str | None = None
-    task: str | None = None
-    diagnostics: tuple[MappingDiagnostic, ...] = ()
-
-def classify_mapping(issue):
-    """Never select the first of conflicting labels or silently repair them."""
-    bid = str(issue_id(issue) or "<missing Bead ID>")
-    ls = issue.get("labels")
-    if ls is None:
-        ls = []
-    if not isinstance(ls, list) or any(not isinstance(label, str) for label in ls):
-        diagnostic = MappingDiagnostic("invalid-labels", f"{bid} has unreadable OpenSpec labels",
-                                       (bid,), repository_wide=True)
-        return BeadMapping("invalid", diagnostics=(diagnostic,))
-    changes = [label[len("openspec:change:"):] for label in ls if label.startswith("openspec:change:")]
-    tasks = [label[len("openspec:task:"):] for label in ls if label.startswith("openspec:task:")]
-    followups = ls.count("openspec:followup")
-    scope = tuple(sorted({change for change in changes if change}))
-    task_scope = tuple(sorted({task for task in tasks if task}))
-    diagnostics = []
-    def defect(code, detail):
-        diagnostics.append(MappingDiagnostic(code, f"{bid} {detail}", (bid,), scope,
-                                             task_scope, not bool(scope)))
-    if len(changes) > 1:
-        defect("duplicate-change-labels", "has multiple OpenSpec change labels: " + ", ".join(changes))
-    if len(tasks) > 1:
-        defect("duplicate-task-labels", "has multiple OpenSpec task labels: " + ", ".join(tasks))
-    if any(not value for value in changes + tasks):
-        defect("empty-mapping-label", "has an empty OpenSpec mapping label")
-    if followups and tasks:
-        defect("followup-with-task", "has openspec:followup together with an OpenSpec task label")
-    if followups > 1:
-        defect("duplicate-followup-labels", "has multiple openspec:followup labels")
-    if followups and not changes:
-        defect("followup-without-change", "has openspec:followup without an OpenSpec change label")
-    if not followups and bool(changes) != bool(tasks):
-        defect("incomplete-label-pair", "has incomplete OpenSpec labels")
-    change = changes[0] if len(changes) == 1 and changes[0] else None
-    task = tasks[0] if len(tasks) == 1 and tasks[0] else None
-    if diagnostics:
-        return BeadMapping("invalid", change, task, tuple(diagnostics))
-    if followups:
-        return BeadMapping("followup", change)
-    if change and task:
-        return BeadMapping("mapped", change, task)
-    return BeadMapping("unmapped")
-
-def mapping(issue):
-    """Compatibility tuple for callers; an invalid mapping grants no identity."""
-    classified = classify_mapping(issue)
-    return (None, None) if classified.kind == "invalid" else (classified.change, classified.task)
-def issue_id(issue): return issue.get("id") or issue.get("identifier") or issue.get("issue_id")
 # The OpenSpec write boundary sentinel. Its presence tells the tool-agnostic
 # guards that `openspec/` is closed to execution-agent writes. `plan-begin`
 # removes it, `plan-end` writes it, a fresh install starts with it present.
@@ -1859,14 +1343,6 @@ def lock(name, ttl, force=False):
             fcntl.flock(mutex, fcntl.LOCK_EX)
             return acquire()
     return acquire()
-def process_cmdline(pid):
-    """The argument list of `pid` read from /proc/<pid>/cmdline, or None if unreadable."""
-    try:
-        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
-        return [part.decode("utf-8", errors="replace") for part in raw.split(b"\0") if part]
-    except OSError:
-        return None
-
 def is_orchestrator_run_cmdline(parts):
     """True when `parts` represents a command line invoking `nogg ... orchestrator run`."""
     if not parts or not isinstance(parts, list):
@@ -2080,7 +1556,7 @@ def mapping_audit(fallback_ref=None, with_warnings=True):
     """One read-only snapshot, with typed scope for every mapping invariant.
     `with_warnings=False` skips the LIMBO scan (a `git log`) for callers that
     never print it."""
-    tasks, duplicates = task_map(include_archived=True)
+    tasks, duplicates = task_map(ROOT, include_archived=True)
     issues = beads()
     fallback, fallback_duplicates = task_map_at_ref(fallback_ref, include_archived=True) if fallback_ref else ({}, [])
     diagnostics = []
@@ -2755,8 +2231,10 @@ def testing_cli_host():
         test_ci_inputs=test_ci_inputs, test_ci_cache=test_ci_cache, test_ci_store=test_ci_store,
         testing_nightly_module=testing_nightly_module, test_nightly_record=test_nightly_record,
         run_quiet_session_record=run_quiet_session_record, run_quiet_deny_rules=run_quiet_deny_rules,
-        run_quiet_denied=run_quiet_denied, ceremony_mode=ceremony_mode, bead_record=bead_record,
-        fast_lane_bead=fast_lane_bead, fast_lane_finding=fast_lane_finding,
+        run_quiet_denied=run_quiet_denied, ceremony_mode=lambda: ceremony_mode(CFG),
+        bead_record=lambda bead_id: bead_record(ROOT, CFG, bead_id),
+        fast_lane_bead=lambda issue: fast_lane_bead(CFG, issue),
+        fast_lane_finding=lambda bead_id: fast_lane_finding(ROOT, CFG, bead_id),
         supervised_caller=supervised_caller, data_dir=data_dir, atomic_json_state=atomic_json_state,
         canonical_repository_state=canonical_repository_state, non_secret_name=non_secret_name,
         SECRET_VALUE_RE=SECRET_VALUE_RE)
@@ -2767,34 +2245,6 @@ def ceremony_settings(cfg=None):
     `settings` holds `mode`, `fast_lane.max_files`, `fast_lane.max_lines` and
     `lite.min_score`."""
     return ceremony_module().parse(CFG if cfg is None else cfg)
-
-def ceremony_mode():
-    """The ceremony mode in effect: `always-full`, `adaptive` or `always-fast`."""
-    return ceremony_settings()[0]["mode"]
-
-# The fast lane (adaptive-ceremony, design Decision 3): a Bead with the label
-# `ceremony:fast` and no `openspec:` label, which the mapping layer already
-# treats as unmapped. Every helper is inactive under `always-full`.
-def fast_lane_bead(issue):
-    """True for a valid unmapped `ceremony:fast` Bead while the fast lane is on."""
-    return (ceremony_mode() != "always-full" and ceremony_module().is_fast_bead(issue)
-            and classify_mapping(issue).kind == "unmapped")
-
-def bead_record(bead_id):
-    """The one `bd show --json` record of `bead_id`, or None. Read-only."""
-    result = run(CFG["beads_command"], "show", bead_id, "--json", check=False)
-    if result.returncode:
-        return None
-    try:
-        decoded = json.loads(result.stdout.strip() or "[]")
-    except ValueError:
-        return None
-    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
-    if isinstance(records, dict): records = [records]
-    if not isinstance(records, list):
-        return None
-    records = [row for row in records if isinstance(row, dict) and str(issue_id(row)) == bead_id]
-    return records[0] if len(records) == 1 else None
 
 # `bead context` (agent-work-context, design Decision 2): the sourced, read-only
 # task brief. The sections live in scripts/lib/bead_context.py; this is the
@@ -2873,7 +2323,7 @@ def bead_context_facts(bead_id):
             problem = "; ".join(d.message for d in classified.diagnostics)
         elif classified.kind == "mapped":
             change, task = classified.change, classified.task
-        if not task and not problem and fast_lane_bead(issue):
+        if not task and not problem and fast_lane_bead(CFG, issue):
             acceptance = ceremony_module().acceptance_criteria(
                 issue.get("acceptance_criteria") or issue.get("acceptance"))
     sessions = [(str(path.relative_to(ORCHESTRATOR_HOME)) if path.is_relative_to(ORCHESTRATOR_HOME) else str(path), rec)
@@ -3375,44 +2825,15 @@ def bead_handoff_cmd(args):
 
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
-    if ceremony_mode() == "always-full":
+    if ceremony_mode(CFG) == "always-full":
         return None
-    issue = bead_record(bead_id)
-    if issue is None or not fast_lane_bead(issue):
+    issue = bead_record(ROOT, CFG, bead_id)
+    if issue is None or not fast_lane_bead(CFG, issue):
         return None
     module, settings = ceremony_module(), ceremony_settings()[0]
     criteria = module.acceptance_criteria(issue.get("acceptance_criteria") or issue.get("acceptance"))
     return module.fast_kickoff(bead_id, issue.get("title"), criteria,
                                settings["fast_lane.max_files"], settings["fast_lane.max_lines"])
-
-def fast_lane_merge_point():
-    """The branch's merge point with `develop`: the newer of the merge points with
-    `origin/develop` and `develop`, or None when neither resolves."""
-    points = []
-    for ref in ("origin/develop", "develop"):
-        point = test_git("merge-base", ref, "HEAD")
-        if point and point.strip() not in points:
-            points.append(point.strip())
-    if len(points) == 2 and test_git("merge-base", "--is-ancestor", points[0], points[1]) is not None:
-        return points[1]
-    return points[0] if points else None
-
-def fast_lane_finding(bead_id, settings=None):
-    """(finding, note) for a fast-lane Bead's branch (adaptive-ceremony, design
-    Decision 4): the `needs-spec` refusal text when it is over a limit, else None,
-    and a note when the measurement could not be made. Counts production files and
-    lines from the merge point with develop plus what is staged; reads Git only."""
-    module = ceremony_module()
-    settings = settings or ceremony_settings()[0]
-    point = fast_lane_merge_point()
-    numstat = test_git("diff", "--cached", "--numstat", "-z", "--no-renames", point) if point else None
-    if numstat is None:
-        return None, "no merge point with develop; the fast-lane limits were not measured"
-    testing_modules()
-    import testing_diff
-    paths, lines = module.measure(numstat, testing_diff.is_test_source)
-    return module.escalation(bead_id, paths, lines, settings["fast_lane.max_files"],
-                             settings["fast_lane.max_lines"]), None
 
 # Lite specs (adaptive-ceremony, design Decision 5). A lite change carries
 # `x-nogging-ceremony: lite` in its `.openspec.yaml`; the recognition, the score
@@ -3440,7 +2861,7 @@ def openspec_version_text():
 def lite_changes(only_changes=None):
     """The live changes whose `.openspec.yaml` marks them lite, by name."""
     module, found = ceremony_lite_module(), []
-    for change in sorted(changes(), key=lambda path: path.name):
+    for change in sorted(changes(ROOT), key=lambda path: path.name):
         if only_changes is not None and change.name not in only_changes:
             continue
         marker = change / ".openspec.yaml"
@@ -3492,9 +2913,9 @@ def ceremony_cli_host():
     from types import SimpleNamespace
     return SimpleNamespace(config=lambda: CFG, root=ROOT, run=run, task_sizing=task_sizing,
                            ceremony_module=ceremony_module, ceremony_lite_module=ceremony_lite_module,
-                           ceremony_settings=ceremony_settings, ceremony_mode=ceremony_mode,
-                           bead_record=bead_record, fast_lane_bead=fast_lane_bead,
-                           fast_lane_finding=fast_lane_finding, fresh_lock=fresh_lock,
+                           ceremony_settings=ceremony_settings, ceremony_mode=lambda: ceremony_mode(CFG),
+                           fast_lane_check=lambda bead_id: fast_lane_check(ROOT, CFG, bead_id),
+                           fresh_lock=fresh_lock,
                            openspec_version_text=openspec_version_text,
                            SubprocessError=subprocess.SubprocessError)
 
@@ -3523,7 +2944,7 @@ def task_sizing_notes(only_changes=None):
     """
     low, high = task_sizing()[0]["bead_prod_lines"]
     notes = []
-    for change in sorted(changes(), key=lambda path: path.name):
+    for change in sorted(changes(ROOT), key=lambda path: path.name):
         file = change / "tasks.md"
         if not file.exists() or (only_changes is not None and change.name not in only_changes):
             continue
@@ -3567,8 +2988,8 @@ def task_format_findings(issues=None, only_changes=None):
             mapped.add(classified.task)
     refusals, notes = [], []
     # Code identifiers in task text are noted only when the ceremony switch is on.
-    code_notes = ceremony_mode() != "always-full"
-    for change in sorted(changes(), key=lambda path: path.name):
+    code_notes = ceremony_mode(CFG) != "always-full"
+    for change in sorted(changes(ROOT), key=lambda path: path.name):
         file = change / "tasks.md"
         if not file.exists() or (only_changes is not None and change.name not in only_changes):
             continue
@@ -3673,7 +3094,7 @@ def sync(on_request=False):
             # The record binds this commit to this run, checkout, base and the
             # evidence just staged; the pre-commit hook's `writer-check` refuses
             # a sync writer without it, and anything staged beyond it.
-            sync_record = _record_sync_commit(rels)
+            sync_record = _record_sync_commit(ROOT, rels)
             # `sync`'s working directory is whatever branch the timer finds
             # checked out — commonly the shared checkout, which may also host
             # the orchestrator's own `git config --worktree` identity. A
@@ -9334,7 +8755,7 @@ def console_release_data(api, records, signals, now_fn):
     def changelog():
         return (home / "CHANGELOG.md").read_text(encoding="utf-8", errors="replace")[:1 << 20]
     def archive():
-        tasks, _duplicates = task_map(include_archived=True)
+        tasks, _duplicates = task_map(ROOT, include_archived=True)
         listed = base.beads()
         issues = listed.get("issues", listed) if isinstance(listed, dict) else listed
         return archive_ready_changes(tasks, issues)
@@ -9351,6 +8772,30 @@ def console_release_data(api, records, signals, now_fn):
         delivery=gate, tag=tag, changelog=changelog, archive=archive,
         changes=lambda: [item["name"] for item in base.changes()], acceptance=acceptance,
         clean=lambda text: api.clean(text, redact, signals.scrub_secrets, limit=release.LINE_LIMIT)))
+def console_plan_data(api, change, signals):
+    """`nogg api plan <change>` (TASK-CAX-004): the change's proposal, design, tasks and spec deltas
+    from the Git objects of local `develop` in the canonical checkout, never a working tree. Git runs
+    read-only with a timeout and without optional locks; nothing is fetched or written."""
+    import console_api_plan as plan
+    home = ORCHESTRATOR_HOME
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    def git(*args, limit=1 << 20, whole=False):
+        done = subprocess.run(["git", "-C", str(home), *args], env=env, capture_output=True,
+                              timeout=8, stdin=subprocess.DEVNULL)
+        if done.returncode:
+            raise RuntimeError("git could not answer")
+        if whole and len(done.stdout) > limit:
+            raise RuntimeError("the change's file list is too long")
+        return done.stdout[:limit]
+    def commit():
+        return git("rev-parse", "--verify", "--quiet", "refs/heads/develop^{commit}").decode().strip()
+    def names(rev, prefix):
+        out = git("ls-tree", "-r", "-z", "--name-only", rev, "--", prefix + "/", limit=4 << 20, whole=True)
+        return [item for item in out.decode("utf-8", errors="replace").split("\0") if item]
+    def blob(rev, path, limit):
+        return git("cat-file", "blob", f"{rev}:{path}", limit=limit)
+    return plan.plan_data(change, plan.PlanSources(commit=commit, names=names, blob=blob,
+                                                   redact=redact, scrub_secrets=signals.scrub_secrets))
 def console_ticket_data(api, verb, name, records, signals, now_fn):
     import console_api_tickets as tickets
     src = console_ticket_sources(api, records, signals, now_fn)
@@ -10323,7 +9768,9 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
     if verb == "version":
         data = api.version_data(str(ORCHESTRATOR_HOME.resolve()),
                                 str((ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
-                                installed_nogging_version(), redact, signals.scrub_secrets)
+                                installed_nogging_version(), redact, signals.scrub_secrets,
+                                notifications=(CFG.get("console") or {}).get("notifications")
+                                if isinstance(CFG.get("console"), dict) else False)
     elif verb == "caller":
         session, refusal, proof_failed = console_caller_facts(records)
         data = api.caller_data(session, refusal, redact, signals.scrub_secrets,
@@ -10418,6 +9865,17 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
             return 1
     elif verb == "release":
         data = console_release_data(api, records, signals, now_fn)
+    elif verb == "plan":
+        import console_api_plan as plan
+        try:
+            data = console_plan_data(api, name, signals)
+        except plan.UnknownChange:
+            print(json.dumps(api.envelope(error=plan.error_document(name), now=now_fn), ensure_ascii=False))
+            return 1
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": "local develop could not be read"},
+                                          now=now_fn), ensure_ascii=False))
+            return 1
     elif verb == "evidence":
         import console_api_evidence as results
         try:
@@ -15844,7 +15302,7 @@ def _sweep_state(rec, issues=None, pr_lookup=None):
     """Read-only proof for the assigned mapped task or explicit change scope. The
     dispatcher passes its cached `issues` and a `pr_lookup` that spends no `gh` call."""
     try:
-        tasks, duplicates = task_map(include_archived=True)
+        tasks, duplicates = task_map(ROOT, include_archived=True)
         issues = beads() if issues is None else issues
         assigned = [issue for issue in issues if str(issue_id(issue)) == rec.get("bead_id")]
         if duplicates or len(assigned) != 1:
@@ -18371,13 +17829,13 @@ def recover_scan():
     # --- Materialized but uncommitted --------------------------------
     mu_lines = []
     journals = materialize_journals()
-    live_change_names = {c.name for c in changes()}
+    live_change_names = {c.name for c in changes(ROOT)}
     mapped_by_change = {}
     for iss in issues:
         ch, _ = mapping(iss)
         if ch:
             mapped_by_change.setdefault(ch, []).append(str(issue_id(iss)))
-    live_mapped = [change.name for change in changes() if mapped_by_change.get(change.name)]
+    live_mapped = [change.name for change in changes(ROOT) if mapped_by_change.get(change.name)]
     dirty_files, logged = materialized_change_state(live_mapped)
     for name in live_mapped:
         mapped = mapped_by_change[name]
@@ -19933,7 +19391,7 @@ def main():
     dsvc_sub.add_parser("run", help="what the unit runs; refused anywhere else")
     api_parser = sub.add_parser("api", help="read-only, versioned JSON interface for the Nogging Console")
     api_parser.add_argument("verb")
-    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket")
+    api_parser.add_argument("name", nargs="?", help="session name for session, output, question and intervention verbs; ticket id for ticket; change name for plan")
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
@@ -20387,7 +19845,7 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights", "work-record"):
+                                                  "graph", "health", "question", "insights", "work-record", "plan"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
@@ -20503,8 +19961,8 @@ def main():
         print("planning session lock released; openspec write boundary closed")
     elif args.command == "materialize": materialize(args.change)
     elif args.command == "task-done": task_done(args.bead_id)
-    elif args.command == "task-tick-check": task_tick_check()
-    elif args.command == "writer-check": writer_check(args.writer)
+    elif args.command == "task-tick-check": task_tick_check(ROOT, CFG)
+    elif args.command == "writer-check": writer_check(ROOT, CFG, args.writer)
     elif ceremony_cli and args.command in ceremony_cli.COMMANDS:
         ceremony_cli.dispatch(args, ceremony_cli_host(), ceremony_parsers)
     elif testing_cli and args.command in testing_cli.COMMANDS:
@@ -20623,6 +20081,9 @@ def session_cmd(args):
     elif args.session_command == "inbox":
         session_inbox(args.json)
 if __name__ == "__main__":
+    if os.environ.get("PYTHONUNBUFFERED"):  # python3 -I ignores it; keep output as written
+        sys.stdout.reconfigure(line_buffering=True, write_through=True)
+        sys.stderr.reconfigure(line_buffering=True, write_through=True)
     try: main()
     except PartialSyncError as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(3)
     except UsageGateDenied as exc: print(f"nogg: {exc}", file=sys.stderr); sys.exit(75)

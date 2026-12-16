@@ -1,0 +1,1 @@
+writer-check: refused: the planning writer is claimed inside a lead session; only a planning session commits plan changes; nothing was committed and the index is untouched

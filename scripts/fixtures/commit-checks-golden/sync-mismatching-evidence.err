@@ -1,0 +1,1 @@
+writer-check: refused: the sync writer stages more than its generated evidence (the staged openspec/changes/fix/execution-log.md is not the evidence sync generated); nothing was committed and the index is untouched

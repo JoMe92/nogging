@@ -345,3 +345,39 @@ test('A dropped connection on a card act leaves the card usable and says so', as
     globalThis.fetch = realFetch;
   }
 });
+
+// TASK-CAX-003: progress at a glance. The badges come from the roadmap, sessions and delivery
+// reads, and a missing read drops only its own badge.
+const { boardProgress } = await import('../web/board-progress.js');
+
+test('badges come from the roadmap, sessions and delivery reads and a missing read drops only its badge', () => {
+  const human = { ...ticket, id: 'SPEC-h1', change: 'alpha' };
+  const beads = [{ id: 'SPEC-e1', kind: 'execution', change: 'alpha' }, { id: 'SPEC-e2', kind: 'execution', change: 'alpha' },
+    { id: 'SPEC-x9', kind: 'execution', change: 'other' }];
+  const tickets = [human, ...beads];
+  const roadmap = { changes: [{ name: 'alpha', tasks_done: 2, tasks_total: 5, linked_tickets: ['SPEC-h1'] }] };
+  const sessions = { groups: { execution: [{ name: 'lead-1', role: 'lead', active: true, bead_id: 'SPEC-e2' },
+    { name: 'lead-x', role: 'lead', active: true, bead_id: 'SPEC-x9' }] } };
+  const delivery = { sections: { pulls: { state: 'ok', items: [{ number: 1, bead: 'SPEC-e1', ci: 'passing' }, { number: 2, bead: 'SPEC-e2', ci: 'failing' }] } } };
+  const all = boardProgress({ tickets, roadmap, sessions, delivery }).get('SPEC-h1');
+  assert.deepEqual(all, { tasks: { done: 2, total: 5 }, leadRunning: true, ci: 'failing' });
+  const text = textOf(card(human, { progress: all }));
+  for (const word of ['2 von 5 Aufgaben', 'Lead läuft', 'CI fehlgeschlagen']) assert.ok(text.includes(word), word);
+  // Each read missing in turn leaves only its own badge out.
+  const noRoad = boardProgress({ tickets, sessions, delivery }).get('SPEC-h1');
+  assert.deepEqual(noRoad, { ...all, tasks: null });
+  assert.ok(!textOf(card(human, { progress: noRoad })).includes('Aufgaben'));
+  const noSessions = boardProgress({ tickets, roadmap, delivery }).get('SPEC-h1');
+  assert.deepEqual(noSessions, { ...all, leadRunning: null });
+  assert.ok(!textOf(card(human, { progress: noSessions })).includes('Lead läuft'));
+  const noPulls = boardProgress({ tickets, roadmap, sessions, delivery: { sections: { pulls: { state: 'unavailable' } } } }).get('SPEC-h1');
+  assert.deepEqual(noPulls, { ...all, ci: null });
+  assert.ok(!textOf(card(human, { progress: noPulls })).includes('CI'));
+  // No progress at all: no badge row; an execution Bead gets no entry.
+  assert.equal(find(card(human), (n) => n.getAttribute?.('data-progress') !== null && n.getAttribute?.('data-progress') !== undefined), null);
+  assert.equal(boardProgress({ tickets, roadmap, sessions, delivery }).has('SPEC-e1'), false);
+  // An idle change with no open pull request shows its tasks, no Lead mark and no CI badge.
+  const idle = boardProgress({ tickets: [human], roadmap, sessions: { groups: {} }, delivery: { sections: { pulls: { state: 'ok', items: [] } } } })
+    .get('SPEC-h1');
+  assert.deepEqual(idle, { tasks: { done: 2, total: 5 }, leadRunning: false, ci: null });
+});

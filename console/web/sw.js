@@ -1,0 +1,64 @@
+// The Console's service worker (console-agentic-ux Decision 9). It keeps only the static shell of
+// the build that is running, so the app opens without a network and then says the Console cannot
+// be reached. The server writes the build id and the shell list in at start
+// (server/offline-shell.js); nothing under /api/, the login or any answer is ever cached, and a
+// new build drops the caches of the earlier ones.
+const BUILD = '__NOGGING_BUILD__';
+const SHELL = ["__NOGGING_SHELL__"];
+const PREFIX = 'nogging-shell-';
+const CACHE = PREFIX + BUILD;
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(caches.keys()
+    .then((names) => Promise.all(names.filter((name) => name.startsWith(PREFIX) && name !== CACHE).map((name) => caches.delete(name))))
+    .then(() => self.clients.claim()));
+});
+
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  // The page is asked for first, so an online start always gets the shell that is served now.
+  if (request.mode === 'navigate') {
+    event.respondWith(fetch(request).catch(() => caches.match('/index.html', { cacheName: CACHE })));
+    return;
+  }
+  // Only a file of the list is answered from the cache; everything else, the API included, goes
+  // to the network and is never stored.
+  if (!SHELL.includes(url.pathname)) return;
+  event.respondWith(caches.match(url.pathname, { cacheName: CACHE }).then((hit) => hit || fetch(request)));
+});
+
+// Notifications (console-agentic-ux Decision 10). A push carries no payload: the worker asks the
+// Console itself, with this device's cookies, for counts only and shows a fixed German text. When
+// the Console cannot be reached it shows the generic text. No action buttons; a tap opens the
+// waiting list and nothing else.
+const SUMMARY = '/api/v1/planner/owner/notifications/summary';
+const GENERIC = 'Neuigkeiten in Nogging';
+const WAITING = '/#/inbox';
+
+function notificationText(summary) {
+  const count = Number.isInteger(summary?.needs_you) && summary.needs_you > 0 ? summary.needs_you : 0;
+  return count > 0 ? `Wartet auf dich: ${count}` : GENERIC;
+}
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(fetch(SUMMARY, { credentials: 'same-origin', cache: 'no-store' })
+    .then((answer) => (answer.ok ? answer.json() : null))
+    .catch(() => null)
+    .then((summary) => self.registration.showNotification(notificationText(summary), { tag: 'nogging', renotify: true, data: null })));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
+    const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+    if (open) return open.navigate(WAITING).then((client) => (client ?? open).focus());
+    return self.clients.openWindow(WAITING);
+  }));
+});

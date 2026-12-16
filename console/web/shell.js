@@ -1,7 +1,7 @@
 // The responsive shell (design Decision 1): one navigation, three layouts.
 //   1024 px and up   a rail of 216 px beside the page; the header button collapses and restores it
 //   768 to 1023 px   the same navigation as a drawer that the header button opens
-//   below 768 px     a bottom bar (Chat, Wartet auf dich, Arbeit, More) over one pane; More opens the drawer
+//   below 768 px     a bottom bar (Chat, Wartet auf dich, Arbeit, Ideen, More) over one pane; More opens the drawer
 // css/shell.css decides what shows at each width; this file builds the markup once and keeps the
 // two bits of state (rail collapsed, drawer open) in createNavState(), which is pure so the rules
 // are tested without a browser. app.js starts the shell; the router keeps the page itself.
@@ -11,7 +11,7 @@ import { BOTTOM_BAR, SECTIONS, navCurrent, sectionById, sectionOf } from './rout
 import { message } from './messages.js';
 
 const SECTION_MESSAGES = Object.freeze({
-  overview: 'nav.overview', planner: 'nav.planner', inbox: 'nav.inbox', reviews: 'nav.reviews',
+  overview: 'nav.overview', planner: 'nav.planner',
   features: 'nav.features', queue: 'nav.queue', agents: 'nav.agents', delivery: 'nav.delivery',
   dashboard: 'nav.dashboard', settings: 'nav.settings', chat: 'nav.chat', design: 'nav.design', devices: 'nav.devices',
 });
@@ -74,7 +74,7 @@ export function takesText(target) {
   return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(String(target.type ?? 'text').toLowerCase());
 }
 
-/** The bottom-bar entry (by id) that stands for a route: Overview, Planner, Features or More, or null on no section. */
+/** The bottom-bar entry (by id) that stands for a route: Chat, Wartet auf dich, Arbeit, Ideen or More, or null on no section. */
 export function bottomCurrent(route) {
   const section = sectionById(sectionOf(route));
   return section ? BOTTOM_BAR.find((item) => item.groups.includes(section.group))?.id ?? null : null;
@@ -85,12 +85,14 @@ export function bottomCurrent(route) {
  * browser knows (`desktop()`, whether the width is 1024 px or more, and `focus(node)`).
  * @param {{brand: Node, themeButton: Node, moreThemeButton: Node, main: Node, env: {desktop: () => boolean, phone?: () => boolean, focus: (node: any) => void}}} parts
  */
-export function buildShell({ brand, themeButton, moreThemeButton, main, env }) {
+export function buildShell({ brand, themeButton, moreThemeButton, main, env, moreExtras = [] }) {
   const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, sectionMessage(section.id, section.label)));
   const closeButton = el('button', { type: 'button', class: 'nav-close' }, message('nav.close'));
   moreThemeButton.setAttribute('class', 'nav-theme');
-  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton);
-  const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), more: message('nav.more') })[item.id] ?? item.label;
+  // Mehr says how to put the Console on the home screen (console-agentic-ux Decision 9).
+  const install = el('p', { class: 'nav-install' }, message('nav.install'));
+  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton, install, ...moreExtras);
+  const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), ideas: message('nav.planner'), more: message('nav.more') })[item.id] ?? item.label;
   const bottomItems = BOTTOM_BAR.map((item) => (item.href
     ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, bottomLabel(item))
     : el('button', { type: 'button', class: 'bottom-link', 'data-bottom': item.id, 'aria-controls': 'app-nav', 'aria-expanded': 'false' }, message('nav.more'))));

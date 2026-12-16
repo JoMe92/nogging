@@ -248,6 +248,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     identity, startedVersion: version?.nogging_version ?? null,
     readVersion: () => nogg.call('version', [], { anyVersion: true }), readAssets: () => loadAssets(WEB_DIR),
   });
+  const canonicalRoot = isAbsolute(version?.root ?? '') ? version.root : root;
   const console_ = createConsoleServer({
     address: allowed.address,
     port,
@@ -256,7 +257,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
     assets,
     sessionCheck: auth,
     // The planner binds its private state to the canonical root `nogg api version` names.
-    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: isAbsolute(version?.root ?? '') ? version.root : root },
+    deps: { nogg, sessionsSource, live, auth, stateDir, build, root: canonicalRoot, notifications: version?.notifications === true },
   });
   let bound;
   try {

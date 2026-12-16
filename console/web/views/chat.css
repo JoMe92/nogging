@@ -144,3 +144,9 @@
   .chat-header-top { gap: var(--space-1) var(--space-2); }
   .chat-view .chat-pane { height: 100%; }
 }
+
+/* The read-only "Läuft gerade" strip: one line above the conversation, its list wraps below. */
+.chat-running { margin: 0 0 var(--space-1); font-size: var(--text-sm, 0.875rem); }
+.chat-running-summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.chat-running-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
+.chat-running-list a { display: inline-flex; min-height: 44px; align-items: center; overflow-wrap: anywhere; }

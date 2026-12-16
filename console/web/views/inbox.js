@@ -5,18 +5,12 @@
 // that says whether it was resolved, superseded or only followed by later activity. A deep link
 // (#/inbox/<kind>/<ref>) opens one report on a phone. The page reads the shared attention feed and
 // keeps its notes in this browser only: deferring or restoring writes nothing to the Console and
-// cannot reach a worker. Every string from an answer goes in as text (dom.js).
-import { registerView } from '../router.js';
-import { el, clear } from '../dom.js';
-import { button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, select, time } from '../components.js';
-import { attentionFeed } from '../attention-feed.js';
-import {
-  DEFER_CHOICES, buildInbox, defer, dismissHistory, findReport, reconcile, restore,
-} from '../workspace-inbox.js';
-import { loadStore, saveStore } from '../workspace-inbox-store.js';
-import { browserDeps, runAction } from '../actions.js';
-import { createAnswerSlots, readQuestion } from '../worker-answer.js';
-import { createApprovalPanel } from '../pi-search-approvals.js';
+// cannot reach a worker. Every string from an answer goes in as text (dom.js). Since
+// console-agentic-ux TASK-CAX-001 this is no page of its own: #/inbox and #/inbox/<kind>/<ref> open
+// "Wartet auf dich", whose rows show reportFacts() in place.
+import { el } from '../dom.js';
+import { button, chip, emptyState, errorState, loadingState, notice, panel, select, time } from '../components.js';
+import { DEFER_CHOICES, findReport } from '../workspace-inbox.js';
 import { message } from '../messages.js';
 
 const URGENCY_STATUS = { high: 'blocked', medium: 'in_progress', low: 'idle' };
@@ -107,81 +101,18 @@ export function reportNodes(model, route, nowMs, handlers) {
   return [back, emptyState({ title: message('inbox.unknownTitle'), text: message('inbox.unknownText') })];
 }
 
-let unsubscribe = null;
-let onStorage = null;
-let approvals = null;
-
-registerView('inbox', {
-  title: message('nav.inbox'),
-  render(container, params) {
-    const body = el('div', { class: 'inbox' });
-    // A Pi planner's public search waits here for the owner (pi-planner-research TASK-PLR-001).
-    approvals = createApprovalPanel({ fetch: (url, init) => globalThis.fetch(url, init) });
-    container.append(pageHeading(message('nav.inbox')), approvals.node, body);
-    approvals.start();
-    let notes = loadStore();
-    let deferredNow = null;
-    // One answer panel per blocked Lead, kept across repaints so an unsent answer survives a new reading.
-    const answers = createAnswerSlots({
-      read: (name) => readQuestion(name, (url, init) => globalThis.fetch(url, init)),
-      run: (request) => runAction(request, browserDeps()),
-      randomUUID: () => globalThis.crypto.randomUUID(),
-    });
-    const paint = () => {
-      const state = attentionFeed.state();
-      const nowMs = Date.now();
-      const model = buildInbox(state.reply, notes, nowMs, { failure: state.failure, loaded: state.loaded });
-      const update = (next) => {
-        notes = next;
-        saveStore(notes);
-        paint();
-      };
-      const handlers = {
-        onDefer: (key, choice) => {
-          const next = defer(notes, key, choice, Date.now());
-          deferredNow = next !== notes ? key : null;
-          update(next);
-        },
-        onRestore: (key) => {
-          if (deferredNow === key) deferredNow = null;
-          update(restore(notes, key));
-        },
-        deferredNow,
-        onDismiss: (id) => update(dismissHistory(notes, id)),
-        answerFor: (row) => answers.nodeFor(row),
-      };
-      // A repaint moves the answer panels; whoever was typing in one keeps the caret.
-      const typing = globalThis.document?.activeElement;
-      const caret = typing?.closest?.('.inbox-answer') ? [typing.selectionStart, typing.selectionEnd] : null;
-      clear(body);
-      body.append(...(params.kind ? reportNodes(model, params, nowMs, handlers) : inboxNodes(state, model, nowMs, handlers)));
-      if (caret && typing.isConnected) {
-        typing.focus({ preventScroll: true });
-        typing.setSelectionRange?.(caret[0], caret[1]);
-      }
-    };
-    unsubscribe = attentionFeed.subscribe((state) => {
-      const next = reconcile(notes, state.reply, Date.now(), state.failure);
-      if (next !== notes) {
-        notes = next;
-        saveStore(notes);
-      }
-      paint();
-    });
-    // Another tab of this browser may have deferred or dismissed something: pick its notes up.
-    onStorage = () => {
-      notes = loadStore();
-      paint();
-    };
-    window.addEventListener('storage', onStorage);
-    attentionFeed.start();
-  },
-  leave() {
-    approvals?.stop();
-    approvals = null;
-    unsubscribe?.();
-    unsubscribe = null;
-    if (onStorage) window.removeEventListener('storage', onStorage);
-    onStorage = null;
-  },
-});
+/** The facts of one report, shown in place in a row of "Wartet auf dich" (TASK-CAX-001): its age,
+ * source, impact, recommendation and one safe next step; no defer control (the row has its own). */
+export function reportFacts(row, nowMs) {
+  const next = row.actions[0] ? el('a', { class: 'ds-btn ds-btn-secondary', href: row.actions[0].href }, row.actions[0].label)
+    : row.instruction ? el('span', { class: 'inbox-note' }, message('inbox.onHost'), el('code', { class: 'inbox-instruction' }, row.instruction)) : null;
+  return el('div', { class: 'inbox-report waiting-facts', 'data-report': row.key },
+    el('div', { class: 'inbox-report-head' },
+      chip({ kind: 'status', value: URGENCY_STATUS[row.urgency], text: row.urgencyText }),
+      chip({ kind: 'neutral', text: row.sourceText }),
+      row.since ? time(row.since, { nowMs, text: row.ageText }) : el('span', { class: 'ds-time' }, row.ageText)),
+    row.detail ? el('p', { class: 'inbox-note' }, row.detail) : null,
+    el('dl', { class: 'inbox-facts' },
+      ...fact(message('inbox.impact'), row.impact), ...fact(message('inbox.recommendation'), row.recommendation)),
+    next ? el('div', { class: 'inbox-actions' }, next) : null);
+}

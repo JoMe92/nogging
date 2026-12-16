@@ -1,0 +1,15 @@
+{
+  "name": "Nogging Konsole",
+  "short_name": "Nogging",
+  "description": "Die Nogging Console: Chat, Wartet auf dich, Arbeit und Ideen.",
+  "lang": "de",
+  "start_url": "/#/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F6F6F4",
+  "theme_color": "#3D5C3A",
+  "icons": [
+    { "src": "/images/nogging-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/images/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
