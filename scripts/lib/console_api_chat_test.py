@@ -1808,5 +1808,73 @@ class ChatLineModuleTests(unittest.TestCase):
         self.assertEqual([m["cursor"] for m in lines.drop_repeats(agent_between)], [10, 15])
 
 
+class ChatAdapterModuleTests(unittest.TestCase):
+    """TASK-AJG-001: the runtime row adapters in ``console_chat_adapters`` keep their outputs."""
+
+    @classmethod
+    def setUpClass(cls):
+        import console_chat_adapters as adapters
+        cls.a = adapters
+
+    def user(self, content, **extra):
+        return {"type": "user", "timestamp": "2026-12-14T21:01:02+01:00",
+                "message": {"role": "user", "content": content}, **extra}
+
+    def test_reader_reexports_the_same_adapters(self):
+        for name in ("claude_message", "codex_message", "pi_message", "adapter_message",
+                     "MAX_IMAGES", "IMAGE_TYPES"):
+            self.assertIs(getattr(chat, name), getattr(self.a, name))
+
+    def test_each_runtime_row_and_malformed_input(self):
+        self.assertEqual(self.a.claude_message(self.user("hi")),
+                         {"sender": "owner", "text": "hi", "time": "2026-12-14T20:01:02.000Z"})
+        codex = {"type": "event_msg", "payload": {"type": "user_message", "message": "go",
+                                                   "images": ["x", "y"]}}
+        self.assertEqual(self.a.codex_message(codex),
+                         {"sender": "owner", "text": "go", "time": None, "images": 2})
+        pi = {"type": "message", "timestamp": 1765742462000,
+              "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}
+        self.assertEqual(self.a.pi_message(pi)["sender"], "agent")
+        for bad in (None, [], "x", {"type": "user"}, {"type": "tool"},
+                    {"type": "message", "message": {"role": "tool", "content": "x"}}):
+            self.assertIsNone(self.a.claude_message(bad))
+            self.assertIsNone(self.a.codex_message(bad))
+            self.assertIsNone(self.a.pi_message(bad))
+
+    def test_sender_queued_paste_and_metadata(self):
+        self.assertEqual(self.a.claude_message(self.user("[nogg x] y"))["sender"], "system")
+        self.assertEqual(self.a.claude_message(self.user("note", isMeta=True))["sender"], "system")
+        queued = {"type": "attachment", "attachment": {"type": "queued_command",
+                                                       "commandMode": "prompt", "prompt": "later"}}
+        self.assertEqual(self.a.claude_message(queued),
+                         {"sender": "owner", "text": "later", "time": None, "queued": True})
+        queued["attachment"]["commandMode"] = "bash"
+        self.assertIsNone(self.a.claude_message(queued))
+        pasted = '<pasted_content id="p">[nogg x]</pasted_content id="p">'
+        self.assertEqual(self.a.claude_message(self.user(pasted))["sender"], "system")
+
+    def test_image_only_and_capped_images(self):
+        many = [{"type": "image"}] * (self.a.MAX_IMAGES + 5)
+        message = self.a.claude_message(self.user(many))
+        self.assertEqual((message["text"], message["images"]), ("", self.a.MAX_IMAGES))
+        self.assertIsNone(self.a.claude_message(self.user([])))
+
+    def test_questions_answers_and_runtime_notices(self):
+        ask = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "Pick"},
+            {"type": "tool_use", "id": "t1", "name": "AskUserQuestion",
+             "input": {"questions": [{"question": "Which?", "options": [{"label": "A"}]}]}}]}}
+        question = self.a.claude_message(ask)
+        self.assertEqual((question["kind"], question["question_id"], question["text"]),
+                         ("question", "t1", "Pick\n\nWhich?\n- A"))
+        answer = self.a.claude_message(self.user([{"type": "tool_result", "tool_use_id": "t1",
+                                                   "content": "Your questions have been answered: A"}]))
+        self.assertEqual((answer["sender"], answer["kind"], answer["answer_to"]), ("owner", "answer", "t1"))
+        error = {"type": "assistant", "isApiErrorMessage": True,
+                 "message": {"role": "assistant", "content": "limit"}}
+        self.assertEqual(self.a.claude_message(error),
+                         {"sender": "agent", "text": "limit", "time": None, "kind": "runtime"})
+
+
 if __name__ == "__main__":
     unittest.main()

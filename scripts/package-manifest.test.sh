@@ -72,7 +72,8 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
                                ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
-                               ['scripts/lib/console_chat_lines.py', 'the chat transcript line processing']]) {
+                               ['scripts/lib/console_chat_lines.py', 'the chat transcript line processing'],
+                               ['scripts/lib/console_chat_adapters.py', 'the chat runtime row adapters']]) {
   if (!manifest.verbatim.includes(module) || !packed.has(module)) {
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
