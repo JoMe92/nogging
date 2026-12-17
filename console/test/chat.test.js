@@ -3494,3 +3494,28 @@ test('TASK-CX5-004: image rows show their count and a cut text ends with its not
   const children = item(30).children ?? [];
   assert.ok(children.at(-1)?.className?.includes('chat-cut-note'), 'the note ends the cut text');
 });
+
+test('TASK-CXH-004: matched (owner) and unmatched (input) user rows leave the unread count and newest-agent cursor alone', async () => {
+  const { unreadConversations } = await import('../web/chat-unread.js');
+  const identity = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  const shape = (user) => [
+    { cursor: 10, sender: 'agent', text: 'a1' }, { cursor: 20, sender: user, text: 'ask' },
+    { cursor: 30, sender: 'agent', text: 'a2' }, { cursor: 40, sender: 'agent', text: 'a3' },
+    { cursor: 50, sender: user, text: 'later' }];
+  const results = ['owner', 'input'].map((user) => {
+    const values = new Map();
+    const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    writeChatCursor(storage, identity, 10);
+    const messages = shape(user);
+    const panel = createChatPanel({ identity, readCursor: 10, onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
+    panel.apply({ cursor: 50, first: messages[0], latest: messages[4], messages });
+    const unread = findAll(panel.node, (node) => hasClassName(node, 'is-unread')).length;
+    const marked = [...unreadConversations([{ identity, newest: 40, unknown: false }], storage)];
+    panel.markRead();
+    return { unread, marked, read: readChatCursor(storage, identity) };
+  });
+  assert.deepEqual(results[0], results[1]);
+  assert.equal(results[0].unread, 4, 'every non-system row past the read cursor counts, whatever its sender');
+  assert.equal(results[0].read, 50);
+  assert.deepEqual(results[0].marked, ['sf-lead-a']);
+});
