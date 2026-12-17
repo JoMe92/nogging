@@ -11,6 +11,7 @@ ticket lists and every roadmap count leave the record out by its label (`is_plan
 """
 from __future__ import annotations
 
+import console_ids
 import json
 import re
 from collections import deque
@@ -24,11 +25,11 @@ PLAN_LABEL = "nogging:roadmap-plan"
 PLAN_KEY = "nogg_roadmap"
 PLAN_TITLE = "Roadmap plan: the order of work and recorded conflicts"
 REASON_LIMIT = 200
-CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
-CHANGE_PREFIX = "openspec:change:"
-TASK_PREFIX = "openspec:task:"
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+CHANGE_NAME = console_ids.CHANGE_NAME
+EMAIL = console_ids.EMAIL
+CHANGE_PREFIX = console_ids.CHANGE_PREFIX
+TASK_PREFIX = console_ids.TASK_PREFIX
+BEAD_ID = console_ids.BEAD_ID
 TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
 STEP_MAX = 10_000
 CONFLICT_MAX = 500
@@ -47,9 +48,7 @@ class PlanRefused(Exception):
 
 # --- the record ---------------------------------------------------------------------------
 
-def _labels(bead: dict) -> list[str]:
-    raw = bead.get("labels")
-    return [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
+_labels = console_ids.labels
 
 
 def is_plan_record(bead: Any) -> bool:

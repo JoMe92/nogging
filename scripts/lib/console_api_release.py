@@ -25,6 +25,7 @@ replaced; no commit subject, author or owner is returned, only counts.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import console_ids
 import re
 from typing import Any, Callable
 
@@ -38,7 +39,7 @@ LINE_LIMIT = 400
 LIST_CAP = 100
 TAG = re.compile(r"^v\d+\.\d+\.\d+[A-Za-z0-9.+-]{0,40}$")
 COMMIT_TYPE = re.compile(r"^([A-Za-z]+)(?:\([^)]*\))?!?:")
-CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+CHANGE_NAME = console_ids.CHANGE_NAME
 UNRELEASED = re.compile(r"^##\s*\[Unreleased\]", re.I)
 EMAIL = re.compile(r"[^\s<>()\[\]\"',;]+@[^\s<>()\[\]\"',;]+\.[A-Za-z]{2,}")
 ACCEPTANCE_STATES = ("none", "unsigned", "signed")

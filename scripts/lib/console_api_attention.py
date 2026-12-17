@@ -26,6 +26,7 @@ link, which passed the delivery reader's link check.
 """
 from __future__ import annotations
 
+import console_ids
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -126,7 +127,7 @@ ACCESS_META = ("problem", "sessions", "high",
                "Fix the access on the host. Never type a credential into the Console, a chat or a ticket.",
                "Operator instruction", None, "./scripts/nogg doctor")
 ACCEPTANCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SESSION_NAME = console_ids.SESSION_NAME
 SIGNED_OFF = re.compile(r"^Signed-off-by:[ \t]*(.*)$", re.M)
 
 

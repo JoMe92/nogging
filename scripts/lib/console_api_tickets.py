@@ -11,6 +11,7 @@ characters except line breaks, and has every email address replaced by `<address
 """
 from __future__ import annotations
 
+import console_ids
 import dataclasses
 import json
 import re
@@ -27,10 +28,10 @@ import console_automation as automation
 import console_queue as queue
 import release_scope as scopes
 
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+BEAD_ID = console_ids.BEAD_ID
+CHANGE_NAME = console_ids.CHANGE_NAME
 # The look-behind keeps a long run of word characters linear: a match cannot restart inside it.
-EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
+EMAIL = console_ids.EMAIL
 STATUSES = ("open", "in_progress", "blocked", "deferred", "closed")
 CLOSED_WINDOW = timedelta(days=14)
 CLOSED_LIMIT = 100
@@ -44,8 +45,8 @@ LINK_PREFIX = "nogg:change:"
 RANK_KEY = "nogg_rank"
 # A rank is a non-negative integer that fits in a JSON number of every reader.
 RANK_MAX = 2 ** 53 - 1
-CHANGE_PREFIX = "openspec:change:"
-TASK_PREFIX = "openspec:task:"
+CHANGE_PREFIX = console_ids.CHANGE_PREFIX
+TASK_PREFIX = console_ids.TASK_PREFIX
 FOLLOWUP = "openspec:followup"
 TASK_LINE = re.compile(r"^- \[(?P<mark>[ xX])\] (?P<id>TASK-[A-Z0-9]+-\d+)\b(?P<rest>.*)$")
 TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+$")
@@ -171,9 +172,7 @@ def head_text(value: Any, src: Sources, limit: int = FIELD_LIMIT) -> tuple[str |
 
 # --- Beads --------------------------------------------------------------------------------
 
-def _labels(bead: dict) -> list[str]:
-    raw = bead.get("labels")
-    return [item for item in raw if isinstance(item, str)] if isinstance(raw, list) else []
+_labels = console_ids.labels
 
 
 def kind_of(bead: dict) -> str:

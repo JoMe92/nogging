@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import console_ids
 import errno
 import fcntl
 import hashlib
@@ -28,7 +29,7 @@ from typing import Any, Callable
 
 import hidden_chars
 
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+BEAD_ID = console_ids.BEAD_ID
 SHA256 = re.compile(r"^[0-9a-f]{64}$")
 SUMMARY_LIMIT = 16 * 1024
 SHOT_LIMIT = 5 * 1024 * 1024

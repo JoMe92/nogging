@@ -9,6 +9,7 @@ starts no ``bd``, ``git`` or Dolt process.
 """
 from __future__ import annotations
 
+import console_ids
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -16,8 +17,8 @@ from typing import Any, Callable
 
 # The Bead id pattern of `nogg api ticket` (console_api_tickets.BEAD_ID); the first character is
 # never `-` or `.`, so an id can never be an option or a path step.
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
+BEAD_ID = console_ids.BEAD_ID
+EMAIL = console_ids.EMAIL
 STAGES = ("changed", "commit", "bead", "full")
 RAN = ("passed", "failed")
 OPEN_STATES = frozenset({"starting", "running", "idle"})
