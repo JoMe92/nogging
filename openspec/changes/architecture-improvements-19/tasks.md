@@ -1,0 +1,3 @@
+## 1. Chat presentation
+
+- [ ] TASK-AIY-001 [standard] [~150 loc: one bounded behavior-preserving presentation extraction] The Console chat retains the same localized time and day labels, accessible bylines and sender grouping after separating this presentation from the transcript panel; the installed Console includes everything needed to render it. Preserve current public exports, formatter reuse and per-repaint day calculation. Do not change sending, identity, authorization, read state, API, styling or visible text. Tests: small — valid and missing times, locale and zone day boundaries, grouping around the interval and existing exports; large — packed Console includes and loads the presentation asset. Check: `console/test/chat.test.js`, `scripts/cli.test.sh`.
