@@ -479,6 +479,9 @@ if command -v npm >/dev/null 2>&1; then
     # TASK-AJC-001: a packed chat reader still carries a row's recorded source time.
     check "packed chat reader keeps a row's source time" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c; m = c.claude_message({'type': 'user', 'timestamp': '2026-12-14T21:01:02+01:00', 'message': {'role': 'user', 'content': 'hi'}}); assert m and m['time'] == '2026-12-14T20:01:02.000Z', m"
+    # TASK-AJD-001: a packed chat reader still drops inline image data from a large line.
+    check "packed chat reader reads an image chat line" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c; line = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'look'}, {'type': 'image', 'source': {'type': 'base64', 'data': 'A' * 400000}}]}}).encode() + b'\\n'; m = c._lines(line, 0, c.claude_message); assert [(x['text'], x['images']) for x in m] == [('look', 1)], m"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
