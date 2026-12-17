@@ -396,9 +396,6 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
            pair: bool = True) -> list[dict]:
     result = []
-    # TASK-CX3-001: (sender, text) of queued rows since the last user-role row in this read; only the
-    # next user-role row with the same sender and text is a repeat, so no sender can be swapped.
-    queued: list[tuple[str, str]] = []
     offset = 0
     while offset < len(raw):
         newline = raw.find(b"\n", offset)
@@ -416,16 +413,34 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
         except (UnicodeDecodeError, json.JSONDecodeError):
             continue
         message = adapter(row)
-        if message and message.pop("queued", False):
-            queued.append((message["sender"], message["text"]))
-        elif message and message["sender"] != "agent":
-            repeat = (message["sender"], message["text"]) in queued
-            queued = []
-            if repeat:
-                continue
         if message:
             result.append({"cursor": absolute_end, **message})
-    return pair_questions(result) if pair else result
+    return pair_questions(drop_repeats(result)) if pair else result
+
+
+def drop_repeats(messages: list[dict], *boundaries: int | None) -> list[dict]:
+    """TASK-CX3-001: a queued row and the user-role row that repeats it show once, at the queued cursor.
+
+    Only the next user-role row after queued rows with the same sender and text is a repeat, so no
+    sender can be swapped. A ``boundary`` splits what a newer read shows (above it) from what this or an
+    older read shows: a repeat above it with its queued row at or below shows, and the queued row is
+    the one left out."""
+    pending: list[int] = []
+    dropped: set[int] = set()
+    for index, message in enumerate(messages):
+        if message.get("queued"):
+            pending.append(index)
+        elif message["sender"] != "agent":
+            match = next((i for i in pending if (messages[i]["sender"], messages[i]["text"])
+                          == (message["sender"], message["text"])), None)
+            pending = []
+            if match is not None:
+                if any(b is not None and messages[match]["cursor"] <= b < message["cursor"] for b in boundaries):
+                    dropped.add(match)
+                else:
+                    dropped.add(index)
+    return [{key: value for key, value in message.items() if key != "queued"}
+            for index, message in enumerate(messages) if index not in dropped]
 
 
 def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
@@ -500,7 +515,10 @@ def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] =
     return path, codex_message
 
 
-def _page_before(fd: int, before: int, adapter: Callable) -> tuple[list[dict], int | None]:
+PAGE_LOOKAHEAD_BYTES = 64 * 1024
+
+
+def _page_before(fd: int, before: int, adapter: Callable, size: int | None = None) -> tuple[list[dict], int | None]:
     """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
     boundary ``older`` below which messages remain (``None`` at the start of the transcript).
 
@@ -523,9 +541,16 @@ def _page_before(fd: int, before: int, adapter: Callable) -> tuple[list[dict], i
             raw = raw[newline + 1:]
         collected = [m for m in _lines(raw, start, adapter, pair=False) if m["cursor"] <= before] + collected
         end = start
-    collected = pair_questions(collected)
+    # A repeat just past the page boundary was shown by a newer read: read a little beyond it so
+    # its queued row on this page is left out instead of showing twice.
+    ahead = (_lines(_pread(fd, before, min(PAGE_LOOKAHEAD_BYTES, size - before)), before, adapter, pair=False)
+             if size is not None and size > before else [])
+    rows = collected + ahead
+    collected = [m for m in pair_questions(drop_repeats(rows, before)) if m["cursor"] <= before]
     if len(collected) > MAX_PAGE_MESSAGES:
-        return collected[-MAX_PAGE_MESSAGES:], collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
+        cut = collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
+        collected = [m for m in pair_questions(drop_repeats(rows, before, cut)) if m["cursor"] <= before]
+        return collected[-MAX_PAGE_MESSAGES:], cut
     return collected, (end if end > 0 else None)
 
 
@@ -569,7 +594,7 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
     identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
                 "conversation": record.get(IDENTITY_FIELD[agent])}
     if before is not None and before <= size:
-        page, older = _page_before(fd, before, adapter)
+        page, older = _page_before(fd, before, adapter, size)
         return {"page": True, "identity": identity, "before": before, "older": older,
                 "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
     tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
@@ -579,7 +604,8 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
         if newline >= 0:
             tail_start += newline + 1
             tail = tail[newline + 1:]
-    parsed = _lines(tail, tail_start, adapter)
+    rows = _lines(tail, tail_start, adapter, pair=False)
+    parsed = pair_questions(drop_repeats(rows))
     tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
              else tail_start if tail_start > 0 else None)
@@ -587,6 +613,11 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
         resumed = _resume(tail_messages, older, cursor, identity, redact, scrub_secrets)
         if resumed is not None:
             return resumed
+    if len(parsed) > MAX_SNAPSHOT_MESSAGES:
+        # A snapshot cut between a queued row and its repeat shows the repeat, and the older page
+        # (which reads past its boundary) leaves the queued row out, so it shows once.
+        parsed = pair_questions(drop_repeats(rows, older))
+        tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     head = _sanitize_messages(
         _lines(_pread(fd, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
         redact=redact, scrub_secrets=scrub_secrets,

@@ -747,5 +747,61 @@ class ChatQuestionTests(unittest.TestCase):
         return self.read()["messages"][0]
 
 
+class ChatQueuedFollowUpTests(unittest.TestCase):
+    """PR #992 review follow-ups on the queued-row rule (done with TASK-CX3-003)."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def test_queued_rows_pass_the_real_redact_and_scrub(self):
+        import session_redaction
+        import session_signals as signals
+        secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        self.write_claude([queued(f"use {secret} api_key=hunter22 for owner@example.com")])
+        data = chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=session_redaction.redact, scrub_secrets=signals.scrub_secrets)
+        dumped = json.dumps(data)
+        for leaked in (secret, "hunter22", "owner@example.com"):
+            self.assertNotIn(leaked, dumped)
+        self.assertEqual(data["messages"][0]["sender"], "owner")
+        self.assertIn("use", data["messages"][0]["text"])
+
+    def test_malformed_attachments_yield_nothing(self):
+        for value in (None, "x", [], {"type": "queued_command"}, {"type": "queued_command", "commandMode": "prompt"},
+                      {"type": "queued_command", "commandMode": "prompt", "prompt": 7},
+                      {"type": "queued_command", "commandMode": "prompt", "prompt": "   "},
+                      {"type": "queued_command", "commandMode": ["prompt"], "prompt": "x"}):
+            self.assertIsNone(chat.claude_message({"type": "attachment", "attachment": value}), value)
+        self.write_claude([{"type": "attachment", "attachment": {"type": "queued_command", "prompt": {"x": 1}}},
+                           claude("assistant", "ok")])
+        self.assertEqual([m["text"] for m in self.read()["messages"]], ["ok"])
+
+    def test_a_repeat_after_the_resume_cursor_is_not_shown_again(self):
+        path = self.write_claude([claude("user", "a"), queued("late")])
+        first = self.read()
+        self.assertEqual(first["messages"][-1]["text"], "late")
+        with path.open("ab") as handle:
+            handle.write(row(claude("assistant", "b")) + row(claude("user", "late")))
+        resumed = self.read(cursor=first["cursor"])
+        self.assertEqual([m["text"] for m in resumed["messages"]], ["b"])
+
+    def test_a_pair_split_by_a_page_boundary_shows_once(self):
+        filler = [claude("assistant", f"m{n}") for n in range(chat.MAX_PAGE_MESSAGES)]
+        path = self.write_claude([claude("user", "a"), queued("late")] + filler + [claude("user", "late")])
+        newer = self.read(before=path.stat().st_size)
+        self.assertIsNotNone(newer["older"])
+        older = self.read(before=newer["older"])
+        texts = [m["text"] for m in older["messages"] + newer["messages"]]
+        self.assertEqual(texts.count("late"), 1)
+        self.assertEqual(texts.count("a"), 1)
+
+    def test_a_snapshot_cut_between_a_pair_shows_it_once_with_the_older_page(self):
+        filler = [claude("assistant", f"m{n}") for n in range(chat.MAX_SNAPSHOT_MESSAGES)]
+        self.write_claude([queued("late")] + filler + [claude("user", "late")])
+        snap = self.read()
+        older = [m["text"] for m in self.read(before=snap["older"])["messages"]] if snap["older"] is not None else []
+        self.assertEqual((older + [m["text"] for m in snap["messages"]]).count("late"), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
