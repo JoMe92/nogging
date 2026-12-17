@@ -47,10 +47,15 @@ def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def unify_line_endings(text: str) -> str:
+    """TASK-CCA-003: the one line-ending rule a receipt and the chat read share: CRLF and CR become LF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def normal_digest(text: str) -> str:
     """TASK-CX5-003 (design Decision 3): the digest of the text as a transcript shows it: line
     endings unified, outer blank lines and spaces removed."""
-    return text_digest(text.replace("\r\n", "\n").replace("\r", "\n").strip())
+    return text_digest(unify_line_endings(text).strip())
 
 
 SENT_STATES = frozenset({"started", "queued", "unverified"})
