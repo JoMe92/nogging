@@ -3206,3 +3206,53 @@ test('TASK-CX3-004: the unread read is authenticated, calls only nogg api chat-u
   waiting.forEach((release) => release());
   await Promise.all(held);
 });
+
+test('TASK-CX3-004: unread marks compare the newest agent cursor with this device\'s stored cursors', async () => {
+  const { unreadConversations, createChatUnread, chatSeenKey } = await import('../web/chat-unread.js');
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
+  const id = (session) => ({ session, agent: 'claude', role: 'lead', conversation: 'conv-' + session });
+  const lead = id('lead-a');
+  const fresh = id('lead-new');
+  const lost = id('lead-unknown');
+  writeChatCursor(storage, lead, 100);
+  const conversations = [{ identity: lead, newest: 150, unknown: false }, { identity: fresh, newest: 900, unknown: false },
+    { identity: lost, newest: null, unknown: true }];
+
+  // A stored cursor below the newest agent message marks; a first sighting stores a baseline and marks nothing.
+  assert.deepEqual([...unreadConversations(conversations, storage)], ['lead-a']);
+  assert.equal(values.get(chatSeenKey(fresh)), '900');
+  // An unknown conversation is neither marked nor taken as read.
+  assert.equal(readChatCursor(storage, lost), null);
+  assert.equal(values.has(chatSeenKey(lost)), false);
+  // Only later messages of a first-seen conversation count.
+  assert.deepEqual([...unreadConversations([{ identity: fresh, newest: 950, unknown: false }], storage)], ['lead-new']);
+
+  const reads = [];
+  const marks = createChatUnread({ read: async () => { reads.push(1); return { body: { data: { conversations } } }; },
+    storage: () => storage, isVisible: () => true, timers: { setTimeout: () => 1, clearTimeout: () => {} } });
+  await marks.refresh();
+  assert.equal(reads.length, 1);
+  assert.equal(marks.count(), 1, 'the Chat destination counts the marked conversations');
+  assert.equal(marks.isUnread('lead-a'), true);
+
+  const switcher = createChatSwitcher({ current: 'lead-new', unread: marks, navigate: () => {},
+    sessions: async () => ({ groups: { execution: [
+      { name: 'lead-a', role: 'lead', harness: 'claude', state: 'running', conversation_ready: true, claude_session_id: 'x' },
+      { name: 'lead-new', role: 'lead', harness: 'claude', state: 'running', conversation_ready: true, claude_session_id: 'y' }] } }) });
+  await switcher.ready;
+  const label = (name) => textOf(findAll(switcher.control, (n) => n.tag === 'option' && n.getAttribute?.('value') === name)[0] ?? {});
+  assert.equal(switcher.choices.length, 2);
+  assert.match(label('lead-a'), /neu/);
+  assert.doesNotMatch(label('lead-new'), /neu/);
+
+  // Reading to the end clears the mark at once, without asking the Console again.
+  writeChatCursor(storage, lead, 150);
+  assert.equal(marks.count(), 0);
+  assert.equal(marks.isUnread('lead-a'), false);
+  assert.equal(reads.length, 1);
+  assert.doesNotMatch(label('lead-a'), /neu/);
+  switcher.stop();
+  marks.stop();
+});

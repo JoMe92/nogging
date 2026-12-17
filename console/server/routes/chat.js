@@ -13,6 +13,11 @@ const ERROR_TEXT = Object.freeze({
 });
 let inFlight = 0;
 const MAX_IN_FLIGHT = 4;
+/** The one in-flight bound of every conversation read, shared with the unread read (TASK-CX3-004). */
+export const chatReads = Object.freeze({
+  take() { if (inFlight >= MAX_IN_FLIGHT) return false; inFlight += 1; return true; },
+  release() { inFlight -= 1; },
+});
 // One running read per session, direction and cursor: browsers asking for the same page at once
 // share it, and the in-flight bound counts it once (TASK-AIL-002).
 const running = new Map();
@@ -28,7 +33,7 @@ function cursorFrom(url, key = 'cursor', fallback = 0) {
 }
 
 /** The one error answer of a chat read, whether its source threw or its read rejected. */
-function sendReadError(ctx, error) {
+export function sendReadError(ctx, error) {
   const code = typeof error?.code === 'string' ? error.code : 'source_error';
   const known = Object.hasOwn(ERROR_TEXT, code);
   ctx.sendJson(code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503, {
@@ -86,37 +91,3 @@ export default {
   },
 };
 
-// TASK-CX3-004: where each Orchestrator, Planning and Lead conversation's newest agent message is, for
-// the unread marks. Identity and a cursor only, never text; a bounded backward read per conversation,
-// a bound on the number of conversations, and the same in-flight bound as the transcript reads.
-let unreadRead = null;
-export const chatUnread = {
-  name: 'chat-unread',
-  auth: true,
-  methods: ['GET'],
-  match(pathname) {
-    return pathname === '/api/v1/chat-unread' ? {} : null;
-  },
-  handle(ctx) {
-    if (!ctx.deps.nogg) {
-      ctx.sendJson(503, { error: { code: 'unavailable', message: 'the conversations are not available' } });
-      return;
-    }
-    if (!unreadRead) {
-      if (inFlight >= MAX_IN_FLIGHT) {
-        ctx.sendJson(429, { error: { code: 'busy', message: 'too many conversation reads at once; try again' } }, { 'Retry-After': '1' });
-        return;
-      }
-      inFlight += 1;
-      try {
-        unreadRead = Promise.resolve(ctx.deps.nogg.call('chat-unread', []));
-      } catch (error) {
-        unreadRead = Promise.reject(error);
-      }
-      unreadRead.then(() => {}, () => {}).finally(() => { inFlight -= 1; unreadRead = null; });
-    }
-    return unreadRead.then((data) => {
-      ctx.sendJson(200, { data }, { 'Cache-Control': 'no-store' });
-    }, (error) => sendReadError(ctx, error));
-  },
-};

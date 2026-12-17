@@ -13,16 +13,19 @@ export function roleLabel(role) {
   return ROLE_KEYS[role] ? message(ROLE_KEYS[role]) : message('chat.roleOther');
 }
 
-export function choiceLabel(choice) {
+export function choiceLabel(choice, unread = false) {
   const text = roleLabel(choice.role) + ' · ' + agentName(choice.agent) + ' · ' + choice.name;
-  return choice.ended ? text + ' ' + message('chat.ended') : text;
+  const named = choice.ended ? text + ' ' + message('chat.ended') : text;
+  // TASK-CX3-004: a conversation with agent messages this device has not read.
+  return unread ? named + ' ' + message('chat.unreadMark') : named;
 }
 
 /**
  * @param {{current: string, sessions: () => Promise<{groups?: object}|null>, navigate: (hash: string) => void}} options
  * `sessions` resolves to the session-list `data` (or null on a failed read); `navigate` sets the route.
+ * `unread` (TASK-CX3-004) is the shared unread marks: `isUnread(name)` and `subscribe(listener)`.
  */
-export function createChatSwitcher({ current, sessions, navigate, compact = false }) {
+export function createChatSwitcher({ current, sessions, navigate, compact = false, unread = null }) {
   let choices = [];
   let identity = null;
   const control = select({ options: [{ value: current, label: current }], value: current, class: 'chat-switcher-select',
@@ -33,7 +36,7 @@ export function createChatSwitcher({ current, sessions, navigate, compact = fals
       : [field({ id: 'chat-switcher', label: message('chat.switcherLabel'), control }), selected]);
 
   function paint() {
-    const options = choices.map((choice) => ({ value: choice.name, label: choiceLabel(choice) }));
+    const options = choices.map((choice) => ({ value: choice.name, label: choiceLabel(choice, unread?.isUnread(choice.name) === true) }));
     // A conversation opened by a direct link (a specialist, an unlisted session) stays shown as selected.
     if (!choices.some((choice) => choice.name === current)) options.unshift({ value: current, label: current });
     clear(control);
@@ -57,5 +60,6 @@ export function createChatSwitcher({ current, sessions, navigate, compact = fals
     choices = chatChoices(data?.groups);
   }).catch(() => { choices = []; }).then(paint);
   paint();
-  return { node, control, ready, setIdentity(value) { identity = value; paint(); }, get choices() { return [...choices]; } };
+  const stopUnread = unread?.subscribe(paint) ?? (() => {});
+  return { node, control, ready, stop: stopUnread, setIdentity(value) { identity = value; paint(); }, get choices() { return [...choices]; } };
 }
