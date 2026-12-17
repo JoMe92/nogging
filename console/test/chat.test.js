@@ -3919,3 +3919,43 @@ test('chat time module: same exports, missing times, zone boundaries, grouping a
   assert.equal(time.chatSharesByline(a, { sender: 'assistant' }), false);
   assert.ok(assets.has('/chat-time.js'), 'the Console serves chat-time.js');
 });
+
+// TASK-AIZ-001: row presentation lives in chat-rows.js; chat.js keeps its exports and the panel's behavior.
+test('chat rows module: labels, untrusted text, folding, first-message callback and unchanged read state', async () => {
+  const rows = await import('../web/chat-rows.js');
+  const panelModule = await import('../web/chat.js');
+  for (const name of ['MAX_CHAT_TEXT_BYTES', 'safeChatText', 'agentName']) assert.equal(panelModule[name], rows[name], `${name} is re-exported unchanged`);
+  assert.ok(assets.has('/chat-rows.js'), 'the Console serves chat-rows.js');
+  const hostile = 'Hi \u202Eevil <img src=x onerror=alert(1)> [x](javascript:alert(1))';
+  const regular = rows.messageNode({ cursor: 4, sender: 'agent', text: hostile }, 'pi', true, {});
+  assert.equal(regular.getAttribute('data-message-cursor'), '4');
+  assert.ok(hasCls('is-unread')(regular));
+  assert.equal(textOf(findAll(regular, hasCls('chat-message-sender'))[0]), 'Pi');
+  assert.equal(findAll(regular, (n) => n.tag === 'img' || n.tag === 'script').length, 0, 'untrusted markup stays text');
+  assert.equal(findAll(regular, (n) => /javascript:/i.test(String(n.getAttribute?.('href') ?? ''))).length, 0);
+  assert.equal(findAll(regular, hasCls('chat-message-time'))[0].className.includes('is-unavailable'), true, 'a missing time says so');
+  assert.equal(rows.messageNode({ cursor: 5, sender: 'agent', text: 'x' }, 'pi', false, {}, true)
+    .children.some((n) => hasCls('chat-message-meta')(n)), false, 'a grouped row drops its byline');
+  const toggled = [];
+  const closed = rows.systemNode({ cursor: 7, sender: 'system', text: '[nogg wake]\nbody' }, false, (c) => toggled.push(c));
+  const button = findAll(closed, hasCls('chat-system-toggle'))[0];
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(findAll(closed, hasCls('chat-system-body'))[0].getAttribute('hidden'), '');
+  assert.match(textOf(button), /\[nogg wake\]/);
+  for (const listener of button.listeners.click ?? []) listener({});
+  assert.deepEqual(toggled, [7], 'the system toggle reports its cursor');
+  let firstToggles = 0;
+  const first = rows.firstNode({ cursor: 0, sender: 'owner', text: 'Start' }, 'claude', {}, true, () => { firstToggles += 1; });
+  assert.equal(first.getAttribute('data-message-cursor'), null, 'the first message carries no message cursor');
+  assert.equal(first.getAttribute('data-first-cursor'), '0');
+  const firstButton = findAll(first, hasCls('chat-first-toggle'))[0];
+  assert.equal(firstButton.getAttribute('aria-expanded'), 'true');
+  for (const listener of firstButton.listeners.click ?? []) listener({});
+  assert.equal(firstToggles, 1);
+  const reads = [];
+  const panel = createChatPanel({ identity: { session: 's', agent: 'pi', conversation: 'c' }, readCursor: 3, onRead: (c) => reads.push(c) });
+  panel.apply({ messages: [{ cursor: 3, sender: 'owner', text: 'a' }, { cursor: 4, sender: 'agent', text: hostile }], cursor: 4,
+    first: { cursor: 0, sender: 'owner', text: 'Start' } });
+  assert.equal(findAll(panel.node, hasCls('is-unread')).length, 1, 'read state is unchanged by the move');
+  assert.ok(reads.every((c) => c <= 3), 'the read cursor does not pass the unread row');
+});
