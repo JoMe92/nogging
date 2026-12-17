@@ -1338,6 +1338,33 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual(answer["left_out"], 1)
 
 
+    def test_an_invalid_recorded_conversation_is_answered_without_its_identifier(self):
+        self.records = [dict(self.records[0], claude_session_id="../not a session")]
+        answer = self.unread()
+        self.assertIsNone(answer["conversations"][0]["identity"]["conversation"])
+        self.assertTrue(answer["conversations"][0]["unknown"])
+
+    def test_an_empty_transcript_has_no_agent_message_and_a_redacted_reply_does_not_count(self):
+        self.assertEqual(self.newest(b""), 0)
+        data = row(claude("user", "hi")) + row(claude("assistant", "secret"))
+        path = Path(self.temp.name) / "r.jsonl"
+        path.write_bytes(data)
+        fd, size = chat._open(path)
+        try:
+            blank = chat.newest_agent_cursor(fd, size, chat.claude_message, redact=lambda v: "",
+                                             scrub_secrets=lambda v: v)
+        finally:
+            os.close(fd)
+        self.assertEqual(blank, 0)
+
+    def test_the_reader_and_the_unread_module_share_one_selection_rule(self):
+        import console_chat_unread as cu
+        self.assertIs(chat.record_ended, cu.record_ended)
+        self.assertEqual(chat.MAX_UNREAD_CONVERSATIONS, cu.MAX_UNREAD_CONVERSATIONS)
+        self.assertTrue(chat.record_ended({"state": "Done"}))
+        self.assertFalse(chat.record_ended({"state": "running"}))
+
+
 class UnreadUnchangedBySenderTests(SenderFixture, unittest.TestCase):
     """TASK-CXH-004: the sender wrapper and receipt matches never move the unread count or the
     newest-agent cursor: matched and unmatched owner input around agent replies, later input too."""
