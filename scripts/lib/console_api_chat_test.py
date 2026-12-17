@@ -960,6 +960,17 @@ class ChatConversationRowTests(unittest.TestCase):
             self.assertEqual(self.sender(text), "system", text)
             self.assertEqual(chat.claude_message(queued(text))["sender"], "system", text)
 
+    def test_a_leading_paste_tag_that_does_not_parse_is_system(self):
+        for text in ('<pasted_content id="' + "a" * 200 + '">\n[nogg wake] d',
+                     '<pasted_content id="a<b">\n[nogg wake] d', '</pasted_content id="a<b">\nhello',
+                     '<pasted_content id="a">\n<pasted_content' + " x" * 100 + '>\n[nogg wake] d'):
+            self.assertEqual(self.sender(text), "system", text)
+            self.assertEqual(chat.claude_message(queued(text))["sender"], "system", text)
+
+    def test_many_leading_tags_are_scanned_in_linear_time(self):
+        text = '<pasted_content id="a">' * 20000 + "\nhello"
+        self.assertEqual(self.sender(text), "owner")
+
     def test_owner_text_before_a_wrapped_delivery_stays_the_owners(self):
         self.assertEqual(self.sender("my note" + pasted("[nogg wake] d")), "owner")
 

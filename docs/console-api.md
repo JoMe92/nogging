@@ -205,8 +205,8 @@ reply neither shows twice nor moves the newest agent message. A Claude user
 text holding complete paste wrappers (`<pasted_content id="…">` … the matching
 `</pasted_content id="…">`) has each wrapper replaced by its content before
 the sender rule; an unmatched, nested or malformed wrapper stays text, but
-its leading paste tags are skipped before the sender rule, so a text led by a
-wrapper is never the owner's by default. Codex and
+its leading paste tags are skipped and the sender rule judges the text after
+them; a leading paste tag that does not parse makes the row system. Codex and
 Pi rows are read unchanged.
 The record's runtime id and working directory must match the Claude project
 transcript or the Codex rollout header. The API does not infer a Codex id,

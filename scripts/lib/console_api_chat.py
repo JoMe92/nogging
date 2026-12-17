@@ -233,14 +233,19 @@ def paste_sender(text: str, *, machine_flag: bool = False) -> str:
     """The sender rule for a Claude user text after ``unwrap_pastes``.
 
     A malformed wrapper stays as text, but its leading paste tags never decide the sender: they are
-    skipped first, so a text led by a wrapper is judged by what follows (fail closed, not owner)."""
-    lead = text
+    skipped first (one forward scan), and a leading paste tag that does not parse makes the row
+    ``system``, so a text led by a wrapper fails closed instead of defaulting to the owner."""
+    pos, end = 0, len(text)
     while True:
-        lead = lead.lstrip()
-        tag = _PASTE_TAG.match(lead)
+        while pos < end and text[pos].isspace():
+            pos += 1
+        tag = _PASTE_TAG.match(text, pos)
         if tag is None:
-            return user_sender(lead, machine_flag=machine_flag)
-        lead = lead[tag.end():]
+            break
+        pos = tag.end()
+    if text.startswith(("<pasted_content", "</pasted_content"), pos):
+        return "system"
+    return user_sender(text[pos:], machine_flag=machine_flag)
 
 
 def _claude_queued(row: dict) -> dict | None:
