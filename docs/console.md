@@ -328,8 +328,9 @@ the button briefly shows **Kopiert**. Copying never runs, sends or stores the co
 
 Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
 sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
-Orchestrators first, then Planners, then Leads, newest first within each role, an ended session
-marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
+conversations that have not ended first, then the ended ones in their own group **Beendet**; within
+each part Orchestrators first, then Planners, then Leads, newest first within each role, an ended
+session marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
 direct link that is not in the list stays shown as the selected entry. A line below the selector
 names the selected role, agent and session. Choosing an entry changes only the route to
 `#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
@@ -337,12 +338,22 @@ existing bounded transcript read. Each conversation keeps its own unread cursor,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
 agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
 and the bottom bar shows how many conversations do. The marks come from a bounded read
-that returns only where each conversation's newest agent message is, read no more often than the
+that puts conversations that have not ended first, so a running Planner or Lead is marked, and
+returns only where each conversation's newest agent message is, read no more often than the
 waiting count and counted again at once when you read a conversation. A conversation this device has
 never opened counts only for messages newer than when it first saw it, and one the read could not
 place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
 sends to or controls a session. If the session list cannot be read, the selector shows only the
 current conversation.
+
+While the selected session's status is working, the newest end of the conversation shows one
+compact line, **{agent} arbeitet …** (English: *{agent} is working …*), with a quiet pulse that
+stops under reduced motion. It is not a message: it never counts as unread, is not a send
+confirmation and never covers the messages or the composer. Assistive technology hears it once
+when it appears, not on each refresh. It disappears when the status leaves working, and an
+unknown or ended status shows nothing. The status comes from the Console's live session updates
+and the session reads the view already makes, never from an extra transcript read, and the line
+changes only when the conversation itself refreshes. The open-question line stays as it is.
 
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
@@ -1013,14 +1024,20 @@ date and time is the time's accessible name. A day label (**Heute**,
 **Gestern** or a short date) precedes each local day's first message, and a
 message from the same sender within five minutes of the previous one shares
 its byline. Once the transcript's first message is loaded, a **Beginning of
-the conversation** marker precedes it. A message whose
+the conversation** marker precedes it. Until then, the top of the
+conversation shows its first message as one compact **First message** row with
+its sender and time, folded to its first line like a system row and expanded on
+tap, above Load older messages; it is never counted as unread and never moves
+the read cursor, and once paging reaches it, it shows only in its place. A
+conversation that loads completely shows no such row. A message whose
 transcript row carries no usable time says **Time unavailable**; the Console
 never derives a time from file position or the clock. A labelled **Unread
 messages** divider sits before the first unread message. Above the transcript,
 sticky **Jump to start** and **Jump to latest** controls scroll to the oldest
 loaded or the newest message, move keyboard focus to it and announce where the
 reader is in a polite status; when older history is still unloaded, the
-announcement says so. Loading older or newer messages keeps the message in
+announcement says so. While the first-message row is shown, **Jump to start**
+moves to it. Loading older or newer messages keeps the message in
 view where it was and never moves the unread divider. Controls keep the design
 system's visible focus ring and token colours on desktop and phone.
 

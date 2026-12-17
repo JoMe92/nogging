@@ -9,7 +9,7 @@
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { agentName, chatChoices, chatHref, createChatPanel, openQuestion, questionLine, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
@@ -20,6 +20,7 @@ import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js'
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { runningStrip } from '../running-strip.js';
+import { createLiveClient } from '../live.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
@@ -226,6 +227,19 @@ function renderConversation(container, name) {
     let panel = null;
     let identity = null;
     let reading = false;
+    // TASK-CX4-004: the newest known session record (from the view's session reads or the live
+    // stream); the working line only takes it when the conversation itself refreshes.
+    const working = createWorkingLine();
+    let sessionSeen = null;
+    const noteSession = (data) => { if (data) sessionSeen = findSession(data, name); };
+    const showWorking = () => {
+      if (closed) return;
+      const choice = switcher.choices.find((item) => item.name === name);
+      working.update(sessionSeen, agentName(choice?.agent ?? identity?.agent ?? sessionSeen?.agent));
+    };
+    const live = typeof globalThis.EventSource === 'function'
+      ? createLiveClient({ onUpdate: (update) => { if (!closed && update.answer) noteSession(update.answer.data); } })
+      : null;
     /** The dot shows the state and names it; the full sentence goes to the live region. */
     const mark = (word) => {
       state.setAttribute('data-state', word);
@@ -246,7 +260,8 @@ function renderConversation(container, name) {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         const data = response.ok ? (await response.json())?.data : null;
         if (closed || !panel) return;
-        const session = Object.values(data?.groups ?? {}).flat().find((item) => item?.name === name);
+        noteSession(data);
+        const session = findSession(data, name);
         clear(questions);
         const line = questionLine(panel.messages, session);
         if (line) questions.appendChild(line);
@@ -344,6 +359,7 @@ function renderConversation(container, name) {
           if (closed) return;
           // An unrelated successful poll never clears an unresolved gap's line or its retry.
           if (!panel.gaps.length) { settled(); show(null); }
+          showWorking();
           say(message('chat.polling'), 'connected');
         }
       } catch {
@@ -404,6 +420,8 @@ function renderConversation(container, name) {
             return page.data;
           } });
         above(panel.node);
+        above(working.node);
+        showWorking();
         jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
         void refreshQuestion();
@@ -443,6 +461,7 @@ function renderConversation(container, name) {
     leaveChat = () => {
       closed = true;
       switcher.stop?.();
+      live?.stop();
       cancelRetry();
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -452,9 +471,10 @@ function renderConversation(container, name) {
       stopFullScreen();
     };
     void load();
+    live?.start();
     // After the transcript read has started, so the conversation never waits for the strip.
     readSessions()
-      .then((data) => { const strip = !closed && data ? runningStrip(data, { hideIdle: true }) : null; if (strip) stripSlot.appendChild(strip); })
+      .then((data) => { noteSession(data); if (panel) showWorking(); const strip = !closed && data ? runningStrip(data, { hideIdle: true }) : null; if (strip) stripSlot.appendChild(strip); })
       .catch(() => { /* without the read the strip is left out */ });
 }
 

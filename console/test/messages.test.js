@@ -238,6 +238,11 @@ test('TASK-CPX-006: the day words and the beginning marker exist in German and E
   assert.equal(message('chat.today', {}, 'en'), 'Today');
   assert.equal(message('chat.yesterday', {}, 'en'), 'Yesterday');
   assert.equal(message('chat.historyStart', {}, 'en'), 'Beginning of the conversation');
+  // TASK-CX4-002: the first-message row.
+  assert.equal(message('chat.firstMessage', {}, 'de'), 'Erste Nachricht');
+  assert.equal(message('chat.firstMessage', {}, 'en'), 'First message');
+  assert.equal(message('chat.firstMessageLabel', {}, 'de'), 'Erste Nachricht des Gesprächs');
+  assert.equal(message('chat.firstMessageLabel', {}, 'en'), 'First message of the conversation');
 });
 
 test('TASK-CPX-007: the pending and unconfirmed words exist in German and English', () => {
@@ -274,4 +279,9 @@ test('TASK-CX3-004: the catalogs hold the unread mark and count texts', () => {
   }
   assert.match(message('chat.unreadMany', { count: 3 }), /^3 Unterhaltungen/);
   assert.match(message('chat.unreadMany', { count: 3 }, 'en'), /^3 conversations/);
+});
+
+test('TASK-CX4-003: the catalogs hold the ended-conversations group label', () => {
+  assert.equal(message('chat.endedGroup'), 'Beendet');
+  assert.equal(message('chat.endedGroup', {}, 'en'), 'Ended');
 });

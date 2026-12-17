@@ -5,11 +5,13 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
 import { createChatHistory } from '../web/chat-history.js';
-import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
+import { chatAtBottom, chatCursorKey, createChatPanel, createWorkingLine, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
 import { chatRetryTimer, retryDelay } from '../web/views/chat.js';
+import { message } from '../web/messages.js';
+import { chatUnread } from '../web/chat-unread.js';
 
 // TASK-CPY-002: a scroll by the reader (a wheel turn, then the scroll event); a bare scrollTop change is programmatic.
 function readerScroll(pane, top) {
@@ -770,14 +772,18 @@ const ccuGroups = {
   loop: [ccuSession('loop-a', 'loop', 'claude', '2026-12-09T00:00:00Z')],
 };
 
-test('TASK-CCU-003: the selector offers only supported Orchestrator, Planner and Lead sessions, Orchestrators first', async () => {
+test('TASK-CCU-003, TASK-CX4-003: the selector offers supported sessions, running ones first, then by role and start', async () => {
   const { chatChoices } = await import('../web/chat.js');
   assert.deepEqual(chatChoices(ccuGroups), [
     { name: 'nogg-orchestrator-new', role: 'orchestrator', agent: 'codex', ended: false },
-    { name: 'nogg-orchestrator-old', role: 'orchestrator', agent: 'claude', ended: true },
     { name: 'plan-a', role: 'planning', agent: 'pi', ended: false },
     { name: 'lead-a', role: 'lead', agent: 'claude', ended: false },
+    { name: 'nogg-orchestrator-old', role: 'orchestrator', agent: 'claude', ended: true },
   ]);
+  const ended = (name, role, at) => ccuSession(name, role, 'claude', at, 'ended');
+  assert.deepEqual(chatChoices({ planning: [ended('p1', 'planning', '2026-12-01T00:00:00Z'), ended('p2', 'planning', '2026-12-03T00:00:00Z')],
+    execution: [ended('l1', 'lead', '2026-12-04T00:00:00Z'), ccuSession('l2', 'lead', 'pi', '2026-11-01T00:00:00Z')] }).map((c) => c.name),
+  ['l2', 'p2', 'p1', 'l1']);
   assert.deepEqual(chatChoices(null), []);
   assert.deepEqual(chatChoices({ orchestrator: 'bad', execution: [null, { role: 'lead' }] }), []);
 });
@@ -788,8 +794,12 @@ test('TASK-CCU-003: rendered options, selected state and agent/role identificati
   const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: (hash) => navigations.push(hash) });
   await switcher.ready;
   const options = findAll(switcher.node, (n) => n.tag === 'option');
-  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
-  assert.match(textOf(options[1]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
+  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'plan-a', 'lead-a', 'nogg-orchestrator-old']);
+  assert.match(textOf(options[3]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
+  const groups = findAll(switcher.node, (n) => n.tag === 'optgroup');
+  assert.equal(groups.length, 1, 'ended conversations sit in one group');
+  assert.equal(groups[0].getAttribute('label'), 'Beendet');
+  assert.deepEqual(findAll(groups[0], (n) => n.tag === 'option').map((n) => n.getAttribute('value')), ['nogg-orchestrator-old']);
   assert.deepEqual(options.filter((n) => n.getAttribute('selected') === '').map((n) => n.getAttribute('value')), ['plan-a']);
   assert.match(textOf(findAll(switcher.node, hasCls('chat-switcher-selected'))[0]), /Planer · Pi · plan-a/);
   assert.equal(findAll(switcher.node, (n) => n.tag === 'label').length, 1, 'the selector has a visible label');
@@ -798,6 +808,15 @@ test('TASK-CCU-003: rendered options, selected state and agent/role identificati
   switcher.control.value = 'spec-a';
   for (const listener of switcher.control.listeners.change) listener();
   assert.deepEqual(navigations, ['#/chat/lead-a'], 'only a listed conversation changes the route; nothing else happens');
+});
+
+test('TASK-CX4-003: a direct link to an ended conversation is shown as selected', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const switcher = createChatSwitcher({ current: 'nogg-orchestrator-old', sessions: async () => ({ groups: ccuGroups }), navigate: () => {} });
+  await switcher.ready;
+  const selected = findAll(switcher.node, (n) => n.tag === 'option' && n.getAttribute('selected') === '');
+  assert.deepEqual(selected.map((n) => n.getAttribute('value')), ['nogg-orchestrator-old']);
+  assert.equal(switcher.control.value, 'nogg-orchestrator-old');
 });
 
 test('TASK-CCU-003: a failed or empty session list keeps the current conversation and offers nothing else', async () => {
@@ -870,7 +889,7 @@ test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead
       assert.match(textOf(container), new RegExp(name), name + ' is shown');
       const select = findAll(container, hasCls('chat-switcher-select'))[0];
       assert.deepEqual(findAll(select, (n) => n.tag === 'option').map((n) => n.getAttribute('value')),
-        ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
+        ['nogg-orchestrator-new', 'plan-a', 'lead-a', 'nogg-orchestrator-old']);
       select.value = next;
       for (const listener of select.listeners.change) listener();
       assert.equal(globalThis.window.location.hash, '#/chat/' + next);
@@ -1172,6 +1191,8 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
   const readBefore = panel.cursor;
   const focused = [];
   for (const item of bubbles(panel.pane)) item.focus = () => focused.push(item.getAttribute('data-message-cursor'));
+  // TASK-CX4-002: while older messages are not loaded, Zum Anfang reaches the first message's row.
+  for (const item of findAll(panel.pane, hasCls('chat-first-message'))) item.focus = () => focused.push('first:' + item.getAttribute('data-first-cursor'));
   const scrolls = [];
   panel.pane.scrollHeight = 900; panel.pane.clientHeight = 100;
   panel.pane.scrollTo = (value) => scrolls.push(value);
@@ -1181,8 +1202,8 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
     set: (value) => { actualTop = Math.min(value, maxTop); } });
   await click(start);
   assert.equal(panel.pane.scrollTop, 0);
-  assert.equal(focused.at(-1), String(panel.messages[0].cursor));
-  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /ältesten geladenen/);
+  assert.equal(focused.at(-1), 'first:' + source.all[0].cursor);
+  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /ersten Nachricht des Gesprächs/);
   assert.ok(!latest.hasAttribute('hidden'), 'away from the bottom the latest control shows');
   await click(latest);
   assert.equal(panel.pane.scrollTop, 800, 'scrollTop is clamped to the actual scroll end');
@@ -1496,7 +1517,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.equal(findAll(run.container, hasCls('chat-boundary')).length, 0, 'no first/latest summary card');
       assert.doesNotMatch(textOf(run.container), /Erste Nachricht|Nur lesbares Transkript/);
       const body = findAll(view, hasCls('chat-body'))[0];
-      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-dock'], 'transcript, then the docked composer');
+      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-working-slot', 'chat-dock'], 'transcript, its working line (TASK-CX4-004), then the docked composer');
       const panel = body.children[0];
       const paneWrap = panel.children.at(-1);
       assert.ok(paneWrap.className.includes('chat-pane-wrap') && paneWrap.children.includes(run.pane), 'the pane is the last, expanding region of the transcript');
@@ -1511,7 +1532,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.ok(findAll(panel, hasCls('chat-jump-latest'))[0].hasAttribute('hidden'), 'at the bottom the latest control is hidden');
       assert.equal(findAll(run.header, hasCls('chat-read-status')).length, 0, 'unread controls live with the transcript divider');
       assert.equal(run.pane.scrollTop + run.pane.clientHeight, run.pane.scrollHeight, 'opening reaches the actual scroll end and shows the newest loaded message');
-      const dock = body.children[1];
+      const dock = body.children.at(-1);
       assert.equal(findAll(dock, hasCls('chat-reply-open')).length, 0, 'TASK-CPX-001: no Reply step');
       assert.equal(findAll(dock, (n) => n.tag === 'textarea').length, 1, 'the composer row is in the dock at once');
     } finally { run.restore(); }
@@ -3255,4 +3276,135 @@ test('TASK-CX3-004: unread marks compare the newest agent cursor with this devic
   assert.doesNotMatch(label('lead-a'), /neu/);
   switcher.stop();
   marks.stop();
+});
+
+test('TASK-CX4-002: the first message shows folded above Load older while older messages are not loaded', async () => {
+  const source = fakeTranscript(150);
+  source.all[0].text = '<img src=x onerror=alert(1)> **hello** first line\nsecond line';
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: source.all.at(-1).cursor, clock,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const items = panel.pane.children[0].children;
+  assert.ok(items[0].className.includes('chat-first-message'), 'the first row comes first');
+  assert.ok(items[1].className.includes('chat-history-older'), 'then the load-older control');
+  const row = items[0];
+  assert.equal(row.getAttribute('data-message-cursor'), null, 'no message cursor: never unread, never seen');
+  assert.equal(textOf(findAll(row, hasCls('chat-message-sender'))[0]), 'Claude');
+  assert.equal(findAll(row, (n) => n.tag === 'time').length, 1, 'its time is shown');
+  assert.equal(textOf(findAll(row, hasCls('chat-first-label'))[0]), 'Erste Nachricht');
+  assert.match(textOf(findAll(row, hasCls('chat-first-summary'))[0]), /first line$/);
+  assert.ok(findAll(row, hasCls('chat-first-body'))[0].hasAttribute('hidden'), 'folded to its first line');
+  assert.equal(findAll(row, (n) => n.tag === 'img').length, 0, 'markup stays inert');
+  assert.equal(findAll(panel.node, hasCls('chat-unread-marker')).length, 0, 'not counted as unread');
+  const cursorBefore = panel.cursor;
+  await click(findAll(row, hasCls('chat-first-toggle'))[0]);
+  const open = panel.pane.children[0].children[0];
+  assert.ok(!findAll(open, hasCls('chat-first-body'))[0].hasAttribute('hidden'), 'it expands on tap');
+  assert.equal(panel.cursor, cursorBefore, 'the read cursor stays');
+  while (panel.older !== null) await panel.loadOlder();
+  assert.equal(findAll(panel.node, hasCls('chat-first-message')).length, 0, 'once paged in, it shows in its place only');
+  const all = panel.pane.children[0].children;
+  assert.ok(all[0].className.includes('chat-history-start'));
+  assert.equal(bubbles(panel.pane).filter((n) => n.getAttribute('data-message-cursor') === String(source.all[0].cursor)).length, 1);
+  assert.equal(panel.cursor, cursorBefore);
+});
+
+test('TASK-CX4-002: a conversation that loads completely shows no extra row', () => {
+  const source = fakeTranscript(20);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, clock });
+  panel.apply(source.snapshot());
+  assert.equal(findAll(panel.node, hasCls('chat-first-message')).length, 0);
+  assert.equal(findAll(panel.node, hasCls('chat-history-start')).length, 1);
+});
+
+// --- TASK-CX4-004: the working line ---------------------------------------------------------------
+
+test('TASK-CX4-004: createWorkingLine shows one line only while working and announces it once', () => {
+  const line = createWorkingLine();
+  line.update({ name: 's', status: 'working' }, 'Pi');
+  const first = findAll(line.node, hasCls('chat-working-line'));
+  assert.equal(first.length, 1);
+  assert.equal(first[0].getAttribute('role'), 'status');
+  assert.match(textOf(line.node), /Pi arbeitet …/);
+  line.update({ name: 's', status: 'working' }, 'Pi');
+  assert.equal(findAll(line.node, hasCls('chat-working-line'))[0], first[0], 'an unchanged status keeps the same node: no new announcement');
+  for (const status of ['idle', 'needs_input', 'done', 'stopped', 'unknown', undefined]) {
+    line.update({ name: 's', status: 'working' }, 'Pi');
+    line.update(status ? { name: 's', status } : null, 'Pi');
+    assert.equal(findAll(line.node, hasCls('chat-working-line')).length, 0, String(status) + ' shows no line');
+  }
+  assert.equal(message('chat.working', { agent: 'Codex' }, 'en'), 'Codex is working …');
+  assert.equal(message('chat.working', { agent: 'Codex' }, 'de'), 'Codex arbeitet …');
+});
+
+test('TASK-CX4-004: the conversation shows the working line from live updates, outside the message list, without extra reads', async () => {
+  const name = 'lead-w';
+  const identity = { session: name, agent: 'pi', conversation: 'c-w', role: 'lead' };
+  const snapshot = { identity, first: 10, latest: 10, messages: [{ cursor: 10, sender: 'agent', text: 'hallo', time: null }], cursor: 10, floor: 0, truncated: false };
+  const requests = [];
+  const sources = [];
+  class FakeSource {
+    constructor(url) { this.url = url; this.listeners = {}; sources.push(this); }
+    addEventListener(type, fn) { this.listeners[type] = fn; }
+    close() { this.closed = true; }
+    emit(status) {
+      this.listeners.snapshot({ data: JSON.stringify({ data: { groups: { lead: [{ name, agent: 'pi', role: 'lead', status }] }, unmanaged: [] } }) });
+    }
+  }
+  const ticks = [];
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    EventSource: globalThis.EventSource, add: document.addEventListener, remove: document.removeEventListener };
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.setInterval = (fn) => { ticks.push(fn); return { unref() {} }; };
+  globalThis.clearInterval = () => {};
+  globalThis.EventSource = FakeSource;
+  globalThis.window = { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, localStorage: { getItem: () => null, setItem: () => {} },
+    matchMedia: () => ({ matches: false }), sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } };
+  globalThis.fetch = async (path) => {
+    requests.push(String(path));
+    const data = String(path).startsWith('/api/v1/sessions') ? { groups: { lead: [{ name, agent: 'pi', role: 'lead', status: 'idle' }] }, unmanaged: [] }
+      : String(path).includes('/events') ? { messages: [], cursor: 10, reset: false }
+        : String(path) === '/api/v1/chat/' + name ? snapshot : null;
+    return { ok: Boolean(data), status: data ? 200 : 404, headers: { get: () => null }, json: async () => (data ? { data } : {}) };
+  };
+  const view = getView('chat');
+  const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 2)); };
+  const lines = (container) => findAll(container, hasCls('chat-working-line'));
+  const poll = async () => { ticks.at(-1)(); await settle(); };
+  try {
+    const container = new FakeNode('main');
+    view.render(container, { name });
+    await settle();
+    assert.equal(lines(container).length, 0, 'idle shows nothing');
+    const unreadBefore = chatUnread.isUnread(name);
+    sources[0].emit('working');
+    assert.equal(lines(container).length, 0, 'the line waits for the conversation refresh');
+    await poll();
+    assert.equal(lines(container).length, 1);
+    assert.match(textOf(lines(container)[0]), /Pi arbeitet …/);
+    const panel = findAll(container, hasCls('chat-messages'))[0];
+    assert.ok(panel, 'the message list is drawn');
+    assert.equal(findAll(panel, hasCls('chat-working-line')).length, 0, 'not inside the message list');
+    assert.equal(chatUnread.isUnread(name), unreadBefore, 'the unread mark does not change');
+    const node = lines(container)[0];
+    await poll();
+    assert.equal(lines(container)[0], node, 'an unchanged status is not announced again');
+    for (const status of ['needs_input', 'unknown', 'done']) {
+      sources[0].emit('working'); await poll();
+      sources[0].emit(status); await poll();
+      assert.equal(lines(container).length, 0, status + ' removes the line');
+    }
+    assert.equal(requests.filter((path) => path === '/api/v1/chat/' + name).length, 1, 'no extra transcript read');
+    view.leave();
+    assert.ok(sources[0].closed, 'leaving closes the live stream');
+  } finally {
+    view.leave();
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    if (old.EventSource === undefined) delete globalThis.EventSource; else globalThis.EventSource = old.EventSource;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
+  }
 });
