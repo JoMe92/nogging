@@ -730,9 +730,10 @@ def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callab
                         budget: int = UNREAD_SCAN_BYTES) -> int | None:
     """The cursor of the newest agent message that would show, read backwards within ``budget``.
 
-    ``0`` when the transcript has no agent message; ``None`` (unknown) when the budget ran out first.
+    ``0`` when the transcript has no agent message; ``None`` (unknown) when the budget ran out first,
+    or when a line longer than a chunk was skipped and nothing newer was found (it may be the reply).
     Only complete lines count, as in a chat read, and a partial line is read again with the next chunk."""
-    end, scanned = size, 0
+    end, scanned, skipped = size, 0, False
     while end > 0:
         if scanned >= budget:
             return None
@@ -743,6 +744,7 @@ def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callab
             newline = raw.find(b"\n")
             if newline < 0 or newline + 1 >= len(raw):
                 # No whole line in this chunk: the line is longer than a chunk and is skipped.
+                skipped = True
                 end = start
                 continue
             start += newline + 1
@@ -751,7 +753,7 @@ def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callab
             if message["sender"] == "agent" and _safe_text(message.get("text"), redact, scrub_secrets).strip():
                 return message["cursor"]
         end = start
-    return 0
+    return None if skipped else 0
 
 
 def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Callable[[str], str],
@@ -779,7 +781,7 @@ def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Ca
                                              chunk=chunk, budget=budget)
             finally:
                 os.close(fd)
-        except ChatUnavailable:
-            newest = None
+        except (ChatUnavailable, OSError):
+            newest = None  # one unreadable transcript is unknown and never fails the whole read
         conversations.append({"identity": identity, "newest": newest, "unknown": newest is None})
     return {"conversations": conversations, "limit": limit, "left_out": max(0, len(chosen) - max(0, limit))}
