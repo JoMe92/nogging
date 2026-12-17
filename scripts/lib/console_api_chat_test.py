@@ -169,6 +169,42 @@ class SentOnlyTests(SenderFixture, unittest.TestCase):
         self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
 
 
+class SharedIdentityTests(SenderFixture, unittest.TestCase):
+    """TASK-CCA-003 (design Decision 3): the read takes its identity rules from the send module."""
+
+    def test_the_read_module_has_no_identity_rules_of_its_own(self):
+        self.assertIs(chat.IDENTITY_FIELD, self.cs.IDENTITY_FIELD)
+        self.assertIs(chat.SESSION_NAME, self.cs.SESSION_NAME)
+
+    def test_a_read_answer_names_the_same_identity_for_each_runtime(self):
+        for agent in ("claude", "codex", "pi"):
+            with self.subTest(agent=agent):
+                record, conversation = self.transcript(agent, ["hi"])
+                data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.home / ".codex",
+                                      redact=lambda v: v, scrub_secrets=lambda v: v, sent_dir=self.sends)
+                self.assertEqual(data["identity"], {"session": record["name"], "agent": agent, "role": "lead",
+                                                    "conversation": conversation})
+
+    def test_the_unread_read_reports_an_unshaped_pi_identity_as_no_conversation(self):
+        record = {"name": "sf-lead-pi", "role": "lead", "agent": "pi", "working_dir": "/tmp/project",
+                  "pi_session_id": "../not shaped"}
+        answer = chat.unread_data([record], home=self.home, codex_home=self.home / ".codex",
+                                  redact=lambda v: v, scrub_secrets=lambda v: v)
+        self.assertIsNone(answer["conversations"][0]["identity"]["conversation"])
+
+    def test_carriage_returns_and_a_trailing_blank_line_match_in_a_pi_lead(self):
+        text = "mine\r\nnext\rlast\r\n\r\n"
+        record, conversation = self.transcript("pi", ["kickoff", text])
+        self.assertEqual(self.senders(record), ["input", "input", "agent"])
+        self.send(text, session=record["name"], conversation=conversation, key="pi")
+        self.assertEqual(self.senders(record), ["input", "owner", "agent"])
+
+    def test_the_normal_digest_applies_the_shared_line_ending_rule(self):
+        text = "  a\r\nb\rc\n\r\n"
+        self.assertEqual(self.cs.unify_line_endings(text), "  a\nb\nc\n\n")
+        self.assertEqual(self.cs.normal_digest(text), self.cs.text_digest(self.cs.unify_line_endings(text).strip()))
+
+
 class SpecialistSenderTests(SenderFixture, unittest.TestCase):
     """TASK-CXH-003: the sender wrapper for specialists across Claude, Codex and Pi; hidden-character
     and paste cases read through it never become the owner's."""

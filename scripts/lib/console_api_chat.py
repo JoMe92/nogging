@@ -22,9 +22,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import console_chat_send as cs
+import console_receipts as store
 import hidden_chars
+# TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
+from console_chat_send import IDENTITY_FIELD, SESSION_NAME
 
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_SNAPSHOT_MESSAGES = 100
@@ -51,7 +54,6 @@ PAGE_CHUNK_BYTES = 512 * 1024
 MAX_PAGE_SCAN_BYTES = 8 * 1024 * 1024
 PI_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CHAT_ROLES = frozenset({"orchestrator", "planning", "lead"})
-IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
 
 
 def eligible(record: Any) -> bool:
@@ -157,7 +159,7 @@ def safe_text_cut(value: Any, redact: Callable[[str], str],
     text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
     text = EMAIL.sub("***EMAIL***", text)
     # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
-    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
     encoded = text.encode("utf-8")
     if len(encoded) > MAX_MESSAGE_BYTES:
         cut, encoded = True, encoded[:MAX_MESSAGE_BYTES]
@@ -214,7 +216,7 @@ def _shown(text: str) -> str:
 
     Hidden characters (the one rule of ``hidden_chars``) are removed, keeping line feeds and tabs as
     the display does, so a character the reader cannot see cannot move a row to the owner."""
-    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
     return _BLANK_LOOKING.sub("", text)
 
 
@@ -762,8 +764,6 @@ def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict)
 
     TASK-CCA-002: this wrapper is the only step after ``adapter_message`` that changes a sender; it
     stays outside the adapter because it needs per-read state the unread read must not pay for."""
-    import console_chat_send as cs
-    import console_receipts as store
     found: list = []
 
     def digests() -> tuple:
@@ -822,7 +822,7 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
             adapter: Callable, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict:
     agent = record.get("agent") or "claude"
     identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
-                "conversation": record.get(IDENTITY_FIELD[agent])}
+                "conversation": cs.conversation_of(record)}
     if before is not None and before <= size:
         page, older = _page_before(fd, before, adapter, size)
         return {"page": True, "identity": identity, "before": before, "older": older,
@@ -975,7 +975,7 @@ def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Ca
     for record in chosen[:max(0, limit)]:
         agent = record.get("agent") or "claude"
         identity = {"session": record["name"], "agent": agent, "role": record.get("role") or "lead",
-                    "conversation": record.get(IDENTITY_FIELD[agent])}
+                    "conversation": cs.conversation_of(record)}
         if not (isinstance(identity["conversation"], str) and PI_SESSION_ID.fullmatch(identity["conversation"])):
             identity["conversation"] = None
         newest = None
