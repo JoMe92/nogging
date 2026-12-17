@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
-import { createChatHistory } from '../web/chat-history.js';
+import { createChatHistory, SENDERS } from '../web/chat-history.js';
 import { chatAtBottom, chatCursorKey, createChatPanel, createWorkingLine, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
@@ -3518,4 +3518,35 @@ test('TASK-CXH-004: matched (owner) and unmatched (input) user rows leave the un
   assert.equal(results[0].unread, 4, 'every non-system row past the read cursor counts, whatever its sender');
   assert.equal(results[0].read, 50);
   assert.deepEqual(results[0].marked, ['sf-lead-a']);
+});
+
+test('TASK-CCA-004: one frozen sender table drives the history sender check and kind pairing', () => {
+  assert.ok(Object.isFrozen(SENDERS));
+  assert.deepEqual(Object.keys(SENDERS), ['owner', 'input', 'agent', 'system']);
+  for (const entry of Object.values(SENDERS)) assert.ok(Object.isFrozen(entry) && Object.isFrozen(entry.kinds));
+  assert.equal(SENDERS.input.label, 'chat.input');
+  assert.equal(SENDERS.system.folds, true);
+  assert.equal(SENDERS.system.unread, false);
+  assert.equal(SENDERS.system.sharesByline, false);
+  assert.equal(SENDERS.owner.settlesPending, true);
+  assert.equal(SENDERS.input.settlesPending, false);
+  const history = createChatHistory();
+  const kinds = ['runtime', 'question', 'answer'];
+  const messages = [];
+  let cursor = 0;
+  for (const sender of ['owner', 'input', 'agent', 'system']) for (const kind of kinds) messages.push({ cursor: ++cursor, sender, kind, text: 'x' });
+  messages.push({ cursor: ++cursor, sender: 'robot', text: 'x' }, { cursor: ++cursor, sender: '__proto__', text: 'x' }, { cursor: ++cursor, sender: 'toString', text: 'x' });
+  history.snapshot({ messages, cursor, older: null });
+  assert.deepEqual(history.messages.filter((m) => m.kind).map((m) => m.sender + ':' + m.kind), ['owner:answer', 'agent:runtime', 'agent:question']);
+  assert.equal(history.messages.length, 12, 'unknown senders are dropped');
+});
+
+test('TASK-CCA-004: a pending send settles on an owner row and not on an input row', () => {
+  const panel = createChatPanel({ identity: { session: 's', agent: 'codex', conversation: 'c' }, readCursor: 0 });
+  panel.apply({ messages: [], cursor: 0 });
+  panel.showPending({ text: 'hallo', result: 'started' });
+  panel.apply({ messages: [{ cursor: 1, sender: 'input', text: 'hallo' }], cursor: 1 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 1);
+  panel.apply({ messages: [{ cursor: 1, sender: 'input', text: 'hallo' }, { cursor: 2, sender: 'owner', text: 'hallo' }], cursor: 2 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
 });

@@ -22,13 +22,22 @@ export function sourceTime(value) {
 }
 
 // TASK-CPX-003: the API names who a row is from; `system` is a machine-made user-role row.
-const SENDERS = new Set(['owner', 'input', 'agent', 'system']);
+// TASK-CCA-004: one frozen table holds everything the view decides by sender.
+const entry = (e) => Object.freeze({ ...e, kinds: Object.freeze(e.kinds) });
+export const SENDERS = Object.freeze({
+  owner: entry({ label: 'chat.you', hint: null, folds: false, unread: true, sharesByline: true, kinds: ['answer'], settlesPending: true }),
+  // TASK-CX5-003: a user-role text this Console did not send is an input, never "Du".
+  input: entry({ label: 'chat.input', hint: 'chat.inputHint', folds: false, unread: true, sharesByline: true, kinds: [], settlesPending: false }),
+  agent: entry({ label: null, hint: null, folds: false, unread: true, sharesByline: true, kinds: ['question', 'runtime'], settlesPending: false }),
+  system: entry({ label: null, hint: null, folds: true, unread: false, sharesByline: false, kinds: [], settlesPending: false }),
+});
+const senderOf = (sender) => (Object.hasOwn(SENDERS, sender) ? SENDERS[sender] : null);
 
 function clean(item, safeText) {
-  if (!item || !whole(item.cursor) || !SENDERS.has(item.sender)) return null;
+  if (!item || !whole(item.cursor) || !senderOf(item.sender)) return null;
   const message = { cursor: item.cursor, sender: item.sender, text: safeText(item.text), time: sourceTime(item.time) };
   // TASK-CX3-003: a runtime question (an agent row) and its answer (an owner row) keep their mark.
-  if (((item.kind === 'question' || item.kind === 'runtime') && item.sender === 'agent') || (item.kind === 'answer' && item.sender === 'owner')) message.kind = item.kind;
+  if (senderOf(item.sender).kinds.includes(item.kind)) message.kind = item.kind;
   // TASK-CX5-004: only the number of images (never their data) and whether the text was cut.
   if (Number.isSafeInteger(item.images) && item.images > 0) message.images = Math.min(item.images, 20);
   if (item.cut === true) message.cut = true;
