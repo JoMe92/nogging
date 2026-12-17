@@ -1760,5 +1760,53 @@ class ChatImageModuleTests(unittest.TestCase):
         self.assertEqual(chat.MAX_IMAGES, 20)
 
 
+class ChatLineModuleTests(unittest.TestCase):
+    """TASK-AJF-001: line decoding and queued-repeat removal in ``console_chat_lines``."""
+
+    @staticmethod
+    def adapter(row):
+        if not isinstance(row, dict) or "text" not in row:
+            return None
+        return {"sender": row.get("sender", "user"), "text": row["text"],
+                **({"queued": True} if row.get("queued") else {})}
+
+    def parse(self, raw, start=0, **kw):
+        import console_chat_lines as lines
+        kw.setdefault("line_limit", 64)
+        kw.setdefault("image_line_limit", 4096)
+        return lines.parse_lines(raw, start, self.adapter, **kw)
+
+    def test_reader_reexports_the_module(self):
+        import console_chat_lines as lines
+        self.assertIs(chat.drop_repeats, lines.drop_repeats)
+        self.assertIs(chat.parse_lines, lines.parse_lines)
+
+    def test_malformed_and_partial_lines_and_cursors(self):
+        raw = b'{"text": "a"}\n\xff\xfe\n{bad json\n\n{"text": "b"}\n{"text": "c"}'
+        got = self.parse(raw, start=100)
+        self.assertEqual([(m["text"], m["cursor"]) for m in got], [("a", 114), ("b", 142)])
+        kept = self.parse(raw, start=100, drop_partial=False)
+        self.assertEqual(kept[-1], {"cursor": 100 + len(raw), "sender": "user", "text": "c"})
+
+    def test_line_limits_and_image_data(self):
+        image = b'{"text": "pic", "data": "' + b"A" * 200 + b'"}'
+        self.assertEqual([m["text"] for m in self.parse(image + b"\n")], ["pic"])
+        self.assertEqual(self.parse(image + b"\n", images=False), [])
+        self.assertEqual(self.parse(image + b"\n", image_line_limit=100), [])
+        long_text = b'{"text": "' + b"x" * 100 + b'"}\n'
+        self.assertEqual(self.parse(long_text), [])
+
+    def test_queued_repeats_by_sender_and_boundary(self):
+        import console_chat_lines as lines
+        rows = [{"cursor": 10, "sender": "operator", "text": "hi", "queued": True},
+                {"cursor": 20, "sender": "operator", "text": "hi"}]
+        self.assertEqual(lines.drop_repeats(rows), [{"cursor": 10, "sender": "operator", "text": "hi"}])
+        self.assertEqual(lines.drop_repeats(rows, 15), [{"cursor": 20, "sender": "operator", "text": "hi"}])
+        other = [rows[0], {"cursor": 20, "sender": "orchestrator", "text": "hi"}]
+        self.assertEqual(len(lines.drop_repeats(other)), 2)
+        agent_between = [rows[0], {"cursor": 15, "sender": "agent", "text": "x"}, rows[1]]
+        self.assertEqual([m["cursor"] for m in lines.drop_repeats(agent_between)], [10, 15])
+
+
 if __name__ == "__main__":
     unittest.main()
