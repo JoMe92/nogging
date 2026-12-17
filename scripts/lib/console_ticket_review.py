@@ -38,8 +38,8 @@ NOTE_MAX_BYTES = 4096
 REVIEW_STAGES = ("review", "rejected")
 REJECT_STAGES = ("review",)
 ACCEPT_REASON = "accepted"
-SESSION_HASH = re.compile(r"^[0-9a-f]{16}$")
-PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+SESSION_HASH = re.compile(r"^[0-9a-f]{16}\Z")
+PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}\Z")
 BY = {"grant": "console", "operator": "operator"}
 
 

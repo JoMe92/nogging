@@ -22,8 +22,8 @@ from typing import Any, Callable
 import hidden_chars
 
 CHANGE_NAME = console_ids.CHANGE_NAME
-COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
-CAPABILITY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
+CAPABILITY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 ACTIVE, ARCHIVE = "openspec/changes", "openspec/changes/archive"
 DOCUMENTS = ("proposal", "design", "tasks")
 SPEC_FILES = 50

@@ -43,8 +43,8 @@ KINDS = ("option", "free")
 # reads as `unknown` until evidence settles it; `resolved` is derived on read, never stored.
 STATES = ("pending", "queued", "started", "unknown")
 SHOWN_STATES = ("queued", "started", "unknown", "resolved")
-OBSERVATION = re.compile(r"^[0-9a-f]{24}$")
-INSTANCE = re.compile(r"^[0-9a-f]{16}$")
+OBSERVATION = re.compile(r"^[0-9a-f]{24}\Z")
+INSTANCE = re.compile(r"^[0-9a-f]{16}\Z")
 SESSION_NAME = console_ids.SESSION_NAME
 BEAD_ID = console_ids.BEAD_ID
 # `1. a 2. b`, `(1) a (2) b`, `A) a B) b`: a marker at the start or after a space.

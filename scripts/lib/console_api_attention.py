@@ -126,7 +126,7 @@ ACCESS_META = ("problem", "sessions", "high",
                "The reason names an access problem such as a credential, token or login.",
                "Fix the access on the host. Never type a credential into the Console, a chat or a ticket.",
                "Operator instruction", None, "./scripts/nogg doctor")
-ACCEPTANCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$")
+ACCEPTANCE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md\Z")
 SESSION_NAME = console_ids.SESSION_NAME
 SIGNED_OFF = re.compile(r"^Signed-off-by:[ \t]*(.*)$", re.M)
 

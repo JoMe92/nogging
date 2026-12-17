@@ -41,7 +41,7 @@ from console_api_tickets import CHANGE_NAME, TASK_LINE
 
 VERSION = 1
 DIGEST_PREFIX = b"nogg-plan-tree-v1\0"
-FULL_COMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+FULL_COMMIT = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 REGULAR_MODES = frozenset({"100644", "100755"})
 TASKS_FILE = "tasks.md"
 PATH_LIMIT = 20

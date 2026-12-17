@@ -197,6 +197,19 @@ class GrantTest(unittest.TestCase):
             call()
         self.assertEqual(caught.exception.code, "bad_grant", caught.exception.message)
 
+    def test_a_grant_id_with_trailing_whitespace_is_refused_before_any_path(self):
+        self.dir.write()
+        for tail in ("\n", " ", "\t", "\r"):
+            with self.subTest(tail=repr(tail)):
+                self.refused(lambda: self.dir.claim(GRANT + tail))
+        self.assertEqual(self.dir.leftovers(), [f"{GRANT}.json"])
+
+    def test_plan_commit_and_ticket_patterns_need_the_whole_input(self):
+        for pattern, good in ((grants.GRANT_ID, GRANT), (grants.PLAN_COMMIT, "abc1234"), (grants.BEAD_ID, "SPEC-ab12")):
+            self.assertTrue(pattern.match(good))
+            for tail in ("\n", " ", "\t", "\r"):
+                self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
+
     def test_a_grant_works_once(self):
         self.dir.write()
         self.assertEqual(self.dir.claim()["ticket"], "SPEC-ab12")

@@ -1212,5 +1212,14 @@ class RoadmapHistoryTests(unittest.TestCase):
         self.assertEqual(calls, ["alpha"])
 
 
+class WholeInputTest(unittest.TestCase):
+    def test_task_id_and_archive_name_refuse_trailing_whitespace(self):
+        for pattern, good in ((view.TASK_ID, "TASK-AB-001"), (view.ARCHIVE_NAME, "2026-12-17-some-change")):
+            self.assertTrue(pattern.match(good))
+            for tail in ("\n", "\r\n", " "):
+                self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
+            self.assertIsNone(pattern.fullmatch(good + "\n"))
+
+
 if __name__ == "__main__":
     unittest.main()

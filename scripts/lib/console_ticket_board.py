@@ -37,7 +37,7 @@ DEFAULT_PRIORITY = 2
 DEFAULT_TYPE = "task"
 CREATE_KEY = "nogg_create_key"
 # An idempotency key: the Console's lower-case UUID, or an operator's own word.
-KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{7,63}$")
+KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{7,63}\Z")
 ACTORS = {"grant": "nogg-console", "operator": "nogg-operator"}
 CREATE_FIELDS = ("title", "description", "type", "priority")
 # Line and paragraph separators break a line as a line feed does.
