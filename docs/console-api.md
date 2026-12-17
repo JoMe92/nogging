@@ -208,6 +208,13 @@ the sender rule; an unmatched, nested or malformed wrapper stays text, but
 its leading paste tags are skipped and the sender rule judges the text after
 them; a leading paste tag that does not parse makes the row system. Codex and
 Pi rows are read unchanged.
+The sender rule decides on the text as it is shown: before the paste-tag skip,
+the injected prefixes and the harness-tag check, every adapter removes hidden
+characters (the one rule of `scripts/lib/hidden_chars.py`, keeping line feeds
+and tabs), so a byte-order mark or zero-width character before `[nogg ` cannot
+make a delivery show as the owner's. The returned text is unchanged by this
+step; a row of only hidden characters yields nothing. Assistant rows are never
+reclassified.
 The record's runtime id and working directory must match the Claude project
 transcript or the Codex rollout header. The API does not infer a Codex id,
 change a session record or read a terminal pane. A missing or unsupported
