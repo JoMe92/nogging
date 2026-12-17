@@ -631,8 +631,9 @@ test('TASK-CCU-009: only a Chat route is remembered across login, and it is read
 async function renderChat(name, answers, { location = { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/' + name }, phone = false, shell = null, visualViewport } = {}) {
   const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
     add: document.addEventListener, remove: document.removeEventListener };
-  document.addEventListener = () => {};
-  document.removeEventListener = () => {};
+  const listeners = new Map();
+  document.addEventListener = (type, listener) => listeners.set(type, listener);
+  document.removeEventListener = (type, listener) => { if (listeners.get(type) === listener) listeners.delete(type); };
   const values = new Map();
   const calls = [];
   let tick = null;
@@ -660,7 +661,7 @@ async function renderChat(name, answers, { location = { protocol: 'http:', hostn
     document.addEventListener = old.add;
     document.removeEventListener = old.remove;
   };
-  return { container, calls, values, settle, restore, tick: () => tick?.(),
+  return { container, calls, values, settle, restore, tick: () => tick?.(), visible: () => listeners.get('visibilitychange')?.(),
     states: () => findAll(container, (n) => n.getAttribute?.('data-chat-state')).map((n) => n.getAttribute('data-chat-state')) };
 }
 
@@ -2029,17 +2030,49 @@ test('TASK-AIG-001: Retry clears the failed read card, failures show one card, b
     assert.equal(statusText(run), shown, 'the status line is left as it was');
   } finally { run.restore(); }
   let m = 0;
+  const retries = fakeRetries();
   const busy = await renderChat('nogg-orchestrator-x', (path) => (path.startsWith('/api/v1/chat/') && ++m === 1 ? chatError(429, 'busy') : chatOk(chatSnapshot)));
   try {
     // TASK-CPY-001: the dock is drawn at once, but its field and icon stay inactive while waiting.
     assert.equal(findAll(busy.container, hasCls('chat-reply-inactive')).length, 1, 'only the inactive composer while waiting');
     assert.equal(findAll(busy.container, hasCls('chat-reply')).length, 0, 'nothing answerable while waiting');
-    await new Promise((resolve) => setTimeout(resolve, 1100));
-    await busy.settle();
+    // TASK-AIP-005: the busy wait runs on the replaceable retry timer, so no real sleep.
+    assert.equal(retries.pending, 1, 'one busy wait is scheduled');
+    assert.equal(m, 1);
+    await retries.fire(busy.settle);
+    assert.equal(m, 2, 'the timer reads once more');
     assert.deepEqual(busy.states(), []);
     assert.equal(cards(busy), 0);
     assert.equal(findAll(busy.container, hasCls('chat-dock')).length, 1, 'the transcript shows after the busy wait');
-  } finally { busy.restore(); }
+  } finally { busy.restore(); retries.restore(); }
+});
+
+test('TASK-AIP-005: leaving during a busy first read schedules and reads nothing more', async () => {
+  const retries = fakeRetries();
+  let m = 0;
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path.startsWith('/api/v1/chat/') && ++m === 1 ? chatError(429, 'busy') : chatOk(chatSnapshot)));
+  try {
+    assert.equal(retries.pending, 1);
+    run.restore();
+    assert.equal(retries.pending, 0, 'leaving cancels the busy wait');
+    await run.settle();
+    assert.equal(m, 1, 'no further read');
+    assert.equal(retries.delays.length, 1, 'nothing else scheduled');
+  } finally { retries.restore(); }
+});
+
+test('TASK-AIP-005: through the view, a return to the page brings a pinned reader to the newest and keeps one who scrolled up', async () => {
+  for (const scrolledUp of [false, true]) {
+    const run = await renderChatFirst(false, []);
+    try {
+      const end = run.pane.scrollHeight - run.pane.clientHeight;
+      if (scrolledUp) readerScroll(run.pane, 100);
+      else run.pane.scrollTop = 50; // a programmatic change while hidden
+      run.visible();
+      await run.settle();
+      assert.equal(run.pane.scrollTop, scrolledUp ? 100 : end);
+    } finally { run.restore(); }
+  }
 });
 
 // --- TASK-AIG-003: a send that never left says so; the composer is drawn at once ----------------
