@@ -18,11 +18,13 @@ import json
 import os
 import re
 import stat
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import console_chat_questions as cq
 import console_chat_send as cs
+# TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
+from console_chat_time import source_time
 import console_receipts as store
 import hidden_chars
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
@@ -52,7 +54,7 @@ MAX_CODEX_FILES = 2000
 MAX_PAGE_MESSAGES = 50
 PAGE_CHUNK_BYTES = 512 * 1024
 MAX_PAGE_SCAN_BYTES = 8 * 1024 * 1024
-PI_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+PI_SESSION_ID = SESSION_NAME
 CHAT_ROLES = frozenset({"orchestrator", "planning", "lead"})
 
 
@@ -168,34 +170,6 @@ def safe_text_cut(value: Any, redact: Callable[[str], str],
 
 def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> str:
     return safe_text_cut(value, redact, scrub_secrets)[0]
-
-
-def source_time(*values: Any) -> str | None:
-    """The first usable source timestamp, as UTC ISO 8601 with milliseconds, or ``None``.
-
-    Accepts an ISO 8601 string or epoch milliseconds as the transcript recorded it. Nothing is
-    derived from file offsets or the clock: an unusable value is ``None`` (shown as unavailable)."""
-    for value in values:
-        moment = None
-        if isinstance(value, str) and 0 < len(value) <= 64:
-            text = value.strip()
-            if text.endswith(("Z", "z")):
-                text = text[:-1] + "+00:00"
-            try:
-                moment = datetime.fromisoformat(text)
-            except ValueError:
-                moment = None
-            if moment is not None and moment.tzinfo is None:
-                moment = None  # A local time without zone cannot be placed honestly.
-        elif isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 1e14:
-            try:
-                moment = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
-            except (OverflowError, OSError, ValueError):
-                moment = None
-        if moment is not None and 2000 <= moment.astimezone(timezone.utc).year <= 9999:
-            utc = moment.astimezone(timezone.utc)
-            return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
-    return None
 
 
 # TASK-CPX-003 (design Decision 3): a user-role row is shown as the owner unless it has one of these
@@ -345,95 +319,25 @@ def _claude_queued(row: dict) -> dict | None:
     return result
 
 
-# TASK-CX3-003 (design Decision 3): a runtime question dialog. Only the question tool block and the
-# tool result that answers it are read; every other tool block and tool result stays hidden.
-QUESTION_TOOL = "AskUserQuestion"
-ANSWER_PREFIX = "Your questions have been answered:"
-MAX_QUESTIONS = 4
-MAX_CHOICES = 8
-MAX_QUESTION_CHARS = 1000
-MAX_LABEL_CHARS = 200
-MAX_DESCRIPTION_CHARS = 500
-TOOL_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-
-
-def _short(value: Any, limit: int) -> str:
-    if not isinstance(value, str):
-        return ""
-    text = " ".join(value.split())
-    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
-
-
-def _question_text(block: dict) -> str:
-    """The questions of one question tool block as plain Markdown: each question, then its choices."""
-    data = block.get("input") if isinstance(block.get("input"), dict) else {}
-    questions = data.get("questions") if isinstance(data.get("questions"), list) else []
-    parts = []
-    for item in questions[:MAX_QUESTIONS]:
-        if not isinstance(item, dict):
-            continue
-        asked = _short(item.get("question"), MAX_QUESTION_CHARS)
-        if not asked:
-            continue
-        lines = [asked]
-        options = item.get("options") if isinstance(item.get("options"), list) else []
-        for option in options[:MAX_CHOICES]:
-            if not isinstance(option, dict):
-                continue
-            label = _short(option.get("label"), MAX_LABEL_CHARS)
-            if not label:
-                continue
-            description = _short(option.get("description"), MAX_DESCRIPTION_CHARS)
-            lines.append(f"- {label}" + (f" \u2014 {description}" if description else ""))
-        parts.append("\n".join(lines))
-    return "\n\n".join(parts)
-
-
-def _claude_question(content: Any) -> dict | None:
-    """A question tool block in an assistant row: its text and its tool id, or ``None``."""
-    if not isinstance(content, list):
-        return None
-    for item in content:
-        if (isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == QUESTION_TOOL
-                and isinstance(item.get("id"), str) and TOOL_ID.fullmatch(item["id"])):
-            text = _question_text(item)
-            if text.strip():
-                return {"text": text, "question_id": item["id"]}
-    return None
+# TASK-CX3-003 (design Decision 3): a runtime question dialog. TASK-AJB-001: its formatting,
+# validation and pairing live in console_chat_questions; these names keep the existing seams.
+QUESTION_TOOL = cq.QUESTION_TOOL
+ANSWER_PREFIX = cq.ANSWER_PREFIX
+MAX_QUESTIONS = cq.MAX_QUESTIONS
+MAX_CHOICES = cq.MAX_CHOICES
+MAX_QUESTION_CHARS = cq.MAX_QUESTION_CHARS
+MAX_LABEL_CHARS = cq.MAX_LABEL_CHARS
+MAX_DESCRIPTION_CHARS = cq.MAX_DESCRIPTION_CHARS
+TOOL_ID = cq.TOOL_ID
+_short = cq.short
+_question_text = cq.question_text
+_claude_question = cq.claude_question
+pair_questions = cq.pair_questions
 
 
 def _claude_answer(content: Any) -> dict | None:
-    """The tool result that answers a question: its text and the tool id it answers, or ``None``."""
-    if not isinstance(content, list):
-        return None
-    for item in content:
-        if not isinstance(item, dict) or item.get("type") != "tool_result" or item.get("is_error") is True:
-            continue
-        target = item.get("tool_use_id")
-        text = _content_text(item.get("content"))
-        if isinstance(target, str) and TOOL_ID.fullmatch(target) and _shown(text).lstrip().startswith(ANSWER_PREFIX):
-            return {"text": text.strip(), "answer_to": target}
-    return None
-
-
-def pair_questions(messages: list[dict], earlier: Callable[[str], bool] | None = None) -> list[dict]:
-    """Keep an answer once, only after the question it answers; drop the tool ids from what is shown.
-
-    ``earlier(tool_id)`` says whether that question lies before this read (a page or snapshot
-    boundary between question and answer), so the owner's answer is not lost at the boundary."""
-    asked: set[str] = set()
-    answered: set[str] = set()
-    result = []
-    for message in messages:
-        question, answer = message.get("question_id"), message.get("answer_to")
-        if answer is not None:
-            if answer in answered or (answer not in asked and not (earlier and earlier(answer))):
-                continue
-            answered.add(answer)
-        if question is not None:
-            asked.add(question)
-        result.append({key: value for key, value in message.items() if key not in ("question_id", "answer_to")})
-    return result
+    """The tool result that answers a question, read with this module's text and visibility rules."""
+    return cq.claude_answer(content, content_text=_content_text, shown=_shown)
 
 
 def claude_message(row: Any) -> dict | None:

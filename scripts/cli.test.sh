@@ -476,6 +476,9 @@ if command -v npm >/dev/null 2>&1; then
       test -f "$pkg/scripts/lib/operator_terminal.py"
     check "packed dashboard retirement module imports" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_retired"
+    # TASK-AJC-001: a packed chat reader still carries a row's recorded source time.
+    check "packed chat reader keeps a row's source time" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c; m = c.claude_message({'type': 'user', 'timestamp': '2026-12-14T21:01:02+01:00', 'message': {'role': 'user', 'content': 'hi'}}); assert m and m['time'] == '2026-12-14T20:01:02.000Z', m"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
@@ -914,6 +917,14 @@ const { bottomCurrent } = await import(`${process.argv[3]}/shell.js`);
 const rootRoute = parseRoute('#/');
 if (rootRoute.view !== 'chat' || rootRoute.params.default !== '1') throw new Error(`#/ opens ${JSON.stringify(rootRoute)}`);
 if (parseRoute('').view !== 'chat') throw new Error('an empty hash no longer opens Chat');
+// TASK-AIZ-001: chat.js imports its row presentation from chat-rows.js; the packed copy serves and loads it.
+if ((await get('/chat-rows.js')).status !== 200) throw new Error('the packed Console omits chat-rows.js');
+const rows = await import(`${process.argv[3]}/chat-rows.js`);
+if (typeof rows.messageNode !== 'function' || (await import(`${process.argv[3]}/chat.js`)).safeChatText !== rows.safeChatText) throw new Error('chat.js does not use the packed chat-rows.js');
+// TASK-AJA-001: chat.js re-exports its status presentation from chat-status.js; the packed copy serves and loads it.
+if ((await get('/chat-status.js')).status !== 200) throw new Error('the packed Console omits chat-status.js');
+const status = await import(`${process.argv[3]}/chat-status.js`);
+if (typeof status.createWorkingLine !== 'function' || (await import(`${process.argv[3]}/chat.js`)).questionLine !== status.questionLine) throw new Error('chat.js does not use the packed chat-status.js');
 if (sectionOf(rootRoute) !== 'chat' || bottomCurrent(rootRoute) !== 'chat') throw new Error('root does not select Chat');
 const chatRoute = parseRoute('#/chat');
 if (chatRoute.view !== 'chat' || chatRoute.params.default !== '1') throw new Error(`#/chat opens ${JSON.stringify(chatRoute)}`);

@@ -46,8 +46,8 @@ SECTIONS = ("pulls", "merged", "develop_ci", "tests", "sync")
 STAGE_ORDER = ("changed", "commit", "bead", "full")
 TOKEN = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9.]{1,40})\]")
 BEAD_ID = console_ids.BEAD_ID
-BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
-SHA = re.compile(r"^[0-9a-f]{7,64}$")
+BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
+SHA = re.compile(r"^[0-9a-f]{7,64}\Z")
 
 
 class NotCached(Exception):

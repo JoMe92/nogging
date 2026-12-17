@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.48.1] - 2026-12-17
+
+### Security
+
+- The Console API identifier checks (Bead IDs, change names, session names, task IDs and ticket tokens) now anchor at the true end of input, so a value with a trailing newline or trailing whitespace is refused instead of accepted; every shared ID copy is bound to the `console_ids` module. (CIA-001)
+
+### Changed
+
+- The Console chat code is split further without changing behavior: time presentation in `chat-time.js`, row presentation in `chat-rows.js`, status and question presentation in `chat-status.js`, the chat question reader in its own server module, and source-time normalization in `console_chat_time`; the package ships and checks each new module. (AIY-001, AIZ-001, AJA-001, AJB-001, AJC-001)
+
 ## [3.48.0] - 2026-12-17
 
 ### Added

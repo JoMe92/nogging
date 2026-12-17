@@ -30,7 +30,7 @@ EMAIL = console_ids.EMAIL
 CHANGE_PREFIX = console_ids.CHANGE_PREFIX
 TASK_PREFIX = console_ids.TASK_PREFIX
 BEAD_ID = console_ids.BEAD_ID
-TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z")
 STEP_MAX = 10_000
 CONFLICT_MAX = 500
 

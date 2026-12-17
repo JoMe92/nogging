@@ -30,7 +30,7 @@ from typing import Any, Callable
 import hidden_chars
 
 BEAD_ID = console_ids.BEAD_ID
-SHA256 = re.compile(r"^[0-9a-f]{64}$")
+SHA256 = re.compile(r"^[0-9a-f]{64}\Z")
 SUMMARY_LIMIT = 16 * 1024
 SHOT_LIMIT = 5 * 1024 * 1024
 SHOT_COUNT = 10
@@ -38,8 +38,8 @@ NAME_LIMIT = 120
 MANIFEST = "manifest.json"
 MANIFEST_LIMIT = 64 * 1024
 CRITERION_LIMIT = 40
-CRITERION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,199}$")
-REVISION = re.compile(r"^[0-9a-f]{40,64}$")
+CRITERION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/#-]{0,199}\Z")
+REVISION = re.compile(r"^[0-9a-f]{40,64}\Z")
 CRITERION_RESULTS = frozenset({"passed", "failed"})
 # The only types a screenshot can have, and the extension the store gives each.
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}

@@ -3895,3 +3895,103 @@ test('TASK-COS-001: an answered entry fades its mark after a bounded time and ke
   panel.apply({ messages: [{ cursor: 9, sender: 'owner', text: 'ruhig' }], cursor: 9 });
   assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0, 'the transcript row still replaces it');
 });
+
+// TASK-AIY-001: the time presentation lives in chat-time.js; chat.js re-exports the same functions.
+test('chat time module: same exports, missing times, zone boundaries, grouping and served asset', async () => {
+  const time = await import('../web/chat-time.js');
+  const panel = await import('../web/chat.js');
+  for (const name of ['formatChatTime', 'formatChatShortTime', 'chatDayLabel', 'chatSharesByline']) {
+    assert.equal(panel[name], time[name], `${name} is re-exported unchanged`);
+  }
+  assert.equal(time.formatChatTime(undefined), null);
+  assert.equal(time.formatChatShortTime(''), null);
+  assert.equal(time.chatDayLabel(null), null);
+  const now = Date.parse('2026-03-29T10:00:00Z');
+  const days = time.todayKeys(now, 'Europe/Berlin');
+  assert.deepEqual(days, { today: '2026-03-29', yesterday: '2026-03-28' }, 'yesterday survives a daylight-saving change');
+  assert.equal(time.dayKey(Date.parse('2026-03-28T23:30:00Z'), 'Europe/Berlin'), '2026-03-29');
+  assert.equal(time.dayKey(Date.parse('2026-03-28T23:30:00Z'), 'UTC'), '2026-03-28');
+  assert.equal(time.formatChatShortTime('2026-03-29T10:05:00Z', { locale: 'de', timeZone: 'Europe/Berlin' }), '12:05');
+  assert.equal(time.dayLabel(Date.parse('2025-01-02T10:00:00Z'), '2025-01-02', days, 'en', 'UTC'), 'Jan 2, 2025');
+  const a = { sender: 'assistant', time: '2026-03-29T10:00:00Z' };
+  assert.equal(time.chatSharesByline(a, { sender: 'assistant', time: '2026-03-29T10:04:59Z' }), senderOf('assistant')?.sharesByline === true);
+  assert.equal(time.chatSharesByline(a, { sender: 'assistant', time: '2026-03-29T10:05:00Z' }), false);
+  assert.equal(time.chatSharesByline(a, { sender: 'assistant' }), false);
+  assert.ok(assets.has('/chat-time.js'), 'the Console serves chat-time.js');
+});
+
+// TASK-AIZ-001: row presentation lives in chat-rows.js; chat.js keeps its exports and the panel's behavior.
+test('chat rows module: labels, untrusted text, folding, first-message callback and unchanged read state', async () => {
+  const rows = await import('../web/chat-rows.js');
+  const panelModule = await import('../web/chat.js');
+  for (const name of ['MAX_CHAT_TEXT_BYTES', 'safeChatText', 'agentName']) assert.equal(panelModule[name], rows[name], `${name} is re-exported unchanged`);
+  assert.ok(assets.has('/chat-rows.js'), 'the Console serves chat-rows.js');
+  const hostile = 'Hi \u202Eevil <img src=x onerror=alert(1)> [x](javascript:alert(1))';
+  const regular = rows.messageNode({ cursor: 4, sender: 'agent', text: hostile }, 'pi', true, {});
+  assert.equal(regular.getAttribute('data-message-cursor'), '4');
+  assert.ok(hasCls('is-unread')(regular));
+  assert.equal(textOf(findAll(regular, hasCls('chat-message-sender'))[0]), 'Pi');
+  assert.equal(findAll(regular, (n) => n.tag === 'img' || n.tag === 'script').length, 0, 'untrusted markup stays text');
+  assert.equal(findAll(regular, (n) => /javascript:/i.test(String(n.getAttribute?.('href') ?? ''))).length, 0);
+  assert.equal(findAll(regular, hasCls('chat-message-time'))[0].className.includes('is-unavailable'), true, 'a missing time says so');
+  assert.equal(rows.messageNode({ cursor: 5, sender: 'agent', text: 'x' }, 'pi', false, {}, true)
+    .children.some((n) => hasCls('chat-message-meta')(n)), false, 'a grouped row drops its byline');
+  const toggled = [];
+  const closed = rows.systemNode({ cursor: 7, sender: 'system', text: '[nogg wake]\nbody' }, false, (c) => toggled.push(c));
+  const button = findAll(closed, hasCls('chat-system-toggle'))[0];
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(findAll(closed, hasCls('chat-system-body'))[0].getAttribute('hidden'), '');
+  assert.match(textOf(button), /\[nogg wake\]/);
+  for (const listener of button.listeners.click ?? []) listener({});
+  assert.deepEqual(toggled, [7], 'the system toggle reports its cursor');
+  let firstToggles = 0;
+  const first = rows.firstNode({ cursor: 0, sender: 'owner', text: 'Start' }, 'claude', {}, true, () => { firstToggles += 1; });
+  assert.equal(first.getAttribute('data-message-cursor'), null, 'the first message carries no message cursor');
+  assert.equal(first.getAttribute('data-first-cursor'), '0');
+  const firstButton = findAll(first, hasCls('chat-first-toggle'))[0];
+  assert.equal(firstButton.getAttribute('aria-expanded'), 'true');
+  for (const listener of firstButton.listeners.click ?? []) listener({});
+  assert.equal(firstToggles, 1);
+  const reads = [];
+  const panel = createChatPanel({ identity: { session: 's', agent: 'pi', conversation: 'c' }, readCursor: 3, onRead: (c) => reads.push(c) });
+  panel.apply({ messages: [{ cursor: 3, sender: 'owner', text: 'a' }, { cursor: 4, sender: 'agent', text: hostile }], cursor: 4,
+    first: { cursor: 0, sender: 'owner', text: 'Start' } });
+  assert.equal(findAll(panel.node, hasCls('is-unread')).length, 1, 'read state is unchanged by the move');
+  assert.ok(reads.every((c) => c <= 3), 'the read cursor does not pass the unread row');
+});
+
+// TASK-AJA-001: session-status and question presentation live in chat-status.js; chat.js re-exports them.
+test('chat status module: same exports, transitions, repeats, questions, encoded links, missing session, served asset', async () => {
+  const status = await import('../web/chat-status.js');
+  const panelModule = await import('../web/chat.js');
+  for (const name of ['openQuestion', 'questionLine', 'findSession', 'createWorkingLine']) {
+    assert.equal(panelModule[name], status[name], `${name} is re-exported unchanged`);
+  }
+  assert.ok(assets.has('/chat-status.js'), 'the Console serves chat-status.js');
+  const asked = [{ cursor: 1, kind: 'question' }];
+  const answered = [...asked, { cursor: 2, kind: 'answer' }];
+  assert.equal(status.openQuestion(asked), true);
+  assert.equal(status.openQuestion(answered), false);
+  assert.equal(status.openQuestion(undefined), false);
+  const name = 'lead a/b?#x';
+  const line = status.questionLine(asked, { name, status: 'needs_input' });
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.equal(findAll(line, (n) => n.tag === 'a')[0].getAttribute('href'), '#/session/' + encodeURIComponent(name));
+  assert.equal(status.questionLine(answered, { name, status: 'needs_input' }), null, 'answered: no line');
+  assert.equal(status.questionLine(asked, null), null, 'missing session: no line');
+  assert.equal(status.findSession({ groups: { execution: [{ name }] } }, name).name, name);
+  assert.equal(status.findSession(null, name), null);
+  const working = status.createWorkingLine();
+  working.update({ name, status: 'working' }, 'Pi');
+  const first = working.node.children[0];
+  working.update({ name, status: 'working' }, 'Pi');
+  assert.equal(working.node.children[0], first, 'a repeated status is not announced again');
+  working.update({ name, status: 'needs_input' }, 'Pi');
+  assert.equal(working.state, 'needs_input');
+  assert.notEqual(working.node.children[0], first, 'a changed status gets a fresh live region');
+  assert.equal(findAll(working.node, (n) => n.tag === 'a')[0].getAttribute('href'), '#/session/' + encodeURIComponent(name));
+  working.update({ name, status: 'needs_input' }, 'Pi', { questionOpen: true });
+  assert.equal(working.state, null, 'an open question keeps its own line');
+  working.update(null, 'Pi');
+  assert.equal(working.node.children.length, 0, 'a missing session shows nothing');
+});

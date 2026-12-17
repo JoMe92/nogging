@@ -4,18 +4,15 @@ import { el, clear } from './dom.js';
 import { button } from './components.js';
 import { message as msg, DEFAULT_LOCALE } from './messages.js';
 import { renderChatMarkdown } from './chat-markdown.js';
-import { createChatHistory, MAX_RECOVERY_PAGES, senderOf, sourceTime } from './chat-history.js';
-import { cleanHidden } from './hidden-chars.js';
+import { createChatHistory, MAX_RECOVERY_PAGES, senderOf } from './chat-history.js';
 import { createChatAlignment } from './chat-alignment.js';
+import { chatSharesByline, dayKey, todayKeys, dayLabel } from './chat-time.js';
 
-export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
+import { safeChatText, agentName, systemNode, firstNode, messageNode, messageClass } from './chat-rows.js';
 
-/** Display text gets one more bounded pass before it becomes a text node. */
-export function safeChatText(value) {
-  const text = cleanHidden(String(value ?? '').replace(/\r\n?/g, '\n'), { keepNewline: true, keepTab: true });
-  const bytes = new TextEncoder().encode(text).subarray(0, MAX_CHAT_TEXT_BYTES);
-  return new TextDecoder().decode(bytes).replace(/\uFFFD$/u, '');
-}
+export { MAX_CHAT_TEXT_BYTES, safeChatText, agentName } from './chat-rows.js';
+export { formatChatTime, formatChatShortTime, chatDayLabel, chatSharesByline } from './chat-time.js';
+export { openQuestion, questionLine, findSession, createWorkingLine } from './chat-status.js';
 
 const CHAT_HARNESSES = new Set(['claude', 'codex', 'pi']);
 const CHAT_ROLES = new Set(['orchestrator', 'planning', 'lead']);
@@ -52,10 +49,6 @@ export function chatChoices(groups) {
     .map(({ started, ...choice }) => choice);
 }
 
-export function agentName(agent) {
-  return agent === 'codex' ? 'Codex' : agent === 'pi' ? 'Pi' : 'Claude';
-}
-
 export function chatHref(name) {
   return '#/chat/' + encodeURIComponent(String(name));
 }
@@ -75,131 +68,6 @@ export { chatCursorKey, onChatRead, readChatCursor, writeChatCursor } from './ch
 
 export function chatAtBottom(node, slack = 3) {
   return node.scrollTop + node.clientHeight >= node.scrollHeight - slack;
-}
-
-function senderName(sender, agent) {
-  const label = senderOf(sender)?.label;
-  return label ? msg(label) : agentName(agent);
-}
-
-// TASK-AIK-001: one formatter per language, zone and format, built the first time it is needed.
-const FORMATTERS = new Map();
-function formatter(locale, options) {
-  const key = JSON.stringify([locale, options]);
-  let made = FORMATTERS.get(key);
-  if (!made) { made = new Intl.DateTimeFormat(locale, options); FORMATTERS.set(key, made); }
-  return made;
-}
-
-/** A source time's full date and time in the Console's language and the reader's zone, or null when the transcript recorded none. */
-export function formatChatTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}) {
-  const time = sourceTime(value);
-  if (!time) return null;
-  try {
-    return formatter(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(new Date(time));
-  } catch { return null; }
-}
-
-/** TASK-CPX-006: the short time ("16:03") in the Console's language, or null without a source time. */
-export function formatChatShortTime(value, { locale = DEFAULT_LOCALE, timeZone } = {}) {
-  const time = sourceTime(value);
-  if (!time) return null;
-  try { return formatter(locale, { hour: '2-digit', minute: '2-digit', timeZone }).format(new Date(time)); } catch { return null; }
-}
-
-/** The local calendar day of an epoch time as YYYY-MM-DD in the reader's zone. */
-function dayKey(ms, timeZone) {
-  try { return formatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone }).format(new Date(ms)); }
-  catch { return null; }
-}
-
-/** TASK-CPX-006: "Heute", "Gestern" or a short date for a message's local day; null without a source time. */
-export function chatDayLabel(value, { locale = DEFAULT_LOCALE, timeZone, now = Date.now() } = {}) {
-  const time = sourceTime(value);
-  if (!time) return null;
-  const at = Date.parse(time);
-  return dayLabel(at, dayKey(at, timeZone), todayKeys(now, timeZone), locale, timeZone);
-}
-
-/** Today's and yesterday's day keys, computed once per repaint. */
-function todayKeys(now, timeZone) {
-  const today = dayKey(now, timeZone);
-  // Noon of today's key minus a day stays on yesterday across a daylight-saving change.
-  const yesterday = today && dayKey(Date.parse(today + 'T12:00:00Z') - 86_400_000, 'UTC');
-  return { today, yesterday };
-}
-
-function dayLabel(at, day, { today, yesterday }, locale, timeZone) {
-  if (!day) return null;
-  if (day === today) return msg('chat.today');
-  if (day === yesterday) return msg('chat.yesterday');
-  const sameYear = day.slice(0, 4) === today?.slice(0, 4);
-  try {
-    return formatter(locale, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }), timeZone }).format(new Date(at));
-  } catch { return day; }
-}
-
-const GROUP_MS = 5 * 60 * 1000;
-
-/** Sender and time as one line; a missing source time says so instead of guessing one. The time
- * element shows the short time and carries the full date and time as its accessible name. */
-function byline(record, agent, clock) {
-  const time = sourceTime(record.time);
-  const shown = time ? formatChatShortTime(time, clock) : null;
-  const full = shown ? formatChatTime(time, clock) : null;
-  return el('p', { class: 'chat-message-meta' },
-    el('span', { class: 'chat-message-sender', ...(senderOf(record.sender)?.hint ? { title: msg(senderOf(record.sender).hint) } : {}) },
-      senderName(record.sender, agent)),
-    shown ? el('time', { class: 'chat-message-time', datetime: time, 'aria-label': full ?? shown, title: full ?? shown }, shown)
-      : el('span', { class: 'chat-message-time is-unavailable' }, msg('chat.timeUnavailable')));
-}
-
-/** Whether `message` follows `previous` from the same sender within five minutes and so shares its byline. */
-export function chatSharesByline(previous, message) {
-  if (!previous || previous.sender !== message.sender || !senderOf(message.sender)?.sharesByline) return false;
-  const a = Date.parse(sourceTime(previous.time) ?? '');
-  const b = Date.parse(sourceTime(message.time) ?? '');
-  return Number.isFinite(a) && Number.isFinite(b) && b >= a && b - a < GROUP_MS;
-}
-
-/** A system row's label: Nogging for its own deliveries, otherwise System. */
-function systemLabel(text) {
-  return msg(String(text ?? '').trimStart().startsWith('[nogg ') ? 'chat.systemNogging' : 'chat.system');
-}
-
-/** The first non-empty line of a system row, shortened for its folded line. */
-function systemSummary(text) {
-  const line = String(text ?? '').split('\n').map((part) => part.trim()).find(Boolean) ?? '';
-  return line.length > 80 ? line.slice(0, 79) + '\u2026' : line;
-}
-
-/** TASK-CPX-003: a system row is one folded line (label and first line) that expands on tap; it is
- * never drawn as the owner and never counts as unread. Folding hides nothing: the body is the text. */
-function systemNode(message, open, toggle) {
-  const text = safeChatText(message.text);
-  const body = el('div', { class: 'chat-system-body' }, renderChatMarkdown(text));
-  if (!open) body.setAttribute('hidden', '');
-  const summary = el('button', { type: 'button', class: 'chat-system-toggle', 'aria-expanded': open ? 'true' : 'false',
-    on: { click: () => toggle(message.cursor) } },
-  el('span', { class: 'chat-system-label' }, systemLabel(text)),
-  el('span', { class: 'chat-system-summary' }, systemSummary(text)));
-  return el('li', { class: 'chat-message chat-message-system' + (open ? ' is-open' : ''),
-    'data-message-cursor': message.cursor, tabindex: '-1' }, summary, body);
-}
-
-/** TASK-CX4-002: the conversation's first message, shown while older messages are not loaded: one
- * folded row with its sender and time that expands on tap. It carries no message cursor, so it is
- * never counted as unread, never marked seen and never moves the read cursor. */
-function firstNode(message, agent, clock, open, toggle) {
-  const text = safeChatText(message.text);
-  const body = el('div', { class: 'chat-first-body' }, renderChatMarkdown(text));
-  if (!open) body.setAttribute('hidden', '');
-  const summary = el('button', { type: 'button', class: 'chat-first-toggle', 'aria-expanded': open ? 'true' : 'false',
-    on: { click: toggle } },
-  el('span', { class: 'chat-first-label' }, msg('chat.firstMessage')),
-  el('span', { class: 'chat-first-summary' }, systemSummary(text)));
-  return el('li', { class: 'chat-first-message' + (open ? ' is-open' : ''), 'data-first-cursor': message.cursor,
-    tabindex: '-1', 'aria-label': msg('chat.firstMessageLabel') }, byline(message, agent, clock), summary, body);
 }
 
 /** TASK-CX4-002: a snapshot's `first` message when it is well formed, otherwise null. */
@@ -223,89 +91,6 @@ function pendingNode(sent) {
     el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
       sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
     renderChatMarkdown(sent.text));
-}
-
-const messageClass = (message, unread, grouped) =>
-  'chat-message chat-message-' + message.sender + (message.kind ? ' chat-message-' + message.kind : '')
-  + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : '');
-
-function messageNode(message, agent, unread, clock, grouped = false) {
-  return el('li', { class: messageClass(message, unread, grouped),
-    'data-message-cursor': message.cursor, tabindex: '-1' },
-  grouped && !message.kind ? null : byline(message, agent, clock),
-  // TASK-CX5-002: a runtime error is labelled as the runtime's notice, not passed off as the agent's reply.
-  message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,
-  message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
-  message.text ? renderChatMarkdown(message.text) : null,
-  // TASK-CX5-004: a cut text ends with a short note; images are only counted, never shown.
-  message.cut ? el('p', { class: 'chat-cut-note' }, msg('chat.cut')) : null,
-  message.images ? el('p', { class: 'chat-image-note' },
-    message.images === 1 ? msg('chat.imageOne') : msg('chat.imageMany', { count: message.images })) : null);
-}
-
-/** TASK-CX3-003: whether the newest runtime question in `messages` has no answer after it. */
-export function openQuestion(messages) {
-  for (let at = (messages?.length ?? 0) - 1; at >= 0; at -= 1) {
-    if (messages[at]?.kind === 'answer') return false;
-    if (messages[at]?.kind === 'question') return true;
-  }
-  return false;
-}
-
-/** TASK-CX3-003: the compact line for an open question while the session waits for input, or null.
- * It names that the answer is given at the terminal and links the session page. */
-export function questionLine(messages, session) {
-  if (!openQuestion(messages) || session?.status !== 'needs_input' || typeof session?.name !== 'string') return null;
-  return el('p', { class: 'chat-question-line', role: 'status' }, msg('chat.questionOpen'), ' ',
-    el('a', { href: '#/session/' + encodeURIComponent(session.name) }, msg('chat.questionOpenLink')));
-}
-
-/** TASK-CX4-004: the session named `name` in a session-list answer's groups, or null. */
-export function findSession(data, name) {
-  return Object.values(data?.groups ?? {}).flat().find((item) => item?.name === name) ?? null;
-}
-
-/**
- * TASK-CX4-004: one compact status line at the newest end of the conversation: "{agent} arbeitet …"
- * while the session's status is `working`; TASK-CX5-002 adds `limit` and `needs_input` without an open
- * question dialog (that one keeps its own question line), the latter with a link to the session page.
- * It is not a message and not counted as unread; it is announced once when it appears or its status
- * changes (a fresh live region node), never again while the status stays, and is removed for any
- * other, unknown or missing status. `update(session, agent, { questionOpen })` applies one status.
- */
-export function createWorkingLine() {
-  const node = el('div', { class: 'chat-working-slot' });
-  let shown = null;
-  const stateOf = (session, questionOpen) => {
-    const status = session?.status;
-    if (status === 'working' || status === 'limit') return status;
-    if (status === 'needs_input' && !questionOpen && typeof session?.name === 'string') return 'needs_input';
-    return null;
-  };
-  return {
-    node,
-    get working() { return shown?.state === 'working'; },
-    get state() { return shown?.state ?? null; },
-    update(session, agent, { questionOpen = false } = {}) {
-      const state = stateOf(session, questionOpen);
-      if (shown && shown.state !== state) { clear(node); shown = null; }
-      if (!state) return;
-      const key = { working: 'chat.working', limit: 'chat.limit', needs_input: 'chat.terminalWait' }[state];
-      const text = msg(key, { agent: agent || session?.name || '' });
-      if (shown) {
-        // The same status again changes nothing, so it is not announced again.
-        if (shown.text.textContent !== text) shown.text.textContent = text;
-        return;
-      }
-      const label = el('span', { class: 'chat-working-text' }, text);
-      shown = { state, text: label };
-      const line = state === 'working'
-        ? el('p', { class: 'chat-working-line', role: 'status' }, el('span', { class: 'chat-working-dots', 'aria-hidden': 'true' }), label)
-        : el('p', { class: 'chat-working-line chat-status-' + state.replace('_', '-'), role: 'status' }, label,
-          state === 'needs_input' ? el('a', { href: '#/session/' + encodeURIComponent(session.name) }, msg('chat.questionOpenLink')) : null);
-      node.appendChild(line);
-    },
-  };
 }
 
 /**
