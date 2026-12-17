@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.43.0] - 2026-12-17
+
+### Added
+
+- The Console chat shows a message queued for a busy Claude agent at its place in the conversation, once, with the usual sender rules. (CX3-001)
+- A question dialog a runtime opens appears in the chat as one compact question with its choices, then its answer; while open, the chat says it is answered at the terminal. (CX3-003)
+
+### Changed
+
+- The Claude Orchestrator asks the Product Owner in plain chat text with numbered choices instead of the terminal question dialog. (CX3-002)
+
 ## [3.42.0] - 2026-12-17
 
 ### Changed
