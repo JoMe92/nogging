@@ -911,7 +911,8 @@ class ChatUnreadTests(unittest.TestCase):
         head = row(claude("user", "hi")) + row(claude("assistant", "x" * 300))
         tail = row(claude("user", "<system-reminder>machine</system-reminder>")) + row(claude("user", "[nogg note]"))
         data = head + tail
-        self.assertEqual(self.newest(data, chunk=200, budget=4096), 0)  # the agent line outgrows the chunk
+        # The agent line outgrows the chunk: skipped, so unknown, never "no agent message".
+        self.assertIsNone(self.newest(data, chunk=200, budget=4096))
         self.assertEqual(self.newest(data, chunk=400, budget=4096), len(head))
         self.assertEqual(self.newest(row(claude("user", "only the owner"))), 0)
 
@@ -936,6 +937,21 @@ class ChatUnreadTests(unittest.TestCase):
         names = [c["identity"]["session"] for c in self.unread()["conversations"]]
         self.assertEqual(names, ["sf-orchestrator-1", "sf-planning-2", "sf-lead-0"])
         self.assertTrue(all(c["unknown"] and c["newest"] is None for c in self.unread()["conversations"]))
+
+    def test_an_os_error_on_one_transcript_leaves_only_that_one_unknown(self):
+        good = self.write(1, [claude("assistant", "a")])
+        self.write(2, [claude("assistant", "b")])
+        real = chat._open
+
+        def flaky(path):
+            if self.ids[2] in str(path):
+                raise OSError("disk error")
+            return real(path)
+        with patch.object(chat, "_open", flaky):
+            answer = self.unread()
+        found = {c["identity"]["session"]: (c["newest"], c["unknown"]) for c in answer["conversations"]}
+        self.assertEqual(found["sf-orchestrator-1"], (len(good), False))
+        self.assertEqual(found["sf-planning-2"], (None, True))
 
     def test_two_recorded_sessions_answer_and_a_third_beyond_the_bound_is_left_out(self):
         one = self.write(1, [claude("assistant", "a")])
