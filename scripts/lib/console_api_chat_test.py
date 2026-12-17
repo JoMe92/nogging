@@ -114,6 +114,40 @@ class SentOnlyTests(unittest.TestCase):
         self.assertNotIn(self.cs.normal_digest("mine\nnext"), normal)
         self.assertEqual(self.cs.MAX_SENT_RECEIPTS, 500)
 
+    def runtime_record(self, agent, role):
+        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
+        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
+        base = {"name": f"sf-{role}-{agent}", "role": role, "agent": agent, "working_dir": "/tmp/project"}
+        if agent == "claude":
+            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("user", "[nogg wake]"))
+                             + row(claude("assistant", "ok")))
+            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
+        if agent == "codex":
+            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
+                             + row(codex_user("[nogg wake]")) + row(codex_assistant("ok")))
+            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
+        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
+                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("user", "[nogg wake]"))
+                         + row(pi_msg("assistant", "ok")))
+        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
+
+    def test_claude_codex_and_pi_planner_and_lead_transcripts(self):
+        for agent in ("claude", "codex", "pi"):
+            for role in ("planning", "lead"):
+                with self.subTest(agent=agent, role=role):
+                    for old in self.sends.glob("*.json"):
+                        old.unlink()
+                    record, conversation = self.runtime_record(agent, role)
+                    self.assertEqual(self.senders(record), ["input"] * 4 + ["system", "agent"], "fail closed without a receipt")
+                    self.send("  mine\nnext  ", session=record["name"], conversation=conversation, key=f"{agent}{role}")
+                    self.assertEqual(self.senders(record), ["input"] * 3 + ["owner", "system", "agent"])
+                    self.assertEqual(self.senders(record, sent_dir=None), ["input"] * 4 + ["system", "agent"])
+
     def test_the_orchestrator_keeps_the_old_rule(self):
         record = {**self.session, "role": "orchestrator", "name": "nogg-orchestrator-claude"}
         self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
