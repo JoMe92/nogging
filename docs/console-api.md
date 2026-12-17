@@ -197,6 +197,17 @@ gets the same sender rule: the owner's text shows as owner, a Nogging delivery
 or harness notification as system. A queued slash command or shell escape is
 not a message, and a later user row repeating the queued text in the same read
 is shown once.
+From a Claude transcript only conversation rows are read: rows of type `user`
+or `assistant` and the queued prompt above. Every other row type, such as an
+`api-request-blob` copy of an earlier message, yields nothing in snapshots,
+resumes, older pages, the question lookback and the unread read, so a copied
+reply neither shows twice nor moves the newest agent message. A Claude user
+text holding complete paste wrappers (`<pasted_content id="…">` … the matching
+`</pasted_content id="…">`) has each wrapper replaced by its content before
+the sender rule; an unmatched, nested or malformed wrapper stays text, but
+its leading paste tags are skipped and the sender rule judges the text after
+them; a leading paste tag that does not parse makes the row system. Codex and
+Pi rows are read unchanged.
 The record's runtime id and working directory must match the Claude project
 transcript or the Codex rollout header. The API does not infer a Codex id,
 change a session record or read a terminal pane. A missing or unsupported

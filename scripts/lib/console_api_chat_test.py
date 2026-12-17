@@ -866,8 +866,133 @@ class ChatQuestionReviewTests(unittest.TestCase):
             self.assertNotIn(hidden, text)
 
 
-if __name__ == "__main__":
-    unittest.main()
+def blob(role: str, text: str) -> dict:
+    return {"type": "api-request-blob", "sessionId": "s", "hash": "h",
+            "message": {"role": role, "content": [{"type": "text", "text": text}]}}
+
+
+def pasted(text: str, ident: str = "27b0") -> str:
+    return f'\n\n<pasted_content id="{ident}">\n{text}\n</pasted_content id="{ident}">\n'
+
+
+class ChatConversationRowTests(unittest.TestCase):
+    """TASK-CX4-001: only conversation rows are read; a paste wrapper is removed before the sender rule."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-rows-")
+        self.home = Path(self.temp.name) / "home"
+        self.home.mkdir()
+        self.session = {"name": "nogg-orchestrator-claude", "role": "orchestrator", "agent": "claude",
+                        "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}
+        self.records = [self.session]
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write_claude(self, records: list[dict]) -> Path:
+        path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"".join(row(item) for item in records))
+        return path
+
+    def read(self, **kwargs) -> dict:
+        return chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.home / ".codex",
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kwargs)
+
+    def newest(self, data: bytes):
+        path = Path(self.temp.name) / "t.jsonl"
+        path.write_bytes(data)
+        fd, size = chat._open(path)
+        try:
+            return chat.newest_agent_cursor(fd, size, chat.claude_message, redact=lambda v: v,
+                                            scrub_secrets=lambda v: v)
+        finally:
+            os.close(fd)
+
+    def sender(self, text: str) -> str:
+        return chat.claude_message(claude("user", text))["sender"]
+
+    def stamped(self, role: str, text: str, time: str) -> dict:
+        return {**claude(role, text), "timestamp": time}
+
+    def test_a_request_blob_row_yields_nothing(self):
+        self.assertIsNone(chat.claude_message(blob("assistant", "reply")))
+        self.assertIsNone(chat.claude_message(blob("user", "owner")))
+        self.assertIsNone(chat.claude_message({"type": "system", "message": {"role": "user", "content": "x"}}))
+
+    def test_a_snapshot_shows_the_reply_once_with_its_time(self):
+        self.write_claude([self.stamped("user", "go", "2026-12-17T03:30:00Z"),
+                           self.stamped("assistant", "All done.", "2026-12-17T03:31:02Z"),
+                           blob("assistant", "All done."), blob("user", "go")])
+        messages = self.read()["messages"]
+        self.assertEqual([(m["sender"], m["text"]) for m in messages], [("owner", "go"), ("agent", "All done.")])
+        self.assertTrue(messages[1]["time"].startswith("2026-12-17T03:31:02"))
+
+    def test_the_newest_agent_read_ignores_a_blob_row(self):
+        head = row(claude("user", "hi")) + row(claude("assistant", "reply"))
+        data = head + row(blob("assistant", "reply"))
+        self.assertEqual(self.newest(data), len(head))
+
+    def test_a_wrapped_delivery_is_system_without_the_wrapper(self):
+        message = chat.claude_message(claude("user", pasted("[nogg wake 3] digest")))
+        self.assertEqual((message["sender"], message["text"]), ("system", "[nogg wake 3] digest"))
+
+    def test_a_wrapped_owner_text_is_the_owners_with_only_its_text(self):
+        message = chat.claude_message(claude("user", pasted("please look")))
+        self.assertEqual((message["sender"], message["text"]), ("owner", "please look"))
+
+    def test_two_wrappers_with_text_between_are_both_removed(self):
+        text = pasted("one", "a1") + "middle" + pasted("two", "b2")
+        self.assertEqual(chat.claude_message(claude("user", text))["text"], "one\nmiddle\n\ntwo")
+
+    def test_an_incomplete_or_malformed_wrapper_stays_text(self):
+        for text in ('<pasted_content id="a1">\nopen only', '<pasted_content id="a1">x</pasted_content id="b2">',
+                     'x</pasted_content id="a1">', pasted(pasted("in", "b2"), "a1"),
+                     pasted('x</pasted_content id="b2">'), '<pasted_content id="a b">' + pasted("y")):
+            self.assertEqual(chat.unwrap_pastes(text), text)
+        self.assertEqual(self.sender('<pasted_content id="a1">\n[nogg x] y'), "system")
+
+    def test_a_malformed_wrapper_never_makes_a_delivery_the_owners(self):
+        for text in ('<pasted_content id="a">\n[nogg wake] d\n</pasted_content id="b">',
+                     pasted(pasted("[nogg wake] d", "b2"), "a1"),
+                     pasted("[nogg wake] d") + '</pasted_content id="zz">',
+                     '</pasted_content id="a"> [nogg wake] d'):
+            self.assertEqual(self.sender(text), "system", text)
+            self.assertEqual(chat.claude_message(queued(text))["sender"], "system", text)
+
+    def test_a_leading_paste_tag_that_does_not_parse_is_system(self):
+        for text in ('<pasted_content id="' + "a" * 200 + '">\n[nogg wake] d',
+                     '<pasted_content id="a<b">\n[nogg wake] d', '</pasted_content id="a<b">\nhello',
+                     '<pasted_content id="a">\n<pasted_content' + " x" * 100 + '>\n[nogg wake] d'):
+            self.assertEqual(self.sender(text), "system", text)
+            self.assertEqual(chat.claude_message(queued(text))["sender"], "system", text)
+
+    def test_many_leading_tags_are_scanned_in_linear_time(self):
+        text = '<pasted_content id="a">' * 20000 + "\nhello"
+        self.assertEqual(self.sender(text), "owner")
+
+    def test_owner_text_before_a_wrapped_delivery_stays_the_owners(self):
+        self.assertEqual(self.sender("my note" + pasted("[nogg wake] d")), "owner")
+
+    def test_a_wrapped_harness_tag_and_a_prefix_after_blanks_are_system(self):
+        self.assertEqual(self.sender(pasted("<task-notification>x</task-notification>")), "system")
+        self.assertEqual(self.sender(pasted("\n \t\n[nogg wake] d")), "system")
+        self.assertEqual(self.sender(" \n" + pasted("  \n<system-reminder>r</system-reminder>")), "system")
+
+    def test_a_queued_prompt_inside_a_wrapper_follows_the_same_rule(self):
+        self.assertEqual(chat.claude_message(queued(pasted("[nogg delivery] x")))["sender"], "system")
+        message = chat.claude_message(queued(pasted("mine")))
+        self.assertEqual((message["sender"], message["text"]), ("owner", "mine"))
+
+    def test_an_older_page_and_a_resume_across_a_blob_row_show_each_message_once(self):
+        path = self.write_claude([claude("user", "a"), claude("assistant", "b")])
+        first = self.read()
+        with path.open("ab") as handle:
+            handle.write(row(blob("assistant", "b")) + row(claude("assistant", "c")) + row(blob("assistant", "c")))
+        self.assertEqual([m["text"] for m in self.read(cursor=first["cursor"])["messages"]], ["c"])
+        page = self.read(before=path.stat().st_size)
+        self.assertEqual([m["text"] for m in page["messages"]], ["a", "b", "c"])
+
 
 
 class ChatUnreadTests(unittest.TestCase):
@@ -991,3 +1116,7 @@ class AskedBeforeLimitTests(unittest.TestCase):
         self.assertEqual([found(i) for i in ids], [True] * chat.MAX_QUESTION_LOOKUPS + [False] * 2)
         self.assertEqual(chat.MAX_QUESTION_LOOKUPS, 8)
         self.assertTrue(found("toolu_0"), "an id already looked up keeps its answer")
+
+
+if __name__ == "__main__":
+    unittest.main()
