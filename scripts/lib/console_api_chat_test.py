@@ -933,6 +933,16 @@ class ChatConversationRowTests(unittest.TestCase):
         data = head + row(blob("assistant", "reply"))
         self.assertEqual(self.newest(data), len(head))
 
+    def test_a_runtime_error_row_is_a_runtime_notice_from_the_agent(self):
+        error = {**claude("assistant", "Login reached its time limit · Please run /login"),
+                 "isApiErrorMessage": True}
+        error["message"]["model"] = "<synthetic>"
+        message = chat.claude_message(error)
+        self.assertEqual((message["sender"], message["kind"]), ("agent", "runtime"))
+        self.assertNotIn("kind", chat.claude_message(claude("assistant", "An ordinary reply.")))
+        head = row(claude("user", "hi")) + row(claude("assistant", "reply"))
+        self.assertEqual(self.newest(head + row(error)), len(head + row(error)))
+
     def test_a_wrapped_delivery_is_system_without_the_wrapper(self):
         message = chat.claude_message(claude("user", pasted("[nogg wake 3] digest")))
         self.assertEqual((message["sender"], message["text"]), ("system", "[nogg wake 3] digest"))

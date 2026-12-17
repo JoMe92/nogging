@@ -404,8 +404,13 @@ def claude_message(row: Any) -> dict | None:
     if not _shown(text).strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
-    return {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
-            "time": source_time(row.get("timestamp"))}
+    result = {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
+              "time": source_time(row.get("timestamp"))}
+    if role == "assistant" and row.get("isApiErrorMessage") is True:
+        # TASK-CX5-002: Claude Code's own error (login expiry, usage limit) is a notice of the
+        # runtime, not the agent's reply. The sender stays the agent so it is still announced.
+        result["kind"] = "runtime"
+    return result
 
 
 def codex_message(row: Any) -> dict | None:
