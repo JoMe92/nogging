@@ -41,34 +41,45 @@ self.addEventListener('fetch', (event) => {
 // Console itself, with this device's cookies, for counts only and shows a fixed German text. When
 // the Console cannot be reached it shows the generic text. No action buttons; a tap opens the
 // waiting list and nothing else. A worker loads no module, so both texts are copies of the
-// message table's 'notify.push.generic' and 'notify.push.count'; notifications.test.js keeps them equal.
+// message table's 'notify.push.generic', 'notify.push.count' and 'notify.push.replies';
+// notifications.test.js keeps them equal. console-chat-ux-3 Decision 5: a push that announced only
+// new Orchestrator replies (the summary's `replies`) says how many and its tap opens the
+// Orchestrator conversation; every other push still opens "Wartet auf dich".
 const SUMMARY = '/api/v1/planner/owner/notifications/summary';
 const GENERIC = 'Neuigkeiten in Nogging';
 const WAITING = '/#/inbox';
+const CHAT = '/#/chat';
 
-function notificationText(summary) {
+const part = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
+
+function notificationOf(summary) {
+  const replies = part(summary?.replies);
+  if (replies > 0) return { text: `Neue Antworten des Orchestrators: ${replies}`, open: CHAT };
   // The number the phone bar shows beside "Wartet auf dich": every row the owner still sees.
-  const part = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
   const count = part(summary?.needs_you) + part(summary?.info);
-  return count > 0 ? `Wartet auf dich: ${count}` : GENERIC;
+  return { text: count > 0 ? `Wartet auf dich: ${count}` : GENERIC, open: WAITING };
 }
 
 self.addEventListener('push', (event) => {
   event.waitUntil(fetch(SUMMARY, { credentials: 'same-origin', cache: 'no-store' })
     .then((answer) => (answer.ok ? answer.json() : null))
     .catch(() => null)
-    .then((summary) => self.registration.showNotification(notificationText(summary), { tag: 'nogging', renotify: true, data: null })));
+    .then((summary) => {
+      const { text, open } = notificationOf(summary);
+      return self.registration.showNotification(text, { tag: 'nogging', renotify: true, data: { open } });
+    }));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const target = event.notification.data?.open === CHAT ? CHAT : WAITING;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
     const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-    // navigate() refuses a window this worker does not control: focus it, or open the list instead.
+    // navigate() refuses a window this worker does not control: focus it, or open the target instead.
     if (open) {
-      return Promise.resolve().then(() => open.navigate(WAITING))
-        .then((client) => (client ?? open).focus(), () => open.focus().catch(() => self.clients.openWindow(WAITING)));
+      return Promise.resolve().then(() => open.navigate(target))
+        .then((client) => (client ?? open).focus(), () => open.focus().catch(() => self.clients.openWindow(target)));
     }
-    return self.clients.openWindow(WAITING);
+    return self.clients.openWindow(target);
   }));
 });

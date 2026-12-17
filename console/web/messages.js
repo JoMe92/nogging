@@ -14,6 +14,7 @@ const EN = Object.freeze({
   'notify.unsupported': 'This browser cannot receive notifications. On iPhone, add the Console to the home screen first.', 'notify.failed': 'The notification setting could not be changed. Try again.',
   'notify.denied': 'The browser did not allow notifications. Allow them in its settings and try again.', 'notify.hint': 'A notification shows only a count and opens the waiting list; it never acts.',
   'notify.off.choice': 'Off', 'notify.needs_you': 'Needs you', 'notify.all': 'Needs you and info',
+  'notify.replies': 'New Orchestrator replies',
   'nav.install': 'Add to home screen: in the browser menu choose "Add to Home Screen" (Safari: Share, then "Add to Home Screen"). The app opens the Console without the address bar.',
   'nav.chat': 'Chat', 'nav.attention': 'Waiting for you', 'nav.work': 'Work', 'nav.more': 'More',
   'nav.overview': 'Overview', 'nav.features': 'Features', 'nav.theme.system': 'Theme: system',
@@ -1237,6 +1238,7 @@ const EN = Object.freeze({
   'plan.tab.specs': 'Requirements',
   'notify.push.generic': 'News in Nogging',
   'notify.push.count': 'Waiting for you: {count}',
+  'notify.push.replies': 'New Orchestrator replies: {count}',
 });
 
 const DE = Object.freeze({
@@ -1251,6 +1253,7 @@ const DE = Object.freeze({
   'notify.unsupported': 'Dieser Browser kann keine Benachrichtigungen bekommen. Auf dem iPhone die Console zuerst zum Home-Bildschirm hinzufügen.', 'notify.failed': 'Die Einstellung konnte nicht geändert werden. Bitte noch einmal versuchen.',
   'notify.denied': 'Der Browser hat Benachrichtigungen nicht erlaubt. Erlaube sie in seinen Einstellungen und versuche es noch einmal.', 'notify.hint': 'Eine Benachrichtigung zeigt nur eine Anzahl und öffnet die Warteliste; sie handelt nie.',
   'notify.off.choice': 'Aus', 'notify.needs_you': 'Braucht dich', 'notify.all': 'Braucht dich und Info',
+  'notify.replies': 'Neue Antworten des Orchestrators',
   'nav.install': 'Zum Startbildschirm hinzufügen: im Browsermenü „Zum Startbildschirm hinzufügen“ wählen (Safari: Teilen, dann „Zum Home-Bildschirm“). Die App öffnet die Console ohne Adressleiste.',
   'nav.chat': 'Chat', 'nav.attention': 'Wartet auf dich', 'nav.work': 'Arbeit', 'nav.more': 'Mehr',
   'nav.overview': 'Übersicht', 'nav.features': 'Funktionen', 'nav.theme.system': 'Design: System',
@@ -2474,6 +2477,7 @@ const DE = Object.freeze({
   'plan.tab.specs': 'Anforderungen',
   'notify.push.generic': 'Neuigkeiten in Nogging',
   'notify.push.count': 'Wartet auf dich: {count}',
+  'notify.push.replies': 'Neue Antworten des Orchestrators: {count}',
 });
 
 export const CATALOGS = Object.freeze({ en: EN, de: DE });
