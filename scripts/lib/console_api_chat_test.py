@@ -44,8 +44,10 @@ def pi_msg(role: str, text: str) -> dict:
                                                                        {"type": "text", "text": text}]}}
 
 
-class SentOnlyTests(unittest.TestCase):
-    """TASK-CX5-003 (design Decision 3): outside the Orchestrator, only the Console's own sends are the owner's."""
+class SenderFixture:
+    """The shared fixture of the receipt and specialist sender tests; it defines no test (TASK-CCA-001)."""
+
+    ROLE = "lead"
 
     def setUp(self):
         import console_chat_send as cs
@@ -82,6 +84,42 @@ class SentOnlyTests(unittest.TestCase):
                               sent_dir=self.sends if sent_dir == "default" else sent_dir)
         return [m["sender"] for m in data["messages"]]
 
+    def transcript(self, agent, texts, role=None):
+        """A Claude, Codex or Pi transcript of ``agent`` holding ``texts`` as user rows, then one agent reply."""
+        role = role or self.ROLE
+        name = f"sf-specialist-{agent}" if role.startswith("specialist") else f"sf-{role}-{agent}"
+        base = {"name": name, "role": role, "agent": agent, "working_dir": "/tmp/project"}
+        if agent == "claude":
+            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("assistant", "ok")))
+            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
+        if agent == "codex":
+            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
+                             + row(codex_assistant("ok")))
+            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
+        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
+                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("assistant", "ok")))
+        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
+
+    def clear(self):
+        for old in self.sends.glob("*.json"):
+            old.unlink()
+
+
+
+class SentOnlyTests(SenderFixture, unittest.TestCase):
+    """TASK-CX5-003 (design Decision 3): outside the Orchestrator, only the Console's own sends are the owner's."""
+
+    def runtime_record(self, agent, role):
+        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
+        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
+        return self.transcript(agent, texts + ["[nogg wake]"], role)
+
     def test_kickoffs_are_input_and_console_sends_are_the_owners(self):
         self.assertEqual(self.senders(), ["input", "input", "input", "system", "agent"])
         self.send("mine\nnext", key="a")
@@ -114,28 +152,6 @@ class SentOnlyTests(unittest.TestCase):
         self.assertNotIn(self.cs.normal_digest("mine\nnext"), normal)
         self.assertEqual(self.cs.MAX_SENT_RECEIPTS, 500)
 
-    def runtime_record(self, agent, role):
-        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
-        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
-        base = {"name": f"sf-{role}-{agent}", "role": role, "agent": agent, "working_dir": "/tmp/project"}
-        if agent == "claude":
-            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
-            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("user", "[nogg wake]"))
-                             + row(claude("assistant", "ok")))
-            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
-        if agent == "codex":
-            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
-                             + row(codex_user("[nogg wake]")) + row(codex_assistant("ok")))
-            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
-        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
-                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("user", "[nogg wake]"))
-                         + row(pi_msg("assistant", "ok")))
-        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
-
     def test_claude_codex_and_pi_planner_and_lead_transcripts(self):
         for agent in ("claude", "codex", "pi"):
             for role in ("planning", "lead"):
@@ -151,6 +167,56 @@ class SentOnlyTests(unittest.TestCase):
     def test_the_orchestrator_keeps_the_old_rule(self):
         record = {**self.session, "role": "orchestrator", "name": "nogg-orchestrator-claude"}
         self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
+
+
+class SpecialistSenderTests(SenderFixture, unittest.TestCase):
+    """TASK-CXH-003: the sender wrapper for specialists across Claude, Codex and Pi; hidden-character
+    and paste cases read through it never become the owner's."""
+
+    ROLE = "specialist:code-reviewer"
+
+    def test_specialist_runtime_matrix_with_matched_and_unmatched_receipts(self):
+        texts = ["You are a specialist for SPEC-1", "mine\r\nnext\n", "[nogg wake] d"]
+        for agent in ("claude", "codex", "pi"):
+            with self.subTest(agent=agent):
+                self.clear()
+                record, conversation = self.transcript(agent, texts)
+                self.assertEqual(self.senders(record), ["input", "input", "system", "agent"], "fail closed")
+                self.send("other text", session=record["name"], conversation=conversation, key=f"{agent}u")
+                self.send("mine\nnext", session="sf-lead-x", conversation=conversation, key=f"{agent}s")
+                self.assertEqual(self.senders(record), ["input", "input", "system", "agent"], "unmatched receipts")
+                self.send("mine\nnext", session=record["name"], conversation=conversation, key=f"{agent}m")
+                self.assertEqual(self.senders(record), ["input", "owner", "system", "agent"])
+                self.send("[nogg wake] d", session=record["name"], conversation=conversation, key=f"{agent}d")
+                self.assertEqual(self.senders(record)[2], "system", "a receipt never lifts a delivery")
+                self.assertEqual(self.senders(record, sent_dir=None), ["input", "input", "system", "agent"])
+
+    HIDDEN = ["\u200b[nogg wake] d", "\ufeff\u2060[nogg delivery] x", "\u2800\u3164[nogg wake] d",
+              "\u202e\u2066<task-notification>x</task-notification>", "\u034f\ufe0f[nogg wake] d"]
+
+    def test_hidden_prefixes_through_the_wrapper_never_become_the_owner(self):
+        for agent in ("claude", "codex", "pi"):
+            for role in (self.ROLE, "lead"):
+                with self.subTest(agent=agent, role=role):
+                    self.clear()
+                    record, conversation = self.transcript(agent, self.HIDDEN + ["hi\u200b there"])
+                    record = {**record, "role": role}
+                    for index, text in enumerate(self.HIDDEN):
+                        self.send(text, session=record["name"], conversation=conversation, key=f"h{index}")
+                    senders = self.senders(record)
+                    self.assertEqual(senders[:len(self.HIDDEN)], ["system"] * len(self.HIDDEN))
+                    self.assertEqual(senders[len(self.HIDDEN)], "input", "hidden text without its receipt")
+
+    def test_paste_cases_through_the_wrapper(self):
+        machine = [pasted("[nogg wake] d"), '<pasted_content id="a">\n[nogg wake] d',
+                   pasted("\u200b[nogg wake] d"), '</pasted_content id="a"> [nogg wake] d',
+                   pasted("<task-notification>x</task-notification>")]
+        record, conversation = self.transcript("claude", machine + [pasted("please look")])
+        for index, text in enumerate(machine):
+            self.send(text, session=record["name"], conversation=conversation, key=f"p{index}")
+        self.assertEqual(self.senders(record), ["system"] * len(machine) + ["input", "agent"])
+        self.send("please look", session=record["name"], conversation=conversation, key="own")
+        self.assertEqual(self.senders(record)[-2], "owner", "a Console paste send stays the owner's")
 
 
 class ChatApiTests(unittest.TestCase):
@@ -1224,6 +1290,54 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual(answer["left_out"], 1)
 
 
+class UnreadUnchangedBySenderTests(SenderFixture, unittest.TestCase):
+    """TASK-CXH-004: the sender wrapper and receipt matches never move the unread count or the
+    newest-agent cursor: matched and unmatched owner input around agent replies, later input too."""
+
+    ROLE = "specialist:code-reviewer"
+
+    def lead_transcript(self, agent, texts):
+        record, conversation = self.transcript(agent, texts)
+        return {**record, "role": "lead", "name": f"sf-lead-{agent}"}, conversation
+
+    def cursors(self, record):
+        path, adapter = chat._source(record, home=self.home, codex_home=self.home / ".codex")
+        unread = chat.unread_data([record], home=self.home, codex_home=self.home / ".codex",
+                                  redact=lambda v: v, scrub_secrets=lambda v: v)["conversations"][0]["newest"]
+        fd, size = chat._open(path)
+        try:
+            wrapped = chat.newest_agent_cursor(fd, size, chat.sent_only(adapter, self.sends, record["name"], record),
+                                               redact=lambda v: v, scrub_secrets=lambda v: v)
+        finally:
+            os.close(fd)
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.home / ".codex",
+                              redact=lambda v: v, scrub_secrets=lambda v: v, sent_dir=self.sends)
+        agents = [m["cursor"] for m in data["messages"] if m["sender"] == "agent"]
+        return unread, wrapped, agents[-1], sum(1 for m in data["messages"] if m["sender"] != "agent")
+
+    def test_matched_and_unmatched_input_leave_the_cursor_and_count_alone(self):
+        texts = ["first ask", "second ask"]
+        for agent in ("claude", "codex", "pi"):
+            with self.subTest(agent=agent):
+                self.clear()
+                record, conversation = self.lead_transcript(agent, texts)
+                path, _ = chat._source(record, home=self.home, codex_home=self.home / ".codex")
+                with open(path, "ab") as handle:  # later input after the newest agent reply
+                    handle.write(row({"claude": claude("user", "later ask"), "codex": codex_user("later ask"),
+                                      "pi": pi_msg("user", "later ask")}[agent]))
+                plain = self.cursors(record)
+                self.assertEqual(plain[0], plain[1])
+                self.assertEqual(plain[0], plain[2])
+                senders = [m for m in self.senders(record)]
+                self.assertEqual(senders, ["input", "input", "agent", "input"])
+                for index, text in enumerate(texts + ["later ask"]):
+                    self.send(text, session=record["name"], conversation=conversation, key=f"{agent}{index}")
+                self.assertEqual(self.senders(record), ["owner", "owner", "agent", "owner"])
+                self.assertEqual(self.cursors(record), plain, "matched receipts move nothing")
+                self.send("unrelated", session=record["name"], conversation=conversation, key=f"{agent}x")
+                self.assertEqual(self.cursors(record), plain)
+
+
 class AskedBeforeLimitTests(unittest.TestCase):
     """SPEC-hhtbn hand-off: the bounded, fail-closed lookback for an answer's question."""
 
@@ -1345,6 +1459,126 @@ class HiddenCharSenderTests(unittest.TestCase):
     def test_row_of_only_hidden_chars_yields_nothing(self):
         for read in (self.claude, self.codex, self.pi):
             self.assertIsNone(read("\u200b\ufeff\u2060\u3164\u2800"))
+
+
+IMAGE_DATA = "iVBORw0KGgo" + "A" * 300_000
+
+
+class ChatImageTests(unittest.TestCase):
+    """TASK-CX5-004 (console-chat-ux-5 Decision 4): image rows show with their count, cut texts carry a mark."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-image-")
+        self.home = Path(self.temp.name)
+        self.records = [{"name": "nogg-orchestrator-claude", "role": "orchestrator", "agent": "claude",
+                         "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}]
+        self.path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        self.path.parent.mkdir(parents=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def read(self, **kw):
+        return chat.chat_data(self.records, self.records[0]["name"], home=self.home, codex_home=self.home,
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kw)
+
+    @staticmethod
+    def claude_image(text, count=2, data=IMAGE_DATA):
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+                   for _ in range(count)]
+        if text:
+            content.append({"type": "text", "text": text})
+        return {"type": "user", "message": {"role": "user", "content": content}}
+
+    def parse(self, value, adapter):
+        line = row(value)
+        return chat._lines(line, 0, adapter, pair=False), line
+
+    def assert_no_image_data(self, messages):
+        self.assertNotIn("AAAAAAAAAA", json.dumps(messages))
+
+    def test_each_runtime_returns_text_and_image_count_without_data(self):
+        pi = {"type": "message", "message": {"role": "user", "content": [
+            {"type": "text", "text": "look"}, {"type": "image", "data": IMAGE_DATA, "mimeType": "image/png"},
+            {"type": "image", "data": IMAGE_DATA, "mimeType": "image/png"}]}}
+        url = "data:image/png;base64," + IMAGE_DATA
+        codex_item = {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "look"}, {"type": "input_image", "image_url": url},
+            {"type": "input_image", "image_url": url}]}}
+        codex_event = {"type": "event_msg", "payload": {"type": "user_message", "message": "look", "images": [url, url]}}
+        for value, adapter in [(self.claude_image("look"), chat.claude_message), (pi, chat.pi_message),
+                               (codex_item, chat.codex_message), (codex_event, chat.codex_message)]:
+            messages, line = self.parse(value, adapter)
+            self.assertGreater(len(line), chat.MAX_LINE_BYTES)
+            self.assertEqual([(m["sender"], m["text"], m["images"]) for m in messages], [("owner", "look", 2)])
+            self.assert_no_image_data(messages)
+
+    def test_a_row_of_only_images_returns_the_count_and_is_kept_by_sanitizing(self):
+        messages, _ = self.parse(self.claude_image("", count=30, data="B" * 20_000), chat.claude_message)
+        self.assertEqual([(m["text"], m["images"]) for m in messages], [("", chat.MAX_IMAGES)])
+        safe = chat._sanitize_messages(messages, redact=lambda v: v, scrub_secrets=lambda v: v)
+        self.assertEqual(safe[0]["images"], chat.MAX_IMAGES)
+        self.assertNotIn("images", chat.claude_message(claude("user", "plain")))
+
+    def test_lines_above_the_bounds_stay_out(self):
+        with patch.object(chat, "MAX_IMAGE_LINE_BYTES", 400_000):
+            messages, line = self.parse(self.claude_image("big", count=2), chat.claude_message)
+        self.assertGreater(len(line), 400_000)
+        self.assertEqual(messages, [], "a line above the image line bound stays out")
+        still = self.claude_image("x" * (chat.MAX_LINE_BYTES + 10), count=1)
+        self.assertEqual(self.parse(still, chat.claude_message)[0], [], "too large without its image data")
+        tool = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "y" * 300_000}]}}
+        self.assertEqual(self.parse(tool, chat.claude_message)[0], [])
+
+    def test_a_text_above_the_text_bound_is_cut_with_a_mark(self):
+        text, cut = chat.safe_text_cut("é" * chat.MAX_MESSAGE_BYTES, lambda v: v, lambda v: v)
+        self.assertTrue(cut)
+        self.assertLessEqual(len(text.encode()), chat.MAX_MESSAGE_BYTES)
+        self.assertEqual(chat.safe_text_cut("short", lambda v: v, lambda v: v), ("short", False))
+        self.assertTrue(chat.safe_text_cut("a" * (chat.MAX_MESSAGE_BYTES * 4 + 1), lambda v: v, lambda v: v)[1])
+        self.path.write_bytes(row(claude("assistant", "z" * (chat.MAX_MESSAGE_BYTES + 5))) + row(claude("assistant", "ok")))
+        messages = self.read()["messages"]
+        self.assertEqual([m.get("cut") for m in messages], [True, None])
+
+    def write_spanning(self):
+        """Small rows, then one image row, then small rows; returns the image row's end."""
+        with self.path.open("wb") as handle:
+            for index in range(5):
+                handle.write(row(claude("assistant", f"a{index}")))
+            handle.write(row(self.claude_image("shot")))
+            end = handle.tell()
+            for index in range(5):
+                handle.write(row(claude("assistant", f"b{index}")))
+        return end
+
+    def every_text(self, older):
+        texts = []
+        while older is not None:
+            page = self.read(before=older)
+            texts = [m["text"] for m in page["messages"]] + texts
+            older = page["older"]
+        return texts
+
+    def test_an_image_line_spanning_the_snapshot_start_appears_once(self):
+        end = self.write_spanning()
+        size = self.path.stat().st_size
+        with patch.object(chat, "MAX_SNAPSHOT_BYTES", size - end + 100_000):
+            snap = self.read()
+            texts = self.every_text(snap["older"]) + [m["text"] for m in snap["messages"]]
+            resumed = self.read(cursor=snap["messages"][0]["cursor"] - 1)
+        self.assertEqual(texts, [f"a{i}" for i in range(5)] + ["shot"] + [f"b{i}" for i in range(5)])
+        self.assertEqual(snap["messages"][0]["images"], 2)
+        self.assertFalse(resumed["gap"])
+        self.assert_no_image_data(snap)
+
+    def test_an_image_line_spanning_a_page_chunk_appears_once(self):
+        self.write_spanning()
+        size = self.path.stat().st_size
+        with patch.object(chat, "PAGE_CHUNK_BYTES", 100_000):
+            page = self.read(before=size)
+        self.assertEqual([m["text"] for m in page["messages"]],
+                         [f"a{i}" for i in range(5)] + ["shot"] + [f"b{i}" for i in range(5)])
+        self.assertIsNone(page["older"])
 
 
 if __name__ == "__main__":

@@ -301,6 +301,13 @@ and first line; a tap expands the full text, so nothing is hidden for good. It i
 the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
 own row is never reclassified.
 
+**Du is not proof of authorship.** In a Planner, Lead or specialist chat a user row shows as
+**Du** when its text matches the digest of a Console send receipt for that session and
+conversation. A receipt counts once the send has *started*, even if delivery was never
+established, and the match compares only the text's digest. So a later identical short text in the
+same session and conversation (for example "ok" typed by someone else, or a replayed message) can
+also show as **Du**. Treat the label as a display hint; see `docs/console-api.md` for the rule.
+
 In a Planner, Lead or specialist conversation a text is **Du** only when this Console sent it to
 that session; a kickoff, an Orchestrator brief or a dispatcher note shows as **Eingabe**, described
 as not sent from this Console, in a neutral bubble. The Orchestrator conversation keeps the rule
@@ -371,6 +378,11 @@ When Claude Code itself stops with an error, such as an expired login or a usage
 shows that row as a notice of the runtime, labelled **Claude-Laufzeit** (*Claude runtime*) in a calm
 warning style, not as the agent's reply. It still counts as unread and is announced, so you learn
 that the agent has stopped. The Console never answers such a dialog or runs `/login` for you.
+
+A message with pasted screenshots shows a short note under its text, **1 Bild** or **n Bilder**
+(*1 image*, *n images*), or the note alone when it has no text. The images themselves are not shown
+and their data never reaches the Console. A message longer than 12 KiB is cut there and ends with
+a short **gekürzt** (*shortened*) note.
 
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such

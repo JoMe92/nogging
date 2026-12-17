@@ -205,6 +205,39 @@ class ChatCliTests(unittest.TestCase):
         self.assertEqual(self.chat("sf-not-recorded", 0)[1]["error"]["code"], "unknown_session")
         self.assert_no_session_action()
 
+    def test_a_pi_send_receipt_in_the_cli_store_makes_only_its_row_the_owners(self):
+        """TASK-CXH-002: the real CLI reads the private receipt store under the state directory.
+
+        Only the row whose digest matches a receipt there is ``owner``; a decoy receipt for the other
+        row, written to nearby wrong locations, must not count, so a wrong or absent store fails."""
+        import console_chat_send as cs
+        import console_receipts as store
+        name = self.add("pi", "lead", 90, messages=0)
+        record = next(r for r in self.records if r["name"] == name)
+        with self.paths[name].open("a") as handle:
+            for role, text in (("user", "sent from the console"), ("assistant", "ok"),
+                               ("user", "typed in the terminal")):
+                handle.write(line(text_row("pi", role, text)))
+
+        def receipt(directory: Path, text: str, key: str):
+            fields = {"session": name, "agent": "pi", "conversation": cs.conversation_of(record),
+                      "length": len(text), "digest": cs.text_digest(text), "key": key, "text": text}
+            store.write(store.private_dir(directory), cs.receipt_issue(key),
+                        cs.receipt(fields, "started", "2026-12-17T00:00:00Z"))
+
+        state = self.work / ".nogging" / "state"
+        _, before = self.chat(name)
+        self.assertEqual([m["sender"] for m in before["data"]["messages"]], ["input", "agent", "input"])
+        receipt(state / "console" / "chat-sends", "sent from the console", "cxh-right")
+        for wrong in (state / "chat-sends", state / "console", self.home / ".nogging" / "state" / "console" / "chat-sends"):
+            receipt(wrong, "typed in the terminal", "cxh-decoy")
+        code, answer = self.chat(name)
+        self.assertEqual(code, 0, answer)
+        got = [(m["sender"], m["text"]) for m in answer["data"]["messages"]]
+        self.assertEqual(got, [("owner", "sent from the console"), ("agent", "ok"),
+                               ("input", "typed in the terminal")])
+        self.assert_no_session_action()
+
 
 if __name__ == "__main__":
     unittest.main()

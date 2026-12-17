@@ -188,7 +188,14 @@ malformed one, or --cursor and --before together, is bad_cursor. Cursors are byt
 Console uses them only for this recorded session identity. Snapshots read at
 most 2 MiB of transcript history and return at most 100 messages. Each message
 is at most 12 KiB, has only sender, text, cursor and time, and excludes tool
-records. time is the source timestamp the transcript row recorded (Claude and
+records. A text cut at 12 KiB carries `cut: true`. A transcript line is read up
+to 256 KiB; a longer line of at most 8 MiB is read whole when a read needs it,
+the inline data of its image blocks (Claude and Pi `image`, Codex `input_image`)
+is dropped, and the row is parsed when the rest fits 256 KiB. Its message then
+carries `images`, the number of its images (at most 20), and may have empty
+text; no image data is returned. A snapshot or page boundary inside such a line
+reads back to the line's start, so its message shows once; any other longer
+line stays out. time is the source timestamp the transcript row recorded (Claude and
 Codex row timestamp, Pi entry or message timestamp) as UTC ISO 8601 with
 milliseconds, or null when the row has none usable; it is never guessed.
 A message Claude queued while the agent was working (a `queued_command`
@@ -227,6 +234,13 @@ and an unreadable store or receipt matches nothing, so a text is never shown
 as the owner's without a match. Machine-shaped rows stay `system`; the
 Orchestrator conversation, the unread read and the newest-agent-message cursor
 are unchanged.
+Digest replay limit: a digest match is not proof of authorship. A receipt
+counts as sent from the moment the send has `started`, even if delivery is
+never established, and the match binds only session, conversation and text
+digest, not one transcript occurrence. A later identical text, most likely a
+short one such as `ok`, in the same session and conversation can therefore be
+shown as `owner` although the owner did not send that row. `owner` is a display
+attribution, not authentication; nothing may grant authority on it.
 The sender rule decides on the text as it is shown: before the paste-tag skip,
 the injected prefixes and the harness-tag check, every adapter removes hidden
 characters (the one rule of `scripts/lib/hidden_chars.py`, keeping line feeds

@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.47.0] - 2026-12-17
+
+### Added
+
+- A chat message that carries screenshots shows how many images it holds, read without loading the image data, and a text the transcript cut short is marked as cut. (CX5-004)
+
+### Changed
+
+- The Console documentation explains the limit of chat digest replay and that the "Du" label is not proof of authorship. (CXH-001)
+- New tests cover the chat CLI send receipt location, the sender wrapper for specialists, hidden characters and pastes, and an unread state that sender wrapping and receipts leave unchanged. (CXH-002, CXH-003, CXH-004)
+
 ## [3.46.0] - 2026-12-17
 
 ### Added

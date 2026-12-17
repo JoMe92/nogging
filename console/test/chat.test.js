@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
-import { createChatHistory } from '../web/chat-history.js';
+import { createChatHistory, SENDERS } from '../web/chat-history.js';
 import { chatAtBottom, chatCursorKey, createChatPanel, createWorkingLine, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
@@ -3472,4 +3472,81 @@ test('TASK-CX4-004: the conversation shows the working line from live updates, o
     document.addEventListener = old.add;
     document.removeEventListener = old.remove;
   }
+});
+
+test('TASK-CX5-004: image rows show their count and a cut text ends with its note, both inert', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 0, isPhone: () => false });
+  panel.apply({ identity, cursor: 40, floor: 0, messages: [
+    { cursor: 10, sender: 'owner', text: 'look', images: 1 },
+    { cursor: 20, sender: 'owner', text: '', images: 3, data: 'iVBORw0KGgo' },
+    { cursor: 30, sender: 'agent', text: 'long <img src=x onerror=alert(1)>', cut: true },
+    { cursor: 40, sender: 'agent', text: 'plain', images: -2, cut: 'yes' }] });
+  const item = (cursor) => findAll(panel.node, (n) => n.tag === 'li' && n.getAttribute?.('data-message-cursor') === String(cursor))[0];
+  const notes = (cursor, cls) => findAll(item(cursor), hasCls(cls)).map(textOf);
+  assert.deepEqual(notes(10, 'chat-image-note'), ['1 Bild']);
+  assert.deepEqual(notes(20, 'chat-image-note'), ['3 Bilder'], 'an image-only row shows the note alone');
+  assert.deepEqual(notes(30, 'chat-cut-note'), ['gekürzt']);
+  assert.deepEqual(notes(40, 'chat-image-note'), []);
+  assert.deepEqual(notes(40, 'chat-cut-note'), [], 'only a true cut flag marks a text');
+  assert.equal(findAll(panel.node, (n) => n.tag === 'img').length, 0, 'no image is drawn');
+  assert.ok(!JSON.stringify(textOf(panel.node)).includes('iVBORw0KGgo'));
+  const children = item(30).children ?? [];
+  assert.ok(children.at(-1)?.className?.includes('chat-cut-note'), 'the note ends the cut text');
+});
+
+test('TASK-CXH-004: matched (owner) and unmatched (input) user rows leave the unread count and newest-agent cursor alone', async () => {
+  const { unreadConversations } = await import('../web/chat-unread.js');
+  const identity = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  const shape = (user) => [
+    { cursor: 10, sender: 'agent', text: 'a1' }, { cursor: 20, sender: user, text: 'ask' },
+    { cursor: 30, sender: 'agent', text: 'a2' }, { cursor: 40, sender: 'agent', text: 'a3' },
+    { cursor: 50, sender: user, text: 'later' }];
+  const results = ['owner', 'input'].map((user) => {
+    const values = new Map();
+    const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+    writeChatCursor(storage, identity, 10);
+    const messages = shape(user);
+    const panel = createChatPanel({ identity, readCursor: 10, onRead: (cursor) => writeChatCursor(storage, identity, cursor) });
+    panel.apply({ cursor: 50, first: messages[0], latest: messages[4], messages });
+    const unread = findAll(panel.node, (node) => hasClassName(node, 'is-unread')).length;
+    const marked = [...unreadConversations([{ identity, newest: 40, unknown: false }], storage)];
+    panel.markRead();
+    return { unread, marked, read: readChatCursor(storage, identity) };
+  });
+  assert.deepEqual(results[0], results[1]);
+  assert.equal(results[0].unread, 4, 'every non-system row past the read cursor counts, whatever its sender');
+  assert.equal(results[0].read, 50);
+  assert.deepEqual(results[0].marked, ['sf-lead-a']);
+});
+
+test('TASK-CCA-004: one frozen sender table drives the history sender check and kind pairing', () => {
+  assert.ok(Object.isFrozen(SENDERS));
+  assert.deepEqual(Object.keys(SENDERS), ['owner', 'input', 'agent', 'system']);
+  for (const entry of Object.values(SENDERS)) assert.ok(Object.isFrozen(entry) && Object.isFrozen(entry.kinds));
+  assert.equal(SENDERS.input.label, 'chat.input');
+  assert.equal(SENDERS.system.folds, true);
+  assert.equal(SENDERS.system.unread, false);
+  assert.equal(SENDERS.system.sharesByline, false);
+  assert.equal(SENDERS.owner.settlesPending, true);
+  assert.equal(SENDERS.input.settlesPending, false);
+  const history = createChatHistory();
+  const kinds = ['runtime', 'question', 'answer'];
+  const messages = [];
+  let cursor = 0;
+  for (const sender of ['owner', 'input', 'agent', 'system']) for (const kind of kinds) messages.push({ cursor: ++cursor, sender, kind, text: 'x' });
+  messages.push({ cursor: ++cursor, sender: 'robot', text: 'x' }, { cursor: ++cursor, sender: '__proto__', text: 'x' }, { cursor: ++cursor, sender: 'toString', text: 'x' });
+  history.snapshot({ messages, cursor, older: null });
+  assert.deepEqual(history.messages.filter((m) => m.kind).map((m) => m.sender + ':' + m.kind), ['owner:answer', 'agent:runtime', 'agent:question']);
+  assert.equal(history.messages.length, 12, 'unknown senders are dropped');
+});
+
+test('TASK-CCA-004: a pending send settles on an owner row and not on an input row', () => {
+  const panel = createChatPanel({ identity: { session: 's', agent: 'codex', conversation: 'c' }, readCursor: 0 });
+  panel.apply({ messages: [], cursor: 0 });
+  panel.showPending({ text: 'hallo', result: 'started' });
+  panel.apply({ messages: [{ cursor: 1, sender: 'input', text: 'hallo' }], cursor: 1 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 1);
+  panel.apply({ messages: [{ cursor: 1, sender: 'input', text: 'hallo' }, { cursor: 2, sender: 'owner', text: 'hallo' }], cursor: 2 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
 });

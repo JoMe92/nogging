@@ -4,7 +4,7 @@ import { el, clear } from './dom.js';
 import { button } from './components.js';
 import { message as msg, DEFAULT_LOCALE } from './messages.js';
 import { renderChatMarkdown } from './chat-markdown.js';
-import { createChatHistory, MAX_RECOVERY_PAGES, sourceTime } from './chat-history.js';
+import { createChatHistory, MAX_RECOVERY_PAGES, SENDERS, sourceTime } from './chat-history.js';
 import { cleanHidden } from './hidden-chars.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
@@ -103,10 +103,8 @@ export function chatAtBottom(node, slack = 3) {
 }
 
 function senderName(sender, agent) {
-  if (sender === 'owner') return msg('chat.you');
-  // TASK-CX5-003: a user-role text this Console did not send is an input, never "Du".
-  if (sender === 'input') return msg('chat.input');
-  return agentName(agent);
+  const label = SENDERS[sender]?.label;
+  return label ? msg(label) : agentName(agent);
 }
 
 // TASK-AIK-001: one formatter per language, zone and format, built the first time it is needed.
@@ -175,7 +173,7 @@ function byline(record, agent, clock) {
   const shown = time ? formatChatShortTime(time, clock) : null;
   const full = shown ? formatChatTime(time, clock) : null;
   return el('p', { class: 'chat-message-meta' },
-    el('span', { class: 'chat-message-sender', ...(record.sender === 'input' ? { title: msg('chat.inputHint') } : {}) },
+    el('span', { class: 'chat-message-sender', ...(SENDERS[record.sender]?.hint ? { title: msg(SENDERS[record.sender].hint) } : {}) },
       senderName(record.sender, agent)),
     shown ? el('time', { class: 'chat-message-time', datetime: time, 'aria-label': full ?? shown, title: full ?? shown }, shown)
       : el('span', { class: 'chat-message-time is-unavailable' }, msg('chat.timeUnavailable')));
@@ -183,7 +181,7 @@ function byline(record, agent, clock) {
 
 /** Whether `message` follows `previous` from the same sender within five minutes and so shares its byline. */
 export function chatSharesByline(previous, message) {
-  if (!previous || previous.sender !== message.sender || message.sender === 'system') return false;
+  if (!previous || previous.sender !== message.sender || !SENDERS[message.sender]?.sharesByline) return false;
   const a = Date.parse(sourceTime(previous.time) ?? '');
   const b = Date.parse(sourceTime(message.time) ?? '');
   return Number.isFinite(a) && Number.isFinite(b) && b >= a && b - a < GROUP_MS;
@@ -237,7 +235,7 @@ function firstOf(data) {
   return first;
 }
 
-const countsAsUnread = (message, cursor) => message.sender !== 'system' && message.cursor > (cursor ?? 0);
+const countsAsUnread = (message, cursor) => SENDERS[message.sender]?.unread && message.cursor > (cursor ?? 0);
 
 /** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
 function pendingNode(sent) {
@@ -258,7 +256,11 @@ function messageNode(message, agent, unread, clock, grouped = false) {
   // TASK-CX5-002: a runtime error is labelled as the runtime's notice, not passed off as the agent's reply.
   message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,
   message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
-  renderChatMarkdown(message.text));
+  message.text ? renderChatMarkdown(message.text) : null,
+  // TASK-CX5-004: a cut text ends with a short note; images are only counted, never shown.
+  message.cut ? el('p', { class: 'chat-cut-note' }, msg('chat.cut')) : null,
+  message.images ? el('p', { class: 'chat-image-note' },
+    message.images === 1 ? msg('chat.imageOne') : msg('chat.imageMany', { count: message.images })) : null);
 }
 
 /** TASK-CX3-003: whether the newest runtime question in `messages` has no answer after it. */
@@ -431,7 +433,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     let reached = cursor ?? 0;
     for (const message of history.messages) {
       if (message.cursor <= reached) continue;
-      if (message.sender !== 'system' && !seen.has(message.cursor)) break;
+      if (SENDERS[message.sender]?.unread && !seen.has(message.cursor)) break;
       reached = message.cursor;
     }
     return reached;
@@ -646,7 +648,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
         marked = true;
         previous = null;
       }
-      if (message.sender === 'system') {
+      if (SENDERS[message.sender]?.folds) {
         const open = expanded.has(message.cursor);
         add(`system:${message.cursor}:${open}`, () => systemNode(message, open, toggleSystem));
       } else {
@@ -680,7 +682,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   /** Drop the first pending message for each newly read owner message with the same text. */
   function settlePending(fresh) {
     for (const message of fresh) {
-      if (message.sender !== 'owner') continue;
+      if (!SENDERS[message.sender]?.settlesPending) continue;
       const text = safeChatText(message.text).trim();
       const at = pendings.findIndex((p) => p.text === text);
       if (at >= 0) pendings = pendings.filter((_, i) => i !== at);
