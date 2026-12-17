@@ -3895,3 +3895,27 @@ test('TASK-COS-001: an answered entry fades its mark after a bounded time and ke
   panel.apply({ messages: [{ cursor: 9, sender: 'owner', text: 'ruhig' }], cursor: 9 });
   assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0, 'the transcript row still replaces it');
 });
+
+// TASK-AIY-001: the time presentation lives in chat-time.js; chat.js re-exports the same functions.
+test('chat time module: same exports, missing times, zone boundaries, grouping and served asset', async () => {
+  const time = await import('../web/chat-time.js');
+  const panel = await import('../web/chat.js');
+  for (const name of ['formatChatTime', 'formatChatShortTime', 'chatDayLabel', 'chatSharesByline']) {
+    assert.equal(panel[name], time[name], `${name} is re-exported unchanged`);
+  }
+  assert.equal(time.formatChatTime(undefined), null);
+  assert.equal(time.formatChatShortTime(''), null);
+  assert.equal(time.chatDayLabel(null), null);
+  const now = Date.parse('2026-03-29T10:00:00Z');
+  const days = time.todayKeys(now, 'Europe/Berlin');
+  assert.deepEqual(days, { today: '2026-03-29', yesterday: '2026-03-28' }, 'yesterday survives a daylight-saving change');
+  assert.equal(time.dayKey(Date.parse('2026-03-28T23:30:00Z'), 'Europe/Berlin'), '2026-03-29');
+  assert.equal(time.dayKey(Date.parse('2026-03-28T23:30:00Z'), 'UTC'), '2026-03-28');
+  assert.equal(time.formatChatShortTime('2026-03-29T10:05:00Z', { locale: 'de', timeZone: 'Europe/Berlin' }), '12:05');
+  assert.equal(time.dayLabel(Date.parse('2025-01-02T10:00:00Z'), '2025-01-02', days, 'en', 'UTC'), 'Jan 2, 2025');
+  const a = { sender: 'assistant', time: '2026-03-29T10:00:00Z' };
+  assert.equal(time.chatSharesByline(a, { sender: 'assistant', time: '2026-03-29T10:04:59Z' }), senderOf('assistant')?.sharesByline === true);
+  assert.equal(time.chatSharesByline(a, { sender: 'assistant', time: '2026-03-29T10:05:00Z' }), false);
+  assert.equal(time.chatSharesByline(a, { sender: 'assistant' }), false);
+  assert.ok(assets.has('/chat-time.js'), 'the Console serves chat-time.js');
+});
