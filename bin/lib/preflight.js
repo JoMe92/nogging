@@ -22,7 +22,7 @@ function buildTable(version) {
   const trackerHint = `${bootstrap}, or docs/installation.md#prerequisites-in-the-target-repo`;
   return {
     required: [
-      { name: 'Node.js', min: '18', node: true,
+      { name: 'Node.js', min: '22', node: true,
         hint: `upgrade Node, e.g. via nvm, or run ${bootstrap}` },
       { name: 'Git', cmd: 'git', argv: ['--version'], re: /version (\d+(?:\.\d+)+)/, min: '2.30',
         hint: `sudo apt-get install git, or run ${bootstrap}` },

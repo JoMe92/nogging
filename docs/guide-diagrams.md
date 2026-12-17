@@ -24,7 +24,7 @@ carry no version pin and no long command: copy those from [Installation](install
 [Installation](installation.md); the walk-through is [Your first change](first-change.md).
 
 1. **Check the host and its tools.** Linux only: Ubuntu x86_64 and Debian aarch64 are supported;
-   macOS, Windows and WSL are not. Required: Node.js 18 or newer, Python 3.9 to 3.13, Git 2.30 or
+   macOS, Windows and WSL are not. Required: Node.js 22 or newer, Python 3.9 to 3.13, Git 2.30 or
    newer, GNU Bash 4.4 or newer, OpenSpec CLI 1.11.x, Beads (`bd`) 1.2.x and Dolt 2.3.x. Optional:
    tmux 3.2 or newer for supervised sessions, systemd 252 or newer for background sync, and an
    agent CLI (Claude Code, Codex or Pi; Pi needs Node.js 22.19 or newer). Antigravity is

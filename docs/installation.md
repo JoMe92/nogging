@@ -383,7 +383,7 @@ one it uses.
 
 | Tool | Minimum | Required |
 | --- | --- | --- |
-| Node.js | 18 | required |
+| Node.js | 22 | required |
 | Git | 2.30 | required |
 | Bash | 4.4 | required |
 | Python 3 | 3.9 | required |
@@ -403,7 +403,7 @@ Optional, reported by the preflight as `optional:` or `WARN`:
   authentication. For the **Codex agent path only**: the `codex` CLI and a
   Codex login; see [`docs/using-with-codex.md`](using-with-codex.md). For the
   **Pi agent path only**: the `pi` CLI (needs Node.js ≥ 22.19.0 to run,
-  separate from the installer's own Node ≥ 18) and a configured model
+  separate from the installer's own Node ≥ 22) and a configured model
   provider; see [`docs/using-with-pi.md`](using-with-pi.md). Antigravity's
   `agy` is also detected.
 

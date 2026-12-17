@@ -8676,7 +8676,7 @@ def console_command(argv):
         raise RuntimeError(f"nogg console: {entry} is missing; reinstall with the Nogging installer's `update`")
     node = shutil.which("node")
     if not node:
-        raise RuntimeError("nogg console needs Node.js 18 or newer on PATH")
+        raise RuntimeError("nogg console needs Node.js 22 or newer on PATH")
     sys.stdout.flush()
     sys.stderr.flush()
     os.chdir(ORCHESTRATOR_HOME)

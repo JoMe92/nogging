@@ -240,7 +240,7 @@
     "templates/antigravity/skills"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "test": "scripts/test",
