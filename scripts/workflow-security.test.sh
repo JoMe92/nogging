@@ -72,7 +72,7 @@ need("if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n"
      in jobs["compatibility-oldest"], "the oldest pair must run on pushes to main only")
 need("\n    runs-on: ubuntu-24.04\n" in "\n" + jobs["compatibility-oldest"],
      "the oldest pair needs an image that still has Python 3.9 (not ubuntu-latest)")
-for needle in ("node-version: 18", "python-version: '3.9'", "run: npm ci",
+for needle in ("node-version: 22", "python-version: '3.9'", "run: npm ci",
                "scripts/cli.test.sh", "scripts/nogg.test.sh"):
     step("compatibility-oldest", needle)
 for job, minutes in (("checks", 15), ("invariants", 5), ("compatibility-oldest", 15)):
