@@ -42,7 +42,7 @@ class SharedObjects(unittest.TestCase):
 class Patterns(unittest.TestCase):
     def test_bead_id(self):
         for value, want in [("SPEC-0q88k", True), ("", False), (".a", False), ("-a", False),
-                            ("a" * 64, True), ("a" * 65, False), ("SPEC-1\n", True),
+                            ("a" * 64, True), ("a" * 65, False), ("SPEC-1\n", False), ("SPEC-1 ", False), ("SPEC-1\t", False), ("SPEC-1\r", False),
                             ("a b", False), ("a/b", False)]:
             with self.subTest(value=value):
                 self.assertEqual(_ok(ids.BEAD_ID, value), want)
@@ -50,13 +50,13 @@ class Patterns(unittest.TestCase):
     def test_change_name(self):
         for value, want in [("console-web-architecture", True), ("", False), ("-a", False),
                             (".a", False), ("Console", False), ("a--b", False), ("a-", False),
-                            ("a\n", True)]:
+                            ("a\n", False), ("a ", False), ("a\t", False), ("a\r", False)]:
             with self.subTest(value=value):
                 self.assertEqual(_ok(ids.CHANGE_NAME, value), want)
 
     def test_session_name(self):
         for value, want in [("sf-lead-x.1_y", True), ("", False), (".a", False), ("-a", False),
-                            ("a" * 128, True), ("a" * 129, False), ("a:b", False), ("a\n", True)]:
+                            ("a" * 128, True), ("a" * 129, False), ("a:b", False), ("a\n", False), ("a ", False), ("a\t", False), ("a\r", False)]:
             with self.subTest(value=value):
                 self.assertEqual(_ok(ids.SESSION_NAME, value), want)
 
