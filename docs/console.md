@@ -346,6 +346,15 @@ place is neither marked nor taken as read. Read state stays on the device. Switc
 sends to or controls a session. If the session list cannot be read, the selector shows only the
 current conversation.
 
+While the selected session's status is working, the newest end of the conversation shows one
+compact line, **{agent} arbeitet …** (English: *{agent} is working …*), with a quiet pulse that
+stops under reduced motion. It is not a message: it never counts as unread, is not a send
+confirmation and never covers the messages or the composer. Assistive technology hears it once
+when it appears, not on each refresh. It disappears when the status leaves working, and an
+unknown or ended status shows nothing. The status comes from the Console's live session updates
+and the session reads the view already makes, never from an extra transcript read, and the line
+changes only when the conversation itself refreshes. The open-question line stays as it is.
+
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
 message, never past a message not yet shown and never past a range that is not loaded yet; being

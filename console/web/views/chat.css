@@ -264,3 +264,8 @@
 /* TASK-CERCHAT-001: a transient read failure over a loaded transcript is one compact line. */
 .chat-state-compact { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: 0 var(--space-2); font-size: var(--type-1); color: var(--text-2); }
 .chat-state-compact .chat-state-line { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* TASK-CX4-004: the working line sits at the newest end, in the flow (never over messages or the dock). */
+.chat-working-line { margin: 0; padding: var(--space-1) var(--space-3); font-size: var(--type-1); color: var(--text-muted, inherit); display: flex; align-items: center; gap: var(--space-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-working-dots { inline-size: 0.5em; block-size: 0.5em; border-radius: 50%; background: currentColor; flex: none; animation: chat-working-pulse calc(var(--motion-base, 200ms) * 6) ease-in-out infinite; }
+@keyframes chat-working-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chat-working-dots { animation: none; } }
