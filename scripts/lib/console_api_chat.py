@@ -212,7 +212,7 @@ def unwrap_pastes(text: str) -> str:
         if close < 0:
             return text
         inner = text[opener.end():close]
-        if "<pasted_content " in inner:
+        if "<pasted_content " in inner or "</pasted_content " in inner:
             return text  # A nested or crossed wrapper is malformed: keep the text as it is.
         parts.append(text[pos:opener.start()])
         parts.append(inner.strip("\n"))
@@ -220,8 +220,8 @@ def unwrap_pastes(text: str) -> str:
     if not parts:
         return text
     rest = text[pos:]
-    if "</pasted_content " in rest or any("</pasted_content " in part for part in parts[0::2]):
-        return text  # A stray closing tag is malformed.
+    if any("pasted_content " in part for part in parts[0::2] + [rest]):
+        return text  # A stray or unrecognised tag outside the wrappers is malformed.
     parts.append(rest)
     return "".join(parts).strip()
 

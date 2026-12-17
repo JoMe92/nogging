@@ -916,7 +916,8 @@ class ChatConversationRowTests(unittest.TestCase):
 
     def test_an_incomplete_or_malformed_wrapper_stays_text(self):
         for text in ('<pasted_content id="a1">\nopen only', '<pasted_content id="a1">x</pasted_content id="b2">',
-                     'x</pasted_content id="a1">', pasted(pasted("in", "b2"), "a1")):
+                     'x</pasted_content id="a1">', pasted(pasted("in", "b2"), "a1"),
+                     pasted('x</pasted_content id="b2">'), '<pasted_content id="a b">' + pasted("y")):
             self.assertEqual(chat.unwrap_pastes(text), text)
         message = chat.claude_message(claude("user", '<pasted_content id="a1">\n[nogg x] y'))
         self.assertEqual(message["sender"], "owner")
