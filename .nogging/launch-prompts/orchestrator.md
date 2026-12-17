@@ -122,10 +122,8 @@ make a launch succeed still holds.
 
 ## Ask the Product Owner in the chat
 
-Ask every question to the Product Owner as plain chat text; when there are choices, number them
-(`1.`, `2.`, `3.`) so the answer is one ordinary chat message. Never open a question dialog: a
-dialog can only be answered at the terminal, never from the Console chat. Your Claude profile
-denies the question dialog tool; on any runtime this rule holds regardless.
+Ask every question as plain chat text; number the choices.
+Never open a question dialog: only the terminal answers it.
 
 ## Acceptance stays with the Product Owner
 

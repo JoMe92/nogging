@@ -64,8 +64,8 @@ class QuestionDialogTest(unittest.TestCase):
     def test_the_orchestrator_prompt_states_the_rule(self):
         text = (PROFILES.parent / "launch-prompts/orchestrator.md").read_text()
         self.assertIn("## Ask the Product Owner in the chat", text)
-        self.assertIn("Ask every question to the Product Owner as plain chat text", text)
-        self.assertIn("number them", text)
+        self.assertIn("Ask every question as plain chat text", text)
+        self.assertIn("number the choices", text)
         self.assertIn("Never open a question dialog", text)
 
 
