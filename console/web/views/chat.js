@@ -9,7 +9,8 @@
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
+import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
