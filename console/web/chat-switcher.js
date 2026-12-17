@@ -36,12 +36,19 @@ export function createChatSwitcher({ current, sessions, navigate, compact = fals
       : [field({ id: 'chat-switcher', label: message('chat.switcherLabel'), control }), selected]);
 
   function paint() {
-    const options = choices.map((choice) => ({ value: choice.name, label: choiceLabel(choice, unread?.isUnread(choice.name) === true) }));
+    const options = choices.map((choice) => ({ value: choice.name, label: choiceLabel(choice, unread?.isUnread(choice.name) === true),
+      ended: choice.ended }));
     // A conversation opened by a direct link (a specialist, an unlisted session) stays shown as selected.
     if (!choices.some((choice) => choice.name === current)) options.unshift({ value: current, label: current });
     clear(control);
+    // TASK-CX4-003: ended conversations sit in their own group after the others.
+    let ended = null;
     for (const option of options) {
-      control.appendChild(el('option', { value: option.value, selected: option.value === current }, option.label));
+      const node = el('option', { value: option.value, selected: option.value === current }, option.label);
+      if (option.ended) {
+        if (!ended) control.appendChild(ended = el('optgroup', { label: message('chat.endedGroup') }));
+        ended.appendChild(node);
+      } else control.appendChild(node);
     }
     control.value = current;
     const choice = choices.find((item) => item.name === current);

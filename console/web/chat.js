@@ -32,8 +32,8 @@ const SWITCH_ORDER = ['orchestrator', 'planning', 'lead'];
 
 /** The conversations the Chat selector offers (TASK-CCU-003): recorded Orchestrator, Planning and
  * Lead sessions of a supported runtime, read from the session list's `groups`. Specialists and any
- * other role are left out. Orchestrators come first, then Planners, then Leads; newest first within
- * a role. Each entry is `{name, role, agent, ended}`. Building the list reads nothing else. */
+ * other role are left out. Conversations that have not ended come first, ended ones after them
+ * (TASK-CX4-003); within each part Orchestrators, then Planners, then Leads, newest first within a role. Each entry is `{name, role, agent, ended}`. Building the list reads nothing else. */
 export function chatChoices(groups) {
   const seen = new Set();
   const choices = [];
@@ -47,7 +47,7 @@ export function chatChoices(groups) {
         started: Date.parse(session.started_at ?? '') || 0 });
     }
   }
-  return choices.sort((a, b) => SWITCH_ORDER.indexOf(a.role) - SWITCH_ORDER.indexOf(b.role) || b.started - a.started)
+  return choices.sort((a, b) => Number(a.ended) - Number(b.ended) || SWITCH_ORDER.indexOf(a.role) - SWITCH_ORDER.indexOf(b.role) || b.started - a.started)
     .map(({ started, ...choice }) => choice);
 }
 
