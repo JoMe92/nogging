@@ -209,6 +209,91 @@ def _claude_queued(row: dict) -> dict | None:
             "queued": True}
 
 
+# TASK-CX3-003 (design Decision 3): a runtime question dialog. Only the question tool block and the
+# tool result that answers it are read; every other tool block and tool result stays hidden.
+QUESTION_TOOL = "AskUserQuestion"
+ANSWER_PREFIX = "Your questions have been answered:"
+MAX_QUESTIONS = 4
+MAX_CHOICES = 8
+MAX_QUESTION_CHARS = 1000
+MAX_LABEL_CHARS = 200
+MAX_DESCRIPTION_CHARS = 500
+TOOL_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _short(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def _question_text(block: dict) -> str:
+    """The questions of one question tool block as plain Markdown: each question, then its choices."""
+    data = block.get("input") if isinstance(block.get("input"), dict) else {}
+    questions = data.get("questions") if isinstance(data.get("questions"), list) else []
+    parts = []
+    for item in questions[:MAX_QUESTIONS]:
+        if not isinstance(item, dict):
+            continue
+        asked = _short(item.get("question"), MAX_QUESTION_CHARS)
+        if not asked:
+            continue
+        lines = [asked]
+        options = item.get("options") if isinstance(item.get("options"), list) else []
+        for option in options[:MAX_CHOICES]:
+            if not isinstance(option, dict):
+                continue
+            label = _short(option.get("label"), MAX_LABEL_CHARS)
+            if not label:
+                continue
+            description = _short(option.get("description"), MAX_DESCRIPTION_CHARS)
+            lines.append(f"- {label}" + (f" \u2014 {description}" if description else ""))
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def _claude_question(content: Any) -> dict | None:
+    """A question tool block in an assistant row: its text and its tool id, or ``None``."""
+    if not isinstance(content, list):
+        return None
+    for item in content:
+        if (isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == QUESTION_TOOL
+                and isinstance(item.get("id"), str) and TOOL_ID.fullmatch(item["id"])):
+            text = _question_text(item)
+            if text.strip():
+                return {"text": text, "question_id": item["id"]}
+    return None
+
+
+def _claude_answer(content: Any) -> dict | None:
+    """The tool result that answers a question: its text and the tool id it answers, or ``None``."""
+    if not isinstance(content, list):
+        return None
+    for item in content:
+        if not isinstance(item, dict) or item.get("type") != "tool_result" or item.get("is_error") is True:
+            continue
+        target = item.get("tool_use_id")
+        text = _content_text(item.get("content"))
+        if isinstance(target, str) and TOOL_ID.fullmatch(target) and text.lstrip().startswith(ANSWER_PREFIX):
+            return {"text": text.strip(), "answer_to": target}
+    return None
+
+
+def pair_questions(messages: list[dict]) -> list[dict]:
+    """Keep an answer only after the question it answers; drop the tool ids from what is shown."""
+    asked: set[str] = set()
+    result = []
+    for message in messages:
+        question, answer = message.get("question_id"), message.get("answer_to")
+        if answer is not None and answer not in asked:
+            continue
+        if question is not None:
+            asked.add(question)
+        result.append({key: value for key, value in message.items() if key not in ("question_id", "answer_to")})
+    return result
+
+
 def claude_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
@@ -218,7 +303,21 @@ def claude_message(row: Any) -> dict | None:
     role = message.get("role") or row.get("type")
     if role not in ("user", "assistant"):
         return None
-    text = _content_text(message.get("content", row.get("content")))
+    content = message.get("content", row.get("content"))
+    time = source_time(row.get("timestamp"))
+    if role == "assistant":
+        question = _claude_question(content)
+        if question:
+            said = _content_text(content).strip()
+            text = (said + "\n\n" if said else "") + question["text"]
+            return {"sender": "agent", "text": text, "time": time, "kind": "question",
+                    "question_id": question["question_id"]}
+    else:
+        answer = _claude_answer(content)
+        if answer:
+            return {"sender": "owner", "text": answer["text"], "time": time, "kind": "answer",
+                    "answer_to": answer["answer_to"]}
+    text = _content_text(content)
     if not text.strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
@@ -294,7 +393,8 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
     return path
 
 
-def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True) -> list[dict]:
+def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
+           pair: bool = True) -> list[dict]:
     result = []
     # TASK-CX3-001: (sender, text) of queued rows since the last user-role row in this read; only the
     # next user-role row with the same sender and text is a repeat, so no sender can be swapped.
@@ -325,7 +425,7 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
                 continue
         if message:
             result.append({"cursor": absolute_end, **message})
-    return result
+    return pair_questions(result) if pair else result
 
 
 def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
@@ -421,8 +521,9 @@ def _page_before(fd: int, before: int, adapter: Callable) -> tuple[list[dict], i
                 continue
             start += newline + 1
             raw = raw[newline + 1:]
-        collected = [m for m in _lines(raw, start, adapter) if m["cursor"] <= before] + collected
+        collected = [m for m in _lines(raw, start, adapter, pair=False) if m["cursor"] <= before] + collected
         end = start
+    collected = pair_questions(collected)
     if len(collected) > MAX_PAGE_MESSAGES:
         return collected[-MAX_PAGE_MESSAGES:], collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
     return collected, (end if end > 0 else None)

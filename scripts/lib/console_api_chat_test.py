@@ -679,5 +679,73 @@ class SenderClassifierTests(unittest.TestCase):
         self.assertLessEqual(len(safe[0]["text"].encode()), chat.MAX_MESSAGE_BYTES)
 
 
+def ask(tool_id: str, questions: list[dict]) -> dict:
+    return {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool_id, "name": "AskUserQuestion", "input": {"questions": questions}}]}}
+
+
+def answered(tool_id: str, text: str = "Your questions have been answered: \"Pick?\"=\"B\"") -> dict:
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_id, "content": text}]}}
+
+
+def choice_question(text: str = "Pick?", count: int = 3) -> dict:
+    return {"question": text, "header": "Pick", "multiSelect": False,
+            "options": [{"label": f"Label {n}", "description": f"Why {n}"} for n in range(count)]}
+
+
+class ChatQuestionTests(unittest.TestCase):
+    """TASK-CX3-003: a runtime question dialog shows as a question and its answer; other tools stay hidden."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def test_a_question_with_three_choices_is_one_agent_message(self):
+        self.write_claude([ask("toolu_1", [choice_question()])])
+        [message] = self.read()["messages"]
+        self.assertEqual((message["sender"], message["kind"]), ("agent", "question"))
+        self.assertIn("Pick?", message["text"])
+        for n in range(3):
+            self.assertIn(f"- Label {n} \u2014 Why {n}", message["text"])
+        self.assertNotIn("question_id", message)
+
+    def test_every_question_of_a_block_is_shown(self):
+        self.write_claude([ask("toolu_1", [choice_question("First?"), choice_question("Second?", 2)])])
+        text = self.read()["messages"][0]["text"]
+        self.assertIn("First?", text)
+        self.assertIn("Second?", text)
+
+    def test_the_matching_answer_is_the_owner_and_others_yield_nothing(self):
+        shell = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": "ls"}}]}}
+        output = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_9", "content": "secret file list"}]}}
+        self.write_claude([answered("toolu_0"), ask("toolu_1", [choice_question()]), shell, output,
+                           answered("toolu_1"), answered("toolu_2")])
+        messages = self.read()["messages"]
+        self.assertEqual([(m["sender"], m.get("kind")) for m in messages], [("agent", "question"), ("owner", "answer")])
+        self.assertTrue(messages[1]["text"].startswith("Your questions have been answered:"))
+        self.assertNotIn("answer_to", messages[1])
+        self.assertIsNone(chat.claude_message(shell))
+        self.assertIsNone(chat.claude_message(output))
+
+    def test_an_older_page_pairs_across_chunks(self):
+        path = self.write_claude([ask("toolu_1", [choice_question()]), answered("toolu_1")])
+        page = self.read(before=path.stat().st_size)
+        self.assertEqual([m.get("kind") for m in page["messages"]], ["question", "answer"])
+
+    def test_oversized_choice_text_is_bounded_and_markup_stays_data(self):
+        big = {"question": "Q?", "options": [{"label": "<b>x</b>" + "L" * 2000, "description": "D" * 2000}] * 10}
+        text = self.read_one([ask("toolu_1", [big] * 5)])["text"]
+        self.assertIn("<b>x</b>", text)
+        self.assertLessEqual(text.count("- "), chat.MAX_QUESTIONS * chat.MAX_CHOICES)
+        self.assertLess(len(text), chat.MAX_QUESTIONS * chat.MAX_CHOICES * 720 + 5000)
+        self.assertNotIn("L" * (chat.MAX_LABEL_CHARS + 1), text)
+
+    def read_one(self, rows):
+        self.write_claude(rows)
+        return self.read()["messages"][0]
+
+
 if __name__ == "__main__":
     unittest.main()
