@@ -70,33 +70,7 @@ export function replyAllowed(identity) {
   return runtime && typeof identity?.conversation === 'string' && identity.conversation !== '';
 }
 
-export function chatCursorKey(identity) {
-  return 'nogging-console-chat:v1:' + encodeURIComponent(identity.session) + ':' + identity.agent + ':' + encodeURIComponent(identity.conversation);
-}
-
-export function readChatCursor(storage, identity) {
-  try {
-    const raw = storage?.getItem(chatCursorKey(identity));
-    if (raw === null || raw === undefined || !/^(0|[1-9][0-9]{0,15})$/.test(raw)) return null;
-    const value = Number(raw);
-    return Number.isSafeInteger(value) ? value : null;
-  } catch { return null; }
-}
-
-// TASK-CX3-004: who wants to know that this device read a conversation further (the unread marks).
-const readListeners = new Set();
-export function onChatRead(listener) {
-  readListeners.add(listener);
-  return () => readListeners.delete(listener);
-}
-
-export function writeChatCursor(storage, identity, cursor) {
-  if (!Number.isSafeInteger(cursor) || cursor < 0) return false;
-  try { storage?.setItem(chatCursorKey(identity), String(cursor)); }
-  catch { return false; }
-  for (const listener of [...readListeners]) { try { listener(identity); } catch { /* a mark is never worth a failed read */ } }
-  return true;
-}
+export { chatCursorKey, onChatRead, readChatCursor, writeChatCursor } from './chat-read-state.js';
 
 export function chatAtBottom(node, slack = 3) {
   return node.scrollTop + node.clientHeight >= node.scrollHeight - slack;

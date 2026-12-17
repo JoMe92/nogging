@@ -5,21 +5,9 @@
 import { readJson } from './ticket-read.js';
 import { createFeed } from './attention-feed.js';
 import { COUNT_POLL_MS } from './cockpit-model.js';
-import { onChatRead, readChatCursor } from './chat.js';
+import { chatSeenKey, onChatRead, readChatCursor, readChatSeen } from './chat-read-state.js';
 
-/** Where this device first saw a conversation it has never opened (its baseline). */
-export function chatSeenKey(identity) {
-  return 'nogging-console-chat-seen:v1:' + encodeURIComponent(identity.session) + ':' + identity.agent + ':' + encodeURIComponent(identity.conversation);
-}
-
-function readSeen(storage, identity) {
-  try {
-    const raw = storage?.getItem(chatSeenKey(identity));
-    if (raw === null || raw === undefined || !/^(0|[1-9][0-9]{0,15})$/.test(raw)) return null;
-    const value = Number(raw);
-    return Number.isSafeInteger(value) ? value : null;
-  } catch { return null; }
-}
+export { chatSeenKey };
 
 /**
  * The names of the conversations with unread agent messages. An unknown conversation is neither
@@ -36,7 +24,7 @@ export function unreadConversations(conversations, storage) {
       || typeof identity.conversation !== 'string' || identity.conversation === '') continue;
     if (item.unknown !== false || !Number.isSafeInteger(item.newest) || item.newest < 0) continue;
     const read = readChatCursor(storage, identity);
-    const seen = readSeen(storage, identity);
+    const seen = readChatSeen(storage, identity);
     if (read === null && seen === null) {
       try { storage?.setItem(chatSeenKey(identity), String(item.newest)); } catch { /* no baseline: still nothing marked */ }
       continue;

@@ -3557,3 +3557,37 @@ test('TASK-CCA-004: a pending send settles on an owner row and not on an input r
   panel.apply({ messages: [{ cursor: 1, sender: 'input', text: 'hallo' }, { cursor: 2, sender: 'owner', text: 'hallo' }], cursor: 2 });
   assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
 });
+
+test('TASK-CWA-002: one read-state module keeps keys, parser, write and listeners', async () => {
+  const rs = await import('../web/chat-read-state.js');
+  const viaChat = await import('../web/chat.js');
+  assert.equal(viaChat.readChatCursor, rs.readChatCursor);
+  assert.equal(viaChat.writeChatCursor, rs.writeChatCursor);
+  const id = { session: 'nogg orch/1', agent: 'claude', conversation: 'c:1' };
+  assert.equal(rs.chatCursorKey(id), 'nogging-console-chat:v1:nogg%20orch%2F1:claude:c%3A1');
+  assert.equal(rs.chatSeenKey(id), 'nogging-console-chat-seen:v1:nogg%20orch%2F1:claude:c%3A1');
+  const values = new Map([[rs.chatCursorKey(id), '42'], [rs.chatSeenKey(id), '7']]);
+  const storage = { getItem: (k) => values.has(k) ? values.get(k) : null, setItem: (k, v) => values.set(k, v) };
+  assert.equal(rs.readChatCursor(storage, id), 42);
+  assert.equal(rs.readChatSeen(storage, id), 7);
+  for (const bad of ['x', '-1', '01', '12345678901234567', '9999999999999999', '1.5', '']) {
+    values.set(rs.chatCursorKey(id), bad); values.set(rs.chatSeenKey(id), bad);
+    assert.equal(rs.readChatCursor(storage, id), null, bad);
+    assert.equal(rs.readChatSeen(storage, id), null, bad);
+  }
+  const calls = [];
+  const offA = rs.onChatRead(() => { calls.push('a'); throw new Error('boom'); });
+  const offB = rs.onChatRead((who) => calls.push(who.session));
+  assert.equal(rs.writeChatCursor(storage, id, 5), true);
+  assert.deepEqual(calls, ['a', 'nogg orch/1']);
+  assert.equal(values.get(rs.chatCursorKey(id)), '5');
+  offA(); offB();
+  const broken = { getItem() { throw new Error('r'); }, setItem() { throw new Error('w'); } };
+  assert.equal(rs.readChatCursor(broken, id), null);
+  assert.equal(rs.readChatSeen(broken, id), null);
+  assert.equal(rs.writeChatCursor(broken, id, 1), false);
+  assert.equal(calls.length, 2);
+  const { readFileSync } = await import('node:fs');
+  const unreadSource = readFileSync(new URL('../web/chat-unread.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(unreadSource, /from '\.\/chat\.js'/);
+});
