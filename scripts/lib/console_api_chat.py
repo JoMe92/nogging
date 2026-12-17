@@ -52,7 +52,7 @@ MAX_CODEX_FILES = 2000
 MAX_PAGE_MESSAGES = 50
 PAGE_CHUNK_BYTES = 512 * 1024
 MAX_PAGE_SCAN_BYTES = 8 * 1024 * 1024
-PI_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+PI_SESSION_ID = SESSION_NAME
 CHAT_ROLES = frozenset({"orchestrator", "planning", "lead"})
 
 

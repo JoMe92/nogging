@@ -76,5 +76,22 @@ class Labels(unittest.TestCase):
         self.assertEqual(ids.labels({}), [])
 
 
+class SharedCopies(unittest.TestCase):
+    """Modules that once kept their own copy now bind the shared pattern object."""
+
+    def test_copies_are_the_shared_objects(self):
+        import console_api_chat, console_api_detail, console_intervention
+        self.assertIs(console_intervention.SESSION, ids.SESSION_NAME)
+        self.assertIs(console_intervention.BEAD, ids.BEAD_ID)
+        self.assertIs(console_api_detail.NAME_PATTERN, ids.SESSION_NAME)
+        self.assertIs(console_api_chat.PI_SESSION_ID, ids.SESSION_NAME)
+
+    def test_crlf_and_trailing_whitespace_are_refused(self):
+        for pattern, good in ((ids.BEAD_ID, "SPEC-1"), (ids.CHANGE_NAME, "a-b"), (ids.SESSION_NAME, "sf-x")):
+            self.assertTrue(pattern.match(good))
+            for tail in ("\n", "\r\n", " "):
+                self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
+
+
 if __name__ == "__main__":
     unittest.main()

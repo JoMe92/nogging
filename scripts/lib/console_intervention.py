@@ -13,9 +13,10 @@ import re
 from typing import Any
 
 import hidden_chars
+from console_ids import BEAD_ID, SESSION_NAME
 
-SESSION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-BEAD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+SESSION = SESSION_NAME
+BEAD = BEAD_ID
 TASK = re.compile(r"^TASK-[A-Z0-9-]{1,40}$")
 INSTANCE = re.compile(r"^[0-9a-f]{16}$")
 TEXT_BYTES = 2048

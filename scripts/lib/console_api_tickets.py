@@ -49,12 +49,12 @@ CHANGE_PREFIX = console_ids.CHANGE_PREFIX
 TASK_PREFIX = console_ids.TASK_PREFIX
 FOLLOWUP = "openspec:followup"
 TASK_LINE = re.compile(r"^- \[(?P<mark>[ xX])\] (?P<id>TASK-[A-Z0-9]+-\d+)\b(?P<rest>.*)$")
-TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+$")
+TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+\Z")
 CANDIDATE_LIMIT = 5
 TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
 TIERS = frozenset({"fast", "routine", "standard", "complex"})
-ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)\Z")
+ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(\S(?:.*\S)?)\Z")
 FLOW_WINDOW = timedelta(days=7)
 BLOCKER_LIMIT = 20
 

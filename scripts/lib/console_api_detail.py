@@ -13,8 +13,9 @@ from datetime import datetime
 from typing import Any, Callable
 
 import hidden_chars
+from console_ids import SESSION_NAME
 
-NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+NAME_PATTERN = SESSION_NAME
 DEFAULT_LINES = 200
 MAX_LINES = 1000
 MAX_BYTES = 64 * 1024
