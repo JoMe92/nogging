@@ -93,5 +93,30 @@ class SharedCopies(unittest.TestCase):
                 self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
 
 
+class ConsoleValidators(unittest.TestCase):
+    """Every Console identifier validator refuses a trailing newline, CRLF or space."""
+
+    def test_validators_need_the_whole_input(self):
+        import importlib
+        sha = "a" * 40
+        table = [("console_api_delivery", "BRANCH", "feat/x"), ("console_api_delivery", "SHA", "abc1234"),
+                 ("console_api_diff", "COMMIT", sha), ("console_api_diff", "BRANCH", "feat/x"),
+                 ("console_api_plan", "COMMIT", sha), ("console_api_plan", "CAPABILITY", "a-b"),
+                 ("console_api_health", "HEAD", "abc1234"), ("console_roadmap_plan", "TASK_ID", "TASK-A-1"),
+                 ("console_ticket_evidence", "SHA256", "a" * 64), ("console_ticket_evidence", "CRITERION_ID", "c:1"),
+                 ("console_ticket_evidence", "REVISION", sha), ("console_chat_send", "CONVERSATION", "c:1"),
+                 ("console_decision", "OBSERVATION", "a" * 24), ("console_decision", "INSTANCE", "a" * 16),
+                 ("console_receipts", "ISSUE", "a" * 32),
+                 ("console_api_attention", "ACCEPTANCE_NAME", "2026-12-17-some-change.md"),
+                 ("console_ticket", "TASK_NUMBER", "TASK-AB-12"), ("console_api_tickets", "TASK_ID", "TASK-AB-1"),
+                 ("console_api_tickets", "ARCHIVE_NAME", "2026-12-17-some-change")]
+        for module, name, good in table:
+            pattern = getattr(importlib.import_module(module), name)
+            with self.subTest(pattern=f"{module}.{name}"):
+                self.assertTrue(pattern.match(good))
+                for tail in ("\n", "\r\n", " "):
+                    self.assertIsNone(pattern.match(good + tail), tail)
+
+
 if __name__ == "__main__":
     unittest.main()

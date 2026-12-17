@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterator
 
-ISSUE = re.compile(r"^[0-9a-f]{32}$")
+ISSUE = re.compile(r"^[0-9a-f]{32}\Z")
 RECEIPT_BYTES = 8 * 1024
 LOCK_SECONDS = 30.0
 
