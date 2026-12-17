@@ -577,6 +577,30 @@ test('a new Orchestrator reply owes a push only to devices with the reply choice
   assert.equal(notifier.repliesOf('phone'), 3, 'whose summary counts three');
 });
 
+test('replies folded into a waiting push are announced by the next push', async () => {
+  const subs = [{ owner: 'o', device: 'phone', endpoint: FCM, kind: 'all', replies: true }];
+  let items = [];
+  let now = 0;
+  let newest = 1;
+  const sent = [];
+  const notifier = createNotifier({
+    now: () => now, list: () => subs, drop: () => {}, read: async () => ({ attention: { items } }),
+    readReplies: async () => ({ conversations: [{ identity: { session: 's', agent: 'claude', role: 'orchestrator', conversation: 'c' }, newest, unknown: false }] }),
+    send: async (e) => { sent.push(e); return { status: 201 }; },
+  });
+  await notifier.tick();
+  items = [row('SPEC-new')];
+  newest = 2;
+  now += READ_MS;
+  await notifier.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(notifier.repliesOf('phone'), 0, 'a waiting push announces no reply and opens the list');
+  now += DEVICE_GAP_MS;
+  await notifier.tick();
+  assert.equal(sent.length, 2);
+  assert.equal(notifier.repliesOf('phone'), 1, 'the folded reply comes with the next push');
+});
+
 test('replies while no device chose them notify nobody later, and a new conversation is only learnt', async () => {
   const subs = [{ owner: 'o', device: 'phone', endpoint: FCM, kind: 'needs_you', replies: false }];
   const { notifier, sent, step, reply } = replyNotifier(subs);

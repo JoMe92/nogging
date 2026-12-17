@@ -3,8 +3,8 @@
 // the host's public VAPID key and only its endpoint goes to the Console. Off on the host
 // (`console.notifications`), the control says so and offers nothing; on a device that is not
 // enrolled it asks for the enrolment first. With a choice on, the device may also choose "Neue
-// Antworten des Orchestrators" (console-chat-ux-3 Decision 5), off until the owner turns it on. The browser objects come in through `env`, so the
-// control is tested without a browser.
+// Antworten des Orchestrators" (console-chat-ux-3 Decision 5), off until the owner turns it on.
+// The browser objects come in through `env`, so the control is tested without a browser.
 import { el, clear } from './dom.js';
 import { message } from './messages.js';
 

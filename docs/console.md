@@ -578,8 +578,10 @@ minute, where the selected Orchestrator conversation's newest agent message is, 
 bounded read as the Chat's unread marks (`GET /api/v1/chat-unread`, identity and cursor only), and
 owes each such device a push when it advances. The first read only learns the position, and an
 unknown position is neither new nor a new start. The five-minute gap per device folds several
-replies into one push; the summary then adds `replies`, how many replies that push announced, and
-never their text. Such a notification reads "Neue Antworten des Orchestrators: N" and a tap opens
+replies into one push; the summary then adds `replies`, how many advances that push announced
+(several replies between two reads count as one), and never their text. A push that also carries a
+new row of "Wartet auf dich" announces no reply; the replies it folded come with the next push. The
+count is held in memory only, so after a Console restart the summary answers `0`. Such a notification reads "Neue Antworten des Orchestrators: N" and a tap opens
 the Orchestrator conversation; a push for a new row of "Wartet auf dich" still reads and opens as
 above. The Console does not know what a device has read, so a device that is reading the
 conversation can still be notified; the gap bounds that.

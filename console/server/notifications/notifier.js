@@ -80,7 +80,11 @@ export function createNotifier({ list, read, send, drop, readReplies = null, now
   const replies = new Map(); // device -> replies since its last push
   const announced = new Map(); // device -> replies its last push announced (0 when it was a waiting push)
 
-  /** How many new replies advanced the Orchestrator's position; the first read only learns it. */
+  /**
+   * 1 when the Orchestrator's position advanced since the last read, else 0; the first read only
+   * learns it. The read gives a cursor, not a message count, so several replies between two reads
+   * count as one: the count is of observed advances.
+   */
   async function advances() {
     let data = null;
     try {
@@ -142,9 +146,15 @@ export function createNotifier({ list, read, send, drop, readReplies = null, now
       if (!pending.has(sub.device) || now() - (lastPush.get(sub.device) ?? -Infinity) < DEVICE_GAP_MS) continue;
       pending.delete(sub.device);
       lastPush.set(sub.device, now());
-      announced.set(sub.device, waitingOwed.has(sub.device) ? 0 : (replies.get(sub.device) ?? 0));
-      waitingOwed.delete(sub.device);
-      replies.delete(sub.device);
+      // A waiting push opens the list and announces no reply; replies it folded wait for the next push.
+      if (waitingOwed.has(sub.device)) {
+        announced.set(sub.device, 0);
+        waitingOwed.delete(sub.device);
+        if (replies.has(sub.device)) pending.set(sub.device, true);
+      } else {
+        announced.set(sub.device, replies.get(sub.device) ?? 0);
+        replies.delete(sub.device);
+      }
       sent += 1;
       const { status } = await send(sub.endpoint);
       if (status === 404 || status === 410) {
