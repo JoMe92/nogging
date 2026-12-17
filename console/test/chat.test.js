@@ -3329,13 +3329,56 @@ test('TASK-CX4-004: createWorkingLine shows one line only while working and anno
   assert.match(textOf(line.node), /Pi arbeitet …/);
   line.update({ name: 's', status: 'working' }, 'Pi');
   assert.equal(findAll(line.node, hasCls('chat-working-line'))[0], first[0], 'an unchanged status keeps the same node: no new announcement');
-  for (const status of ['idle', 'needs_input', 'done', 'stopped', 'unknown', undefined]) {
+  for (const status of ['idle', 'done', 'stopped', 'unknown', undefined]) {
     line.update({ name: 's', status: 'working' }, 'Pi');
     line.update(status ? { name: 's', status } : null, 'Pi');
     assert.equal(findAll(line.node, hasCls('chat-working-line')).length, 0, String(status) + ' shows no line');
   }
   assert.equal(message('chat.working', { agent: 'Codex' }, 'en'), 'Codex is working …');
   assert.equal(message('chat.working', { agent: 'Codex' }, 'de'), 'Codex arbeitet …');
+});
+
+test('TASK-CX5-002: the status line names a usage limit and a terminal dialog, once each, never beside an open question', () => {
+  const line = createWorkingLine();
+  const lines = () => findAll(line.node, hasCls('chat-working-line'));
+  line.update({ name: 's', status: 'limit' }, 'Claude');
+  assert.equal(lines().length, 1);
+  assert.equal(lines()[0].getAttribute('role'), 'status');
+  assert.match(textOf(line.node), /Claude hat ein Nutzungslimit erreicht/);
+  const limit = lines()[0];
+  line.update({ name: 's', status: 'limit' }, 'Claude');
+  assert.equal(lines()[0], limit, 'an unchanged status is not announced again');
+  line.update({ name: 's', status: 'needs_input' }, 'Claude');
+  assert.notEqual(lines()[0], limit, 'a changed status replaces the line');
+  assert.match(textOf(line.node), /Claude wartet am Terminal auf eine Bestätigung/);
+  assert.equal(findAll(line.node, (n) => n.tag === 'a')[0].attrs.href, '#/session/s');
+  line.update({ name: 's', status: 'needs_input' }, 'Claude', { questionOpen: true });
+  assert.equal(lines().length, 0, 'an open question keeps only its own line');
+  line.update({ name: 's', status: 'limit' }, 'Claude');
+  line.update({ name: 's', status: 'working' }, 'Claude');
+  assert.match(textOf(line.node), /Claude arbeitet …/);
+  assert.equal(lines().length, 1);
+  for (const status of ['idle', 'unknown', undefined]) {
+    line.update({ name: 's', status: 'limit' }, 'Claude');
+    line.update(status ? { name: 's', status } : null, 'Claude');
+    assert.equal(lines().length, 0, String(status) + ' removes the line');
+  }
+  assert.equal(message('chat.limit', { agent: 'Codex' }, 'en'), 'Codex has reached a usage limit');
+  assert.equal(message('chat.terminalWait', { agent: 'Codex' }, 'en'), 'Codex waits for a confirmation at the terminal');
+});
+
+test('TASK-CX5-002: a runtime error renders as a notice of the runtime and counts as unread', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 5, isPhone: () => false });
+  panel.apply({ identity, cursor: 20, floor: 0, messages: [{ cursor: 10, sender: 'agent', text: 'reply' },
+    { cursor: 20, sender: 'agent', kind: 'runtime', text: 'Login reached its time limit · Please run /login' }] });
+  const node = findAll(panel.node, (n) => n.tag === 'li' && n.className.includes('chat-message-runtime'))[0];
+  assert.ok(node, 'drawn as a runtime notice');
+  assert.equal(textOf(findAll(node, hasCls('chat-runtime-mark'))[0]), 'Claude-Laufzeit');
+  assert.ok(node.className.includes('is-unread'), 'still unread');
+  const reply = findAll(panel.node, (n) => n.tag === 'li' && n.getAttribute?.('data-message-cursor') === '10')[0];
+  assert.ok(!reply.className.includes('chat-message-runtime'), 'an ordinary reply is no runtime notice');
+  assert.equal(message('chat.runtime', { runtime: 'Claude' }, 'en'), 'Claude runtime');
 });
 
 test('TASK-CX4-004: the conversation shows the working line from live updates, outside the message list, without extra reads', async () => {
@@ -3391,7 +3434,9 @@ test('TASK-CX4-004: the conversation shows the working line from live updates, o
     const node = lines(container)[0];
     await poll();
     assert.equal(lines(container)[0], node, 'an unchanged status is not announced again');
-    for (const status of ['needs_input', 'unknown', 'done']) {
+    sources[0].emit('needs_input'); await poll();
+    assert.match(textOf(lines(container)[0]), /Pi wartet am Terminal auf eine Bestätigung/, 'TASK-CX5-002: a dialog without a question shows the terminal line');
+    for (const status of ['idle', 'unknown', 'done']) {
       sources[0].emit('working'); await poll();
       sources[0].emit(status); await poll();
       assert.equal(lines(container).length, 0, status + ' removes the line');

@@ -269,3 +269,7 @@
 .chat-working-dots { inline-size: 0.5em; block-size: 0.5em; border-radius: 50%; background: currentColor; flex: none; animation: chat-working-pulse calc(var(--motion-base, 200ms) * 6) ease-in-out infinite; }
 @keyframes chat-working-pulse { 0%, 100% { opacity: 0.3; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .chat-working-dots { animation: none; } }
+/* TASK-CX5-002: a usage limit or a terminal dialog, and a runtime error notice: calm warning, never covering. */
+.chat-status-limit, .chat-status-needs-input { color: var(--warning-text, inherit); }
+.chat-message-runtime { border-color: var(--warning-border); border-style: dashed; }
+.chat-runtime-mark { margin: 0; font-size: var(--type-1); color: var(--warning-text, inherit); }
