@@ -1,0 +1,13 @@
+## Scope and evidence
+
+The three shared expressions in `scripts/lib/console_ids.py` are identifier validators; the shared email expression is a substring redactor and must not be anchored. The existing `console_ids_test.py` explicitly expects a final newline to match all three identifiers. `$` permits that newline under `match`; `fullmatch` callers already reject it.
+
+Shared Bead IDs are used with `match` in ticket, board, settings, grant and review modules, including the ticket authorization gate; downstream ticket actions pass IDs as `bd` arguments. Other consumers use `fullmatch` for API filtering and lookups. Shared change and session names are generally used with `fullmatch` in Console readers, roadmap and chat send; values select change paths or session records. Trace re-exports and indirect uses during implementation, preserving their valid cases; do not assume a prefix match is safe because a later consumer validates again.
+
+Other `console_*.py` anchored validators mostly use `fullmatch`, so `$` alone is not evidence of an exploitable prefix acceptance. Confirmed local `match` uses include board keys, grant IDs and plan commits in `console_ticket_board.py` and `console_ticket_grants.py`, review session hashes and plan commits in `console_ticket_review.py`, and commit IDs in `console_ticket_compare.py`. Grant IDs become file paths; board keys select state; commits bind grants or Git comparison; review values enter evidence. These are included in this bounded fix. Line-oriented extraction such as `LAUNCHED` and heading matching is intentionally excluded: those expressions search text rather than validate an entire identifier. Review remaining Console validators for equivalent prefix-match use before finalizing; include small corrections and regression tests, or record a discovery if unexpectedly large.
+
+## Decision
+
+Use strict end-of-input (`\\Z`) for shared identifier patterns so every existing matching method has the same boundary, or equivalently enforce whole-input matching at every caller without breaking the shared contract. For other affected validators use strict anchoring or whole-input matching. Keep lengths, allowed characters and valid input behaviour unchanged; never trim inputs into validity. Do not change substring redaction or multiline extraction.
+
+Test valid boundaries and trailing newline, space, tab and carriage return for each shared identifier, and representative local validators and refusal before a path or command is reached. The existing tests must change their incorrect expected results; if an assertion flips, the implementation commit carries a `Test-Integrity: <reason>` trailer and a discovery note explaining the correction. A read-only security review gates integration.
