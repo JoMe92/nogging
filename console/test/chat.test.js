@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
-import { createChatHistory, SENDERS } from '../web/chat-history.js';
+import { createChatHistory, SENDERS, senderOf } from '../web/chat-history.js';
 import { chatAtBottom, chatCursorKey, createChatPanel, createWorkingLine, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
@@ -389,8 +389,9 @@ test('TASK-CCC-004: Reply opens the composer without a code; an in-app confirmat
   assert.equal(minted, 1, 'each confirmed attempt mints its own idempotency key');
   assert.equal(flow.draft, '', 'the sent draft is cleared');
   assert.deepEqual(confirms, [], 'no browser dialog: the send tap is the confirmation');
-  assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /nicht erneut gesendet/);
-  assert.equal(flow.state, 'ready', 'the composer row is back below the result');
+  // TASK-COS-001: an unverified send is ambiguous, so it stays quiet: no warning, no resend.
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'no unverified warning');
+  assert.equal(flow.state, 'ready', 'the composer row stays');
   assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, '', 'with an empty draft');
 });
 
@@ -1281,7 +1282,7 @@ function ccu6Deps(answer = { result: 'started' }) {
       if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
       posts.push({ path, body: JSON.parse(init.body) });
       if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
-      return { status: 200, json: async () => answer };
+      return { status: answer?.error ? 409 : 200, json: async () => answer };
     },
   };
   return { posts, confirms, deps };
@@ -1780,7 +1781,7 @@ test('the guide shows only without tickets and drafts and stays hidden after the
 
 // --- TASK-AIL-005: an unverified send offers its text back; the guide names pages as the bar does --
 
-test('TASK-AIL-005: a failed send offers the exact text back without sending; started or queued offers nothing', async () => {
+test('TASK-AIL-005, TASK-COS-001: a refused send gives the exact text back without sending; quiet results offer nothing', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const answers = [];
   const posts = [];
@@ -1791,6 +1792,7 @@ test('TASK-AIL-005: a failed send offers the exact text back without sending; st
       posts.push(JSON.parse(init.body));
       const next = answers.shift();
       if (next === 'fail') throw new Error('network');
+      if (next === 'refuse') return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'gone' } }) };
       return { status: 200, json: async () => ({ result: next }) };
     },
   };
@@ -1804,10 +1806,16 @@ test('TASK-AIL-005: a failed send offers the exact text back without sending; st
       findAll(flow.node, (n) => n.tag === 'textarea')[0].value = text;
       await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
     };
-    answers.push('fail');
-    await send('Bitte  prüfe\n<b>das</b>');
-    assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /Unbestätigt/);
-    assert.equal(flow.draft, '', 'the composer stays empty');
+    // TASK-COS-001: a refusal while the owner typed on keeps the later edit and offers the text back.
+    answers.push('refuse');
+    findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Bitte  prüfe\n<b>das</b>';
+    const tap = click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+    const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+    field.value = 'später';
+    for (const l of field.listeners.input ?? []) l({});
+    await tap;
+    assert.match(textOf(findAll(flow.node, hasCls('chat-reply-result'))[0]), /Nicht gesendet/);
+    assert.equal(flow.draft, 'später', 'the later edit is never overwritten');
     const [restore] = findAll(flow.node, hasCls('chat-reply-restore'));
     assert.equal(textOf(restore), 'Text wieder einsetzen');
     await click(restore);
@@ -1815,18 +1823,16 @@ test('TASK-AIL-005: a failed send offers the exact text back without sending; st
     assert.equal(flow.state, 'ready');
     assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, 'Bitte  prüfe\n<b>das</b>', 'the exact text');
     assert.equal(flow.kept, '');
-    for (const result of ['started', 'queued']) {
-      answers.push('unverified');
-      await send('again');
-      assert.equal(flow.kept, 'again');
+    for (const result of ['started', 'queued', 'unverified', 'fail']) {
       answers.push(result);
       await send('next');
       assert.equal(findAll(flow.node, hasCls('chat-reply-restore')).length, 0, `${result} offers nothing`);
-      assert.equal(flow.kept, '', `${result} drops the kept text`);
+      assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, `${result} shows no notice`);
+      assert.equal(flow.draft, '', `${result} leaves the field empty`);
     }
-    answers.push('unverified');
+    answers.push('refuse');
     await send('kept');
-    assert.equal(flow.kept, 'kept');
+    assert.equal(flow.draft, 'kept', 'a refusal with an untouched field puts the text back at once');
     const left = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
     assert.equal(left.kept, '', 'a page opened anew keeps nothing');
     assert.equal(findAll(left.node, hasCls('chat-reply-restore')).length, 0);
@@ -1965,7 +1971,7 @@ test('TASK-AIL-002: the Chat page reads every 3 s while the talk moves, then at 
 
 test('TASK-AIL-002: a finished send calls onSent so the Chat page reads at once', async () => {
   const src = (await import('node:fs')).readFileSync(new URL('../web/chat-reply.js', import.meta.url), 'utf8');
-  assert.match(src, /\{ refocus: false, blur: Boolean\(answer\?\.result\) \}\);\n\s*try \{ deps\.onSent\?\.\(\);/);
+  assert.match(src, /\n\s*hand\('onSent'\);\n\s*\} finally/);
   const view = (await import('node:fs')).readFileSync(new URL('../web/views/chat.js', import.meta.url), 'utf8');
   assert.match(view, /onSent: wake/);
 });
@@ -2118,7 +2124,7 @@ test('TASK-AIP-005: through the view, a return to the page brings a pinned reade
 
 // --- TASK-AIG-003: a send that never left says so; the composer is drawn at once ----------------
 
-test('TASK-AIG-003: a failed token step sends nothing and keeps the draft; a 401 asks for a login; a later failure stays unverified', async () => {
+test('TASK-AIG-003: a failed token step sends nothing and keeps the draft; a 401 asks for a login; a later failure stays quiet', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   let token = 'reject';
   let sendFails = false;
@@ -2161,8 +2167,9 @@ test('TASK-AIG-003: a failed token step sends nothing and keeps the draft; a 401
 
   token = 'ok'; sendFails = true;
   await send('posted text');
-  assert.match(result(), /Unbestätigt/);
-  assert.equal(flow.kept, 'posted text', 'a failure after the send request keeps the text');
+  // TASK-COS-001: a response lost after posting is ambiguous: quiet, not resent, not a failure.
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'no warning after posting');
+  assert.equal(flow.draft, '');
   assert.equal(posts.length, 1);
 });
 
@@ -2553,7 +2560,7 @@ test('TASK-CX3-001: a send answered queued is settled by the queued owner messag
   assert.deepEqual(panel.pending, []);
 });
 
-test('TASK-CPX-007: an unverified send is marked unconfirmed; a refused send adds nothing', () => {
+test('TASK-CPX-007, TASK-COS-001: an unverified send has only a subtle mark, no warning; a refused send adds nothing', () => {
   const panel = createChatPanel({ identity: chatIdentity, readCursor: 3 });
   panel.apply(cclSnapshot);
   panel.showPending({ text: 'vielleicht', result: 'unverified' });
@@ -2561,16 +2568,17 @@ test('TASK-CPX-007: an unverified send is marked unconfirmed; a refused send add
   const pending = findAll(panel.node, hasCls('chat-message-pending'));
   assert.equal(pending.length, 1);
   assert.ok(hasCls('is-unconfirmed')(pending[0]));
-  assert.match(textOf(pending[0]), /Unbestätigt/);
-  assert.deepEqual(panel.pending, [{ text: 'vielleicht', state: 'unconfirmed' }]);
+  assert.doesNotMatch(textOf(pending[0]), /Unbestätigt/);
+  assert.deepEqual(panel.pending.map(({ text, state }) => ({ text, state })), [{ text: 'vielleicht', state: 'unconfirmed' }]);
 });
 
-test('TASK-CPX-007: the reply flow hands started, queued and unverified texts to the transcript, never a refusal, and stores nothing', async () => {
+test('TASK-CPX-007, TASK-COS-001: the reply flow shows every tap at once, settles quiet results and drops a refusal, and stores nothing', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const answers = [];
   const handed = [];
   const deps = {
     confirm: () => true, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', onPending: (sent) => handed.push(sent),
+    onPendingSettle: (id, result) => handed.push({ settle: id, result }), onPendingDrop: (id) => handed.push({ drop: id }),
     fetch: async (path) => {
       if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
       const next = answers.shift();
@@ -2589,8 +2597,11 @@ test('TASK-CPX-007: the reply flow hands started, queued and unverified texts to
       await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
     };
     for (const answer of ['started', 'queued', 'fail', 'refused']) { answers.push(answer); await send('t-' + answer); }
-    assert.deepEqual(handed, [{ text: 't-started', result: 'started' }, { text: 't-queued', result: 'queued' },
-      { text: 't-fail', result: 'unverified' }]);
+    assert.deepEqual(handed, [
+      { id: 'attempt-1', text: 't-started', result: 'sending' }, { settle: 'attempt-1', result: 'started' },
+      { id: 'attempt-2', text: 't-queued', result: 'sending' }, { settle: 'attempt-2', result: 'queued' },
+      { id: 'attempt-3', text: 't-fail', result: 'sending' }, { settle: 'attempt-3', result: 'unverified' },
+      { id: 'attempt-4', text: 't-refused', result: 'sending' }, { drop: 'attempt-4' }]);
     assert.deepEqual(writes, [], 'no storage is written');
   } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
 });
@@ -2801,7 +2812,7 @@ test('TASK-CPY-001: after started the field is empty and blurred with no notice;
     assert.ok(blurred.includes(field), 'the field is blurred, so the keyboard closes');
     assert.ok(!focused.includes(field), 'and not refocused');
     assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'no notice above the row');
-    assert.deepEqual(pending, [{ text: 'Los.', result: 'started' }], 'the transcript gets the pending message');
+    assert.deepEqual(pending, [{ id: 'attempt-1', text: 'Los.', result: 'sending' }], 'the transcript gets the message at the tap');
 
     const refused = ccu6Deps({ error: { code: 'stale_target', message: 'nothing was sent' } });
     const again = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: refused.deps });
@@ -3535,10 +3546,17 @@ test('TASK-CCA-004: one frozen sender table drives the history sender check and 
   const messages = [];
   let cursor = 0;
   for (const sender of ['owner', 'input', 'agent', 'system']) for (const kind of kinds) messages.push({ cursor: ++cursor, sender, kind, text: 'x' });
-  messages.push({ cursor: ++cursor, sender: 'robot', text: 'x' }, { cursor: ++cursor, sender: '__proto__', text: 'x' }, { cursor: ++cursor, sender: 'toString', text: 'x' });
+  messages.push({ cursor: ++cursor, sender: 'robot', text: 'x' }, { cursor: ++cursor, sender: '__proto__', text: 'x' }, { cursor: ++cursor, sender: 'toString', text: 'x' }, { cursor: ++cursor, sender: 'constructor', text: 'x' }, { cursor: ++cursor, sender: 'hasOwnProperty', text: 'x' }, { cursor: ++cursor, sender: 'valueOf', text: 'x' });
   history.snapshot({ messages, cursor, older: null });
   assert.deepEqual(history.messages.filter((m) => m.kind).map((m) => m.sender + ':' + m.kind), ['owner:answer', 'agent:runtime', 'agent:question']);
   assert.equal(history.messages.length, 12, 'unknown senders are dropped');
+  for (const name of ['constructor', 'hasOwnProperty', 'valueOf', '__proto__', 'toString', 'robot']) assert.equal(senderOf(name), null);
+  assert.equal(chatSharesByline({ sender: 'constructor', time: 't' }, { sender: 'constructor', time: 't' }), false);
+});
+
+test('TASK-CWA-001: chat.js reads the sender table only through the guarded lookup', async () => {
+  const source = (await import('node:fs')).readFileSync(new URL('../web/chat.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /SENDERS\s*\[/);
 });
 
 test('TASK-CCA-004: a pending send settles on an owner row and not on an input row', () => {
@@ -3549,4 +3567,331 @@ test('TASK-CCA-004: a pending send settles on an owner row and not on an input r
   assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 1);
   panel.apply({ messages: [{ cursor: 1, sender: 'input', text: 'hallo' }, { cursor: 2, sender: 'owner', text: 'hallo' }], cursor: 2 });
   assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
+});
+
+test('TASK-CWA-002: one read-state module keeps keys, parser, write and listeners', async () => {
+  const rs = await import('../web/chat-read-state.js');
+  const viaChat = await import('../web/chat.js');
+  assert.equal(viaChat.readChatCursor, rs.readChatCursor);
+  assert.equal(viaChat.writeChatCursor, rs.writeChatCursor);
+  const id = { session: 'nogg orch/1', agent: 'claude', conversation: 'c:1' };
+  assert.equal(rs.chatCursorKey(id), 'nogging-console-chat:v1:nogg%20orch%2F1:claude:c%3A1');
+  assert.equal(rs.chatSeenKey(id), 'nogging-console-chat-seen:v1:nogg%20orch%2F1:claude:c%3A1');
+  const values = new Map([[rs.chatCursorKey(id), '42'], [rs.chatSeenKey(id), '7']]);
+  const storage = { getItem: (k) => values.has(k) ? values.get(k) : null, setItem: (k, v) => values.set(k, v) };
+  assert.equal(rs.readChatCursor(storage, id), 42);
+  assert.equal(rs.readChatSeen(storage, id), 7);
+  for (const bad of ['x', '-1', '01', '12345678901234567', '9999999999999999', '1.5', '']) {
+    values.set(rs.chatCursorKey(id), bad); values.set(rs.chatSeenKey(id), bad);
+    assert.equal(rs.readChatCursor(storage, id), null, bad);
+    assert.equal(rs.readChatSeen(storage, id), null, bad);
+  }
+  const calls = [];
+  const offA = rs.onChatRead(() => { calls.push('a'); throw new Error('boom'); });
+  const offB = rs.onChatRead((who) => calls.push(who.session));
+  assert.equal(rs.writeChatCursor(storage, id, 5), true);
+  assert.deepEqual(calls, ['a', 'nogg orch/1']);
+  assert.equal(values.get(rs.chatCursorKey(id)), '5');
+  offA(); offB();
+  const broken = { getItem() { throw new Error('r'); }, setItem() { throw new Error('w'); } };
+  assert.equal(rs.readChatCursor(broken, id), null);
+  assert.equal(rs.readChatSeen(broken, id), null);
+  assert.equal(rs.writeChatCursor(broken, id, 1), false);
+  assert.equal(calls.length, 2);
+  const { readFileSync } = await import('node:fs');
+  const unreadSource = readFileSync(new URL('../web/chat-unread.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(unreadSource, /from '\.\/chat\.js'/);
+});
+
+// TASK-CWA-003: the alignment module with fake frames and a controllable font promise.
+async function alignmentRig({ fonts = 'pending', supported = true } = {}) {
+  const { createChatAlignment } = await import('../web/chat-alignment.js');
+  let next = 1;
+  const queue = new Map();
+  const cancelled = [];
+  let settle;
+  let fail;
+  const ready = fonts === 'none' ? null : new Promise((resolve, reject) => { settle = resolve; fail = reject; });
+  let disposed = false;
+  const aligned = [];
+  const alignment = createChatAlignment({
+    align: () => aligned.push(true),
+    disposed: () => disposed,
+    frames: { request: (cb) => { const id = next++; queue.set(id, cb); return id; }, cancel: (id) => { cancelled.push(id); queue.delete(id); }, supported: () => supported },
+    fonts: () => ready,
+  });
+  const flush = () => { const run = [...queue.values()]; queue.clear(); for (const cb of run) cb(); };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  return { alignment, queue, cancelled, aligned, flush, tick, settle: () => settle(), fail: () => fail(new Error('x')), dispose: () => { disposed = true; } };
+}
+
+test('TASK-CWA-003: aligns after two frames, stays pending until fonts settle, then aligns once more', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.flush();
+  assert.equal(rig.aligned.length, 0);
+  rig.flush();
+  assert.equal(rig.aligned.length, 1);
+  assert.equal(rig.alignment.pending, true);
+  rig.settle(); await rig.tick();
+  rig.flush(); rig.flush();
+  assert.equal(rig.aligned.length, 2);
+  assert.equal(rig.alignment.pending, false);
+});
+
+test('TASK-CWA-003: a rejected font wait ends pending without a second alignment', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.flush(); rig.flush();
+  rig.fail(); await rig.tick();
+  assert.equal(rig.alignment.pending, false);
+  assert.equal(rig.queue.size, 0);
+  assert.equal(rig.aligned.length, 1);
+});
+
+test('TASK-CWA-003: without fonts the pair alone ends pending; without frame support nothing is scheduled', async () => {
+  const rig = await alignmentRig({ fonts: 'none' });
+  rig.alignment.start();
+  rig.flush(); rig.flush();
+  assert.equal(rig.aligned.length, 1);
+  assert.equal(rig.alignment.pending, false);
+  const none = await alignmentRig({ supported: false });
+  none.alignment.start();
+  assert.equal(none.queue.size, 0);
+  assert.equal(none.alignment.pending, false);
+});
+
+test('TASK-CWA-003: a second start makes the first one\'s frames and font wait do nothing', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  const stale = [...rig.queue.values()];
+  rig.alignment.start();
+  rig.queue.clear();
+  for (const cb of stale) cb();
+  assert.equal(rig.queue.size, 0);
+  rig.settle(); await rig.tick();
+  assert.equal(rig.queue.size, 0);
+  assert.equal(rig.aligned.length, 0);
+});
+
+test('TASK-CWA-003: cancel and dispose clear scheduled frames and stop a later font settle', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.flush();
+  const ids = [...rig.queue.keys()];
+  rig.alignment.cancel();
+  assert.deepEqual(rig.cancelled, ids);
+  assert.equal(rig.alignment.pending, false);
+  rig.settle(); await rig.tick();
+  assert.equal(rig.queue.size, 0);
+  const other = await alignmentRig();
+  other.alignment.start();
+  other.flush(); other.flush();
+  other.dispose();
+  other.settle(); await other.tick();
+  assert.equal(other.queue.size, 0);
+  assert.equal(other.aligned.length, 1);
+});
+
+test('TASK-CWA-003: a scroll intent cancels only when the reader is off the end', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.alignment.markIntent();
+  rig.alignment.scrolled(true);
+  assert.equal(rig.alignment.pending, true);
+  rig.alignment.scrolled(false);
+  assert.equal(rig.alignment.pending, true, 'the intent is spent by the earlier scroll');
+  rig.alignment.markIntent();
+  rig.alignment.scrolled(false);
+  assert.equal(rig.alignment.pending, false);
+  rig.alignment.markIntent();
+  rig.alignment.scrolled(false);
+  assert.equal(rig.alignment.pending, false);
+});
+
+// --- TASK-COS-001: optimistic send, quiet ambiguity, self-clearing definite failures, one-to-one settlement ---
+
+function cosDeps() {
+  const posts = [];
+  const events = [];
+  const timers = [];
+  let answer = null;
+  let token = 'ok';
+  const gates = [];
+  const deps = {
+    confirm: () => true, randomUUID: () => 'A1B2C3D4-0000-4000-8000-000000000001',
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); },
+    onPending: (sent) => { events.push({ show: sent.text, state: sent.result }); },
+    onPendingSettle: (id, result) => events.push({ settle: id, result }),
+    onPendingDrop: (id) => events.push({ drop: id }),
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') {
+        if (token === 'offline') throw new Error('offline');
+        return { status: 200, json: async () => ({ token: 't' }) };
+      }
+      posts.push(JSON.parse(init.body));
+      await new Promise((resolve) => gates.push(resolve));
+      if (answer === 'lost') throw new Error('connection reset');
+      if (typeof answer === 'number') return { status: answer, json: async () => ({ error: { code: 'upstream', message: 'gateway' } }) };
+      if (answer === 'noresult') return { status: 200, json: async () => ({}) };
+      if (answer === 'http') return { status: 500, json: async () => { throw new Error('not json'); } };
+      if (answer === 'gone') return { status: 404, json: async () => ({ error: { code: 'session_gone', message: 'the session ended' } }) };
+      if (answer === 'refused') return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'busy' } }) };
+      return { status: 200, json: async () => ({ result: answer }) };
+    },
+  };
+  const until = async (check) => { for (let i = 0; i < 50 && !check(); i += 1) await new Promise((r) => setImmediate(r)); };
+  return { deps, posts, events, timers, gates, until, answer: (value) => { answer = value; }, token: (value) => { token = value; } };
+}
+
+const cosField = (flow) => findAll(flow.node, (n) => n.tag === 'textarea')[0];
+const cosType = (flow, value) => { const field = cosField(flow); field.value = value; for (const l of field.listeners.input ?? []) l({}); };
+const cosTap = (flow) => { const [send] = findAll(flow.node, hasCls('chat-reply-send')); const done = []; for (const l of send.listeners.click ?? []) done.push(l({})); return Promise.all(done); };
+
+test('TASK-COS-001: a valid tap shows the message at once, before any answer; the field stays editable and blurred; a double tap posts nothing more', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const proto = FakeNode.prototype;
+  const blurred = [];
+  const saved = proto.blur;
+  proto.blur = function blur() { blurred.push(this); };
+  try {
+    const run = cosDeps();
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: run.deps });
+    cosType(flow, 'Sofort sichtbar');
+    const tap = cosTap(flow);
+    assert.deepEqual(run.events, [{ show: 'Sofort sichtbar', state: 'sending' }], 'shown before the token or send request answers');
+    assert.equal(cosField(flow).value, '', 'only the sent draft is cleared');
+    assert.ok(blurred.includes(cosField(flow)), 'the keyboard closes');
+    assert.equal(cosField(flow).getAttribute('disabled'), null, 'the field stays editable');
+    await run.until(() => run.posts.length === 1);
+    cosType(flow, 'später');
+    await cosTap(flow);
+    assert.equal(run.posts.length, 1, 'a second tap while one is in flight posts nothing');
+    assert.equal(run.events.length, 1, 'and shows nothing more');
+    run.answer('started');
+    run.gates.shift()();
+    await tap;
+    assert.equal(cosField(flow).value, 'später', 'an edit made during the flight survives the answer');
+    assert.equal(flow.draft, 'später');
+    assert.deepEqual(run.events.slice(1), [{ settle: 'attempt-1', result: 'started' }]);
+    assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, 'no sent notice');
+  } finally { proto.blur = saved; }
+});
+
+test('TASK-COS-001: accepted-unconfirmed, a lost response, a 5xx and a reply without a result stay quiet and are never resent', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  // Security review: a 5xx (a gateway may answer after delivery) or a reply without a result is ambiguous too.
+  for (const outcome of ['unverified', 'lost', 'http', 502, 503, 504, 'noresult']) {
+    const run = cosDeps();
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: run.deps });
+    run.answer(outcome);
+    cosType(flow, 'vielleicht');
+    const tap = cosTap(flow);
+    await run.until(() => run.gates.length === 1);
+    run.gates.shift()();
+    await tap;
+    assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, `${outcome}: no warning`);
+    assert.equal(findAll(flow.node, hasCls('chat-reply-restore')).length, 0, `${outcome}: no resend offer`);
+    assert.deepEqual(run.events.at(-1), { settle: 'attempt-1', result: 'unverified' });
+    assert.equal(cosField(flow).value, '');
+    await new Promise((r) => setImmediate(r));
+    assert.equal(run.posts.length, 1, `${outcome}: posted exactly once`);
+    assert.equal(run.timers.length, 0, `${outcome}: nothing scheduled, so no automatic retry`);
+  }
+});
+
+test('TASK-COS-001: a 4xx refusal, gone session and a pre-post failure drop the entry, keep the text and clear a compact notice', async () => {
+  const { createReplyFlow, NOTICE_CLEAR_MS } = await import('../web/chat-reply.js');
+  for (const outcome of ['refused', 'gone', 'offline']) {
+    const run = cosDeps();
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: run.deps });
+    if (outcome === 'offline') run.token('offline'); else run.answer(outcome);
+    cosType(flow, 'Text ' + outcome);
+    const tap = cosTap(flow);
+    if (outcome !== 'offline') { await run.until(() => run.gates.length === 1); run.gates.shift()(); }
+    await tap;
+    assert.deepEqual(run.events.at(-1), { drop: 'attempt-1' }, `${outcome}: the display-only entry goes`);
+    assert.equal(cosField(flow).value, 'Text ' + outcome, `${outcome}: the text is back in the empty field`);
+    const notices = findAll(flow.node, hasCls('chat-reply-result'));
+    assert.equal(notices.length, 1, `${outcome}: one compact notice`);
+    assert.equal(run.timers.length, 1);
+    assert.equal(run.timers[0].ms, NOTICE_CLEAR_MS);
+    run.timers[0].fn();
+    assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0, `${outcome}: the notice clears itself`);
+    assert.equal(cosField(flow).value, 'Text ' + outcome, `${outcome}: the text stays`);
+    assert.equal(run.posts.length, outcome === 'offline' ? 0 : 1, `${outcome}: never resent`);
+  }
+});
+
+test('TASK-COS-001: a stale notice timer never removes a newer notice', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const run = cosDeps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: run.deps });
+  run.token('offline');
+  await cosTap((cosType(flow, 'eins'), flow));
+  await cosTap(flow);
+  assert.equal(run.timers.length, 2);
+  run.timers[0].fn();
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'the newer notice stays until its own timer');
+  run.timers[1].fn();
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 0);
+});
+
+test('TASK-COS-001: new owner rows settle display-only entries one to one; old, agent and input rows never do', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 3 });
+  panel.apply({ ...cclSnapshot, messages: [...cclSnapshot.messages, { cursor: 4, sender: 'owner', text: 'gleich' }], cursor: 4 });
+  const a = panel.showPending({ text: 'gleich', result: 'sending' });
+  const b = panel.showPending({ text: 'gleich', result: 'sending' });
+  assert.notEqual(a, b, 'each attempt has its own identity');
+  panel.apply({ messages: [{ cursor: 4, sender: 'owner', text: 'gleich' }], cursor: 4 });
+  assert.equal(panel.pending.length, 2, 'a row known before the tap confirms nothing');
+  panel.apply({ messages: [{ cursor: 5, sender: 'agent', text: 'gleich' }, { cursor: 6, sender: 'input', text: 'gleich' }], cursor: 6 });
+  assert.equal(panel.pending.length, 2, 'agent and input rows confirm nothing');
+  const input = panel.messages.find((m) => m.cursor === 6);
+  assert.equal(input.sender, 'input', 'and keep their sender');
+  panel.apply({ messages: [{ cursor: 7, sender: 'owner', text: 'gleich' }], cursor: 7 });
+  assert.deepEqual(panel.pending.map((p) => p.id), [b], 'one new owner row settles exactly one entry, the oldest');
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 1, 'no duplicate is displayed');
+  panel.settleAttempt(a, 'started');
+  assert.deepEqual(panel.pending.map((p) => p.id), [b], 'a late answer for a settled entry brings nothing back');
+  panel.settleAttempt(b, 'unverified');
+  assert.equal(panel.pending[0].state, 'unconfirmed');
+  panel.dropAttempt(b);
+  assert.equal(panel.pending.length, 0);
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
+});
+
+test('TASK-COS-001: a disposed panel drops and refuses entries, and the Chat page binds each send to its own panel', async () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 3 });
+  panel.apply(cclSnapshot);
+  const id = panel.showPending({ text: 'weg', result: 'sending' });
+  panel.dispose();
+  assert.equal(panel.pending.length, 0);
+  assert.equal(panel.showPending({ text: 'später', result: 'sending' }), null);
+  panel.settleAttempt(id, 'started');
+  assert.equal(panel.pending.length, 0);
+  const view = (await import('node:fs')).readFileSync(new URL('../web/views/chat.js', import.meta.url), 'utf8');
+  assert.match(view, /const own = panel;/);
+  assert.match(view, /onPending: \(sent\) => own\.showPending\(sent\)/);
+  assert.doesNotMatch(view, /panel\?\.showPending/);
+});
+
+test('TASK-COS-001: an answered entry fades its mark after a bounded time and keeps its bubble', async () => {
+  const { PENDING_MARK_MS } = await import('../web/chat.js');
+  const timers = [];
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 3, later: (fn, ms) => timers.push({ fn, ms }) });
+  panel.apply(cclSnapshot);
+  const id = panel.showPending({ text: 'ruhig', result: 'sending' });
+  panel.settleAttempt(id, 'unverified');
+  assert.ok(hasCls('is-unconfirmed')(findAll(panel.node, hasCls('chat-message-pending'))[0]));
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, PENDING_MARK_MS);
+  timers[0].fn();
+  const [bubble] = findAll(panel.node, hasCls('chat-message-pending'));
+  assert.ok(bubble, 'the bubble stays');
+  assert.ok(!hasCls('is-unconfirmed')(bubble), 'the mark is gone');
+  assert.equal(findAll(bubble, hasCls('chat-message-state')).length, 0);
+  assert.match(textOf(bubble), /ruhig/);
+  panel.apply({ messages: [{ cursor: 9, sender: 'owner', text: 'ruhig' }], cursor: 9 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0, 'the transcript row still replaces it');
 });

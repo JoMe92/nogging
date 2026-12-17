@@ -234,13 +234,6 @@ and an unreadable store or receipt matches nothing, so a text is never shown
 as the owner's without a match. Machine-shaped rows stay `system`; the
 Orchestrator conversation, the unread read and the newest-agent-message cursor
 are unchanged.
-Digest replay limit: a digest match is not proof of authorship. A receipt
-counts as sent from the moment the send has `started`, even if delivery is
-never established, and the match binds only session, conversation and text
-digest, not one transcript occurrence. A later identical text, most likely a
-short one such as `ok`, in the same session and conversation can therefore be
-shown as `owner` although the owner did not send that row. `owner` is a display
-attribution, not authentication; nothing may grant authority on it.
 The sender rule decides on the text as it is shown: before the paste-tag skip,
 the injected prefixes and the harness-tag check, every adapter removes hidden
 characters (the one rule of `scripts/lib/hidden_chars.py`, keeping line feeds
@@ -248,6 +241,13 @@ and tabs), so a byte-order mark or zero-width character before `[nogg ` cannot
 make a delivery show as the owner's. The returned text is unchanged by this
 step; a row of only hidden characters yields nothing. Assistant rows are never
 reclassified.
+Digest replay limit: a digest match is not proof of authorship. A receipt
+counts as sent from the moment the send has `started`, even if delivery is
+never established, and the match binds only session, conversation and text
+digest, not one transcript occurrence. A later identical text, most likely a
+short one such as `ok`, in the same session and conversation can therefore be
+shown as `owner` although the owner did not send that row. `owner` is a display
+attribution, not authentication; nothing may grant authority on it.
 The record's runtime id and working directory must match the Claude project
 transcript or the Codex rollout header. The API does not infer a Codex id,
 change a session record or read a terminal pane. A missing or unsupported

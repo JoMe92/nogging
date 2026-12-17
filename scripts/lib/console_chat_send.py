@@ -11,6 +11,7 @@ never sends twice. An uncertain delivery is `unverified` and is never retried.
 """
 from __future__ import annotations
 
+import console_ids
 import hashlib
 import os
 import re
@@ -27,7 +28,7 @@ ROLE_AGENTS = ("claude", "codex", "pi")
 SEND_AGENTS = ROLE_AGENTS
 IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
 TEXT_MAX_BYTES = 4096
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SESSION_NAME = console_ids.SESSION_NAME
 CONVERSATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -47,10 +48,15 @@ def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def unify_line_endings(text: str) -> str:
+    """TASK-CCA-003: the one line-ending rule a receipt and the chat read share: CRLF and CR become LF."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def normal_digest(text: str) -> str:
     """TASK-CX5-003 (design Decision 3): the digest of the text as a transcript shows it: line
     endings unified, outer blank lines and spaces removed."""
-    return text_digest(text.replace("\r\n", "\n").replace("\r", "\n").strip())
+    return text_digest(unify_line_endings(text).strip())
 
 
 SENT_STATES = frozenset({"started", "queued", "unverified"})

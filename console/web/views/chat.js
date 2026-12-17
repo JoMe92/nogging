@@ -9,7 +9,8 @@
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
+import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
@@ -431,10 +432,14 @@ function renderConversation(container, name) {
         clear(dock);
         if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
         else {
+          const own = panel;
           const reply = createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
-            onPending: (sent) => panel?.showPending(sent),
+            // TASK-COS-001: bound to this session's panel, so a late answer never reaches another one.
+            onPending: (sent) => own.showPending(sent),
+            onPendingSettle: (id, result) => own.settleAttempt(id, result),
+            onPendingDrop: (id) => own.dropAttempt(id),
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
           } });

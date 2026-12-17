@@ -7,6 +7,10 @@ names that ID and the recorded working directory; nothing is searched, and any m
 This module receives the canonical session records from ``scripts/nogg`` and has no path back to
 its writer. It reads only the selected record's runtime transcript, never a pane, and returns a
 common message shape. The Console calls it through the versioned read-only ``nogg api`` boundary.
+
+Every adapter (Claude conversation, queued and answer rows, Codex, Pi) gets a row's sender from one
+entry point, ``adapter_message``. The receipt match (``sent_only``) is the only step after the
+adapter that can change a sender.
 """
 from __future__ import annotations
 
@@ -18,9 +22,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+import console_chat_send as cs
+import console_receipts as store
 import hidden_chars
+# TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
+from console_chat_send import IDENTITY_FIELD, SESSION_NAME
 
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_SNAPSHOT_MESSAGES = 100
@@ -47,7 +54,6 @@ PAGE_CHUNK_BYTES = 512 * 1024
 MAX_PAGE_SCAN_BYTES = 8 * 1024 * 1024
 PI_SESSION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CHAT_ROLES = frozenset({"orchestrator", "planning", "lead"})
-IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
 
 
 def eligible(record: Any) -> bool:
@@ -153,7 +159,7 @@ def safe_text_cut(value: Any, redact: Callable[[str], str],
     text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
     text = EMAIL.sub("***EMAIL***", text)
     # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
-    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
     encoded = text.encode("utf-8")
     if len(encoded) > MAX_MESSAGE_BYTES:
         cut, encoded = True, encoded[:MAX_MESSAGE_BYTES]
@@ -210,7 +216,7 @@ def _shown(text: str) -> str:
 
     Hidden characters (the one rule of ``hidden_chars``) are removed, keeping line feeds and tabs as
     the display does, so a character the reader cannot see cannot move a row to the owner."""
-    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
     return _BLANK_LOOKING.sub("", text)
 
 
@@ -305,6 +311,23 @@ def paste_sender(text: str, *, machine_flag: bool = False) -> str:
     return user_sender(text[pos:], machine_flag=machine_flag)
 
 
+def adapter_message(role: str, text: str, images: int, time: str | None, *,
+                    machine_flag: bool = False, paste: bool = False) -> dict | None:
+    """TASK-CCA-002 (design Decision 2): the one sender entry point of every adapter.
+
+    Returns ``None`` for an empty row, the agent for an assistant row and the sender rule's answer
+    for a user row. ``paste`` skips leading paste tags (Claude only); Codex and Pi do not."""
+    if not _shown(text).strip() and not images:
+        return None
+    if role != "user":
+        sender = "agent"
+    elif paste:
+        sender = paste_sender(text, machine_flag=machine_flag)
+    else:
+        sender = user_sender(text, machine_flag=machine_flag)
+    return _with_images({"sender": sender, "text": text, "time": time}, images)
+
+
 def _claude_queued(row: dict) -> dict | None:
     """TASK-CX3-001 (design Decision 1): a prompt the runtime queued during a turn is a user-role row.
 
@@ -316,10 +339,10 @@ def _claude_queued(row: dict) -> dict | None:
     if attachment.get("commandMode") != "prompt":
         return None
     text = unwrap_pastes(_content_text(attachment.get("prompt")))
-    if not _shown(text).strip():
-        return None
-    return {"sender": paste_sender(text), "text": text, "time": source_time(row.get("timestamp")),
-            "queued": True}
+    result = adapter_message("user", text, 0, source_time(row.get("timestamp")), paste=True)
+    if result is not None:
+        result["queued"] = True
+    return result
 
 
 # TASK-CX3-003 (design Decision 3): a runtime question dialog. Only the question tool block and the
@@ -435,20 +458,16 @@ def claude_message(row: Any) -> dict | None:
                     "question_id": question["question_id"]}
     elif not (row.get("isMeta") is True or row.get("isCompactSummary") is True):
         answer = _claude_answer(content)
-        if answer and user_sender(answer["text"]) == "owner":
+        said = answer and adapter_message("user", answer["text"], 0, time)
+        if said and said["sender"] == "owner":
             return {"sender": "owner", "text": answer["text"], "time": time, "kind": "answer",
                     "answer_to": answer["answer_to"]}
     text = _content_text(content)
     if role == "user":
         text = unwrap_pastes(text)
-    images = _image_count(content)
-    if not _shown(text).strip() and not images:
-        return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
-    result = {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
-              "time": source_time(row.get("timestamp"))}
-    _with_images(result, images)
-    if role == "assistant" and row.get("isApiErrorMessage") is True:
+    result = adapter_message(role, text, _image_count(content), time, machine_flag=flagged, paste=True)
+    if result is not None and role == "assistant" and row.get("isApiErrorMessage") is True:
         # TASK-CX5-002: Claude Code's own error (login expiry, usage limit) is a notice of the
         # runtime, not the agent's reply. The sender stays the agent so it is still announced.
         result["kind"] = "runtime"
@@ -466,12 +485,8 @@ def codex_message(row: Any) -> dict | None:
         role, content, extra = "user", payload.get("message"), payload.get("images")
     if role not in ("user", "assistant"):
         return None
-    text = _content_text(content)
-    images = _image_count(content, extra)
-    if not _shown(text).strip() and not images:
-        return None
-    return _with_images({"sender": user_sender(text) if role == "user" else "agent", "text": text,
-                         "time": source_time(row.get("timestamp"))}, images)
+    return adapter_message(role, _content_text(content), _image_count(content, extra),
+                           source_time(row.get("timestamp")))
 
 
 def pi_message(row: Any) -> dict | None:
@@ -481,12 +496,8 @@ def pi_message(row: Any) -> dict | None:
     role = message.get("role")
     if role not in ("user", "assistant"):
         return None
-    text = _content_text(message.get("content"))
-    images = _image_count(message.get("content"))
-    if not _shown(text).strip() and not images:
-        return None
-    return _with_images({"sender": user_sender(text) if role == "user" else "agent", "text": text,
-                         "time": source_time(row.get("timestamp"), message.get("timestamp"))}, images)
+    return adapter_message(role, _content_text(message.get("content")), _image_count(message.get("content")),
+                           source_time(row.get("timestamp"), message.get("timestamp")))
 
 
 def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
@@ -749,9 +760,10 @@ def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict)
     """TASK-CX5-003 (design Decision 3): in a Planner, Lead or specialist conversation, a row the
     sender rule calls the owner's stays the owner's only when its digest matches a receipt of a
     Console send to this session and conversation; any other gets the sender ``input``. The
-    receipts are read once, at the first such row, and an unreadable store matches nothing."""
-    import console_chat_send as cs
-    import console_receipts as store
+    receipts are read once, at the first such row, and an unreadable store matches nothing.
+
+    TASK-CCA-002: this wrapper is the only step after ``adapter_message`` that changes a sender; it
+    stays outside the adapter because it needs per-read state the unread read must not pay for."""
     found: list = []
 
     def digests() -> tuple:
@@ -810,7 +822,7 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
             adapter: Callable, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict:
     agent = record.get("agent") or "claude"
     identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
-                "conversation": record.get(IDENTITY_FIELD[agent])}
+                "conversation": cs.conversation_of(record)}
     if before is not None and before <= size:
         page, older = _page_before(fd, before, adapter, size)
         return {"page": True, "identity": identity, "before": before, "older": older,
@@ -963,7 +975,7 @@ def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Ca
     for record in chosen[:max(0, limit)]:
         agent = record.get("agent") or "claude"
         identity = {"session": record["name"], "agent": agent, "role": record.get("role") or "lead",
-                    "conversation": record.get(IDENTITY_FIELD[agent])}
+                    "conversation": cs.conversation_of(record)}
         if not (isinstance(identity["conversation"], str) and PI_SESSION_ID.fullmatch(identity["conversation"])):
             identity["conversation"] = None
         newest = None

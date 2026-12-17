@@ -4,8 +4,9 @@ import { el, clear } from './dom.js';
 import { button } from './components.js';
 import { message as msg, DEFAULT_LOCALE } from './messages.js';
 import { renderChatMarkdown } from './chat-markdown.js';
-import { createChatHistory, MAX_RECOVERY_PAGES, SENDERS, sourceTime } from './chat-history.js';
+import { createChatHistory, MAX_RECOVERY_PAGES, senderOf, sourceTime } from './chat-history.js';
 import { cleanHidden } from './hidden-chars.js';
+import { createChatAlignment } from './chat-alignment.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
 
@@ -70,40 +71,14 @@ export function replyAllowed(identity) {
   return runtime && typeof identity?.conversation === 'string' && identity.conversation !== '';
 }
 
-export function chatCursorKey(identity) {
-  return 'nogging-console-chat:v1:' + encodeURIComponent(identity.session) + ':' + identity.agent + ':' + encodeURIComponent(identity.conversation);
-}
-
-export function readChatCursor(storage, identity) {
-  try {
-    const raw = storage?.getItem(chatCursorKey(identity));
-    if (raw === null || raw === undefined || !/^(0|[1-9][0-9]{0,15})$/.test(raw)) return null;
-    const value = Number(raw);
-    return Number.isSafeInteger(value) ? value : null;
-  } catch { return null; }
-}
-
-// TASK-CX3-004: who wants to know that this device read a conversation further (the unread marks).
-const readListeners = new Set();
-export function onChatRead(listener) {
-  readListeners.add(listener);
-  return () => readListeners.delete(listener);
-}
-
-export function writeChatCursor(storage, identity, cursor) {
-  if (!Number.isSafeInteger(cursor) || cursor < 0) return false;
-  try { storage?.setItem(chatCursorKey(identity), String(cursor)); }
-  catch { return false; }
-  for (const listener of [...readListeners]) { try { listener(identity); } catch { /* a mark is never worth a failed read */ } }
-  return true;
-}
+export { chatCursorKey, onChatRead, readChatCursor, writeChatCursor } from './chat-read-state.js';
 
 export function chatAtBottom(node, slack = 3) {
   return node.scrollTop + node.clientHeight >= node.scrollHeight - slack;
 }
 
 function senderName(sender, agent) {
-  const label = SENDERS[sender]?.label;
+  const label = senderOf(sender)?.label;
   return label ? msg(label) : agentName(agent);
 }
 
@@ -173,7 +148,7 @@ function byline(record, agent, clock) {
   const shown = time ? formatChatShortTime(time, clock) : null;
   const full = shown ? formatChatTime(time, clock) : null;
   return el('p', { class: 'chat-message-meta' },
-    el('span', { class: 'chat-message-sender', ...(SENDERS[record.sender]?.hint ? { title: msg(SENDERS[record.sender].hint) } : {}) },
+    el('span', { class: 'chat-message-sender', ...(senderOf(record.sender)?.hint ? { title: msg(senderOf(record.sender).hint) } : {}) },
       senderName(record.sender, agent)),
     shown ? el('time', { class: 'chat-message-time', datetime: time, 'aria-label': full ?? shown, title: full ?? shown }, shown)
       : el('span', { class: 'chat-message-time is-unavailable' }, msg('chat.timeUnavailable')));
@@ -181,7 +156,7 @@ function byline(record, agent, clock) {
 
 /** Whether `message` follows `previous` from the same sender within five minutes and so shares its byline. */
 export function chatSharesByline(previous, message) {
-  if (!previous || previous.sender !== message.sender || !SENDERS[message.sender]?.sharesByline) return false;
+  if (!previous || previous.sender !== message.sender || !senderOf(message.sender)?.sharesByline) return false;
   const a = Date.parse(sourceTime(previous.time) ?? '');
   const b = Date.parse(sourceTime(message.time) ?? '');
   return Number.isFinite(a) && Number.isFinite(b) && b >= a && b - a < GROUP_MS;
@@ -235,13 +210,18 @@ function firstOf(data) {
   return first;
 }
 
-const countsAsUnread = (message, cursor) => SENDERS[message.sender]?.unread && message.cursor > (cursor ?? 0);
+const countsAsUnread = (message, cursor) => senderOf(message.sender)?.unread && message.cursor > (cursor ?? 0);
+
+/** How long an answered entry keeps its mark before it fades (the bubble stays). */
+export const PENDING_MARK_MS = 20000;
 
 /** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
 function pendingNode(sent) {
+  // TASK-COS-001: an ambiguous send carries only a subtle mark, never warning text.
+  // A faded entry keeps its bubble without any mark.
   return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
     el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
-      el('span', { class: 'chat-message-state' }, msg(sent.state === 'unconfirmed' ? 'chat.unconfirmed' : 'chat.pending'))),
+      sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
     renderChatMarkdown(sent.text));
 }
 
@@ -337,17 +317,12 @@ export function createWorkingLine() {
 const READER_SCROLL_MS = 1000;
 
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null, clock = {}, canReply = false }) {
+  loadPage = null, clock = {}, canReply = false, later = (fn, ms) => globalThis.setTimeout(fn, ms) }) {
   let cursor = readCursor;
   let latest = null;
   let loaded = false;
   let paging = false;
   let disposed = false;
-  let alignmentPending = false;
-  let scrollIntent = false;
-  let alignmentGeneration = 0;
-  const alignmentFrames = new Set();
-  let fontWait = null;
   // TASK-CPX-002: read means seen. `seen` holds the cursors of messages that have been fully inside
   // the pane; `dividerAfter` keeps the unread divider where it was at the open while the reader reads.
   const seen = new Set();
@@ -433,7 +408,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     let reached = cursor ?? 0;
     for (const message of history.messages) {
       if (message.cursor <= reached) continue;
-      if (SENDERS[message.sender]?.unread && !seen.has(message.cursor)) break;
+      if (senderOf(message.sender)?.unread && !seen.has(message.cursor)) break;
       reached = message.cursor;
     }
     return reached;
@@ -497,63 +472,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.scrollTop = scrollEnd();
   }
 
-  function cancelAlignment() {
-    alignmentGeneration += 1;
-    alignmentPending = false;
-    scrollIntent = false;
-    for (const frame of alignmentFrames) globalThis.cancelAnimationFrame?.(frame);
-    alignmentFrames.clear();
-    if (fontWait) fontWait.cancelled = true;
-    fontWait = null;
-  }
-
-  function scheduleAlignmentFrame(generation, callback) {
-    const frame = globalThis.requestAnimationFrame(() => {
-      alignmentFrames.delete(frame);
-      if (!disposed && alignmentPending && generation === alignmentGeneration) callback();
-    });
-    alignmentFrames.add(frame);
-  }
-
-  function scheduleAlignmentPair(generation, done) {
-    scheduleAlignmentFrame(generation, () => scheduleAlignmentFrame(generation, () => {
-      if (disposed || generation !== alignmentGeneration || !alignmentPending) return;
-      alignLatest();
-      done();
-    }));
-  }
-
-  function alignAfterLayout() {
-    if (typeof globalThis.requestAnimationFrame !== 'function' || disposed) return;
-    const generation = ++alignmentGeneration;
-    alignmentPending = true;
-    // The pane can acquire its final scroll height when the web font finishes loading, after the
-    // first pair of frames. A generation token cancels its effect on teardown or reader movement.
-    const ready = globalThis.document?.fonts?.ready;
-    const waitsForFonts = Boolean(ready && typeof ready.then === 'function');
-    let firstPairDone = false;
-    let fontsSettled = !waitsForFonts;
-    const validWait = (wait) => !disposed && !wait.cancelled && fontWait === wait && generation === alignmentGeneration;
-    if (waitsForFonts) {
-      const wait = { cancelled: false };
-      fontWait = wait;
-      Promise.resolve(ready).then(() => {
-        if (!validWait(wait)) return;
-        fontWait = null;
-        fontsSettled = true;
-        if (firstPairDone) scheduleAlignmentPair(generation, () => { alignmentPending = false; });
-      }, () => {
-        if (!validWait(wait)) return;
-        fontWait = null;
-        fontsSettled = true;
-        if (firstPairDone) alignmentPending = false;
-      });
-    }
-    scheduleAlignmentPair(generation, () => {
-      firstPairDone = true;
-      if (fontsSettled) alignmentPending = false;
-    });
-  }
+  const alignment = createChatAlignment({ align: alignLatest, disposed: () => disposed });
 
   function findMessage(at) {
     return listChildren().find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
@@ -648,7 +567,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
         marked = true;
         previous = null;
       }
-      if (SENDERS[message.sender]?.folds) {
+      if (senderOf(message.sender)?.folds) {
         const open = expanded.has(message.cursor);
         add(`system:${message.cursor}:${open}`, () => systemNode(message, open, toggleSystem));
       } else {
@@ -661,7 +580,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       previous = message;
     }
     while (gapIndex < gaps.length) gapNode(gaps[gapIndex++]);
-    pendings.forEach((sent, at) => add(`pending:${at}:${sent.state}:${sent.text}`, () => pendingNode(sent)));
+    pendings.forEach((sent) => add(`pending:${sent.id}:${sent.state}`, () => pendingNode(sent)));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && !pendings.length && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
@@ -677,14 +596,21 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let painted = null;
   /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
   const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor, first?.cursor ?? null,
-    pendings.map((p) => p.state)]);
+    pendings.map((p) => [p.id, p.state])]);
 
-  /** Drop the first pending message for each newly read owner message with the same text. */
+  /**
+   * TASK-COS-001: each newly read owner row replaces at most one display-only entry: the oldest one
+   * with the same text whose attempt began before the row was read (its transcript baseline). A row
+   * already known at the tap, or an agent, input or system row, never settles one; sender
+   * classification and receipts are untouched. Known limit: the baseline is the newest row this
+   * panel had read, so an identical owner text sent elsewhere and not yet read can settle an entry
+   * early; that only changes what is shown, never what is sent or attributed.
+   */
   function settlePending(fresh) {
     for (const message of fresh) {
-      if (!SENDERS[message.sender]?.settlesPending) continue;
+      if (!senderOf(message.sender)?.settlesPending) continue;
       const text = safeChatText(message.text).trim();
-      const at = pendings.findIndex((p) => p.text === text);
+      const at = pendings.findIndex((p) => p.text === text && message.cursor > p.baseline);
       if (at >= 0) pendings = pendings.filter((_, i) => i !== at);
     }
   }
@@ -695,12 +621,20 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else pane.scrollTop = top;
   }
 
-  /** TASK-CPX-007: show a sent text at the end as a pending owner message and scroll to it. */
-  function showPending({ text, result } = {}) {
+  const pendingState = (result) => (result === 'unverified' ? 'unconfirmed' : 'pending');
+  let nextPending = 0;
+
+  /**
+   * TASK-CPX-007, TASK-COS-001: show a sent text at the end as the owner's display-only message and
+   * scroll to it. `result` is `sending` at the tap, before any answer. Returns the entry's local id.
+   */
+  function showPending({ id, text, result } = {}) {
     const clean = safeChatText(text).trim();
-    if (!clean || !['started', 'queued', 'unverified'].includes(result)) return;
-    pendings.push({ text: clean, state: result === 'unverified' ? 'unconfirmed' : 'pending' });
-    cancelAlignment();
+    if (disposed || !clean || !['sending', 'started', 'queued', 'unverified'].includes(result)) return null;
+    const key = id ?? `local-${++nextPending}`;
+    if (pendings.some((p) => p.id === key)) return key;
+    pendings.push({ id: key, text: clean, state: pendingState(result), baseline: history.messages.at(-1)?.cursor ?? -1 });
+    alignment.cancel();
     pinned = true;
     paint();
     painted = shown();
@@ -711,6 +645,31 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     try { pane.scrollIntoView?.({ block: 'end' }); } catch { /* best effort */ }
     readSeen();
     syncLatest();
+    return key;
+  }
+
+  /** TASK-COS-001: an answer for one attempt; an entry the transcript already replaced stays gone. */
+  function settleAttempt(id, result) {
+    const entry = pendings.find((p) => p.id === id);
+    if (disposed || !entry || !['started', 'queued', 'unverified'].includes(result)) return;
+    entry.state = pendingState(result);
+    const view = shown();
+    if (view !== painted) { paint(); painted = view; }
+    // The mark fades after a bounded time even without a transcript row; the bubble stays.
+    later(() => {
+      if (disposed || !pendings.includes(entry)) return;
+      entry.state = 'faded';
+      const faded = shown();
+      if (faded !== painted) { paint(); painted = faded; }
+    }, PENDING_MARK_MS);
+  }
+
+  /** TASK-COS-001: a definite failure removes that attempt's display-only entry. */
+  function dropAttempt(id) {
+    if (disposed || !pendings.some((p) => p.id === id)) return;
+    pendings = pendings.filter((p) => p.id !== id);
+    paint();
+    painted = shown();
   }
 
   function apply(data) {
@@ -736,7 +695,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!loaded) {
       pinned = true;
       alignLatest();
-      alignAfterLayout();
+      alignment.start();
       loaded = true;
       onRead(cursor);
     } else if (pinned && messages.length !== known) {
@@ -744,7 +703,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       follow(scrollEnd());
       readSeen();
     } else if (pinned) {
-      if (!alignmentPending) pane.scrollTop = scrollEnd();
+      if (!alignment.pending) pane.scrollTop = scrollEnd();
     } else {
       pane.scrollTop = before;
     }
@@ -808,8 +767,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   }
 
   const onPaneScroll = () => {
-    if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
-    scrollIntent = false;
+    alignment.scrolled(chatAtBottom(pane));
     // Programmatic scrolls never unpin; only the reader's own scroll ending above the end does.
     if (chatAtBottom(pane)) pinned = true;
     else if (readerScrolling()) pinned = false;
@@ -817,7 +775,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     readSeen();
     syncLatest();
   };
-  const onScrollIntent = () => { readerAt = Date.now(); if (alignmentPending) scrollIntent = true; };
+  const onScrollIntent = () => { readerAt = Date.now(); alignment.markIntent(); };
   const onPaneKeyDown = (event) => {
     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) onScrollIntent();
   };
@@ -842,7 +800,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   function dispose() {
     if (disposed) return;
     disposed = true;
-    cancelAlignment();
+    pendings = []; // TASK-COS-001: no display-only entry outlives its session's panel
+    alignment.cancel();
     pane.removeEventListener?.('scroll', onPaneScroll);
     pane.removeEventListener?.('wheel', onScrollIntent);
     pane.removeEventListener?.('touchmove', onScrollIntent);
@@ -851,7 +810,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, showPending, foreground, get pinned() { return pinned; }, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }

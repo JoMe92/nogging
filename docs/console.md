@@ -301,17 +301,17 @@ and first line; a tap expands the full text, so nothing is hidden for good. It i
 the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
 own row is never reclassified.
 
+In a Planner, Lead or specialist conversation a text is **Du** only when this Console sent it to
+that session; a kickoff, an Orchestrator brief or a dispatcher note shows as **Eingabe**, described
+as not sent from this Console, in a neutral bubble. The Orchestrator conversation keeps the rule
+above, because the owner also types there at the terminal.
+
 **Du is not proof of authorship.** In a Planner, Lead or specialist chat a user row shows as
 **Du** when its text matches the digest of a Console send receipt for that session and
 conversation. A receipt counts once the send has *started*, even if delivery was never
 established, and the match compares only the text's digest. So a later identical short text in the
 same session and conversation (for example "ok" typed by someone else, or a replayed message) can
 also show as **Du**. Treat the label as a display hint; see `docs/console-api.md` for the rule.
-
-In a Planner, Lead or specialist conversation a text is **Du** only when this Console sent it to
-that session; a kickoff, an Orchestrator brief or a dispatcher note shows as **Eingabe**, described
-as not sent from this Console, in a neutral bubble. The Orchestrator conversation keeps the rule
-above, because the owner also types there at the terminal.
 
 ### Markdown and copying code
 
@@ -435,27 +435,28 @@ composer, and no other page (a session detail, the planner chat) has one.
    send is the text in the field. While a send is in flight a second tap posts nothing. Only
    that tap posts `POST /api/v1/planner/chat-send/<session>` with a fresh idempotency key, the text, `confirmed: true` and the transcript's agent and
    conversation.
-4. The result is one of **Delivered** (`started`: the agent acknowledged it), **Queued**
-   (`queued`: Codex took it into its queue) — both shown only by the pending message in the
-   transcript, with no notice above the row — or **Unverified** (`unverified`: the transport could
-   not confirm it). An unverified message is **never retried**; read the transcript before you
-   write again. The composer stays empty, but an unverified result offers **Text wieder
-   einsetzen** (*Put the text back*), which puts the exact unsent text back into the composer
-   without sending it. That text lives in the page's memory only, like the draft: it is never
-   written to storage and is dropped when you leave the page or a later send ends delivered or
-   queued. A refusal is shown once with its reason, keeps the text in the field and is not retried; the next
-   message needs its own send tap again.
-   A send that failed before it left — the phone is offline, or the Console did not hand out the
-   form token — reads **Nothing was sent** and keeps the draft in the composer; nothing is kept for
-   *Put the text back*. When the login has ended there, the login notice is shown instead. Only a
-   failure after the send request was made reads **Unverified**. The composer is drawn at once;
-   the dictation control appears when its status arrives.
-5. A delivered, queued or unverified send also puts the text at the **end of the transcript** as
-   your message, marked **Wird gesendet** (*Sending*), and scrolls there even when you were reading
-   further up. The next read that brings your message with the same text replaces it, so it shows
-   once. After an unverified send it is marked **Unbestätigt** (*Unconfirmed*), next to the
-   result's **Text wieder einsetzen**. A refusal adds nothing. This pending message lives in the
-   page's memory only: it is never written to storage and is gone when you leave the page.
+4. The tap puts the text at the **end of the transcript** at once, as your message marked
+   **Wird gesendet** (*Sending*), before the Console answers, and scrolls there even when you were
+   reading further up. Only the sent text leaves the field; the field stays
+   editable, lets go of the focus so the phone keyboard closes, and keeps whatever you type
+   meanwhile. There is no "sent" notice. The marker is display only: it does not say the message
+   arrived, it writes no receipt and it never changes who a transcript row is attributed to.
+5. The result is **Delivered** (`started`), **Queued** (`queued`) or **Unverified** (`unverified`:
+   the transport could not confirm it, the answer was lost after the request left, or the Console
+   answered with a server error such as a gateway 502, 503 or 504, which can come after delivery).
+   All three stay quiet: no notice, no resend offer, and nothing is **ever sent again**
+   automatically; an unverified message only carries a subtle mark, which fades after about
+   twenty seconds while the message itself stays. The next read that brings a *new* message of yours with the same
+   text replaces one waiting message, so it shows once; a row that was already there before the
+   tap, or an agent or input row, never does. Leaving the page or switching the conversation drops
+   waiting messages; they are never written to storage.
+6. A **definite failure** — a refusal with its reason (a 4xx answer), a session that is gone, or a step that failed
+   before the send left (offline, no form token: **Nothing was sent**; an ended login shows the
+   login notice) — removes the waiting message and shows one compact notice that clears itself
+   after a few seconds. The text goes back into the field when it is empty; when you have typed
+   something new meanwhile, your new text stays and **Text wieder einsetzen** (*Put the text back*)
+   offers the exact unsent text without sending it. A retry is always a new tap of your own.
+   The composer is drawn at once; the dictation control appears when its status arrives.
 
 **A question the agent asked in a dialog.** When an agent opens a runtime question dialog (Claude's
 `AskUserQuestion`), the transcript shows it as one agent message marked **Frage** (*Question*): each

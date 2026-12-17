@@ -31,7 +31,7 @@ export const SENDERS = Object.freeze({
   agent: entry({ label: null, hint: null, folds: false, unread: true, sharesByline: true, kinds: ['question', 'runtime'], settlesPending: false }),
   system: entry({ label: null, hint: null, folds: true, unread: false, sharesByline: false, kinds: [], settlesPending: false }),
 });
-const senderOf = (sender) => (Object.hasOwn(SENDERS, sender) ? SENDERS[sender] : null);
+export const senderOf = (sender) => (Object.hasOwn(SENDERS, sender) ? SENDERS[sender] : null);
 
 function clean(item, safeText) {
   if (!item || !whole(item.cursor) || !senderOf(item.sender)) return null;

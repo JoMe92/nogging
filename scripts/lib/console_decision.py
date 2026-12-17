@@ -17,6 +17,7 @@ receipt holds digests and transport evidence, never the text.
 """
 from __future__ import annotations
 
+import console_ids
 import hashlib
 import json
 import re
@@ -44,8 +45,8 @@ STATES = ("pending", "queued", "started", "unknown")
 SHOWN_STATES = ("queued", "started", "unknown", "resolved")
 OBSERVATION = re.compile(r"^[0-9a-f]{24}$")
 INSTANCE = re.compile(r"^[0-9a-f]{16}$")
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+SESSION_NAME = console_ids.SESSION_NAME
+BEAD_ID = console_ids.BEAD_ID
 # `1. a 2. b`, `(1) a (2) b`, `A) a B) b`: a marker at the start or after a space.
 TOKEN = re.compile(r"^[a-z_]{1,40}$")
 _MARKER = re.compile(r"(?:(?<=\s)|^)\(?([1-9]|[A-D])[).:](?=\s)")
