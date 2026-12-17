@@ -25,6 +25,8 @@ import console_chat_questions as cq
 import console_chat_send as cs
 # TASK-AJD-001: inline-image data removal lives in its own module; re-exported here.
 from console_chat_images import strip_image_data
+# TASK-AJF-001: line decoding and queued-repeat removal live in their own module; re-exported here.
+from console_chat_lines import drop_repeats, parse_lines
 # TASK-AJE-001: the sender and paste classification lives in its own module; re-exported here.
 from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIXES, _PASTE_OPEN,
                                  _PASTE_TAG, _only_harness_tags, _shown, paste_sender,
@@ -326,58 +328,10 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
            pair: bool = True, images: bool = True) -> list[dict]:
     """The messages of the complete lines in ``raw``; with ``images``, a line above the line bound
-    is parsed when it fits after its image data is dropped (TASK-CX5-004)."""
-    limit = MAX_IMAGE_LINE_BYTES if images else MAX_LINE_BYTES
-    result = []
-    offset = 0
-    while offset < len(raw):
-        newline = raw.find(b"\n", offset)
-        if newline < 0 and drop_partial:
-            break
-        end = len(raw) if newline < 0 else newline
-        line_end = len(raw) if newline < 0 else newline + 1
-        line = raw[offset:end]
-        absolute_end = start + line_end
-        offset = line_end
-        if not line or len(line) > limit:
-            continue
-        if len(line) > MAX_LINE_BYTES:
-            line = strip_image_data(line)
-            if len(line) > MAX_LINE_BYTES:
-                continue
-        try:
-            row = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        message = adapter(row)
-        if message:
-            result.append({"cursor": absolute_end, **message})
+    is parsed when it fits after its image data is dropped (TASK-CX5-004, TASK-AJF-001)."""
+    result = parse_lines(raw, start, adapter, line_limit=MAX_LINE_BYTES,
+                         image_line_limit=MAX_IMAGE_LINE_BYTES, drop_partial=drop_partial, images=images)
     return pair_questions(drop_repeats(result)) if pair else result
-
-
-def drop_repeats(messages: list[dict], *boundaries: int | None) -> list[dict]:
-    """TASK-CX3-001: a queued row and the user-role row that repeats it show once, at the queued cursor.
-
-    Only the next user-role row after queued rows with the same sender and text is a repeat, so no
-    sender can be swapped. A ``boundary`` splits what a newer read shows (above it) from what this or an
-    older read shows: a repeat above it with its queued row at or below shows, and the queued row is
-    the one left out."""
-    pending: list[int] = []
-    dropped: set[int] = set()
-    for index, message in enumerate(messages):
-        if message.get("queued"):
-            pending.append(index)
-        elif message["sender"] != "agent":
-            match = next((i for i in pending if (messages[i]["sender"], messages[i]["text"])
-                          == (message["sender"], message["text"])), None)
-            pending = []
-            if match is not None:
-                if any(b is not None and messages[match]["cursor"] <= b < message["cursor"] for b in boundaries):
-                    dropped.add(match)
-                else:
-                    dropped.add(index)
-    return [{key: value for key, value in message.items() if key != "queued"}
-            for index, message in enumerate(messages) if index not in dropped]
 
 
 def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
