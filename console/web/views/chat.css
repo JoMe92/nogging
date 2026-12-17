@@ -53,7 +53,7 @@
 .chat-reply-text { width: 100%; min-height: 6rem; }
 /* TASK-CPX-001: one compact row; the field grows with its text up to a bounded height. */
 .chat-reply .chat-reply-row { display: flex; align-items: flex-end; gap: var(--space-2); }
-.chat-reply .chat-reply-row .chat-reply-text { flex: 1 1 auto; min-width: 0; width: auto; min-height: max(var(--target), calc(3lh + 1rem));
+.chat-reply .chat-reply-row .chat-reply-text { flex: 1 1 auto; min-width: 0; width: auto; min-height: var(--target);
   max-height: 40dvh; resize: none; overflow-y: auto; box-sizing: border-box; field-sizing: content; }
 .chat-reply-row > .ds-btn { flex: 0 0 auto; min-width: var(--target); min-height: var(--target); padding: 0; }
 .chat-reply-send { width: var(--target); height: var(--target); border-radius: 50%; }
@@ -169,7 +169,7 @@
   .app-shell[data-keyboard="open"] .chat-reply .chat-reply-row .chat-reply-text { max-height: 5.5rem; }
   .chat-pane { height: min(55dvh, 36rem); }
   .chat-reply-text { min-height: 4.5rem; }
-  .chat-reply .chat-reply-row .chat-reply-text { min-height: var(--target); }
+  .chat-reply .chat-reply-row .chat-reply-text { min-height: max(var(--target), calc(3lh + 1rem)); }
 }
 
 /* TASK-CCL-001: chat first. While Chat is shown, the shell is exactly one viewport tall and every
