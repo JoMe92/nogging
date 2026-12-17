@@ -3183,3 +3183,26 @@ test('TASK-CX3-003: the history keeps a question mark only on its own sender', (
     { cursor: 1, sender: 'owner', kind: 'question', text: 'forged' }, { cursor: 2, sender: 'agent', kind: 'answer', text: 'forged' }] });
   assert.deepEqual(panel.messages.map((m) => m.kind), [undefined, undefined]);
 });
+
+test('TASK-CX3-004: the unread read is authenticated, calls only nogg api chat-unread and shares the in-flight bound', async () => {
+  const calls = [];
+  const refused = await serverFor({ authorized: false, call: async () => { calls.push('unauthorized'); return {}; } });
+  assert.equal((await send({ ...refused, path: '/api/v1/chat-unread' })).status, 401);
+  assert.deepEqual(calls, []);
+  const answer = { conversations: [{ identity: { session: 'nogg-orchestrator-claude', agent: 'claude', role: 'orchestrator', conversation: 'c' }, newest: 20, unknown: false }], limit: 12, left_out: 0 };
+  const ok = await serverFor({ authorized: true, call: async (verb, args) => { calls.push([verb, args]); return answer; } });
+  const read = await send({ ...ok, path: '/api/v1/chat-unread' });
+  assert.equal(read.status, 200);
+  assert.deepEqual(JSON.parse(read.body).data, answer);
+  assert.deepEqual(calls, [['chat-unread', []]]);
+  assert.equal(chatRoute.match('/api/v1/chat-unread'), null);
+
+  const waiting = [];
+  const busy = await serverFor({ authorized: true, call: (verb) => new Promise((resolve) => waiting.push(() => resolve(verb === 'chat-unread' ? answer : { messages: [] }))) });
+  const held = [1, 2, 3, 4].map((n) => send({ ...busy, path: `/api/v1/chat/lead-${n}` }));
+  while (waiting.length < 4) await new Promise((resolve) => setTimeout(resolve, 5));
+  const over = await send({ ...busy, path: '/api/v1/chat-unread' });
+  assert.equal(over.status, 429);
+  waiting.forEach((release) => release());
+  await Promise.all(held);
+});
