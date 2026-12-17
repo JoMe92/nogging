@@ -191,6 +191,12 @@ is at most 12 KiB, has only sender, text, cursor and time, and excludes tool
 records. time is the source timestamp the transcript row recorded (Claude and
 Codex row timestamp, Pi entry or message timestamp) as UTC ISO 8601 with
 milliseconds, or null when the row has none usable; it is never guessed.
+A message Claude queued while the agent was working (a `queued_command`
+attachment row in prompt mode) is read as a user-role row at its own cursor and
+gets the same sender rule: the owner's text shows as owner, a Nogging delivery
+or harness notification as system. A queued slash command or shell escape is
+not a message, and a later user row repeating the queued text in the same read
+is shown once.
 The record's runtime id and working directory must match the Claude project
 transcript or the Codex rollout header. The API does not infer a Codex id,
 change a session record or read a terminal pane. A missing or unsupported

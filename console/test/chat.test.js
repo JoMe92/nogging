@@ -2502,6 +2502,16 @@ test('TASK-CPX-007: a started send while reading above adds a pending owner mess
   } finally { restore(); }
 });
 
+test('TASK-CX3-001: a send answered queued is settled by the queued owner message', () => {
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 3 });
+  panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(3, 'm3'), messages: cpxMessages(1, 3), cursor: 3, floor: 1, truncated: false });
+  panel.showPending({ text: 'während der Arbeit', result: 'queued' });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 1);
+  panel.apply({ messages: [{ cursor: 5, sender: 'owner', text: 'während der Arbeit', time: STAMP }], cursor: 5 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0);
+  assert.deepEqual(panel.pending, []);
+});
+
 test('TASK-CPX-007: an unverified send is marked unconfirmed; a refused send adds nothing', () => {
   const panel = createChatPanel({ identity: chatIdentity, readCursor: 3 });
   panel.apply(cclSnapshot);
