@@ -6,6 +6,7 @@ import { message as msg, DEFAULT_LOCALE } from './messages.js';
 import { renderChatMarkdown } from './chat-markdown.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, senderOf, sourceTime } from './chat-history.js';
 import { cleanHidden } from './hidden-chars.js';
+import { createChatAlignment } from './chat-alignment.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
 
@@ -317,11 +318,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let loaded = false;
   let paging = false;
   let disposed = false;
-  let alignmentPending = false;
-  let scrollIntent = false;
-  let alignmentGeneration = 0;
-  const alignmentFrames = new Set();
-  let fontWait = null;
   // TASK-CPX-002: read means seen. `seen` holds the cursors of messages that have been fully inside
   // the pane; `dividerAfter` keeps the unread divider where it was at the open while the reader reads.
   const seen = new Set();
@@ -471,63 +467,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.scrollTop = scrollEnd();
   }
 
-  function cancelAlignment() {
-    alignmentGeneration += 1;
-    alignmentPending = false;
-    scrollIntent = false;
-    for (const frame of alignmentFrames) globalThis.cancelAnimationFrame?.(frame);
-    alignmentFrames.clear();
-    if (fontWait) fontWait.cancelled = true;
-    fontWait = null;
-  }
-
-  function scheduleAlignmentFrame(generation, callback) {
-    const frame = globalThis.requestAnimationFrame(() => {
-      alignmentFrames.delete(frame);
-      if (!disposed && alignmentPending && generation === alignmentGeneration) callback();
-    });
-    alignmentFrames.add(frame);
-  }
-
-  function scheduleAlignmentPair(generation, done) {
-    scheduleAlignmentFrame(generation, () => scheduleAlignmentFrame(generation, () => {
-      if (disposed || generation !== alignmentGeneration || !alignmentPending) return;
-      alignLatest();
-      done();
-    }));
-  }
-
-  function alignAfterLayout() {
-    if (typeof globalThis.requestAnimationFrame !== 'function' || disposed) return;
-    const generation = ++alignmentGeneration;
-    alignmentPending = true;
-    // The pane can acquire its final scroll height when the web font finishes loading, after the
-    // first pair of frames. A generation token cancels its effect on teardown or reader movement.
-    const ready = globalThis.document?.fonts?.ready;
-    const waitsForFonts = Boolean(ready && typeof ready.then === 'function');
-    let firstPairDone = false;
-    let fontsSettled = !waitsForFonts;
-    const validWait = (wait) => !disposed && !wait.cancelled && fontWait === wait && generation === alignmentGeneration;
-    if (waitsForFonts) {
-      const wait = { cancelled: false };
-      fontWait = wait;
-      Promise.resolve(ready).then(() => {
-        if (!validWait(wait)) return;
-        fontWait = null;
-        fontsSettled = true;
-        if (firstPairDone) scheduleAlignmentPair(generation, () => { alignmentPending = false; });
-      }, () => {
-        if (!validWait(wait)) return;
-        fontWait = null;
-        fontsSettled = true;
-        if (firstPairDone) alignmentPending = false;
-      });
-    }
-    scheduleAlignmentPair(generation, () => {
-      firstPairDone = true;
-      if (fontsSettled) alignmentPending = false;
-    });
-  }
+  const alignment = createChatAlignment({ align: alignLatest, disposed: () => disposed });
 
   function findMessage(at) {
     return listChildren().find((child) => child.getAttribute?.('data-message-cursor') === String(at)) ?? null;
@@ -674,7 +614,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     const clean = safeChatText(text).trim();
     if (!clean || !['started', 'queued', 'unverified'].includes(result)) return;
     pendings.push({ text: clean, state: result === 'unverified' ? 'unconfirmed' : 'pending' });
-    cancelAlignment();
+    alignment.cancel();
     pinned = true;
     paint();
     painted = shown();
@@ -710,7 +650,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (!loaded) {
       pinned = true;
       alignLatest();
-      alignAfterLayout();
+      alignment.start();
       loaded = true;
       onRead(cursor);
     } else if (pinned && messages.length !== known) {
@@ -718,7 +658,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       follow(scrollEnd());
       readSeen();
     } else if (pinned) {
-      if (!alignmentPending) pane.scrollTop = scrollEnd();
+      if (!alignment.pending) pane.scrollTop = scrollEnd();
     } else {
       pane.scrollTop = before;
     }
@@ -782,8 +722,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   }
 
   const onPaneScroll = () => {
-    if (alignmentPending && scrollIntent && !chatAtBottom(pane)) cancelAlignment();
-    scrollIntent = false;
+    alignment.scrolled(chatAtBottom(pane));
     // Programmatic scrolls never unpin; only the reader's own scroll ending above the end does.
     if (chatAtBottom(pane)) pinned = true;
     else if (readerScrolling()) pinned = false;
@@ -791,7 +730,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     readSeen();
     syncLatest();
   };
-  const onScrollIntent = () => { readerAt = Date.now(); if (alignmentPending) scrollIntent = true; };
+  const onScrollIntent = () => { readerAt = Date.now(); alignment.markIntent(); };
   const onPaneKeyDown = (event) => {
     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) onScrollIntent();
   };
@@ -816,7 +755,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   function dispose() {
     if (disposed) return;
     disposed = true;
-    cancelAlignment();
+    alignment.cancel();
     pane.removeEventListener?.('scroll', onPaneScroll);
     pane.removeEventListener?.('wheel', onScrollIntent);
     pane.removeEventListener?.('touchmove', onScrollIntent);
