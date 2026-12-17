@@ -9,6 +9,20 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.46.0] - 2026-12-17
+
+### Added
+
+- A Claude runtime error shows as a notice of the runtime instead of as the agent's reply, and a usage limit or a dialog waiting at the terminal shows one compact line at the newest end of the conversation. (CX5-002)
+
+### Changed
+
+- On a phone the reply field is the dominant element of the reply area, starts at about three lines and grows before scrolling; the dictation explanation shows on demand instead of as a persistent sentence. (CX5-005)
+
+### Fixed
+
+- Every transcript adapter removes hidden characters before the sender rule, so a zero-width character or byte-order mark before a delivery can no longer make it show as the owner's message. (CX5-001)
+
 ## [3.45.0] - 2026-12-17
 
 ### Added
