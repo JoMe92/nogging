@@ -1673,6 +1673,56 @@ class SenderEntryPointTests(unittest.TestCase):
             self.assertIsNone(chat.adapter_message("assistant", text, 0, None))
 
 
+class SenderModuleTests(unittest.TestCase):
+    """TASK-AJE-001: sender and paste classification live in console_chat_sender, unchanged."""
+
+    def setUp(self):
+        import console_chat_sender
+        self.s = console_chat_sender
+
+    def test_the_reader_keeps_its_callable_seams(self):
+        for name in ("user_sender", "paste_sender", "unwrap_pastes", "_shown", "_only_harness_tags",
+                     "_HARNESS_OPEN", "_INJECTED_PREFIXES", "_BLANK_LOOKING", "_PASTE_OPEN", "_PASTE_TAG"):
+            self.assertIs(getattr(chat, name), getattr(self.s, name), name)
+
+    def test_flags_injected_and_tag_only_text(self):
+        s = self.s
+        self.assertEqual(s.user_sender("hello"), "owner")
+        self.assertEqual(s.user_sender("hello", machine_flag=True), "system")
+        for text in ("[nogg wake] x", "  # AGENTS.md instructions\nx", "<environment_context>x",
+                     "<user_instructions>x", "<system-reminder>a</system-reminder>\n<command-name>b</command-name>"):
+            self.assertEqual(s.user_sender(text), "system", text)
+        for text in ("<system-reminder>a</system-reminder> hi", "<system-reminder>open", "<other>a</other>", ""):
+            self.assertEqual(s.user_sender(text), "owner", text)
+
+    def test_hidden_and_blank_looking_characters_cannot_make_an_owner(self):
+        for mark in ("\u200b", "\u2800", "\u3164", "\ufe0f", "\u034f", "\r\n"):
+            self.assertEqual(self.s.user_sender(mark + "[nogg x]"), "system", repr(mark))
+        self.assertEqual(self.s._shown("a\r\nb\u200b\tc\u2800"), "a\nb\tc")
+
+    def test_valid_and_malformed_pastes(self):
+        s = self.s
+        ok = '<pasted_content id="a1">\nhi\n</pasted_content id="a1"> tail'
+        self.assertEqual(s.unwrap_pastes(ok), "hi tail")
+        for bad in ('<pasted_content id="a">x', '<pasted_content id="a">x</pasted_content id="b">',
+                    '<pasted_content id="a"><pasted_content id="b">x</pasted_content id="b"></pasted_content id="a">',
+                    '<pasted_content id="a">x</pasted_content id="a"> <pasted_content junk',
+                    '<pasted_content id="' + "x" * 65 + '">y</pasted_content id="' + "x" * 65 + '">'):
+            self.assertEqual(s.unwrap_pastes(bad), bad, bad)
+        self.assertEqual(s.paste_sender('<pasted_content id="a"> hi'), "owner")
+        self.assertEqual(s.paste_sender("<pasted_content junk"), "system")
+        self.assertEqual(s.paste_sender('</pasted_content id="a">[nogg x]'), "system")
+        self.assertEqual(s.paste_sender("hi", machine_flag=True), "system")
+
+    def test_long_inputs_scan_in_bounded_time(self):
+        import time
+        start = time.monotonic()
+        self.assertEqual(self.s.user_sender("<system-reminder>" * 20000), "owner")
+        self.assertEqual(self.s.paste_sender('<pasted_content id="a">' * 20000), "owner")
+        self.assertEqual(self.s.unwrap_pastes('<pasted_content id="a">' * 20000), '<pasted_content id="a">' * 20000)
+        self.assertLess(time.monotonic() - start, 5)
+
+
 class ChatImageModuleTests(unittest.TestCase):
     """TASK-AJD-001: inline-image removal lives in console_chat_images, unchanged."""
 

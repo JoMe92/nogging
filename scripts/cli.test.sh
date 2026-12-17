@@ -482,6 +482,9 @@ if command -v npm >/dev/null 2>&1; then
     # TASK-AJD-001: a packed chat reader still drops inline image data from a large line.
     check "packed chat reader reads an image chat line" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c; line = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'look'}, {'type': 'image', 'source': {'type': 'base64', 'data': 'A' * 400000}}]}}).encode() + b'\\n'; m = c._lines(line, 0, c.claude_message); assert [(x['text'], x['images']) for x in m] == [('look', 1)], m"
+    # TASK-AJE-001: a packed chat reader still classifies senders through the extracted module.
+    check "packed chat reader keeps the sender and paste rule" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c, console_chat_sender as s; u = lambda t: {'type': 'user', 'message': {'role': 'user', 'content': t}}; assert c.user_sender is s.user_sender; got = [c.claude_message(u(t))['sender'] for t in ('hi', '[nogg x] y', '<pasted_content id=\"p\">[nogg x]</pasted_content id=\"p\">', '<pasted_content broken')]; assert got == ['owner', 'system', 'system', 'system'], got"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
