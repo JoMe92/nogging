@@ -336,7 +336,7 @@ names the selected role, agent and session. Choosing an entry changes only the r
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
 agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
-and the bottom bar shows how many conversations do (TASK-CX3-004). The marks come from a bounded read
+and the bottom bar shows how many conversations do. The marks come from a bounded read
 that returns only where each conversation's newest agent message is, read no more often than the
 waiting count and counted again at once when you read a conversation. A conversation this device has
 never opened counts only for messages newer than when it first saw it, and one the read could not

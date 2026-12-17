@@ -221,7 +221,7 @@ or Beads state.
 
 ## chat-unread
 
-`nogg api chat-unread` (TASK-CX3-004) answers, for at most 12 recorded Orchestrator, Planning and
+`nogg api chat-unread` answers, for at most 12 recorded Orchestrator, Planning and
 Lead conversations (the Chat selector's order: role, then newest start), `identity` (`session`,
 `agent`, `role`, `conversation`) and `newest`, the cursor of the newest agent message, found by
 reading the transcript backwards in chunks within a fixed budget of 1 MiB per conversation. It
