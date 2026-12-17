@@ -273,6 +273,40 @@ export function questionLine(messages, session) {
     el('a', { href: '#/session/' + encodeURIComponent(session.name) }, msg('chat.questionOpenLink')));
 }
 
+/** TASK-CX4-004: the session named `name` in a session-list answer's groups, or null. */
+export function findSession(data, name) {
+  return Object.values(data?.groups ?? {}).flat().find((item) => item?.name === name) ?? null;
+}
+
+/**
+ * TASK-CX4-004: one compact "{agent} arbeitet …" line at the newest end of the conversation while the
+ * session's status is `working`. It is not a message and not counted as unread; it is announced once
+ * when it appears (a fresh live region node), never again while the status stays working, and is
+ * removed for any other, unknown or missing status. `update(session, agent)` applies one status.
+ */
+export function createWorkingLine() {
+  const node = el('div', { class: 'chat-working-slot' });
+  let shown = null;
+  return {
+    node,
+    get working() { return shown !== null; },
+    update(session, agent) {
+      const working = session?.status === 'working';
+      if (!working) { if (shown) { clear(node); shown = null; } return; }
+      const text = msg('chat.working', { agent: agent || session?.name || '' });
+      if (shown) {
+        // The same status again changes nothing, so it is not announced again.
+        if (shown.text.textContent !== text) shown.text.textContent = text;
+        return;
+      }
+      const label = el('span', { class: 'chat-working-text' }, text);
+      shown = { text: label };
+      node.appendChild(el('p', { class: 'chat-working-line', role: 'status' },
+        el('span', { class: 'chat-working-dots', 'aria-hidden': 'true' }), label));
+    },
+  };
+}
+
 /**
  * One transcript panel. `loadPage(before)` reads one older page (`/history?before=`) and resolves
  * with its data; history and gap recovery use it (TASK-CCU-004). The unread cursor never advances
