@@ -936,9 +936,6 @@ class ChatConversationRowTests(unittest.TestCase):
         self.assertEqual([m["text"] for m in page["messages"]], ["a", "b", "c"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class ChatUnreadTests(unittest.TestCase):
     """TASK-CX3-004: the bounded backward read behind the unread marks."""
@@ -1061,3 +1058,7 @@ class AskedBeforeLimitTests(unittest.TestCase):
         self.assertEqual([found(i) for i in ids], [True] * chat.MAX_QUESTION_LOOKUPS + [False] * 2)
         self.assertEqual(chat.MAX_QUESTION_LOOKUPS, 8)
         self.assertTrue(found("toolu_0"), "an id already looked up keeps its answer")
+
+
+if __name__ == "__main__":
+    unittest.main()
