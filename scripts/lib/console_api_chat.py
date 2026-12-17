@@ -296,7 +296,9 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
 
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True) -> list[dict]:
     result = []
-    queued: list[str] = []  # TASK-CX3-001: queued texts not yet repeated by a user row in this read
+    # TASK-CX3-001: (sender, text) of queued rows since the last user-role row in this read; only the
+    # next user-role row with the same sender and text is a repeat, so no sender can be swapped.
+    queued: list[tuple[str, str]] = []
     offset = 0
     while offset < len(raw):
         newline = raw.find(b"\n", offset)
@@ -315,10 +317,12 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
             continue
         message = adapter(row)
         if message and message.pop("queued", False):
-            queued.append(message["text"])
-        elif message and message["sender"] != "agent" and message["text"] in queued:
-            queued.remove(message["text"])
-            continue
+            queued.append((message["sender"], message["text"]))
+        elif message and message["sender"] != "agent":
+            repeat = (message["sender"], message["text"]) in queued
+            queued = []
+            if repeat:
+                continue
         if message:
             result.append({"cursor": absolute_end, **message})
     return result

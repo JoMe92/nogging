@@ -320,6 +320,13 @@ class ChatQueuedTests(unittest.TestCase):
         lines = path.read_bytes().split(b"\n")
         self.assertEqual(snap["messages"][1]["cursor"], sum(len(x) + 1 for x in lines[:2]))
 
+    def test_a_repeat_with_another_sender_or_after_another_user_row_is_kept(self):
+        self.write_claude([queued("same"), {**claude("user", "same"), "isMeta": True},
+                           queued("again"), claude("user", "other"), claude("user", "again")])
+        self.assertEqual([(m["sender"], m["text"]) for m in self.read()["messages"]],
+                         [("owner", "same"), ("system", "same"), ("owner", "again"),
+                          ("owner", "other"), ("owner", "again")])
+
     def test_resume_and_older_page_contain_it_once(self):
         path = self.write_claude([claude("user", "a")])
         first = self.read()
