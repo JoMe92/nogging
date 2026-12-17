@@ -914,6 +914,10 @@ const { bottomCurrent } = await import(`${process.argv[3]}/shell.js`);
 const rootRoute = parseRoute('#/');
 if (rootRoute.view !== 'chat' || rootRoute.params.default !== '1') throw new Error(`#/ opens ${JSON.stringify(rootRoute)}`);
 if (parseRoute('').view !== 'chat') throw new Error('an empty hash no longer opens Chat');
+// TASK-AIZ-001: chat.js imports its row presentation from chat-rows.js; the packed copy serves and loads it.
+if ((await get('/chat-rows.js')).status !== 200) throw new Error('the packed Console omits chat-rows.js');
+const rows = await import(`${process.argv[3]}/chat-rows.js`);
+if (typeof rows.messageNode !== 'function' || (await import(`${process.argv[3]}/chat.js`)).safeChatText !== rows.safeChatText) throw new Error('chat.js does not use the packed chat-rows.js');
 if (sectionOf(rootRoute) !== 'chat' || bottomCurrent(rootRoute) !== 'chat') throw new Error('root does not select Chat');
 const chatRoute = parseRoute('#/chat');
 if (chatRoute.view !== 'chat' || chatRoute.params.default !== '1') throw new Error(`#/chat opens ${JSON.stringify(chatRoute)}`);

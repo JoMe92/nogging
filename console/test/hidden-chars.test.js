@@ -64,9 +64,9 @@ test('the diff reader and stored comment paths use the rule; a path stays one li
 
 test('no Console script defines its own hidden-character class', () => {
   const marker = /\\u0000|\\u001f|\\u007f|\\u009f|\\u200b|\\u202a|\\u2066|\\ufeff|\\u00ad|\\p\{C[cf]\}/i;
-  for (const name of ['chat.js', 'session-intervention.js', 'ticket-format.js', 'worker-answer.js', 'new-idea.js', 'diff-reader.js', 'diff-comments.js']) {
+  for (const name of ['chat.js', 'chat-rows.js', 'session-intervention.js', 'ticket-format.js', 'worker-answer.js', 'new-idea.js', 'diff-reader.js', 'diff-comments.js']) {
     const source = readFileSync(join(REPO_DIR, 'console/web', name), 'utf8');
     assert.doesNotMatch(source, marker, name);
-    if (name !== 'diff-comments.js') assert.match(source, /from '\.\/hidden-chars\.js'/, name);
+    if (name !== 'diff-comments.js' && name !== 'chat.js') assert.match(source, /from '\.\/hidden-chars\.js'/, name);
   }
 });
