@@ -160,8 +160,9 @@ _INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_contex
 
 
 # Blank-rendering characters outside the hidden-character categories: Hangul fillers, the Braille
-# blank, the combining grapheme joiner and the variation selectors. Removed for the sender decision only.
-_BLANK_LOOKING = re.compile("[\u115f\u1160\u3164\uffa0\u2800\u034f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+# blank, the combining grapheme joiner, the Khmer inherent vowels and the (Mongolian free) variation
+# selectors. Removed for the sender decision only.
+_BLANK_LOOKING = re.compile("[\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 
 
 def _shown(text: str) -> str:

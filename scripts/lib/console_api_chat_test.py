@@ -1141,7 +1141,8 @@ class HiddenCharSenderTests(unittest.TestCase):
 
     HIDDEN = ("\ufeff", "\u200b", "\u2060", "\u200e", "\u200c", "\u200d", "\u00ad", "\u202e",
               "\u2066", "\u2067", "\u2068", "\u2069", "\u3164", "\uffa0", "\u115f", "\u1160", "\u2800",
-              "\u034f", "\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef", " \u200b\t\u3164 ")
+              "\u034f", "\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef",
+              "\u17b4", "\u17b5", "\u180b", "\u180c", "\u180d", "\u180f", " \u200b\t\u3164 ")
 
     @staticmethod
     def claude(text, role="user"):
@@ -1215,6 +1216,12 @@ class HiddenCharSenderTests(unittest.TestCase):
     def test_hidden_char_inside_paste_tag_is_system(self):
         text = '<pasted_content\u200b id="p1">[nogg wake x]</pasted_content id="p1">'
         self.assertEqual(self.claude(text)["sender"], "system")
+
+    def test_user_sender_itself_judges_the_shown_text(self):
+        for mark in self.HIDDEN:
+            self.assertEqual(chat.user_sender(mark + "[nogg wake x]"), "system", repr(mark))
+            self.assertEqual(chat.user_sender(mark + "<system-reminder>a</system-reminder>"), "system", repr(mark))
+        self.assertEqual(chat.user_sender("\u17b4hello"), "owner")
 
     def test_row_of_only_hidden_chars_yields_nothing(self):
         for read in (self.claude, self.codex, self.pi):
