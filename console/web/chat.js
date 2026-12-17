@@ -252,6 +252,8 @@ function messageNode(message, agent, unread, clock, grouped = false) {
   return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   grouped && !message.kind ? null : byline(message, agent, clock),
+  // TASK-CX5-002: a runtime error is labelled as the runtime's notice, not passed off as the agent's reply.
+  message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,
   message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
   renderChatMarkdown(message.text));
 }
@@ -279,30 +281,44 @@ export function findSession(data, name) {
 }
 
 /**
- * TASK-CX4-004: one compact "{agent} arbeitet …" line at the newest end of the conversation while the
- * session's status is `working`. It is not a message and not counted as unread; it is announced once
- * when it appears (a fresh live region node), never again while the status stays working, and is
- * removed for any other, unknown or missing status. `update(session, agent)` applies one status.
+ * TASK-CX4-004: one compact status line at the newest end of the conversation: "{agent} arbeitet …"
+ * while the session's status is `working`; TASK-CX5-002 adds `limit` and `needs_input` without an open
+ * question dialog (that one keeps its own question line), the latter with a link to the session page.
+ * It is not a message and not counted as unread; it is announced once when it appears or its status
+ * changes (a fresh live region node), never again while the status stays, and is removed for any
+ * other, unknown or missing status. `update(session, agent, { questionOpen })` applies one status.
  */
 export function createWorkingLine() {
   const node = el('div', { class: 'chat-working-slot' });
   let shown = null;
+  const stateOf = (session, questionOpen) => {
+    const status = session?.status;
+    if (status === 'working' || status === 'limit') return status;
+    if (status === 'needs_input' && !questionOpen && typeof session?.name === 'string') return 'needs_input';
+    return null;
+  };
   return {
     node,
-    get working() { return shown !== null; },
-    update(session, agent) {
-      const working = session?.status === 'working';
-      if (!working) { if (shown) { clear(node); shown = null; } return; }
-      const text = msg('chat.working', { agent: agent || session?.name || '' });
+    get working() { return shown?.state === 'working'; },
+    get state() { return shown?.state ?? null; },
+    update(session, agent, { questionOpen = false } = {}) {
+      const state = stateOf(session, questionOpen);
+      if (shown && shown.state !== state) { clear(node); shown = null; }
+      if (!state) return;
+      const key = { working: 'chat.working', limit: 'chat.limit', needs_input: 'chat.terminalWait' }[state];
+      const text = msg(key, { agent: agent || session?.name || '' });
       if (shown) {
         // The same status again changes nothing, so it is not announced again.
         if (shown.text.textContent !== text) shown.text.textContent = text;
         return;
       }
       const label = el('span', { class: 'chat-working-text' }, text);
-      shown = { text: label };
-      node.appendChild(el('p', { class: 'chat-working-line', role: 'status' },
-        el('span', { class: 'chat-working-dots', 'aria-hidden': 'true' }), label));
+      shown = { state, text: label };
+      const line = state === 'working'
+        ? el('p', { class: 'chat-working-line', role: 'status' }, el('span', { class: 'chat-working-dots', 'aria-hidden': 'true' }), label)
+        : el('p', { class: 'chat-working-line chat-status-' + state.replace('_', '-'), role: 'status' }, label,
+          state === 'needs_input' ? el('a', { href: '#/session/' + encodeURIComponent(session.name) }, msg('chat.questionOpenLink')) : null);
+      node.appendChild(line);
     },
   };
 }

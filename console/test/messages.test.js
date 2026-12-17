@@ -285,3 +285,12 @@ test('TASK-CX4-003: the catalogs hold the ended-conversations group label', () =
   assert.equal(message('chat.endedGroup'), 'Beendet');
   assert.equal(message('chat.endedGroup', {}, 'en'), 'Ended');
 });
+
+test('TASK-CX5-002: the catalogs hold the runtime notice, usage limit and terminal wait texts', () => {
+  assert.equal(message('chat.runtime', { runtime: 'Claude' }), 'Claude-Laufzeit');
+  assert.equal(message('chat.runtime', { runtime: 'Claude' }, 'en'), 'Claude runtime');
+  assert.equal(message('chat.limit', { agent: 'Orchestrator' }), 'Orchestrator hat ein Nutzungslimit erreicht');
+  assert.equal(message('chat.limit', { agent: 'Orchestrator' }, 'en'), 'Orchestrator has reached a usage limit');
+  assert.equal(message('chat.terminalWait', { agent: 'Orchestrator' }), 'Orchestrator wartet am Terminal auf eine Bestätigung');
+  assert.equal(message('chat.terminalWait', { agent: 'Orchestrator' }, 'en'), 'Orchestrator waits for a confirmation at the terminal');
+});
