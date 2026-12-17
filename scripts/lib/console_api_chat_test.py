@@ -44,6 +44,115 @@ def pi_msg(role: str, text: str) -> dict:
                                                                        {"type": "text", "text": text}]}}
 
 
+class SentOnlyTests(unittest.TestCase):
+    """TASK-CX5-003 (design Decision 3): outside the Orchestrator, only the Console's own sends are the owner's."""
+
+    def setUp(self):
+        import console_chat_send as cs
+        import console_receipts as store
+        self.cs, self.store = cs, store
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-sent-")
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        self.sends = store.private_dir(self.base / "sends")
+        self.session = {"name": "sf-lead-x", "role": "lead", "agent": "claude",
+                        "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}
+        path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"".join(row(item) for item in [
+            claude("user", "You are in your worktree /x"), claude("user", "  mine\r\nnext\n"),
+            claude("user", "old exact"), claude("user", "[nogg wake x]"), claude("assistant", "ok")]))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def send(self, text, *, state="started", session="sf-lead-x", conversation=CLAUDE_ID, normal=True, key="k"):
+        fields = {"session": session, "agent": "claude", "conversation": conversation, "length": len(text),
+                  "digest": self.cs.text_digest(text), "key": key}
+        if normal:
+            fields["text"] = text
+        doc = self.cs.receipt(fields, state, "2026-12-17T00:00:00Z")
+        self.assertNotIn(text, json.dumps(doc), "a receipt never holds the text")
+        self.store.write(self.sends, self.cs.receipt_issue(key), doc)
+
+    def senders(self, record=None, sent_dir="default"):
+        record = record or self.session
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.home / ".codex",
+                              redact=lambda v: v, scrub_secrets=lambda v: v,
+                              sent_dir=self.sends if sent_dir == "default" else sent_dir)
+        return [m["sender"] for m in data["messages"]]
+
+    def test_kickoffs_are_input_and_console_sends_are_the_owners(self):
+        self.assertEqual(self.senders(), ["input", "input", "input", "system", "agent"])
+        self.send("mine\nnext", key="a")
+        self.send("old exact", normal=False, key="b")
+        self.assertEqual(self.senders(), ["input", "owner", "owner", "system", "agent"])
+
+    def test_only_delivered_sends_to_this_session_and_conversation_match(self):
+        self.send("mine\nnext", state="pending", key="a")
+        self.send("mine\nnext", session="sf-lead-y", key="b")
+        self.send("mine\nnext", conversation=CODEX_ID, key="c")
+        self.assertEqual(self.senders()[1], "input")
+        for state in ("queued", "unverified"):
+            self.send("mine\nnext", state=state, key="d")
+            self.assertEqual(self.senders()[1], "owner")
+
+    def test_an_unreadable_or_missing_store_matches_nothing(self):
+        self.send("mine\nnext", key="a")
+        self.assertEqual(self.senders(sent_dir=None)[1], "input")
+        self.assertEqual(self.senders(sent_dir=self.base / "absent")[1], "input")
+        os.chmod(self.sends / f"{self.cs.receipt_issue('a')}.json", 0o644)
+        self.assertEqual(self.senders()[1], "input", "a receipt that is not private matches nothing")
+
+    def test_the_lookup_reads_at_most_the_newest_receipts(self):
+        self.send("mine\nnext", key="a")
+        os.utime(self.sends / f"{self.cs.receipt_issue('a')}.json", ns=(1, 1))
+        for index in range(3):
+            self.send(f"other {index}", key=f"n{index}")
+        with patch.object(self.cs, "MAX_SENT_RECEIPTS", 3):
+            normal, _ = self.cs.sent_digests(self.sends, "sf-lead-x", CLAUDE_ID, read=self.store.read, limit=3)
+        self.assertNotIn(self.cs.normal_digest("mine\nnext"), normal)
+        self.assertEqual(self.cs.MAX_SENT_RECEIPTS, 500)
+
+    def runtime_record(self, agent, role):
+        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
+        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
+        base = {"name": f"sf-{role}-{agent}", "role": role, "agent": agent, "working_dir": "/tmp/project"}
+        if agent == "claude":
+            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("user", "[nogg wake]"))
+                             + row(claude("assistant", "ok")))
+            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
+        if agent == "codex":
+            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
+                             + row(codex_user("[nogg wake]")) + row(codex_assistant("ok")))
+            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
+        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
+                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("user", "[nogg wake]"))
+                         + row(pi_msg("assistant", "ok")))
+        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
+
+    def test_claude_codex_and_pi_planner_and_lead_transcripts(self):
+        for agent in ("claude", "codex", "pi"):
+            for role in ("planning", "lead"):
+                with self.subTest(agent=agent, role=role):
+                    for old in self.sends.glob("*.json"):
+                        old.unlink()
+                    record, conversation = self.runtime_record(agent, role)
+                    self.assertEqual(self.senders(record), ["input"] * 4 + ["system", "agent"], "fail closed without a receipt")
+                    self.send("  mine\nnext  ", session=record["name"], conversation=conversation, key=f"{agent}{role}")
+                    self.assertEqual(self.senders(record), ["input"] * 3 + ["owner", "system", "agent"])
+                    self.assertEqual(self.senders(record, sent_dir=None), ["input"] * 4 + ["system", "agent"])
+
+    def test_the_orchestrator_keeps_the_old_rule(self):
+        record = {**self.session, "role": "orchestrator", "name": "nogg-orchestrator-claude"}
+        self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
+
+
 class ChatApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-api-")
@@ -183,7 +292,7 @@ class ChatApiTests(unittest.TestCase):
         data = self.read([record], record["name"])
         self.assertEqual(data["identity"], {"session": "sf-lead-pi", "agent": "pi", "role": "lead", "conversation": PI_ID})
         self.assertEqual([(m["sender"], m["text"]) for m in data["messages"]],
-                         [("owner", "ask sf-lead-pi"), ("agent", "answer sf-lead-pi")])
+                         [("input", "ask sf-lead-pi"), ("agent", "answer sf-lead-pi")])
 
     def test_pi_refuses_without_an_exact_identity_match(self):
         good = self.pi_record()

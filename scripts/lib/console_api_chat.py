@@ -673,6 +673,31 @@ def _page_before(fd: int, before: int, adapter: Callable, size: int | None = Non
     return collected, (end if end > 0 else None)
 
 
+def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict) -> Callable:
+    """TASK-CX5-003 (design Decision 3): in a Planner, Lead or specialist conversation, a row the
+    sender rule calls the owner's stays the owner's only when its digest matches a receipt of a
+    Console send to this session and conversation; any other gets the sender ``input``. The
+    receipts are read once, at the first such row, and an unreadable store matches nothing."""
+    import console_chat_send as cs
+    import console_receipts as store
+    found: list = []
+
+    def digests() -> tuple:
+        if not found:
+            found.append(cs.sent_digests(sent_dir, name, cs.conversation_of(record), read=store.read))
+        return found[0]
+
+    def wrapped(row: Any) -> dict | None:
+        message = adapter(row)
+        if isinstance(message, dict) and message.get("sender") == "owner":
+            text = message.get("text") if isinstance(message.get("text"), str) else ""
+            normal, exact = digests()
+            if cs.normal_digest(text) not in normal and cs.text_digest(text) not in exact:
+                message = {**message, "sender": "input"}
+        return message
+    return wrapped
+
+
 def _whole_int(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ChatUnavailable("bad_cursor")
@@ -681,7 +706,7 @@ def _whole_int(value: Any) -> int:
 
 def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any = None, home: Path,
               codex_home: Path, redact: Callable[[str], str],
-              scrub_secrets: Callable[[str], str]) -> dict:
+              scrub_secrets: Callable[[str], str], sent_dir: Path | None = None) -> dict:
     """The bounded snapshot; with ``cursor``, what follows it; with ``before``, one older page.
 
     A snapshot carries ``older``: the boundary at or below which messages were left out (``None``
@@ -700,6 +725,8 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
     if before is not None:
         before = _whole_int(before)
     path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
+    if record.get("role") != "orchestrator":
+        adapter = sent_only(adapter, sent_dir, name, record)
     fd, size = _open(path)
     try:
         return _answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets)

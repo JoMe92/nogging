@@ -648,7 +648,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                     raise chat.ChatUnavailable("bad_cursor")
                 before = int(before)
             data = chat.chat_data(chat_records(name, all_records), name, cursor=cursor, before=before, home=Path.home(), codex_home=h.codex_home(),
-                                 redact=h.redact, scrub_secrets=signals.scrub_secrets)
+                                 redact=h.redact, scrub_secrets=signals.scrub_secrets,
+                                 sent_dir=h.ORCHESTRATOR_HOME / ".nogging" / "state" / "console" / "chat-sends")
         except chat.ChatUnavailable as refused:
             messages = {
                 "unknown_session": "no recorded supervised Claude, Codex or Pi session has that name",
