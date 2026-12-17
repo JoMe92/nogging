@@ -9,6 +9,21 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.45.0] - 2026-12-17
+
+### Added
+
+- A long Console conversation shows its first message at the top, with its sender and time, and "Zum Anfang" reaches it. (CX4-002)
+- While the selected agent is working, the chat shows one compact working line that names it. (CX4-004)
+
+### Changed
+
+- The unread read and the conversation selector put conversations that have not ended first, so running Planners and Leads get unread marks and are listed at the top. (CX4-003)
+
+### Fixed
+
+- The Claude transcript adapter reads only conversation rows and removes a runtime paste wrapper before the sender rule, so deliveries no longer show as the owner's messages and repeated rows no longer mark read replies unread. (CX4-001)
+
 ## [3.44.0] - 2026-12-17
 
 ### Added
