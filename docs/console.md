@@ -301,17 +301,17 @@ and first line; a tap expands the full text, so nothing is hidden for good. It i
 the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
 own row is never reclassified.
 
+In a Planner, Lead or specialist conversation a text is **Du** only when this Console sent it to
+that session; a kickoff, an Orchestrator brief or a dispatcher note shows as **Eingabe**, described
+as not sent from this Console, in a neutral bubble. The Orchestrator conversation keeps the rule
+above, because the owner also types there at the terminal.
+
 **Du is not proof of authorship.** In a Planner, Lead or specialist chat a user row shows as
 **Du** when its text matches the digest of a Console send receipt for that session and
 conversation. A receipt counts once the send has *started*, even if delivery was never
 established, and the match compares only the text's digest. So a later identical short text in the
 same session and conversation (for example "ok" typed by someone else, or a replayed message) can
 also show as **Du**. Treat the label as a display hint; see `docs/console-api.md` for the rule.
-
-In a Planner, Lead or specialist conversation a text is **Du** only when this Console sent it to
-that session; a kickoff, an Orchestrator brief or a dispatcher note shows as **Eingabe**, described
-as not sent from this Console, in a neutral bubble. The Orchestrator conversation keeps the rule
-above, because the owner also types there at the terminal.
 
 ### Markdown and copying code
 
