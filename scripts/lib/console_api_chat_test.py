@@ -1347,5 +1347,125 @@ class HiddenCharSenderTests(unittest.TestCase):
             self.assertIsNone(read("\u200b\ufeff\u2060\u3164\u2800"))
 
 
+IMAGE_DATA = "iVBORw0KGgo" + "A" * 300_000
+
+
+class ChatImageTests(unittest.TestCase):
+    """TASK-CX5-004 (console-chat-ux-5 Decision 4): image rows show with their count, cut texts carry a mark."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-image-")
+        self.home = Path(self.temp.name)
+        self.records = [{"name": "nogg-orchestrator-claude", "role": "orchestrator", "agent": "claude",
+                         "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}]
+        self.path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        self.path.parent.mkdir(parents=True)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def read(self, **kw):
+        return chat.chat_data(self.records, self.records[0]["name"], home=self.home, codex_home=self.home,
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kw)
+
+    @staticmethod
+    def claude_image(text, count=2, data=IMAGE_DATA):
+        content = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}}
+                   for _ in range(count)]
+        if text:
+            content.append({"type": "text", "text": text})
+        return {"type": "user", "message": {"role": "user", "content": content}}
+
+    def parse(self, value, adapter):
+        line = row(value)
+        return chat._lines(line, 0, adapter, pair=False), line
+
+    def assert_no_image_data(self, messages):
+        self.assertNotIn("AAAAAAAAAA", json.dumps(messages))
+
+    def test_each_runtime_returns_text_and_image_count_without_data(self):
+        pi = {"type": "message", "message": {"role": "user", "content": [
+            {"type": "text", "text": "look"}, {"type": "image", "data": IMAGE_DATA, "mimeType": "image/png"},
+            {"type": "image", "data": IMAGE_DATA, "mimeType": "image/png"}]}}
+        url = "data:image/png;base64," + IMAGE_DATA
+        codex_item = {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "look"}, {"type": "input_image", "image_url": url},
+            {"type": "input_image", "image_url": url}]}}
+        codex_event = {"type": "event_msg", "payload": {"type": "user_message", "message": "look", "images": [url, url]}}
+        for value, adapter in [(self.claude_image("look"), chat.claude_message), (pi, chat.pi_message),
+                               (codex_item, chat.codex_message), (codex_event, chat.codex_message)]:
+            messages, line = self.parse(value, adapter)
+            self.assertGreater(len(line), chat.MAX_LINE_BYTES)
+            self.assertEqual([(m["sender"], m["text"], m["images"]) for m in messages], [("owner", "look", 2)])
+            self.assert_no_image_data(messages)
+
+    def test_a_row_of_only_images_returns_the_count_and_is_kept_by_sanitizing(self):
+        messages, _ = self.parse(self.claude_image("", count=30, data="B" * 20_000), chat.claude_message)
+        self.assertEqual([(m["text"], m["images"]) for m in messages], [("", chat.MAX_IMAGES)])
+        safe = chat._sanitize_messages(messages, redact=lambda v: v, scrub_secrets=lambda v: v)
+        self.assertEqual(safe[0]["images"], chat.MAX_IMAGES)
+        self.assertNotIn("images", chat.claude_message(claude("user", "plain")))
+
+    def test_lines_above_the_bounds_stay_out(self):
+        with patch.object(chat, "MAX_IMAGE_LINE_BYTES", 400_000):
+            messages, line = self.parse(self.claude_image("big", count=2), chat.claude_message)
+        self.assertGreater(len(line), 400_000)
+        self.assertEqual(messages, [], "a line above the image line bound stays out")
+        still = self.claude_image("x" * (chat.MAX_LINE_BYTES + 10), count=1)
+        self.assertEqual(self.parse(still, chat.claude_message)[0], [], "too large without its image data")
+        tool = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "y" * 300_000}]}}
+        self.assertEqual(self.parse(tool, chat.claude_message)[0], [])
+
+    def test_a_text_above_the_text_bound_is_cut_with_a_mark(self):
+        text, cut = chat.safe_text_cut("é" * chat.MAX_MESSAGE_BYTES, lambda v: v, lambda v: v)
+        self.assertTrue(cut)
+        self.assertLessEqual(len(text.encode()), chat.MAX_MESSAGE_BYTES)
+        self.assertEqual(chat.safe_text_cut("short", lambda v: v, lambda v: v), ("short", False))
+        self.assertTrue(chat.safe_text_cut("a" * (chat.MAX_MESSAGE_BYTES * 4 + 1), lambda v: v, lambda v: v)[1])
+        self.path.write_bytes(row(claude("assistant", "z" * (chat.MAX_MESSAGE_BYTES + 5))) + row(claude("assistant", "ok")))
+        messages = self.read()["messages"]
+        self.assertEqual([m.get("cut") for m in messages], [True, None])
+
+    def write_spanning(self):
+        """Small rows, then one image row, then small rows; returns the image row's end."""
+        with self.path.open("wb") as handle:
+            for index in range(5):
+                handle.write(row(claude("assistant", f"a{index}")))
+            handle.write(row(self.claude_image("shot")))
+            end = handle.tell()
+            for index in range(5):
+                handle.write(row(claude("assistant", f"b{index}")))
+        return end
+
+    def every_text(self, older):
+        texts = []
+        while older is not None:
+            page = self.read(before=older)
+            texts = [m["text"] for m in page["messages"]] + texts
+            older = page["older"]
+        return texts
+
+    def test_an_image_line_spanning_the_snapshot_start_appears_once(self):
+        end = self.write_spanning()
+        size = self.path.stat().st_size
+        with patch.object(chat, "MAX_SNAPSHOT_BYTES", size - end + 100_000):
+            snap = self.read()
+            texts = self.every_text(snap["older"]) + [m["text"] for m in snap["messages"]]
+            resumed = self.read(cursor=snap["messages"][0]["cursor"] - 1)
+        self.assertEqual(texts, [f"a{i}" for i in range(5)] + ["shot"] + [f"b{i}" for i in range(5)])
+        self.assertEqual(snap["messages"][0]["images"], 2)
+        self.assertFalse(resumed["gap"])
+        self.assert_no_image_data(snap)
+
+    def test_an_image_line_spanning_a_page_chunk_appears_once(self):
+        self.write_spanning()
+        size = self.path.stat().st_size
+        with patch.object(chat, "PAGE_CHUNK_BYTES", 100_000):
+            page = self.read(before=size)
+        self.assertEqual([m["text"] for m in page["messages"]],
+                         [f"a{i}" for i in range(5)] + ["shot"] + [f"b{i}" for i in range(5)])
+        self.assertIsNone(page["older"])
+
+
 if __name__ == "__main__":
     unittest.main()

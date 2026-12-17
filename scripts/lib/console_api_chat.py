@@ -28,6 +28,17 @@ MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 MAX_GAP_BYTES = 256 * 1024
 MAX_MESSAGE_BYTES = 12 * 1024
 MAX_LINE_BYTES = 256 * 1024
+# TASK-CX5-004 (console-chat-ux-5 Decision 4): a line made large by inline images is read whole up
+# to this bound, and its image data is dropped before parsing; the rest must fit MAX_LINE_BYTES.
+MAX_IMAGE_LINE_BYTES = 8 * 1024 * 1024
+MAX_IMAGES = 20
+LINE_START_CHUNK_BYTES = 64 * 1024
+IMAGE_TYPES = frozenset({"image", "input_image"})
+# The inline data of an image block: a base64 ``data`` value (Claude ``source.data``, Pi ``data``)
+# or a ``data:image/…;base64,`` URL (Codex ``image_url`` and ``images``). Each pattern is one
+# run of one class or an escaped slash, which never overlap, so the scan is linear in the line.
+_IMAGE_DATA = re.compile(rb'("data"\s*:\s*)"(?:[A-Za-z0-9+/=]|\\/){64,}"')
+_IMAGE_URL = re.compile(rb'"data:image/[A-Za-z0-9.+-]{1,40};base64,(?:[A-Za-z0-9+/=]|\\/)*"')
 MAX_CODEX_FILES = 2000
 # History pages toward older messages (``before``): at most this many messages per page, read
 # backwards in bounded chunks with a total scan budget per request; ``older`` names where to resume.
@@ -112,16 +123,45 @@ def _content_text(content: Any) -> str:
     return "\n".join(parts)
 
 
-def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> str:
+def strip_image_data(line: bytes) -> bytes:
+    """The line without the inline data of its image blocks, by one linear scan."""
+    return _IMAGE_URL.sub(b'"data:image/x;base64,"', _IMAGE_DATA.sub(rb'\1""', line))
+
+
+def _image_count(content: Any, extra: Any = None) -> int:
+    count = 0
+    if isinstance(content, list):
+        count = sum(1 for item in content if isinstance(item, dict) and item.get("type") in IMAGE_TYPES)
+    if isinstance(extra, list):
+        count += len(extra)
+    return min(count, MAX_IMAGES)
+
+
+def _with_images(message: dict | None, count: int) -> dict | None:
+    if message is not None and count > 0:
+        message["images"] = count
+    return message
+
+
+def safe_text_cut(value: Any, redact: Callable[[str], str],
+                  scrub_secrets: Callable[[str], str]) -> tuple[str, bool]:
+    """The display text and whether it was cut at the ``MAX_MESSAGE_BYTES`` bound (TASK-CX5-004)."""
     if not isinstance(value, str):
-        return ""
+        return "", False
     # Secret patterns see a bounded input, then the final display text is bounded by UTF-8 bytes.
+    cut = len(value) > MAX_MESSAGE_BYTES * 4
     text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
     text = EMAIL.sub("***EMAIL***", text)
     # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
     text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
-    encoded = text.encode("utf-8")[:MAX_MESSAGE_BYTES]
-    return encoded.decode("utf-8", errors="ignore")
+    encoded = text.encode("utf-8")
+    if len(encoded) > MAX_MESSAGE_BYTES:
+        cut, encoded = True, encoded[:MAX_MESSAGE_BYTES]
+    return encoded.decode("utf-8", errors="ignore"), cut
+
+
+def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> str:
+    return safe_text_cut(value, redact, scrub_secrets)[0]
 
 
 def source_time(*values: Any) -> str | None:
@@ -401,11 +441,13 @@ def claude_message(row: Any) -> dict | None:
     text = _content_text(content)
     if role == "user":
         text = unwrap_pastes(text)
-    if not _shown(text).strip():
+    images = _image_count(content)
+    if not _shown(text).strip() and not images:
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
     result = {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
               "time": source_time(row.get("timestamp"))}
+    _with_images(result, images)
     if role == "assistant" and row.get("isApiErrorMessage") is True:
         # TASK-CX5-002: Claude Code's own error (login expiry, usage limit) is a notice of the
         # runtime, not the agent's reply. The sender stays the agent so it is still announced.
@@ -417,18 +459,19 @@ def codex_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
     payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-    role = content = None
+    role = content = extra = None
     if row.get("type") == "response_item" and payload.get("type") == "message":
         role, content = payload.get("role"), payload.get("content")
     elif row.get("type") == "event_msg" and payload.get("type") == "user_message":
-        role, content = "user", payload.get("message")
+        role, content, extra = "user", payload.get("message"), payload.get("images")
     if role not in ("user", "assistant"):
         return None
     text = _content_text(content)
-    if not _shown(text).strip():
+    images = _image_count(content, extra)
+    if not _shown(text).strip() and not images:
         return None
-    return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
-            "time": source_time(row.get("timestamp"))}
+    return _with_images({"sender": user_sender(text) if role == "user" else "agent", "text": text,
+                         "time": source_time(row.get("timestamp"))}, images)
 
 
 def pi_message(row: Any) -> dict | None:
@@ -439,10 +482,11 @@ def pi_message(row: Any) -> dict | None:
     if role not in ("user", "assistant"):
         return None
     text = _content_text(message.get("content"))
-    if not _shown(text).strip():
+    images = _image_count(message.get("content"))
+    if not _shown(text).strip() and not images:
         return None
-    return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
-            "time": source_time(row.get("timestamp"), message.get("timestamp"))}
+    return _with_images({"sender": user_sender(text) if role == "user" else "agent", "text": text,
+                         "time": source_time(row.get("timestamp"), message.get("timestamp"))}, images)
 
 
 def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
@@ -482,7 +526,10 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
 
 
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
-           pair: bool = True) -> list[dict]:
+           pair: bool = True, images: bool = True) -> list[dict]:
+    """The messages of the complete lines in ``raw``; with ``images``, a line above the line bound
+    is parsed when it fits after its image data is dropped (TASK-CX5-004)."""
+    limit = MAX_IMAGE_LINE_BYTES if images else MAX_LINE_BYTES
     result = []
     offset = 0
     while offset < len(raw):
@@ -494,8 +541,12 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
         line = raw[offset:end]
         absolute_end = start + line_end
         offset = line_end
-        if not line or len(line) > MAX_LINE_BYTES:
+        if not line or len(line) > limit:
             continue
+        if len(line) > MAX_LINE_BYTES:
+            line = strip_image_data(line)
+            if len(line) > MAX_LINE_BYTES:
+                continue
         try:
             row = json.loads(line.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -536,9 +587,12 @@ def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
     """Redact only messages selected for the bounded response, never the full parsed window."""
     safe = []
     for message in messages:
-        text = _safe_text(message.get("text"), redact, scrub_secrets)
-        if text.strip():
-            safe.append({**message, "text": text})
+        text, cut = safe_text_cut(message.get("text"), redact, scrub_secrets)
+        if text.strip() or message.get("images"):
+            item = {**message, "text": text}
+            if cut:
+                item["cut"] = True
+            safe.append(item)
     return safe
 
 
@@ -636,6 +690,20 @@ def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], boo
     return earlier
 
 
+def _line_start(fd: int, pos: int) -> int | None:
+    """Where the line holding byte ``pos`` starts, searched back at most ``MAX_IMAGE_LINE_BYTES``;
+    ``None`` when that line is longer, so it stays out as before (TASK-CX5-004)."""
+    low = max(0, pos - MAX_IMAGE_LINE_BYTES)
+    end = pos
+    while end > low:
+        start = max(low, end - LINE_START_CHUNK_BYTES)
+        newline = _pread(fd, start, end - start).rfind(b"\n")
+        if newline >= 0:
+            return start + newline + 1
+        end = start
+    return 0 if low == 0 else None
+
+
 def _page_before(fd: int, before: int, adapter: Callable, size: int | None = None) -> tuple[list[dict], int | None]:
     """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
     boundary ``older`` below which messages remain (``None`` at the start of the transcript).
@@ -647,9 +715,13 @@ def _page_before(fd: int, before: int, adapter: Callable, size: int | None = Non
     collected: list[dict] = []
     while end > 0 and len(collected) <= MAX_PAGE_MESSAGES and scanned < MAX_PAGE_SCAN_BYTES:
         start = max(0, end - PAGE_CHUNK_BYTES)
+        whole = _line_start(fd, start) if start > 0 else None
+        if whole is not None and whole < start:
+            # A line cut by the chunk boundary is read from its start, so it is never lost.
+            start = whole
         raw = _pread(fd, start, end - start)
         scanned += end - start
-        if start > 0:
+        if start > 0 and whole != start:
             newline = raw.find(b"\n")
             if newline < 0:
                 # One line longer than a chunk exceeds MAX_LINE_BYTES and is skipped anyway.
@@ -744,8 +816,12 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
         return {"page": True, "identity": identity, "before": before, "older": older,
                 "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
     tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
+    whole = _line_start(fd, tail_start) if tail_start else None
+    if whole is not None:
+        # The line cut by the window start is read whole, so it shows here and not on the older page.
+        tail_start = whole
     tail = _pread(fd, tail_start, size - tail_start)
-    if tail_start:
+    if tail_start and whole is None:
         newline = tail.find(b"\n")
         if newline >= 0:
             tail_start += newline + 1
@@ -866,7 +942,7 @@ def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callab
                 continue
             start += newline + 1
             raw = raw[newline + 1:]
-        for message in reversed(_lines(raw, start, adapter, pair=False)):
+        for message in reversed(_lines(raw, start, adapter, pair=False, images=False)):
             if message["sender"] == "agent" and _safe_text(message.get("text"), redact, scrub_secrets).strip():
                 return message["cursor"]
         end = start
