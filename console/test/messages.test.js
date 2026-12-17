@@ -280,3 +280,8 @@ test('TASK-CX3-004: the catalogs hold the unread mark and count texts', () => {
   assert.match(message('chat.unreadMany', { count: 3 }), /^3 Unterhaltungen/);
   assert.match(message('chat.unreadMany', { count: 3 }, 'en'), /^3 conversations/);
 });
+
+test('TASK-CX4-003: the catalogs hold the ended-conversations group label', () => {
+  assert.equal(message('chat.endedGroup'), 'Beendet');
+  assert.equal(message('chat.endedGroup', {}, 'en'), 'Ended');
+});

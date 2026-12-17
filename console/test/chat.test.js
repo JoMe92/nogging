@@ -770,14 +770,18 @@ const ccuGroups = {
   loop: [ccuSession('loop-a', 'loop', 'claude', '2026-12-09T00:00:00Z')],
 };
 
-test('TASK-CCU-003: the selector offers only supported Orchestrator, Planner and Lead sessions, Orchestrators first', async () => {
+test('TASK-CCU-003, TASK-CX4-003: the selector offers supported sessions, running ones first, then by role and start', async () => {
   const { chatChoices } = await import('../web/chat.js');
   assert.deepEqual(chatChoices(ccuGroups), [
     { name: 'nogg-orchestrator-new', role: 'orchestrator', agent: 'codex', ended: false },
-    { name: 'nogg-orchestrator-old', role: 'orchestrator', agent: 'claude', ended: true },
     { name: 'plan-a', role: 'planning', agent: 'pi', ended: false },
     { name: 'lead-a', role: 'lead', agent: 'claude', ended: false },
+    { name: 'nogg-orchestrator-old', role: 'orchestrator', agent: 'claude', ended: true },
   ]);
+  const ended = (name, role, at) => ccuSession(name, role, 'claude', at, 'ended');
+  assert.deepEqual(chatChoices({ planning: [ended('p1', 'planning', '2026-12-01T00:00:00Z'), ended('p2', 'planning', '2026-12-03T00:00:00Z')],
+    execution: [ended('l1', 'lead', '2026-12-04T00:00:00Z'), ccuSession('l2', 'lead', 'pi', '2026-11-01T00:00:00Z')] }).map((c) => c.name),
+  ['l2', 'p2', 'p1', 'l1']);
   assert.deepEqual(chatChoices(null), []);
   assert.deepEqual(chatChoices({ orchestrator: 'bad', execution: [null, { role: 'lead' }] }), []);
 });
@@ -788,8 +792,12 @@ test('TASK-CCU-003: rendered options, selected state and agent/role identificati
   const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: (hash) => navigations.push(hash) });
   await switcher.ready;
   const options = findAll(switcher.node, (n) => n.tag === 'option');
-  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
-  assert.match(textOf(options[1]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
+  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'plan-a', 'lead-a', 'nogg-orchestrator-old']);
+  assert.match(textOf(options[3]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
+  const groups = findAll(switcher.node, (n) => n.tag === 'optgroup');
+  assert.equal(groups.length, 1, 'ended conversations sit in one group');
+  assert.equal(groups[0].getAttribute('label'), 'Beendet');
+  assert.deepEqual(findAll(groups[0], (n) => n.tag === 'option').map((n) => n.getAttribute('value')), ['nogg-orchestrator-old']);
   assert.deepEqual(options.filter((n) => n.getAttribute('selected') === '').map((n) => n.getAttribute('value')), ['plan-a']);
   assert.match(textOf(findAll(switcher.node, hasCls('chat-switcher-selected'))[0]), /Planer · Pi · plan-a/);
   assert.equal(findAll(switcher.node, (n) => n.tag === 'label').length, 1, 'the selector has a visible label');
@@ -798,6 +806,15 @@ test('TASK-CCU-003: rendered options, selected state and agent/role identificati
   switcher.control.value = 'spec-a';
   for (const listener of switcher.control.listeners.change) listener();
   assert.deepEqual(navigations, ['#/chat/lead-a'], 'only a listed conversation changes the route; nothing else happens');
+});
+
+test('TASK-CX4-003: a direct link to an ended conversation is shown as selected', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const switcher = createChatSwitcher({ current: 'nogg-orchestrator-old', sessions: async () => ({ groups: ccuGroups }), navigate: () => {} });
+  await switcher.ready;
+  const selected = findAll(switcher.node, (n) => n.tag === 'option' && n.getAttribute('selected') === '');
+  assert.deepEqual(selected.map((n) => n.getAttribute('value')), ['nogg-orchestrator-old']);
+  assert.equal(switcher.control.value, 'nogg-orchestrator-old');
 });
 
 test('TASK-CCU-003: a failed or empty session list keeps the current conversation and offers nothing else', async () => {
@@ -870,7 +887,7 @@ test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead
       assert.match(textOf(container), new RegExp(name), name + ' is shown');
       const select = findAll(container, hasCls('chat-switcher-select'))[0];
       assert.deepEqual(findAll(select, (n) => n.tag === 'option').map((n) => n.getAttribute('value')),
-        ['nogg-orchestrator-new', 'nogg-orchestrator-old', 'plan-a', 'lead-a']);
+        ['nogg-orchestrator-new', 'plan-a', 'lead-a', 'nogg-orchestrator-old']);
       select.value = next;
       for (const listener of select.listeners.change) listener();
       assert.equal(globalThis.window.location.hash, '#/chat/' + next);

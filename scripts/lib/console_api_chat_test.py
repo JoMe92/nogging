@@ -1063,6 +1063,23 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual(names, ["sf-orchestrator-1", "sf-planning-2", "sf-lead-0"])
         self.assertTrue(all(c["unknown"] and c["newest"] is None for c in self.unread()["conversations"]))
 
+    def test_conversations_that_have_not_ended_come_first_within_the_bound(self):
+        # TASK-CX4-003: more ended Planners than the bound, one running Lead, a retired Orchestrator.
+        self.records = [{"name": "sf-planning-%02d" % i, "role": "planning", "agent": "claude",
+                         "working_dir": "/tmp/project", "started_at": "2026-12-%02dT00:00:00Z" % (i + 1),
+                         "ended_at": "2026-12-%02dT01:00:00Z" % (i + 1)} for i in range(5)]
+        self.records += [
+            {"name": "sf-orchestrator-old", "role": "orchestrator", "agent": "claude", "working_dir": "/tmp/project",
+             "started_at": "2026-12-20T00:00:00Z", "state": "Stopped"},
+            {"name": "sf-orchestrator-now", "role": "orchestrator", "agent": "claude", "working_dir": "/tmp/project",
+             "started_at": "2026-10-01T00:00:00Z", "state": "running"},
+            {"name": "sf-lead-now", "role": "lead", "agent": "claude", "working_dir": "/tmp/project",
+             "started_at": "2026-11-01T00:00:00Z", "state": "running"}]
+        answer = self.unread(limit=4)
+        names = [c["identity"]["session"] for c in answer["conversations"]]
+        self.assertEqual(names, ["sf-orchestrator-now", "sf-lead-now", "sf-orchestrator-old", "sf-planning-04"])
+        self.assertEqual((answer["limit"], answer["left_out"]), (4, 4))
+
     def test_an_os_error_on_one_transcript_leaves_only_that_one_unknown(self):
         good = self.write(1, [claude("assistant", "a")])
         self.write(2, [claude("assistant", "b")])

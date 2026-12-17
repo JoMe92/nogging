@@ -233,7 +233,9 @@ or Beads state.
 ## chat-unread
 
 `nogg api chat-unread` answers, for at most 12 recorded Orchestrator, Planning and
-Lead conversations (the Chat selector's order: role, then newest start), `identity` (`session`,
+Lead conversations (the Chat selector's order: conversations that have not ended first, then
+ended ones, each part by role, then newest start; a record is ended when it has an end time or a
+terminal lifecycle state, as in the session list), `identity` (`session`,
 `agent`, `role`, `conversation`) and `newest`, the cursor of the newest agent message, found by
 reading the transcript backwards in chunks within a fixed budget of 1 MiB per conversation. It
 returns no text. A conversation whose newest agent message is not found within the budget, or whose
