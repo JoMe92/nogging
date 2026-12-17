@@ -44,8 +44,10 @@ def pi_msg(role: str, text: str) -> dict:
                                                                        {"type": "text", "text": text}]}}
 
 
-class SentOnlyTests(unittest.TestCase):
-    """TASK-CX5-003 (design Decision 3): outside the Orchestrator, only the Console's own sends are the owner's."""
+class SenderFixture:
+    """The shared fixture of the receipt and specialist sender tests; it defines no test (TASK-CCA-001)."""
+
+    ROLE = "lead"
 
     def setUp(self):
         import console_chat_send as cs
@@ -82,6 +84,42 @@ class SentOnlyTests(unittest.TestCase):
                               sent_dir=self.sends if sent_dir == "default" else sent_dir)
         return [m["sender"] for m in data["messages"]]
 
+    def transcript(self, agent, texts, role=None):
+        """A Claude, Codex or Pi transcript of ``agent`` holding ``texts`` as user rows, then one agent reply."""
+        role = role or self.ROLE
+        name = f"sf-specialist-{agent}" if role.startswith("specialist") else f"sf-{role}-{agent}"
+        base = {"name": name, "role": role, "agent": agent, "working_dir": "/tmp/project"}
+        if agent == "claude":
+            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("assistant", "ok")))
+            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
+        if agent == "codex":
+            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
+                             + row(codex_assistant("ok")))
+            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
+        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
+                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("assistant", "ok")))
+        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
+
+    def clear(self):
+        for old in self.sends.glob("*.json"):
+            old.unlink()
+
+
+
+class SentOnlyTests(SenderFixture, unittest.TestCase):
+    """TASK-CX5-003 (design Decision 3): outside the Orchestrator, only the Console's own sends are the owner's."""
+
+    def runtime_record(self, agent, role):
+        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
+        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
+        return self.transcript(agent, texts + ["[nogg wake]"], role)
+
     def test_kickoffs_are_input_and_console_sends_are_the_owners(self):
         self.assertEqual(self.senders(), ["input", "input", "input", "system", "agent"])
         self.send("mine\nnext", key="a")
@@ -114,28 +152,6 @@ class SentOnlyTests(unittest.TestCase):
         self.assertNotIn(self.cs.normal_digest("mine\nnext"), normal)
         self.assertEqual(self.cs.MAX_SENT_RECEIPTS, 500)
 
-    def runtime_record(self, agent, role):
-        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
-        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
-        base = {"name": f"sf-{role}-{agent}", "role": role, "agent": agent, "working_dir": "/tmp/project"}
-        if agent == "claude":
-            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
-            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("user", "[nogg wake]"))
-                             + row(claude("assistant", "ok")))
-            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
-        if agent == "codex":
-            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
-                             + row(codex_user("[nogg wake]")) + row(codex_assistant("ok")))
-            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
-        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
-                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("user", "[nogg wake]"))
-                         + row(pi_msg("assistant", "ok")))
-        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
-
     def test_claude_codex_and_pi_planner_and_lead_transcripts(self):
         for agent in ("claude", "codex", "pi"):
             for role in ("planning", "lead"):
@@ -153,34 +169,11 @@ class SentOnlyTests(unittest.TestCase):
         self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
 
 
-class SpecialistSenderTests(SentOnlyTests):
+class SpecialistSenderTests(SenderFixture, unittest.TestCase):
     """TASK-CXH-003: the sender wrapper for specialists across Claude, Codex and Pi; hidden-character
     and paste cases read through it never become the owner's."""
 
     ROLE = "specialist:code-reviewer"
-
-    def transcript(self, agent, texts):
-        """A specialist transcript of ``agent`` holding ``texts`` as user rows, then one agent reply."""
-        base = {"name": f"sf-specialist-{agent}", "role": self.ROLE, "agent": agent, "working_dir": "/tmp/project"}
-        if agent == "claude":
-            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
-            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("assistant", "ok")))
-            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
-        if agent == "codex":
-            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
-                             + row(codex_assistant("ok")))
-            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
-        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
-                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("assistant", "ok")))
-        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
-
-    def clear(self):
-        for old in self.sends.glob("*.json"):
-            old.unlink()
 
     def test_specialist_runtime_matrix_with_matched_and_unmatched_receipts(self):
         texts = ["You are a specialist for SPEC-1", "mine\r\nnext\n", "[nogg wake] d"]
@@ -1297,9 +1290,11 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual(answer["left_out"], 1)
 
 
-class UnreadUnchangedBySenderTests(SpecialistSenderTests):
+class UnreadUnchangedBySenderTests(SenderFixture, unittest.TestCase):
     """TASK-CXH-004: the sender wrapper and receipt matches never move the unread count or the
     newest-agent cursor: matched and unmatched owner input around agent replies, later input too."""
+
+    ROLE = "specialist:code-reviewer"
 
     def lead_transcript(self, agent, texts):
         record, conversation = self.transcript(agent, texts)
