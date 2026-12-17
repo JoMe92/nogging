@@ -217,9 +217,9 @@ Pi rows are read unchanged.
 Outside the Orchestrator conversation (a Planner, Lead or specialist), a
 user-role text the sender rule calls the owner's keeps the sender `owner` only
 when it matches a receipt of a `started`, `queued` or `unverified` Console send
-to that session and conversation (TASK-CX5-003); any other such text, such as
+to that session and conversation; any other such text, such as
 a kickoff, an Orchestrator brief or a dispatcher note, gets the sender `input`.
-A receipt holds the SHA-256 of the sent text and, from TASK-CX5-003 on, the
+A receipt holds the SHA-256 of the sent text and, in newer receipts, the
 SHA-256 of its normalised form (line endings unified, outer blanks removed),
 never the text; matching uses the normalised digest and falls back to the exact
 digest for an older receipt. The lookup reads at most the 500 newest receipts,
