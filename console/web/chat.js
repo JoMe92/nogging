@@ -212,12 +212,16 @@ function firstOf(data) {
 
 const countsAsUnread = (message, cursor) => senderOf(message.sender)?.unread && message.cursor > (cursor ?? 0);
 
+/** How long an answered entry keeps its mark before it fades (the bubble stays). */
+export const PENDING_MARK_MS = 20000;
+
 /** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
 function pendingNode(sent) {
   // TASK-COS-001: an ambiguous send carries only a subtle mark, never warning text.
+  // A faded entry keeps its bubble without any mark.
   return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
     el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
-      el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
+      sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
     renderChatMarkdown(sent.text));
 }
 
@@ -313,7 +317,7 @@ export function createWorkingLine() {
 const READER_SCROLL_MS = 1000;
 
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null, clock = {}, canReply = false }) {
+  loadPage = null, clock = {}, canReply = false, later = (fn, ms) => globalThis.setTimeout(fn, ms) }) {
   let cursor = readCursor;
   let latest = null;
   let loaded = false;
@@ -651,6 +655,13 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     entry.state = pendingState(result);
     const view = shown();
     if (view !== painted) { paint(); painted = view; }
+    // The mark fades after a bounded time even without a transcript row; the bubble stays.
+    later(() => {
+      if (disposed || !pendings.includes(entry)) return;
+      entry.state = 'faded';
+      const faded = shown();
+      if (faded !== painted) { paint(); painted = faded; }
+    }, PENDING_MARK_MS);
   }
 
   /** TASK-COS-001: a definite failure removes that attempt's display-only entry. */

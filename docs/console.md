@@ -442,13 +442,15 @@ composer, and no other page (a session detail, the planner chat) has one.
    meanwhile. There is no "sent" notice. The marker is display only: it does not say the message
    arrived, it writes no receipt and it never changes who a transcript row is attributed to.
 5. The result is **Delivered** (`started`), **Queued** (`queued`) or **Unverified** (`unverified`:
-   the transport could not confirm it, or the answer was lost after the request left). All three
-   stay quiet: no notice, and nothing is **ever sent again** automatically; an unverified message
-   only carries a subtle mark. The next read that brings a *new* message of yours with the same
+   the transport could not confirm it, the answer was lost after the request left, or the Console
+   answered with a server error such as a gateway 502, 503 or 504, which can come after delivery).
+   All three stay quiet: no notice, no resend offer, and nothing is **ever sent again**
+   automatically; an unverified message only carries a subtle mark, which fades after about
+   twenty seconds while the message itself stays. The next read that brings a *new* message of yours with the same
    text replaces one waiting message, so it shows once; a row that was already there before the
    tap, or an agent or input row, never does. Leaving the page or switching the conversation drops
    waiting messages; they are never written to storage.
-6. A **definite failure** — a refusal, a session that is gone, an HTTP error, or a step that failed
+6. A **definite failure** — a refusal with its reason (a 4xx answer), a session that is gone, or a step that failed
    before the send left (offline, no form token: **Nothing was sent**; an ended login shows the
    login notice) — removes the waiting message and shows one compact notice that clears itself
    after a few seconds. The text goes back into the field when it is empty; when you have typed
