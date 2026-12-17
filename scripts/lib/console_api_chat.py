@@ -23,6 +23,8 @@ from typing import Any, Callable
 
 import console_chat_questions as cq
 import console_chat_send as cs
+# TASK-AJD-001: inline-image data removal lives in its own module; re-exported here.
+from console_chat_images import strip_image_data
 # TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
 from console_chat_time import source_time
 import console_receipts as store
@@ -43,11 +45,6 @@ MAX_IMAGE_LINE_BYTES = 8 * 1024 * 1024
 MAX_IMAGES = 20
 LINE_START_CHUNK_BYTES = 64 * 1024
 IMAGE_TYPES = frozenset({"image", "input_image"})
-# The inline data of an image block: a base64 ``data`` value (Claude ``source.data``, Pi ``data``)
-# or a ``data:image/…;base64,`` URL (Codex ``image_url`` and ``images``). Each pattern is one
-# run of one class or an escaped slash, which never overlap, so the scan is linear in the line.
-_IMAGE_DATA = re.compile(rb'("data"\s*:\s*)"(?:[A-Za-z0-9+/=]|\\/){64,}"')
-_IMAGE_URL = re.compile(rb'"data:image/[A-Za-z0-9.+-]{1,40};base64,(?:[A-Za-z0-9+/=]|\\/)*"')
 MAX_CODEX_FILES = 2000
 # History pages toward older messages (``before``): at most this many messages per page, read
 # backwards in bounded chunks with a total scan budget per request; ``older`` names where to resume.
@@ -129,11 +126,6 @@ def _content_text(content: Any) -> str:
                 and isinstance(item.get("text"), str)):
             parts.append(item["text"])
     return "\n".join(parts)
-
-
-def strip_image_data(line: bytes) -> bytes:
-    """The line without the inline data of its image blocks, by one linear scan."""
-    return _IMAGE_URL.sub(b'"data:image/x;base64,"', _IMAGE_DATA.sub(rb'\1""', line))
 
 
 def _image_count(content: Any, extra: Any = None) -> int:
