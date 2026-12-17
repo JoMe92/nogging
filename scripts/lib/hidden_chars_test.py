@@ -17,7 +17,7 @@ NEW = "\u00ad\u180e\u2060\ufeff\ufff9\U000e0041"
 OLD = "\x00\x07\x1b\x7f\x85\x9f\u061c\u200b\u200d\u202e\u2066\u2028\u2029"
 HIDDEN = NEW + OLD
 PLAIN = "Grüße, naïve café — 日本語 ok"
-USERS = ("console_api.py", "console_api_chat.py", "console_api_detail.py", "console_api_diff.py",
+USERS = ("console_api.py", "console_chat_display.py", "console_api_detail.py", "console_api_diff.py",
          "console_api_plan.py", "console_api_usage.py", "console_chat_send.py", "console_intervention.py",
          "console_decision.py", "planner_source.py", "planner_pi.py", "session_pi_inbox.py",
          "console_api_tickets.py", "console_roadmap_plan.py", "console_ticket_evidence.py",
