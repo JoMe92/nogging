@@ -51,5 +51,23 @@ class ProfilesTest(unittest.TestCase):
         self.assertNotIn("state/console", text)
 
 
+class QuestionDialogTest(unittest.TestCase):
+    """TASK-CX3-002: the Orchestrator asks in the chat, never in a terminal-only dialog."""
+
+    def test_the_orchestrator_profile_denies_the_question_dialog(self):
+        self.assertIn("AskUserQuestion", deny_rules("orchestrator"))
+
+    def test_lead_and_planner_profiles_keep_the_question_tool(self):
+        for name in ("restricted", "trusted"):
+            self.assertNotIn("AskUserQuestion", deny_rules(name), name)
+
+    def test_the_orchestrator_prompt_states_the_rule(self):
+        text = (PROFILES.parent / "launch-prompts/orchestrator.md").read_text()
+        self.assertIn("## Ask the Product Owner in the chat", text)
+        self.assertIn("Ask every question to the Product Owner as plain chat text", text)
+        self.assertIn("number them", text)
+        self.assertIn("Never open a question dialog", text)
+
+
 if __name__ == "__main__":
     unittest.main()

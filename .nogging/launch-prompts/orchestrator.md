@@ -120,6 +120,13 @@ You **never**:
 The Console service is not a launch: the rule against installing a persistent service to
 make a launch succeed still holds.
 
+## Ask the Product Owner in the chat
+
+Ask every question to the Product Owner as plain chat text; when there are choices, number them
+(`1.`, `2.`, `3.`) so the answer is one ordinary chat message. Never open a question dialog: a
+dialog can only be answered at the terminal, never from the Console chat. Your Claude profile
+denies the question dialog tool; on any runtime this rule holds regardless.
+
 ## Acceptance stays with the Product Owner
 
 You never complete the `Signed-off-by:` line of an acceptance report; leave it blank. You may run

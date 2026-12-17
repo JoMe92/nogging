@@ -18,12 +18,18 @@
     "interactive tmux pane a bypassPermissions settings file alone does not",
     "suppress prompts — Claude Code shows a blocking 'Bypass Permissions mode'",
     "disclaimer, or downgrades the mode to `default`. This key is the persisted",
-    "form of having accepted that disclaimer. (TASK-ORC-001 hands-on finding.)"
+    "form of having accepted that disclaimer. (TASK-ORC-001 hands-on finding.)",
+    "",
+    "The bare `AskUserQuestion` deny removes the question dialog tool from the",
+    "Orchestrator's context: a dialog can only be answered at the terminal, never",
+    "from the Console chat, so the Orchestrator asks in plain chat text instead",
+    "(TASK-CX3-002). Deny rules are evaluated before the mode, so the rule holds",
+    "under bypassPermissions too."
   ],
   "permissions": {
     "defaultMode": "bypassPermissions",
     "allow": [],
-    "deny": [],
+    "deny": ["AskUserQuestion"],
     "additionalDirectories": ["/"]
   },
   "skipDangerousModePermissionPrompt": true,
