@@ -214,9 +214,10 @@ const countsAsUnread = (message, cursor) => senderOf(message.sender)?.unread && 
 
 /** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
 function pendingNode(sent) {
+  // TASK-COS-001: an ambiguous send carries only a subtle mark, never warning text.
   return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
     el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
-      el('span', { class: 'chat-message-state' }, msg(sent.state === 'unconfirmed' ? 'chat.unconfirmed' : 'chat.pending'))),
+      el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
     renderChatMarkdown(sent.text));
 }
 
@@ -575,7 +576,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       previous = message;
     }
     while (gapIndex < gaps.length) gapNode(gaps[gapIndex++]);
-    pendings.forEach((sent, at) => add(`pending:${at}:${sent.state}:${sent.text}`, () => pendingNode(sent)));
+    pendings.forEach((sent) => add(`pending:${sent.id}:${sent.state}`, () => pendingNode(sent)));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && !pendings.length && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
@@ -591,14 +592,19 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let painted = null;
   /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
   const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor, first?.cursor ?? null,
-    pendings.map((p) => p.state)]);
+    pendings.map((p) => [p.id, p.state])]);
 
-  /** Drop the first pending message for each newly read owner message with the same text. */
+  /**
+   * TASK-COS-001: each newly read owner row replaces at most one display-only entry: the oldest one
+   * with the same text whose attempt began before the row was read (its transcript baseline). A row
+   * already known at the tap, or an agent, input or system row, never settles one; sender
+   * classification and receipts are untouched.
+   */
   function settlePending(fresh) {
     for (const message of fresh) {
       if (!senderOf(message.sender)?.settlesPending) continue;
       const text = safeChatText(message.text).trim();
-      const at = pendings.findIndex((p) => p.text === text);
+      const at = pendings.findIndex((p) => p.text === text && message.cursor > p.baseline);
       if (at >= 0) pendings = pendings.filter((_, i) => i !== at);
     }
   }
@@ -609,11 +615,19 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else pane.scrollTop = top;
   }
 
-  /** TASK-CPX-007: show a sent text at the end as a pending owner message and scroll to it. */
-  function showPending({ text, result } = {}) {
+  const pendingState = (result) => (result === 'unverified' ? 'unconfirmed' : 'pending');
+  let nextPending = 0;
+
+  /**
+   * TASK-CPX-007, TASK-COS-001: show a sent text at the end as the owner's display-only message and
+   * scroll to it. `result` is `sending` at the tap, before any answer. Returns the entry's local id.
+   */
+  function showPending({ id, text, result } = {}) {
     const clean = safeChatText(text).trim();
-    if (!clean || !['started', 'queued', 'unverified'].includes(result)) return;
-    pendings.push({ text: clean, state: result === 'unverified' ? 'unconfirmed' : 'pending' });
+    if (disposed || !clean || !['sending', 'started', 'queued', 'unverified'].includes(result)) return null;
+    const key = id ?? `local-${++nextPending}`;
+    if (pendings.some((p) => p.id === key)) return key;
+    pendings.push({ id: key, text: clean, state: pendingState(result), baseline: history.messages.at(-1)?.cursor ?? -1 });
     alignment.cancel();
     pinned = true;
     paint();
@@ -625,6 +639,24 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     try { pane.scrollIntoView?.({ block: 'end' }); } catch { /* best effort */ }
     readSeen();
     syncLatest();
+    return key;
+  }
+
+  /** TASK-COS-001: an answer for one attempt; an entry the transcript already replaced stays gone. */
+  function settleAttempt(id, result) {
+    const entry = pendings.find((p) => p.id === id);
+    if (disposed || !entry || !['started', 'queued', 'unverified'].includes(result)) return;
+    entry.state = pendingState(result);
+    const view = shown();
+    if (view !== painted) { paint(); painted = view; }
+  }
+
+  /** TASK-COS-001: a definite failure removes that attempt's display-only entry. */
+  function dropAttempt(id) {
+    if (disposed || !pendings.some((p) => p.id === id)) return;
+    pendings = pendings.filter((p) => p.id !== id);
+    paint();
+    painted = shown();
   }
 
   function apply(data) {
@@ -755,6 +787,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   function dispose() {
     if (disposed) return;
     disposed = true;
+    pendings = []; // TASK-COS-001: no display-only entry outlives its session's panel
     alignment.cancel();
     pane.removeEventListener?.('scroll', onPaneScroll);
     pane.removeEventListener?.('wheel', onScrollIntent);
@@ -764,7 +797,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, showPending, foreground, get pinned() { return pinned; }, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }

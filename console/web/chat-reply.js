@@ -9,17 +9,21 @@
 //   send     the explicit tap on the send icon IS the owner's confirmation (PO decision 2026-12-16):
 //            it posts at once with `confirmed: true`; the field stays editable at all times, and a
 //            second tap while a send is in flight posts nothing
-//   result   started / queued go to the transcript as the pending message, with no notice; unverified
-//            and refusals keep a notice; after a send the field is empty and blurred, never refocused
+//   show     TASK-COS-001: the valid tap hands the text to the transcript as the owner's display-only
+//            message before any request, clears only that draft and blurs the field (keyboard closes)
+//   result   started / queued / unverified (also a response lost after posting) stay quiet: no notice,
+//            no resend. A definite failure (refusal, gone session, HTTP error, a failed token step)
+//            removes the display-only message and shows a compact notice that clears itself; the
+//            text goes back into an empty field, or behind one tap when the owner typed on meanwhile
 //
 // TASK-CCU-006: the flow lives in the chat dock, which stays at the edge of the chat view while the
 // transcript scrolls. `data-reply-state` names the step: `ready` (the composer row, also
 // after a send, with its result above the row). Focus follows the step, and the composer stays above an open phone keyboard.
 //
 // The send tap is the explicit confirmation of this one message. The draft lives only in this
-// page's memory: it is never written to storage, and it is cleared after a send. After an unverified
-// send the result offers the exact unsent text back (TASK-AIL-005); that kept text lives in this
-// flow's memory only and is dropped with the page or by a later started or queued send. Every browser
+// page's memory: it is never written to storage, and it is cleared after a send. After a definite
+// failure while the owner typed on, the exact unsent text is offered back (TASK-AIL-005, TASK-COS-001);
+// that kept text lives in this flow's memory only and is dropped with the page or by a later send. Every browser
 // facility is passed in, so the flow is testable without a browser.
 import { el, clear } from './dom.js';
 import { button, notice, textarea } from './components.js';
@@ -45,6 +49,9 @@ export function inactiveComposer() {
 export function noReplyLine() {
   return el('p', { class: 'ds-hint chat-reply-none' }, msg('reply.cannotAnswer'));
 }
+
+/** TASK-COS-001: a failure notice clears itself after this long. */
+export const NOTICE_CLEAR_MS = 8000;
 
 export const byteLength = (text) => new TextEncoder().encode(String(text ?? '')).length;
 
@@ -73,6 +80,10 @@ export function createReplyFlow({ target, identity, deps }) {
   let sending = false;
   let kept = ''; // the text of an unverified send, offered back once; page memory only
   let capture = null; // the drawn composer's dictation, for `busy`
+  let attempts = 0; // TASK-COS-001: a local identity per send attempt, never sent anywhere
+  let shownNote = null; // the notice above the row, cleared by its timer or the next redraw
+  const later = deps.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  const hand = (name, ...args) => { try { return deps[name]?.(...args); } catch { return undefined; } };
 
   /** The form token, or `{failed}` with the status (0 when the request never answered). */
   async function formToken() {
@@ -129,6 +140,7 @@ export function createReplyFlow({ target, identity, deps }) {
   function showComposer(voice = null, note = null, { refocus = true, blur = false } = {}) {
     const mine = ++drawn; // a late status answer fills only the composer that asked for it
     capture = null;
+    shownNote = note;
     clear(node);
     node.setAttribute('data-reply-state', 'ready');
     // No visible label or hint: the label stays the field's accessible name (TASK-CPX-001).
@@ -178,16 +190,27 @@ export function createReplyFlow({ target, identity, deps }) {
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
       if (/^\s*[!/]/.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
       if (sending) return; // one send at a time: a second tap while one is in flight posts nothing
+      sending = true;
       dictate?.capture.cancel();
-      sendButton.setAttribute('disabled', '');
-      await sendNow(known, draft);
+      const shown = draft;
+      // TASK-COS-001: the message is in the transcript at once, before any request or answer.
+      const local = `attempt-${++attempts}`;
+      const given = hand('onPending', { id: local, text: shown, result: 'sending' });
+      const id = typeof given === 'string' ? given : local;
+      // Only the sent text leaves the field; the field stays editable and lets go of the focus.
+      draft = '';
+      kept = '';
+      showComposer(known, null, { refocus: false, blur: true });
+      await sendNow(known, shown, id);
     });
     // The recipient and the gated reason are the send icon's accessible description.
     const reason = el('p', { class: 'chat-reply-reason', id: 'chat-reply-reason' },
       msg('reply.confirmTo', { agent: who(), target }), ' ', msg('reply.gatedReason'));
     sendButton.setAttribute('aria-describedby', 'chat-reply-reason');
     text.setAttribute('id', 'chat-reply-text');
-    node.append(...(note ? [note] : []), problem, counter, reason,
+    const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
+      on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
+    node.append(...(note ? [note] : []), ...(restore ? [restore] : []), problem, counter, reason,
       el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), sendButton));
     // Enter adds a new line on every width: no key handler sends, so a phone's return key never does.
     if (refocus) focus(text);
@@ -199,8 +222,23 @@ export function createReplyFlow({ target, identity, deps }) {
     return Promise.resolve();
   }
 
+  /**
+   * TASK-COS-001: a definite failure. The display-only message goes, the text comes back into an
+   * empty field or behind one tap (a later edit is never overwritten), and the notice clears itself.
+   */
+  function failed(voice, id, shown, note) {
+    hand('onPendingDrop', id);
+    if (draft.trim() === '') { draft = shown; kept = ''; } else kept = shown;
+    showComposer(voice, note, { refocus: false });
+    later(() => {
+      if (shownNote !== note) return;
+      shownNote = null;
+      try { node.removeChild(note); } catch { /* already gone */ }
+    }, NOTICE_CLEAR_MS);
+  }
+
   /** One confirmed send of `shown`: the tap that called this is the owner's confirmation. */
-  async function sendNow(voice, shown) {
+  async function sendNow(voice, shown, id) {
     sending = true;
     try {
       // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
@@ -211,8 +249,7 @@ export function createReplyFlow({ target, identity, deps }) {
         const login = got.failed === 401 ? resultText({ error: { code: 'login_required' } }) : null;
         const text = login ? login.text : msg('reply.nothingSent');
         const link = login ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: login.action.href }, login.action.label) : null;
-        showComposer(voice, notice({ kind: login ? 'danger' : 'warning', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])),
-          { refocus: false });
+        failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])));
         return;
       }
       let answer;
@@ -221,25 +258,18 @@ export function createReplyFlow({ target, identity, deps }) {
           idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
         }, got)).body;
       } catch {
+        // The request may have reached the session: ambiguous, never a failure, never sent again.
         answer = { result: 'unverified' };
       }
-      const result = resultText(answer);
-      // TASK-CPX-007: a started, queued or unverified send hands its text to the transcript as a
-      // pending owner message (page memory only); a refusal hands nothing.
       if (['started', 'queued', 'unverified'].includes(answer?.result)) {
-        try { deps.onPending?.({ text: shown, result: answer.result }); } catch { /* the transcript is a courtesy */ }
+        // Quiet: the display-only message stays until the transcript replaces it; no notice, no resend.
+        hand('onPendingSettle', id, answer.result);
+      } else {
+        const result = resultText(answer);
+        const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
+        failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : [])));
       }
-      // The field stayed editable: only the text that was sent is cleared.
-      if (answer?.result && draft === shown) draft = '';
-      kept = answer?.result === 'unverified' ? shown : answer?.result ? '' : kept;
-      const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
-        on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
-      const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
-      // TASK-CPY-001: started or queued is shown by the pending message alone; unverified and refusals keep their notice.
-      const quiet = answer?.result === 'started' || answer?.result === 'queued';
-      idle(quiet ? null : notice({ kind: result.kind, class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : []), ...(restore ? [restore] : [])),
-        { refocus: false, blur: Boolean(answer?.result) });
-      try { deps.onSent?.(); } catch { /* the next read still comes on its own pace */ }
+      hand('onSent');
     } finally {
       sending = false; // a throw never leaves the send icon stuck
     }
