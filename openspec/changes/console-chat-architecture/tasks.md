@@ -4,7 +4,7 @@ Behaviour-preserving refactors of the Console chat stack, sorted by order of wor
 
 ## 1. Each receipt test runs once
 
-- [ ] TASK-CCA-001 [routine] [~0 loc: test-only refactor; about 60 test lines] The receipt tests and the specialist sender tests share one fixture base that defines no test, so each receipt test runs once and one transcript builder serves both classes; no assertion is dropped or weakened.
+- [x] TASK-CCA-001 [routine] [~0 loc: test-only refactor; about 60 test lines] The receipt tests and the specialist sender tests share one fixture base that defines no test, so each receipt test runs once and one transcript builder serves both classes; no assertion is dropped or weakened.
   Scope: design Decision 1. `scripts/lib/console_api_chat_test.py` only: the setup, the receipt writer, the sender read and one Claude, Codex and Pi transcript builder move to a base without tests; the receipt class and the specialist class each extend that base and the unittest test case; the two transcript builders become one. No product file changes, so no `Test-Integrity:` trailer is needed.
   Evidence: `scripts/lib/console_api_chat_test.py:156` subclasses the receipt class, so its six tests (`:85-154`) run a second time; `python3 -m unittest console_api_chat_test.SpecialistSenderTests -v` lists nine tests; the module runs 114; the builders at `:117-137` and `:162-180` repeat each other (TASK-CXH-003 review nit; design Evidence 1).
   Tests: small (the module runs 108 tests where it ran 114 and all pass; the specialist class lists only its own three tests; the receipt class still lists its six; every former assertion is still present). Check: scripts/lib/console_api_chat_test.py
