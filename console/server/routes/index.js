@@ -4,6 +4,7 @@ import sessions from './sessions.js';
 import events from './events.js';
 import session from './session.js';
 import chat from './chat.js';
+import chatUnread from './chat-unread.js';
 import routing from './routing.js';
 import loops from './loops.js';
 import capabilities from './capabilities.js';
@@ -35,4 +36,4 @@ import plannerTransfer from './planner-transfer.js';
 import piSearch from './pi-search.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, chat, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, workRecord, plan, diff, evidence, build, chatSend, chatVoice, notifications, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, chat, chatUnread, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, workRecord, plan, diff, evidence, build, chatSend, chatVoice, notifications, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);

@@ -14,6 +14,7 @@ const EN = Object.freeze({
   'notify.unsupported': 'This browser cannot receive notifications. On iPhone, add the Console to the home screen first.', 'notify.failed': 'The notification setting could not be changed. Try again.',
   'notify.denied': 'The browser did not allow notifications. Allow them in its settings and try again.', 'notify.hint': 'A notification shows only a count and opens the waiting list; it never acts.',
   'notify.off.choice': 'Off', 'notify.needs_you': 'Needs you', 'notify.all': 'Needs you and info',
+  'notify.replies': 'New Orchestrator replies',
   'nav.install': 'Add to home screen: in the browser menu choose "Add to Home Screen" (Safari: Share, then "Add to Home Screen"). The app opens the Console without the address bar.',
   'nav.chat': 'Chat', 'nav.attention': 'Waiting for you', 'nav.work': 'Work', 'nav.more': 'More',
   'nav.overview': 'Overview', 'nav.features': 'Features', 'nav.theme.system': 'Theme: system',
@@ -72,7 +73,7 @@ const EN = Object.freeze({
   'chat.staleTitle': 'The read position is out of date', 'chat.staleText': 'The transcript changed since the last read. Reload from the latest recorded messages; nothing is marked read before they arrive.', 'chat.staleAction': 'Reload from latest',
   'chat.offlineTitle': 'The Console did not answer', 'chat.retry': 'Retry',
   'chat.switcherLabel': 'Conversation', 'chat.backLabel': 'Back', 'chat.agentLabel': '{role} · {agent}', 'chat.stateLabel': 'Connection: {state}', 'chat.selected': 'Showing {role} · {agent} · {name}',
-  'chat.roleOrchestrator': 'Orchestrator', 'chat.rolePlanning': 'Planner', 'chat.roleLead': 'Lead', 'chat.roleOther': 'Session', 'chat.ended': '(ended)',
+  'chat.roleOrchestrator': 'Orchestrator', 'chat.rolePlanning': 'Planner', 'chat.roleLead': 'Lead', 'chat.roleOther': 'Session', 'chat.ended': '(ended)', 'chat.unreadMark': '● new', 'chat.unreadOne': '1 conversation with unread messages', 'chat.unreadMany': '{count} conversations with unread messages',
   'chat.loginNeeded': 'Your login has ended. Opening the login page; Chat returns here afterwards.',
   'reply.label': 'Reply to this agent', 'reply.open': 'Reply', 'reply.cancel': 'Cancel',
   'reply.gatedReason': 'Tap Send to send it from this enrolled, logged-in device.',
@@ -1237,6 +1238,7 @@ const EN = Object.freeze({
   'plan.tab.specs': 'Requirements',
   'notify.push.generic': 'News in Nogging',
   'notify.push.count': 'Waiting for you: {count}',
+  'notify.push.replies': 'New Orchestrator replies: {count}',
 });
 
 const DE = Object.freeze({
@@ -1251,6 +1253,7 @@ const DE = Object.freeze({
   'notify.unsupported': 'Dieser Browser kann keine Benachrichtigungen bekommen. Auf dem iPhone die Console zuerst zum Home-Bildschirm hinzufügen.', 'notify.failed': 'Die Einstellung konnte nicht geändert werden. Bitte noch einmal versuchen.',
   'notify.denied': 'Der Browser hat Benachrichtigungen nicht erlaubt. Erlaube sie in seinen Einstellungen und versuche es noch einmal.', 'notify.hint': 'Eine Benachrichtigung zeigt nur eine Anzahl und öffnet die Warteliste; sie handelt nie.',
   'notify.off.choice': 'Aus', 'notify.needs_you': 'Braucht dich', 'notify.all': 'Braucht dich und Info',
+  'notify.replies': 'Neue Antworten des Orchestrators',
   'nav.install': 'Zum Startbildschirm hinzufügen: im Browsermenü „Zum Startbildschirm hinzufügen“ wählen (Safari: Teilen, dann „Zum Home-Bildschirm“). Die App öffnet die Console ohne Adressleiste.',
   'nav.chat': 'Chat', 'nav.attention': 'Wartet auf dich', 'nav.work': 'Arbeit', 'nav.more': 'Mehr',
   'nav.overview': 'Übersicht', 'nav.features': 'Funktionen', 'nav.theme.system': 'Design: System',
@@ -1309,7 +1312,7 @@ const DE = Object.freeze({
   'chat.staleTitle': 'Die Leseposition ist veraltet', 'chat.staleText': 'Das Transkript hat sich seit dem letzten Lesen geändert. Lade ab den neuesten aufgezeichneten Nachrichten neu; nichts wird vorher als gelesen markiert.', 'chat.staleAction': 'Ab dem Neuesten neu laden',
   'chat.offlineTitle': 'Die Console hat nicht geantwortet', 'chat.retry': 'Erneut versuchen',
   'chat.switcherLabel': 'Gespräch', 'chat.backLabel': 'Zurück', 'chat.agentLabel': '{role} · {agent}', 'chat.stateLabel': 'Verbindung: {state}', 'chat.selected': 'Angezeigt: {role} · {agent} · {name}',
-  'chat.roleOrchestrator': 'Orchestrator', 'chat.rolePlanning': 'Planer', 'chat.roleLead': 'Lead', 'chat.roleOther': 'Sitzung', 'chat.ended': '(beendet)',
+  'chat.roleOrchestrator': 'Orchestrator', 'chat.rolePlanning': 'Planer', 'chat.roleLead': 'Lead', 'chat.roleOther': 'Sitzung', 'chat.ended': '(beendet)', 'chat.unreadMark': '● neu', 'chat.unreadOne': '1 Unterhaltung mit ungelesenen Nachrichten', 'chat.unreadMany': '{count} Unterhaltungen mit ungelesenen Nachrichten',
   'chat.loginNeeded': 'Deine Anmeldung ist abgelaufen. Die Anmeldeseite öffnet sich; Chat kehrt danach hierher zurück.',
   'reply.label': 'Diesem Agenten antworten', 'reply.open': 'Antworten', 'reply.cancel': 'Abbrechen',
   'reply.gatedReason': 'Tippe auf Senden, um sie von diesem registrierten, angemeldeten Gerät zu senden.',
@@ -2474,6 +2477,7 @@ const DE = Object.freeze({
   'plan.tab.specs': 'Anforderungen',
   'notify.push.generic': 'Neuigkeiten in Nogging',
   'notify.push.count': 'Wartet auf dich: {count}',
+  'notify.push.replies': 'Neue Antworten des Orchestrators: {count}',
 });
 
 export const CATALOGS = Object.freeze({ en: EN, de: DE });

@@ -4,7 +4,7 @@
 // CSRF check and a stub push service in place of the outbound HTTPS request; nothing sleeps.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { message } from '../web/messages.js';
+import { CATALOGS, message } from '../web/messages.js';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { createPublicKey, verify } from 'node:crypto';
@@ -15,7 +15,7 @@ import { csrfToken } from '../server/csrf.js';
 import plannerRoute from '../server/routes/planner.js';
 import notificationsRoute, { notifierFor, readsOf, vapidFor } from '../server/routes/notifications.js';
 import { allowedEndpoint, loadVapid, pushHeaders, sendPush, validContact } from '../server/notifications/push.js';
-import { DEVICE_GAP_MS, READ_MS, createNotifier, rowsOf, summaryOf } from '../server/notifications/notifier.js';
+import { DEVICE_GAP_MS, READ_MS, createNotifier, orchestratorPosition, rowsOf, summaryOf } from '../server/notifications/notifier.js';
 
 const NOW = Date.parse('2026-12-16T12:00:00Z');
 const FCM = 'https://fcm.googleapis.com/fcm/send/device-one';
@@ -307,11 +307,22 @@ test('a subscription is stored per device, refused for a foreign endpoint, and n
   assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: 'http://fcm.googleapis.com/x', kind: 'all' })).body.error.code, 'endpoint_refused');
   assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: 'https://10.0.0.1/x', kind: 'all' })).body.error.code, 'endpoint_refused');
   assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'everything' })).status, 400);
-  assert.deepEqual((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'needs_you' })).body, { subscribed: true, kind: 'needs_you' });
+  assert.equal((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'all', replies: 'yes' })).status, 400, 'replies is a boolean');
+  assert.deepEqual((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'needs_you' })).body, { subscribed: true, kind: 'needs_you', replies: false }, 'the reply choice is off by default');
+  assert.equal((await laptop.get(N)).body.replies, false);
+  assert.deepEqual((await laptop.post(`${N}/subscribe`, { endpoint: FCM, kind: 'needs_you', replies: true })).body, { subscribed: true, kind: 'needs_you', replies: true });
   const status = (await laptop.get(N)).body;
   assert.equal(status.subscribed, true);
+  assert.equal(status.replies, true, 'the reply choice is stored');
   assert.match(status.public_key, /^[A-Za-z0-9_-]{87}$/);
-  assert.deepEqual((await laptop.get(`${N}/summary`)).body, { needs_you: 1, info: 0 });
+  assert.deepEqual((await laptop.get(`${N}/summary`)).body, { needs_you: 1, info: 0, replies: 0 }, 'counts only');
+  // Without the CSRF token the reply choice is not stored.
+  const noCsrf = await fetch(`http://127.0.0.1:${port}${N}/subscribe`, { method: 'POST', headers: { 'x-test-session': 'session-laptop', origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: FCM, kind: 'all', replies: false }) });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await laptop.get(N)).body.replies, true);
+  // A login without an enrolled device stores no choice.
+  const stranger = device(port, 'session-stranger');
+  assert.equal((await stranger.post(`${N}/subscribe`, { endpoint: MOZ, kind: 'all', replies: true })).body.error.code, 'owner_required');
   // Without the CSRF token nothing changes.
   const raw = await fetch(`http://127.0.0.1:${port}${N}/unsubscribe`, { method: 'POST', headers: { 'x-test-session': 'session-laptop', origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' }, body: '{}' });
   assert.equal(raw.status, 403);
@@ -475,7 +486,7 @@ test('a push shows a German count from the counts-only summary, or the generic t
 test('Mehr offers the choice only on an enrolled device with notifications on', async () => {
   assert.deepEqual(stateOf({ status: 503, body: { error: { code: 'unavailable' } } }), { state: 'off' });
   assert.deepEqual(stateOf({ status: 403, body: { error: { code: 'owner_required' } } }), { state: 'enrol' });
-  assert.deepEqual(stateOf({ status: 200, body: { public_key: 'AQ', subscribed: true, kind: 'all' } }), { state: 'ready', choice: 'all', key: 'AQ' });
+  assert.deepEqual(stateOf({ status: 200, body: { public_key: 'AQ', subscribed: true, kind: 'all' } }), { state: 'ready', choice: 'all', replies: false, key: 'AQ' });
   const env = { supported: true, permission: async () => 'granted', registration: async () => registration };
   const posted = [];
   const registration = { pushManager: { getSubscription: async () => null, subscribe: async (options) => ({ endpoint: FCM, options }) } };
@@ -495,7 +506,7 @@ test('Mehr offers the choice only on an enrolled device with notifications on', 
   select.value = 'needs_you';
   await select.listeners.change[0]();
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you' }]], 'only the endpoint and the kind go to the Console');
+  assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you', replies: false }]], 'only the endpoint, the kind and the reply choice go to the Console');
   // A browser subscription made with another key is replaced; a refusal by the Console says it failed.
   let dropped = 0;
   registration.pushManager.getSubscription = async () => ({ endpoint: MOZ, options: { applicationServerKey: new Uint8Array(65).buffer }, unsubscribe: async () => { dropped += 1; } });
@@ -504,7 +515,7 @@ test('Mehr offers the choice only on an enrolled device with notifications on', 
   again.value = 'all';
   await again.listeners.change[0]();
   assert.equal(dropped, 1);
-  assert.deepEqual(posted.at(-1), ['subscribe', { endpoint: FCM, kind: 'all' }]);
+  assert.deepEqual(posted.at(-1), ['subscribe', { endpoint: FCM, kind: 'all', replies: false }]);
   assert.match(textOf(control.node), /konnte nicht geändert werden/);
 });
 
@@ -518,4 +529,133 @@ test('a tap beside a window the worker does not control focuses it; with no wind
   worker = pushWorker(async () => ({ ok: false }), []);
   await worker.fire('notificationclick', { notification: { close() {} }, action: '' });
   assert.deepEqual(worker.opened, ['/#/inbox']);
+});
+
+// --- small: the Orchestrator's new replies (console-chat-ux-3 Decision 5) ---------------------------
+
+function replyNotifier(subs, { start = 0 } = {}) {
+  let now = start;
+  let newest = 10;
+  const sent = [];
+  const notifier = createNotifier({
+    now: () => now, list: () => subs, drop: () => {},
+    read: async () => ({ attention: { items: [] } }),
+    readReplies: async () => ({ conversations: [
+      { identity: { session: 'nogg-lead-x', agent: 'pi', role: 'lead', conversation: 'c-lead' }, newest: 99, unknown: false },
+      { identity: { session: 'nogg-orchestrator-x', agent: 'claude', role: 'orchestrator', conversation: 'c-orc' }, newest, unknown: false },
+    ] }),
+    send: async (endpoint) => { sent.push(endpoint); return { status: 201 }; },
+  });
+  return { notifier, sent, step: (ms) => { now += ms; }, reply: () => { newest += 1; } };
+}
+
+test('a new Orchestrator reply owes a push only to devices with the reply choice, folded by the gap', async () => {
+  const subs = [
+    { owner: 'o', device: 'phone', endpoint: FCM, kind: 'needs_you', replies: true },
+    { owner: 'o', device: 'laptop', endpoint: MOZ, kind: 'all', replies: false },
+  ];
+  const { notifier, sent, step, reply } = replyNotifier(subs);
+  assert.equal((await notifier.tick()).sent, 0, 'the first read only learns the position');
+  assert.equal(notifier.repliesOf('phone'), 0);
+  step(READ_MS);
+  assert.equal((await notifier.tick()).sent, 0, 'no advance, no push');
+  reply();
+  step(READ_MS);
+  await notifier.tick();
+  assert.deepEqual(sent, [FCM], 'only the device with the reply choice');
+  assert.equal(notifier.repliesOf('phone'), 1);
+  assert.equal(notifier.repliesOf('laptop'), 0);
+  for (let i = 0; i < 3; i += 1) {
+    reply();
+    step(READ_MS);
+    await notifier.tick();
+  }
+  assert.equal(sent.length, 1, 'three replies inside the gap send nothing yet');
+  step(DEVICE_GAP_MS);
+  await notifier.tick();
+  assert.deepEqual(sent, [FCM, FCM], 'folded into one push');
+  assert.equal(notifier.repliesOf('phone'), 3, 'whose summary counts three');
+});
+
+test('replies folded into a waiting push are announced by the next push', async () => {
+  const subs = [{ owner: 'o', device: 'phone', endpoint: FCM, kind: 'all', replies: true }];
+  let items = [];
+  let now = 0;
+  let newest = 1;
+  const sent = [];
+  const notifier = createNotifier({
+    now: () => now, list: () => subs, drop: () => {}, read: async () => ({ attention: { items } }),
+    readReplies: async () => ({ conversations: [{ identity: { session: 's', agent: 'claude', role: 'orchestrator', conversation: 'c' }, newest, unknown: false }] }),
+    send: async (e) => { sent.push(e); return { status: 201 }; },
+  });
+  await notifier.tick();
+  items = [row('SPEC-new')];
+  newest = 2;
+  now += READ_MS;
+  await notifier.tick();
+  assert.equal(sent.length, 1);
+  assert.equal(notifier.repliesOf('phone'), 0, 'a waiting push announces no reply and opens the list');
+  now += DEVICE_GAP_MS;
+  await notifier.tick();
+  assert.equal(sent.length, 2);
+  assert.equal(notifier.repliesOf('phone'), 1, 'the folded reply comes with the next push');
+});
+
+test('replies while no device chose them notify nobody later, and a new conversation is only learnt', async () => {
+  const subs = [{ owner: 'o', device: 'phone', endpoint: FCM, kind: 'needs_you', replies: false }];
+  const { notifier, sent, step, reply } = replyNotifier(subs);
+  await notifier.tick();
+  reply();
+  step(READ_MS);
+  await notifier.tick();
+  assert.equal(sent.length, 0);
+  subs[0].replies = true;
+  step(READ_MS);
+  assert.equal((await notifier.tick()).sent, 0, 'the first read after opting in only learns');
+  assert.equal(orchestratorPosition({ conversations: [{ identity: { role: 'orchestrator', session: 's', agent: 'claude', conversation: 'c' }, newest: null, unknown: true }] }), null, 'unknown is no position');
+  assert.equal(orchestratorPosition(null), null);
+});
+
+test('a reply push opens the Orchestrator conversation; a waiting push still opens the list', async () => {
+  const ok = (body) => async () => ({ ok: true, json: async () => body });
+  let worker = pushWorker(ok({ needs_you: 2, info: 0, replies: 3 }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, message('notify.push.replies', { count: 3 }));
+  await worker.fire('notificationclick', { notification: { close() {}, data: worker.shown[0].options.data }, action: '' });
+  assert.deepEqual(worker.opened, ['/#/chat']);
+  worker = pushWorker(ok({ needs_you: 2, info: 0, replies: 0 }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].title, message('notify.push.count', { count: 2 }));
+  await worker.fire('notificationclick', { notification: { close() {}, data: worker.shown[0].options.data }, action: '' });
+  assert.deepEqual(worker.opened, ['/#/inbox']);
+  worker = pushWorker(ok({}));
+  await worker.fire('notificationclick', { notification: { close() {}, data: { open: 'https://evil.example/' } }, action: '' });
+  assert.deepEqual(worker.opened, ['/#/inbox'], 'only the two known targets open');
+});
+
+test('Mehr offers the reply choice only with notifications on and sends it with the subscription', async () => {
+  const posted = [];
+  const registration = { pushManager: { getSubscription: async () => null, subscribe: async (options) => ({ endpoint: FCM, options }) } };
+  const env = { supported: true, permission: async () => 'granted', registration: async () => registration };
+  const key = Buffer.alloc(65, 4).toString('base64url');
+  let status = { status: 200, body: { public_key: key, subscribed: false, kind: null } };
+  const api = { status: async () => status, post: async (path, body) => { posted.push([path, body]); return { status: 200, body: {} }; } };
+  const control = buildNotificationControl({ api, env });
+  await control.render();
+  assert.equal(find(control.node, (n) => n.tag === 'input'), null, 'no reply choice while notifications are off');
+  status = { status: 200, body: { public_key: key, subscribed: true, kind: 'needs_you', replies: false } };
+  await control.render();
+  const box = find(control.node, (n) => n.tag === 'input');
+  assert.equal(box.checked, false, 'off until the owner turns it on');
+  assert.match(textOf(control.node), new RegExp(message('notify.replies')));
+  box.checked = true;
+  await box.listeners.change[0]();
+  assert.deepEqual(posted.at(-1), ['subscribe', { endpoint: FCM, kind: 'needs_you', replies: true }]);
+});
+
+test('the catalogs hold the reply texts in German and English', () => {
+  for (const key of ['notify.replies', 'notify.push.replies']) {
+    assert.ok(CATALOGS.de[key] && CATALOGS.en[key], key);
+  }
+  assert.equal(CATALOGS.de['notify.push.replies'], 'Neue Antworten des Orchestrators: {count}', 'sw.js holds a copy of this text');
 });

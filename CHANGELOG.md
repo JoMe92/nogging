@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.44.0] - 2026-12-17
+
+### Added
+
+- The Console conversation selector marks conversations with unread agent replies, and the Chat tab counts them, from a bounded read of each agent's newest cursor. (CX3-004)
+- Devices that opt in get a notification for a new Orchestrator reply; Mehr offers the reply choice, and tapping the notification opens the chat. (CX3-005)
+
+### Fixed
+
+- A transcript line too long to read counts as unknown instead of breaking the unread read, and one bad transcript no longer spoils the others. (CX3-005)
+
 ## [3.43.0] - 2026-12-17
 
 ### Added

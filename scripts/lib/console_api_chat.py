@@ -529,7 +529,10 @@ MAX_QUESTION_LOOKUPS = 8
 def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], bool]:
     """Whether a question with a tool id lies in the bounded stretch before ``start``.
 
-    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up."""
+    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up.
+    Fail closed by design: a question more than ``QUESTION_LOOKBACK_BYTES`` (1 MiB) before the read,
+    or a ninth and later answer crossing one boundary, counts as not asked, so that answer is left
+    out rather than shown without its question. A read never scans further back for it."""
     found: dict[str, bool] = {}
     window: list[dict] | None = None
 
@@ -712,3 +715,73 @@ def _resume(window: list[dict], older: int | None, cursor: int, identity: dict,
     floor = window[next(i for i in range(newest + 1) if clean(i) is not None)]["cursor"]
     return {"reset": False, "gap": False, "identity": identity, "messages": gap,
             "cursor": current, "floor": floor}
+
+
+# TASK-CX3-004 (console-chat-ux-3 Decision 4): where each conversation's newest agent message is,
+# for the unread marks outside the open conversation. Identity and a cursor only, never text.
+MAX_UNREAD_CONVERSATIONS = 12
+UNREAD_CHUNK_BYTES = 512 * 1024
+UNREAD_SCAN_BYTES = 1024 * 1024
+UNREAD_ROLE_ORDER = ("orchestrator", "planning", "lead")
+
+
+def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callable[[str], str],
+                        scrub_secrets: Callable[[str], str], chunk: int = UNREAD_CHUNK_BYTES,
+                        budget: int = UNREAD_SCAN_BYTES) -> int | None:
+    """The cursor of the newest agent message that would show, read backwards within ``budget``.
+
+    ``0`` when the transcript has no agent message; ``None`` (unknown) when the budget ran out first,
+    or when a line longer than a chunk was skipped and nothing newer was found (it may be the reply).
+    Only complete lines count, as in a chat read, and a partial line is read again with the next chunk."""
+    end, scanned, skipped = size, 0, False
+    while end > 0:
+        if scanned >= budget:
+            return None
+        start = max(0, end - min(chunk, budget - scanned))
+        raw = _pread(fd, start, end - start)
+        scanned += end - start
+        if start > 0:
+            newline = raw.find(b"\n")
+            if newline < 0 or newline + 1 >= len(raw):
+                # No whole line in this chunk: the line is longer than a chunk and is skipped.
+                skipped = True
+                end = start
+                continue
+            start += newline + 1
+            raw = raw[newline + 1:]
+        for message in reversed(_lines(raw, start, adapter, pair=False)):
+            if message["sender"] == "agent" and _safe_text(message.get("text"), redact, scrub_secrets).strip():
+                return message["cursor"]
+        end = start
+    return None if skipped else 0
+
+
+def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Callable[[str], str],
+                scrub_secrets: Callable[[str], str], limit: int = MAX_UNREAD_CONVERSATIONS,
+                chunk: int = UNREAD_CHUNK_BYTES, budget: int = UNREAD_SCAN_BYTES) -> dict:
+    """For at most ``limit`` Orchestrator, Planning and Lead conversations (the selector's order:
+    role, then newest start), each identity and its newest agent-message cursor, or ``unknown``."""
+    chosen = [record for record in records if eligible(record) and (record.get("role") or "lead") in CHAT_ROLES
+              and isinstance(record.get("name"), str) and SESSION_NAME.fullmatch(record["name"])]
+    chosen.sort(key=lambda record: str(record.get("started_at") or ""), reverse=True)
+    chosen.sort(key=lambda record: UNREAD_ROLE_ORDER.index(record.get("role") or "lead"))
+    conversations = []
+    for record in chosen[:max(0, limit)]:
+        agent = record.get("agent") or "claude"
+        identity = {"session": record["name"], "agent": agent, "role": record.get("role") or "lead",
+                    "conversation": record.get(IDENTITY_FIELD[agent])}
+        if not (isinstance(identity["conversation"], str) and PI_SESSION_ID.fullmatch(identity["conversation"])):
+            identity["conversation"] = None
+        newest = None
+        try:
+            path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
+            fd, size = _open(path)
+            try:
+                newest = newest_agent_cursor(fd, size, adapter, redact=redact, scrub_secrets=scrub_secrets,
+                                             chunk=chunk, budget=budget)
+            finally:
+                os.close(fd)
+        except (ChatUnavailable, OSError):
+            newest = None  # one unreadable transcript is unknown and never fails the whole read
+        conversations.append({"identity": identity, "newest": newest, "unknown": newest is None})
+    return {"conversations": conversations, "limit": limit, "left_out": max(0, len(chosen) - max(0, limit))}

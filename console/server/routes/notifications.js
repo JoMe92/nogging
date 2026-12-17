@@ -4,10 +4,11 @@
 // (deps.notifications) every one answers 503 `unavailable`, no key is made and no request leaves
 // the host.
 //
-//   GET  /api/v1/planner/owner/notifications              {available, public_key, subscribed, kind}
-//   POST /api/v1/planner/owner/notifications/subscribe    {endpoint, kind}  this device opts in
+//   GET  /api/v1/planner/owner/notifications              {available, public_key, subscribed, kind, replies}
+//   POST /api/v1/planner/owner/notifications/subscribe    {endpoint, kind, replies?}  this device opts in
 //   POST /api/v1/planner/owner/notifications/unsubscribe  {}                this device opts out
-//   GET  /api/v1/planner/owner/notifications/summary      {needs_you, info}: this owner's visible waiting rows, counts only
+//   GET  /api/v1/planner/owner/notifications/summary      {needs_you, info, replies}: this owner's visible waiting rows
+//        and the Orchestrator replies this device's last push announced, counts only
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { identityOf } from './planner.js';
@@ -18,10 +19,12 @@ import { createWaiting } from '../planner/waiting.js';
 import { SubscriptionRefused, createSubscriptions } from '../notifications/subscriptions.js';
 import { READ_MS, createNotifier, rowsOf, summaryOf } from '../notifications/notifier.js';
 import { loadVapid, sendPush } from '../notifications/push.js';
+import { chatReads } from './chat.js';
 
 const PATH = /^\/api\/v1\/planner\/owner\/notifications(?:\/(subscribe|unsubscribe|summary))?$/;
 const POSTS = new Set(['subscribe', 'unsubscribe']);
 const vapids = new WeakMap();
+const notifiers = new WeakMap();
 
 /** The host's VAPID key pair for one server, made at the first need. */
 export function vapidFor(deps) {
@@ -42,16 +45,33 @@ export async function readsOf(deps) {
 
 const stateOf = (deps) => openPlannerState({ stateDir: deps.stateDir, root: deps.root });
 
-/** The notifier of one server; its ticks are driven by start() or by a test. */
+/**
+ * The bounded chat-unread read (console-chat-ux-3 Decision 4) for the reply choice; it takes a slot
+ * of the same in-flight bound as the transcript reads and reads nothing when none is free.
+ */
+export async function repliesReadOf(deps) {
+  if (!deps.nogg || !chatReads.take()) return null;
+  try {
+    return await deps.nogg.call('chat-unread', []);
+  } finally {
+    chatReads.release();
+  }
+}
+
+/** The notifier of one server, made once; its ticks are driven by start() or by a test. */
 export function notifierFor(deps) {
+  if (notifiers.has(deps)) return notifiers.get(deps);
   const now = deps.now ?? Date.now;
-  return createNotifier({
+  const notifier = createNotifier({
     now,
     list: () => createSubscriptions(stateOf(deps), { now }).all(),
     read: () => readsOf(deps),
+    readReplies: () => repliesReadOf(deps),
     send: (endpoint) => sendPush(endpoint, vapidFor(deps), { request: deps.pushRequest, now }),
     drop: (sub) => createSubscriptions(stateOf(deps), { now }).remove(sub),
   });
+  notifiers.set(deps, notifier);
+  return notifier;
 }
 
 function bodyOf(body) {
@@ -109,20 +129,21 @@ export default {
       switch (kind) {
         case 'status': {
           const sub = subs.get(identity);
-          return ctx.sendJson(200, { available: true, public_key: vapidFor(ctx.deps).publicKey, subscribed: sub !== null, kind: sub?.kind ?? null });
+          return ctx.sendJson(200, { available: true, public_key: vapidFor(ctx.deps).publicKey, subscribed: sub !== null, kind: sub?.kind ?? null, replies: sub?.replies === true });
         }
         case 'subscribe': {
-          const sub = subs.put(identity, { endpoint: body.endpoint, kind: body.kind });
-          return ctx.sendJson(200, { subscribed: true, kind: sub.kind });
+          const sub = subs.put(identity, { endpoint: body.endpoint, kind: body.kind, replies: body.replies ?? false });
+          return ctx.sendJson(200, { subscribed: true, kind: sub.kind, replies: sub.replies });
         }
         case 'unsubscribe':
           subs.remove(identity);
-          return ctx.sendJson(200, { subscribed: false, kind: null });
+          return ctx.sendJson(200, { subscribed: false, kind: null, replies: false });
         default: {
           const reads = await readsOf(ctx.deps);
           if (!reads.attention) return refuse(503, 'unavailable', 'the Console cannot count what waits right now');
           const hidden = new Map(createWaiting(state, { now }).list(identity.owner).map((entry) => [entry.key, entry]));
-          return ctx.sendJson(200, summaryOf(rowsOf(reads, now()), hidden, now()));
+          const replies = notifierFor(ctx.deps).repliesOf(identity.device);
+          return ctx.sendJson(200, { ...summaryOf(rowsOf(reads, now()), hidden, now()), replies });
         }
       }
     } catch (error) {

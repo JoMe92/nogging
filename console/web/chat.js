@@ -83,10 +83,19 @@ export function readChatCursor(storage, identity) {
   } catch { return null; }
 }
 
+// TASK-CX3-004: who wants to know that this device read a conversation further (the unread marks).
+const readListeners = new Set();
+export function onChatRead(listener) {
+  readListeners.add(listener);
+  return () => readListeners.delete(listener);
+}
+
 export function writeChatCursor(storage, identity, cursor) {
   if (!Number.isSafeInteger(cursor) || cursor < 0) return false;
-  try { storage?.setItem(chatCursorKey(identity), String(cursor)); return true; }
+  try { storage?.setItem(chatCursorKey(identity), String(cursor)); }
   catch { return false; }
+  for (const listener of [...readListeners]) { try { listener(identity); } catch { /* a mark is never worth a failed read */ } }
+  return true;
 }
 
 export function chatAtBottom(node, slack = 3) {

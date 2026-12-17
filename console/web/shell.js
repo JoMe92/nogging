@@ -196,6 +196,22 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env, mor
         }
       }
     },
+    /** TASK-CX3-004: how many conversations hold unread agent messages, at the Chat entries; nothing at zero. */
+    setChatCount(count, { text, label }) {
+      const targets = [[linkOf('chat'), message('nav.chat')], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'chat'), message('nav.chat')]];
+      for (const [link, name] of targets) {
+        if (!link) continue;
+        const old = badges.get(link);
+        if (old) link.removeChild(old);
+        badges.delete(link);
+        if (count > 0) {
+          badges.set(link, link.appendChild(badge(text)));
+          link.setAttribute('aria-label', `${name}, ${label}`);
+        } else {
+          link.removeAttribute('aria-label');
+        }
+      }
+    },
     resized() {
       nav.resized();
       sync();
