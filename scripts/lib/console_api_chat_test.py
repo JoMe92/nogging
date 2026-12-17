@@ -803,5 +803,68 @@ class ChatQueuedFollowUpTests(unittest.TestCase):
         self.assertEqual((older + [m["text"] for m in snap["messages"]]).count("late"), 1)
 
 
+class ChatQuestionReviewTests(unittest.TestCase):
+    """PR #994 security review: pairing across boundaries, flags and sanitising of questions."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def kinds(self, messages):
+        return [m.get("kind") for m in messages if m.get("kind")]
+
+    def test_an_answer_on_a_newer_page_than_its_question_is_kept(self):
+        filler = [claude("assistant", f"m{n} " + "x" * 200) for n in range(20)]
+        path = self.write_claude([ask("toolu_1", [choice_question()])] + filler + [answered("toolu_1")])
+        with patch.object(chat, "PAGE_CHUNK_BYTES", 1024), patch.object(chat, "MAX_PAGE_SCAN_BYTES", 2048):
+            newer = self.read(before=path.stat().st_size)
+            self.assertNotIn("question", self.kinds(newer["messages"]))
+            self.assertEqual(self.kinds(newer["messages"]), ["answer"])
+
+    def test_an_answer_in_a_snapshot_whose_question_lies_before_the_tail_is_kept(self):
+        filler = [claude("assistant", f"m{n} " + "x" * 200) for n in range(20)]
+        self.write_claude([ask("toolu_1", [choice_question()])] + filler + [answered("toolu_1")])
+        with patch.object(chat, "MAX_SNAPSHOT_BYTES", 2048):
+            snap = self.read()
+        self.assertEqual(self.kinds(snap["messages"]), ["answer"])
+
+    def test_an_unmatched_prefixed_result_yields_nothing_on_the_page_path(self):
+        path = self.write_claude([claude("user", "a"), answered("toolu_7"), claude("assistant", "b")])
+        page = self.read(before=path.stat().st_size)
+        self.assertEqual([m["text"] for m in page["messages"]], ["a", "b"])
+
+    def test_a_repeated_question_id_is_answered_once(self):
+        self.write_claude([ask("toolu_1", [choice_question()]), answered("toolu_1"),
+                           ask("toolu_1", [choice_question("Again?")]), answered("toolu_1")])
+        self.assertEqual(self.kinds(self.read()["messages"]), ["question", "answer", "question"])
+
+    def test_flagged_or_delivered_answers_are_not_the_owner(self):
+        meta = {**answered("toolu_1"), "isMeta": True}
+        summary = {**answered("toolu_1"), "isCompactSummary": True}
+        self.assertIsNone(chat.claude_message(meta))
+        self.assertIsNone(chat.claude_message(summary))
+        self.assertIsNone(chat.claude_message(answered("toolu_1", "[nogg x] Your questions have been answered: y")))
+
+    def test_secrets_in_a_question_and_answer_pass_the_real_redact_and_scrub(self):
+        import session_redaction
+        import session_signals as signals
+        secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        question = {"question": f"Use {secret}?", "options": [{"label": "owner@example.com", "description": "api_key=hunter22"}]}
+        self.write_claude([ask("toolu_1", [question]),
+                           answered("toolu_1", f"Your questions have been answered: {secret} owner@example.com")])
+        data = chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=session_redaction.redact, scrub_secrets=signals.scrub_secrets)
+        dumped = json.dumps(data)
+        for leaked in (secret, "hunter22", "owner@example.com"):
+            self.assertNotIn(leaked, dumped)
+        self.assertEqual(self.kinds(data["messages"]), ["question", "answer"])
+
+    def test_hidden_characters_in_a_label_are_removed(self):
+        question = {"question": "Pick\u200b?", "options": [{"label": "A\u202eB\u2066C", "description": "d\u200de"}]}
+        self.write_claude([ask("toolu_1", [question])])
+        text = self.read()["messages"][0]["text"]
+        for hidden in ("\u200b", "\u202e", "\u2066", "\u200d"):
+            self.assertNotIn(hidden, text)
+
+
 if __name__ == "__main__":
     unittest.main()

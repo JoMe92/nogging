@@ -280,14 +280,20 @@ def _claude_answer(content: Any) -> dict | None:
     return None
 
 
-def pair_questions(messages: list[dict]) -> list[dict]:
-    """Keep an answer only after the question it answers; drop the tool ids from what is shown."""
+def pair_questions(messages: list[dict], earlier: Callable[[str], bool] | None = None) -> list[dict]:
+    """Keep an answer once, only after the question it answers; drop the tool ids from what is shown.
+
+    ``earlier(tool_id)`` says whether that question lies before this read (a page or snapshot
+    boundary between question and answer), so the owner's answer is not lost at the boundary."""
     asked: set[str] = set()
+    answered: set[str] = set()
     result = []
     for message in messages:
         question, answer = message.get("question_id"), message.get("answer_to")
-        if answer is not None and answer not in asked:
-            continue
+        if answer is not None:
+            if answer in answered or (answer not in asked and not (earlier and earlier(answer))):
+                continue
+            answered.add(answer)
         if question is not None:
             asked.add(question)
         result.append({key: value for key, value in message.items() if key not in ("question_id", "answer_to")})
@@ -312,9 +318,9 @@ def claude_message(row: Any) -> dict | None:
             text = (said + "\n\n" if said else "") + question["text"]
             return {"sender": "agent", "text": text, "time": time, "kind": "question",
                     "question_id": question["question_id"]}
-    else:
+    elif not (row.get("isMeta") is True or row.get("isCompactSummary") is True):
         answer = _claude_answer(content)
-        if answer:
+        if answer and user_sender(answer["text"]) == "owner":
             return {"sender": "owner", "text": answer["text"], "time": time, "kind": "answer",
                     "answer_to": answer["answer_to"]}
     text = _content_text(content)
@@ -516,6 +522,33 @@ def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] =
 
 
 PAGE_LOOKAHEAD_BYTES = 64 * 1024
+QUESTION_LOOKBACK_BYTES = 1024 * 1024
+MAX_QUESTION_LOOKUPS = 8
+
+
+def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], bool]:
+    """Whether a question with a tool id lies in the bounded stretch before ``start``.
+
+    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up."""
+    found: dict[str, bool] = {}
+    window: list[dict] | None = None
+
+    def earlier(tool_id: str) -> bool:
+        nonlocal window
+        if tool_id in found:
+            return found[tool_id]
+        if len(found) >= MAX_QUESTION_LOOKUPS or start <= 0:
+            return False
+        if window is None:
+            low = max(0, start - QUESTION_LOOKBACK_BYTES)
+            raw = _pread(fd, low, start - low)
+            if low > 0:
+                raw = raw[raw.find(b"\n") + 1:] if b"\n" in raw else b""
+                low = start - len(raw)
+            window = [m for m in _lines(raw, low, adapter, pair=False) if m.get("question_id")]
+        found[tool_id] = any(m["question_id"] == tool_id for m in window)
+        return found[tool_id]
+    return earlier
 
 
 def _page_before(fd: int, before: int, adapter: Callable, size: int | None = None) -> tuple[list[dict], int | None]:
@@ -546,10 +579,11 @@ def _page_before(fd: int, before: int, adapter: Callable, size: int | None = Non
     ahead = (_lines(_pread(fd, before, min(PAGE_LOOKAHEAD_BYTES, size - before)), before, adapter, pair=False)
              if size is not None and size > before else [])
     rows = collected + ahead
-    collected = [m for m in pair_questions(drop_repeats(rows, before)) if m["cursor"] <= before]
+    earlier = _asked_before(fd, end, adapter)
+    collected = [m for m in pair_questions(drop_repeats(rows, before), earlier) if m["cursor"] <= before]
     if len(collected) > MAX_PAGE_MESSAGES:
         cut = collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
-        collected = [m for m in pair_questions(drop_repeats(rows, before, cut)) if m["cursor"] <= before]
+        collected = [m for m in pair_questions(drop_repeats(rows, before, cut), earlier) if m["cursor"] <= before]
         return collected[-MAX_PAGE_MESSAGES:], cut
     return collected, (end if end > 0 else None)
 
@@ -605,7 +639,8 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
             tail_start += newline + 1
             tail = tail[newline + 1:]
     rows = _lines(tail, tail_start, adapter, pair=False)
-    parsed = pair_questions(drop_repeats(rows))
+    earlier = _asked_before(fd, tail_start, adapter)
+    parsed = pair_questions(drop_repeats(rows), earlier)
     tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
              else tail_start if tail_start > 0 else None)
@@ -616,7 +651,7 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
     if len(parsed) > MAX_SNAPSHOT_MESSAGES:
         # A snapshot cut between a queued row and its repeat shows the repeat, and the older page
         # (which reads past its boundary) leaves the queued row out, so it shows once.
-        parsed = pair_questions(drop_repeats(rows, older))
+        parsed = pair_questions(drop_repeats(rows, older), earlier)
         tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     head = _sanitize_messages(
         _lines(_pread(fd, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
