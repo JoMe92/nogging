@@ -155,6 +155,26 @@ test('the component renders sender, first and latest text, with inert unread mar
   assert.ok(panel.node instanceof FakeNode);
 });
 
+test('TASK-CX5-003: an input the Console did not send is "Eingabe", never "Du", in a neutral style', () => {
+  const identity = { session: 'sf-lead-x', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 30, isPhone: () => false });
+  panel.apply({ identity, first: { cursor: 10, sender: 'input', text: 'You are in your worktree' },
+    latest: { cursor: 30, sender: 'agent', text: 'ok' },
+    messages: [{ cursor: 10, sender: 'input', text: 'You are in your worktree' }, { cursor: 20, sender: 'owner', text: 'mine' },
+      { cursor: 30, sender: 'agent', text: 'ok' }], cursor: 30, floor: 10 });
+  const input = findAll(panel.node, hasCls('chat-message-input'));
+  assert.equal(input.length, 1);
+  assert.ok(!input[0].className.includes('chat-message-owner'));
+  const sender = findAll(input[0], hasCls('chat-message-sender'))[0];
+  assert.equal(textOf(sender), 'Eingabe');
+  assert.equal(sender.getAttribute('title'), 'Nicht aus dieser Console gesendet');
+  assert.equal(findAll(panel.node, hasCls('chat-message-owner')).length, 1);
+  assert.equal(message('chat.input', {}, 'en'), 'Input');
+  const history = createChatHistory();
+  history.snapshot({ messages: [{ cursor: 5, sender: 'input', text: 'x' }], cursor: 5, older: null });
+  assert.deepEqual(history.messages.map((m) => m.sender), ['input'], 'the history keeps an input row');
+});
+
 test('TASK-CPY-002: a pinned phone follows smoothly; a reader who scrolled up stays put', () => {
   const identity = { session: 's', agent: 'codex', conversation: 'c' };
   const atTop = createChatPanel({ identity, readCursor: 10, isPhone: () => true });

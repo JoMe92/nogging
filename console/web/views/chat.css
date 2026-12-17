@@ -97,6 +97,12 @@
 .chat-message-time { font-size: inherit; color: inherit; }
 .chat-message-owner .chat-message-meta { justify-content: flex-end; color: inherit; }
 .chat-message-owner .chat-message-meta .chat-message-sender { color: inherit; }
+/* TASK-CX5-003: an input this Console did not send renders like an owner message, in a neutral style. */
+.chat-message-input { justify-self: end; max-width: min(36rem, 80%); padding: var(--space-2) var(--space-3);
+  background: var(--surface-2, transparent); border: 1px dashed var(--border, currentColor); color: var(--text);
+  border-radius: calc(var(--radius) * 3); border-end-end-radius: var(--radius); }
+.chat-message-input .chat-message-meta { justify-content: flex-end; }
+.chat-message-input .chat-message-meta .chat-message-sender { color: var(--text-2); }
 .chat-message-time.is-unavailable { font-style: italic; }
 /* TASK-CPX-007: a sent text not yet in the transcript reads as a fainter owner bubble; unconfirmed adds a warning edge. */
 .chat-message-pending { opacity: 0.75; border-style: dashed; }
@@ -132,7 +138,7 @@
 .chat-unread-marker .chat-read-status .ds-btn { min-height: 44px; min-width: 44px; padding: var(--space-1) var(--space-3); }
 .chat-jumps { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .chat-jump-status { margin: 0; color: var(--text-2); }
-@media (max-width: 767px) { .chat-message-owner { max-width: 88%; } .chat-pane { height: min(70dvh, 40rem); } }
+@media (max-width: 767px) { .chat-message-owner, .chat-message-input { max-width: 88%; } .chat-pane { height: min(70dvh, 40rem); } }
 
 /* TASK-CCU-006: the chat dock keeps Reply (and the composer) at the bottom edge while
    the transcript scrolls, above the phone's safe area; the viewport resizes for an open on-screen keyboard. */

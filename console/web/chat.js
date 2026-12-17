@@ -104,6 +104,8 @@ export function chatAtBottom(node, slack = 3) {
 
 function senderName(sender, agent) {
   if (sender === 'owner') return msg('chat.you');
+  // TASK-CX5-003: a user-role text this Console did not send is an input, never "Du".
+  if (sender === 'input') return msg('chat.input');
   return agentName(agent);
 }
 
@@ -173,7 +175,8 @@ function byline(record, agent, clock) {
   const shown = time ? formatChatShortTime(time, clock) : null;
   const full = shown ? formatChatTime(time, clock) : null;
   return el('p', { class: 'chat-message-meta' },
-    el('span', { class: 'chat-message-sender' }, senderName(record.sender, agent)),
+    el('span', { class: 'chat-message-sender', ...(record.sender === 'input' ? { title: msg('chat.inputHint') } : {}) },
+      senderName(record.sender, agent)),
     shown ? el('time', { class: 'chat-message-time', datetime: time, 'aria-label': full ?? shown, title: full ?? shown }, shown)
       : el('span', { class: 'chat-message-time is-unavailable' }, msg('chat.timeUnavailable')));
 }

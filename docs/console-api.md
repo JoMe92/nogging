@@ -214,6 +214,19 @@ the sender rule; an unmatched, nested or malformed wrapper stays text, but
 its leading paste tags are skipped and the sender rule judges the text after
 them; a leading paste tag that does not parse makes the row system. Codex and
 Pi rows are read unchanged.
+Outside the Orchestrator conversation (a Planner, Lead or specialist), a
+user-role text the sender rule calls the owner's keeps the sender `owner` only
+when it matches a receipt of a `started`, `queued` or `unverified` Console send
+to that session and conversation (TASK-CX5-003); any other such text, such as
+a kickoff, an Orchestrator brief or a dispatcher note, gets the sender `input`.
+A receipt holds the SHA-256 of the sent text and, from TASK-CX5-003 on, the
+SHA-256 of its normalised form (line endings unified, outer blanks removed),
+never the text; matching uses the normalised digest and falls back to the exact
+digest for an older receipt. The lookup reads at most the 500 newest receipts,
+and an unreadable store or receipt matches nothing, so a text is never shown
+as the owner's without a match. Machine-shaped rows stay `system`; the
+Orchestrator conversation, the unread read and the newest-agent-message cursor
+are unchanged.
 The sender rule decides on the text as it is shown: before the paste-tag skip,
 the injected prefixes and the harness-tag check, every adapter removes hidden
 characters (the one rule of `scripts/lib/hidden_chars.py`, keeping line feeds

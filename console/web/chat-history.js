@@ -22,7 +22,7 @@ export function sourceTime(value) {
 }
 
 // TASK-CPX-003: the API names who a row is from; `system` is a machine-made user-role row.
-const SENDERS = new Set(['owner', 'agent', 'system']);
+const SENDERS = new Set(['owner', 'input', 'agent', 'system']);
 
 function clean(item, safeText) {
   if (!item || !whole(item.cursor) || !SENDERS.has(item.sender)) return null;
