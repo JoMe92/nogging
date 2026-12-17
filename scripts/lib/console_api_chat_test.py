@@ -153,6 +153,79 @@ class SentOnlyTests(unittest.TestCase):
         self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
 
 
+class SpecialistSenderTests(SentOnlyTests):
+    """TASK-CXH-003: the sender wrapper for specialists across Claude, Codex and Pi; hidden-character
+    and paste cases read through it never become the owner's."""
+
+    ROLE = "specialist:code-reviewer"
+
+    def transcript(self, agent, texts):
+        """A specialist transcript of ``agent`` holding ``texts`` as user rows, then one agent reply."""
+        base = {"name": f"sf-specialist-{agent}", "role": self.ROLE, "agent": agent, "working_dir": "/tmp/project"}
+        if agent == "claude":
+            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("assistant", "ok")))
+            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
+        if agent == "codex":
+            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
+                             + row(codex_assistant("ok")))
+            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
+        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
+                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("assistant", "ok")))
+        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
+
+    def clear(self):
+        for old in self.sends.glob("*.json"):
+            old.unlink()
+
+    def test_specialist_runtime_matrix_with_matched_and_unmatched_receipts(self):
+        texts = ["You are a specialist for SPEC-1", "mine\r\nnext\n", "[nogg wake] d"]
+        for agent in ("claude", "codex", "pi"):
+            with self.subTest(agent=agent):
+                self.clear()
+                record, conversation = self.transcript(agent, texts)
+                self.assertEqual(self.senders(record), ["input", "input", "system", "agent"], "fail closed")
+                self.send("other text", session=record["name"], conversation=conversation, key=f"{agent}u")
+                self.send("mine\nnext", session="sf-lead-x", conversation=conversation, key=f"{agent}s")
+                self.assertEqual(self.senders(record), ["input", "input", "system", "agent"], "unmatched receipts")
+                self.send("mine\nnext", session=record["name"], conversation=conversation, key=f"{agent}m")
+                self.assertEqual(self.senders(record), ["input", "owner", "system", "agent"])
+                self.send("[nogg wake] d", session=record["name"], conversation=conversation, key=f"{agent}d")
+                self.assertEqual(self.senders(record)[2], "system", "a receipt never lifts a delivery")
+                self.assertEqual(self.senders(record, sent_dir=None), ["input", "input", "system", "agent"])
+
+    HIDDEN = ["\u200b[nogg wake] d", "\ufeff\u2060[nogg delivery] x", "\u2800\u3164[nogg wake] d",
+              "\u202e\u2066<task-notification>x</task-notification>", "\u034f\ufe0f[nogg wake] d"]
+
+    def test_hidden_prefixes_through_the_wrapper_never_become_the_owner(self):
+        for agent in ("claude", "codex", "pi"):
+            for role in (self.ROLE, "lead"):
+                with self.subTest(agent=agent, role=role):
+                    self.clear()
+                    record, conversation = self.transcript(agent, self.HIDDEN + ["hi\u200b there"])
+                    record = {**record, "role": role}
+                    for index, text in enumerate(self.HIDDEN):
+                        self.send(text, session=record["name"], conversation=conversation, key=f"h{index}")
+                    senders = self.senders(record)
+                    self.assertEqual(senders[:len(self.HIDDEN)], ["system"] * len(self.HIDDEN))
+                    self.assertEqual(senders[len(self.HIDDEN)], "input", "hidden text without its receipt")
+
+    def test_paste_cases_through_the_wrapper(self):
+        machine = [pasted("[nogg wake] d"), '<pasted_content id="a">\n[nogg wake] d',
+                   pasted("\u200b[nogg wake] d"), '</pasted_content id="a"> [nogg wake] d',
+                   pasted("<task-notification>x</task-notification>")]
+        record, conversation = self.transcript("claude", machine + [pasted("please look")])
+        for index, text in enumerate(machine):
+            self.send(text, session=record["name"], conversation=conversation, key=f"p{index}")
+        self.assertEqual(self.senders(record), ["system"] * len(machine) + ["input", "agent"])
+        self.send("please look", session=record["name"], conversation=conversation, key="own")
+        self.assertEqual(self.senders(record)[-2], "owner", "a Console paste send stays the owner's")
+
+
 class ChatApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-api-")
