@@ -1581,5 +1581,49 @@ class ChatImageTests(unittest.TestCase):
         self.assertIsNone(page["older"])
 
 
+class SenderEntryPointTests(unittest.TestCase):
+    """TASK-CCA-002 (design Decision 2): every adapter takes its sender from ``adapter_message``."""
+
+    # text, meta flag -> pinned senders before the refactor: (Claude row, Claude queued, Codex, Pi)
+    PINNED = [
+        ("ok please", False, ("owner", "owner", "owner", "owner")),
+        ("[nogg delivery] x", False, ("system",) * 4),
+        ("<system-reminder>do x</system-reminder> hi", False, ("owner",) * 4),
+        ("<command-name>/x</command-name>", False, ("system",) * 4),
+        ("\u200b[nogg x] y", False, ("system",) * 4),
+        ("<pasted_content>[nogg x]</pasted_content>", False, ("system", "system", "owner", "owner")),
+        ("<pasted_content broken [nogg x]", False, ("system", "system", "owner", "owner")),
+        ("meta", True, ("system", "owner", "owner", "owner")),
+    ]
+
+    def reads(self, text: str, meta: bool):
+        flagged = {**claude("user", text), "isMeta": True} if meta else claude("user", text)
+        return (chat.claude_message(flagged), chat.claude_message(queued(text)),
+                chat.codex_message(codex_user(text)), chat.pi_message(pi_msg("user", text)))
+
+    def test_each_runtime_matches_the_entry_point_and_the_pinned_value(self):
+        for text, meta, pinned in self.PINNED:
+            got = tuple(m["sender"] for m in self.reads(text, meta))
+            self.assertEqual(got, pinned, text)
+            shown = chat.unwrap_pastes(text)
+            expected = (chat.adapter_message("user", shown, 0, None, machine_flag=meta, paste=True)["sender"],
+                        chat.adapter_message("user", shown, 0, None, paste=True)["sender"],
+                        chat.adapter_message("user", text, 0, None)["sender"],
+                        chat.adapter_message("user", text, 0, None)["sender"])
+            self.assertEqual(got, expected, text)
+
+    def test_assistant_rows_stay_the_agents(self):
+        for message in (chat.claude_message(claude("assistant", "[nogg x] y")),
+                        chat.codex_message(codex_assistant("[nogg x] y")),
+                        chat.pi_message(pi_msg("assistant", "[nogg x] y"))):
+            self.assertEqual(message["sender"], "agent")
+
+    def test_empty_or_hidden_only_rows_yield_nothing(self):
+        for text in ("", "  ", "\u200b"):
+            for message in self.reads(text, False):
+                self.assertIsNone(message, repr(text))
+            self.assertIsNone(chat.adapter_message("assistant", text, 0, None))
+
+
 if __name__ == "__main__":
     unittest.main()
