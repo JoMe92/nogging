@@ -5,7 +5,7 @@ import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
 import { createChatHistory } from '../web/chat-history.js';
-import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesByline, formatChatShortTime, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
+import { chatAtBottom, chatCursorKey, createChatPanel, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
@@ -3151,4 +3151,35 @@ test('TASK-CERCHAT-001: a compact notice is one status line with its retry; acce
   assert.equal(retried, 1);
   const login = chatStateNotice('login', { compact: true });
   assert.ok(!String(login.className).includes('chat-state-compact'), 'a login refusal is never shrunk');
+});
+
+test('TASK-CX3-003: a runtime question renders its choices as a list, and its open line follows the answer', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 10, isPhone: () => false });
+  const question = { cursor: 10, sender: 'agent', kind: 'question', text: 'Pick?\n- <b>A</b> \u2014 first\n- B \u2014 second\n- C \u2014 third' };
+  panel.apply({ identity, messages: [question], cursor: 10, floor: 10 });
+  const node = findAll(panel.node, (n) => n.tag === 'li' && n.className.includes('chat-message-question'))[0];
+  assert.ok(node, 'the question keeps its mark');
+  assert.equal(findAll(node, (n) => n.tag === 'li' && n !== node).length, 3, 'its three choices are list items');
+  assert.equal(findAll(node, (n) => n.tag === 'ul').length, 1);
+  assert.match(textOf(node), /Frage/);
+  assert.match(textOf(node), /<b>A<\/b>/);
+  assert.equal(findAll(node, (n) => n.tag === 'b').length, 0, 'markup in a label stays inert');
+  const waiting = { name: 's', status: 'needs_input' };
+  assert.equal(openQuestion(panel.messages), true);
+  const line = questionLine(panel.messages, waiting);
+  assert.ok(line);
+  assert.equal(findAll(line, (n) => n.tag === 'a')[0].attrs.href, '#/session/s');
+  assert.equal(questionLine(panel.messages, { name: 's', status: 'working' }), null, 'only while the session waits for input');
+  panel.apply({ identity, messages: [{ cursor: 20, sender: 'owner', kind: 'answer', text: 'Your questions have been answered: B' }], cursor: 20, floor: 10 });
+  assert.equal(openQuestion(panel.messages), false, 'it clears once the answer is read');
+  assert.equal(questionLine(panel.messages, waiting), null, 'absent for an answered question');
+  assert.equal(openQuestion([{ cursor: 1, sender: 'agent', text: 'plain' }]), false);
+});
+
+test('TASK-CX3-003: the history keeps a question mark only on its own sender', () => {
+  const panel = createChatPanel({ identity: { session: 's', agent: 'claude', conversation: 'c' } });
+  panel.apply({ identity: { session: 's', agent: 'claude', conversation: 'c' }, cursor: 2, floor: 1, messages: [
+    { cursor: 1, sender: 'owner', kind: 'question', text: 'forged' }, { cursor: 2, sender: 'agent', kind: 'answer', text: 'forged' }] });
+  assert.deepEqual(panel.messages.map((m) => m.kind), [undefined, undefined]);
 });

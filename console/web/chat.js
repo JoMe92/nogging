@@ -213,13 +213,32 @@ function pendingNode(sent) {
 }
 
 const messageClass = (message, unread, grouped) =>
-  'chat-message chat-message-' + message.sender + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : '');
+  'chat-message chat-message-' + message.sender + (message.kind ? ' chat-message-' + message.kind : '')
+  + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : '');
 
 function messageNode(message, agent, unread, clock, grouped = false) {
   return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
-  grouped ? null : byline(message, agent, clock),
+  grouped && !message.kind ? null : byline(message, agent, clock),
+  message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
   renderChatMarkdown(message.text));
+}
+
+/** TASK-CX3-003: whether the newest runtime question in `messages` has no answer after it. */
+export function openQuestion(messages) {
+  for (let at = (messages?.length ?? 0) - 1; at >= 0; at -= 1) {
+    if (messages[at]?.kind === 'answer') return false;
+    if (messages[at]?.kind === 'question') return true;
+  }
+  return false;
+}
+
+/** TASK-CX3-003: the compact line for an open question while the session waits for input, or null.
+ * It names that the answer is given at the terminal and links the session page. */
+export function questionLine(messages, session) {
+  if (!openQuestion(messages) || session?.status !== 'needs_input' || typeof session?.name !== 'string') return null;
+  return el('p', { class: 'chat-question-line', role: 'status' }, msg('chat.questionOpen'), ' ',
+    el('a', { href: '#/session/' + encodeURIComponent(session.name) }, msg('chat.questionOpenLink')));
 }
 
 /**
