@@ -422,7 +422,9 @@ composer, and no other page (a session detail, the planner chat) has one.
 question with its choice labels and their descriptions as a list, bounded and sanitized like any
 message, so markup in a label stays text. The answer recorded for that dialog follows as your
 answer. Every other tool call and tool output stays hidden, and an answer that matches no shown
-question is left out. While the newest question has no answer and the session list reports the
+question is left out. When a read starts between a question and its answer, the question is looked
+for at most 1 MiB back and for at most 8 answers per read; an answer whose question lies further back,
+or beyond those 8, is left out rather than shown without its question. While the newest question has no answer and the session list reports the
 session as **Eingabe nötig** (*Needs input*), one compact line says the question is answered at the
 terminal and links the session page; it clears itself when the answer arrives. Codex and Pi
 dialogs show only where their transcript records the question in a parseable form; today neither

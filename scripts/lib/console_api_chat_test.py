@@ -945,3 +945,33 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual([(c["identity"]["session"], c["newest"]) for c in answer["conversations"]],
                          [("sf-orchestrator-1", len(one)), ("sf-planning-2", len(two) - len(row(claude("user", "r"))))])
         self.assertEqual(answer["left_out"], 1)
+
+
+class AskedBeforeLimitTests(unittest.TestCase):
+    """SPEC-hhtbn hand-off: the bounded, fail-closed lookback for an answer's question."""
+
+    def earlier(self, rows: list[dict]):
+        temp = tempfile.TemporaryDirectory(prefix="nogg-asked-")
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "t.jsonl"
+        data = b"".join(row(item) for item in rows)
+        path.write_bytes(data)
+        fd, size = chat._open(path)
+        self.addCleanup(os.close, fd)
+        return chat._asked_before(fd, size, chat.claude_message)
+
+    def test_a_question_within_the_lookback_is_found_and_one_further_back_is_not(self):
+        rows = [ask("toolu_far", [choice_question()])] + [claude("assistant", "x" * 200) for _ in range(5)] \
+            + [ask("toolu_near", [choice_question()])]
+        with patch.object(chat, "QUESTION_LOOKBACK_BYTES", 600):
+            found = self.earlier(rows)
+            self.assertTrue(found("toolu_near"))
+            self.assertFalse(found("toolu_far"))
+        self.assertEqual(chat.QUESTION_LOOKBACK_BYTES, 1024 * 1024)
+
+    def test_at_most_eight_answers_are_looked_up_across_one_boundary(self):
+        ids = ["toolu_%d" % n for n in range(10)]
+        found = self.earlier([ask(i, [choice_question()]) for i in ids])
+        self.assertEqual([found(i) for i in ids], [True] * chat.MAX_QUESTION_LOOKUPS + [False] * 2)
+        self.assertEqual(chat.MAX_QUESTION_LOOKUPS, 8)
+        self.assertTrue(found("toolu_0"), "an id already looked up keeps its answer")

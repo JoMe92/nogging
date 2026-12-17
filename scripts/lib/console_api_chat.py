@@ -529,7 +529,10 @@ MAX_QUESTION_LOOKUPS = 8
 def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], bool]:
     """Whether a question with a tool id lies in the bounded stretch before ``start``.
 
-    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up."""
+    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up.
+    Fail closed by design: a question more than ``QUESTION_LOOKBACK_BYTES`` (1 MiB) before the read,
+    or a ninth and later answer crossing one boundary, counts as not asked, so that answer is left
+    out rather than shown without its question. A read never scans further back for it."""
     found: dict[str, bool] = {}
     window: list[dict] | None = None
 
