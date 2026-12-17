@@ -783,6 +783,14 @@ MAX_UNREAD_CONVERSATIONS = 12
 UNREAD_CHUNK_BYTES = 512 * 1024
 UNREAD_SCAN_BYTES = 1024 * 1024
 UNREAD_ROLE_ORDER = ("orchestrator", "planning", "lead")
+# The session list's terminal lifecycle (console_api.TERMINAL_LIFECYCLE), kept here without the import.
+UNREAD_TERMINAL_LIFECYCLE = frozenset({"stopped", "failed", "ended", "exited", "done", "completed", "killed"})
+
+
+def record_ended(record: dict) -> bool:
+    """TASK-CX4-003 (console-chat-ux-4 Decision 3): ended when the record has an end time or a
+    terminal lifecycle state, the session list's rule."""
+    return bool(record.get("ended_at")) or str(record.get("state") or "").lower() in UNREAD_TERMINAL_LIFECYCLE
 
 
 def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callable[[str], str],
@@ -820,11 +828,12 @@ def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Ca
                 scrub_secrets: Callable[[str], str], limit: int = MAX_UNREAD_CONVERSATIONS,
                 chunk: int = UNREAD_CHUNK_BYTES, budget: int = UNREAD_SCAN_BYTES) -> dict:
     """For at most ``limit`` Orchestrator, Planning and Lead conversations (the selector's order:
-    role, then newest start), each identity and its newest agent-message cursor, or ``unknown``."""
+    not ended first, then role, then newest start), each identity and its newest agent-message
+    cursor, or ``unknown``."""
     chosen = [record for record in records if eligible(record) and (record.get("role") or "lead") in CHAT_ROLES
               and isinstance(record.get("name"), str) and SESSION_NAME.fullmatch(record["name"])]
     chosen.sort(key=lambda record: str(record.get("started_at") or ""), reverse=True)
-    chosen.sort(key=lambda record: UNREAD_ROLE_ORDER.index(record.get("role") or "lead"))
+    chosen.sort(key=lambda record: (record_ended(record), UNREAD_ROLE_ORDER.index(record.get("role") or "lead")))
     conversations = []
     for record in chosen[:max(0, limit)]:
         agent = record.get("agent") or "claude"

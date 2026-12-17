@@ -328,8 +328,9 @@ the button briefly shows **Kopiert**. Copying never runs, sends or stores the co
 
 Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
 sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
-Orchestrators first, then Planners, then Leads, newest first within each role, an ended session
-marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
+conversations that have not ended first, then the ended ones in their own group **Beendet**; within
+each part Orchestrators first, then Planners, then Leads, newest first within each role, an ended
+session marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
 direct link that is not in the list stays shown as the selected entry. A line below the selector
 names the selected role, agent and session. Choosing an entry changes only the route to
 `#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
@@ -337,7 +338,8 @@ existing bounded transcript read. Each conversation keeps its own unread cursor,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
 agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
 and the bottom bar shows how many conversations do. The marks come from a bounded read
-that returns only where each conversation's newest agent message is, read no more often than the
+that puts conversations that have not ended first, so a running Planner or Lead is marked, and
+returns only where each conversation's newest agent message is, read no more often than the
 waiting count and counted again at once when you read a conversation. A conversation this device has
 never opened counts only for messages newer than when it first saw it, and one the read could not
 place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
