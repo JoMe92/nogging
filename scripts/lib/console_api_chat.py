@@ -37,6 +37,7 @@ from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIX
                                  unwrap_pastes, user_sender)
 # TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
 from console_chat_time import source_time
+import console_chat_unread as cu
 import console_receipts as store
 import hidden_chars
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
@@ -526,51 +527,22 @@ def _resume(window: list[dict], older: int | None, cursor: int, identity: dict,
             "cursor": current, "floor": floor}
 
 
-# TASK-CX3-004 (console-chat-ux-3 Decision 4): where each conversation's newest agent message is,
-# for the unread marks outside the open conversation. Identity and a cursor only, never text.
-MAX_UNREAD_CONVERSATIONS = 12
-UNREAD_CHUNK_BYTES = 512 * 1024
-UNREAD_SCAN_BYTES = 1024 * 1024
-UNREAD_ROLE_ORDER = ("orchestrator", "planning", "lead")
-# The session list's terminal lifecycle (console_api.TERMINAL_LIFECYCLE), kept here without the import.
-UNREAD_TERMINAL_LIFECYCLE = frozenset({"stopped", "failed", "ended", "exited", "done", "completed", "killed"})
-
-
-def record_ended(record: dict) -> bool:
-    """TASK-CX4-003 (console-chat-ux-4 Decision 3): ended when the record has an end time or a
-    terminal lifecycle state, the session list's rule."""
-    return bool(record.get("ended_at")) or str(record.get("state") or "").lower() in UNREAD_TERMINAL_LIFECYCLE
+# TASK-CX3-004 (console-chat-ux-3 Decision 4): the unread marks live in console_chat_unread
+# (TASK-AJH-001); this reader supplies its transcript access and keeps the callable seams.
+MAX_UNREAD_CONVERSATIONS = cu.MAX_UNREAD_CONVERSATIONS
+UNREAD_CHUNK_BYTES = cu.UNREAD_CHUNK_BYTES
+UNREAD_SCAN_BYTES = cu.UNREAD_SCAN_BYTES
+UNREAD_ROLE_ORDER = cu.UNREAD_ROLE_ORDER
+UNREAD_TERMINAL_LIFECYCLE = cu.UNREAD_TERMINAL_LIFECYCLE
+record_ended = cu.record_ended
 
 
 def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callable[[str], str],
                         scrub_secrets: Callable[[str], str], chunk: int = UNREAD_CHUNK_BYTES,
                         budget: int = UNREAD_SCAN_BYTES) -> int | None:
-    """The cursor of the newest agent message that would show, read backwards within ``budget``.
-
-    ``0`` when the transcript has no agent message; ``None`` (unknown) when the budget ran out first,
-    or when a line longer than a chunk was skipped and nothing newer was found (it may be the reply).
-    Only complete lines count, as in a chat read, and a partial line is read again with the next chunk."""
-    end, scanned, skipped = size, 0, False
-    while end > 0:
-        if scanned >= budget:
-            return None
-        start = max(0, end - min(chunk, budget - scanned))
-        raw = _pread(fd, start, end - start)
-        scanned += end - start
-        if start > 0:
-            newline = raw.find(b"\n")
-            if newline < 0 or newline + 1 >= len(raw):
-                # No whole line in this chunk: the line is longer than a chunk and is skipped.
-                skipped = True
-                end = start
-                continue
-            start += newline + 1
-            raw = raw[newline + 1:]
-        for message in reversed(_lines(raw, start, adapter, pair=False, images=False)):
-            if message["sender"] == "agent" and _safe_text(message.get("text"), redact, scrub_secrets).strip():
-                return message["cursor"]
-        end = start
-    return None if skipped else 0
+    """See ``console_chat_unread.newest_agent_cursor``."""
+    return cu.newest_agent_cursor(fd, size, adapter, pread=_pread, lines=_lines, safe_text=_safe_text,
+                                  redact=redact, scrub_secrets=scrub_secrets, chunk=chunk, budget=budget)
 
 
 def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Callable[[str], str],
@@ -579,27 +551,10 @@ def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Ca
     """For at most ``limit`` Orchestrator, Planning and Lead conversations (the selector's order:
     not ended first, then role, then newest start), each identity and its newest agent-message
     cursor, or ``unknown``."""
-    chosen = [record for record in records if eligible(record) and (record.get("role") or "lead") in CHAT_ROLES
-              and isinstance(record.get("name"), str) and SESSION_NAME.fullmatch(record["name"])]
-    chosen.sort(key=lambda record: str(record.get("started_at") or ""), reverse=True)
-    chosen.sort(key=lambda record: (record_ended(record), UNREAD_ROLE_ORDER.index(record.get("role") or "lead")))
-    conversations = []
-    for record in chosen[:max(0, limit)]:
-        agent = record.get("agent") or "claude"
-        identity = {"session": record["name"], "agent": agent, "role": record.get("role") or "lead",
-                    "conversation": cs.conversation_of(record)}
-        if not (isinstance(identity["conversation"], str) and PI_SESSION_ID.fullmatch(identity["conversation"])):
-            identity["conversation"] = None
-        newest = None
-        try:
-            path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
-            fd, size = _open(path)
-            try:
-                newest = newest_agent_cursor(fd, size, adapter, redact=redact, scrub_secrets=scrub_secrets,
-                                             chunk=chunk, budget=budget)
-            finally:
-                os.close(fd)
-        except (ChatUnavailable, OSError):
-            newest = None  # one unreadable transcript is unknown and never fails the whole read
-        conversations.append({"identity": identity, "newest": newest, "unknown": newest is None})
-    return {"conversations": conversations, "limit": limit, "left_out": max(0, len(chosen) - max(0, limit))}
+    deps = {"eligible": eligible, "chat_roles": CHAT_ROLES, "session_name": SESSION_NAME,
+            "conversation_pattern": PI_SESSION_ID, "conversation_of": cs.conversation_of,
+            "source": _source, "open": _open, "unavailable": ChatUnavailable}
+    return cu.unread_data(records, home=home, codex_home=codex_home, deps=deps, limit=limit,
+                          scan=lambda fd, size, adapter: newest_agent_cursor(
+                              fd, size, adapter, redact=redact, scrub_secrets=scrub_secrets,
+                              chunk=chunk, budget=budget))

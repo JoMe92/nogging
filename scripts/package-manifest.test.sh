@@ -70,6 +70,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
+                               ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
                                ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
                                ['scripts/lib/console_chat_lines.py', 'the chat transcript line processing'],
@@ -136,5 +137,31 @@ if (imported.size) {
   throw new Error('an installed script imports a module that init and update do not install');
 }
 NODE
+
+# TASK-AJH-001: the installed reader runs the unread path from the packed files alone.
+installed="$snapshot/.installed"
+node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files) console.log(f.path)' "$pack_json" |
+  grep '^scripts/lib/.*\.py$' | while read -r file; do
+    mkdir -p "$installed/$(dirname "$file")"; cp "$file" "$installed/$file"
+  done
+PYTHONPATH="$installed/scripts/lib" PYTHONDONTWRITEBYTECODE=1 python3 - "$installed" <<'PY' || fail 'the installed chat reader cannot answer an unread read'
+import json, sys
+from pathlib import Path
+import console_api_chat as chat
+home = Path(sys.argv[1]) / "home"
+ident = "123e4567-e89b-42d3-a456-426614174000"
+path = home / ".claude" / "projects" / "-tmp-project" / f"{ident}.jsonl"
+path.parent.mkdir(parents=True)
+head = "".join(json.dumps({"type": "user", "message": {"role": "user", "content": "q" * 1000}}) + "\n"
+               for _ in range(2000))
+reply = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": "reply"}}) + "\n"
+path.write_text(head + reply)
+record = {"name": "sf-lead-1", "role": "lead", "agent": "claude", "working_dir": "/tmp/project",
+          "claude_session_id": ident}
+answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
+                          redact=lambda v: v, scrub_secrets=lambda v: v)
+assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
+assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
+PY
 
 printf 'clean package manifest: ok\n'
