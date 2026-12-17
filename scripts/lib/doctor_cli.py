@@ -780,7 +780,7 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
     # Optional tools: reported as a note, never a checked failure — a missing
     # one does not redden `doctor` or change its exit code.
     notes = [h.boundary_state_line(),
-             "compatibility baseline: Node 18/20/22, Python 3.9-3.13, "
+             "compatibility baseline: Node 22+, Python 3.9-3.13, "
              "Git 2.30+, Bash 4.4+, OpenSpec 1.11.x, Beads 1.2.x, Dolt 2.3.x "
              "(docs/nogging/compatibility.md)"]
     notes.extend(routing_notes)
