@@ -1172,6 +1172,8 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
   const readBefore = panel.cursor;
   const focused = [];
   for (const item of bubbles(panel.pane)) item.focus = () => focused.push(item.getAttribute('data-message-cursor'));
+  // TASK-CX4-002: while older messages are not loaded, Zum Anfang reaches the first message's row.
+  for (const item of findAll(panel.pane, hasCls('chat-first-message'))) item.focus = () => focused.push('first:' + item.getAttribute('data-first-cursor'));
   const scrolls = [];
   panel.pane.scrollHeight = 900; panel.pane.clientHeight = 100;
   panel.pane.scrollTo = (value) => scrolls.push(value);
@@ -1181,8 +1183,8 @@ test('TASK-CCU-005: sticky jump controls move focus to the start or latest messa
     set: (value) => { actualTop = Math.min(value, maxTop); } });
   await click(start);
   assert.equal(panel.pane.scrollTop, 0);
-  assert.equal(focused.at(-1), String(panel.messages[0].cursor));
-  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /ältesten geladenen/);
+  assert.equal(focused.at(-1), 'first:' + source.all[0].cursor);
+  assert.match(textOf(findAll(panel.jumps, hasCls('chat-jump-status'))[0]), /ersten Nachricht des Gesprächs/);
   assert.ok(!latest.hasAttribute('hidden'), 'away from the bottom the latest control shows');
   await click(latest);
   assert.equal(panel.pane.scrollTop, 800, 'scrollTop is clamped to the actual scroll end');
@@ -3255,4 +3257,44 @@ test('TASK-CX3-004: unread marks compare the newest agent cursor with this devic
   assert.doesNotMatch(label('lead-a'), /neu/);
   switcher.stop();
   marks.stop();
+});
+
+test('TASK-CX4-002: the first message shows folded above Load older while older messages are not loaded', async () => {
+  const source = fakeTranscript(150);
+  source.all[0].text = '<img src=x onerror=alert(1)> **hello** first line\nsecond line';
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: source.all.at(-1).cursor, clock,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const items = panel.pane.children[0].children;
+  assert.ok(items[0].className.includes('chat-first-message'), 'the first row comes first');
+  assert.ok(items[1].className.includes('chat-history-older'), 'then the load-older control');
+  const row = items[0];
+  assert.equal(row.getAttribute('data-message-cursor'), null, 'no message cursor: never unread, never seen');
+  assert.equal(textOf(findAll(row, hasCls('chat-message-sender'))[0]), 'Claude');
+  assert.equal(findAll(row, (n) => n.tag === 'time').length, 1, 'its time is shown');
+  assert.equal(textOf(findAll(row, hasCls('chat-first-label'))[0]), 'Erste Nachricht');
+  assert.match(textOf(findAll(row, hasCls('chat-first-summary'))[0]), /first line$/);
+  assert.ok(findAll(row, hasCls('chat-first-body'))[0].hasAttribute('hidden'), 'folded to its first line');
+  assert.equal(findAll(row, (n) => n.tag === 'img').length, 0, 'markup stays inert');
+  assert.equal(findAll(panel.node, hasCls('chat-unread-marker')).length, 0, 'not counted as unread');
+  const cursorBefore = panel.cursor;
+  await click(findAll(row, hasCls('chat-first-toggle'))[0]);
+  const open = panel.pane.children[0].children[0];
+  assert.ok(!findAll(open, hasCls('chat-first-body'))[0].hasAttribute('hidden'), 'it expands on tap');
+  assert.equal(panel.cursor, cursorBefore, 'the read cursor stays');
+  while (panel.older !== null) await panel.loadOlder();
+  assert.equal(findAll(panel.node, hasCls('chat-first-message')).length, 0, 'once paged in, it shows in its place only');
+  const all = panel.pane.children[0].children;
+  assert.ok(all[0].className.includes('chat-history-start'));
+  assert.equal(bubbles(panel.pane).filter((n) => n.getAttribute('data-message-cursor') === String(source.all[0].cursor)).length, 1);
+  assert.equal(panel.cursor, cursorBefore);
+});
+
+test('TASK-CX4-002: a conversation that loads completely shows no extra row', () => {
+  const source = fakeTranscript(20);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, clock });
+  panel.apply(source.snapshot());
+  assert.equal(findAll(panel.node, hasCls('chat-first-message')).length, 0);
+  assert.equal(findAll(panel.node, hasCls('chat-history-start')).length, 1);
 });

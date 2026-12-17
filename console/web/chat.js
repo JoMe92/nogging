@@ -211,6 +211,29 @@ function systemNode(message, open, toggle) {
     'data-message-cursor': message.cursor, tabindex: '-1' }, summary, body);
 }
 
+/** TASK-CX4-002: the conversation's first message, shown while older messages are not loaded: one
+ * folded row with its sender and time that expands on tap. It carries no message cursor, so it is
+ * never counted as unread, never marked seen and never moves the read cursor. */
+function firstNode(message, agent, clock, open, toggle) {
+  const text = safeChatText(message.text);
+  const body = el('div', { class: 'chat-first-body' }, renderChatMarkdown(text));
+  if (!open) body.setAttribute('hidden', '');
+  const summary = el('button', { type: 'button', class: 'chat-first-toggle', 'aria-expanded': open ? 'true' : 'false',
+    on: { click: toggle } },
+  el('span', { class: 'chat-first-label' }, msg('chat.firstMessage')),
+  el('span', { class: 'chat-first-summary' }, systemSummary(text)));
+  return el('li', { class: 'chat-first-message' + (open ? ' is-open' : ''), 'data-first-cursor': message.cursor,
+    tabindex: '-1', 'aria-label': msg('chat.firstMessageLabel') }, byline(message, agent, clock), summary, body);
+}
+
+/** TASK-CX4-002: a snapshot's `first` message when it is well formed, otherwise null. */
+function firstOf(data) {
+  const first = data?.first;
+  if (!first || typeof first !== 'object' || !Number.isSafeInteger(first.cursor) || first.cursor < 0) return null;
+  if (typeof first.text !== 'string' || typeof first.sender !== 'string') return null;
+  return first;
+}
+
 const countsAsUnread = (message, cursor) => message.sender !== 'system' && message.cursor > (cursor ?? 0);
 
 /** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
@@ -283,6 +306,18 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   };
   // TASK-CPX-007: sent texts not yet in the transcript, shown at its end; page memory only, never stored.
   let pendings = [];
+  // TASK-CX4-002: the snapshot's first message and whether its folded row is open.
+  let first = null;
+  let firstOpen = false;
+  const toggleFirst = () => {
+    firstOpen = !firstOpen;
+    const before = pane.scrollTop ?? 0;
+    paint();
+    pane.scrollTop = before;
+  };
+  /** The first message, while it lies above the loaded messages (older pages not read to the start). */
+  const firstShown = () => (first && history.older !== null && first.cursor <= history.older
+    && !history.messages.some((message) => message.cursor === first.cursor) ? first : null);
   let dividerAfter = readCursor;
   let openTarget = null;
   // TASK-CPY-002: the reader's own state. True after an open, a return, a jump to the latest and a
@@ -385,7 +420,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     const messages = history.messages;
     if (!messages.length) { jumpStatus.textContent = msg('chat.noMessages'); return; }
     const target = where === 'start' ? messages[0] : messages.at(-1);
-    const item = findMessage(target.cursor);
+    const top = where === 'start' ? firstShown() : null;
+    const item = top ? listChildren().find((child) => child.getAttribute?.('data-first-cursor') === String(top.cursor)) ?? null
+      : findMessage(target.cursor);
     const end = scrollEnd();
     const destination = where === 'start' ? 0 : end;
     pane.scrollTo?.({ top: destination, behavior: 'instant' });
@@ -393,7 +430,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     item?.focus?.({ preventScroll: true });
     const reached = where === 'start' ? pane.scrollTop <= 3 : chatAtBottom(pane);
     jumpStatus.textContent = reached
-      ? (where === 'start' ? msg(history.older === null ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
+      ? (where === 'start' ? msg(history.older === null || top ? 'chat.jumpedStart' : 'chat.jumpedLoadedStart') : msg('chat.jumpedLatest'))
       : msg('chat.jumpLatestFailed');
     if (where === 'latest') pinned = true;
     if (where === 'latest' && reached) readSeen();
@@ -521,6 +558,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       next.push(item);
       return item;
     };
+    const top = firstShown();
+    if (top) add(`first:${top.cursor}:${firstOpen}`, () => firstNode(top, identity.agent, clock, firstOpen, toggleFirst));
     if (history.older !== null) {
       add('older:' + paging, () => el('li', { class: 'chat-history-older' }, pageButton(msg('chat.loadOlder'), () => loadOlder())));
     } else if (messages.length) {
@@ -582,7 +621,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   let painted = null;
   /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
-  const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor,
+  const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor, first?.cursor ?? null,
     pendings.map((p) => p.state)]);
 
   /** Drop the first pending message for each newly read owner message with the same text. */
@@ -629,7 +668,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       else if (!loaded || data.reset) cursor = Math.min(cursor, data.cursor);
     }
     if (data.latest) latest = data.latest;
-    if (!loaded || data.reset) history.snapshot(data, cursor);
+    if (!loaded || data.reset) { history.snapshot(data, cursor); first = firstOf(data); }
     else history.resume(data);
     const messages = history.messages;
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
