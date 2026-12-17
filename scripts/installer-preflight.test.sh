@@ -89,6 +89,18 @@ check "hanging probe: returns well within the sleep" test $((SECONDS - start)) -
 check "hanging probe: exits 0" test "$status" -eq 0
 check "hanging probe: reported UNKNOWN" grep -Fq 'UNKNOWN Dolt (no answer within 500 ms' <<<"$out"
 
+# --- the Node floor is 22 -----------------------------------------------------
+node_floor=$("$node_bin" -e '
+  const { buildTable, atLeast } = require(process.argv[1]);
+  const row = buildTable("1.0.0").required.find(r => r.name === "Node.js");
+  const v = ver => (atLeast(ver, row.min) ? "ok" : "refused") + " " + ver;
+  console.log(["20.19.0", "18.20.0", "22.0.0", "24.1.0"].map(v).join(","));
+  console.log(/upgrade Node/.test(row.hint) ? "hint" : "nohint");
+' "$root/bin/lib/preflight.js")
+check "node floor: refuses 20 and 18, accepts 22 and 24" \
+  grep -Fxq 'refused 20.19.0,refused 18.20.0,ok 22.0.0,ok 24.1.0' <<<"$node_floor"
+check "node floor: refusal carries the upgrade hint" grep -Fxq hint <<<"$node_floor"
+
 if [ "$fail" -ne 0 ]; then
   echo "installer preflight checks failed" >&2
   exit 1

@@ -89,6 +89,23 @@ out=$(run_plan_fn "$node_old_bin" plan_node)
 echo "$out" | grep -E 'node\s+upgrade\s+v16\.0\.0\s+→\s+22' >/dev/null \
   || fail "plan_node did not report upgrade for Node 16 (got: $out)"
 
+# Any major at or above the floor of 22 is present; an older one upgrades to 22.
+for ver in 24.1.0 26.0.0 20.19.0; do
+  major=${ver%%.*}
+  node_dir="$test_scratch/node_$major"
+  mkdir -p "$node_dir"
+  printf '#!/bin/sh\nif [ "$1" = "-p" ]; then echo %s; exit 0; fi\necho "v%s"\n' "$major" "$ver" > "$node_dir/node"
+  chmod +x "$node_dir/node"
+  out=$(run_plan_fn "$node_dir" plan_node)
+  if [ "$major" -ge 22 ]; then
+    echo "$out" | grep -E "node\s+present\s+v${ver//./\\.}" >/dev/null \
+      || fail "plan_node did not report present for Node $ver (got: $out)"
+  else
+    echo "$out" | grep -E "node\s+upgrade\s+v${ver//./\\.}\s+→\s+22" >/dev/null \
+      || fail "plan_node did not report upgrade for Node $ver (got: $out)"
+  fi
+done
+
 out=$(run_plan_fn "$empty_bin" plan_node)
 echo "$out" | grep -E 'node\s+install\s+22' >/dev/null \
   || fail "plan_node did not report install for missing Node (got: $out)"
