@@ -115,6 +115,15 @@
 .chat-system-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-system-body { padding: var(--space-1) var(--space-2); border-inline-start: 2px solid var(--border, currentColor); overflow-wrap: anywhere; }
 .chat-system-body[hidden] { display: none; }
+/* TASK-CX4-002: the conversation's first message, folded above "Ältere Nachrichten laden". */
+.chat-first-message { justify-self: stretch; font-size: var(--type-1); color: var(--text-2); padding: var(--space-1) var(--space-2); border-block-end: 1px dashed var(--border, currentColor); }
+.chat-first-toggle { display: flex; gap: var(--space-2); align-items: baseline; width: 100%; min-height: 44px; padding: var(--space-1) 0;
+  background: none; border: 0; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.chat-first-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.chat-first-label { flex: none; font-weight: var(--weight-bold); }
+.chat-first-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-first-body { padding: var(--space-1) var(--space-2); border-inline-start: 2px solid var(--border, currentColor); overflow-wrap: anywhere; }
+.chat-first-body[hidden] { display: none; }
 .chat-unread-marker { font-weight: var(--weight-bold); color: var(--text); border-block-color: var(--accent); }
 .chat-unread-marker { display: grid; justify-items: center; gap: var(--space-1); }
 .chat-unread-divider { display: block; width: 100%; padding-block: var(--space-1); border-block: 1px solid var(--accent); text-align: center; }
