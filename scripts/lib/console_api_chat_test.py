@@ -1137,3 +1137,56 @@ class AskedBeforeLimitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HiddenCharSenderTests(unittest.TestCase):
+    """TASK-CX5-001 (design Decision 1): the sender rule sees the text with hidden characters removed."""
+
+    HIDDEN = ("\ufeff", "\u200b", "\u2060", "\u200e")
+
+    @staticmethod
+    def claude(text, role="user"):
+        return chat.claude_message({"type": role, "message": {"role": role, "content": text}})
+
+    @staticmethod
+    def codex(text):
+        return chat.codex_message({"type": "event_msg", "payload": {"type": "user_message", "message": text}})
+
+    @staticmethod
+    def pi(text):
+        return chat.pi_message({"type": "message", "message": {"role": "user", "content": text}})
+
+    def test_hidden_char_before_delivery_is_system_in_every_adapter(self):
+        for mark in self.HIDDEN:
+            for read in (self.claude, self.codex, self.pi):
+                message = read(mark + "[nogg wake x]")
+                self.assertEqual(message["sender"], "system", (mark, read))
+                self.assertEqual(message["text"], mark + "[nogg wake x]")
+
+    def test_hidden_char_before_injected_block_and_harness_tag_is_system(self):
+        for text in ("\u200b# AGENTS.md instructions\nx", "\u200b<system-reminder>a</system-reminder>",
+                     "<system-reminder>a</system-reminder>\ufeff"):
+            for read in (self.claude, self.codex, self.pi):
+                self.assertEqual(read(text)["sender"], "system", (text, read))
+
+    def test_hidden_char_before_paste_wrapper_is_system(self):
+        text = '\u200b<pasted_content id="p1">[nogg wake x]</pasted_content id="p1">'
+        self.assertEqual(self.claude(text)["sender"], "system")
+        self.assertEqual(chat.paste_sender('\u200b<pasted_content id="p1"x'), "system")
+
+    def test_queued_prompt_with_hidden_char_is_system(self):
+        row = {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt",
+                                                    "prompt": "\u200b[nogg wake x]"}}
+        self.assertEqual(chat.claude_message(row)["sender"], "system")
+
+    def test_owner_text_with_hidden_char_inside_is_unchanged(self):
+        message = self.claude("hello\u200b world")
+        self.assertEqual(message["sender"], "owner")
+        self.assertEqual(message["text"], "hello\u200b world")
+
+    def test_assistant_row_is_never_reclassified(self):
+        self.assertEqual(self.claude("\u200b[nogg wake x]", role="assistant")["sender"], "agent")
+
+    def test_row_of_only_hidden_chars_yields_nothing(self):
+        for read in (self.claude, self.codex, self.pi):
+            self.assertIsNone(read("\u200b\ufeff\u2060"))

@@ -159,6 +159,14 @@ _HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|command-[a-z-]+
 _INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
 
 
+def _shown(text: str) -> str:
+    """TASK-CX5-001 (design Decision 1): the text as the reader sees it, for the sender rule only.
+
+    Hidden characters (the one rule of ``hidden_chars``) are removed, keeping line feeds and tabs as
+    the display does, so a character the reader cannot see cannot move a row to the owner."""
+    return hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+
+
 def user_sender(text: str, *, machine_flag: bool = False) -> str:
     """``system`` for a machine-made user-role row, otherwise ``owner``.
 
@@ -166,6 +174,7 @@ def user_sender(text: str, *, machine_flag: bool = False) -> str:
     delivery (``[nogg ``) or an injected instruction block, or its text is only harness tags."""
     if machine_flag:
         return "system"
+    text = _shown(text)
     lead = text.lstrip()
     if lead.startswith(_INJECTED_PREFIXES):
         return "system"
@@ -235,6 +244,7 @@ def paste_sender(text: str, *, machine_flag: bool = False) -> str:
     A malformed wrapper stays as text, but its leading paste tags never decide the sender: they are
     skipped first (one forward scan), and a leading paste tag that does not parse makes the row
     ``system``, so a text led by a wrapper fails closed instead of defaulting to the owner."""
+    text = _shown(text)
     pos, end = 0, len(text)
     while True:
         while pos < end and text[pos].isspace():
@@ -259,7 +269,7 @@ def _claude_queued(row: dict) -> dict | None:
     if attachment.get("commandMode") != "prompt":
         return None
     text = unwrap_pastes(_content_text(attachment.get("prompt")))
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     return {"sender": paste_sender(text), "text": text, "time": source_time(row.get("timestamp")),
             "queued": True}
@@ -384,7 +394,7 @@ def claude_message(row: Any) -> dict | None:
     text = _content_text(content)
     if role == "user":
         text = unwrap_pastes(text)
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
     return {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
@@ -403,7 +413,7 @@ def codex_message(row: Any) -> dict | None:
     if role not in ("user", "assistant"):
         return None
     text = _content_text(content)
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"))}
@@ -417,7 +427,7 @@ def pi_message(row: Any) -> dict | None:
     if role not in ("user", "assistant"):
         return None
     text = _content_text(message.get("content"))
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"), message.get("timestamp"))}
