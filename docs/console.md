@@ -355,6 +355,18 @@ unknown or ended status shows nothing. The status comes from the Console's live 
 and the session reads the view already makes, never from an extra transcript read, and the line
 changes only when the conversation itself refreshes. The open-question line stays as it is.
 
+The same line also names two waits. When the session has reached a usage limit it says
+**{agent} hat ein Nutzungslimit erreicht** (*{agent} has reached a usage limit*). When the session
+waits for input and no open question dialog is shown, it says **{agent} wartet am Terminal auf
+eine Bestätigung** (*{agent} waits for a confirmation at the terminal*) with a link to the session
+page; an open question keeps only its own line. Both follow the working line's rules: announced
+once, not a message, not unread, gone for any other or unknown status.
+
+When Claude Code itself stops with an error, such as an expired login or a usage limit, the chat
+shows that row as a notice of the runtime, labelled **Claude-Laufzeit** (*Claude runtime*) in a calm
+warning style, not as the agent's reply. It still counts as unread and is announced, so you learn
+that the agent has stopped. The Console never answers such a dialog or runs `/login` for you.
+
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
 message, never past a message not yet shown and never past a range that is not loaded yet; being

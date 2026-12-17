@@ -197,6 +197,12 @@ gets the same sender rule: the owner's text shows as owner, a Nogging delivery
 or harness notification as system. A queued slash command or shell escape is
 not a message, and a later user row repeating the queued text in the same read
 is shown once.
+A message may also carry a `kind`: `question` (an agent's runtime question),
+`answer` (the owner's answer to it) or `runtime`. `runtime` marks a Claude
+assistant row flagged `isApiErrorMessage` (a login expiry or usage limit that
+Claude Code writes itself): its sender stays `agent`, so the newest-agent-message
+read and the unread marks count it, and the Console draws it as a notice of the
+runtime, not as the agent's reply. Codex and Pi messages never carry `runtime`.
 From a Claude transcript only conversation rows are read: rows of type `user`
 or `assistant` and the queued prompt above. Every other row type, such as an
 `api-request-blob` copy of an earlier message, yields nothing in snapshots,
