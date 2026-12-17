@@ -1297,6 +1297,52 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual(answer["left_out"], 1)
 
 
+class UnreadUnchangedBySenderTests(SpecialistSenderTests):
+    """TASK-CXH-004: the sender wrapper and receipt matches never move the unread count or the
+    newest-agent cursor: matched and unmatched owner input around agent replies, later input too."""
+
+    def lead_transcript(self, agent, texts):
+        record, conversation = self.transcript(agent, texts)
+        return {**record, "role": "lead", "name": f"sf-lead-{agent}"}, conversation
+
+    def cursors(self, record):
+        path, adapter = chat._source(record, home=self.home, codex_home=self.home / ".codex")
+        unread = chat.unread_data([record], home=self.home, codex_home=self.home / ".codex",
+                                  redact=lambda v: v, scrub_secrets=lambda v: v)["conversations"][0]["newest"]
+        fd, size = chat._open(path)
+        try:
+            wrapped = chat.newest_agent_cursor(fd, size, chat.sent_only(adapter, self.sends, record["name"], record),
+                                               redact=lambda v: v, scrub_secrets=lambda v: v)
+        finally:
+            os.close(fd)
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.home / ".codex",
+                              redact=lambda v: v, scrub_secrets=lambda v: v, sent_dir=self.sends)
+        agents = [m["cursor"] for m in data["messages"] if m["sender"] == "agent"]
+        return unread, wrapped, agents[-1], sum(1 for m in data["messages"] if m["sender"] != "agent")
+
+    def test_matched_and_unmatched_input_leave_the_cursor_and_count_alone(self):
+        texts = ["first ask", "second ask"]
+        for agent in ("claude", "codex", "pi"):
+            with self.subTest(agent=agent):
+                self.clear()
+                record, conversation = self.lead_transcript(agent, texts)
+                path, _ = chat._source(record, home=self.home, codex_home=self.home / ".codex")
+                with open(path, "ab") as handle:  # later input after the newest agent reply
+                    handle.write(row({"claude": claude("user", "later ask"), "codex": codex_user("later ask"),
+                                      "pi": pi_msg("user", "later ask")}[agent]))
+                plain = self.cursors(record)
+                self.assertEqual(plain[0], plain[1])
+                self.assertEqual(plain[0], plain[2])
+                senders = [m for m in self.senders(record)]
+                self.assertEqual(senders, ["input", "input", "agent", "input"])
+                for index, text in enumerate(texts + ["later ask"]):
+                    self.send(text, session=record["name"], conversation=conversation, key=f"{agent}{index}")
+                self.assertEqual(self.senders(record), ["owner", "owner", "agent", "owner"])
+                self.assertEqual(self.cursors(record), plain, "matched receipts move nothing")
+                self.send("unrelated", session=record["name"], conversation=conversation, key=f"{agent}x")
+                self.assertEqual(self.cursors(record), plain)
+
+
 class AskedBeforeLimitTests(unittest.TestCase):
     """SPEC-hhtbn hand-off: the bounded, fail-closed lookback for an answer's question."""
 
