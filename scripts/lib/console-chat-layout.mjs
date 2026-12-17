@@ -155,6 +155,7 @@ try {
   Object.assign(out, { composer: { state: reply.state, replyButtons: [...dock.querySelectorAll('button')].filter((n) => /Antworten|Reply/.test(n.textContent)).length,
     row: row ? Math.round(box(row).height) : null, dock: Math.round(box(dock).height),
     send: [Math.round(box(sendButton).width), Math.round(box(sendButton).height)], text: Math.round(box(text).height),
+    lineHeight: parseFloat(getComputedStyle(text).lineHeight),
     sendInView: box(sendButton).bottom <= innerHeight && box(sendButton).top >= 0, pane: Math.round(box(pane).height) } });
   // The open on-screen keyboard: the runner shrinks the viewport, then the field takes the focus.
   if (location.search.includes('keyboard')) {
@@ -303,8 +304,14 @@ async function main() {
       // TASK-CPX-001: the composer is there at once, one compact row in a slim dock, and sends nothing.
       const c = r.composer;
       assert.ok(c.state === 'ready' && c.replyButtons === 0, `the composer is drawn at once, no Reply step: ${JSON.stringify(c)}`);
-      assert.ok(c.row !== null && c.row <= 72, `the idle composer row is at most 72 px at ${size}: ${JSON.stringify(c)}`);
-      assert.ok(c.dock <= 73, `the idle dock is at most 72 px plus its border at ${size}: ${JSON.stringify(c)}`);
+      if (width <= 767) {
+        assert.ok(c.text >= 3 * c.lineHeight, `the phone field starts at least three lines tall at ${size}: ${JSON.stringify(c)}`);
+        assert.ok(c.row !== null && c.row <= 0.4 * height + 1, `the phone row stays within the 40dvh cap at ${size}: ${JSON.stringify(c)}`);
+        assert.ok(c.dock <= 0.4 * height + 18, `the phone dock stays compact at ${size}: ${JSON.stringify(c)}`);
+      } else {
+        assert.ok(c.row !== null && c.row <= 72, `the idle composer row is at most 72 px at ${size}: ${JSON.stringify(c)}`);
+        assert.ok(c.dock <= 73, `the idle dock is at most 72 px plus its border at ${size}: ${JSON.stringify(c)}`);
+      }
       assert.ok(c.send[0] >= 44 && c.send[1] >= 44 && c.sendInView, `send is a visible 44 px control at ${size}: ${JSON.stringify(c)}`);
       assert.deepEqual(r.sends, [], 'the composer sends nothing on its own');
       if (keyboardHeight) {

@@ -159,6 +159,21 @@ _HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|command-[a-z-]+
 _INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
 
 
+# Blank-rendering characters outside the hidden-character categories: Hangul fillers, the Braille
+# blank, the combining grapheme joiner, the Khmer inherent vowels and the (Mongolian free) variation
+# selectors. Removed for the sender decision only.
+_BLANK_LOOKING = re.compile("[\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
+def _shown(text: str) -> str:
+    """TASK-CX5-001 (design Decision 1): the text as the reader sees it, for the sender rule only.
+
+    Hidden characters (the one rule of ``hidden_chars``) are removed, keeping line feeds and tabs as
+    the display does, so a character the reader cannot see cannot move a row to the owner."""
+    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    return _BLANK_LOOKING.sub("", text)
+
+
 def user_sender(text: str, *, machine_flag: bool = False) -> str:
     """``system`` for a machine-made user-role row, otherwise ``owner``.
 
@@ -166,6 +181,7 @@ def user_sender(text: str, *, machine_flag: bool = False) -> str:
     delivery (``[nogg ``) or an injected instruction block, or its text is only harness tags."""
     if machine_flag:
         return "system"
+    text = _shown(text)
     lead = text.lstrip()
     if lead.startswith(_INJECTED_PREFIXES):
         return "system"
@@ -235,6 +251,7 @@ def paste_sender(text: str, *, machine_flag: bool = False) -> str:
     A malformed wrapper stays as text, but its leading paste tags never decide the sender: they are
     skipped first (one forward scan), and a leading paste tag that does not parse makes the row
     ``system``, so a text led by a wrapper fails closed instead of defaulting to the owner."""
+    text = _shown(text)
     pos, end = 0, len(text)
     while True:
         while pos < end and text[pos].isspace():
@@ -259,7 +276,7 @@ def _claude_queued(row: dict) -> dict | None:
     if attachment.get("commandMode") != "prompt":
         return None
     text = unwrap_pastes(_content_text(attachment.get("prompt")))
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     return {"sender": paste_sender(text), "text": text, "time": source_time(row.get("timestamp")),
             "queued": True}
@@ -331,7 +348,7 @@ def _claude_answer(content: Any) -> dict | None:
             continue
         target = item.get("tool_use_id")
         text = _content_text(item.get("content"))
-        if isinstance(target, str) and TOOL_ID.fullmatch(target) and text.lstrip().startswith(ANSWER_PREFIX):
+        if isinstance(target, str) and TOOL_ID.fullmatch(target) and _shown(text).lstrip().startswith(ANSWER_PREFIX):
             return {"text": text.strip(), "answer_to": target}
     return None
 
@@ -384,11 +401,16 @@ def claude_message(row: Any) -> dict | None:
     text = _content_text(content)
     if role == "user":
         text = unwrap_pastes(text)
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
-    return {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
-            "time": source_time(row.get("timestamp"))}
+    result = {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
+              "time": source_time(row.get("timestamp"))}
+    if role == "assistant" and row.get("isApiErrorMessage") is True:
+        # TASK-CX5-002: Claude Code's own error (login expiry, usage limit) is a notice of the
+        # runtime, not the agent's reply. The sender stays the agent so it is still announced.
+        result["kind"] = "runtime"
+    return result
 
 
 def codex_message(row: Any) -> dict | None:
@@ -403,7 +425,7 @@ def codex_message(row: Any) -> dict | None:
     if role not in ("user", "assistant"):
         return None
     text = _content_text(content)
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"))}
@@ -417,7 +439,7 @@ def pi_message(row: Any) -> dict | None:
     if role not in ("user", "assistant"):
         return None
     text = _content_text(message.get("content"))
-    if not text.strip():
+    if not _shown(text).strip():
         return None
     return {"sender": user_sender(text) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"), message.get("timestamp"))}
@@ -651,6 +673,31 @@ def _page_before(fd: int, before: int, adapter: Callable, size: int | None = Non
     return collected, (end if end > 0 else None)
 
 
+def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict) -> Callable:
+    """TASK-CX5-003 (design Decision 3): in a Planner, Lead or specialist conversation, a row the
+    sender rule calls the owner's stays the owner's only when its digest matches a receipt of a
+    Console send to this session and conversation; any other gets the sender ``input``. The
+    receipts are read once, at the first such row, and an unreadable store matches nothing."""
+    import console_chat_send as cs
+    import console_receipts as store
+    found: list = []
+
+    def digests() -> tuple:
+        if not found:
+            found.append(cs.sent_digests(sent_dir, name, cs.conversation_of(record), read=store.read))
+        return found[0]
+
+    def wrapped(row: Any) -> dict | None:
+        message = adapter(row)
+        if isinstance(message, dict) and message.get("sender") == "owner":
+            text = message.get("text") if isinstance(message.get("text"), str) else ""
+            normal, exact = digests()
+            if cs.normal_digest(text) not in normal and cs.text_digest(text) not in exact:
+                message = {**message, "sender": "input"}
+        return message
+    return wrapped
+
+
 def _whole_int(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ChatUnavailable("bad_cursor")
@@ -659,7 +706,7 @@ def _whole_int(value: Any) -> int:
 
 def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any = None, home: Path,
               codex_home: Path, redact: Callable[[str], str],
-              scrub_secrets: Callable[[str], str]) -> dict:
+              scrub_secrets: Callable[[str], str], sent_dir: Path | None = None) -> dict:
     """The bounded snapshot; with ``cursor``, what follows it; with ``before``, one older page.
 
     A snapshot carries ``older``: the boundary at or below which messages were left out (``None``
@@ -678,6 +725,8 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
     if before is not None:
         before = _whole_int(before)
     path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
+    if record.get("role") != "orchestrator":
+        adapter = sent_only(adapter, sent_dir, name, record)
     fd, size = _open(path)
     try:
         return _answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets)

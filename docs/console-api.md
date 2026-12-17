@@ -197,6 +197,12 @@ gets the same sender rule: the owner's text shows as owner, a Nogging delivery
 or harness notification as system. A queued slash command or shell escape is
 not a message, and a later user row repeating the queued text in the same read
 is shown once.
+A message may also carry a `kind`: `question` (an agent's runtime question),
+`answer` (the owner's answer to it) or `runtime`. `runtime` marks a Claude
+assistant row flagged `isApiErrorMessage` (a login expiry or usage limit that
+Claude Code writes itself): its sender stays `agent`, so the newest-agent-message
+read and the unread marks count it, and the Console draws it as a notice of the
+runtime, not as the agent's reply. Codex and Pi messages never carry `runtime`.
 From a Claude transcript only conversation rows are read: rows of type `user`
 or `assistant` and the queued prompt above. Every other row type, such as an
 `api-request-blob` copy of an earlier message, yields nothing in snapshots,
@@ -208,6 +214,26 @@ the sender rule; an unmatched, nested or malformed wrapper stays text, but
 its leading paste tags are skipped and the sender rule judges the text after
 them; a leading paste tag that does not parse makes the row system. Codex and
 Pi rows are read unchanged.
+Outside the Orchestrator conversation (a Planner, Lead or specialist), a
+user-role text the sender rule calls the owner's keeps the sender `owner` only
+when it matches a receipt of a `started`, `queued` or `unverified` Console send
+to that session and conversation; any other such text, such as
+a kickoff, an Orchestrator brief or a dispatcher note, gets the sender `input`.
+A receipt holds the SHA-256 of the sent text and, in newer receipts, the
+SHA-256 of its normalised form (line endings unified, outer blanks removed),
+never the text; matching uses the normalised digest and falls back to the exact
+digest for an older receipt. The lookup reads at most the 500 newest receipts,
+and an unreadable store or receipt matches nothing, so a text is never shown
+as the owner's without a match. Machine-shaped rows stay `system`; the
+Orchestrator conversation, the unread read and the newest-agent-message cursor
+are unchanged.
+The sender rule decides on the text as it is shown: before the paste-tag skip,
+the injected prefixes and the harness-tag check, every adapter removes hidden
+characters (the one rule of `scripts/lib/hidden_chars.py`, keeping line feeds
+and tabs), so a byte-order mark or zero-width character before `[nogg ` cannot
+make a delivery show as the owner's. The returned text is unchanged by this
+step; a row of only hidden characters yields nothing. Assistant rows are never
+reclassified.
 The record's runtime id and working directory must match the Claude project
 transcript or the Codex rollout header. The API does not infer a Codex id,
 change a session record or read a terminal pane. A missing or unsupported

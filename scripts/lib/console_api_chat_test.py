@@ -44,6 +44,115 @@ def pi_msg(role: str, text: str) -> dict:
                                                                        {"type": "text", "text": text}]}}
 
 
+class SentOnlyTests(unittest.TestCase):
+    """TASK-CX5-003 (design Decision 3): outside the Orchestrator, only the Console's own sends are the owner's."""
+
+    def setUp(self):
+        import console_chat_send as cs
+        import console_receipts as store
+        self.cs, self.store = cs, store
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-sent-")
+        self.base = Path(self.temp.name)
+        self.home = self.base / "home"
+        self.sends = store.private_dir(self.base / "sends")
+        self.session = {"name": "sf-lead-x", "role": "lead", "agent": "claude",
+                        "working_dir": "/tmp/project", "claude_session_id": CLAUDE_ID}
+        path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"".join(row(item) for item in [
+            claude("user", "You are in your worktree /x"), claude("user", "  mine\r\nnext\n"),
+            claude("user", "old exact"), claude("user", "[nogg wake x]"), claude("assistant", "ok")]))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def send(self, text, *, state="started", session="sf-lead-x", conversation=CLAUDE_ID, normal=True, key="k"):
+        fields = {"session": session, "agent": "claude", "conversation": conversation, "length": len(text),
+                  "digest": self.cs.text_digest(text), "key": key}
+        if normal:
+            fields["text"] = text
+        doc = self.cs.receipt(fields, state, "2026-12-17T00:00:00Z")
+        self.assertNotIn(text, json.dumps(doc), "a receipt never holds the text")
+        self.store.write(self.sends, self.cs.receipt_issue(key), doc)
+
+    def senders(self, record=None, sent_dir="default"):
+        record = record or self.session
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.home / ".codex",
+                              redact=lambda v: v, scrub_secrets=lambda v: v,
+                              sent_dir=self.sends if sent_dir == "default" else sent_dir)
+        return [m["sender"] for m in data["messages"]]
+
+    def test_kickoffs_are_input_and_console_sends_are_the_owners(self):
+        self.assertEqual(self.senders(), ["input", "input", "input", "system", "agent"])
+        self.send("mine\nnext", key="a")
+        self.send("old exact", normal=False, key="b")
+        self.assertEqual(self.senders(), ["input", "owner", "owner", "system", "agent"])
+
+    def test_only_delivered_sends_to_this_session_and_conversation_match(self):
+        self.send("mine\nnext", state="pending", key="a")
+        self.send("mine\nnext", session="sf-lead-y", key="b")
+        self.send("mine\nnext", conversation=CODEX_ID, key="c")
+        self.assertEqual(self.senders()[1], "input")
+        for state in ("queued", "unverified"):
+            self.send("mine\nnext", state=state, key="d")
+            self.assertEqual(self.senders()[1], "owner")
+
+    def test_an_unreadable_or_missing_store_matches_nothing(self):
+        self.send("mine\nnext", key="a")
+        self.assertEqual(self.senders(sent_dir=None)[1], "input")
+        self.assertEqual(self.senders(sent_dir=self.base / "absent")[1], "input")
+        os.chmod(self.sends / f"{self.cs.receipt_issue('a')}.json", 0o644)
+        self.assertEqual(self.senders()[1], "input", "a receipt that is not private matches nothing")
+
+    def test_the_lookup_reads_at_most_the_newest_receipts(self):
+        self.send("mine\nnext", key="a")
+        os.utime(self.sends / f"{self.cs.receipt_issue('a')}.json", ns=(1, 1))
+        for index in range(3):
+            self.send(f"other {index}", key=f"n{index}")
+        with patch.object(self.cs, "MAX_SENT_RECEIPTS", 3):
+            normal, _ = self.cs.sent_digests(self.sends, "sf-lead-x", CLAUDE_ID, read=self.store.read, limit=3)
+        self.assertNotIn(self.cs.normal_digest("mine\nnext"), normal)
+        self.assertEqual(self.cs.MAX_SENT_RECEIPTS, 500)
+
+    def runtime_record(self, agent, role):
+        """A Claude, Codex or Pi transcript with a kickoff, a Console send and a delivery."""
+        texts = ["You are in your worktree /x", "Orchestrator: claim SPEC-1", "Nogging dispatcher: wake", "mine\r\nnext\n"]
+        base = {"name": f"sf-{role}-{agent}", "role": role, "agent": agent, "working_dir": "/tmp/project"}
+        if agent == "claude":
+            path = self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl"
+            path.write_bytes(b"".join(row(claude("user", t)) for t in texts) + row(claude("user", "[nogg wake]"))
+                             + row(claude("assistant", "ok")))
+            return {**base, "claude_session_id": CLAUDE_ID}, CLAUDE_ID
+        if agent == "codex":
+            path = self.home / ".codex" / "sessions" / "2026" / "12" / "17" / f"rollout-2026-12-17-{CODEX_ID}.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(row(codex_meta(CODEX_ID)) + b"".join(row(codex_user(t)) for t in texts)
+                             + row(codex_user("[nogg wake]")) + row(codex_assistant("ok")))
+            return {**base, "codex_thread_id": CODEX_ID}, CODEX_ID
+        path = self.home / ".pi" / "agent" / "sessions" / "--tmp-project--" / f"2026-12-17T00-00-00-000Z_{PI_ID}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row({"type": "session", "version": 3, "id": PI_ID, "cwd": "/tmp/project"})
+                         + b"".join(row(pi_msg("user", t)) for t in texts) + row(pi_msg("user", "[nogg wake]"))
+                         + row(pi_msg("assistant", "ok")))
+        return {**base, "pi_session_id": PI_ID, "pi_session_file": str(path)}, PI_ID
+
+    def test_claude_codex_and_pi_planner_and_lead_transcripts(self):
+        for agent in ("claude", "codex", "pi"):
+            for role in ("planning", "lead"):
+                with self.subTest(agent=agent, role=role):
+                    for old in self.sends.glob("*.json"):
+                        old.unlink()
+                    record, conversation = self.runtime_record(agent, role)
+                    self.assertEqual(self.senders(record), ["input"] * 4 + ["system", "agent"], "fail closed without a receipt")
+                    self.send("  mine\nnext  ", session=record["name"], conversation=conversation, key=f"{agent}{role}")
+                    self.assertEqual(self.senders(record), ["input"] * 3 + ["owner", "system", "agent"])
+                    self.assertEqual(self.senders(record, sent_dir=None), ["input"] * 4 + ["system", "agent"])
+
+    def test_the_orchestrator_keeps_the_old_rule(self):
+        record = {**self.session, "role": "orchestrator", "name": "nogg-orchestrator-claude"}
+        self.assertEqual(self.senders(record), ["owner", "owner", "owner", "system", "agent"])
+
+
 class ChatApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-api-")
@@ -183,7 +292,7 @@ class ChatApiTests(unittest.TestCase):
         data = self.read([record], record["name"])
         self.assertEqual(data["identity"], {"session": "sf-lead-pi", "agent": "pi", "role": "lead", "conversation": PI_ID})
         self.assertEqual([(m["sender"], m["text"]) for m in data["messages"]],
-                         [("owner", "ask sf-lead-pi"), ("agent", "answer sf-lead-pi")])
+                         [("input", "ask sf-lead-pi"), ("agent", "answer sf-lead-pi")])
 
     def test_pi_refuses_without_an_exact_identity_match(self):
         good = self.pi_record()
@@ -933,6 +1042,16 @@ class ChatConversationRowTests(unittest.TestCase):
         data = head + row(blob("assistant", "reply"))
         self.assertEqual(self.newest(data), len(head))
 
+    def test_a_runtime_error_row_is_a_runtime_notice_from_the_agent(self):
+        error = {**claude("assistant", "Login reached its time limit · Please run /login"),
+                 "isApiErrorMessage": True}
+        error["message"]["model"] = "<synthetic>"
+        message = chat.claude_message(error)
+        self.assertEqual((message["sender"], message["kind"]), ("agent", "runtime"))
+        self.assertNotIn("kind", chat.claude_message(claude("assistant", "An ordinary reply.")))
+        head = row(claude("user", "hi")) + row(claude("assistant", "reply"))
+        self.assertEqual(self.newest(head + row(error)), len(head + row(error)))
+
     def test_a_wrapped_delivery_is_system_without_the_wrapper(self):
         message = chat.claude_message(claude("user", pasted("[nogg wake 3] digest")))
         self.assertEqual((message["sender"], message["text"]), ("system", "[nogg wake 3] digest"))
@@ -1133,6 +1252,99 @@ class AskedBeforeLimitTests(unittest.TestCase):
         self.assertEqual([found(i) for i in ids], [True] * chat.MAX_QUESTION_LOOKUPS + [False] * 2)
         self.assertEqual(chat.MAX_QUESTION_LOOKUPS, 8)
         self.assertTrue(found("toolu_0"), "an id already looked up keeps its answer")
+
+
+
+class HiddenCharSenderTests(unittest.TestCase):
+    """TASK-CX5-001 (design Decision 1): the sender rule sees the text with hidden characters removed."""
+
+    HIDDEN = ("\ufeff", "\u200b", "\u2060", "\u200e", "\u200c", "\u200d", "\u00ad", "\u202e",
+              "\u2066", "\u2067", "\u2068", "\u2069", "\u3164", "\uffa0", "\u115f", "\u1160", "\u2800",
+              "\u034f", "\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef",
+              "\u17b4", "\u17b5", "\u180b", "\u180c", "\u180d", "\u180f", " \u200b\t\u3164 ")
+
+    @staticmethod
+    def claude(text, role="user"):
+        return chat.claude_message({"type": role, "message": {"role": role, "content": text}})
+
+    @staticmethod
+    def codex(text):
+        return chat.codex_message({"type": "event_msg", "payload": {"type": "user_message", "message": text}})
+
+    @staticmethod
+    def pi(text):
+        return chat.pi_message({"type": "message", "message": {"role": "user", "content": text}})
+
+    def test_hidden_char_before_delivery_is_system_in_every_adapter(self):
+        for mark in self.HIDDEN:
+            for read in (self.claude, self.codex, self.pi):
+                message = read(mark + "[nogg wake x]")
+                self.assertEqual(message["sender"], "system", (mark, read))
+                self.assertEqual(message["text"], mark + "[nogg wake x]")
+
+    def test_hidden_char_before_injected_block_and_harness_tag_is_system(self):
+        for text in ("\u200b# AGENTS.md instructions\nx", "\u200b<system-reminder>a</system-reminder>",
+                     "<system-reminder>a</system-reminder>\ufeff"):
+            for read in (self.claude, self.codex, self.pi):
+                self.assertEqual(read(text)["sender"], "system", (text, read))
+
+    def test_hidden_char_before_paste_wrapper_is_system(self):
+        text = '\u200b<pasted_content id="p1">[nogg wake x]</pasted_content id="p1">'
+        self.assertEqual(self.claude(text)["sender"], "system")
+        self.assertEqual(chat.paste_sender('\u200b<pasted_content id="p1"x'), "system")
+
+    def test_queued_prompt_with_hidden_char_is_system(self):
+        row = {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt",
+                                                    "prompt": "\u200b[nogg wake x]"}}
+        self.assertEqual(chat.claude_message(row)["sender"], "system")
+
+    def test_owner_text_with_hidden_char_inside_is_unchanged(self):
+        for read in (self.claude, self.codex, self.pi):
+            message = read("hello\u200b\u3164 world")
+            self.assertEqual(message["sender"], "owner")
+            self.assertEqual(message["text"], "hello\u200b\u3164 world")
+
+    def test_assistant_row_is_never_reclassified(self):
+        text = "\u200b[nogg wake x]"
+        self.assertEqual(self.claude(text, role="assistant")["sender"], "agent")
+        codex = chat.codex_message({"type": "response_item", "payload": {
+            "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}})
+        self.assertEqual(codex["sender"], "agent")
+        pi = chat.pi_message({"type": "message", "message": {"role": "assistant", "content": text}})
+        self.assertEqual(pi["sender"], "agent")
+
+    def test_codex_queued_style_response_item_user_row_is_system(self):
+        # Codex and Pi have no queued attachment; their other user-row shape gets the same rule.
+        row = {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                    "content": [{"type": "input_text", "text": "\u3164[nogg wake x]"}]}}
+        self.assertEqual(chat.codex_message(row)["sender"], "system")
+        pi = chat.pi_message({"type": "message", "message": {"role": "user",
+                                                             "content": [{"type": "text", "text": "\u2800[nogg x]"}]}})
+        self.assertEqual(pi["sender"], "system")
+
+    def test_answer_row_with_hidden_prefix_is_judged_on_the_shown_text(self):
+        def row(text):
+            return {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": text}]}}
+        answer = chat.claude_message(row("\u200b" + chat.ANSWER_PREFIX + " ok"))
+        self.assertEqual(answer.get("kind"), "answer")
+        self.assertEqual(answer["sender"], "owner")
+        self.assertIsNone(chat._claude_answer([{"type": "tool_result", "tool_use_id": "t1",
+                                                 "content": "\u200b[nogg x] " + chat.ANSWER_PREFIX}]))
+
+    def test_hidden_char_inside_paste_tag_is_system(self):
+        text = '<pasted_content\u200b id="p1">[nogg wake x]</pasted_content id="p1">'
+        self.assertEqual(self.claude(text)["sender"], "system")
+
+    def test_user_sender_itself_judges_the_shown_text(self):
+        for mark in self.HIDDEN:
+            self.assertEqual(chat.user_sender(mark + "[nogg wake x]"), "system", repr(mark))
+            self.assertEqual(chat.user_sender(mark + "<system-reminder>a</system-reminder>"), "system", repr(mark))
+        self.assertEqual(chat.user_sender("\u17b4hello"), "owner")
+
+    def test_row_of_only_hidden_chars_yields_nothing(self):
+        for read in (self.claude, self.codex, self.pi):
+            self.assertIsNone(read("\u200b\ufeff\u2060\u3164\u2800"))
 
 
 if __name__ == "__main__":

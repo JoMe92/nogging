@@ -190,6 +190,7 @@ export function createDictateControl({ getDraft, setDraft, post, status, deps })
 
   function render(state, detail = {}) {
     clear(node);
+    live.setAttribute('class', 'ds-hint chat-voice-status');
     if (detail.text) setDraft(mergeDraft(getDraft(), detail.text));
     live.textContent = detail.text ? msg('voice.done') : detail.failure ? failureText(detail.failure, waitSeconds) : state === 'idle' ? '' : msg(`voice.${state}`);
     if (state === 'recording') {
@@ -197,11 +198,24 @@ export function createDictateControl({ getDraft, setDraft, post, status, deps })
         button({ label: msg('voice.cancel'), variant: 'quiet', class: 'chat-voice-cancel', on: { click: () => capture.cancel() } }));
     } else if (state === 'idle') {
       if (local || cloud) node.append(button({ label: msg('voice.dictate'), class: 'chat-voice-start', on: { click: () => capture.start() } }));
+      else node.append(unavailableInfo());
     } else {
       node.append(button({ label: msg('voice.cancel'), variant: 'quiet', class: 'chat-voice-cancel', on: { click: () => capture.cancel() } }));
     }
-    if (state === 'idle' && !local && !cloud && !live.textContent) live.textContent = msg('voice.unavailable');
     node.append(live);
+  }
+
+  // TASK-CX5-005: without a recognizer the microphone is a quiet, dimmed control; its explanation
+  // is shown on demand (tap or keyboard) and hidden again, never a persistent sentence.
+  function unavailableInfo() {
+    const info = button({ label: msg('voice.dictate'), variant: 'quiet', class: 'chat-voice-unavailable',
+      'aria-disabled': 'true', 'aria-expanded': 'false', on: { click: () => {
+        const open = info.getAttribute('aria-expanded') !== 'true';
+        info.setAttribute('aria-expanded', String(open));
+        live.textContent = open ? msg('voice.unavailable') : '';
+        live.setAttribute('class', open ? 'ds-hint chat-voice-status is-explanation' : 'ds-hint chat-voice-status');
+      } } });
+    return info;
   }
 
   render('idle');

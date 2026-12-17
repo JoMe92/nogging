@@ -12,6 +12,7 @@ never sends twice. An uncertain delivery is `unverified` and is never retried.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 from typing import Any
 
@@ -44,6 +45,52 @@ class Refused(Exception):
 
 def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def normal_digest(text: str) -> str:
+    """TASK-CX5-003 (design Decision 3): the digest of the text as a transcript shows it: line
+    endings unified, outer blank lines and spaces removed."""
+    return text_digest(text.replace("\r\n", "\n").replace("\r", "\n").strip())
+
+
+SENT_STATES = frozenset({"started", "queued", "unverified"})
+MAX_SENT_RECEIPTS = 500
+
+
+def sent_digests(directory: Any, session: str, conversation: Any, *, read: Any,
+                 limit: int = MAX_SENT_RECEIPTS) -> tuple[frozenset, frozenset]:
+    """The normalised and exact digests of the Console's sends to one session and conversation.
+
+    Reads at most the ``limit`` newest receipts; an unreadable store or receipt matches nothing
+    (fail closed). Returns ``(normalised, exact)``; a receipt without a normalised digest (older
+    than TASK-CX5-003) adds only its exact digest."""
+    normal: set = set()
+    exact: set = set()
+    if not isinstance(conversation, str) or not conversation or directory is None:
+        return frozenset(), frozenset()
+    try:
+        entries = []
+        with os.scandir(directory) as found:
+            for entry in found:
+                name = entry.name
+                if name.endswith(".json") and len(name) == 37 and entry.is_file(follow_symlinks=False):
+                    entries.append((entry.stat(follow_symlinks=False).st_mtime_ns, name[:-5]))
+    except OSError:
+        return frozenset(), frozenset()
+    entries.sort(reverse=True)
+    for _, issue in entries[:limit]:
+        try:
+            doc = read(directory, issue)
+        except Exception:
+            continue
+        if not isinstance(doc, dict) or doc.get("state") not in SENT_STATES \
+                or doc.get("session") != session or doc.get("conversation") != conversation:
+            continue
+        if isinstance(doc.get("normal_digest"), str) and DIGEST.fullmatch(doc["normal_digest"]):
+            normal.add(doc["normal_digest"])
+        elif isinstance(doc.get("digest"), str) and DIGEST.fullmatch(doc["digest"]):
+            exact.add(doc["digest"])
+    return frozenset(normal), frozenset(exact)
 
 
 def read_text(stream) -> str:
@@ -148,8 +195,11 @@ def outcome_of(route: Any) -> str:
 
 def receipt(fields: dict[str, Any], state: str, at: str) -> dict[str, Any]:
     """A receipt: the target, the outcome, length and digest. There is no field for the text."""
-    return {"v": 1, "session": fields["session"], "agent": fields["agent"], "conversation": fields["conversation"],
-            "length": fields["length"], "digest": fields["digest"], "state": state, "updated_at": at}
+    doc = {"v": 1, "session": fields["session"], "agent": fields["agent"], "conversation": fields["conversation"],
+           "length": fields["length"], "digest": fields["digest"], "state": state, "updated_at": at}
+    if isinstance(fields.get("text"), str):
+        doc["normal_digest"] = normal_digest(fields["text"])
+    return doc
 
 
 def result(fields: dict[str, Any], state: str, *, repeat: bool) -> dict[str, Any]:

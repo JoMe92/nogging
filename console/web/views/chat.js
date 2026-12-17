@@ -235,7 +235,8 @@ function renderConversation(container, name) {
     const showWorking = () => {
       if (closed) return;
       const choice = switcher.choices.find((item) => item.name === name);
-      working.update(sessionSeen, agentName(choice?.agent ?? identity?.agent ?? sessionSeen?.agent));
+      working.update(sessionSeen, agentName(choice?.agent ?? identity?.agent ?? sessionSeen?.agent),
+        { questionOpen: openQuestion(panel?.messages) });
     };
     const live = typeof globalThis.EventSource === 'function'
       ? createLiveClient({ onUpdate: (update) => { if (!closed && update.answer) noteSession(update.answer.data); } })

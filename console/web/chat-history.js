@@ -22,13 +22,13 @@ export function sourceTime(value) {
 }
 
 // TASK-CPX-003: the API names who a row is from; `system` is a machine-made user-role row.
-const SENDERS = new Set(['owner', 'agent', 'system']);
+const SENDERS = new Set(['owner', 'input', 'agent', 'system']);
 
 function clean(item, safeText) {
   if (!item || !whole(item.cursor) || !SENDERS.has(item.sender)) return null;
   const message = { cursor: item.cursor, sender: item.sender, text: safeText(item.text), time: sourceTime(item.time) };
   // TASK-CX3-003: a runtime question (an agent row) and its answer (an owner row) keep their mark.
-  if ((item.kind === 'question' && item.sender === 'agent') || (item.kind === 'answer' && item.sender === 'owner')) message.kind = item.kind;
+  if (((item.kind === 'question' || item.kind === 'runtime') && item.sender === 'agent') || (item.kind === 'answer' && item.sender === 'owner')) message.kind = item.kind;
   return message;
 }
 

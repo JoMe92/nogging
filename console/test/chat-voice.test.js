@@ -317,7 +317,13 @@ test('without an accepted recognizer the composer says so, and the server refuse
   const where = await startConsole({ voice: { local: { ...fx.local, gate: { ...GATE, rtf: 1.273 } } }, cloudCalls });
   const { flow } = await composer(where, stubMedia());
   assert.equal(findAll(flow.node, hasCls('chat-voice-start')).length, 0);
-  assert.match(textOf(flow.node), /unavailable|nicht verfügbar/);
+  assert.doesNotMatch(textOf(flow.node), /unavailable|nicht verfügbar/, 'no persistent explanation');
+  const info = findAll(flow.node, hasCls('chat-voice-unavailable'))[0];
+  assert.equal(info.getAttribute('aria-disabled'), 'true');
+  await click(info);
+  assert.match(textOf(flow.node), /unavailable|nicht verfügbar/, 'the explanation is reachable on demand');
+  await click(info);
+  assert.doesNotMatch(textOf(flow.node), /unavailable|nicht verfügbar/, 'and it clears again');
   const status = await (await where.fetchAs('/api/v1/planner/chat-voice/status')).json();
   assert.deepEqual(status, { local: { available: false, reason: 'gate_not_passed' }, cloud: { available: false } });
   const audio = Buffer.alloc(32).toString('base64');
@@ -662,4 +668,14 @@ test('TASK-AIP-001: the composer names the wait in one line and keeps the draft'
   await click(findAll(control.node, hasCls('chat-voice-stop'))[0]);
   assert.match(control.live.textContent, /42 s/);
   assert.ok(!control.live.textContent.includes('\n'));
+});
+
+test('TASK-CX5-005: the phone reply field dominates and voice notices stay one compact line', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../web/views/chat.css', import.meta.url), 'utf8');
+  assert.match(css, /\.chat-reply-text \{[^}]*min-height: max\(var\(--target\), calc\(3lh/, 'starts at about three lines');
+  assert.match(css, /\.chat-reply-text \{[^}]*max-height: 40dvh[^}]*overflow-y: auto/, 'grows to a viewport cap, then scrolls');
+  assert.match(css, /\.chat-reply-row \.chat-reply-text \{ width: 100%; \}/, 'uses the row width');
+  assert.match(css, /\.chat-voice-status \{[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/, 'one short line');
+  assert.match(css, /\.chat-reply-row \.chat-voice-status \{ position: absolute/, 'never takes a row from the field');
 });
