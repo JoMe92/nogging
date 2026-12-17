@@ -548,7 +548,7 @@ test('an offline start shows the unreachable message and no earlier answer', asy
   assert.ok([...cached.keys()].every((url) => !url.startsWith('/api')));
   const request = (path, mode = 'cors') => ({ request: { method: 'GET', mode, url: `http://127.0.0.1:8080${path}` } });
   assert.equal(await fire('fetch', request('/', 'navigate')), 'shell /index.html', 'offline, the page opens from the shell');
-  assert.equal(await fire('fetch', request('/app.js')), 'shell /app.js');
+  assert.equal(await fire('fetch', request(`/b/${id}/app.js`)), `shell /b/${id}/app.js`);
   assert.equal(await fire('fetch', request('/api/v1/sessions')), null, 'an API read is never answered by the worker');
   assert.equal(await fire('fetch', request('/api/v1/login')), null);
   assert.equal(await fire('fetch', { request: { method: 'POST', mode: 'cors', url: 'http://127.0.0.1:8080/app.js' } }), null);

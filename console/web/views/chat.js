@@ -4,7 +4,7 @@
 // every send check stays as it was.
 // A read-only view over the selected recorded Claude, Codex or exactly matched Pi session transcript
 // (Orchestrator, Planning, Lead or specialist). Below it, the
-// separate Reply flow (chat-reply.js) sends one confirmed message after a fresh step-up; no other
+// separate Reply flow (chat-reply.js) sends one confirmed message from an enrolled, logged-in device; no other
 // session page has a composer.
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
@@ -279,10 +279,6 @@ function renderConversation(container, name) {
         say(message('chat.connected'), 'connected');
       } catch { if (!closed) failed({ offline: true }, recover); }
     };
-    const persist = (cursor) => {
-      if (!identity) return;
-      try { writeChatCursor(window.localStorage, identity, cursor); } catch { /* unread state is optional */ }
-    };
 
     let movedAt = now();
     let readAt = 0;
@@ -351,8 +347,10 @@ function renderConversation(container, name) {
         if (closed) return;
         // TASK-AIG-001: a first read answered `busy` reads once more after its Retry-After.
         if (result.error && result.code === 'busy' && busyRetry) {
-          await new Promise((resolve) => { setTimeout(resolve, Math.min(result.retryAfter, 10) * 1000); });
-          if (!closed) await load(false);
+          // TASK-AIP-005: it waits on the view's retry timer, so leaving the chat cancels it.
+          cancelRetry();
+          retryHandle = chatRetryTimer.set(() => { retryHandle = null; if (!closed) void load(false); },
+            Math.min(result.retryAfter, 10) * 1000);
           return;
         }
         if (result.error) {

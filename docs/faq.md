@@ -47,7 +47,7 @@ The exact tool versions are in the [compatibility matrix](compatibility.md).
 
 ## What does it need installed?
 
-Bash, Git, Python, Node.js 18 or newer, OpenSpec, Beads and Dolt; tmux and
+Bash, Git, Python, Node.js 22 or newer, OpenSpec, Beads and Dolt; tmux and
 systemd are optional. `scripts/bootstrap` provisions them on a fresh machine,
 and `./scripts/nogg doctor` reports what is missing. See
 [Installation](installation.md), then follow [Your first change](first-change.md).

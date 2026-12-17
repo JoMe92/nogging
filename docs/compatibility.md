@@ -10,7 +10,7 @@ major release but remain unverified until CI or acceptance records them.
 
 | Component | Supported baseline | Evidence |
 | --- | --- | --- |
-| Node.js | 18, 20, and 22 LTS; minimum 18.0.0 | CI on 22 (pull requests) and 18 (`main`); `package.json` engine |
+| Node.js | 22 and newer LTS lines; minimum 22.0.0 | CI on 22 (pull requests and `main`); `package.json` engine |
 | Python | 3.9 through 3.13; minimum 3.9 | CI on the runner default (pull requests) and 3.9 (`main`) |
 | Git | 2.30 or newer | CI on Ubuntu; acceptance host |
 | GNU Bash | 4.4 or newer | CI on Ubuntu; acceptance host |
@@ -21,7 +21,8 @@ major release but remain unverified until CI or acceptance records them.
 | herdr | 0.9.x (validated with 0.9.5), optional | experimental session backend; spike facts and fake-stub tests, see [using-with-herdr](using-with-herdr.md) |
 | systemd user manager | systemd 252 or newer, optional | generated-unit tests plus Linux acceptance host |
 
-Node 18 is sufficient for the installer. The optional Pi CLI has its own higher
+Node 22 is the installer's minimum; 18 and 20 are refused with an upgrade
+hint. The optional Pi CLI has its own higher
 Node requirement (22.19 or newer), which does not raise Nogging's core minimum.
 Run `./scripts/nogg doctor`; it reports missing required tools and points to
 this baseline. Exact upstream CLI version formats are deliberately not used as
@@ -62,10 +63,10 @@ level.
 
 ## Evidence policy
 
-Pull requests run the newest supported Node (22) with the runner's default
-Python 3. Pushes to `main` also run the oldest pair, Node 18 and Python 3.9, on
-an Ubuntu 24.04 runner (the newer default image ships no Python 3.9). The
-versions in between are not run in CI. The main workflow covers Ubuntu x86_64;
+Pull requests run the minimum supported Node (22) with the runner's default
+Python 3. Pushes to `main` also run the oldest pair, Node 22 and Python 3.9, on
+an Ubuntu 24.04 runner (the newer default image ships no Python 3.9). Newer
+Node majors and the Python versions in between are not run in CI. The main workflow covers Ubuntu x86_64;
 the release-candidate acceptance report supplies real-backend,
 aarch64, tmux, systemd, and agent-path evidence. If that evidence is missing,
 expired, or records a deviation, the corresponding row is not release-ready.

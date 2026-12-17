@@ -1,7 +1,7 @@
 # Console
 
 The Nogging Console is a browser view of every agent working in this repository. It is a
-separate component in the `console/` directory: Node.js 18 or newer, the standard library
+separate component in the `console/` directory: Node.js 22 or newer, the standard library
 only, no `node_modules` and no build step. It learns Nogging's state only by running
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
@@ -29,7 +29,7 @@ fresh install to a phone:
    requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
    Planning a ticket, Releasing a plan, Results).
 
-The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
+The Console needs Node.js 22 or newer and nothing else: `init` and `update` install
 `console/` with the rest of Nogging, and no `npm install` is needed.
 
 ## Start
@@ -372,8 +372,7 @@ composer, and no other page (a session detail, the planner chat) has one.
 
 1. The composer is ready when this browser has a valid Console login on an enrolled or paired
    device (see Devices). A chat send needs **no terminal code**: the per-message
-   step-up was removed for chat sends and for dictation. Every other privileged action keeps its
-   step-up.
+   step-up was removed for chat sends and for dictation, and no Console act asks for a step-up.
 2. Type the message: plain text, at most 4096 bytes. The clear control (**×**) empties the row.
    A message may not start (after blanks) with `!` or `/`: Claude Code would run it as a shell or
    slash command, so the Console refuses it (`command_prefix`). The text is pasted literally, as one
@@ -445,7 +444,10 @@ The audio is captured as 16 kHz mono 16-bit PCM, kept only in page memory (at mo
 posted once to `POST /api/v1/planner/chat-voice/dictate` with the CSRF token, the same-origin
 request and the enrolled device's owner cookie; a missing or expired login, an absent, ambiguous or
 revoked device, a wrong CSRF token or a foreign origin is refused before any recognizer runs. One
-dictation runs at a time per Console. The Console writes it to a private temporary directory, runs the local recognizer
+dictation runs at a time per Console, and dictations and cloud consents are each limited to 10 per
+login session and 30 per Console in 60 s; one over the limit gets `429 too_many_dictations` with a
+`Retry-After`, runs no recognizer and issues no consent, and the composer names the wait in one line
+and keeps the draft. The Console writes it to a private temporary directory, runs the local recognizer
 on it once (20 s limit, argument vector only, no shell), and removes the directory in every
 outcome. Neither audio nor recognized text is logged, audited or stored; the browser zeroes its
 copy afterwards.

@@ -1009,8 +1009,15 @@ update:
                     with open(pid_file, "r") as pf:
                         spid = int(pf.read().strip())
                     os.kill(spid, signal.SIGTERM)
+                    # Wait (bounded) for the server to finish its own cleanup, so a
+                    # caller removing the stub dir right after does not race it.
+                    deadline = time.time() + 5
+                    while time.time() < deadline:
+                        os.kill(spid, 0)
+                        time.sleep(0.05)
                 except Exception:
                     pass
+                state = load_state(stub_dir)
             if target_name in state.get("sessions", {}):
                 state["sessions"][target_name]["running"] = False
                 save_state(stub_dir, state)

@@ -4,6 +4,6 @@
   "description": "The Nogging Console: a separate component with no runtime dependency and no build step.",
   "type": "module",
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   }
 }

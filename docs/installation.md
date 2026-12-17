@@ -12,7 +12,7 @@ branch and an `origin` remote: worktrees are allocated from a freshly fetched
 
 ```bash
 cd /path/to/your-repo
-npx github:JoMe92/nogging#v3.41.0 init --no-systemd
+npx github:JoMe92/nogging#v3.42.0 init --no-systemd
 ```
 
 `--no-systemd` skips the systemd units; leave it off only after reviewing the
@@ -28,7 +28,7 @@ provisions the whole stack — pinned to the versions in the
 [compatibility matrix](compatibility.md) — and then runs `init` for you:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.41.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.42.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`, for the same
@@ -44,7 +44,7 @@ Download the script first, then run it, to get a guided, Nogging-styled
 terminal wizard instead:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.41.0/scripts/bootstrap -o bootstrap
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.42.0/scripts/bootstrap -o bootstrap
 bash bootstrap
 ```
 
@@ -383,7 +383,7 @@ one it uses.
 
 | Tool | Minimum | Required |
 | --- | --- | --- |
-| Node.js | 18 | required |
+| Node.js | 22 | required |
 | Git | 2.30 | required |
 | Bash | 4.4 | required |
 | Python 3 | 3.9 | required |
@@ -403,7 +403,7 @@ Optional, reported by the preflight as `optional:` or `WARN`:
   authentication. For the **Codex agent path only**: the `codex` CLI and a
   Codex login; see [`docs/using-with-codex.md`](using-with-codex.md). For the
   **Pi agent path only**: the `pi` CLI (needs Node.js ≥ 22.19.0 to run,
-  separate from the installer's own Node ≥ 18) and a configured model
+  separate from the installer's own Node ≥ 22) and a configured model
   provider; see [`docs/using-with-pi.md`](using-with-pi.md). Antigravity's
   `agy` is also detected.
 

@@ -125,7 +125,7 @@
 .chat-jump-status { margin: 0; color: var(--text-2); }
 @media (max-width: 767px) { .chat-message-owner { max-width: 88%; } .chat-pane { height: min(70dvh, 40rem); } }
 
-/* TASK-CCU-006: the chat dock keeps Reply (and, after step-up, the composer) at the bottom edge while
+/* TASK-CCU-006: the chat dock keeps Reply (and the composer) at the bottom edge while
    the transcript scrolls, above the phone's safe area; the viewport resizes for an open on-screen keyboard. */
 .chat-dock {
   position: sticky; bottom: 0; z-index: var(--z-bar);

@@ -5,7 +5,7 @@
 [![Nogging validation](https://github.com/JoMe92/nogging/actions/workflows/nogging-validate.yml/badge.svg?branch=main)](https://github.com/JoMe92/nogging/actions/workflows/nogging-validate.yml)
 [![Latest release](https://img.shields.io/github/v/release/JoMe92/nogging)](https://github.com/JoMe92/nogging/releases/latest)
 [![License: ISC](https://img.shields.io/badge/license-ISC-blue)](LICENSE)
-[![Node.js 18 or newer](https://img.shields.io/badge/node-%3E%3D18-339933)](docs/compatibility.md)
+[![Node.js 22 or newer](https://img.shields.io/badge/node-%3E%3D22-339933)](docs/compatibility.md)
 [![Works with Claude Code, Codex, Pi and Antigravity (experimental)](https://img.shields.io/badge/works%20with-Claude%20Code%20%7C%20Codex%20%7C%20Pi%20%7C%20Antigravity%20%28experimental%29-informational)](docs/compatibility.md#agent-integrations)
 
 **Structure for a team of agents.**
@@ -35,7 +35,7 @@ Nogging builds on OpenSpec and Beads rather than replacing them. For sourced com
 
 Try the empty-search example in a sample repository, without enabling background services. These are illustrated steps, not a pre-existing demo or test result.
 
-1. Install on a fresh machine: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.41.0/scripts/bootstrap | bash` ([details](#install)); choose no background services. Alternatively use the pinned `init --no-systemd` below.
+1. Install on a fresh machine: `curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.42.0/scripts/bootstrap | bash` ([details](#install)); choose no background services. Alternatively use the pinned `init --no-systemd` below.
 2. Run `./scripts/nogg doctor`; resolve missing prerequisites before proceeding ([details](#install)). Ensure the repository has a reachable `origin` with a `develop` branch before planning.
 3. In Claude Code run `/plan`, request the empty-search message and criterion above, and review and approve the plan ([details](#plan-a-change)).
 4. Run `bd ready` and `bd show <id>`; choose the task implementing and testing that criterion ([details](#launch-a-lead)).
@@ -57,7 +57,7 @@ whole toolchain (Node via `nvm`, the agent CLIs, `bd`, Dolt, `git`/`tmux`/`gh`)
 and then runs `init` for you; on a terminal it offers a short wizard:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.41.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.42.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`. Add
@@ -70,12 +70,12 @@ for the full flag reference.
 
 ### Existing repository (npx init)
 
-Already have Node 18+ and the rest of the toolchain? Start in a new or
+Already have Node 22+ and the rest of the toolchain? Start in a new or
 existing Git repository instead. The command is pinned because the initial
 distribution is GitHub-only:
 
 ```bash
-npx github:JoMe92/nogging#v3.41.0 init --no-systemd
+npx github:JoMe92/nogging#v3.42.0 init --no-systemd
 ./scripts/nogg doctor
 ./scripts/nogg validate
 ```
@@ -91,8 +91,8 @@ one is missing, and merges the guard, `.gitignore`, `CLAUDE.md` and
 `AGENTS.md` idempotently. It never touches `openspec/changes/`, `.beads/`, or
 your `package.json`.
 
-Refresh with `npx github:JoMe92/nogging#v3.41.0 update`; remove the managed
-payload with `npx github:JoMe92/nogging#v3.41.0 remove`.
+Refresh with `npx github:JoMe92/nogging#v3.42.0 update`; remove the managed
+payload with `npx github:JoMe92/nogging#v3.42.0 remove`.
 
 The full reference is in [docs/installation.md](docs/installation.md).
 
