@@ -54,7 +54,7 @@
 /* TASK-CPX-001: one compact row; the field grows with its text up to a bounded height. */
 .chat-reply .chat-reply-row { display: flex; align-items: flex-end; gap: var(--space-2); }
 .chat-reply .chat-reply-row .chat-reply-text { flex: 1 1 auto; min-width: 0; width: auto; min-height: var(--target);
-  max-height: 9rem; resize: none; overflow-y: auto; box-sizing: border-box; field-sizing: content; }
+  max-height: 40dvh; resize: none; overflow-y: auto; box-sizing: border-box; field-sizing: content; }
 .chat-reply-row > .ds-btn { flex: 0 0 auto; min-width: var(--target); min-height: var(--target); padding: 0; }
 .chat-reply-send { width: var(--target); height: var(--target); border-radius: 50%; }
 .chat-reply-row .chat-reply-voice { display: flex; flex: 0 1 auto; gap: var(--space-1); }
@@ -62,6 +62,14 @@
 .chat-reply-row .chat-voice-start { font-size: 0; padding: 0; }
 .chat-reply-row .chat-voice-start::before { content: '\1F3A4'; font-size: var(--type-3); }
 .chat-reply-row .chat-voice-status:empty { display: none; }
+/* TASK-CX5-005: the field dominates the row; voice notices stay one short line. */
+.chat-reply-row .chat-reply-text { width: 100%; }
+.chat-reply .chat-reply-row { position: relative; }
+.chat-reply-row .chat-voice-status { position: absolute; left: 0; right: 0; bottom: 100%; padding: var(--space-1) 0;
+  background: var(--surface, inherit); }
+.chat-reply-row .chat-voice-status.is-explanation { white-space: normal; }
+.chat-reply-row .chat-voice-unavailable { font-size: 0; padding: 0; opacity: 0.5; }
+.chat-reply-row .chat-voice-unavailable::before { content: '\1F3A4'; font-size: var(--type-3); }
 .chat-reply [hidden] { display: none; }
 .chat-reply-counter { margin: 0; text-align: end; }
 .chat-reply .ds-problem:empty { display: none; }
@@ -74,7 +82,7 @@
 .chat-reply-inactive .ds-btn { flex: 0 0 auto; width: var(--target); height: var(--target); padding: 0; border-radius: 50%; }
 .chat-reply-none { margin: 0; }
 .chat-voice { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.chat-voice-status { flex-basis: 100%; margin: 0; }
+.chat-voice-status { flex-basis: 100%; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* TASK-CCU-003: the conversation selector sits above the transcript and keeps the selected role visible. */
 .chat-switcher { display: grid; gap: var(--space-1); max-width: 40rem; }
@@ -161,7 +169,7 @@
   .app-shell[data-keyboard="open"] .chat-reply .chat-reply-row .chat-reply-text { max-height: 5.5rem; }
   .chat-pane { height: min(55dvh, 36rem); }
   .chat-reply-text { min-height: 4.5rem; }
-  .chat-reply .chat-reply-row .chat-reply-text { min-height: var(--target); }
+  .chat-reply .chat-reply-row .chat-reply-text { min-height: max(var(--target), calc(3lh + 1rem)); }
 }
 
 /* TASK-CCL-001: chat first. While Chat is shown, the shell is exactly one viewport tall and every
