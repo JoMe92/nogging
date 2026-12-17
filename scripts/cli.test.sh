@@ -476,6 +476,9 @@ if command -v npm >/dev/null 2>&1; then
       test -f "$pkg/scripts/lib/operator_terminal.py"
     check "packed dashboard retirement module imports" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import dashboard_retired"
+    # TASK-AJC-001: a packed chat reader still carries a row's recorded source time.
+    check "packed chat reader keeps a row's source time" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c; m = c.claude_message({'type': 'user', 'timestamp': '2026-12-14T21:01:02+01:00', 'message': {'role': 'user', 'content': 'hi'}}); assert m and m['time'] == '2026-12-14T20:01:02.000Z', m"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q

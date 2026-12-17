@@ -47,6 +47,7 @@ module.exports = {
     'scripts/lib/hidden_chars.py',
     'scripts/lib/console_api_usage.py',
     'scripts/lib/console_api_chat.py',
+    'scripts/lib/console_chat_time.py',
     'scripts/lib/console_api_insights.py',
     'scripts/lib/console_api_insights_sources.py',
     'scripts/lib/console_api_work_record.py',
