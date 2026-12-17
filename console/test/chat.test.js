@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
 import chatRoute from '../server/routes/chat.js';
-import { createChatHistory, SENDERS } from '../web/chat-history.js';
+import { createChatHistory, SENDERS, senderOf } from '../web/chat-history.js';
 import { chatAtBottom, chatCursorKey, createChatPanel, createWorkingLine, chatDayLabel, chatSharesByline, formatChatShortTime, openQuestion, questionLine, formatChatTime, readChatCursor, safeChatText, writeChatCursor } from '../web/chat.js';
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
@@ -3535,10 +3535,17 @@ test('TASK-CCA-004: one frozen sender table drives the history sender check and 
   const messages = [];
   let cursor = 0;
   for (const sender of ['owner', 'input', 'agent', 'system']) for (const kind of kinds) messages.push({ cursor: ++cursor, sender, kind, text: 'x' });
-  messages.push({ cursor: ++cursor, sender: 'robot', text: 'x' }, { cursor: ++cursor, sender: '__proto__', text: 'x' }, { cursor: ++cursor, sender: 'toString', text: 'x' });
+  messages.push({ cursor: ++cursor, sender: 'robot', text: 'x' }, { cursor: ++cursor, sender: '__proto__', text: 'x' }, { cursor: ++cursor, sender: 'toString', text: 'x' }, { cursor: ++cursor, sender: 'constructor', text: 'x' }, { cursor: ++cursor, sender: 'hasOwnProperty', text: 'x' }, { cursor: ++cursor, sender: 'valueOf', text: 'x' });
   history.snapshot({ messages, cursor, older: null });
   assert.deepEqual(history.messages.filter((m) => m.kind).map((m) => m.sender + ':' + m.kind), ['owner:answer', 'agent:runtime', 'agent:question']);
   assert.equal(history.messages.length, 12, 'unknown senders are dropped');
+  for (const name of ['constructor', 'hasOwnProperty', 'valueOf', '__proto__', 'toString', 'robot']) assert.equal(senderOf(name), null);
+  assert.equal(chatSharesByline({ sender: 'constructor', time: 't' }, { sender: 'constructor', time: 't' }), false);
+});
+
+test('TASK-CWA-001: chat.js reads the sender table only through the guarded lookup', async () => {
+  const source = (await import('node:fs')).readFileSync(new URL('../web/chat.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /SENDERS\s*\[/);
 });
 
 test('TASK-CCA-004: a pending send settles on an owner row and not on an input row', () => {
