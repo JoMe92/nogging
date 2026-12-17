@@ -15,12 +15,13 @@ secret scrubber and keeps only newlines and tabs among the control characters; m
 from __future__ import annotations
 
 from dataclasses import dataclass
+import console_ids
 import re
 from typing import Any, Callable
 
 import hidden_chars
 
-CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+CHANGE_NAME = console_ids.CHANGE_NAME
 COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
 CAPABILITY = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ACTIVE, ARCHIVE = "openspec/changes", "openspec/changes/archive"

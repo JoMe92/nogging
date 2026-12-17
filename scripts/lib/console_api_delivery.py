@@ -25,6 +25,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+import console_ids
 import re
 from typing import Any, Callable
 
@@ -44,7 +45,7 @@ NOT_READ = "not_read"
 SECTIONS = ("pulls", "merged", "develop_ci", "tests", "sync")
 STAGE_ORDER = ("changed", "commit", "bead", "full")
 TOKEN = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9.]{1,40})\]")
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+BEAD_ID = console_ids.BEAD_ID
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 

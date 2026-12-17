@@ -11,6 +11,7 @@ never sends twice. An uncertain delivery is `unverified` and is never retried.
 """
 from __future__ import annotations
 
+import console_ids
 import hashlib
 import os
 import re
@@ -27,7 +28,7 @@ ROLE_AGENTS = ("claude", "codex", "pi")
 SEND_AGENTS = ROLE_AGENTS
 IDENTITY_FIELD = {"claude": "claude_session_id", "codex": "codex_thread_id", "pi": "pi_session_id"}
 TEXT_MAX_BYTES = 4096
-SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+SESSION_NAME = console_ids.SESSION_NAME
 CONVERSATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")

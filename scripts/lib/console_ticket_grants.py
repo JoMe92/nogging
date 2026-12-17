@@ -18,6 +18,7 @@ and deletes it whatever the outcome.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import console_ids
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ GRANT_TTL_SECONDS = 120
 GRANT_MAX_BYTES = 32 * 1024
 # Clock skew between the Console and nogg is tolerated this much, never more.
 CLOCK_SKEW_SECONDS = 5
-BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+BEAD_ID = console_ids.BEAD_ID
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
                "answer", "intervene", "transfer", "automation", "chat-send")
