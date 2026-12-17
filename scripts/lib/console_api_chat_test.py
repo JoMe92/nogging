@@ -1903,5 +1903,49 @@ class ChatAdapterModuleTests(unittest.TestCase):
                          {"sender": "agent", "text": "limit", "time": None, "kind": "runtime"})
 
 
+class DisplaySanitizationTests(unittest.TestCase):
+    """TASK-AJI-001: the extracted display boundary keeps order, bounds and unread parity."""
+
+    def test_order_redactor_then_scrubber_then_email(self):
+        import console_chat_display as display
+        calls = []
+        def redact(v):
+            calls.append(("redact", v)); return v.replace("SECRET", "a@b.example")
+        def scrub(v):
+            calls.append(("scrub", v)); return v + " x@y.example"
+        text, cut = display.safe_text_cut("SECRET\r\nnext\u200b", redact, scrub)
+        self.assertEqual([c[0] for c in calls], ["redact", "scrub"])
+        self.assertEqual(calls[1][1], "a@b.example\r\nnext\u200b")
+        self.assertEqual(text, "***EMAIL***\nnext ***EMAIL***")
+        self.assertFalse(cut)
+
+    def test_bounds_non_string_and_images(self):
+        import console_chat_display as display
+        ident = lambda v: v
+        self.assertEqual(display.safe_text_cut(None, ident, ident), ("", False))
+        self.assertEqual(display.safe_text_cut(["x"], ident, ident), ("", False))
+        text, cut = display.safe_text_cut("a" + "\u20ac" * display.MAX_MESSAGE_BYTES, ident, ident)
+        self.assertTrue(cut)
+        self.assertLessEqual(len(text.encode()), display.MAX_MESSAGE_BYTES)
+        text.encode("utf-8")
+        rows = [{"text": "  "}, {"text": None, "images": [{"type": "image/png"}]}, {"text": "hi"}]
+        seen = []
+        safe = display.sanitize_messages(rows, redact=lambda v: seen.append(v) or v, scrub_secrets=ident)
+        self.assertEqual([r["text"] for r in safe], ["", "hi"])
+        self.assertEqual(seen, ["  ", "hi"])
+
+    def test_seams_and_unread_parity(self):
+        import console_chat_display as display
+        self.assertIs(chat.safe_text_cut, display.safe_text_cut)
+        self.assertIs(chat._safe_text, display.safe_text)
+        self.assertIs(chat._sanitize_messages, display.sanitize_messages)
+        self.assertEqual(chat.MAX_MESSAGE_BYTES, display.MAX_MESSAGE_BYTES)
+        hidden = lambda v: "\u200b"
+        for value in ("reply", "\u200b", None):
+            self.assertEqual(chat._safe_text(value, hidden, lambda v: v).strip() != "",
+                             bool(display.sanitize_messages([{"text": value}], redact=hidden,
+                                                            scrub_secrets=lambda v: v)))
+
+
 if __name__ == "__main__":
     unittest.main()

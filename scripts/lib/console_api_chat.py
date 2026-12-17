@@ -39,16 +39,16 @@ from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIX
 from console_chat_time import source_time
 import console_chat_unread as cu
 import console_receipts as store
-import hidden_chars
+# TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
+from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
+from console_chat_display import safe_text as _safe_text, sanitize_messages as _sanitize_messages
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
 from console_chat_send import IDENTITY_FIELD, SESSION_NAME
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
-EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_SNAPSHOT_MESSAGES = 100
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 MAX_GAP_BYTES = 256 * 1024
-MAX_MESSAGE_BYTES = 12 * 1024
 MAX_LINE_BYTES = 256 * 1024
 # TASK-CX5-004 (console-chat-ux-5 Decision 4): a line made large by inline images is read whole up
 # to this bound, and its image data is dropped before parsing; the rest must fit MAX_LINE_BYTES.
@@ -124,27 +124,6 @@ def _read_at(path: Path, start: int, length: int) -> bytes:
         os.close(fd)
 
 
-def safe_text_cut(value: Any, redact: Callable[[str], str],
-                  scrub_secrets: Callable[[str], str]) -> tuple[str, bool]:
-    """The display text and whether it was cut at the ``MAX_MESSAGE_BYTES`` bound (TASK-CX5-004)."""
-    if not isinstance(value, str):
-        return "", False
-    # Secret patterns see a bounded input, then the final display text is bounded by UTF-8 bytes.
-    cut = len(value) > MAX_MESSAGE_BYTES * 4
-    text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
-    text = EMAIL.sub("***EMAIL***", text)
-    # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
-    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
-    encoded = text.encode("utf-8")
-    if len(encoded) > MAX_MESSAGE_BYTES:
-        cut, encoded = True, encoded[:MAX_MESSAGE_BYTES]
-    return encoded.decode("utf-8", errors="ignore"), cut
-
-
-def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> str:
-    return safe_text_cut(value, redact, scrub_secrets)[0]
-
-
 # TASK-CX3-003 (design Decision 3): a runtime question dialog. TASK-AJB-001: its formatting,
 # validation and pairing live in console_chat_questions; these names keep the existing seams.
 QUESTION_TOOL = cq.QUESTION_TOOL
@@ -204,20 +183,6 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
     result = parse_lines(raw, start, adapter, line_limit=MAX_LINE_BYTES,
                          image_line_limit=MAX_IMAGE_LINE_BYTES, drop_partial=drop_partial, images=images)
     return pair_questions(drop_repeats(result)) if pair else result
-
-
-def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
-                       scrub_secrets: Callable[[str], str]) -> list[dict]:
-    """Redact only messages selected for the bounded response, never the full parsed window."""
-    safe = []
-    for message in messages:
-        text, cut = safe_text_cut(message.get("text"), redact, scrub_secrets)
-        if text.strip() or message.get("images"):
-            item = {**message, "text": text}
-            if cut:
-                item["cut"] = True
-            safe.append(item)
-    return safe
 
 
 def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path | None:
