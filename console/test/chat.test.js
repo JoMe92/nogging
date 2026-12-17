@@ -1282,7 +1282,7 @@ function ccu6Deps(answer = { result: 'started' }) {
       if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
       posts.push({ path, body: JSON.parse(init.body) });
       if (path.endsWith('/step-up')) return { status: 200, json: async () => ({ step_up: 'f'.repeat(64) }) };
-      return { status: 200, json: async () => answer };
+      return { status: answer?.error ? 409 : 200, json: async () => answer };
     },
   };
   return { posts, confirms, deps };
@@ -3732,6 +3732,8 @@ function cosDeps() {
       posts.push(JSON.parse(init.body));
       await new Promise((resolve) => gates.push(resolve));
       if (answer === 'lost') throw new Error('connection reset');
+      if (typeof answer === 'number') return { status: answer, json: async () => ({ error: { code: 'upstream', message: 'gateway' } }) };
+      if (answer === 'noresult') return { status: 200, json: async () => ({}) };
       if (answer === 'http') return { status: 500, json: async () => { throw new Error('not json'); } };
       if (answer === 'gone') return { status: 404, json: async () => ({ error: { code: 'session_gone', message: 'the session ended' } }) };
       if (answer === 'refused') return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'busy' } }) };
@@ -3776,9 +3778,10 @@ test('TASK-COS-001: a valid tap shows the message at once, before any answer; th
   } finally { proto.blur = saved; }
 });
 
-test('TASK-COS-001: accepted-unconfirmed and a response lost after posting stay quiet and are never resent', async () => {
+test('TASK-COS-001: accepted-unconfirmed, a lost response, a 5xx and a reply without a result stay quiet and are never resent', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
-  for (const outcome of ['unverified', 'lost']) {
+  // Security review: a 5xx (a gateway may answer after delivery) or a reply without a result is ambiguous too.
+  for (const outcome of ['unverified', 'lost', 'http', 502, 503, 504, 'noresult']) {
     const run = cosDeps();
     const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: run.deps });
     run.answer(outcome);
@@ -3797,9 +3800,9 @@ test('TASK-COS-001: accepted-unconfirmed and a response lost after posting stay 
   }
 });
 
-test('TASK-COS-001: refusal, gone session, HTTP error and a pre-post failure drop the entry, keep the text and clear a compact notice', async () => {
+test('TASK-COS-001: a 4xx refusal, gone session and a pre-post failure drop the entry, keep the text and clear a compact notice', async () => {
   const { createReplyFlow, NOTICE_CLEAR_MS } = await import('../web/chat-reply.js');
-  for (const outcome of ['refused', 'gone', 'http', 'offline']) {
+  for (const outcome of ['refused', 'gone', 'offline']) {
     const run = cosDeps();
     const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: run.deps });
     if (outcome === 'offline') run.token('offline'); else run.answer(outcome);
@@ -3871,4 +3874,24 @@ test('TASK-COS-001: a disposed panel drops and refuses entries, and the Chat pag
   assert.match(view, /const own = panel;/);
   assert.match(view, /onPending: \(sent\) => own\.showPending\(sent\)/);
   assert.doesNotMatch(view, /panel\?\.showPending/);
+});
+
+test('TASK-COS-001: an answered entry fades its mark after a bounded time and keeps its bubble', async () => {
+  const { PENDING_MARK_MS } = await import('../web/chat.js');
+  const timers = [];
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 3, later: (fn, ms) => timers.push({ fn, ms }) });
+  panel.apply(cclSnapshot);
+  const id = panel.showPending({ text: 'ruhig', result: 'sending' });
+  panel.settleAttempt(id, 'unverified');
+  assert.ok(hasCls('is-unconfirmed')(findAll(panel.node, hasCls('chat-message-pending'))[0]));
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, PENDING_MARK_MS);
+  timers[0].fn();
+  const [bubble] = findAll(panel.node, hasCls('chat-message-pending'));
+  assert.ok(bubble, 'the bubble stays');
+  assert.ok(!hasCls('is-unconfirmed')(bubble), 'the mark is gone');
+  assert.equal(findAll(bubble, hasCls('chat-message-state')).length, 0);
+  assert.match(textOf(bubble), /ruhig/);
+  panel.apply({ messages: [{ cursor: 9, sender: 'owner', text: 'ruhig' }], cursor: 9 });
+  assert.equal(findAll(panel.node, hasCls('chat-message-pending')).length, 0, 'the transcript row still replaces it');
 });

@@ -12,7 +12,8 @@
 //   show     TASK-COS-001: the valid tap hands the text to the transcript as the owner's display-only
 //            message before any request, clears only that draft and blurs the field (keyboard closes)
 //   result   started / queued / unverified (also a response lost after posting) stay quiet: no notice,
-//            no resend. A definite failure (refusal, gone session, HTTP error, a failed token step)
+//            no resend; so do a 5xx and any reply without a result. A definite failure (a 4xx
+//            refusal with an error code, a gone session, a failed token step)
 //            removes the display-only message and shows a compact notice that clears itself; the
 //            text goes back into an empty field, or behind one tap when the owner typed on meanwhile
 //
@@ -256,9 +257,14 @@ export function createReplyFlow({ target, identity, deps }) {
       }
       let answer;
       try {
-        answer = (await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
+        const reply = await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
           idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
-        }, got)).body;
+        }, got);
+        answer = reply.body;
+        // Only a 4xx refusal with an error code is definite. A 5xx (a gateway 502/503/504 may come
+        // after delivery) or any other reply without a result may have reached the session.
+        const refused = reply.status >= 400 && reply.status < 500 && typeof answer?.error?.code === 'string';
+        if (!answer?.result && !refused) answer = { result: 'unverified' };
       } catch {
         // The request may have reached the session: ambiguous, never a failure, never sent again.
         answer = { result: 'unverified' };
