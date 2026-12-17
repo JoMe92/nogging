@@ -255,3 +255,13 @@ test('TASK-CPY-003: the back control, the agent name and the dot name are in Ger
     assert.match(message('chat.stateLabel', { state: 'Live' }, locale), /Live$/);
   }
 });
+
+test('TASK-CX3-003: the catalogs hold the question texts', () => {
+  for (const key of ['chat.question', 'chat.questionOpen', 'chat.questionOpenLink']) {
+    assert.notEqual(message(key), key);
+    assert.notEqual(message(key, {}, 'en'), key);
+    assert.notEqual(message(key), message(key, {}, 'en'));
+  }
+  assert.match(message('chat.questionOpen'), /Terminal/);
+  assert.match(message('chat.questionOpen', {}, 'en'), /terminal/);
+});

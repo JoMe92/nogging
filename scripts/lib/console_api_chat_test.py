@@ -289,6 +289,56 @@ class ChatApiTests(unittest.TestCase):
         self.assertLessEqual(max(len(m["text"].encode()) for m in data["messages"]), chat.MAX_MESSAGE_BYTES)
 
 
+def queued(text: str, mode: str = "prompt") -> dict:
+    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": text, "commandMode": mode}}
+
+
+class ChatQueuedTests(unittest.TestCase):
+    """TASK-CX3-001: a queued Claude message is a user-role row, shown once."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+
+    def read(self, **kwargs) -> dict:
+        return chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kwargs)
+
+    def test_queued_rows_follow_the_sender_rule(self):
+        self.assertEqual(chat.claude_message(queued("hello owner"))["sender"], "owner")
+        self.assertEqual(chat.claude_message(queued("[nogg delivery] x"))["sender"], "system")
+        self.assertEqual(chat.claude_message(queued("<task-notification>x</task-notification>"))["sender"], "system")
+        self.assertIsNone(chat.claude_message(queued("/compact", "slash")))
+        self.assertIsNone(chat.claude_message(queued("ls", "bash")))
+        self.assertIsNone(chat.claude_message({"type": "attachment", "attachment": {"type": "file"}}))
+
+    def test_queued_owner_text_sits_at_its_cursor_and_shows_once(self):
+        path = self.write_claude([claude("user", "a"), queued("late note"), claude("assistant", "b"),
+                                  claude("user", "late note"), claude("assistant", "c")])
+        snap = self.read()
+        self.assertEqual([(m["sender"], m["text"]) for m in snap["messages"]],
+                         [("owner", "a"), ("owner", "late note"), ("agent", "b"), ("agent", "c")])
+        self.assertTrue(all("queued" not in m for m in snap["messages"]))
+        lines = path.read_bytes().split(b"\n")
+        self.assertEqual(snap["messages"][1]["cursor"], sum(len(x) + 1 for x in lines[:2]))
+
+    def test_a_repeat_with_another_sender_or_after_another_user_row_is_kept(self):
+        self.write_claude([queued("same"), {**claude("user", "same"), "isMeta": True},
+                           queued("again"), claude("user", "other"), claude("user", "again")])
+        self.assertEqual([(m["sender"], m["text"]) for m in self.read()["messages"]],
+                         [("owner", "same"), ("system", "same"), ("owner", "again"),
+                          ("owner", "other"), ("owner", "again")])
+
+    def test_resume_and_older_page_contain_it_once(self):
+        path = self.write_claude([claude("user", "a")])
+        first = self.read()
+        with path.open("ab") as handle:
+            handle.write(row(queued("queued text")) + row(claude("assistant", "b")))
+        resumed = self.read(cursor=first["cursor"])
+        self.assertEqual([m["text"] for m in resumed["messages"]].count("queued text"), 1)
+        end = path.stat().st_size
+        page = self.read(before=end)
+        self.assertEqual([m["text"] for m in page["messages"]].count("queued text"), 1)
+
+
 class ChatSourceTimeTests(unittest.TestCase):
     """TASK-CCU-005: each supported adapter carries the recorded source time, or none."""
 
@@ -627,6 +677,193 @@ class SenderClassifierTests(unittest.TestCase):
         self.assertEqual(safe[0]["sender"], "system")
         self.assertNotIn("owner@example.com", safe[0]["text"])
         self.assertLessEqual(len(safe[0]["text"].encode()), chat.MAX_MESSAGE_BYTES)
+
+
+def ask(tool_id: str, questions: list[dict]) -> dict:
+    return {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool_id, "name": "AskUserQuestion", "input": {"questions": questions}}]}}
+
+
+def answered(tool_id: str, text: str = "Your questions have been answered: \"Pick?\"=\"B\"") -> dict:
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": tool_id, "content": text}]}}
+
+
+def choice_question(text: str = "Pick?", count: int = 3) -> dict:
+    return {"question": text, "header": "Pick", "multiSelect": False,
+            "options": [{"label": f"Label {n}", "description": f"Why {n}"} for n in range(count)]}
+
+
+class ChatQuestionTests(unittest.TestCase):
+    """TASK-CX3-003: a runtime question dialog shows as a question and its answer; other tools stay hidden."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def test_a_question_with_three_choices_is_one_agent_message(self):
+        self.write_claude([ask("toolu_1", [choice_question()])])
+        [message] = self.read()["messages"]
+        self.assertEqual((message["sender"], message["kind"]), ("agent", "question"))
+        self.assertIn("Pick?", message["text"])
+        for n in range(3):
+            self.assertIn(f"- Label {n} \u2014 Why {n}", message["text"])
+        self.assertNotIn("question_id", message)
+
+    def test_every_question_of_a_block_is_shown(self):
+        self.write_claude([ask("toolu_1", [choice_question("First?"), choice_question("Second?", 2)])])
+        text = self.read()["messages"][0]["text"]
+        self.assertIn("First?", text)
+        self.assertIn("Second?", text)
+
+    def test_the_matching_answer_is_the_owner_and_others_yield_nothing(self):
+        shell = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": "ls"}}]}}
+        output = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_9", "content": "secret file list"}]}}
+        self.write_claude([answered("toolu_0"), ask("toolu_1", [choice_question()]), shell, output,
+                           answered("toolu_1"), answered("toolu_2")])
+        messages = self.read()["messages"]
+        self.assertEqual([(m["sender"], m.get("kind")) for m in messages], [("agent", "question"), ("owner", "answer")])
+        self.assertTrue(messages[1]["text"].startswith("Your questions have been answered:"))
+        self.assertNotIn("answer_to", messages[1])
+        self.assertIsNone(chat.claude_message(shell))
+        self.assertIsNone(chat.claude_message(output))
+
+    def test_an_older_page_pairs_across_chunks(self):
+        path = self.write_claude([ask("toolu_1", [choice_question()]), answered("toolu_1")])
+        page = self.read(before=path.stat().st_size)
+        self.assertEqual([m.get("kind") for m in page["messages"]], ["question", "answer"])
+
+    def test_oversized_choice_text_is_bounded_and_markup_stays_data(self):
+        big = {"question": "Q?", "options": [{"label": "<b>x</b>" + "L" * 2000, "description": "D" * 2000}] * 10}
+        text = self.read_one([ask("toolu_1", [big] * 5)])["text"]
+        self.assertIn("<b>x</b>", text)
+        self.assertLessEqual(text.count("- "), chat.MAX_QUESTIONS * chat.MAX_CHOICES)
+        self.assertLess(len(text), chat.MAX_QUESTIONS * chat.MAX_CHOICES * 720 + 5000)
+        self.assertNotIn("L" * (chat.MAX_LABEL_CHARS + 1), text)
+
+    def read_one(self, rows):
+        self.write_claude(rows)
+        return self.read()["messages"][0]
+
+
+class ChatQueuedFollowUpTests(unittest.TestCase):
+    """PR #992 review follow-ups on the queued-row rule (done with TASK-CX3-003)."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def test_queued_rows_pass_the_real_redact_and_scrub(self):
+        import session_redaction
+        import session_signals as signals
+        secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        self.write_claude([queued(f"use {secret} api_key=hunter22 for owner@example.com")])
+        data = chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=session_redaction.redact, scrub_secrets=signals.scrub_secrets)
+        dumped = json.dumps(data)
+        for leaked in (secret, "hunter22", "owner@example.com"):
+            self.assertNotIn(leaked, dumped)
+        self.assertEqual(data["messages"][0]["sender"], "owner")
+        self.assertIn("use", data["messages"][0]["text"])
+
+    def test_malformed_attachments_yield_nothing(self):
+        for value in (None, "x", [], {"type": "queued_command"}, {"type": "queued_command", "commandMode": "prompt"},
+                      {"type": "queued_command", "commandMode": "prompt", "prompt": 7},
+                      {"type": "queued_command", "commandMode": "prompt", "prompt": "   "},
+                      {"type": "queued_command", "commandMode": ["prompt"], "prompt": "x"}):
+            self.assertIsNone(chat.claude_message({"type": "attachment", "attachment": value}), value)
+        self.write_claude([{"type": "attachment", "attachment": {"type": "queued_command", "prompt": {"x": 1}}},
+                           claude("assistant", "ok")])
+        self.assertEqual([m["text"] for m in self.read()["messages"]], ["ok"])
+
+    def test_a_repeat_after_the_resume_cursor_is_not_shown_again(self):
+        path = self.write_claude([claude("user", "a"), queued("late")])
+        first = self.read()
+        self.assertEqual(first["messages"][-1]["text"], "late")
+        with path.open("ab") as handle:
+            handle.write(row(claude("assistant", "b")) + row(claude("user", "late")))
+        resumed = self.read(cursor=first["cursor"])
+        self.assertEqual([m["text"] for m in resumed["messages"]], ["b"])
+
+    def test_a_pair_split_by_a_page_boundary_shows_once(self):
+        filler = [claude("assistant", f"m{n}") for n in range(chat.MAX_PAGE_MESSAGES)]
+        path = self.write_claude([claude("user", "a"), queued("late")] + filler + [claude("user", "late")])
+        newer = self.read(before=path.stat().st_size)
+        self.assertIsNotNone(newer["older"])
+        older = self.read(before=newer["older"])
+        texts = [m["text"] for m in older["messages"] + newer["messages"]]
+        self.assertEqual(texts.count("late"), 1)
+        self.assertEqual(texts.count("a"), 1)
+
+    def test_a_snapshot_cut_between_a_pair_shows_it_once_with_the_older_page(self):
+        filler = [claude("assistant", f"m{n}") for n in range(chat.MAX_SNAPSHOT_MESSAGES)]
+        self.write_claude([queued("late")] + filler + [claude("user", "late")])
+        snap = self.read()
+        older = [m["text"] for m in self.read(before=snap["older"])["messages"]] if snap["older"] is not None else []
+        self.assertEqual((older + [m["text"] for m in snap["messages"]]).count("late"), 1)
+
+
+class ChatQuestionReviewTests(unittest.TestCase):
+    """PR #994 security review: pairing across boundaries, flags and sanitising of questions."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def kinds(self, messages):
+        return [m.get("kind") for m in messages if m.get("kind")]
+
+    def test_an_answer_on_a_newer_page_than_its_question_is_kept(self):
+        filler = [claude("assistant", f"m{n} " + "x" * 200) for n in range(20)]
+        path = self.write_claude([ask("toolu_1", [choice_question()])] + filler + [answered("toolu_1")])
+        with patch.object(chat, "PAGE_CHUNK_BYTES", 1024), patch.object(chat, "MAX_PAGE_SCAN_BYTES", 2048):
+            newer = self.read(before=path.stat().st_size)
+            self.assertNotIn("question", self.kinds(newer["messages"]))
+            self.assertEqual(self.kinds(newer["messages"]), ["answer"])
+
+    def test_an_answer_in_a_snapshot_whose_question_lies_before_the_tail_is_kept(self):
+        filler = [claude("assistant", f"m{n} " + "x" * 200) for n in range(20)]
+        self.write_claude([ask("toolu_1", [choice_question()])] + filler + [answered("toolu_1")])
+        with patch.object(chat, "MAX_SNAPSHOT_BYTES", 2048):
+            snap = self.read()
+        self.assertEqual(self.kinds(snap["messages"]), ["answer"])
+
+    def test_an_unmatched_prefixed_result_yields_nothing_on_the_page_path(self):
+        path = self.write_claude([claude("user", "a"), answered("toolu_7"), claude("assistant", "b")])
+        page = self.read(before=path.stat().st_size)
+        self.assertEqual([m["text"] for m in page["messages"]], ["a", "b"])
+
+    def test_a_repeated_question_id_is_answered_once(self):
+        self.write_claude([ask("toolu_1", [choice_question()]), answered("toolu_1"),
+                           ask("toolu_1", [choice_question("Again?")]), answered("toolu_1")])
+        self.assertEqual(self.kinds(self.read()["messages"]), ["question", "answer", "question"])
+
+    def test_flagged_or_delivered_answers_are_not_the_owner(self):
+        meta = {**answered("toolu_1"), "isMeta": True}
+        summary = {**answered("toolu_1"), "isCompactSummary": True}
+        self.assertIsNone(chat.claude_message(meta))
+        self.assertIsNone(chat.claude_message(summary))
+        self.assertIsNone(chat.claude_message(answered("toolu_1", "[nogg x] Your questions have been answered: y")))
+
+    def test_secrets_in_a_question_and_answer_pass_the_real_redact_and_scrub(self):
+        import session_redaction
+        import session_signals as signals
+        secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        question = {"question": f"Use {secret}?", "options": [{"label": "owner@example.com", "description": "api_key=hunter22"}]}
+        self.write_claude([ask("toolu_1", [question]),
+                           answered("toolu_1", f"Your questions have been answered: {secret} owner@example.com")])
+        data = chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=session_redaction.redact, scrub_secrets=signals.scrub_secrets)
+        dumped = json.dumps(data)
+        for leaked in (secret, "hunter22", "owner@example.com"):
+            self.assertNotIn(leaked, dumped)
+        self.assertEqual(self.kinds(data["messages"]), ["question", "answer"])
+
+    def test_hidden_characters_in_a_label_are_removed(self):
+        question = {"question": "Pick\u200b?", "options": [{"label": "A\u202eB\u2066C", "description": "d\u200de"}]}
+        self.write_claude([ask("toolu_1", [question])])
+        text = self.read()["messages"][0]["text"]
+        for hidden in ("\u200b", "\u202e", "\u2066", "\u200d"):
+            self.assertNotIn(hidden, text)
 
 
 if __name__ == "__main__":

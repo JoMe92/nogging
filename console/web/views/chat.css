@@ -194,6 +194,12 @@
 .chat-switcher-compact .chat-switcher-select { width: 100%; min-width: 0; min-height: var(--target); padding-block: var(--space-1); font-size: var(--type-2); }
 .chat-notices { flex: 0 0 auto; }
 .chat-notices:empty { display: none; }
+/* TASK-CX3-003: a runtime question and the one compact line while it waits at the terminal. */
+.chat-question-mark { margin: 0 0 var(--space-1); font-size: var(--type-1); font-weight: var(--weight-bold); color: var(--warning-text); }
+.chat-message-question { border-color: var(--warning-border); }
+.chat-questions { flex: 0 0 auto; }
+.chat-questions:empty { display: none; }
+.chat-question-line { margin: 0; padding: var(--space-1) var(--space-3); font-size: var(--type-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .chat-view .chat-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .chat-view .chat-pane { flex: 1 1 auto; min-height: 0; height: auto; overflow: auto; }

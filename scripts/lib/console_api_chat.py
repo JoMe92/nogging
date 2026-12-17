@@ -192,14 +192,138 @@ def _only_harness_tags(text: str) -> bool:
         pos, seen = close + len(opener.group(1)) + 3, True
 
 
+def _claude_queued(row: dict) -> dict | None:
+    """TASK-CX3-001 (design Decision 1): a prompt the runtime queued during a turn is a user-role row.
+
+    Only the prompt mode counts; a queued slash command or shell escape is not a message. The text
+    passes the same sender rule as every user row, so a delivery or harness tag stays ``system``."""
+    attachment = row.get("attachment")
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return None
+    if attachment.get("commandMode") != "prompt":
+        return None
+    text = _content_text(attachment.get("prompt"))
+    if not text.strip():
+        return None
+    return {"sender": user_sender(text), "text": text, "time": source_time(row.get("timestamp")),
+            "queued": True}
+
+
+# TASK-CX3-003 (design Decision 3): a runtime question dialog. Only the question tool block and the
+# tool result that answers it are read; every other tool block and tool result stays hidden.
+QUESTION_TOOL = "AskUserQuestion"
+ANSWER_PREFIX = "Your questions have been answered:"
+MAX_QUESTIONS = 4
+MAX_CHOICES = 8
+MAX_QUESTION_CHARS = 1000
+MAX_LABEL_CHARS = 200
+MAX_DESCRIPTION_CHARS = 500
+TOOL_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
+def _short(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def _question_text(block: dict) -> str:
+    """The questions of one question tool block as plain Markdown: each question, then its choices."""
+    data = block.get("input") if isinstance(block.get("input"), dict) else {}
+    questions = data.get("questions") if isinstance(data.get("questions"), list) else []
+    parts = []
+    for item in questions[:MAX_QUESTIONS]:
+        if not isinstance(item, dict):
+            continue
+        asked = _short(item.get("question"), MAX_QUESTION_CHARS)
+        if not asked:
+            continue
+        lines = [asked]
+        options = item.get("options") if isinstance(item.get("options"), list) else []
+        for option in options[:MAX_CHOICES]:
+            if not isinstance(option, dict):
+                continue
+            label = _short(option.get("label"), MAX_LABEL_CHARS)
+            if not label:
+                continue
+            description = _short(option.get("description"), MAX_DESCRIPTION_CHARS)
+            lines.append(f"- {label}" + (f" \u2014 {description}" if description else ""))
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def _claude_question(content: Any) -> dict | None:
+    """A question tool block in an assistant row: its text and its tool id, or ``None``."""
+    if not isinstance(content, list):
+        return None
+    for item in content:
+        if (isinstance(item, dict) and item.get("type") == "tool_use" and item.get("name") == QUESTION_TOOL
+                and isinstance(item.get("id"), str) and TOOL_ID.fullmatch(item["id"])):
+            text = _question_text(item)
+            if text.strip():
+                return {"text": text, "question_id": item["id"]}
+    return None
+
+
+def _claude_answer(content: Any) -> dict | None:
+    """The tool result that answers a question: its text and the tool id it answers, or ``None``."""
+    if not isinstance(content, list):
+        return None
+    for item in content:
+        if not isinstance(item, dict) or item.get("type") != "tool_result" or item.get("is_error") is True:
+            continue
+        target = item.get("tool_use_id")
+        text = _content_text(item.get("content"))
+        if isinstance(target, str) and TOOL_ID.fullmatch(target) and text.lstrip().startswith(ANSWER_PREFIX):
+            return {"text": text.strip(), "answer_to": target}
+    return None
+
+
+def pair_questions(messages: list[dict], earlier: Callable[[str], bool] | None = None) -> list[dict]:
+    """Keep an answer once, only after the question it answers; drop the tool ids from what is shown.
+
+    ``earlier(tool_id)`` says whether that question lies before this read (a page or snapshot
+    boundary between question and answer), so the owner's answer is not lost at the boundary."""
+    asked: set[str] = set()
+    answered: set[str] = set()
+    result = []
+    for message in messages:
+        question, answer = message.get("question_id"), message.get("answer_to")
+        if answer is not None:
+            if answer in answered or (answer not in asked and not (earlier and earlier(answer))):
+                continue
+            answered.add(answer)
+        if question is not None:
+            asked.add(question)
+        result.append({key: value for key, value in message.items() if key not in ("question_id", "answer_to")})
+    return result
+
+
 def claude_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
+    if row.get("type") == "attachment":
+        return _claude_queued(row)
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     role = message.get("role") or row.get("type")
     if role not in ("user", "assistant"):
         return None
-    text = _content_text(message.get("content", row.get("content")))
+    content = message.get("content", row.get("content"))
+    time = source_time(row.get("timestamp"))
+    if role == "assistant":
+        question = _claude_question(content)
+        if question:
+            said = _content_text(content).strip()
+            text = (said + "\n\n" if said else "") + question["text"]
+            return {"sender": "agent", "text": text, "time": time, "kind": "question",
+                    "question_id": question["question_id"]}
+    elif not (row.get("isMeta") is True or row.get("isCompactSummary") is True):
+        answer = _claude_answer(content)
+        if answer and user_sender(answer["text"]) == "owner":
+            return {"sender": "owner", "text": answer["text"], "time": time, "kind": "answer",
+                    "answer_to": answer["answer_to"]}
+    text = _content_text(content)
     if not text.strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
@@ -275,7 +399,8 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
     return path
 
 
-def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True) -> list[dict]:
+def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
+           pair: bool = True) -> list[dict]:
     result = []
     offset = 0
     while offset < len(raw):
@@ -296,7 +421,32 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
         message = adapter(row)
         if message:
             result.append({"cursor": absolute_end, **message})
-    return result
+    return pair_questions(drop_repeats(result)) if pair else result
+
+
+def drop_repeats(messages: list[dict], *boundaries: int | None) -> list[dict]:
+    """TASK-CX3-001: a queued row and the user-role row that repeats it show once, at the queued cursor.
+
+    Only the next user-role row after queued rows with the same sender and text is a repeat, so no
+    sender can be swapped. A ``boundary`` splits what a newer read shows (above it) from what this or an
+    older read shows: a repeat above it with its queued row at or below shows, and the queued row is
+    the one left out."""
+    pending: list[int] = []
+    dropped: set[int] = set()
+    for index, message in enumerate(messages):
+        if message.get("queued"):
+            pending.append(index)
+        elif message["sender"] != "agent":
+            match = next((i for i in pending if (messages[i]["sender"], messages[i]["text"])
+                          == (message["sender"], message["text"])), None)
+            pending = []
+            if match is not None:
+                if any(b is not None and messages[match]["cursor"] <= b < message["cursor"] for b in boundaries):
+                    dropped.add(match)
+                else:
+                    dropped.add(index)
+    return [{key: value for key, value in message.items() if key != "queued"}
+            for index, message in enumerate(messages) if index not in dropped]
 
 
 def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
@@ -371,7 +521,37 @@ def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] =
     return path, codex_message
 
 
-def _page_before(fd: int, before: int, adapter: Callable) -> tuple[list[dict], int | None]:
+PAGE_LOOKAHEAD_BYTES = 64 * 1024
+QUESTION_LOOKBACK_BYTES = 1024 * 1024
+MAX_QUESTION_LOOKUPS = 8
+
+
+def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], bool]:
+    """Whether a question with a tool id lies in the bounded stretch before ``start``.
+
+    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up."""
+    found: dict[str, bool] = {}
+    window: list[dict] | None = None
+
+    def earlier(tool_id: str) -> bool:
+        nonlocal window
+        if tool_id in found:
+            return found[tool_id]
+        if len(found) >= MAX_QUESTION_LOOKUPS or start <= 0:
+            return False
+        if window is None:
+            low = max(0, start - QUESTION_LOOKBACK_BYTES)
+            raw = _pread(fd, low, start - low)
+            if low > 0:
+                raw = raw[raw.find(b"\n") + 1:] if b"\n" in raw else b""
+                low = start - len(raw)
+            window = [m for m in _lines(raw, low, adapter, pair=False) if m.get("question_id")]
+        found[tool_id] = any(m["question_id"] == tool_id for m in window)
+        return found[tool_id]
+    return earlier
+
+
+def _page_before(fd: int, before: int, adapter: Callable, size: int | None = None) -> tuple[list[dict], int | None]:
     """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
     boundary ``older`` below which messages remain (``None`` at the start of the transcript).
 
@@ -392,10 +572,19 @@ def _page_before(fd: int, before: int, adapter: Callable) -> tuple[list[dict], i
                 continue
             start += newline + 1
             raw = raw[newline + 1:]
-        collected = [m for m in _lines(raw, start, adapter) if m["cursor"] <= before] + collected
+        collected = [m for m in _lines(raw, start, adapter, pair=False) if m["cursor"] <= before] + collected
         end = start
+    # A repeat just past the page boundary was shown by a newer read: read a little beyond it so
+    # its queued row on this page is left out instead of showing twice.
+    ahead = (_lines(_pread(fd, before, min(PAGE_LOOKAHEAD_BYTES, size - before)), before, adapter, pair=False)
+             if size is not None and size > before else [])
+    rows = collected + ahead
+    earlier = _asked_before(fd, end, adapter)
+    collected = [m for m in pair_questions(drop_repeats(rows, before), earlier) if m["cursor"] <= before]
     if len(collected) > MAX_PAGE_MESSAGES:
-        return collected[-MAX_PAGE_MESSAGES:], collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
+        cut = collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
+        collected = [m for m in pair_questions(drop_repeats(rows, before, cut), earlier) if m["cursor"] <= before]
+        return collected[-MAX_PAGE_MESSAGES:], cut
     return collected, (end if end > 0 else None)
 
 
@@ -439,7 +628,7 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
     identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
                 "conversation": record.get(IDENTITY_FIELD[agent])}
     if before is not None and before <= size:
-        page, older = _page_before(fd, before, adapter)
+        page, older = _page_before(fd, before, adapter, size)
         return {"page": True, "identity": identity, "before": before, "older": older,
                 "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
     tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
@@ -449,7 +638,9 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
         if newline >= 0:
             tail_start += newline + 1
             tail = tail[newline + 1:]
-    parsed = _lines(tail, tail_start, adapter)
+    rows = _lines(tail, tail_start, adapter, pair=False)
+    earlier = _asked_before(fd, tail_start, adapter)
+    parsed = pair_questions(drop_repeats(rows), earlier)
     tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
              else tail_start if tail_start > 0 else None)
@@ -457,6 +648,11 @@ def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, bef
         resumed = _resume(tail_messages, older, cursor, identity, redact, scrub_secrets)
         if resumed is not None:
             return resumed
+    if len(parsed) > MAX_SNAPSHOT_MESSAGES:
+        # A snapshot cut between a queued row and its repeat shows the repeat, and the older page
+        # (which reads past its boundary) leaves the queued row out, so it shows once.
+        parsed = pair_questions(drop_repeats(rows, older), earlier)
+        tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
     head = _sanitize_messages(
         _lines(_pread(fd, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
         redact=redact, scrub_secrets=scrub_secrets,

@@ -9,7 +9,7 @@
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState, pageHeading } from '../components.js';
-import { agentName, chatChoices, chatHref, createChatPanel, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
+import { agentName, chatChoices, chatHref, createChatPanel, openQuestion, questionLine, readChatCursor, replyAllowed, writeChatCursor } from '../chat.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
@@ -175,6 +175,7 @@ function renderConversation(container, name) {
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
     const body = el('div', { class: 'chat-body' });
     const notices = el('div', { class: 'chat-notices' });
+    const questions = el('div', { class: 'chat-questions' });
     // The selector reads only the session list; choosing changes the route, and the route's own
     // render does the existing bounded transcript read with that conversation's own unread cursor.
     // One session-list read serves the selector and the "Läuft gerade" strip.
@@ -214,7 +215,7 @@ function renderConversation(container, name) {
       if (role || agent) agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
     };
     switcher.ready?.then(() => { if (!closed) nameAgent(null); });
-    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, body);
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body);
     container.append(view);
     const stopFullScreen = fullScreen(container, view);
     let closed = false;
@@ -231,6 +232,23 @@ function renderConversation(container, name) {
     const say = (text, word) => {
       status.textContent = text;
       if (word) mark(word);
+    };
+    /** TASK-CX3-003: the open-question line follows each read. Only while the newest question is
+     * unanswered is the session list read again, to see whether the session waits for input. */
+    let asking = false;
+    const refreshQuestion = async () => {
+      if (closed || !panel || !openQuestion(panel.messages)) { clear(questions); return; }
+      if (asking) return;
+      asking = true;
+      try {
+        const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
+        const data = response.ok ? (await response.json())?.data : null;
+        if (closed || !panel) return;
+        const session = Object.values(data?.groups ?? {}).flat().find((item) => item?.name === name);
+        clear(questions);
+        const line = questionLine(panel.messages, session);
+        if (line) questions.appendChild(line);
+      } catch { /* without the read the line is left as it was */ } finally { asking = false; }
     };
     /** One current notice; a later read replaces or clears it. */
     const show = (node) => { clear(notices); if (node) notices.appendChild(node); };
@@ -274,6 +292,7 @@ function renderConversation(container, name) {
         if (closed) return;
         if (snapshot.error) { failed(snapshot, recover); return; }
         panel.apply({ ...snapshot.data, reset: true });
+        void refreshQuestion();
         settled();
         show(null);
         say(message('chat.connected'), 'connected');
@@ -311,6 +330,7 @@ function renderConversation(container, name) {
           // A gap answer records the missed range; it is read back page by page before the unread
           // cursor may pass it, and an incomplete recovery stays visible with its own Retry.
           panel.apply(result.data);
+          void refreshQuestion();
           if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) movedAt = now();
           if (result.data.gap && !(await panel.recover())) {
             if (closed) return;
@@ -384,6 +404,7 @@ function renderConversation(container, name) {
         above(panel.node);
         jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
+        void refreshQuestion();
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void recoverGap();
         clear(dock);

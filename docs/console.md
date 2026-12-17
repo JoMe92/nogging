@@ -284,6 +284,11 @@ or a return to the page reads at once and restores the 3-second pace. Browsers a
 session and cursor at the same moment share one read on the Console. The named chat route remains
 available for links from sessions and external bookmarks.
 
+The Orchestration Agent asks you questions as ordinary chat text, with numbered choices when there
+are choices; answer with a normal chat message (for example `2`). It does not open a question
+dialog, which could only be answered at the terminal (see the Orchestration section of
+[the operating model](operating-model.md)).
+
 ### Who a row is from
 
 Each row names its sender: **Du** (the owner), the agent, or **System**. A user-role row the
@@ -405,6 +410,17 @@ composer, and no other page (a session detail, the planner chat) has one.
    once. After an unverified send it is marked **Unbestätigt** (*Unconfirmed*), next to the
    result's **Text wieder einsetzen**. A refusal adds nothing. This pending message lives in the
    page's memory only: it is never written to storage and is gone when you leave the page.
+
+**A question the agent asked in a dialog.** When an agent opens a runtime question dialog (Claude's
+`AskUserQuestion`), the transcript shows it as one agent message marked **Frage** (*Question*): each
+question with its choice labels and their descriptions as a list, bounded and sanitized like any
+message, so markup in a label stays text. The answer recorded for that dialog follows as your
+answer. Every other tool call and tool output stays hidden, and an answer that matches no shown
+question is left out. While the newest question has no answer and the session list reports the
+session as **Eingabe nötig** (*Needs input*), one compact line says the question is answered at the
+terminal and links the session page; it clears itself when the answer arrives. Codex and Pi
+dialogs show only where their transcript records the question in a parseable form; today neither
+does, so nothing changes for them.
 
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
