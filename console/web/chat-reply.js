@@ -191,17 +191,19 @@ export function createReplyFlow({ target, identity, deps }) {
       if (/^\s*[!/]/.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
       if (sending) return; // one send at a time: a second tap while one is in flight posts nothing
       sending = true;
-      dictate?.capture.cancel();
-      const shown = draft;
-      // TASK-COS-001: the message is in the transcript at once, before any request or answer.
-      const local = `attempt-${++attempts}`;
-      const given = hand('onPending', { id: local, text: shown, result: 'sending' });
-      const id = typeof given === 'string' ? given : local;
-      // Only the sent text leaves the field; the field stays editable and lets go of the focus.
-      draft = '';
-      kept = '';
-      showComposer(known, null, { refocus: false, blur: true });
-      await sendNow(known, shown, id);
+      try {
+        dictate?.capture.cancel();
+        const shown = draft;
+        // TASK-COS-001: the message is in the transcript at once, before any request or answer.
+        const local = `attempt-${++attempts}`;
+        const given = hand('onPending', { id: local, text: shown, result: 'sending' });
+        const id = typeof given === 'string' ? given : local;
+        // Only the sent text leaves the field; the field stays editable and lets go of the focus.
+        draft = '';
+        kept = '';
+        showComposer(known, null, { refocus: false, blur: true });
+        await sendNow(known, shown, id);
+      } finally { sending = false; } // a throw at the tap never leaves the send icon stuck
     });
     // The recipient and the gated reason are the send icon's accessible description.
     const reason = el('p', { class: 'chat-reply-reason', id: 'chat-reply-reason' },

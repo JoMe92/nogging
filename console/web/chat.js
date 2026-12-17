@@ -598,7 +598,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
    * TASK-COS-001: each newly read owner row replaces at most one display-only entry: the oldest one
    * with the same text whose attempt began before the row was read (its transcript baseline). A row
    * already known at the tap, or an agent, input or system row, never settles one; sender
-   * classification and receipts are untouched.
+   * classification and receipts are untouched. Known limit: the baseline is the newest row this
+   * panel had read, so an identical owner text sent elsewhere and not yet read can settle an entry
+   * early; that only changes what is shown, never what is sent or attributed.
    */
   function settlePending(fresh) {
     for (const message of fresh) {
