@@ -868,3 +868,110 @@ class ChatQuestionReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChatUnreadTests(unittest.TestCase):
+    """TASK-CX3-004: the bounded backward read behind the unread marks."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="nogg-chat-unread-")
+        self.home = Path(self.temp.name) / "home"
+        self.home.mkdir()
+        self.ids = ["123e4567-e89b-42d3-a456-42661417400%d" % i for i in range(3)]
+        self.records = [{"name": "sf-%s-%d" % (role, i), "role": role, "agent": "claude",
+                         "working_dir": "/tmp/project", "claude_session_id": self.ids[i],
+                         "started_at": "2026-12-1%dT00:00:00Z" % i}
+                        for i, role in enumerate(["lead", "orchestrator", "planning"])]
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, index: int, rows: list[dict]) -> bytes:
+        path = self.home / ".claude" / "projects" / "-tmp-project" / f"{self.ids[index]}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = b"".join(row(item) for item in rows)
+        path.write_bytes(data)
+        return data
+
+    def unread(self, **kw):
+        return chat.unread_data(self.records, home=self.home, codex_home=self.home / ".codex",
+                                redact=lambda v: v, scrub_secrets=lambda v: v, **kw)
+
+    def newest(self, data: bytes, **kw):
+        path = Path(self.temp.name) / "t.jsonl"
+        path.write_bytes(data)
+        fd, size = chat._open(path)
+        try:
+            return chat.newest_agent_cursor(fd, size, chat.claude_message, redact=lambda v: v,
+                                            scrub_secrets=lambda v: v, **kw)
+        finally:
+            os.close(fd)
+
+    def test_finds_the_newest_agent_message_across_a_chunk_boundary_and_skips_system_rows(self):
+        head = row(claude("user", "hi")) + row(claude("assistant", "x" * 300))
+        tail = row(claude("user", "<system-reminder>machine</system-reminder>")) + row(claude("user", "[nogg note]"))
+        data = head + tail
+        self.assertEqual(self.newest(data, chunk=200, budget=4096), 0)  # the agent line outgrows the chunk
+        self.assertEqual(self.newest(data, chunk=400, budget=4096), len(head))
+        self.assertEqual(self.newest(row(claude("user", "only the owner"))), 0)
+
+    def test_reports_unknown_past_the_budget_never_read(self):
+        data = row(claude("assistant", "old")) + b"".join(row(claude("user", "owner %d" % i)) for i in range(40))
+        self.assertIsNone(self.newest(data, chunk=256, budget=512))
+
+    def test_answers_identity_and_cursor_only_never_text(self):
+        data = self.write(1, [claude("user", "secret owner text"), claude("assistant", "secret agent text")])
+        answer = self.unread()
+        encoded = json.dumps(answer)
+        self.assertNotIn("secret", encoded)
+        first = answer["conversations"][0]
+        self.assertEqual(first, {"identity": {"session": "sf-orchestrator-1", "agent": "claude", "role": "orchestrator",
+                                              "conversation": self.ids[1]}, "newest": len(data), "unknown": False})
+
+    def test_a_missing_transcript_is_unknown_and_specialists_and_strangers_are_left_out(self):
+        self.records += [{"name": "sf-spec", "role": "specialist:test-runner", "agent": "claude",
+                          "working_dir": "/tmp/project", "claude_session_id": self.ids[0]},
+                         {"name": "../bad", "role": "lead", "agent": "claude", "working_dir": "/tmp/project",
+                          "claude_session_id": self.ids[0]}]
+        names = [c["identity"]["session"] for c in self.unread()["conversations"]]
+        self.assertEqual(names, ["sf-orchestrator-1", "sf-planning-2", "sf-lead-0"])
+        self.assertTrue(all(c["unknown"] and c["newest"] is None for c in self.unread()["conversations"]))
+
+    def test_two_recorded_sessions_answer_and_a_third_beyond_the_bound_is_left_out(self):
+        one = self.write(1, [claude("assistant", "a")])
+        two = self.write(2, [claude("user", "q"), claude("assistant", "b"), claude("user", "r")])
+        self.write(0, [claude("assistant", "c")])
+        answer = self.unread(limit=2)
+        self.assertEqual([(c["identity"]["session"], c["newest"]) for c in answer["conversations"]],
+                         [("sf-orchestrator-1", len(one)), ("sf-planning-2", len(two) - len(row(claude("user", "r"))))])
+        self.assertEqual(answer["left_out"], 1)
+
+
+class AskedBeforeLimitTests(unittest.TestCase):
+    """SPEC-hhtbn hand-off: the bounded, fail-closed lookback for an answer's question."""
+
+    def earlier(self, rows: list[dict]):
+        temp = tempfile.TemporaryDirectory(prefix="nogg-asked-")
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "t.jsonl"
+        data = b"".join(row(item) for item in rows)
+        path.write_bytes(data)
+        fd, size = chat._open(path)
+        self.addCleanup(os.close, fd)
+        return chat._asked_before(fd, size, chat.claude_message)
+
+    def test_a_question_within_the_lookback_is_found_and_one_further_back_is_not(self):
+        rows = [ask("toolu_far", [choice_question()])] + [claude("assistant", "x" * 200) for _ in range(5)] \
+            + [ask("toolu_near", [choice_question()])]
+        with patch.object(chat, "QUESTION_LOOKBACK_BYTES", 600):
+            found = self.earlier(rows)
+            self.assertTrue(found("toolu_near"))
+            self.assertFalse(found("toolu_far"))
+        self.assertEqual(chat.QUESTION_LOOKBACK_BYTES, 1024 * 1024)
+
+    def test_at_most_eight_answers_are_looked_up_across_one_boundary(self):
+        ids = ["toolu_%d" % n for n in range(10)]
+        found = self.earlier([ask(i, [choice_question()]) for i in ids])
+        self.assertEqual([found(i) for i in ids], [True] * chat.MAX_QUESTION_LOOKUPS + [False] * 2)
+        self.assertEqual(chat.MAX_QUESTION_LOOKUPS, 8)
+        self.assertTrue(found("toolu_0"), "an id already looked up keeps its answer")

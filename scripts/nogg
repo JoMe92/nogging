@@ -17560,7 +17560,7 @@ def main():
         split = argv.index("--")
         argv, run_quiet_command = argv[:split], argv[split + 1:]
     args = p.parse_args(argv)
-    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
+    if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "chat-unread", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
                                                   "graph", "health", "question", "insights", "work-record", "plan", "diff"):
         sys.exit(2)

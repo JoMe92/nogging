@@ -334,7 +334,13 @@ direct link that is not in the list stays shown as the selected entry. A line be
 names the selected role, agent and session. Choosing an entry changes only the route to
 `#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
-agent and conversation, so reading one never marks another read. Switching never starts, resumes,
+agent and conversation, so reading one never marks another read. An entry whose conversation holds
+agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
+and the bottom bar shows how many conversations do. The marks come from a bounded read
+that returns only where each conversation's newest agent message is, read no more often than the
+waiting count and counted again at once when you read a conversation. A conversation this device has
+never opened counts only for messages newer than when it first saw it, and one the read could not
+place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
 sends to or controls a session. If the session list cannot be read, the selector shows only the
 current conversation.
 
@@ -416,7 +422,9 @@ composer, and no other page (a session detail, the planner chat) has one.
 question with its choice labels and their descriptions as a list, bounded and sanitized like any
 message, so markup in a label stays text. The answer recorded for that dialog follows as your
 answer. Every other tool call and tool output stays hidden, and an answer that matches no shown
-question is left out. While the newest question has no answer and the session list reports the
+question is left out. When a read starts between a question and its answer, the question is looked
+for at most 1 MiB back and for at most 8 answers per read; an answer whose question lies further back,
+or beyond those 8, is left out rather than shown without its question. While the newest question has no answer and the session list reports the
 session as **Eingabe nötig** (*Needs input*), one compact line says the question is answered at the
 terminal and links the session page; it clears itself when the answer arrives. Codex and Pi
 dialogs show only where their transcript records the question in a parseable form; today neither

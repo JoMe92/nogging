@@ -565,7 +565,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
         if not loaded:
             loaded.append([rec for _, rec in h.session_records(h.canonical_sessions_dir())])
         return loaded[0]
-    records = all_records if verb in ("version", "graph", "discoveries", "chat") else all_records()
+    records = all_records if verb in ("version", "graph", "discoveries", "chat", "chat-unread") else all_records()
     if verb == "version":
         data = api.version_data(str(h.ORCHESTRATOR_HOME.resolve()),
                                 str((h.ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
@@ -661,6 +661,10 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                                                  "message": messages.get(refused.code, "the conversation is unavailable")},
                                           now=now_fn), ensure_ascii=False))
             return 1
+    elif verb == "chat-unread":
+        import console_api_chat as chat
+        data = chat.unread_data(all_records(), home=Path.home(), codex_home=h.codex_home(),
+                                redact=h.redact, scrub_secrets=signals.scrub_secrets)
     elif verb == "health":
         data = console_health_data(api, records, signals, now_fn)
     elif verb == "graph":

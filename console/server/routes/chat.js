@@ -13,6 +13,11 @@ const ERROR_TEXT = Object.freeze({
 });
 let inFlight = 0;
 const MAX_IN_FLIGHT = 4;
+/** The one in-flight bound of every conversation read, shared with the unread read (TASK-CX3-004). */
+export const chatReads = Object.freeze({
+  take() { if (inFlight >= MAX_IN_FLIGHT) return false; inFlight += 1; return true; },
+  release() { inFlight -= 1; },
+});
 // One running read per session, direction and cursor: browsers asking for the same page at once
 // share it, and the in-flight bound counts it once (TASK-AIL-002).
 const running = new Map();
@@ -28,7 +33,7 @@ function cursorFrom(url, key = 'cursor', fallback = 0) {
 }
 
 /** The one error answer of a chat read, whether its source threw or its read rejected. */
-function sendReadError(ctx, error) {
+export function sendReadError(ctx, error) {
   const code = typeof error?.code === 'string' ? error.code : 'source_error';
   const known = Object.hasOwn(ERROR_TEXT, code);
   ctx.sendJson(code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503, {
@@ -85,3 +90,4 @@ export default {
     }
   },
 };
+

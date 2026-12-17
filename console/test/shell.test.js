@@ -595,3 +595,21 @@ test('Mehr explains adding the Console to the home screen', () => {
   assert.match(textOf(install), /Startbildschirm/);
   assert.match(css('css/shell.css'), /@media \(max-width: 767px\)[\s\S]*\.nav-install \{ display: block; \}/);
 });
+
+test('TASK-CX3-004: the Chat entries show how many conversations hold unread messages, and nothing at zero', () => {
+  const built = shellOf();
+  const chatLink = built.sectionLinks.find((n) => attr(n, 'data-section') === 'chat');
+  const chatBar = built.bottomItems.find((n) => attr(n, 'data-bottom') === 'chat');
+  const badgesOf = (node) => findAll(node, (n) => hasClass(n, 'ds-badge'));
+  built.setChatCount(2, { text: '2', label: '2 unread' });
+  assert.equal(badgesOf(chatLink).length, 1);
+  assert.equal(badgesOf(chatBar).length, 1);
+  assert.equal(textOf(badgesOf(chatBar)[0]), '2');
+  assert.equal(attr(chatLink, 'aria-label'), 'Chat, 2 unread');
+  built.setCount(4, { text: '4', label: '4 to act on' });
+  built.setChatCount(1, { text: '1', label: '1 unread' });
+  assert.equal(findAll(built.shell, (n) => hasClass(n, 'ds-badge')).length, 4, 'the waiting count stays');
+  built.setChatCount(0, { text: '', label: '' });
+  assert.equal(badgesOf(chatLink).length + badgesOf(chatBar).length, 0);
+  assert.equal(attr(chatBar, 'aria-label'), null);
+});

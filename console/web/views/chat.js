@@ -17,6 +17,7 @@ import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
 import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
+import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { runningStrip } from '../running-strip.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
@@ -157,7 +158,7 @@ function renderLanding(container) {
             if (others.length) {
               status.textContent = message('chat.noOrchestrator');
               container.append(el('ul', { class: 'chat-landing-list' }, others.map((choice) =>
-                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice))))));
+                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice, chatUnread.isUnread(choice.name)))))));
               return;
             }
             status.textContent = message('chat.none');
@@ -187,6 +188,7 @@ function renderConversation(container, name) {
     };
     const switcher = createChatSwitcher({ current: name,
       compact: true,
+      unread: chatUnread,
       sessions: () => readSessions(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CPY-003: one header row on every width: back, the agent's name and one status dot whose
@@ -440,6 +442,7 @@ function renderConversation(container, name) {
     leaveChat?.();
     leaveChat = () => {
       closed = true;
+      switcher.stop?.();
       cancelRetry();
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);

@@ -12,6 +12,7 @@ import { countLabel, countText } from './cockpit-model.js';
 import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { dashboardFeed } from './dashboard-feed.js';
 import { message } from './messages.js';
+import { chatUnread } from './chat-unread.js';
 import { bindConnection, registerWorker } from './offline.js';
 import { pageBuildId } from './build-model.js';
 import { startBuildWatch } from './build-refresh.js';
@@ -72,11 +73,18 @@ function boot() {
     attention: attentionFeed, delivery: deliveryFeed, tickets: ticketsFeed, store: dismissals,
     setCount: (count) => shell.setCount(count, { text: countText(count), label: countLabel(count) }),
   });
+  // TASK-CX3-004: the Chat entries count the conversations with unread agent messages.
+  chatUnread.subscribe(() => {
+    const count = chatUnread.count();
+    shell.setChatCount(count, { text: countText(count),
+      label: count === 1 ? message('chat.unreadOne') : message('chat.unreadMany', { count }) });
+  });
   startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
     if (route.view !== 'login') {
       attentionFeed.start();
       ticketsFeed.start();
+      chatUnread.start();
       if (!notifications.started) {
         notifications.started = true;
         notifications.render();

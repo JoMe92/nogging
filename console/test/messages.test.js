@@ -265,3 +265,13 @@ test('TASK-CX3-003: the catalogs hold the question texts', () => {
   assert.match(message('chat.questionOpen'), /Terminal/);
   assert.match(message('chat.questionOpen', {}, 'en'), /terminal/);
 });
+
+test('TASK-CX3-004: the catalogs hold the unread mark and count texts', () => {
+  for (const key of ['chat.unreadMark', 'chat.unreadOne', 'chat.unreadMany']) {
+    assert.notEqual(message(key), key);
+    assert.notEqual(message(key, {}, 'en'), key);
+    assert.notEqual(message(key), message(key, {}, 'en'));
+  }
+  assert.match(message('chat.unreadMany', { count: 3 }), /^3 Unterhaltungen/);
+  assert.match(message('chat.unreadMany', { count: 3 }, 'en'), /^3 conversations/);
+});

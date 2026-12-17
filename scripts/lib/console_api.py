@@ -12,7 +12,7 @@ from typing import Any, Callable
 import hidden_chars
 
 API_VERSION = 1
-VERBS = ("version", "caller", "sessions", "watch", "session", "output", "chat", "routing", "capabilities",
+VERBS = ("version", "caller", "sessions", "watch", "session", "output", "chat", "chat-unread", "routing", "capabilities",
          "tickets", "ticket", "roadmap", "attention", "delivery", "discoveries", "usage", "insights", "work-record", "loops", "release", "health", "question", "plan", "diff")
 # The one session state (design Decision 2 of console-flow-and-graph). The three words every
 # page, count and card uses; `status` stays the note after the word.
