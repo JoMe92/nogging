@@ -411,6 +411,17 @@ composer, and no other page (a session detail, the planner chat) has one.
    result's **Text wieder einsetzen**. A refusal adds nothing. This pending message lives in the
    page's memory only: it is never written to storage and is gone when you leave the page.
 
+**A question the agent asked in a dialog.** When an agent opens a runtime question dialog (Claude's
+`AskUserQuestion`), the transcript shows it as one agent message marked **Frage** (*Question*): each
+question with its choice labels and their descriptions as a list, bounded and sanitized like any
+message, so markup in a label stays text. The answer recorded for that dialog follows as your
+answer. Every other tool call and tool output stays hidden, and an answer that matches no shown
+question is left out. While the newest question has no answer and the session list reports the
+session as **Eingabe nötig** (*Needs input*), one compact line says the question is answered at the
+terminal and links the session page; it clears itself when the answer arrives. Codex and Pi
+dialogs show only where their transcript records the question in a parseable form; today neither
+does, so nothing changes for them.
+
 The server checks, in this order and before anything reaches the agent: the login session, the
 exact same-origin request (the Origin must be the Console's own) and JSON body, the CSRF token, the enrolled device, the idempotency key (a
 repeated key of the same session returns the first result of an attempt that may have reached
