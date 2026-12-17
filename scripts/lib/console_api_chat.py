@@ -226,6 +226,23 @@ def unwrap_pastes(text: str) -> str:
     return "".join(parts).strip()
 
 
+_PASTE_TAG = re.compile(r"</?pasted_content\b[^<>]{0,128}>")
+
+
+def paste_sender(text: str, *, machine_flag: bool = False) -> str:
+    """The sender rule for a Claude user text after ``unwrap_pastes``.
+
+    A malformed wrapper stays as text, but its leading paste tags never decide the sender: they are
+    skipped first, so a text led by a wrapper is judged by what follows (fail closed, not owner)."""
+    lead = text
+    while True:
+        lead = lead.lstrip()
+        tag = _PASTE_TAG.match(lead)
+        if tag is None:
+            return user_sender(lead, machine_flag=machine_flag)
+        lead = lead[tag.end():]
+
+
 def _claude_queued(row: dict) -> dict | None:
     """TASK-CX3-001 (design Decision 1): a prompt the runtime queued during a turn is a user-role row.
 
@@ -239,7 +256,7 @@ def _claude_queued(row: dict) -> dict | None:
     text = unwrap_pastes(_content_text(attachment.get("prompt")))
     if not text.strip():
         return None
-    return {"sender": user_sender(text), "text": text, "time": source_time(row.get("timestamp")),
+    return {"sender": paste_sender(text), "text": text, "time": source_time(row.get("timestamp")),
             "queued": True}
 
 
@@ -365,7 +382,7 @@ def claude_message(row: Any) -> dict | None:
     if not text.strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
-    return {"sender": user_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
+    return {"sender": paste_sender(text, machine_flag=flagged) if role == "user" else "agent", "text": text,
             "time": source_time(row.get("timestamp"))}
 
 
