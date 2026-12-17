@@ -159,12 +159,18 @@ _HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|command-[a-z-]+
 _INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
 
 
+# Blank-rendering characters outside the hidden-character categories: Hangul fillers, the Braille
+# blank, the combining grapheme joiner and the variation selectors. Removed for the sender decision only.
+_BLANK_LOOKING = re.compile("[\u115f\u1160\u3164\uffa0\u2800\u034f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
+
+
 def _shown(text: str) -> str:
     """TASK-CX5-001 (design Decision 1): the text as the reader sees it, for the sender rule only.
 
     Hidden characters (the one rule of ``hidden_chars``) are removed, keeping line feeds and tabs as
     the display does, so a character the reader cannot see cannot move a row to the owner."""
-    return hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    text = hidden_chars.clean(text.replace("\r\n", "\n").replace("\r", "\n"), keep_newline=True, keep_tab=True)
+    return _BLANK_LOOKING.sub("", text)
 
 
 def user_sender(text: str, *, machine_flag: bool = False) -> str:
@@ -341,7 +347,7 @@ def _claude_answer(content: Any) -> dict | None:
             continue
         target = item.get("tool_use_id")
         text = _content_text(item.get("content"))
-        if isinstance(target, str) and TOOL_ID.fullmatch(target) and text.lstrip().startswith(ANSWER_PREFIX):
+        if isinstance(target, str) and TOOL_ID.fullmatch(target) and _shown(text).lstrip().startswith(ANSWER_PREFIX):
             return {"text": text.strip(), "answer_to": target}
     return None
 

@@ -1135,14 +1135,13 @@ class AskedBeforeLimitTests(unittest.TestCase):
         self.assertTrue(found("toolu_0"), "an id already looked up keeps its answer")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class HiddenCharSenderTests(unittest.TestCase):
     """TASK-CX5-001 (design Decision 1): the sender rule sees the text with hidden characters removed."""
 
-    HIDDEN = ("\ufeff", "\u200b", "\u2060", "\u200e")
+    HIDDEN = ("\ufeff", "\u200b", "\u2060", "\u200e", "\u200c", "\u200d", "\u00ad", "\u202e",
+              "\u2066", "\u2067", "\u2068", "\u2069", "\u3164", "\uffa0", "\u115f", "\u1160", "\u2800",
+              "\u034f", "\ufe00", "\ufe0f", "\U000e0100", "\U000e01ef", " \u200b\t\u3164 ")
 
     @staticmethod
     def claude(text, role="user"):
@@ -1180,13 +1179,47 @@ class HiddenCharSenderTests(unittest.TestCase):
         self.assertEqual(chat.claude_message(row)["sender"], "system")
 
     def test_owner_text_with_hidden_char_inside_is_unchanged(self):
-        message = self.claude("hello\u200b world")
-        self.assertEqual(message["sender"], "owner")
-        self.assertEqual(message["text"], "hello\u200b world")
+        for read in (self.claude, self.codex, self.pi):
+            message = read("hello\u200b\u3164 world")
+            self.assertEqual(message["sender"], "owner")
+            self.assertEqual(message["text"], "hello\u200b\u3164 world")
 
     def test_assistant_row_is_never_reclassified(self):
-        self.assertEqual(self.claude("\u200b[nogg wake x]", role="assistant")["sender"], "agent")
+        text = "\u200b[nogg wake x]"
+        self.assertEqual(self.claude(text, role="assistant")["sender"], "agent")
+        codex = chat.codex_message({"type": "response_item", "payload": {
+            "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}})
+        self.assertEqual(codex["sender"], "agent")
+        pi = chat.pi_message({"type": "message", "message": {"role": "assistant", "content": text}})
+        self.assertEqual(pi["sender"], "agent")
+
+    def test_codex_queued_style_response_item_user_row_is_system(self):
+        # Codex and Pi have no queued attachment; their other user-row shape gets the same rule.
+        row = {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                    "content": [{"type": "input_text", "text": "\u3164[nogg wake x]"}]}}
+        self.assertEqual(chat.codex_message(row)["sender"], "system")
+        pi = chat.pi_message({"type": "message", "message": {"role": "user",
+                                                             "content": [{"type": "text", "text": "\u2800[nogg x]"}]}})
+        self.assertEqual(pi["sender"], "system")
+
+    def test_answer_row_with_hidden_prefix_is_judged_on_the_shown_text(self):
+        def row(text):
+            return {"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": text}]}}
+        answer = chat.claude_message(row("\u200b" + chat.ANSWER_PREFIX + " ok"))
+        self.assertEqual(answer.get("kind"), "answer")
+        self.assertEqual(answer["sender"], "owner")
+        self.assertIsNone(chat._claude_answer([{"type": "tool_result", "tool_use_id": "t1",
+                                                 "content": "\u200b[nogg x] " + chat.ANSWER_PREFIX}]))
+
+    def test_hidden_char_inside_paste_tag_is_system(self):
+        text = '<pasted_content\u200b id="p1">[nogg wake x]</pasted_content id="p1">'
+        self.assertEqual(self.claude(text)["sender"], "system")
 
     def test_row_of_only_hidden_chars_yields_nothing(self):
         for read in (self.claude, self.codex, self.pi):
-            self.assertIsNone(read("\u200b\ufeff\u2060"))
+            self.assertIsNone(read("\u200b\ufeff\u2060\u3164\u2800"))
+
+
+if __name__ == "__main__":
+    unittest.main()
