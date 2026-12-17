@@ -1013,14 +1013,20 @@ date and time is the time's accessible name. A day label (**Heute**,
 **Gestern** or a short date) precedes each local day's first message, and a
 message from the same sender within five minutes of the previous one shares
 its byline. Once the transcript's first message is loaded, a **Beginning of
-the conversation** marker precedes it. A message whose
+the conversation** marker precedes it. Until then, the top of the
+conversation shows its first message as one compact **First message** row with
+its sender and time, folded to its first line like a system row and expanded on
+tap, above Load older messages; it is never counted as unread and never moves
+the read cursor, and once paging reaches it, it shows only in its place. A
+conversation that loads completely shows no such row. A message whose
 transcript row carries no usable time says **Time unavailable**; the Console
 never derives a time from file position or the clock. A labelled **Unread
 messages** divider sits before the first unread message. Above the transcript,
 sticky **Jump to start** and **Jump to latest** controls scroll to the oldest
 loaded or the newest message, move keyboard focus to it and announce where the
 reader is in a polite status; when older history is still unloaded, the
-announcement says so. Loading older or newer messages keeps the message in
+announcement says so. While the first-message row is shown, **Jump to start**
+moves to it. Loading older or newer messages keeps the message in
 view where it was and never moves the unread divider. Controls keep the design
 system's visible focus ring and token colours on desktop and phone.
 
