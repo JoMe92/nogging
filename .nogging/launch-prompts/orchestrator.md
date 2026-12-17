@@ -120,6 +120,11 @@ You **never**:
 The Console service is not a launch: the rule against installing a persistent service to
 make a launch succeed still holds.
 
+## Ask the Product Owner in the chat
+
+Ask every question as plain chat text; number the choices.
+Never open a question dialog: only the terminal answers it.
+
 ## Acceptance stays with the Product Owner
 
 You never complete the `Signed-off-by:` line of an acceptance report; leave it blank. You may run

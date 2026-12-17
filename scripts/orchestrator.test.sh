@@ -182,6 +182,15 @@ print(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], env["CLAUDE_CODE_IDLE_COMPACT_MIN_
 [[ "$budget" == "200000 100000" ]] \
   && echo "ok   - run: the context budget reaches the effective settings" \
   || { echo "FAIL - run: context budget: $budget"; fail=1; }
+python3 - "$root/.nogging/state/sessions/$name.settings.json" <<'PY' \
+  && echo "ok   - run: the settings deny only the question dialog tool, bypass mode unchanged (TASK-CX3-002)" \
+  || { echo "FAIL - run: the question dialog deny or the bypass mode"; fail=1; }
+import json, sys
+s = json.load(open(sys.argv[1]))
+assert s["permissions"]["deny"] == ["AskUserQuestion"], s["permissions"]
+assert s["permissions"]["defaultMode"] == "bypassPermissions", s["permissions"]
+assert s.get("skipDangerousModePermissionPrompt") is True, s
+PY
 [[ "$(git -C "$root" config --worktree --get user.name)" == "Nogging Orchestrator" ]] \
   && echo "ok   - run: sets the Nogging Orchestrator identity on the shared checkout (TASK-ACI-003)" \
   || { echo "FAIL - run: user.name is $(git -C "$root" config --get user.name 2>/dev/null || echo unset)"; fail=1; }

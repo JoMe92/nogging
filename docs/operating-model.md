@@ -362,6 +362,15 @@ planning session to run `/plan`'s archive step for that change — starting one
 if none is running, or naming the change to one already running — and never
 runs `openspec archive` itself.
 
+**Questions go to the chat, never to a dialog.** A runtime question dialog can only be answered
+at the terminal, never from the Console chat, so the Orchestration Agent asks the Product Owner
+in plain chat text, with numbered choices when there are choices, and the answer is an ordinary
+chat message. Its launch prompt states this rule. The Claude `orchestrator` profile also denies
+the question dialog tool (`AskUserQuestion`, a bare-name deny that removes it from the session;
+deny rules apply under `bypassPermissions` too). A Codex Orchestrator offers its question tool
+only in Plan collaboration mode (the default-mode switch `default_mode_request_user_input` ships
+off), which no launch switch removes, so for Codex the prompt rule is the only guard.
+
 **The dashboard is a Console page.** When the Product Owner asks for the dashboard, the
 Orchestration Agent sends one Console login link in its reply and names `#/dashboard`. It reports
 a retired dashboard exposure that `doctor` or `nogg dashboard status` shows, and runs

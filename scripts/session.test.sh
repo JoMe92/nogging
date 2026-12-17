@@ -559,10 +559,11 @@ unset NOGGING_ROOT
 # (SPEC-3m8 / SPEC-js9: trusted.json shipped an invalid fork-bomb string that
 # Claude Code rejected and that tripped a settings-warning dialog at launch).
 # Path rules for Claude's file tools (`Read|Edit|Write(<gitignore pattern>)`, the
-# Console-state fence of SPEC-wgph) are valid too; nested parentheses never are.
+# Console-state fence of SPEC-wgph) are valid too, as is the bare question-dialog
+# tool name the Orchestrator denies (TASK-CX3-002); nested parentheses never are.
 prof_out=$(python3 - "$repo_root/.nogging/launch-profiles" <<'PY'
 import json, re, sys, pathlib
-valid = re.compile(r'^(Bash\([^()]*\S[^()]*\)|(Read|Edit|Write)\([^()\s]+\)|Bash|WebFetch)$')
+valid = re.compile(r'^(Bash\([^()]*\S[^()]*\)|(Read|Edit|Write)\([^()\s]+\)|Bash|WebFetch|AskUserQuestion)$')
 assert not valid.match('Read(a(b)c)') and not valid.match('Read()') and not valid.match('Read(a b)')
 bad = {}
 for p in sorted(pathlib.Path(sys.argv[1]).glob("*.json")):

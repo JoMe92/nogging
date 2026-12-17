@@ -284,6 +284,11 @@ or a return to the page reads at once and restores the 3-second pace. Browsers a
 session and cursor at the same moment share one read on the Console. The named chat route remains
 available for links from sessions and external bookmarks.
 
+The Orchestration Agent asks you questions as ordinary chat text, with numbered choices when there
+are choices; answer with a normal chat message (for example `2`). It does not open a question
+dialog, which could only be answered at the terminal (see the Orchestration section of
+[the operating model](operating-model.md)).
+
 ### Who a row is from
 
 Each row names its sender: **Du** (the owner), the agent, or **System**. A user-role row the
