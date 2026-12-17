@@ -1673,5 +1673,42 @@ class SenderEntryPointTests(unittest.TestCase):
             self.assertIsNone(chat.adapter_message("assistant", text, 0, None))
 
 
+class ChatImageModuleTests(unittest.TestCase):
+    """TASK-AJD-001: inline-image removal lives in console_chat_images, unchanged."""
+
+    def test_the_reader_keeps_its_callable_seam(self):
+        import console_chat_images as images
+        self.assertIs(chat.strip_image_data, images.strip_image_data)
+
+    def test_claude_and_pi_data_blocks_are_emptied(self):
+        data = "QUJD" * 32
+        claude = json.dumps({"type": "image", "source": {"type": "base64", "data": data}}).encode()
+        pi = json.dumps({"type": "image", "data": data, "mimeType": "image/png"}).encode()
+        self.assertEqual(chat.strip_image_data(claude),
+                         b'{"type": "image", "source": {"type": "base64", "data": ""}}')
+        self.assertEqual(chat.strip_image_data(pi), b'{"type": "image", "data": "", "mimeType": "image/png"}')
+
+    def test_codex_data_urls_and_escaped_slashes_are_emptied(self):
+        line = b'{"image_url": "data:image/png;base64,ab\\/cd+/=="}'
+        self.assertEqual(chat.strip_image_data(line), b'{"image_url": "data:image/x;base64,"}')
+        escaped = b'{"data": "' + b"A\\/" * 40 + b'"}'
+        self.assertEqual(chat.strip_image_data(escaped), b'{"data": ""}')
+
+    def test_short_malformed_and_surrounding_text_are_kept(self):
+        for line in (b'{"data": "' + b"A" * 63 + b'"}', b'{"data": "' + b"A" * 100,
+                     b'{"data": "' + b"A" * 70 + b'!"}', b'"data:image/;base64,AAAA"',
+                     b'"data:text/plain;base64,AAAA"', b"", b"plain text"):
+            self.assertEqual(chat.strip_image_data(line), line)
+        line = b'{"text": "before data", "data": "' + b"B" * 64 + b'", "after": "x"}'
+        self.assertEqual(chat.strip_image_data(line), b'{"text": "before data", "data": "", "after": "x"}')
+
+    def test_a_large_line_is_stripped_and_the_reader_limits_stay(self):
+        line = b'{"data": "' + b"A" * (2 * chat.MAX_LINE_BYTES) + b'"}'
+        self.assertEqual(chat.strip_image_data(line), b'{"data": ""}')
+        self.assertEqual(chat.MAX_LINE_BYTES, 256 * 1024)
+        self.assertEqual(chat.MAX_IMAGE_LINE_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(chat.MAX_IMAGES, 20)
+
+
 if __name__ == "__main__":
     unittest.main()
