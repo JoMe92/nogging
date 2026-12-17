@@ -866,6 +866,76 @@ class ChatQuestionReviewTests(unittest.TestCase):
             self.assertNotIn(hidden, text)
 
 
+def blob(role: str, text: str) -> dict:
+    return {"type": "api-request-blob", "sessionId": "s", "hash": "h",
+            "message": {"role": role, "content": [{"type": "text", "text": text}]}}
+
+
+def pasted(text: str, ident: str = "27b0") -> str:
+    return f'\n\n<pasted_content id="{ident}">\n{text}\n</pasted_content id="{ident}">\n'
+
+
+class ChatConversationRowTests(unittest.TestCase):
+    """TASK-CX4-001: only conversation rows are read; a paste wrapper is removed before the sender rule."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+    read = ChatQueuedTests.read
+
+    def stamped(self, role: str, text: str, time: str) -> dict:
+        return {**claude(role, text), "timestamp": time}
+
+    def test_a_request_blob_row_yields_nothing(self):
+        self.assertIsNone(chat.claude_message(blob("assistant", "reply")))
+        self.assertIsNone(chat.claude_message(blob("user", "owner")))
+        self.assertIsNone(chat.claude_message({"type": "system", "message": {"role": "user", "content": "x"}}))
+
+    def test_a_snapshot_shows_the_reply_once_with_its_time(self):
+        self.write_claude([self.stamped("user", "go", "2026-12-17T03:30:00Z"),
+                           self.stamped("assistant", "All done.", "2026-12-17T03:31:02Z"),
+                           blob("assistant", "All done."), blob("user", "go")])
+        messages = self.read()["messages"]
+        self.assertEqual([(m["sender"], m["text"]) for m in messages], [("owner", "go"), ("agent", "All done.")])
+        self.assertTrue(messages[1]["time"].startswith("2026-12-17T03:31:02"))
+
+    def test_the_newest_agent_read_ignores_a_blob_row(self):
+        head = row(claude("user", "hi")) + row(claude("assistant", "reply"))
+        data = head + row(blob("assistant", "reply"))
+        self.assertEqual(ChatUnreadTests.newest(self, data), len(head))
+
+    def test_a_wrapped_delivery_is_system_without_the_wrapper(self):
+        message = chat.claude_message(claude("user", pasted("[nogg wake 3] digest")))
+        self.assertEqual((message["sender"], message["text"]), ("system", "[nogg wake 3] digest"))
+
+    def test_a_wrapped_owner_text_is_the_owners_with_only_its_text(self):
+        message = chat.claude_message(claude("user", pasted("please look")))
+        self.assertEqual((message["sender"], message["text"]), ("owner", "please look"))
+
+    def test_two_wrappers_with_text_between_are_both_removed(self):
+        text = pasted("one", "a1") + "middle" + pasted("two", "b2")
+        self.assertEqual(chat.claude_message(claude("user", text))["text"], "one\nmiddle\n\ntwo")
+
+    def test_an_incomplete_or_malformed_wrapper_stays_text(self):
+        for text in ('<pasted_content id="a1">\nopen only', '<pasted_content id="a1">x</pasted_content id="b2">',
+                     'x</pasted_content id="a1">', pasted(pasted("in", "b2"), "a1")):
+            self.assertEqual(chat.unwrap_pastes(text), text)
+        message = chat.claude_message(claude("user", '<pasted_content id="a1">\n[nogg x] y'))
+        self.assertEqual(message["sender"], "owner")
+
+    def test_a_queued_prompt_inside_a_wrapper_follows_the_same_rule(self):
+        self.assertEqual(chat.claude_message(queued(pasted("[nogg delivery] x")))["sender"], "system")
+        message = chat.claude_message(queued(pasted("mine")))
+        self.assertEqual((message["sender"], message["text"]), ("owner", "mine"))
+
+    def test_an_older_page_and_a_resume_across_a_blob_row_show_each_message_once(self):
+        path = self.write_claude([claude("user", "a"), claude("assistant", "b")])
+        first = self.read()
+        with path.open("ab") as handle:
+            handle.write(row(blob("assistant", "b")) + row(claude("assistant", "c")) + row(blob("assistant", "c")))
+        self.assertEqual([m["text"] for m in self.read(cursor=first["cursor"])["messages"]], ["c"])
+        page = self.read(before=path.stat().st_size)
+        self.assertEqual([m["text"] for m in page["messages"]], ["a", "b", "c"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

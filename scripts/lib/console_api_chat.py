@@ -192,6 +192,40 @@ def _only_harness_tags(text: str) -> bool:
         pos, seen = close + len(opener.group(1)) + 3, True
 
 
+# TASK-CX4-001 (design Decision 1): Claude Code records a pasted input inside a paste wrapper. A text
+# holding complete wrappers has each replaced by its content before the sender rule; an unmatched or
+# malformed wrapper stays text. Only the Claude adapter applies it.
+_PASTE_OPEN = re.compile(r'<pasted_content id="([A-Za-z0-9_-]{1,64})">')
+
+
+def unwrap_pastes(text: str) -> str:
+    """Replace each complete paste wrapper by its content; leave the text unchanged otherwise."""
+    if "<pasted_content " not in text:
+        return text
+    parts, pos = [], 0
+    while True:
+        opener = _PASTE_OPEN.search(text, pos)
+        if opener is None:
+            break
+        closer = f'</pasted_content id="{opener.group(1)}">'
+        close = text.find(closer, opener.end())
+        if close < 0:
+            return text
+        inner = text[opener.end():close]
+        if "<pasted_content " in inner:
+            return text  # A nested or crossed wrapper is malformed: keep the text as it is.
+        parts.append(text[pos:opener.start()])
+        parts.append(inner.strip("\n"))
+        pos = close + len(closer)
+    if not parts:
+        return text
+    rest = text[pos:]
+    if "</pasted_content " in rest or any("</pasted_content " in part for part in parts[0::2]):
+        return text  # A stray closing tag is malformed.
+    parts.append(rest)
+    return "".join(parts).strip()
+
+
 def _claude_queued(row: dict) -> dict | None:
     """TASK-CX3-001 (design Decision 1): a prompt the runtime queued during a turn is a user-role row.
 
@@ -202,7 +236,7 @@ def _claude_queued(row: dict) -> dict | None:
         return None
     if attachment.get("commandMode") != "prompt":
         return None
-    text = _content_text(attachment.get("prompt"))
+    text = unwrap_pastes(_content_text(attachment.get("prompt")))
     if not text.strip():
         return None
     return {"sender": user_sender(text), "text": text, "time": source_time(row.get("timestamp")),
@@ -305,6 +339,8 @@ def claude_message(row: Any) -> dict | None:
         return None
     if row.get("type") == "attachment":
         return _claude_queued(row)
+    if row.get("type") not in ("user", "assistant"):
+        return None  # TASK-CX4-001: only conversation rows; an api-request-blob copy yields nothing.
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     role = message.get("role") or row.get("type")
     if role not in ("user", "assistant"):
@@ -324,6 +360,8 @@ def claude_message(row: Any) -> dict | None:
             return {"sender": "owner", "text": answer["text"], "time": time, "kind": "answer",
                     "answer_to": answer["answer_to"]}
     text = _content_text(content)
+    if role == "user":
+        text = unwrap_pastes(text)
     if not text.strip():
         return None
     flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
