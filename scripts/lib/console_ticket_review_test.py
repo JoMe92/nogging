@@ -695,5 +695,13 @@ class ReworkTitleHiddenCharsTest(unittest.TestCase):
         self.assertEqual(review.check_note("line\nnext\tcol"), "line\nnext\tcol")
 
 
+class WholeInputTest(unittest.TestCase):
+    def test_tokens_refuse_trailing_whitespace(self):
+        for pattern, good in ((review.SESSION_HASH, "0123456789abcdef"), (review.PLAN_COMMIT, "abc1234"), (review.BEAD_ID, "SPEC-ab12")):
+            self.assertTrue(pattern.match(good))
+            for tail in ("\n", " ", "\t", "\r"):
+                self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
+
+
 if __name__ == "__main__":
     unittest.main()

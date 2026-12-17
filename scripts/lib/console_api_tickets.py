@@ -54,7 +54,7 @@ CANDIDATE_LIMIT = 5
 TAG = re.compile(r"\[([^\]\n]{1,40})\]")
 SIZE_TAG = re.compile(r"^~\s*(\d+)\s*loc\b")
 TIERS = frozenset({"fast", "routine", "standard", "complex"})
-ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)$")
+ARCHIVE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})-(.+)\Z")
 FLOW_WINDOW = timedelta(days=7)
 BLOCKER_LIMIT = 20
 

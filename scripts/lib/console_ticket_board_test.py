@@ -476,5 +476,13 @@ class OrderTest(unittest.TestCase):
                              {"to": "closed", "reason": "Done elsewhere."})
 
 
+class WholeInputTest(unittest.TestCase):
+    def test_tokens_refuse_trailing_whitespace(self):
+        for pattern, good in ((board.KEY, "abcdefgh-1"), (board.BEAD_ID, "SPEC-ab12")):
+            self.assertTrue(pattern.match(good))
+            for tail in ("\n", " ", "\t", "\r"):
+                self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
+
+
 if __name__ == "__main__":
     unittest.main()

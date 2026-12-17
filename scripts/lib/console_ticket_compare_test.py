@@ -276,5 +276,13 @@ class History(unittest.TestCase):
         self.assertEqual((doc["status"], len(doc["paths"]), doc["paths_truncated"]), ("changed", cmp.PATH_LIMIT, True))
 
 
+class WholeInputTest(unittest.TestCase):
+    def test_tokens_refuse_trailing_whitespace(self):
+        for pattern, good in ((cmp.FULL_COMMIT, "a" * 40), (cmp.FULL_COMMIT, "b" * 64)):
+            self.assertTrue(pattern.match(good))
+            for tail in ("\n", " ", "\t", "\r"):
+                self.assertIsNone(pattern.match(good + tail), (pattern.pattern, tail))
+
+
 if __name__ == "__main__":
     unittest.main()

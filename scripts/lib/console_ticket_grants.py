@@ -27,13 +27,13 @@ import secrets
 import stat as stat_module
 from typing import Any, Callable
 
-GRANT_ID = re.compile(r"^[0-9a-f]{32}$")
+GRANT_ID = re.compile(r"^[0-9a-f]{32}\Z")
 GRANT_TTL_SECONDS = 120
 GRANT_MAX_BYTES = 32 * 1024
 # Clock skew between the Console and nogg is tolerated this much, never more.
 CLOCK_SKEW_SECONDS = 5
 BEAD_ID = console_ids.BEAD_ID
-PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}\Z")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
                "answer", "intervene", "transfer", "automation", "chat-send")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
