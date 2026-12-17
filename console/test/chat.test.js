@@ -3591,3 +3591,109 @@ test('TASK-CWA-002: one read-state module keeps keys, parser, write and listener
   const unreadSource = readFileSync(new URL('../web/chat-unread.js', import.meta.url), 'utf8');
   assert.doesNotMatch(unreadSource, /from '\.\/chat\.js'/);
 });
+
+// TASK-CWA-003: the alignment module with fake frames and a controllable font promise.
+async function alignmentRig({ fonts = 'pending', supported = true } = {}) {
+  const { createChatAlignment } = await import('../web/chat-alignment.js');
+  let next = 1;
+  const queue = new Map();
+  const cancelled = [];
+  let settle;
+  let fail;
+  const ready = fonts === 'none' ? null : new Promise((resolve, reject) => { settle = resolve; fail = reject; });
+  let disposed = false;
+  const aligned = [];
+  const alignment = createChatAlignment({
+    align: () => aligned.push(true),
+    disposed: () => disposed,
+    frames: { request: (cb) => { const id = next++; queue.set(id, cb); return id; }, cancel: (id) => { cancelled.push(id); queue.delete(id); }, supported: () => supported },
+    fonts: () => ready,
+  });
+  const flush = () => { const run = [...queue.values()]; queue.clear(); for (const cb of run) cb(); };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  return { alignment, queue, cancelled, aligned, flush, tick, settle: () => settle(), fail: () => fail(new Error('x')), dispose: () => { disposed = true; } };
+}
+
+test('TASK-CWA-003: aligns after two frames, stays pending until fonts settle, then aligns once more', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.flush();
+  assert.equal(rig.aligned.length, 0);
+  rig.flush();
+  assert.equal(rig.aligned.length, 1);
+  assert.equal(rig.alignment.pending, true);
+  rig.settle(); await rig.tick();
+  rig.flush(); rig.flush();
+  assert.equal(rig.aligned.length, 2);
+  assert.equal(rig.alignment.pending, false);
+});
+
+test('TASK-CWA-003: a rejected font wait ends pending without a second alignment', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.flush(); rig.flush();
+  rig.fail(); await rig.tick();
+  assert.equal(rig.alignment.pending, false);
+  assert.equal(rig.queue.size, 0);
+  assert.equal(rig.aligned.length, 1);
+});
+
+test('TASK-CWA-003: without fonts the pair alone ends pending; without frame support nothing is scheduled', async () => {
+  const rig = await alignmentRig({ fonts: 'none' });
+  rig.alignment.start();
+  rig.flush(); rig.flush();
+  assert.equal(rig.aligned.length, 1);
+  assert.equal(rig.alignment.pending, false);
+  const none = await alignmentRig({ supported: false });
+  none.alignment.start();
+  assert.equal(none.queue.size, 0);
+  assert.equal(none.alignment.pending, false);
+});
+
+test('TASK-CWA-003: a second start makes the first one\'s frames and font wait do nothing', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  const stale = [...rig.queue.values()];
+  rig.alignment.start();
+  rig.queue.clear();
+  for (const cb of stale) cb();
+  assert.equal(rig.queue.size, 0);
+  rig.settle(); await rig.tick();
+  assert.equal(rig.queue.size, 0);
+  assert.equal(rig.aligned.length, 0);
+});
+
+test('TASK-CWA-003: cancel and dispose clear scheduled frames and stop a later font settle', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.flush();
+  const ids = [...rig.queue.keys()];
+  rig.alignment.cancel();
+  assert.deepEqual(rig.cancelled, ids);
+  assert.equal(rig.alignment.pending, false);
+  rig.settle(); await rig.tick();
+  assert.equal(rig.queue.size, 0);
+  const other = await alignmentRig();
+  other.alignment.start();
+  other.flush(); other.flush();
+  other.dispose();
+  other.settle(); await other.tick();
+  assert.equal(other.queue.size, 0);
+  assert.equal(other.aligned.length, 1);
+});
+
+test('TASK-CWA-003: a scroll intent cancels only when the reader is off the end', async () => {
+  const rig = await alignmentRig();
+  rig.alignment.start();
+  rig.alignment.markIntent();
+  rig.alignment.scrolled(true);
+  assert.equal(rig.alignment.pending, true);
+  rig.alignment.scrolled(false);
+  assert.equal(rig.alignment.pending, true, 'the intent is spent by the earlier scroll');
+  rig.alignment.markIntent();
+  rig.alignment.scrolled(false);
+  assert.equal(rig.alignment.pending, false);
+  rig.alignment.markIntent();
+  rig.alignment.scrolled(false);
+  assert.equal(rig.alignment.pending, false);
+});
