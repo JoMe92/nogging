@@ -9,6 +9,8 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.42.0] - 2026-12-17
+
 ### Changed
 
 - **Breaking:** Node.js 22 is the minimum. Node 18 (end of life 2025-04-30)
@@ -17,7 +19,13 @@ and GitHub Releases for that history.
   `>=22`, and `nogg doctor` names Node 22+ as the baseline. The bootstrap
   now accepts any Node major of 22 or newer and upgrades only a missing or
   older Node (to 22). Upgrade Node, e.g. with `nvm install 22`, before you
-  update.
+  update. (AIP-003)
+- An enrolled device that dictates or gives consent in the Console needs no step-up code any more; the unused chat step-up grant, route and view state are removed. (AIP-002)
+- The Console lists stamped scripts and styles only under the build prefix. (AIP-004)
+
+### Fixed
+
+- Dictation and consent requests are rate-limited per session and per Console. (AIP-001)
 
 ## [3.41.0] - 2026-12-16
 
