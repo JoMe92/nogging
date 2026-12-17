@@ -485,6 +485,9 @@ if command -v npm >/dev/null 2>&1; then
     # TASK-AJE-001: a packed chat reader still classifies senders through the extracted module.
     check "packed chat reader keeps the sender and paste rule" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c, console_chat_sender as s; u = lambda t: {'type': 'user', 'message': {'role': 'user', 'content': t}}; assert c.user_sender is s.user_sender; got = [c.claude_message(u(t))['sender'] for t in ('hi', '[nogg x] y', '<pasted_content id=\"p\">[nogg x]</pasted_content id=\"p\">', '<pasted_content broken')]; assert got == ['owner', 'system', 'system', 'system'], got"
+    # TASK-AJG-001: a packed chat reader still reads a packed transcript through the extracted adapters.
+    check "packed chat reader reads every runtime through the adapter module" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c, console_chat_adapters as a; assert c.claude_message is a.claude_message; rows = [({'type': 'user', 'message': {'role': 'user', 'content': 'hi'}}, c.claude_message), ({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'yo'}]}}, c.codex_message), ({'type': 'message', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'pi'}]}}, c.pi_message)]; got = [(m['sender'], m['text']) for r, f in rows for m in c._lines(json.dumps(r).encode() + b'\\n', 0, f)]; assert got == [('owner', 'hi'), ('agent', 'yo'), ('owner', 'pi')], got"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
