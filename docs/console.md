@@ -437,7 +437,7 @@ composer, and no other page (a session detail, the planner chat) has one.
    conversation.
 4. The tap puts the text at the **end of the transcript** at once, as your message marked
    **Wird gesendet** (*Sending*), before the Console answers, and scrolls there even when you were
-   reading further up (TASK-COS-001). Only the sent text leaves the field; the field stays
+   reading further up. Only the sent text leaves the field; the field stays
    editable, lets go of the focus so the phone keyboard closes, and keeps whatever you type
    meanwhile. There is no "sent" notice. The marker is display only: it does not say the message
    arrived, it writes no receipt and it never changes who a transcript row is attributed to.
