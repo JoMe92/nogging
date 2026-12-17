@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.48.0] - 2026-12-17
+
+### Added
+
+- A Console chat message appears at once when sent and settles one to one with its confirmed copy; a send without a confirmed reply (a server error or a reply without a result) is marked unconfirmed, and that mark fades after a bounded time. (COS-001)
+
+### Changed
+
+- The Console chat code is split into clearer modules: one sender entry point for every chat adapter, shared identity and line-ending rules, a guarded sender lookup, chat read state in `chat-read-state.js`, alignment in `chat-alignment.js`, and API identifier patterns bound to a shared `console_ids` module. (CCA-002, CCA-003, CWA-001, CWA-002, CWA-003, CWA-004)
+
 ## [3.47.0] - 2026-12-17
 
 ### Added
