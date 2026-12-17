@@ -18,12 +18,13 @@ import json
 import os
 import re
 import stat
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 import console_chat_questions as cq
 import console_chat_send as cs
+# TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
+from console_chat_time import source_time
 import console_receipts as store
 import hidden_chars
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
@@ -169,34 +170,6 @@ def safe_text_cut(value: Any, redact: Callable[[str], str],
 
 def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> str:
     return safe_text_cut(value, redact, scrub_secrets)[0]
-
-
-def source_time(*values: Any) -> str | None:
-    """The first usable source timestamp, as UTC ISO 8601 with milliseconds, or ``None``.
-
-    Accepts an ISO 8601 string or epoch milliseconds as the transcript recorded it. Nothing is
-    derived from file offsets or the clock: an unusable value is ``None`` (shown as unavailable)."""
-    for value in values:
-        moment = None
-        if isinstance(value, str) and 0 < len(value) <= 64:
-            text = value.strip()
-            if text.endswith(("Z", "z")):
-                text = text[:-1] + "+00:00"
-            try:
-                moment = datetime.fromisoformat(text)
-            except ValueError:
-                moment = None
-            if moment is not None and moment.tzinfo is None:
-                moment = None  # A local time without zone cannot be placed honestly.
-        elif isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 1e14:
-            try:
-                moment = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
-            except (OverflowError, OSError, ValueError):
-                moment = None
-        if moment is not None and 2000 <= moment.astimezone(timezone.utc).year <= 9999:
-            utc = moment.astimezone(timezone.utc)
-            return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
-    return None
 
 
 # TASK-CPX-003 (design Decision 3): a user-role row is shown as the owner unless it has one of these

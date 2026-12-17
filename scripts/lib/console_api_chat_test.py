@@ -561,6 +561,18 @@ class ChatSourceTimeTests(unittest.TestCase):
             self.assertIsNone(chat.source_time(value), value)
         self.assertEqual(chat.source_time(None, "bad", "2026-01-01T00:00:00Z"), "2026-01-01T00:00:00.000Z")
 
+    def test_source_time_lives_in_its_own_pure_module(self):
+        # TASK-AJC-001: the chat reader re-exports the one normalization rule, unchanged.
+        import console_chat_time as ct
+        self.assertIs(chat.source_time, ct.source_time)
+        self.assertEqual(ct.source_time("2026-12-14T20:01:02.345z"), "2026-12-14T20:01:02.345Z")
+        self.assertEqual(ct.source_time(" 2026-12-14T20:01:02.3456+00:00 "), "2026-12-14T20:01:02.345Z")
+        self.assertEqual(ct.source_time(1797278462345.9), "2026-12-14T20:01:02.345Z")
+        for value in (0, 1e14, float("nan"), "1999-12-31T23:59:59Z", "2026-13-01T00:00:00Z"):
+            self.assertIsNone(ct.source_time(value), value)
+        self.assertIsNone(ct.source_time())
+        self.assertEqual(ct.source_time(1797278462345, "2026-01-01T00:00:00Z"), "2026-12-14T20:01:02.345Z")
+
     def test_each_adapter_keeps_its_row_time(self):
         stamp = "2026-12-14T20:01:02.345Z"
         self.assertEqual(chat.claude_message({**claude("user", "hi"), "timestamp": stamp})["time"], stamp)
