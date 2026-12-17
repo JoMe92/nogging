@@ -289,6 +289,49 @@ class ChatApiTests(unittest.TestCase):
         self.assertLessEqual(max(len(m["text"].encode()) for m in data["messages"]), chat.MAX_MESSAGE_BYTES)
 
 
+def queued(text: str, mode: str = "prompt") -> dict:
+    return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": text, "commandMode": mode}}
+
+
+class ChatQueuedTests(unittest.TestCase):
+    """TASK-CX3-001: a queued Claude message is a user-role row, shown once."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+
+    def read(self, **kwargs) -> dict:
+        return chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=lambda value: value, **kwargs)
+
+    def test_queued_rows_follow_the_sender_rule(self):
+        self.assertEqual(chat.claude_message(queued("hello owner"))["sender"], "owner")
+        self.assertEqual(chat.claude_message(queued("[nogg delivery] x"))["sender"], "system")
+        self.assertEqual(chat.claude_message(queued("<task-notification>x</task-notification>"))["sender"], "system")
+        self.assertIsNone(chat.claude_message(queued("/compact", "slash")))
+        self.assertIsNone(chat.claude_message(queued("ls", "bash")))
+        self.assertIsNone(chat.claude_message({"type": "attachment", "attachment": {"type": "file"}}))
+
+    def test_queued_owner_text_sits_at_its_cursor_and_shows_once(self):
+        path = self.write_claude([claude("user", "a"), queued("late note"), claude("assistant", "b"),
+                                  claude("user", "late note"), claude("assistant", "c")])
+        snap = self.read()
+        self.assertEqual([(m["sender"], m["text"]) for m in snap["messages"]],
+                         [("owner", "a"), ("owner", "late note"), ("agent", "b"), ("agent", "c")])
+        self.assertTrue(all("queued" not in m for m in snap["messages"]))
+        lines = path.read_bytes().split(b"\n")
+        self.assertEqual(snap["messages"][1]["cursor"], sum(len(x) + 1 for x in lines[:2]))
+
+    def test_resume_and_older_page_contain_it_once(self):
+        path = self.write_claude([claude("user", "a")])
+        first = self.read()
+        with path.open("ab") as handle:
+            handle.write(row(queued("queued text")) + row(claude("assistant", "b")))
+        resumed = self.read(cursor=first["cursor"])
+        self.assertEqual([m["text"] for m in resumed["messages"]].count("queued text"), 1)
+        end = path.stat().st_size
+        page = self.read(before=end)
+        self.assertEqual([m["text"] for m in page["messages"]].count("queued text"), 1)
+
+
 class ChatSourceTimeTests(unittest.TestCase):
     """TASK-CCU-005: each supported adapter carries the recorded source time, or none."""
 

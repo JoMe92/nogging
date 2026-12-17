@@ -192,9 +192,28 @@ def _only_harness_tags(text: str) -> bool:
         pos, seen = close + len(opener.group(1)) + 3, True
 
 
+def _claude_queued(row: dict) -> dict | None:
+    """TASK-CX3-001 (design Decision 1): a prompt the runtime queued during a turn is a user-role row.
+
+    Only the prompt mode counts; a queued slash command or shell escape is not a message. The text
+    passes the same sender rule as every user row, so a delivery or harness tag stays ``system``."""
+    attachment = row.get("attachment")
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return None
+    if attachment.get("commandMode") != "prompt":
+        return None
+    text = _content_text(attachment.get("prompt"))
+    if not text.strip():
+        return None
+    return {"sender": user_sender(text), "text": text, "time": source_time(row.get("timestamp")),
+            "queued": True}
+
+
 def claude_message(row: Any) -> dict | None:
     if not isinstance(row, dict):
         return None
+    if row.get("type") == "attachment":
+        return _claude_queued(row)
     message = row.get("message") if isinstance(row.get("message"), dict) else {}
     role = message.get("role") or row.get("type")
     if role not in ("user", "assistant"):
@@ -277,6 +296,7 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
 
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True) -> list[dict]:
     result = []
+    queued: list[str] = []  # TASK-CX3-001: queued texts not yet repeated by a user row in this read
     offset = 0
     while offset < len(raw):
         newline = raw.find(b"\n", offset)
@@ -294,6 +314,11 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
         except (UnicodeDecodeError, json.JSONDecodeError):
             continue
         message = adapter(row)
+        if message and message.pop("queued", False):
+            queued.append(message["text"])
+        elif message and message["sender"] != "agent" and message["text"] in queued:
+            queued.remove(message["text"])
+            continue
         if message:
             result.append({"cursor": absolute_end, **message})
     return result
