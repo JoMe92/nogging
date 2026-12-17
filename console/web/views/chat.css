@@ -286,4 +286,5 @@
 /* TASK-CX5-002: a usage limit or a terminal dialog, and a runtime error notice: calm warning, never covering. */
 .chat-status-limit, .chat-status-needs-input { color: var(--warning-text, inherit); }
 .chat-message-runtime { border-color: var(--warning-border); border-style: dashed; }
+.chat-image-note, .chat-cut-note { margin: 0; font-size: var(--type-1); color: var(--text-muted, inherit); }
 .chat-runtime-mark { margin: 0; font-size: var(--type-1); color: var(--warning-text, inherit); }

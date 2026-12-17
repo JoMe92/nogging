@@ -294,3 +294,12 @@ test('TASK-CX5-002: the catalogs hold the runtime notice, usage limit and termin
   assert.equal(message('chat.terminalWait', { agent: 'Orchestrator' }), 'Orchestrator wartet am Terminal auf eine Bestätigung');
   assert.equal(message('chat.terminalWait', { agent: 'Orchestrator' }, 'en'), 'Orchestrator waits for a confirmation at the terminal');
 });
+
+test('TASK-CX5-004: the catalogs hold the image count and the cut note', () => {
+  assert.equal(message('chat.imageOne'), '1 Bild');
+  assert.equal(message('chat.imageMany', { count: 3 }), '3 Bilder');
+  assert.equal(message('chat.cut'), 'gekürzt');
+  assert.equal(message('chat.imageOne', {}, 'en'), '1 image');
+  assert.equal(message('chat.imageMany', { count: 3 }, 'en'), '3 images');
+  assert.equal(message('chat.cut', {}, 'en'), 'shortened');
+});

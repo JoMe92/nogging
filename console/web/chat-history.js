@@ -29,6 +29,9 @@ function clean(item, safeText) {
   const message = { cursor: item.cursor, sender: item.sender, text: safeText(item.text), time: sourceTime(item.time) };
   // TASK-CX3-003: a runtime question (an agent row) and its answer (an owner row) keep their mark.
   if (((item.kind === 'question' || item.kind === 'runtime') && item.sender === 'agent') || (item.kind === 'answer' && item.sender === 'owner')) message.kind = item.kind;
+  // TASK-CX5-004: only the number of images (never their data) and whether the text was cut.
+  if (Number.isSafeInteger(item.images) && item.images > 0) message.images = Math.min(item.images, 20);
+  if (item.cut === true) message.cut = true;
   return message;
 }
 
