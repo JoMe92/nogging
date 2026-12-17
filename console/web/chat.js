@@ -258,7 +258,11 @@ function messageNode(message, agent, unread, clock, grouped = false) {
   // TASK-CX5-002: a runtime error is labelled as the runtime's notice, not passed off as the agent's reply.
   message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,
   message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
-  renderChatMarkdown(message.text));
+  message.text ? renderChatMarkdown(message.text) : null,
+  // TASK-CX5-004: a cut text ends with a short note; images are only counted, never shown.
+  message.cut ? el('p', { class: 'chat-cut-note' }, msg('chat.cut')) : null,
+  message.images ? el('p', { class: 'chat-image-note' },
+    message.images === 1 ? msg('chat.imageOne') : msg('chat.imageMany', { count: message.images })) : null);
 }
 
 /** TASK-CX3-003: whether the newest runtime question in `messages` has no answer after it. */

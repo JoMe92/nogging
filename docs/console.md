@@ -372,6 +372,11 @@ shows that row as a notice of the runtime, labelled **Claude-Laufzeit** (*Claude
 warning style, not as the agent's reply. It still counts as unread and is announced, so you learn
 that the agent has stopped. The Console never answers such a dialog or runs `/login` for you.
 
+A message with pasted screenshots shows a short note under its text, **1 Bild** or **n Bilder**
+(*1 image*, *n images*), or the note alone when it has no text. The images themselves are not shown
+and their data never reaches the Console. A message longer than 12 KiB is cut there and ends with
+a short **gekürzt** (*shortened*) note.
+
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
 message, never past a message not yet shown and never past a range that is not loaded yet; being

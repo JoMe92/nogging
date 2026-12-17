@@ -3473,3 +3473,24 @@ test('TASK-CX4-004: the conversation shows the working line from live updates, o
     document.removeEventListener = old.remove;
   }
 });
+
+test('TASK-CX5-004: image rows show their count and a cut text ends with its note, both inert', () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 0, isPhone: () => false });
+  panel.apply({ identity, cursor: 40, floor: 0, messages: [
+    { cursor: 10, sender: 'owner', text: 'look', images: 1 },
+    { cursor: 20, sender: 'owner', text: '', images: 3, data: 'iVBORw0KGgo' },
+    { cursor: 30, sender: 'agent', text: 'long <img src=x onerror=alert(1)>', cut: true },
+    { cursor: 40, sender: 'agent', text: 'plain', images: -2, cut: 'yes' }] });
+  const item = (cursor) => findAll(panel.node, (n) => n.tag === 'li' && n.getAttribute?.('data-message-cursor') === String(cursor))[0];
+  const notes = (cursor, cls) => findAll(item(cursor), hasCls(cls)).map(textOf);
+  assert.deepEqual(notes(10, 'chat-image-note'), ['1 Bild']);
+  assert.deepEqual(notes(20, 'chat-image-note'), ['3 Bilder'], 'an image-only row shows the note alone');
+  assert.deepEqual(notes(30, 'chat-cut-note'), ['gekürzt']);
+  assert.deepEqual(notes(40, 'chat-image-note'), []);
+  assert.deepEqual(notes(40, 'chat-cut-note'), [], 'only a true cut flag marks a text');
+  assert.equal(findAll(panel.node, (n) => n.tag === 'img').length, 0, 'no image is drawn');
+  assert.ok(!JSON.stringify(textOf(panel.node)).includes('iVBORw0KGgo'));
+  const children = item(30).children ?? [];
+  assert.ok(children.at(-1)?.className?.includes('chat-cut-note'), 'the note ends the cut text');
+});
