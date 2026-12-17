@@ -1,7 +1,7 @@
 # Console
 
 The Nogging Console is a browser view of every agent working in this repository. It is a
-separate component in the `console/` directory: Node.js 18 or newer, the standard library
+separate component in the `console/` directory: Node.js 22 or newer, the standard library
 only, no `node_modules` and no build step. It learns Nogging's state only by running
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
@@ -29,7 +29,7 @@ fresh install to a phone:
    requests, CI state, summaries and screenshots (Board, Roadmap, Graph, Ticket, Actions,
    Planning a ticket, Releasing a plan, Results).
 
-The Console needs Node.js 18 or newer and nothing else: `init` and `update` install
+The Console needs Node.js 22 or newer and nothing else: `init` and `update` install
 `console/` with the rest of Nogging, and no `npm install` is needed.
 
 ## Start

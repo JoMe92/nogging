@@ -9,6 +9,16 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Node.js 22 is the minimum. Node 18 (end of life 2025-04-30)
+  and Node 20 (end of life 2026-04-30) are no longer supported: the
+  installer preflight refuses them with an upgrade hint, `engines` declare
+  `>=22`, and `nogg doctor` names Node 22+ as the baseline. The bootstrap
+  now accepts any Node major of 22 or newer and upgrades only a missing or
+  older Node (to 22). Upgrade Node, e.g. with `nvm install 22`, before you
+  update.
+
 ## [3.41.0] - 2026-12-16
 
 ### Changed
