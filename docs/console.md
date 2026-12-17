@@ -334,7 +334,13 @@ direct link that is not in the list stays shown as the selected entry. A line be
 names the selected role, agent and session. Choosing an entry changes only the route to
 `#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
-agent and conversation, so reading one never marks another read. Switching never starts, resumes,
+agent and conversation, so reading one never marks another read. An entry whose conversation holds
+agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
+and the bottom bar shows how many conversations do (TASK-CX3-004). The marks come from a bounded read
+that returns only where each conversation's newest agent message is, read no more often than the
+waiting count and counted again at once when you read a conversation. A conversation this device has
+never opened counts only for messages newer than when it first saw it, and one the read could not
+place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
 sends to or controls a session. If the session list cannot be read, the selector shows only the
 current conversation.
 

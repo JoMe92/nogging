@@ -219,6 +219,18 @@ call this API and return no raw runtime records. Unread cursors live in the
 browser's Console-scoped local storage; advancing one does not change runtime
 or Beads state.
 
+## chat-unread
+
+`nogg api chat-unread` (TASK-CX3-004) answers, for at most 12 recorded Orchestrator, Planning and
+Lead conversations (the Chat selector's order: role, then newest start), `identity` (`session`,
+`agent`, `role`, `conversation`) and `newest`, the cursor of the newest agent message, found by
+reading the transcript backwards in chunks within a fixed budget of 1 MiB per conversation. It
+returns no text. A conversation whose newest agent message is not found within the budget, or whose
+transcript cannot be read, is `unknown: true` with `newest: null`, never read; one with no agent
+message has `newest: 0`. `left_out` counts the conversations beyond the bound. The Console route
+`/api/v1/chat-unread` requires login, accepts GET only, shares the transcript reads' in-flight bound
+and answers `429` beyond it. The server stores no read state.
+
 ## question
 
 `nogg api question <name>` returns one session's current
