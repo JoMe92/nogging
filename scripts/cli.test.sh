@@ -918,6 +918,10 @@ if (parseRoute('').view !== 'chat') throw new Error('an empty hash no longer ope
 if ((await get('/chat-rows.js')).status !== 200) throw new Error('the packed Console omits chat-rows.js');
 const rows = await import(`${process.argv[3]}/chat-rows.js`);
 if (typeof rows.messageNode !== 'function' || (await import(`${process.argv[3]}/chat.js`)).safeChatText !== rows.safeChatText) throw new Error('chat.js does not use the packed chat-rows.js');
+// TASK-AJA-001: chat.js re-exports its status presentation from chat-status.js; the packed copy serves and loads it.
+if ((await get('/chat-status.js')).status !== 200) throw new Error('the packed Console omits chat-status.js');
+const status = await import(`${process.argv[3]}/chat-status.js`);
+if (typeof status.createWorkingLine !== 'function' || (await import(`${process.argv[3]}/chat.js`)).questionLine !== status.questionLine) throw new Error('chat.js does not use the packed chat-status.js');
 if (sectionOf(rootRoute) !== 'chat' || bottomCurrent(rootRoute) !== 'chat') throw new Error('root does not select Chat');
 const chatRoute = parseRoute('#/chat');
 if (chatRoute.view !== 'chat' || chatRoute.params.default !== '1') throw new Error(`#/chat opens ${JSON.stringify(chatRoute)}`);

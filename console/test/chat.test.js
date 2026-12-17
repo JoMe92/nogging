@@ -3959,3 +3959,39 @@ test('chat rows module: labels, untrusted text, folding, first-message callback 
   assert.equal(findAll(panel.node, hasCls('is-unread')).length, 1, 'read state is unchanged by the move');
   assert.ok(reads.every((c) => c <= 3), 'the read cursor does not pass the unread row');
 });
+
+// TASK-AJA-001: session-status and question presentation live in chat-status.js; chat.js re-exports them.
+test('chat status module: same exports, transitions, repeats, questions, encoded links, missing session, served asset', async () => {
+  const status = await import('../web/chat-status.js');
+  const panelModule = await import('../web/chat.js');
+  for (const name of ['openQuestion', 'questionLine', 'findSession', 'createWorkingLine']) {
+    assert.equal(panelModule[name], status[name], `${name} is re-exported unchanged`);
+  }
+  assert.ok(assets.has('/chat-status.js'), 'the Console serves chat-status.js');
+  const asked = [{ cursor: 1, kind: 'question' }];
+  const answered = [...asked, { cursor: 2, kind: 'answer' }];
+  assert.equal(status.openQuestion(asked), true);
+  assert.equal(status.openQuestion(answered), false);
+  assert.equal(status.openQuestion(undefined), false);
+  const name = 'lead a/b?#x';
+  const line = status.questionLine(asked, { name, status: 'needs_input' });
+  assert.equal(line.getAttribute('role'), 'status');
+  assert.equal(findAll(line, (n) => n.tag === 'a')[0].getAttribute('href'), '#/session/' + encodeURIComponent(name));
+  assert.equal(status.questionLine(answered, { name, status: 'needs_input' }), null, 'answered: no line');
+  assert.equal(status.questionLine(asked, null), null, 'missing session: no line');
+  assert.equal(status.findSession({ groups: { execution: [{ name }] } }, name).name, name);
+  assert.equal(status.findSession(null, name), null);
+  const working = status.createWorkingLine();
+  working.update({ name, status: 'working' }, 'Pi');
+  const first = working.node.children[0];
+  working.update({ name, status: 'working' }, 'Pi');
+  assert.equal(working.node.children[0], first, 'a repeated status is not announced again');
+  working.update({ name, status: 'needs_input' }, 'Pi');
+  assert.equal(working.state, 'needs_input');
+  assert.notEqual(working.node.children[0], first, 'a changed status gets a fresh live region');
+  assert.equal(findAll(working.node, (n) => n.tag === 'a')[0].getAttribute('href'), '#/session/' + encodeURIComponent(name));
+  working.update({ name, status: 'needs_input' }, 'Pi', { questionOpen: true });
+  assert.equal(working.state, null, 'an open question keeps its own line');
+  working.update(null, 'Pi');
+  assert.equal(working.node.children.length, 0, 'a missing session shows nothing');
+});
