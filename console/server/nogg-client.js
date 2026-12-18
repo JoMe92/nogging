@@ -16,7 +16,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hasHidden } from '../web/hidden-chars.js';
-import { createFrameDecoder } from './reader-frames.js';
+import { createReaderManager } from './nogg-reader.js';
 import { API_VERSION, NoggError, unwrap, versionMismatch } from './nogg-envelope.js';
 
 // The envelope contract lives in nogg-envelope.js (architecture-improvements-32); its public names
@@ -66,7 +66,6 @@ export const DEFAULTS = Object.freeze({
  */
 export const READER = Object.freeze({ restartMs: 5_000, maxFailures: 3, maxHeaderBytes: 4096, slackMs: 5_000,
   maxLineBytes: 60 * 1024, switch: 'NOGG_CONSOLE_READER' });
-const READER_SKIPS = Object.freeze(['caller', 'watch']);
 
 /**
  * The command that starts the reader for `nogg`, or null: the environment switch is off
@@ -93,119 +92,12 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   const settings = { ...DEFAULTS, ...limits };
   const readerSettings = { ...READER, ...readerLimits };
   const readerArgv = reader === undefined ? readerCommand(nogg, env) : reader;
-  let current = null;
-  let failures = 0;
-  let pausedUntil = 0;
-  let nextId = 1;
-
-  function readerFailed(state) {
-    if (state.dead) return;
-    state.dead = true;
-    if (current === state) current = null;
-    failures += 1;
-    pausedUntil = Date.now() + readerSettings.restartMs;
-    // Closing its input or SIGTERM makes the reader end its children's groups; SIGKILL is the last resort.
-    try {
-      state.child.stdin.end();
-      state.child.kill('SIGTERM');
-      setTimeout(() => { try { state.child.kill('SIGKILL'); } catch { /* already gone */ } }, settings.killGraceMs).unref();
-    } catch { /* already gone */ }
-    const waiting = [...state.pending.values()];
-    state.pending.clear();
-    waiting.forEach((entry) => entry.fallback());
-  }
-
-  function startReader() {
-    let child;
-    try {
-      child = spawn(readerArgv[0], readerArgv.slice(1), { cwd: root, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    } catch {
-      failures += 1;
-      pausedUntil = Date.now() + readerSettings.restartMs;
-      return null;
-    }
-    const state = { child, pending: new Map(), dead: false };
-    // Anything out of frame ends the reader; each frame settles its pending call.
-    const frames = createFrameDecoder({
-      maxHeaderBytes: readerSettings.maxHeaderBytes,
-      lookup: (id) => state.pending.get(id),
-      onFrame: (header, body) => {
-        const entry = state.pending.get(header.id);
-        state.pending.delete(header.id);
-        entry.settle(header, body);
-      },
-    });
-    child.on('error', () => readerFailed(state));
-    child.on('exit', () => readerFailed(state));
-    child.stdin.on('error', () => readerFailed(state));
-    child.stdout.on('data', (chunk) => {
-      if (state.dead) return;
-      if (!frames.push(chunk)) readerFailed(state);
-    });
-    // The reader never keeps the Console alive: a waiting read holds its own timer.
-    child.unref();
-    child.stdin.unref?.();
-    child.stdout.unref?.();
-    return state;
-  }
-
-  function readerFor(verb, inheritStdin) {
-    if (!readerArgv || inheritStdin || READER_SKIPS.includes(verb) || failures >= readerSettings.maxFailures) return null;
-    if (current) return current;
-    if (Date.now() < pausedUntil) return null;
-    current = startReader();
-    return current;
-  }
-
-  /** One read through the reader; `fallback` runs it as a separate process instead. */
-  function viaReader(state, verb, args, { anyVersion, timeoutMs, maxBytes }, fallback) {
-    const label = `nogg api ${verb}`;
-    const line = JSON.stringify({ id: nextId, argv: ['api', verb, ...args], deadline_ms: timeoutMs, max_bytes: maxBytes });
-    if (Buffer.byteLength(line) > readerSettings.maxLineBytes) return fallback();
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => readerFailed(state),
-        timeoutMs + settings.killGraceMs + settings.drainMs + readerSettings.slackMs);
-      state.pending.set(id, {
-        maxBytes,
-        fallback: () => { clearTimeout(timer); fallback().then(resolve, reject); },
-        settle: (header, body) => {
-          clearTimeout(timer);
-          if (header.error === 'refused') {
-            fallback().then(resolve, reject);
-            return;
-          }
-          failures = 0;
-          if (header.error === 'timeout') reject(new NoggError('timeout', `${label} gave no answer within ${timeoutMs} ms`));
-          else if (header.error === 'output_too_large') reject(new NoggError('output_too_large', `${label} printed more than ${maxBytes} bytes`));
-          else if (header.error !== null || !Number.isInteger(header.status)) {
-            readerFailed(state);
-            fallback().then(resolve, reject);
-          }
-          else {
-            try {
-              resolve(unwrap(verb, header.status, body.toString('utf8'), anyVersion, 'api'));
-            } catch (error) {
-              reject(error);
-            }
-          }
-        },
-      });
-      state.child.stdin.write(`${line}\n`);
-    });
-  }
-
-  /** End the reader, if one runs; the next read starts a new one. */
-  function close() {
-    if (!current) return;
-    const state = current;
-    current = null;
-    state.dead = true;
-    state.child.stdin.end();
-    const waiting = [...state.pending.values()];
-    state.pending.clear();
-    waiting.forEach((entry) => entry.fallback());
-  }
+  const readers = createReaderManager({
+    argv: readerArgv,
+    settings: { ...readerSettings, killGraceMs: settings.killGraceMs, drainMs: settings.drainMs },
+    spawnReader: () => spawn(readerArgv[0], readerArgv.slice(1), { cwd: root, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
+  });
+  const { close } = readers;
 
   function start(verb, args, stdin, word = 'api') {
     if (!COMMAND_WORDS.includes(word) || (word === 'api' && !API_VERBS.includes(verb))
@@ -270,9 +162,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES)
       : Object.hasOwn(READ_LIMITS, verb) ? Math.max(settings.maxBytes, READ_LIMITS[verb].maxBytes) : settings.maxBytes;
     const options = { anyVersion, inheritStdin, ...settings, maxBytes: cap };
-    const state = readerFor(verb, inheritStdin);
-    const spawned = () => run('api', verb, args, options);
-    return state ? viaReader(state, verb, args, options, spawned) : spawned();
+    return readers.read(verb, args, options, () => run('api', verb, args, options));
   }
 
   /**
