@@ -638,5 +638,59 @@ class WatchMediumTests(unittest.TestCase):
         self.assertNotIn("server", calls)
 
 
+class WatchDiffSmallTests(unittest.TestCase):
+    """The isolated comparison keeps the event order, payloads and multiplicity."""
+
+    def setUp(self):
+        import console_watch_diff as diff
+        self.diff = diff
+
+    @staticmethod
+    def data(groups, unmanaged=()):
+        return {"groups": groups, "unmanaged": list(unmanaged)}
+
+    def test_watcher_reuses_the_module(self):
+        self.assertIs(watch.watch_changes, self.diff.watch_changes)
+        self.assertIs(watch._flatten, self.diff.flatten)
+        self.assertIs(watch._canonical, self.diff.canonical)
+
+    def test_identical_state_yields_no_events(self):
+        a = {"name": "a", "state": "idle"}
+        data = self.data({"g": [a]}, [{"pid": 1}])
+        self.assertEqual(self.diff.watch_changes({"a": dict(a)}, [{"pid": 1}], data, 7), [])
+
+    def test_order_changed_then_sorted_removed_then_agents(self):
+        old = {"z": {"name": "z"}, "b": {"name": "b"}, "a": {"name": "a", "v": 1},
+               "keep": {"name": "keep"}}
+        new_a, new_c = {"name": "a", "v": 2}, {"name": "c"}
+        data = self.data({"g1": [new_c, {"name": "keep"}], "g2": [new_a, "junk", {"x": 1}]},
+                         [{"pid": 2}])
+        self.assertEqual(self.diff.watch_changes(old, [], data, "v1"), [
+            {"api_version": "v1", "type": "session.changed", "session": new_c},
+            {"api_version": "v1", "type": "session.changed", "session": new_a},
+            {"api_version": "v1", "type": "session.removed", "name": "b"},
+            {"api_version": "v1", "type": "session.removed", "name": "z"},
+            {"api_version": "v1", "type": "agent.changed", "agent": {"pid": 2}},
+        ])
+
+    def test_duplicate_agents_emit_every_occurrence_of_an_added_value(self):
+        # Current behavior: one more copy of a value re-sends every copy of it.
+        dup = {"pid": 3, "cmd": "x"}
+        data = self.data({}, [dup, {"cmd": "x", "pid": 3}, {"pid": 4}])
+        events = self.diff.watch_changes({}, [{"pid": 3, "cmd": "x"}, {"pid": 4}], data, 1)
+        self.assertEqual([e["agent"] for e in events], [dup, {"cmd": "x", "pid": 3}])
+
+    def test_vanished_or_changed_agent_needs_a_snapshot(self):
+        self.assertIsNone(self.diff.watch_changes({}, [{"pid": 1}], self.data({}), 1))
+        self.assertIsNone(self.diff.watch_changes({}, [{"pid": 1}, {"pid": 1}],
+                                                  self.data({}, [{"pid": 1}]), 1))
+        self.assertIsNone(self.diff.watch_changes({"a": {"name": "a"}}, [{"pid": 1}],
+                                                  self.data({}, [{"pid": 9}]), 1))
+
+    def test_canonical_json_ignores_key_order(self):
+        data = self.data({}, [{"b": 1, "a": 2}])
+        self.assertEqual(self.diff.watch_changes({}, [{"a": 2, "b": 1}], data, 1), [])
+
+
 if __name__ == "__main__":
     unittest.main()

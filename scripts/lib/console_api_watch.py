@@ -21,7 +21,6 @@ the process with exit 0. Every reader is injected; nothing here imports
 """
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -35,6 +34,7 @@ import time
 from typing import Any, Callable
 
 from console_api import record_open
+from console_watch_diff import canonical, flatten, watch_changes
 from console_watch_transport import (  # noqa: F401  (re-exported seams)
     MAX_FRAME, HerdrEventStream, HerdrUnavailable, StreamLost, SubscriptionRejected,
     check_socket, event_name, frame_pane,
@@ -124,13 +124,8 @@ def _stamp(now: datetime) -> str:
     return now.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _flatten(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {entry["name"]: entry for group in data.get("groups", {}).values()
-            for entry in group if isinstance(entry, dict) and entry.get("name")}
-
-
-def _canonical(value: Any) -> str:
-    return json.dumps(value, sort_keys=True)
+_flatten = flatten
+_canonical = canonical
 
 
 class Watcher:
@@ -207,21 +202,12 @@ class Watcher:
         """Print what differs from the last state. An unmanaged agent carries no
         identity, so an agent that vanished or changed in place is sent as a
         fresh snapshot; a new one is an `agent.changed`."""
-        new_agents = Counter(_canonical(agent) for agent in data.get("unmanaged", []))
-        old_agents = Counter(_canonical(agent) for agent in self.unmanaged)
-        if old_agents - new_agents:
+        events = watch_changes(self.entries, self.unmanaged, data, self.api.API_VERSION)
+        if events is None:
             self.emit_snapshot(data)
             return
-        entries = _flatten(data)
-        version = self.api.API_VERSION
-        for name, entry in entries.items():
-            if self.entries.get(name) != entry:
-                self.emit({"api_version": version, "type": "session.changed", "session": entry})
-        for name in sorted(set(self.entries) - set(entries)):
-            self.emit({"api_version": version, "type": "session.removed", "name": name})
-        for agent in data.get("unmanaged", []):
-            if (new_agents - old_agents)[_canonical(agent)] > 0:
-                self.emit({"api_version": version, "type": "agent.changed", "agent": agent})
+        for event in events:
+            self.emit(event)
         self._remember(data)
 
     def heartbeat(self) -> None:
