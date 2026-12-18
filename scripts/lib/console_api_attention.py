@@ -29,15 +29,15 @@ from __future__ import annotations
 import console_ids
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 import console_api_delivery as delivery
 import console_api_tickets as tk
-from console_api import signal_decides
+import console_attention_sessions as sessions
 
 LIST_CAP = 100
-RECENT = timedelta(hours=24)
+RECENT = sessions.RECENT
 SECTIONS = ("sessions", "tickets", "beads", "acceptance", "sync", "ci")
 LEVELS = ("act", "watch")
 KINDS = (
@@ -193,51 +193,8 @@ def _plural(count: int, word: str) -> str:
 # --- sessions -----------------------------------------------------------------------------
 
 def session_items(src: AttentionSources) -> list[dict[str, Any]]:
-    """`session-needs-input`, `session-blocked` and `session-limit`, from live sessions and from
-    sessions that ended within the last day (a Lead that signalled `blocked` and ended still waits)."""
-    base = src.tickets
-    now = src.now().astimezone(timezone.utc)
-    items = []
-    for rec in tk._records(base):
-        live = tk.record_open(rec)
-        if not live:
-            ended = tk._parse_time(rec.get("ended_at"))
-            if ended is None or now - ended > RECENT:
-                continue
-        try:
-            classification = base.classify(rec) or {}
-        except Exception:
-            classification = {"state": rec.get("state", "unknown"), "source": "record"}
-        try:
-            signal = base.latest_signal(rec)
-        except Exception:
-            signal = None
-        entry = base.session_entry(rec, classification, signal, base.redact, base.scrub_secrets)
-        name, status = entry.get("name"), entry.get("status")
-        if not isinstance(name, str) or not SESSION_NAME.fullmatch(name):
-            continue
-        href = f"#/session/{name}"
-        bead = entry.get("bead_id")
-        bead = bead if isinstance(bead, str) and tk.BEAD_ID.fullmatch(bead) else None
-        started = rec.get("started_at")
-        instance = started if isinstance(started, str) and started else None
-        suffix = f" ({bead})" if isinstance(bead, str) and bead else ""
-        if (isinstance(signal, dict) and signal.get("event") == "blocked"
-                and signal_decides(classification, signal)):
-            excerpt = (signal.get("excerpt") or "").splitlines()
-            items.append(_item("session-blocked", name, f"{name} signalled blocked{suffix}",
-                               tk._parse_time(signal.get("timestamp") or signal.get("ts") or signal.get("at")),
-                               href, tk.line(excerpt[0] if excerpt else None, base, 300), instance=instance, bead=bead))
-        elif live and status == "needs_input":
-            items.append(_item("session-needs-input", name, f"{name} waits for input{suffix}",
-                               tk._parse_time(classification.get("evidence_at")), href, instance=instance, bead=bead))
-        elif live and status == "limit":
-            until = entry.get("limit_reset_at")
-            items.append(_item("session-limit", name, f"{name} reached a usage limit{suffix}",
-                               tk._parse_time(classification.get("at")), href,
-                               f"Resets at {until}" if isinstance(until, str) and until else None,
-                               instance=instance, bead=bead))
-    return items
+    """`session-needs-input`, `session-blocked` and `session-limit`; read by `console_attention_sessions`."""
+    return sessions.session_items(src.tickets, src.now(), _item)
 
 
 # --- tickets ------------------------------------------------------------------------------
