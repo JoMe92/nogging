@@ -371,6 +371,26 @@ class StreamAndSocketSmallTests(unittest.TestCase):
             for _ in range(5):
                 stream.frames()
 
+    def test_the_transport_seams_are_re_exported_unchanged(self):
+        import console_watch_transport as transport
+        for name in ("HerdrUnavailable", "StreamLost", "SubscriptionRejected", "HerdrEventStream",
+                     "check_socket", "event_name", "frame_pane", "MAX_FRAME"):
+            self.assertIs(getattr(watch, name), getattr(transport, name), name)
+        self.assertEqual(watch.MAX_FRAME, 1024 * 1024)
+
+    def test_a_fragmented_frame_is_joined(self):
+        path, receipt = self.serve([b'{"id":"nogg-api-watch","result":{"type":"subscripti',
+                                    b'on_started"}}\n{"event":"pane_cre',
+                                    b'ated","data":{"pane":{"pane_id":"w1:p2"}}}\n'])
+        stream = watch.HerdrEventStream(path, receipt, timeout=2)
+        stream.open([])
+        frames = []
+        while not frames:
+            frames = stream.frames()
+        self.assertEqual([watch.event_name(f) for f in frames], ["pane.created"])
+        self.assertEqual(watch.frame_pane(frames[0]), "w1:p2")
+        stream.close()
+
     def test_a_malformed_frame_is_lost(self):
         path, receipt = self.serve([b'{"id":"nogg-api-watch","result":{"type":"subscription_started"}}\n', b"not json\n"])
         stream = watch.HerdrEventStream(path, receipt, timeout=2)
