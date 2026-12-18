@@ -271,6 +271,7 @@ process.stdin.on('data', (chunk) => {
     const out = Buffer.from(JSON.stringify({ api_version: 1, data: { via: 'reader', argv: req.argv } }));
     process.stdout.write(JSON.stringify({ id: req.id, status: 0, error: null, length: out.length }) + '\\n');
     process.stdout.write(out);
+    if (m === 'twice') process.stdout.write(JSON.stringify({ id: req.id, status: 0, error: null, length: out.length }) + '\\n' + out);
   }
 });
 `;
@@ -307,6 +308,27 @@ test('a reader that exits or answers out of frame makes that read a separate pro
     assert.deepEqual(await nogg.call('session', ['y']), { via: 'reader', argv: ['api', 'session', 'y'] });
     assert.equal(starts(), 2);
   }
+});
+
+test('concurrent reads each settle through the reader; out of frame, every waiting read falls back', async () => {
+  const { nogg, calls, mode, readerCalls } = readerClient({ session: { stdout: doc({ data: { name: 'x' } }) } }, { restartMs: 60_000 });
+  const both = await Promise.all([nogg.call('session', ['a']), nogg.call('chat', ['b'])]);
+  assert.deepEqual(both.map((d) => d.argv), [['api', 'session', 'a'], ['api', 'chat', 'b']]);
+  mode('garbage');
+  const fallen = await Promise.all([nogg.call('session', ['x']), nogg.call('session', ['x'])]);
+  assert.deepEqual(fallen, [{ name: 'x' }, { name: 'x' }]);
+  assert.equal(calls().length, 2, 'both waiting reads ran as separate processes');
+  assert.ok(readerCalls().length >= 3, 'the reader saw at least the first out-of-frame read');
+});
+
+test('a second answer for a settled id ends the reader; the first answer stands', async () => {
+  const { nogg, calls, mode, starts } = readerClient({ version: { stdout: doc({ data: { v: 1 } }) } }, { restartMs: 60_000 });
+  mode('twice');
+  assert.deepEqual(await nogg.call('version'), { via: 'reader', argv: ['api', 'version'] });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.deepEqual(await nogg.call('version'), { v: 1 }, 'the reader is paused after the duplicate');
+  assert.deepEqual(calls(), ['api version']);
+  assert.equal(starts(), 1);
 });
 
 test('after repeated failures every read stays on separate processes', async () => {

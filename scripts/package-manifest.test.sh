@@ -81,6 +81,13 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
 }
+// The Console ships as one directory; its reader client and the reader's frame decoder must both
+// be in the pack (architecture-improvements-31).
+for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js']) {
+  if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
+    throw new Error(`${module} (the Console reader client and its framing) must ship with init and update`);
+  }
+}
 if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
   throw new Error('scripts/lib/dashboard_retired.py must ship with init and update');
 }
@@ -165,5 +172,41 @@ answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
 assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
 assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
 PY
+
+# TASK-AJK-001: the installed Console client reads `chat` through a reader, from packed files alone,
+# with the frames split across chunks and two answers in one chunk.
+node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files) console.log(f.path)' "$pack_json" |
+  grep '^console/' | while read -r file; do
+    mkdir -p "$installed/$(dirname "$file")"; cp "$file" "$installed/$file"
+  done
+cat >"$installed/reader.cjs" <<'JS'
+let input = '';
+const queue = [];
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  let nl;
+  while ((nl = input.indexOf('\n')) >= 0) {
+    const req = JSON.parse(input.slice(0, nl));
+    input = input.slice(nl + 1);
+    const body = Buffer.from(JSON.stringify({ api_version: 1, data: { argv: req.argv } }));
+    queue.push(Buffer.concat([Buffer.from(JSON.stringify({ id: req.id, status: 0, error: null, length: body.length }) + '\n'), body]));
+    if (queue.length === 2) {
+      const all = Buffer.concat(queue.splice(0));
+      process.stdout.write(all.subarray(0, 7));
+      setTimeout(() => process.stdout.write(all.subarray(7)), 20);
+    }
+  }
+});
+JS
+(cd "$installed" && node --input-type=module - "$installed" <<'JS') || fail 'the installed Console client cannot read chat through the reader'
+const root = process.argv[2];
+const { createNoggClient } = await import(`${root}/console/server/nogg-client.js`);
+const nogg = createNoggClient({ root, nogg: `${root}/missing-nogg`, reader: [process.execPath, `${root}/reader.cjs`] });
+const [chat, unread] = await Promise.all([nogg.call('chat', ['sf-lead-1']), nogg.call('chat-unread')]);
+if (chat.argv.join(' ') !== 'api chat sf-lead-1' || unread.argv.join(' ') !== 'api chat-unread') {
+  throw new Error(JSON.stringify({ chat, unread }));
+}
+nogg.close();
+JS
 
 printf 'clean package manifest: ok\n'
