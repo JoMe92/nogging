@@ -83,7 +83,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
 }
 // The Console ships as one directory; its reader client and the reader's frame decoder must both
 // be in the pack (architecture-improvements-31).
-for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js']) {
+for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-envelope.js']) {
   if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
     throw new Error(`${module} (the Console reader client and its framing) must ship with init and update`);
   }
