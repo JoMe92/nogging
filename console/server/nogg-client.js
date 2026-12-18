@@ -16,6 +16,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hasHidden } from '../web/hidden-chars.js';
+import { createFrameDecoder } from './reader-frames.js';
 
 /** The `nogg api` version this Console speaks. */
 export const API_VERSION = 1;
@@ -122,40 +123,6 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     waiting.forEach((entry) => entry.fallback());
   }
 
-  /** Split the reader's output into framed answers; anything out of frame ends the reader. */
-  function parse(state) {
-    for (;;) {
-      if (!state.header) {
-        const newline = state.buffer.indexOf(10);
-        if (newline < 0) {
-          if (state.buffer.length > readerSettings.maxHeaderBytes) readerFailed(state);
-          return;
-        }
-        let header;
-        try {
-          header = JSON.parse(state.buffer.subarray(0, newline).toString('utf8'));
-        } catch {
-          header = null;
-        }
-        state.buffer = state.buffer.subarray(newline + 1);
-        if (!header || !state.pending.has(header.id) || !Number.isSafeInteger(header.length) || header.length < 0
-            || header.length > state.pending.get(header.id).maxBytes + readerSettings.maxHeaderBytes) {
-          readerFailed(state);
-          return;
-        }
-        state.header = header;
-      }
-      if (state.buffer.length < state.header.length) return;
-      const body = state.buffer.subarray(0, state.header.length);
-      state.buffer = state.buffer.subarray(state.header.length);
-      const header = state.header;
-      state.header = null;
-      const entry = state.pending.get(header.id);
-      state.pending.delete(header.id);
-      entry.settle(header, body);
-    }
-  }
-
   function startReader() {
     let child;
     try {
@@ -165,14 +132,23 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       pausedUntil = Date.now() + readerSettings.restartMs;
       return null;
     }
-    const state = { child, pending: new Map(), buffer: Buffer.alloc(0), header: null, dead: false };
+    const state = { child, pending: new Map(), dead: false };
+    // Anything out of frame ends the reader; each frame settles its pending call.
+    const frames = createFrameDecoder({
+      maxHeaderBytes: readerSettings.maxHeaderBytes,
+      lookup: (id) => state.pending.get(id),
+      onFrame: (header, body) => {
+        const entry = state.pending.get(header.id);
+        state.pending.delete(header.id);
+        entry.settle(header, body);
+      },
+    });
     child.on('error', () => readerFailed(state));
     child.on('exit', () => readerFailed(state));
     child.stdin.on('error', () => readerFailed(state));
     child.stdout.on('data', (chunk) => {
       if (state.dead) return;
-      state.buffer = Buffer.concat([state.buffer, chunk]);
-      parse(state);
+      if (!frames.push(chunk)) readerFailed(state);
     });
     // The reader never keeps the Console alive: a waiting read holds its own timer.
     child.unref();
