@@ -26,6 +26,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import console_api as api  # noqa: E402
 import console_api_watch as watch  # noqa: E402
+import console_watch_sources as sources  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("console_api_test_helpers", HERE / "console_api_test.py")
 _helpers = importlib.util.module_from_spec(_spec)
@@ -448,6 +449,66 @@ sources = watch.Sources(records=records, classify=classify, latest_signal=lambda
                         known_panes=lambda recs: sorted(watch.record_panes(recs)))
 sys.exit(watch.run(api, sources))
 '''
+
+
+class WatchSourcesSmallTests(unittest.TestCase):
+    """The input reads extracted to console_watch_sources (TASK-AJO-001)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_watch_reexports_the_same_functions(self):
+        self.assertIs(watch.stat_fingerprint, sources.stat_fingerprint)
+        self.assertIs(watch.record_panes, sources.record_panes)
+
+    def test_fingerprint_keeps_sizes_and_skips_closed_malformed_records(self):
+        (self.dir / "a.json").write_text("{}")
+        (self.dir / "b.json").write_text("{}")
+        (self.dir / "a.events.jsonl").write_text("xyz")
+        recs = [record("a"), record("b", state="stopped"), "junk", {"name": 3}, {"state": "running"}]
+        fp = sources.stat_fingerprint(self.dir, lambda n: self.dir / f"{n}.events.jsonl", recs)
+        self.assertEqual(fp[("record", "a.json")][0], 2)
+        self.assertIn(("record", "b.json"), fp)
+        self.assertEqual(fp[("events", "a")][0], 3)
+        self.assertEqual(sorted(k for k in fp if k[0] == "events"), [("events", "a")])
+
+    def test_fingerprint_missing_events_and_path_errors_are_none(self):
+        def events(name):
+            if name == "bad":
+                raise ValueError("unsafe name")
+            return self.dir / f"{name}.events.jsonl"
+        fp = sources.stat_fingerprint(self.dir, events, [record("gone"), record("bad")])
+        self.assertEqual(fp, {("events", "gone"): None, ("events", "bad"): None})
+
+    def test_fingerprint_record_stat_failure_is_skipped(self):
+        (self.dir / "a.json").write_text("{}")
+        (self.dir / "b.json").write_text("{}")
+        real = os.stat
+
+        def stat_fn(path):
+            if Path(path).name == "a.json":
+                raise OSError("vanished")
+            return real(path)
+        fp = sources.stat_fingerprint(self.dir, lambda n: self.dir / n, [], stat_fn=stat_fn)
+        self.assertEqual(list(fp), [("record", "b.json")])
+
+    def test_fingerprint_missing_records_dir_is_empty(self):
+        self.assertEqual(sources.stat_fingerprint(self.dir / "nope", lambda n: self.dir / n, []), {})
+
+    def test_record_panes_shared_pane_and_filters(self):
+        other = record("x", pane="p1")
+        other["backend_ref"]["herdr_session"] = "other"
+        no_session = record("y", pane="p2")
+        del no_session["backend_ref"]["herdr_session"]
+        tmux = record("z", pane="p3")
+        tmux["backend"] = "tmux"
+        recs = [record("a", pane="p1"), record("b", pane="p1"), record("c", pane="p4", state="stopped"),
+                record("d"), other, no_session, tmux,
+                {"name": "e", "backend": "herdr", "state": "running", "backend_ref": {"pane_id": 7}}]
+        self.assertEqual(sources.record_panes(recs), {"p1": {"a", "b", "x"}, "p2": {"y"}})
+        self.assertEqual(sources.record_panes(recs, "t"), {"p1": {"a", "b"}, "p2": {"y"}})
+        self.assertEqual(sources.record_panes(recs, "other"), {"p1": {"x"}, "p2": {"y"}})
 
 
 class LivenessPerRebuildTests(unittest.TestCase):

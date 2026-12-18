@@ -25,7 +25,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
 import re
 import select
 import signal
@@ -33,8 +32,8 @@ import sys
 import time
 from typing import Any, Callable
 
-from console_api import record_open
 from console_watch_diff import canonical, flatten, watch_changes
+from console_watch_sources import record_panes, stat_fingerprint  # noqa: F401  (re-exported)
 from console_watch_transport import (  # noqa: F401  (re-exported seams)
     MAX_FRAME, HerdrEventStream, HerdrUnavailable, StreamLost, SubscriptionRejected,
     check_socket, event_name, frame_pane,
@@ -78,46 +77,6 @@ class Sources:
     # Told that a rebuild starts, so the wiring can read session liveness once
     # per rebuild instead of once per classified session (TASK-AIN-001).
     rebuild_started: Callable[[], None] = lambda: None
-
-
-def stat_fingerprint(records_dir: Path, events_path: Callable[[str], Path],
-                     records: list[dict[str, Any]], *, stat_fn=os.stat) -> dict[Any, Any]:
-    """Size and mtime of every record file and of each active session's events file."""
-    result: dict[Any, Any] = {}
-    try:
-        paths = sorted(Path(records_dir).glob("*.json"))
-    except OSError:
-        paths = []
-    for path in paths:
-        try:
-            info = stat_fn(path)
-            result[("record", path.name)] = (info.st_size, info.st_mtime_ns)
-        except OSError:
-            continue
-    for rec in records:
-        name = rec.get("name") if isinstance(rec, dict) else None
-        if not isinstance(name, str) or not record_open(rec):
-            continue
-        try:
-            info = stat_fn(events_path(name))
-            result[("events", name)] = (info.st_size, info.st_mtime_ns)
-        except (OSError, ValueError, RuntimeError):
-            result[("events", name)] = None
-    return result
-
-
-def record_panes(records: list[dict[str, Any]], herdr_session: str | None = None) -> dict[str, set[str]]:
-    """pane id -> names of the active herdr sessions that own it."""
-    panes: dict[str, set[str]] = {}
-    for rec in records:
-        ref = rec.get("backend_ref") if isinstance(rec, dict) else None
-        if (rec.get("backend") != "herdr" or not record_open(rec)
-                or not isinstance(ref, dict) or not isinstance(ref.get("pane_id"), str)):
-            continue
-        if herdr_session and ref.get("herdr_session", herdr_session) != herdr_session:
-            continue
-        panes.setdefault(ref["pane_id"], set()).add(rec["name"])
-    return panes
 
 
 def _stamp(now: datetime) -> str:
