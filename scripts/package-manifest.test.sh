@@ -84,11 +84,11 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
   }
 }
-// The Console ships as one directory; its reader client and the reader's frame decoder must both
-// be in the pack (architecture-improvements-31).
-for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-envelope.js']) {
+// The Console ships as one directory; its reader client, the reader lifecycle and the frame decoder must all
+// be in the pack (architecture-improvements-31, -36).
+for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js']) {
   if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
-    throw new Error(`${module} (the Console reader client and its framing) must ship with init and update`);
+    throw new Error(`${module} (the Console reader client, its lifecycle and its framing) must ship with init and update`);
   }
 }
 if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
