@@ -38,6 +38,7 @@ module.exports = {
     'scripts/lib/console_ticket_evidence.py',
     'scripts/lib/console_api_evidence.py',
     'scripts/lib/console_api_attention.py',
+    'scripts/lib/console_attention_sessions.py',
     'scripts/lib/console_api_delivery.py',
     'scripts/lib/console_api_discoveries.py',
     'scripts/lib/console_api_graph.py',
