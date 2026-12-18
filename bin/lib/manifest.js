@@ -24,6 +24,7 @@ module.exports = {
     'scripts/lib/console_api.py',
     'scripts/lib/console_api_watch.py',
     'scripts/lib/console_watch_transport.py',
+    'scripts/lib/console_watch_diff.py',
     'scripts/lib/console_api_detail.py',
     'scripts/lib/console_api_routing.py',
     'scripts/lib/console_api_capabilities.py',
