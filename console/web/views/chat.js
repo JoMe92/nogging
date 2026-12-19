@@ -252,7 +252,7 @@ function renderConversation(container, name) {
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
     // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
     const capture = captureButton('chat-capture');
-    capture.addEventListener('click', () => openQuickCapture(capture));
+    capture.addEventListener('click', () => { more.open = false; openQuickCapture(capture); });
     const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, capture, more, status);
     /** The agent's name: its role and runtime once the session list or the read names them. */
     const nameAgent = (identity) => {
