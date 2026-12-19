@@ -14,11 +14,12 @@ import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
-import { prefillFor } from '../chat-prefill.js';
+import { leavePrefill, prefillFor } from '../chat-prefill.js';
 import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
+import { sessionState } from '../format.js';
 import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
@@ -214,6 +215,31 @@ export function pinnedCards(name, { feed = searchFeed, attention = attentionFeed
   };
 }
 
+/**
+ * TASK-CFT-003: true when a successful sessions read shows conversation `name`'s session as ended or
+ * does not list it; false for a failed read (`data` null), so the server's refusal stays the authority.
+ */
+export function notRunning(data, name) {
+  if (!data || typeof data !== 'object' || !data.groups || typeof data.groups !== 'object') return false;
+  const session = findSession(data, name);
+  return !session || sessionState(session) === 'ended';
+}
+
+/** The fallback's prefill: "Zu <Rolle> <Name> (Ticket <bead>): ", never sent by itself. */
+export function askReference(role, session, name) {
+  const bead = [session?.bead_id, session?.planning_id].find((value) => typeof value === 'string' && value);
+  return message('reply.askReference', { role: roleLabel(role), name, ticket: bead ? message('reply.askTicket', { bead }) : '' });
+}
+
+/** The owner's drafts for the switcher, or null on a device that is not enrolled. */
+async function ownerDrafts() {
+  const api = plannerClient((url, init) => globalThis.fetch(url, init));
+  const me = await api.owner();
+  if (!(me?.ok && me.body?.enrolled === true)) return null;
+  const list = await api.list();
+  return list?.ok && Array.isArray(list.body?.drafts) ? list.body.drafts : [];
+}
+
 /** One conversation: its header, transcript panel, reply dock and polling. */
 function renderConversation(container, name) {
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
@@ -229,10 +255,11 @@ function renderConversation(container, name) {
         .then(async (response) => (response.ok ? (await response.json())?.data ?? null : null));
       return sessionsRead;
     };
+    // TASK-CFT-003: the title opens the switcher sheet; the owner's drafts are read when it first opens.
     const switcher = createChatSwitcher({ current: name,
-      compact: true,
       unread: chatUnread,
       sessions: () => readSessions(),
+      drafts: () => ownerDrafts(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CPY-003: one header row on every width: back, the agent's name and one status dot whose
     // state is its accessible name. The selector, Zum Anfang (panel.jumps, once a transcript loads),
@@ -242,31 +269,44 @@ function renderConversation(container, name) {
     const jumpSlot = el('div', { class: 'chat-jump-slot' });
     const back = el('a', { class: 'chat-back', href: chatBackHref(), 'aria-label': message('chat.backLabel'), title: message('chat.backLabel') }, '←');
     const agentLabel = el('span', { class: 'chat-agent-name' }, name);
+    const titleButton = el('button', { type: 'button', class: 'chat-title', 'aria-haspopup': 'dialog',
+      'aria-label': message('chat.switcher.open', { label: name }) }, agentLabel);
+    titleButton.addEventListener('click', () => { more.open = false; void switcher.show(titleButton); });
     const dot = el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': message('chat.stateLabel', { state: message('chat.state.loading') }) });
     const state = el('span', { class: 'chat-state', 'data-state': 'loading' }, dot);
     const more = el('details', { class: 'chat-more' },
       el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
-      el('div', { class: 'chat-more-menu' }, switcher.node, jumpSlot, detailsLink));
+      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink));
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
     // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
     const capture = captureButton('chat-capture');
     capture.addEventListener('click', () => { more.open = false; openQuickCapture(capture); });
-    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, capture, more, status);
+    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, titleButton), state, capture, more, status);
     /** The agent's name: its role and runtime once the session list or the read names them. */
     const nameAgent = (identity) => {
       const choice = switcher.choices.find((item) => item.name === name);
       // A recorded identity without a role is an orchestrator conversation, as in replyAllowed().
       const role = choice?.role ?? identity?.role ?? (identity ? 'orchestrator' : undefined);
       const agent = choice?.agent ?? identity?.agent;
-      if (role || agent) agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
+      if (role || agent) {
+        agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
+        titleButton.setAttribute('aria-label', message('chat.switcher.open', { label: agentLabel.textContent }));
+      }
+    };
+    /** TASK-CFT-003: the composer's target, "an <Rolle> · <Titel>", from the heading's identity and the session record. */
+    const targetRole = () => switcher.choices.find((item) => item.name === name)?.role ?? identity?.role ?? (identity ? 'orchestrator' : undefined);
+    const targetText = () => {
+      const record = sessionSeen ?? {};
+      const title = [record.bead_id, record.planning_id].find((value) => typeof value === 'string' && value) ?? name;
+      return message('reply.targetLabel', { role: roleLabel(targetRole()), title });
     };
     switcher.ready?.then(() => { if (!closed) nameAgent(null); });
     // TASK-CFT-002 (Decision 4): the agent strip sits directly above the composer and opens the agent
     // sheet; links only. CSS hides it while the shell reports the keyboard open.
     const sheet = createAgentSheet();
     const strip = agentStrip({ sheet });
-    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, sheet.node);
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, sheet.node, switcher.node);
     container.append(view);
     const stopFullScreen = fullScreen(container, view);
     let closed = false;
@@ -279,6 +319,7 @@ function renderConversation(container, name) {
     // stream); the working line only takes it when the conversation itself refreshes.
     const working = createWorkingLine();
     let sessionSeen = null;
+    let renameTarget = () => {};
     const noteSession = (data) => { if (data) sessionSeen = findSession(data, name); };
     const showWorking = () => {
       if (closed) return;
@@ -486,12 +527,22 @@ function renderConversation(container, name) {
         void refreshQuestion();
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void recoverGap();
+        // TASK-CFT-003: a Planner's or Lead's conversation whose session the sessions read shows ended
+        // or absent sends nothing; a failed read leaves the server's refusal as the only check.
+        const listed = await readSessions().catch(() => null);
+        if (closed) return;
+        noteSession(listed);
         clear(dock);
         dock.appendChild(strip.node);
         if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
-        else {
+        else if (targetRole() !== 'orchestrator' && notRunning(listed, name)) {
+          dock.appendChild(inactiveComposer({ reason: message('reply.notRunning'), onFallback: () => {
+            leavePrefill(askReference(targetRole(), sessionSeen, name));
+            if (!closed) window.location.hash = '#/chat';
+          } }));
+        } else {
           const own = panel;
-          const reply = createReplyFlow({ target: name, identity, deps: {
+          const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
             // TASK-CST-002: only the orchestrator's composer takes the one-shot prefill, as text.
@@ -504,6 +555,7 @@ function renderConversation(container, name) {
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),
           } });
           dock.appendChild(reply.node);
+          renameTarget = () => reply.setTarget(targetText());
           // TASK-CERCHAT-002: a Console update waits for this composer's draft and send or dictation.
           releaseReload?.();
           releaseReload = holdReload(() => reply.busy);
@@ -541,7 +593,7 @@ function renderConversation(container, name) {
     live?.start();
     // After the transcript read has started, so the conversation never waits for the strip.
     readSessions()
-      .then((data) => { noteSession(data); if (panel) showWorking(); if (!closed && data) strip.update(data); })
+      .then((data) => { noteSession(data); renameTarget(); if (panel) showWorking(); if (!closed && data) strip.update(data); })
       .catch(() => { /* without the read the strip says that none works */ });
 }
 
