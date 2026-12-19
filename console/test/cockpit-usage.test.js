@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { COCKPIT_PAGES, parseRoute } from '../web/router.js';
+import { parseRoute } from '../web/router.js';
 import { createUsageFeed } from '../web/usage-feed.js';
 import { harnessViews, tokenRows, tokenText, topBeadRows, untilText, USAGE_POLL_MS, windowView } from '../web/usage-model.js';
 import { createConsoleServer } from '../server/server.js';
@@ -19,7 +19,8 @@ import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.j
 
 globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
-const { usageNodes, cockpitMenu } = await import('../web/views/cockpit.js');
+const { usageNodes } = await import('../web/views/cockpit.js');
+const { deliveryTabs } = await import('../web/views/delivery.js');
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
 const example = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'usage.json'), 'utf8'));
@@ -28,11 +29,13 @@ const harness = (data, name) => data.quota.harnesses.find((h) => h.harness === n
 
 // ---- the route and the submenu ---------------------------------------------------------------
 
-test('Usage is a sub-page of the Cockpit with its submenu entry', () => {
-  assert.deepEqual(parseRoute('#/cockpit/usage'), { view: 'cockpit', params: { page: 'usage' } });
-  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.href), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/usage', '#/cockpit/release']);
-  const links = findAll(cockpitMenu('usage'), (n) => n.tag === 'a');
-  assert.deepEqual(links.map((n) => [textOf(n), n.getAttribute('aria-current')]), [['Heute', null], ['Auslieferung', null], ['Erkenntnisse', null], ['Nutzung', 'page'], ['Veröffentlichung', null]]);
+test('Verbrauch is a tab of Mehr › Lieferung & Verbrauch, and the tabs keep range and grouping', () => {
+  assert.deepEqual(parseRoute('#/more/usage?range=90d&group=week'), { view: 'delivery', params: { page: 'usage', range: '90d', group: 'week' } });
+  const links = findAll(deliveryTabs('usage', '90d', 'week'), (n) => n.tag === 'a');
+  assert.deepEqual(links.map((n) => [textOf(n), n.getAttribute('href'), n.getAttribute('aria-current')]), [
+    ['Lieferung', '#/more/delivery?range=90d&group=week', null], ['Verbrauch', '#/more/usage?range=90d&group=week', 'page'],
+    ['Release', '#/more/release', null], ['Zustand', '#/more/health', null]]);
+  for (const link of links) assert.doesNotMatch(link.getAttribute('href'), /^#\/(cockpit|dashboard)/, 'no tab links a former address');
   assert.equal(parseRoute('#/cockpit/usage/x').view, 'not-found');
 });
 
@@ -115,7 +118,7 @@ test('Tokens are tables per runtime and model, and the top Beads link to their t
   const nodes = usageNodes(state(data), NOW);
   assert.equal(findAll(nodes, (n) => n.tag === 'table').length, 3, 'today, 7 days, top Beads');
   assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')),
-    ['#/ticket/SPEC-ab12', '#/ticket/SPEC-cd34', '#/dashboard/usage?range=30d&group=day']);
+    ['#/ticket/SPEC-ab12', '#/ticket/SPEC-cd34']);
   assert.match(textOf(nodes), /ein Plus bedeutet mindestens diesen Wert/);
   assert.match(textOf(nodes), /docs\/usage-limits\.md und docs\/token-usage\.md/);
 });
@@ -151,7 +154,7 @@ test('Markup stays text and a hostile Bead id leaves no link', () => {
   assert.equal(findAll(nodes, (n) => ['img', 'script', 'b'].includes(n.tag)).length, 0);
   assert.match(textOf(nodes), /<img src=x onerror=alert\(1\)>/);
   assert.deepEqual(findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href')),
-    ['#/ticket/SPEC-cd34', '#/dashboard/usage?range=30d&group=day']);
+    ['#/ticket/SPEC-cd34']);
   assert.equal(topBeadRows(data)[0].href, null);
 });
 

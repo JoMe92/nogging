@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { COCKPIT_PAGES, parseRoute } from '../web/router.js';
+import { parseRoute } from '../web/router.js';
 import { acceptanceRows, changelogLines, checks, summaryText, tally } from '../web/release-model.js';
 import { createReleaseFeed } from '../web/release-feed.js';
 import { createReleaseSource } from '../server/tickets-source.js';
@@ -20,7 +20,7 @@ import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.j
 
 globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
-const { cockpitMenu } = await import('../web/views/cockpit.js');
+const { deliveryTabs } = await import('../web/views/delivery.js');
 const { releaseNodes } = await import('../web/views/cockpit-release.js');
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
@@ -35,11 +35,12 @@ const levels = (data) => Object.fromEntries(checks(data, NOW).map((check) => [ch
 
 // ---- routing --------------------------------------------------------------------------------
 
-test('Release is a landed sub-page of the Cockpit', () => {
-  assert.deepEqual(COCKPIT_PAGES.find((entry) => entry.page === 'release'), { page: 'release', label: 'Release', href: '#/cockpit/release' });
-  assert.deepEqual(parseRoute('#/cockpit/release'), { view: 'cockpit', params: { page: 'release' } });
-  const current = findAll(cockpitMenu('release'), (n) => n.tag === 'a').filter((link) => link.getAttribute('aria-current') === 'page');
-  assert.deepEqual(current.map(textOf), ['Veröffentlichung']);
+test('Release is a tab of Mehr › Lieferung & Verbrauch, and the old address redirects', () => {
+  assert.deepEqual(parseRoute('#/more/release'), { view: 'delivery', params: { page: 'release', range: '30d', group: 'day' } });
+  assert.deepEqual(parseRoute('#/cockpit/release'), { view: 'redirect', params: { to: '#/more/release' } });
+  const current = findAll(deliveryTabs('release', '30d', 'day'), (n) => n.tag === 'a').filter((link) => link.getAttribute('aria-current') === 'page');
+  assert.deepEqual(current.map(textOf), ['Release']);
+  assert.deepEqual(current.map((link) => link.getAttribute('href')), ['#/more/release']);
   for (const hash of ['#/cockpit/release/x', '#/cockpit/Release']) assert.equal(parseRoute(hash).view, 'not-found', hash);
 });
 

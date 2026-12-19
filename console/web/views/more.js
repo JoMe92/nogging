@@ -9,16 +9,13 @@ import { message } from '../messages.js';
 import { guideNodes } from '../onboarding.js';
 import { nextTheme, setTheme, storedTheme } from '../theme.js';
 
-/**
- * The groups of Mehr, in order. Until Lieferung & Verbrauch and Funde have their own pages
- * (TASK-CFS-002) they link the Cockpit and Dashboard pages that hold that content today.
- */
+/** The groups of Mehr, in order: Lieferung & Verbrauch has a link per tab, Funde its own page. */
 export const MORE_GROUPS = Object.freeze([
   Object.freeze({ id: 'delivery', title: 'more.delivery', links: Object.freeze([
-    { label: 'more.delivery.delivery', href: '#/cockpit/delivery' },
-    { label: 'more.delivery.usage', href: '#/cockpit/usage' },
-    { label: 'more.delivery.release', href: '#/cockpit/release' },
-    { label: 'more.delivery.history', href: '#/dashboard' },
+    { label: 'more.delivery.delivery', href: '#/more/delivery' },
+    { label: 'more.delivery.usage', href: '#/more/usage' },
+    { label: 'more.delivery.release', href: '#/more/release' },
+    { label: 'more.delivery.health', href: '#/more/health' },
   ]) }),
   Object.freeze({ id: 'order', title: 'more.order', links: Object.freeze([
     { label: 'more.order.queue', href: '#/queue' },
@@ -26,7 +23,7 @@ export const MORE_GROUPS = Object.freeze([
     { label: 'more.order.automation', href: '#/automation' },
     { label: 'more.order.graph', href: '#/graph' },
   ]) }),
-  Object.freeze({ id: 'findings', title: 'more.findings', links: Object.freeze([{ label: 'more.findings', href: '#/cockpit/discoveries' }]) }),
+  Object.freeze({ id: 'findings', title: 'more.findings', links: Object.freeze([{ label: 'more.findings', href: '#/more/discoveries' }]) }),
   Object.freeze({ id: 'settings', title: 'nav.settings', links: Object.freeze([{ label: 'nav.settings', href: '#/settings' }]) }),
   Object.freeze({ id: 'devices', title: 'nav.devices', links: Object.freeze([{ label: 'nav.devices', href: '#/devices' }]) }),
 ]);

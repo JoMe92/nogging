@@ -23,14 +23,16 @@ const cleanups = [];
 after(async () => { for (const close of cleanups) await close(); });
 
 test('Dashboard navigation and range survive reload, and offer no 7-day range', () => {
-  assert.deepEqual(parseRoute('#/dashboard?range=90d&group=week'), { view: 'dashboard', params: { page: 'work', range: '90d', group: 'week' } });
-  assert.deepEqual(parseRoute('#/dashboard/usage?range=all&group=day'), { view: 'dashboard', params: { page: 'usage', range: 'all', group: 'day' } });
-  assert.deepEqual(parseRoute('#/dashboard?range=7d&group=day').params, { page: 'work', range: '30d', group: 'day' });
+  // TASK-CFS-002: the history lives under "Verlauf" on Lieferung and Verbrauch.
+  assert.deepEqual(parseRoute('#/more/delivery?range=90d&group=week'), { view: 'delivery', params: { page: 'delivery', range: '90d', group: 'week' } });
+  assert.deepEqual(parseRoute('#/more/usage?range=all&group=day'), { view: 'delivery', params: { page: 'usage', range: 'all', group: 'day' } });
+  assert.deepEqual(parseRoute('#/more/delivery?range=7d&group=day').params, { page: 'delivery', range: '30d', group: 'day' });
   assert.equal(parseRoute('#/dashboard/unknown').view, 'not-found');
-  assert.equal(sectionOf(parseRoute('#/dashboard?range=30d&group=day')), 'more');
+  assert.equal(sectionOf(parseRoute('#/more/delivery?range=30d&group=day')), 'more');
   assert.deepEqual(['30d', '90d', 'all'].map((range) => dashboardHref(range, 'day')), [
-    '#/dashboard?range=30d&group=day', '#/dashboard?range=90d&group=day', '#/dashboard?range=all&group=day',
+    '#/more/delivery?range=30d&group=day', '#/more/delivery?range=90d&group=day', '#/more/delivery?range=all&group=day',
   ]);
+  assert.equal(dashboardHref('90d', 'week', 'usage'), '#/more/usage?range=90d&group=week');
   assert.ok(!dashboardNodes({ reply: { data: example.data }, loaded: true }, { range: '30d', group: 'day' })
     .some((node) => textOf(node).includes('7 days')));
 });
@@ -53,7 +55,7 @@ test('weekly activity keeps UTC weeks and source gaps', () => {
   assert.match(textOf(work), /Testläufe pro Woche/);
 });
 
-test('Usage history shows partial commit counts and links back from current pages', () => {
+test('Usage history shows partial commit counts, and no page links in a circle', () => {
   const data = structuredClone(example.data);
   data.usage_history = {
     state: 'partial', sources: { sessions: { state: 'fresh', as_of: '2026-12-14T12:00:00Z' },
@@ -69,11 +71,10 @@ test('Usage history shows partial commit counts and links back from current page
   const history = dashboardNodes({ reply: { data, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, { page: 'usage' });
   assert.match(textOf(history), /1,200 von 3,400 Commits gezählt/);
   assert.match(textOf(history), /Kein Lauf/);
-  assert.ok(findAll(history, (node) => node.tag === 'a').some((node) => node.getAttribute('href') === '#/cockpit/usage'));
   const usage = usageNodes({ reply: { data: { quota: {}, tokens: {} }, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, Date.now());
   const delivery = deliveryNodes({ reply: { data: { sections: {} }, fetched_at: '2026-12-14T12:00:00Z' }, loaded: true }, Date.now());
-  for (const nodes of [usage, delivery]) assert.ok(findAll(nodes, (node) => node.tag === 'a')
-    .some((node) => node.getAttribute('href') === '#/dashboard/usage?range=30d&group=day'));
+  for (const nodes of [history, usage, delivery]) assert.ok(!findAll(nodes, (node) => node.tag === 'a')
+    .some((node) => /^#\/(cockpit|dashboard)/.test(node.getAttribute('href'))), 'present and history share a tab');
 });
 
 test('a host without session records keeps the other history panels available', () => {
