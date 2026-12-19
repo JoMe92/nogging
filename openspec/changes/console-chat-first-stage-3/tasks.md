@@ -51,7 +51,7 @@
 
 ## 5. The chat-first planner draft
 
-- [ ] TASK-CFT-005 [standard] [~400 loc] A planner draft opens on its chat; Plan and Quellen open as sheets over it, the interview offers chips in the chat, and lifetime, export and retention sit under ⋯, with no control lost.
+- [x] TASK-CFT-005 [standard] [~400 loc] A planner draft opens on its chat; Plan and Quellen open as sheets over it, the interview offers chips in the chat, and lifetime, export and retention sit under ⋯, with no control lost.
   Scope: design Decision 7 (concept slice 19).
   The three panes stay mounted. Plan and Quellen show as sheets opened from a row under the chat, so the chat's unsent text, a streaming answer and the plan's state survive.
   The interview's answers are chips in the chat pane. Rename stays visible. Archive, lifetime, export, deletion preview and retention move under the draft's ⋯. Übergeben stays in the Plan sheet with its preview and confirmation.

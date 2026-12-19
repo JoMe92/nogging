@@ -30,8 +30,29 @@
 .planner-chooser, .planner-range { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
 .planner-chooser .ds-field, .planner-range .ds-field { flex: 1 1 12rem; min-width: 0; }
 .planner-workspace { display: grid; gap: var(--space-3); min-width: 0; }
-.planner-tabs { display: flex; gap: var(--space-2); border-bottom: 1px solid var(--border); }
-.planner-tabs [role="tab"][aria-selected="true"] { border-bottom: 2px solid var(--accent); }
+/* TASK-CFT-005: the draft opens on its chat; Plan and Quellen are sheets over it, opened from a row
+   under the chat. The interview's answers are chips above the composer; lifetime sits under ⋯. */
+.planner-sheet-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.planner-sheet-open, .planner-sheet-close, .planner-chip { display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); max-width: 100%; }
+.planner-chip { border-radius: var(--radius-pill); white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.planner-chat-chips:empty { display: none; }
+.planner-interview { display: grid; gap: var(--space-2); min-width: 0; }
+.planner-interview-title { margin: 0; font-size: var(--type-2); }
+.planner-interview-prompts { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.planner-interview-prompts p { flex: 1 1 100%; margin: 0; }
+.planner-sheet { position: fixed; inset: 0; z-index: calc(var(--z-drawer) + 10); display: flex; align-items: flex-end; justify-content: center; background: var(--shadow); }
+.planner-sheet[hidden] { display: none; }
+.planner-sheet-panel { box-sizing: border-box; width: 100%; max-width: 48rem; max-height: 100%; overflow-x: hidden; overflow-y: auto; padding: var(--space-4);
+  border-radius: var(--radius) var(--radius) 0 0; background: var(--surface); color: var(--text); }
+.planner-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.planner-sheet-head h2 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.planner-more { position: relative; flex: 0 0 auto; }
+.planner-more-toggle { display: inline-grid; place-items: center; min-width: var(--target); min-height: var(--target); cursor: pointer; list-style: none; font-size: var(--type-3); border-radius: var(--radius); }
+.planner-more-toggle::-webkit-details-marker { display: none; }
+.planner-more-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.planner-more-menu { position: absolute; inset-inline-end: 0; inset-block-start: 100%; z-index: var(--z-bar); display: grid; gap: var(--space-2);
+  width: min(28rem, calc(100vw - 2 * var(--space-3))); max-height: 70vh; overflow-x: hidden; overflow-y: auto; box-sizing: border-box; padding: var(--space-2);
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--elevation-1); }
 .planner-pane { min-width: 0; }
 .planner-plan-editor { display: grid; gap: var(--space-3); }
 .planner-plan-editor .ds-field { min-width: 0; }

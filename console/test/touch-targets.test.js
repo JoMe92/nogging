@@ -160,3 +160,17 @@ test('the four phone bar entries, the Arbeit segments, the Mehr links and the Ne
   assert.equal(at('.new-idea textarea', 'max-width'), '100%', 'the idea field never widens the page');
   assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'the two choices are shared buttons');
 });
+
+test('TASK-CFT-005: the planner sheets, chips and ⋯ have 44 px targets and no horizontal scroll at 320 px', () => {
+  const at = rulesAt(320, ...SHARED, 'views/planner.css');
+  for (const selector of ['.planner-sheet-open', '.planner-sheet-close', '.planner-chip']) assertTarget(at, selector);
+  assert.equal(at('.planner-more-toggle', 'min-height'), 'var(--target)');
+  assert.equal(at('.planner-more-toggle', 'min-width'), 'var(--target)');
+  assert.equal(at('.planner-sheet-panel', 'overflow-x'), 'hidden', 'a sheet never scrolls sideways');
+  assert.equal(at('.planner-sheet-panel', 'width'), '100%');
+  assert.equal(at('.planner-sheet-panel', 'box-sizing'), 'border-box');
+  assert.equal(at('.planner-more-menu', 'overflow-x'), 'hidden', 'the ⋯ menu never scrolls sideways');
+  assert.match(at('.planner-more-menu', 'width') ?? '', /100vw/, 'the ⋯ menu fits the viewport');
+  assert.equal(at('.planner-chip', 'max-width'), '100%', 'a long chip wraps');
+  assert.equal(at('.planner-sheet-row', 'flex-wrap'), 'wrap');
+});
