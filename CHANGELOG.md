@@ -9,6 +9,15 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.52.0] - 2026-12-19
+
+### Added
+
+- Arbeit › Agenten lists the agents as rows, and an agent strip with a sheet sits above the chat composer; Fähigkeiten moved to Einstellungen. (CFT-002)
+- A chat switcher sheet picks a named target; a target that is not running falls back without sending anything. (CFT-003)
+- The ticket page is segmented into Überblick, Plan, Änderungen, Nachweise and Details, with "Mit dem Agenten sprechen". (CFT-004)
+- A desktop layout from 1024 px adds a side panel, and from 1440 px a ticket opens as a pair. (CFT-006)
+
 ## [3.51.0] - 2026-12-19
 
 ### Fixed
