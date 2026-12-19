@@ -2428,7 +2428,7 @@ anyone.
 
 ### Planner draft
 
-`#/planner/<id>` opens on its chat (TASK-CFT-005). In this order the page shows the draft heading
+`#/planner/<id>` opens on its chat. In this order the page shows the draft heading
 with **⋯**, the visible **Rename** form, the planning chat with the guided questions as chips above
 the composer, and a row with **Plan** and **Quellen**.
 

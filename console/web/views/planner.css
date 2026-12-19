@@ -34,7 +34,7 @@
    under the chat. The interview's answers are chips above the composer; lifetime sits under ⋯. */
 .planner-sheet-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .planner-sheet-open, .planner-sheet-close, .planner-chip { display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); max-width: 100%; }
-.planner-chip { border-radius: 999px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.planner-chip { border-radius: var(--radius-pill); white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .planner-chat-chips:empty { display: none; }
 .planner-interview { display: grid; gap: var(--space-2); min-width: 0; }
 .planner-interview-title { margin: 0; font-size: var(--type-2); }
