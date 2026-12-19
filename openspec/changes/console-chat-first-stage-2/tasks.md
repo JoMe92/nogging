@@ -13,7 +13,7 @@
 
 ## 2. Review card and chat prefill
 
-- [ ] TASK-CST-002 [standard] [security] [~350 loc: below the range on purpose; accept and reject posted from a new place, kept apart so the allow-list and body check is reviewed alone] A result in review is judged on its Wartet card, and a merge hint only prefills the orchestrator's composer.
+- [x] TASK-CST-002 [standard] [security] [~350 loc: below the range on purpose; accept and reject posted from a new place, kept apart so the allow-list and body check is reviewed alone] A result in review is judged on its Wartet card, and a merge hint only prefills the orchestrator's composer.
   Scope: design Decisions 3 and 5 (concept slice 9).
   Review card: a new card module on a review-stage Wartet row shows each Bead's PR, CI and test proof (no line counts), with Prüfen (the ticket's changes), Annehmen and Zurückgeben…. Accept and reject reuse the ticket page's confirmation and body builders. Reject posts the note only, stays disabled until the note rules pass, reuses its key for the same note, and offers no send-back. After a reject, the card links the ticket.
   Merge hint: "Zusammenführen: PR #n auf GitHub, oder den Orchestrator fragen". "Orchestrator fragen" uses a new one-shot prefill module that the orchestrator composer takes once as the field's value. The prefill is cleaned, at most 2000 characters, dropped after two minutes, and never replaces typed text, which gets a "Vorschlag einfügen" tap instead. The chat send rules stay unchanged.
