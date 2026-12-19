@@ -721,7 +721,8 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
   const none = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
   try {
     assert.deepEqual(none.states(), ['none']);
-    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled')).length, 0, 'nothing to retry, nothing is started');
+    // TASK-CST-003: the header's "+" only opens the capture sheet; it starts nothing.
+    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)).length, 0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
 
@@ -1538,7 +1539,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.equal(findAll(run.container, hasCls('chat-boundary')).length, 0, 'no first/latest summary card');
       assert.doesNotMatch(textOf(run.container), /Erste Nachricht|Nur lesbares Transkript/);
       const body = findAll(view, hasCls('chat-body'))[0];
-      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-working-slot', 'chat-dock'], 'transcript, its working line (TASK-CX4-004), then the docked composer');
+      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-working-slot', 'chat-pinned', 'chat-dock'], 'transcript, its working line (TASK-CX4-004), the pinned cards (TASK-CST-001), then the docked composer');
       const panel = body.children[0];
       const paneWrap = panel.children.at(-1);
       assert.ok(paneWrap.className.includes('chat-pane-wrap') && paneWrap.children.includes(run.pane), 'the pane is the last, expanding region of the transcript');
@@ -2933,8 +2934,8 @@ test('TASK-CPY-003: the header holds back, the agent name and one dot; the menu 
   try {
     await run.settle();
     const header = findAll(run.container, hasCls('chat-header'))[0];
-    assert.deepEqual(header.children.map((n) => String(n.className)), ['chat-back', 'chat-heading', 'chat-state', 'chat-more', 'chat-status'],
-      'back, name, dot, overflow and the hidden live sentence; nothing else');
+    assert.deepEqual(header.children.map((n) => String(n.className)), ['chat-back', 'chat-heading', 'chat-state', 'capture-open chat-capture', 'chat-more', 'chat-status'],
+      'back, name, dot, the "+" of TASK-CST-003, overflow and the hidden live sentence; nothing else');
     assert.equal(findAll(header, hasCls('chat-back'))[0].getAttribute('aria-label'), 'Zurück');
     assert.equal(textOf(findAll(header, hasCls('chat-heading'))[0]), 'Orchestrator · Claude', 'role and runtime');
     const menu = findAll(header, hasCls('chat-more-menu'))[0];
@@ -4016,4 +4017,124 @@ test('#/ and #/chat open the orchestrator conversation with its composer', async
   } finally {
     run.restore();
   }
+});
+
+// ---- pinned cards (console-chat-first-stage-2 TASK-CST-001) ---------------------------------------
+
+test('an answerable Lead\'s conversation pins the card above the composer, and a terminal dialog keeps its line', async () => {
+  const { pinnedCards } = await import('../web/views/chat.js');
+  const { createSearchFeed } = await import('../web/pi-search-approvals.js');
+  const { createDraftStore, createQuestionSlots } = await import('../web/question-card.js');
+  const { createAttentionFeed } = await import('../web/attention-feed.js');
+  const name = 'sf-lead-spec-a-20261211t090000-aa11';
+  const blocked = { kind: 'session-blocked', level: 'act', group: 'decision', ref: name, since: '2026-12-11T09:00:00Z', title: 'blocked (SPEC-a)',
+    target: { kind: 'console', href: `#/session/${name}` }, observation: 'x', affected: [{ label: 'SPEC-a' }] };
+  let items = [blocked];
+  const attention = createAttentionFeed({ read: async () => ({ body: { data: { items, sections: {} } } }), timers: { setTimeout: () => 1, clearTimeout: () => {} }, isVisible: () => true });
+  let answerable = true;
+  const slots = createQuestionSlots({ drafts: createDraftStore(), run: async () => ({ state: 'cancelled' }), randomUUID: () => 'k',
+    read: async (session) => ({ data: { session, instance: 'i', bead: 'SPEC-a', task: 'T', answerable,
+      reason: answerable ? null : 'dialog_question', question: { observation: 'o', text: 'Which API shape?', options: ['REST'] } } }) });
+  const feed = createSearchFeed({ fetch: async () => ({ status: 200, json: async () => ({ requests: [
+    { id: 'c'.repeat(32), session: name, query: 'mine' }, { id: 'd'.repeat(32), session: 'sf-other', query: 'not mine' }] }) }),
+  setInterval: () => 1, clearInterval: () => {} });
+  const states = [];
+  await attention.refresh();
+  const pinned = pinnedCards(name, { feed, attention, slots, onQuestion: (on) => states.push(on) });
+  await new Promise((resolve) => setImmediate(resolve));
+  await feed.read();
+  assert.match(textOf(pinned.node), /Which API shape\?/, 'the question card is pinned');
+  assert.deepEqual(states, [true], 'it stands in place of the question line');
+  assert.match(textOf(pinned.node), /mine/);
+  assert.doesNotMatch(textOf(pinned.node), /not mine/, 'only this session\'s search request');
+  // A terminal dialog: the read is not answerable, the card leaves, and the question line is back.
+  answerable = false;
+  items = [{ ...blocked, since: '2026-12-11T09:05:00Z' }];
+  await attention.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(states, [true, false]);
+  assert.doesNotMatch(textOf(pinned.node), /Which API shape\?/);
+  const line = questionLine([{ kind: 'question', text: 'Allow?' }], { name, status: 'needs_input' });
+  assert.match(textOf(line), /Terminal/);
+  pinned.stop();
+});
+
+// --- TASK-CST-002: a one-shot prefill for the orchestrator's composer --------------------------
+
+const memoryStore = () => {
+  const map = new Map();
+  return { map, getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+};
+
+test('TASK-CST-002: Orchestrator fragen prefills the composer as text and posts nothing', async () => {
+  const { leavePrefill, takePrefill, mergeSuggestion, PREFILL_KEY } = await import('../web/chat-prefill.js');
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const storage = memoryStore();
+  const line = mergeSuggestion(77, 'SPEC-t1');
+  assert.equal(line, 'Bitte PR #77 (Ticket SPEC-t1) zusammenführen, wenn alles grün ist.');
+  assert.equal(leavePrefill(line, { storage, now: () => 1000 }), line);
+  const requests = [];
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => { throw new Error('no confirmation'); }, randomUUID: () => { throw new Error('no key'); },
+    fetch: async (path) => { requests.push(path); return { status: 500, json: async () => ({}) }; },
+    prefill: takePrefill({ storage, now: () => 2000 }),
+  } });
+  const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  assert.equal(text.value, line, 'the prefill is the field\'s value');
+  assert.equal(flow.draft, line);
+  assert.equal(storage.map.has(PREFILL_KEY), false, 'taken once and removed');
+  assert.equal(takePrefill({ storage, now: () => 2000 }), '', 'a second mount finds nothing');
+  assert.deepEqual(requests, [], 'a prefill posts nothing');
+});
+
+test('TASK-CST-002: a prefill with markup stays text, a stale one is dropped, typed text is kept', async () => {
+  const { leavePrefill, takePrefill, PREFILL_TTL_MS } = await import('../web/chat-prefill.js');
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const storage = memoryStore();
+  leavePrefill('<img src=x onerror=alert(1)>\u202Eneu\u0007\nzwei', { storage, now: () => 0 });
+  const markup = takePrefill({ storage, now: () => 10 });
+  assert.equal(markup, '<img src=x onerror=alert(1)>neu\nzwei', 'format and control characters go, line breaks stay');
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => false, randomUUID: () => 'x', fetch: async () => ({ status: 500, json: async () => ({}) }), prefill: markup } });
+  assert.equal(findAll(flow.node, (n) => n.tag === 'img').length, 0, 'never markup');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, markup);
+  leavePrefill('x'.repeat(3000), { storage, now: () => 0 });
+  assert.equal([...takePrefill({ storage, now: () => 0 })].length, 2000, 'at most 2000 characters');
+  leavePrefill('alt', { storage, now: () => 0 });
+  assert.equal(takePrefill({ storage, now: () => PREFILL_TTL_MS + 1 }), '', 'a stale prefill is dropped');
+  storage.setItem('nogg.chat.prefill', '{not json');
+  assert.equal(takePrefill({ storage, now: () => 0 }), '');
+  // Typed text is never replaced: the suggestion waits behind one tap.
+  const typed = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => false, randomUUID: () => 'x', fetch: async () => ({ status: 500, json: async () => ({}) }) } });
+  const field = findAll(typed.node, (n) => n.tag === 'textarea')[0];
+  field.value = 'Mein Text';
+  for (const listener of field.listeners.input ?? []) listener({});
+  typed.offer('Vorschlag');
+  assert.equal(findAll(typed.node, (n) => n.tag === 'textarea')[0].value, 'Mein Text', 'typed text is kept');
+  const insert = findAll(typed.node, hasCls('chat-reply-suggestion'))[0];
+  assert.equal(textOf(insert), 'Vorschlag einfügen');
+  await click(insert);
+  assert.equal(findAll(typed.node, (n) => n.tag === 'textarea')[0].value, 'Mein Text\nVorschlag');
+  assert.equal(findAll(typed.node, hasCls('chat-reply-suggestion')).length, 0);
+});
+
+test('TASK-CST-002: a non-orchestrator or role-less conversation never receives the prefill, and its mount clears it', async () => {
+  const { leavePrefill, prefillFor, PREFILL_KEY } = await import('../web/chat-prefill.js');
+  const storage = memoryStore();
+  const cases = [
+    [{ agent: 'pi', role: 'lead', conversation: 'p' }, 'sf-lead-spec-a-1'],
+    [{ agent: 'claude', role: 'planning', conversation: 'p' }, 'sf-plan-x'],
+    [{ agent: 'claude', conversation: 'c' }, 'sf-lead-spec-b-1'],
+    [null, 'sf-lead-spec-c-1'],
+  ];
+  for (const [identity, name] of cases) {
+    leavePrefill('Bitte PR #1 zusammenführen', { storage, now: () => 0 });
+    assert.equal(prefillFor(identity, name, { storage, now: () => 0 }), '', name);
+    assert.equal(storage.map.has(PREFILL_KEY), false, `${name} clears the prefill`);
+  }
+  leavePrefill('Bitte PR #1 zusammenführen', { storage, now: () => 0 });
+  assert.equal(prefillFor({ agent: 'claude', role: 'orchestrator', conversation: 'c' }, 'x', { storage, now: () => 0 }), 'Bitte PR #1 zusammenführen');
+  leavePrefill('wieder', { storage, now: () => 0 });
+  assert.equal(prefillFor({ agent: 'claude', conversation: 'c' }, 'nogg-orchestrator-x', { storage, now: () => 0 }), 'wieder', 'the orchestrator session name');
 });

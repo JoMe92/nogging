@@ -602,3 +602,101 @@ test('a dismissal made before the device is known to be enrolled still reaches t
   assert.deepEqual(enrolled.posts.map((post) => post.url), ['/api/v1/planner/owner/waiting/dismiss']);
   assert.equal(waitingCount(data, null, store.current(), NOW), 0);
 });
+
+// ---- Pi search and question cards on Wartet (console-chat-first-stage-2 TASK-CST-001) ------------
+
+test('a waiting search shows as the first card and counts in the badge', async () => {
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  const { bindWaitingCount } = await import('../web/waiting-dismiss.js');
+  const { createApprovalPanel, createSearchFeed } = await import('../web/pi-search-approvals.js');
+  const request = { id: 'a'.repeat(32), session: 'sf-planner-pi-1', query: 'node test runner', expires_in_s: 90 };
+  let waiting = [request];
+  const feed = createSearchFeed({ fetch: async () => ({ status: 200, json: async () => ({ requests: waiting }) }), setInterval: () => 1, clearInterval: () => {} });
+  const panel = createApprovalPanel({ feed });
+  await feed.read();
+  const time = manualClock(NOW);
+  const attention = createAttentionFeed({ read: async () => ({ body: { data: { items: [owner({})], sections: {} } } }), timers: time.timers, isVisible: () => true });
+  const delivery = createAttentionFeed({ read: async () => ({ body: { data: null } }), timers: time.timers, isVisible: () => true });
+  const store = createDismissals({ storage: memoryStorage() });
+  const counts = [];
+  const stop = bindWaitingCount({ attention, delivery, store, searches: feed, setCount: (count) => counts.push(count), now: () => NOW });
+  await attention.refresh();
+  const nodes = waitingNodes(attention.state(), delivery.state(), store, NOW, { searches: panel });
+  const rows = findAll(nodes, (node) => hasClass(node, 'waiting-row'));
+  assert.ok(hasClass(rows[0], 'pi-search-row'), 'the search is the first card');
+  assert.match(textOf(rows[0]), /node test runner/);
+  assert.equal(find(rows[0], (node) => node.tag === 'a').getAttribute('href'), '#/chat/sf-planner-pi-1', 'the session links its conversation');
+  assert.equal(rows.length, 2);
+  assert.equal(counts.at(-1), 2, 'the badge counts the search card and the attention row');
+  assert.match(textOf(nodes), /2 /);
+  waiting = [];
+  await feed.read();
+  assert.equal(counts.at(-1), 1, 'a gone request leaves the count');
+  stop();
+  attention.stop();
+});
+
+test('a blocked Lead\'s question card stands open on its row, and a terminal dialog keeps its line', async () => {
+  const { waitingNodes, questionCards } = await import('../web/views/cockpit.js');
+  const { buildInbox, emptyStore } = await import('../web/workspace-inbox.js');
+  const { createDraftStore, createQuestionSlots } = await import('../web/question-card.js');
+  const name = 'sf-lead-spec-a-20261211t090000-aa11';
+  const reads = [];
+  const slots = createQuestionSlots({ drafts: createDraftStore(), run: async () => ({ state: 'cancelled' }), randomUUID: () => 'k',
+    read: async (session) => { reads.push(session); return { data: { session, instance: 'i', bead: 'SPEC-a', task: 'T', answerable: true,
+      question: { observation: 'o', text: 'Which API shape?', options: ['REST', 'RPC'] } } }; } });
+  const data = { items: [owner({}), owner({ kind: 'session-needs-input', ref: 'sf-lead-spec-b-1', title: 'b waits (SPEC-b)', affected: [{ label: 'SPEC-b' }] })], sections: {} };
+  const inbox = buildInbox(state(data).reply, emptyStore(), NOW);
+  const report = (key) => inbox.rows.find((entry) => entry.key === key) ?? null;
+  const view = { cardsFor: (row) => questionCards(row, report, slots) };
+  waitingNodes(state(data), null, createDismissals({ storage: memoryStorage() }), NOW, view);
+  await new Promise((resolve) => setImmediate(resolve));
+  const nodes = waitingNodes(state(data), null, createDismissals({ storage: memoryStorage() }), NOW, view);
+  const [blocked, dialog] = findAll(nodes, (node) => hasClass(node, 'waiting-row'));
+  const card = find(blocked, (node) => hasClass(node, 'question-card'));
+  assert.ok(card, 'the card is on the row');
+  assert.equal(find(blocked, (node) => node.tag === 'details' && find(node, (inner) => inner === card)), null, 'not inside Details');
+  assert.match(textOf(card), /Which API shape\?/);
+  assert.deepEqual(reads, [name]);
+  assert.ok(find(blocked, (node) => hasClass(node, 'waiting-later')) && find(blocked, (node) => hasClass(node, 'waiting-done')), 'Später and Erledigt stay');
+  assert.equal(find(dialog, (node) => hasClass(node, 'question-card')), null);
+  assert.match(textOf(dialog), /am Terminal/);
+});
+
+test('TASK-CST-002: a review-stage row carries its review card outside Details', async () => {
+  const { questionCards } = await import('../web/views/cockpit.js');
+  const seen = [];
+  const card = { tag: 'section', marker: 'review' };
+  const row = { actions: [{ key: 'ticket-review:SPEC-a1', kind: 'ticket-review' }] };
+  assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }, (id) => { seen.push(id); return card; }), [card]);
+  assert.deepEqual(seen, ['SPEC-a1']);
+  assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }), [], 'without review slots nothing is added');
+});
+
+// ---- A waiting notification lands on the newest card (console-chat-first-stage-2 Decision 6) ----
+
+test('card=newest opens and scrolls to the newest visible card; other card values are ignored', async () => {
+  const { expandedKey, newestKey } = await import('../web/waiting-model.js');
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  assert.deepEqual(parseRoute('#/cockpit?card=newest'), { view: 'cockpit', params: { page: 'today', card: 'newest' } });
+  for (const hash of ['#/cockpit?card=oldest', '#/cockpit?card=SPEC-a', '#/cockpit?card=']) {
+    assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
+  }
+  const items = [
+    owner({ since: '2026-12-11T08:00:00Z' }),
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', since: '2026-12-11T11:00:00Z', instance: null, affected: [{ label: 'SPEC-e' }] }),
+    owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-7', since: '2026-12-11T10:00:00Z', instance: null, affected: [] }),
+  ];
+  const rows = waitingRows({ items }, null, NOW);
+  assert.equal(newestKey(rows), 'bead:SPEC-e', 'the newest by its since time, not the first');
+  assert.equal(expandedKey(rows, { card: 'newest' }), 'bead:SPEC-e');
+  const shown = visibleRows(rows, new Map([['bead:SPEC-e', rows.find((row) => row.key === 'bead:SPEC-e').revision]]), NOW);
+  assert.equal(newestKey(shown), 'ci-failing:pr-7', 'a dismissed card is not visible, so the next newest is chosen');
+  assert.equal(expandedKey(rows, { card: 'oldest' }), null);
+  assert.equal(newestKey([]), null);
+  const store = { current: () => new Map(), dismiss() {} };
+  const nodes = waitingNodes({ loaded: true, reply: { data: { items }, fetched_at: new Date(NOW).toISOString() } }, null, store, NOW,
+    { expanded: new Set(['bead:SPEC-e']), current: 'bead:SPEC-e' });
+  const marked = nodes.flatMap((node) => findAll(node, (n) => n.attrs?.['aria-current'] === 'true'));
+  assert.deepEqual(marked.map((n) => n.attrs['data-key']), ['bead:SPEC-e'], 'only the newest card is marked current');
+});

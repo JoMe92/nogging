@@ -205,6 +205,26 @@ same content. These are grouping changes in the existing shell, not parallel pag
 router, view registrations, browser history and server endpoints serve each destination at every
 width.
 
+### The "+" sheet
+
+A **+** sits in the shell header at every width and in the chat header, because below 768 px a
+conversation is full screen and hides the shell header (console-chat-first-stage-2). Both open one
+sheet: a text field, the existing Dictate control where this Console offers dictation, and five
+outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
+
+| Outcome | What Weiter does |
+| --- | --- |
+| Idee merken | A private planner draft titled with the first line (at most 120 characters). The full text waits unsent in the draft's composer on this device; when it is longer than the first line, the sheet says so. A line links the draft. |
+| Ticket anlegen | `ticket.create` inline, with type and priority chips (task and 2 by default), the first line as title and the whole text as description, within the Board form's limits. The idempotency key stays the same while the fields are unchanged, so a double tap or a retry makes one ticket. A line links it. |
+| Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
+| Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
+| Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
+
+The planner outcomes need an enrolled owner device; on another device they are disabled with a link
+to Geräte, and Ticket anlegen stays available. A draft made from unchanged text is made once. The
+sheet starts, wakes, loops or dispatches nothing and adds no route: `#/planner/new`, the Board's
+"Neues Ticket" and the Ideen form stay as they are.
+
 ### Mehr
 
 `#/more` lists the rarely used pages in groups, each one tap away, and starts, wakes or sends
@@ -367,6 +387,11 @@ unknown or ended status shows nothing. The status comes from the Console's live 
 and the session reads the view already makes, never from an extra transcript read, and the line
 changes only when the conversation itself refreshes. The open-question line stays as it is.
 
+**Pinned cards.** Above the composer a conversation pins the Pi search cards whose `session` is its own
+name, and, while that session's blocked report is answerable, the same question card as on Wartet in
+place of the open-question line. The pinned card and the Wartet card share one unsent draft per
+session in this page. A terminal dialog question keeps its line.
+
 The same line also names two waits. When the session has reached a usage limit it says
 **{agent} hat ein Nutzungslimit erreicht** (*{agent} has reached a usage limit*). When the session
 waits for input and no open question dialog is shown, it says **{agent} wartet am Terminal auf
@@ -494,6 +519,13 @@ hash, a short device hash, the target, the agent, the outcome, the byte length a
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
+
+**A prefill never sends.** A Wartet card's "Orchestrator fragen" leaves a one-shot suggestion for the
+orchestrator's composer in this browser's session storage (cleaned like a `#/planner/new?q=` prefill,
+at most 2000 characters). The orchestrator conversation's composer takes it once when it mounts, as
+the field's value only, and drops it when it is older than two minutes. If the field already holds
+text, that text stays and a quiet **Vorschlag einfügen** adds the suggestion on a tap. The send rules
+are unchanged.
 ### Dictating a message
 
 Inside the composer, and only there, dictation needs **no terminal code** (console-chat-voice-direct):
@@ -608,7 +640,14 @@ asks the Console, over the tailnet with the device's cookies, for a summary of c
 (`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`, the calling owner's rows
 left visible after that owner's own dismissals and deferrals) and shows "Wartet auf dich: N" with N
 their sum, the number the phone bar shows beside "Wartet auf dich", or "Neuigkeiten in Nogging"
-when no row waits or the Console cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
+when no row waits or the Console cannot be reached. A notification has no action buttons; a tap opens
+Wartet auf dich at `#/cockpit?card=newest`, which opens and scrolls to the newest visible card (by
+its `since` time) and marks it with `aria-current`; the router accepts `card=newest` only and ignores
+any other value. A tap focuses an open Console window and navigates it. Before it opens a new window
+the service worker keeps the target and the time in its own `nogging-pending` cache, so a cold start
+that loses the address still lands there: at boot `web/pending-target.js` takes that entry once and
+deletes it, and replaces the address with it only for `#/cockpit?card=newest` or `#/chat`, less than
+two minutes old, when the page opened at `#/` or with no hash. It never
 approves, answers, releases or acts. The notifier writes no Bead, signals no session and is no part
 of dispatch, loops or session wake.
 
@@ -631,7 +670,7 @@ The routes, all behind the login, the owner cookie and (for a change) the CSRF t
 `replies`), `POST …/subscribe` `{endpoint, kind, replies}` (`kind` is `needs_you` or `all`,
 `replies` is `true` or `false`, `false` when left out), `POST …/unsubscribe` and
 `GET …/summary`. The code is `server/notifications/`, `server/routes/notifications.js`,
-`web/notifications.js` and `web/sw.js`; the security side is in
+`web/notifications.js`, `web/pending-target.js` and `web/sw.js`; the security side is in
 [Security model](security-model.md#console-notifications).
 
 ## Cockpit
@@ -666,10 +705,39 @@ The list is computed from current reads: the attention read, the delivery read (
 work and closed pull requests) and the review-stage tickets of `/api/v1/tickets`, one row per Bead or
 ticket. It is the one list of what needs the owner: owner decisions, results to review and
 unresolved failures. **Details** opens a row in place: for an attention record the Inbox report's
-age, source, impact, recommendation and one safe next step, with the existing answer panel of a
-blocked Lead; for a review-stage ticket its review evidence and a link to the ticket, where its
-actions are (deferring a review stays the confirmed ticket move there). The Pi search approval
-panel stands above the list. **Erledigt für mich** hides a row until its source revision changes;
+age, source, impact, recommendation and one safe next step; for a review-stage ticket its review
+evidence and a link to the ticket, where its actions are (deferring a review stays the confirmed
+ticket move there).
+
+**Question cards.** A blocked Lead's row (`session-blocked`) carries its question card open on the
+row, not inside Details: the question as a quote, up to four options as chips, **Antworten…** (a text
+field with the byte counter) and the row's own Später and Erledigt für mich. A chip tap or a send of
+the text runs the confirmation (worker, task, question, quoted answer); only a confirmed tap posts
+`ticket.answer`, with the same fields and idempotency key reuse as the former answer form. A receipt
+replaces the controls, a new question clears an unsent draft, and the card never resolves on a timer.
+A terminal dialog (`session-needs-input`) shows the line "answer it at the terminal" instead.
+
+**Review cards.** A ticket at stage `review` carries its review card on the row, not inside Details:
+each Bead's pull request, its state and CI, and its test proof as "Tests: n von m belegt" (no line
+counts), then **Prüfen** (the first Bead's changes), **Annehmen** and **Zurückgeben…**. Accept and
+reject use the ticket page's confirmations and request bodies: `ticket.accept` with `{}`, and
+`ticket.reject` with the note only. The reject stays disabled until the note meets the note rules
+(not empty, at most 4096 bytes, no control or invisible characters); a retry of the same note reuses
+its idempotency key. The card has no send-back, release or merge control; after a reject it links
+the ticket ("Weiter im Ticket"), where sending the result back to a planner or to Leads stays. Under
+the actions the card reads "Zusammenführen: PR #n auf GitHub, oder den Orchestrator fragen".
+**Orchestrator fragen** prefills the orchestrator's composer with a merge request line and opens
+`#/chat`; nothing is sent until you tap Send.
+
+**Pi search cards.** Each waiting Pi public search request is a card at the top of the list, above the
+attention rows, and counts in the Wartet badge and in the page's summary. It shows the requesting
+session (a link to its conversation), the exact query, the scrubbing note and the expiry time.
+**Freigeben** posts exactly the displayed session and query; **Ablehnen…** asks one confirmation that
+names the query and then posts `{}`. Both go to the owner-gated `/api/v1/planner/pi-search/<id>/…`
+path with the CSRF token; a refusal such as `owner_required` is shown and the request stays undecided.
+The cards have no Später or Erledigt: a request expires within minutes on the host. One shared read
+of `GET /api/v1/pi-search` runs every 30 seconds while the Console is open, and every 3 seconds while
+Wartet or the requesting planner's conversation is open. A Pi search raises no push. **Erledigt für mich** hides a row until its source revision changes;
 **Später** hides it for 1 hour, 4 hours or 1 day, or until its source changes. For an enrolled owner
 both are one owner-held record (row key, source revision, return time; never a title or text) stored
 through `/api/v1/planner/owner/waiting` (see the Planner route table), so every paired device hides

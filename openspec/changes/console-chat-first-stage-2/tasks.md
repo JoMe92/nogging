@@ -2,7 +2,7 @@
 
 ## 1. Pi search and question cards
 
-- [ ] TASK-CST-001 [standard] [security] [~550 loc] Pi search requests and blocked Leads' questions become answerable cards on Wartet and pinned in the asking conversation; the badge counts the search cards; requests stay byte for byte.
+- [x] TASK-CST-001 [standard] [security] [~550 loc] Pi search requests and blocked Leads' questions become answerable cards on Wartet and pinned in the asking conversation; the badge counts the search cards; requests stay byte for byte.
   Scope: design Decisions 1 and 2 (concept slices 7 client part and 8). Wait for PR #1084 (TASK-CFS-003) on develop before starting.
   Pi search: one shared read of the waiting requests feeds a card per request at the top of the Wartet list and its count. The same card is pinned in the requesting Pi planner's conversation. Freigeben posts the displayed session and query; Ablehnen… confirms, then posts an empty body, to the owner-gated path merged by TASK-CFS-004.
   Question card: a new card module replaces the worker-answer form. The answer model, confirmation, fields and key reuse stay. The card stands open on a blocked Lead's row and is pinned above that Lead's composer, with one shared draft. A terminal-dialog question keeps its line.
@@ -13,7 +13,7 @@
 
 ## 2. Review card and chat prefill
 
-- [ ] TASK-CST-002 [standard] [security] [~350 loc: below the range on purpose; accept and reject posted from a new place, kept apart so the allow-list and body check is reviewed alone] A result in review is judged on its Wartet card, and a merge hint only prefills the orchestrator's composer.
+- [x] TASK-CST-002 [standard] [security] [~350 loc: below the range on purpose; accept and reject posted from a new place, kept apart so the allow-list and body check is reviewed alone] A result in review is judged on its Wartet card, and a merge hint only prefills the orchestrator's composer.
   Scope: design Decisions 3 and 5 (concept slice 9).
   Review card: a new card module on a review-stage Wartet row shows each Bead's PR, CI and test proof (no line counts), with Prüfen (the ticket's changes), Annehmen and Zurückgeben…. Accept and reject reuse the ticket page's confirmation and body builders. Reject posts the note only, stays disabled until the note rules pass, reuses its key for the same note, and offers no send-back. After a reject, the card links the ticket.
   Merge hint: "Zusammenführen: PR #n auf GitHub, oder den Orchestrator fragen". "Orchestrator fragen" uses a new one-shot prefill module that the orchestrator composer takes once as the field's value. The prefill is cleaned, at most 2000 characters, dropped after two minutes, and never replaces typed text, which gets a "Vorschlag einfügen" tap instead. The chat send rules stay unchanged.
@@ -23,7 +23,7 @@
 
 ## 3. The "+" sheet
 
-- [ ] TASK-CST-003 [complex] [security] [~450 loc] A "+" in the shell header and the chat header opens one sheet: Idee merken, Ticket anlegen inline, Mit Planer ausarbeiten and Nur fragen; only Weiter acts, through existing writes, and a prefill never sends.
+- [x] TASK-CST-003 [complex] [security] [~450 loc] A "+" in the shell header and the chat header opens one sheet: Idee merken, Ticket anlegen inline, Mit Planer ausarbeiten and Nur fragen; only Weiter acts, through existing writes, and a prefill never sends.
   Scope: design Decision 4 (concept slice 10). Wait for PR #1084 (TASK-CFS-003) on develop before starting.
   A new quick-capture module renders the sheet: a text field with the existing dictation where offered, then the outcomes.
   Idee merken makes a private draft titled with the first line; the full text waits in the draft's composer store, and the sheet says so when it is longer.
@@ -37,7 +37,7 @@
 
 ## 4. Notification landing
 
-- [ ] TASK-CST-004 [standard] [security] [~200 loc: below the range on purpose; the service worker and boot routing change, kept apart so the pending-target allow-list is reviewed alone] A waiting notification's tap opens Wartet with the newest card open, also after a cold start through an allow-listed pending target.
+- [x] TASK-CST-004 [standard] [security] [~200 loc: below the range on purpose; the service worker and boot routing change, kept apart so the pending-target allow-list is reviewed alone] A waiting notification's tap opens Wartet with the newest card open, also after a cold start through an allow-listed pending target.
   Scope: design Decision 6 (concept slice 11).
   The worker opens `#/cockpit?card=newest` for a waiting push and `#/chat` for a reply push. It focuses and navigates an open window as today. Before opening a new window it stores the target and time in its own pending cache.
   At boot a new pending-target module takes that entry once and deletes it. It routes there, replacing the address, only for the two allowed targets, within two minutes, from the start address. The router accepts `card=newest` only, and Wartet opens and scrolls to its newest visible card.

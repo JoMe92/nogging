@@ -11,13 +11,16 @@ import { provideDeviceControls } from './views/more.js';
 import { attentionFeed, deliveryFeed, ticketsFeed } from './attention-feed.js';
 import { countLabel, countText } from './cockpit-model.js';
 import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
+import { searchFeed } from './pi-search-approvals.js';
 import { dashboardFeed } from './dashboard-feed.js';
 import { message } from './messages.js';
+import { browserQuickCapture, registerQuickCapture } from './quick-capture.js';
 import { chatUnread } from './chat-unread.js';
 import { bindConnection, registerWorker } from './offline.js';
 import { pageBuildId } from './build-model.js';
 import { startBuildWatch } from './build-refresh.js';
 import { buildNotificationControl, notificationApi } from './notifications.js';
+import { takePendingTarget } from './pending-target.js';
 
 registerView('not-found', {
   title: message('error.notFoundTitle'),
@@ -45,8 +48,11 @@ function boot() {
       permission: () => Notification.requestPermission(),
     },
   });
+  // TASK-CST-003: one "+" sheet for the shell header and the chat header.
+  const capture = browserQuickCapture();
+  registerQuickCapture((from) => capture.open(from));
   const shell = buildShell({
-    brand, main,
+    brand, main, onCapture: (from) => capture.open(from),
     env: {
       desktop: () => desktop.matches,
       focus: (node) => node.focus({ preventScroll: true }),
@@ -56,11 +62,12 @@ function boot() {
   desktop.addEventListener('change', () => shell.resized());
   const root = document.getElementById('app');
   clear(root);
-  root.append(shell.shell);
+  root.append(shell.shell, capture.node);
   // The phone count is the visible rows of "Wartet auf dich" (TASK-CMF-002, TASK-CAX-001): the
-  // attention read, the review-stage tickets and the owner's dismissals, held on the host when enrolled.
+  // attention read, the review-stage tickets and the owner's dismissals, held on the host when enrolled,
+  // plus the waiting Pi search requests (TASK-CST-001).
   bindWaitingCount({
-    attention: attentionFeed, delivery: deliveryFeed, tickets: ticketsFeed, store: dismissals,
+    attention: attentionFeed, delivery: deliveryFeed, tickets: ticketsFeed, store: dismissals, searches: searchFeed,
     setCount: (count) => shell.setCount(count, { text: countText(count), label: countLabel(count) }),
   });
   // TASK-CX3-004: the Chat entries count the conversations with unread agent messages.
@@ -69,11 +76,17 @@ function boot() {
     shell.setChatCount(count, { text: countText(count),
       label: count === 1 ? message('chat.unreadOne') : message('chat.unreadMany', { count }) });
   });
-  startRouter(main, (route) => {
+  // A notification tap that opened this window cold (console-chat-first-stage-2 Decision 6): the
+  // allowed target the worker kept replaces the start address, once, before the first route.
+  const pending = takePendingTarget({ caches: globalThis.caches ?? null, nowMs: Date.now(), hash: window.location.hash });
+  pending.then((target) => {
+    if (target) window.history.replaceState(window.history.state, '', target);
+  }, () => {}).then(() => startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
     if (route.view !== 'login') {
       attentionFeed.start();
       ticketsFeed.start();
+      searchFeed.start();
       chatUnread.start();
       if (!notifications.started) {
         notifications.started = true;
@@ -85,7 +98,7 @@ function boot() {
     if (route.view === 'delivery' && ['delivery', 'usage'].includes(route.params.page)) dashboardFeed.start();
     else dashboardFeed.stop();
     shell.setCurrent(route, window.location.hash);
-  });
+  }));
 }
 
 boot();

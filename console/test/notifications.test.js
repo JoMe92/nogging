@@ -443,19 +443,23 @@ function pushWorker(answer, windows = []) {
   const shown = [];
   const opened = [];
   const fetched = [];
+  const stored = new Map();
+  const caches = {
+    open: async (name) => ({ put: async (key, response) => { stored.set(`${name} ${key}`, JSON.parse(await response.text())); } }),
+  };
   const self = {
     location: { origin: 'http://127.0.0.1:8080' },
     addEventListener: (type, fn) => { listeners[type] = fn; },
     registration: { showNotification: async (title, options) => { shown.push({ title, options }); } },
     clients: { matchAll: async () => windows, openWindow: async (url) => { opened.push(url); } },
   };
-  runInNewContext(assets.get('/sw.js').body.toString('utf8'), { self, URL, Promise, fetch: async (url, init) => { fetched.push([url, init]); return answer(); } });
+  runInNewContext(assets.get('/sw.js').body.toString('utf8'), { self, URL, Promise, Response, Date, caches, fetch: async (url, init) => { fetched.push([url, init]); return answer(); } });
   const fire = async (type, extra = {}) => {
     let waited = null;
     listeners[type]({ ...extra, waitUntil: (p) => { waited = p; } });
     await waited;
   };
-  return { fire, shown, opened, fetched };
+  return { fire, shown, opened, fetched, stored };
 }
 
 test('a push shows a German count from the counts-only summary, or the generic text, and never an action', async () => {
@@ -480,7 +484,7 @@ test('a push shows a German count from the counts-only summary, or the generic t
   let closed = 0;
   await worker.fire('notificationclick', { notification: { close: () => { closed += 1; } }, action: '' });
   assert.equal(closed, 1);
-  assert.deepEqual(worker.opened, ['/#/inbox'], 'a tap opens the waiting list');
+  assert.deepEqual(worker.opened, ['/#/cockpit?card=newest'], 'a tap opens the waiting list');
 });
 
 test('Mehr offers the choice only on an enrolled device with notifications on', async () => {
@@ -528,7 +532,7 @@ test('a tap beside a window the worker does not control focuses it; with no wind
   assert.deepEqual(worker.opened, []);
   worker = pushWorker(async () => ({ ok: false }), []);
   await worker.fire('notificationclick', { notification: { close() {} }, action: '' });
-  assert.deepEqual(worker.opened, ['/#/inbox']);
+  assert.deepEqual(worker.opened, ['/#/cockpit?card=newest']);
 });
 
 // --- small: the Orchestrator's new replies (console-chat-ux-3 Decision 5) ---------------------------
@@ -627,10 +631,10 @@ test('a reply push opens the Orchestrator conversation; a waiting push still ope
   await worker.fire('push');
   assert.equal(worker.shown[0].title, message('notify.push.count', { count: 2 }));
   await worker.fire('notificationclick', { notification: { close() {}, data: worker.shown[0].options.data }, action: '' });
-  assert.deepEqual(worker.opened, ['/#/inbox']);
+  assert.deepEqual(worker.opened, ['/#/cockpit?card=newest']);
   worker = pushWorker(ok({}));
   await worker.fire('notificationclick', { notification: { close() {}, data: { open: 'https://evil.example/' } }, action: '' });
-  assert.deepEqual(worker.opened, ['/#/inbox'], 'only the two known targets open');
+  assert.deepEqual(worker.opened, ['/#/cockpit?card=newest'], 'only the two known targets open');
 });
 
 test('Mehr offers the reply choice only with notifications on and sends it with the subscription', async () => {
@@ -658,4 +662,36 @@ test('the catalogs hold the reply texts in German and English', () => {
     assert.ok(CATALOGS.de[key] && CATALOGS.en[key], key);
   }
   assert.equal(CATALOGS.de['notify.push.replies'], 'Neue Antworten des Orchestrators: {count}', 'sw.js holds a copy of this text');
+});
+
+// --- small: the tap's target and the pending cache (console-chat-first-stage-2 Decision 6) -------
+
+test('a waiting push\'s tap targets Wartet with card=newest and a reply push\'s targets #/chat', async () => {
+  const ok = (body) => async () => ({ ok: true, json: async () => body });
+  let worker = pushWorker(ok({ needs_you: 1, info: 0 }));
+  await worker.fire('push');
+  assert.equal(worker.shown[0].options.data.open, '/#/cockpit?card=newest');
+  const before = Date.now();
+  await worker.fire('notificationclick', { notification: { close() {}, data: worker.shown[0].options.data } });
+  assert.deepEqual(worker.opened, ['/#/cockpit?card=newest']);
+  const entry = worker.stored.get('nogging-pending /__nogging-pending');
+  assert.equal(entry.target, '#/cockpit?card=newest', 'the target is kept before the window opens');
+  assert.ok(entry.at >= before && entry.at <= Date.now());
+  worker = pushWorker(ok({ replies: 2 }));
+  await worker.fire('push');
+  await worker.fire('notificationclick', { notification: { close() {}, data: worker.shown[0].options.data } });
+  assert.deepEqual(worker.opened, ['/#/chat']);
+  assert.equal(worker.stored.get('nogging-pending /__nogging-pending').target, '#/chat');
+});
+
+test('an open window is focused and navigated, and no pending target is kept', async () => {
+  const went = [];
+  let focused = 0;
+  const win = { url: 'http://127.0.0.1:8080/#/board', navigate: async (url) => { went.push(url); return win; }, focus: async () => { focused += 1; } };
+  const worker = pushWorker(async () => ({ ok: false }), [win]);
+  await worker.fire('notificationclick', { notification: { close() {} } });
+  assert.deepEqual(went, ['/#/cockpit?card=newest']);
+  assert.equal(focused, 1);
+  assert.deepEqual(worker.opened, []);
+  assert.equal(worker.stored.size, 0);
 });

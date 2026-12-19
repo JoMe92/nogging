@@ -566,3 +566,44 @@ test('TASK-CX3-004: the Chat entries show how many conversations hold unread mes
   assert.equal(badgesOf(chatLink).length + badgesOf(chatBar).length, 0);
   assert.equal(attr(chatBar, 'aria-label'), null);
 });
+
+// ---- TASK-CST-003: the "+" of the shell header and the chat header ------------------------------
+
+test('TASK-CST-003: the chat header and the shell header both open the sheet, 44 px targets, no horizontal scroll at 320 px', async () => {
+  const opened = [];
+  const built = buildShell({
+    brand: el('a', { href: '#/', class: 'brand' }, 'Nogging Console'),
+    main: el('main', { id: 'view', tabindex: '-1' }),
+    env: { desktop: () => false, focus: () => {} },
+    onCapture: (from) => opened.push(['shell', from]),
+  });
+  const header = find(built.shell, (n) => n.tag === 'header');
+  const plus = find(header, (n) => hasClass(n, 'app-capture'));
+  assert.equal(plus, built.capture);
+  assert.equal(attr(plus, 'aria-label'), 'Etwas festhalten');
+  assert.equal(attr(plus, 'aria-haspopup'), 'dialog');
+  fire(plus, 'click');
+  assert.deepEqual(opened, [['shell', plus]], 'the shell header "+" opens the sheet');
+
+  const { registerQuickCapture, openQuickCapture, captureButton } = await import('../web/quick-capture.js');
+  registerQuickCapture((from) => opened.push(['chat', from]));
+  const chatPlus = captureButton('chat-capture');
+  assert.equal(openQuickCapture(chatPlus), true);
+  assert.deepEqual(opened.at(-1), ['chat', chatPlus], 'the chat header "+" opens the same sheet');
+  assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.js'), 'utf8'), /captureButton\('chat-capture'\)[\s\S]*openQuickCapture\(capture\)/,
+    'the chat header carries the "+"');
+
+  const at = rulesAt(320);
+  assert.equal(at('.capture-open', 'min-width'), 'var(--target)');
+  assert.equal(at('.capture-open', 'min-height'), 'var(--target)');
+  for (const selector of ['.capture-outcome', '.capture-type', '.capture-priority', '.capture-close', '.capture-next', '.capture-devices', '.capture-link']) {
+    assert.equal(at(selector, 'min-height'), 'var(--target)', `${selector} is 44 px high`);
+  }
+  assert.equal(at('.capture-panel', 'overflow-x'), 'hidden', 'the sheet never scrolls sideways');
+  assert.equal(at('.capture-panel', 'width'), '100%');
+  assert.equal(at('.capture-panel', 'box-sizing'), 'border-box');
+  assert.equal(at('.capture-outcomes', 'flex-wrap'), 'wrap', 'the outcomes wrap at 320 px');
+  assert.equal(at('.capture-chips', 'flex-wrap'), 'wrap');
+  assert.equal(at('.capture-outcome', 'min-width'), '0');
+  assert.equal(at('.capture-panel textarea', 'max-width'), '100%');
+});

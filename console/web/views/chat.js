@@ -14,6 +14,8 @@ import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
+import { prefillFor } from '../chat-prefill.js';
+import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
@@ -22,6 +24,12 @@ import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { runningStrip } from '../running-strip.js';
 import { createLiveClient } from '../live.js';
+import { attentionFeed } from '../attention-feed.js';
+import { buildInbox, emptyStore } from '../workspace-inbox.js';
+import { createApprovalPanel, searchFeed } from '../pi-search-approvals.js';
+import { createQuestionSlots } from '../question-card.js';
+import { readQuestion } from '../worker-answer.js';
+import { browserDeps, runAction } from '../actions.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 const POLL_MS = 3000;
@@ -173,6 +181,39 @@ function renderLanding(container) {
       leaveChat = () => { closed = true; };
 }
 
+/**
+ * TASK-CST-001 (Decisions 1 and 2): the cards pinned above the composer of conversation `name`: the
+ * Pi search requests this session asked for, and its question card while the Lead's blocked report
+ * is answerable (the same card and draft as on Wartet). `onQuestion(pinned)` tells whether the card
+ * stands in place of the question line. Returns `{node, stop}`.
+ */
+export function pinnedCards(name, { feed = searchFeed, attention = attentionFeed, slots, onQuestion = () => {} }) {
+  const searches = createApprovalPanel({ feed, session: name });
+  const question = el('div', { class: 'chat-pinned-question' });
+  const node = el('div', { class: 'chat-pinned' }, searches.node, question);
+  // The fast read runs only while this conversation has a request waiting.
+  const stopSearch = feed.subscribe(() => { if (searches.count() > 0) searches.start(); else searches.stop(); });
+  let shown = false;
+  const show = (on, card = null) => {
+    if (on === shown && (!on || question.firstChild === card)) return;
+    shown = on;
+    clear(question);
+    if (on) question.appendChild(card);
+    onQuestion(on);
+  };
+  const stopAttention = attention.subscribe((state) => {
+    const row = buildInbox(state.reply, emptyStore(), Date.now()).rows.find((entry) => entry.key === `session-blocked/${name}`) ?? null;
+    if (!row) { show(false); return; }
+    const card = slots.nodeFor(row, (model) => show(Boolean(model.answerable || model.receipt), card));
+    const model = slots.modelOf(name);
+    if (model) show(Boolean(model.answerable || model.receipt), card);
+  });
+  return {
+    node,
+    stop() { stopSearch(); stopAttention(); searches.dispose(); slots.stop(); },
+  };
+}
+
 /** One conversation: its header, transcript panel, reply dock and polling. */
 function renderConversation(container, name) {
     const status = el('p', { class: 'chat-status', role: 'status' }, message('chat.loading'));
@@ -209,7 +250,10 @@ function renderConversation(container, name) {
       el('div', { class: 'chat-more-menu' }, switcher.node, jumpSlot, detailsLink, stripSlot));
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
-    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, more, status);
+    // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
+    const capture = captureButton('chat-capture');
+    capture.addEventListener('click', () => openQuickCapture(capture));
+    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, capture, more, status);
     /** The agent's name: its role and runtime once the session list or the read names them. */
     const nameAgent = (identity) => {
       const choice = switcher.choices.find((item) => item.name === name);
@@ -254,14 +298,23 @@ function renderConversation(container, name) {
     /** TASK-CX3-003: the open-question line follows each read. Only while the newest question is
      * unanswered is the session list read again, to see whether the session waits for input. */
     let asking = false;
+    // While the Lead's question card is pinned it stands in place of the question line.
+    let carded = false;
+    const pinned = pinnedCards(name, {
+      slots: createQuestionSlots({ idPrefix: 'pinned',
+        read: (session) => readQuestion(session, (url, init) => globalThis.fetch(url, init)),
+        run: (request) => runAction(request, browserDeps()),
+        randomUUID: () => globalThis.crypto.randomUUID() }),
+      onQuestion: (on) => { carded = on; if (on) clear(questions); else void refreshQuestion(); },
+    });
     const refreshQuestion = async () => {
-      if (closed || !panel || !openQuestion(panel.messages)) { clear(questions); return; }
+      if (closed || !panel || carded || !openQuestion(panel.messages)) { clear(questions); return; }
       if (asking) return;
       asking = true;
       try {
         const response = await fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } });
         const data = response.ok ? (await response.json())?.data : null;
-        if (closed || !panel) return;
+        if (closed || !panel || carded) return;
         noteSession(data);
         const session = findSession(data, name);
         clear(questions);
@@ -423,6 +476,7 @@ function renderConversation(container, name) {
           } });
         above(panel.node);
         above(working.node);
+        above(pinned.node);
         showWorking();
         jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
@@ -436,6 +490,8 @@ function renderConversation(container, name) {
           const reply = createReplyFlow({ target: name, identity, deps: {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
+            // TASK-CST-002: only the orchestrator's composer takes the one-shot prefill, as text.
+            prefill: prefillFor(identity, name),
             // TASK-COS-001: bound to this session's panel, so a late answer never reaches another one.
             onPending: (sent) => own.showPending(sent),
             onPendingSettle: (id, result) => own.settleAttempt(id, result),
@@ -466,6 +522,7 @@ function renderConversation(container, name) {
     leaveChat?.();
     leaveChat = () => {
       closed = true;
+      pinned.stop();
       switcher.stop?.();
       live?.stop();
       cancelRetry();

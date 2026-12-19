@@ -177,6 +177,23 @@ export function waitingCount(attention, delivery, dismissed, nowMs, board = null
   return visibleRows(waitingRows(attention, delivery, nowMs, board), dismissed, nowMs).length;
 }
 
+/**
+ * The key of the newest row by its `since` time, its newest action's, or null
+ * (console-chat-first-stage-2 Decision 6).
+ */
+export function newestKey(rows) {
+  let best = null;
+  let bestMs = -Infinity;
+  for (const row of rows) {
+    const ms = Math.max(...[row?.since, ...(row?.actions ?? []).map((action) => action?.since)].map((at) => Date.parse(at ?? '')).filter(Number.isFinite));
+    if (Number.isFinite(ms) && ms > bestMs) {
+      best = row.key;
+      bestMs = ms;
+    }
+  }
+  return best ?? rows[0]?.key ?? null;
+}
+
 const REVIEW_KINDS = new Set(['ticket-review', 'result-awaits-review']);
 
 /**
@@ -190,6 +207,7 @@ export function expandedKey(rows, params) {
     const row = rows.find((entry) => entry.actions.some((action) => action.key === wanted)) ?? rows.find((entry) => entry.key === `bead:${params.ref}`);
     return row?.key ?? null;
   }
+  if (params?.card === 'newest') return newestKey(rows);
   if (params?.focus === 'reviews') return rows.find((entry) => entry.actions.some((action) => REVIEW_KINDS.has(action.kind)))?.key ?? null;
   return null;
 }

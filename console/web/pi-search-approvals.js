@@ -1,13 +1,18 @@
-// The owner's approval of a Pi public search (pi-planner-research TASK-PLR-001, design Decision 1).
+// The owner's approval of a Pi public search (pi-planner-research TASK-PLR-001, design Decision 1;
+// console-chat-first-stage-2 TASK-CST-001, design Decision 1: the requests are cards at the top of
+// the Wartet list, counted in its badge, and pinned in the requesting planner's conversation).
 // A trusted Pi planner cannot approve its own search; its host broker asks this Console, and the
 // request waits in the server's memory until the logged-in owner decides here. The panel shows the
 // requesting session and the exact query that would leave the host, and sends back exactly the
-// displayed session and query with this session's CSRF token. It reads GET /api/v1/pi-search every
-// few seconds while the Inbox is open and shows nothing when no search waits. Every string from an
+// displayed session and query with this session's CSRF token. One shared read of GET /api/v1/pi-search
+// (searchFeed) runs at the attention feed's pace while the Console is open, and every few seconds while
+// Wartet or a requesting planner's conversation holds it. Ablehnen… asks one confirmation that names
+// the query, then posts {}. Nothing decides on a timer; a request expires on the host only. Every string from an
 // answer goes in as text (dom.js).
 import { el, clear } from './dom.js';
-import { button, notice, panel } from './components.js';
+import { button, notice } from './components.js';
 import { message as t } from './messages.js';
+import { COUNT_POLL_MS } from './cockpit-model.js';
 
 export const POLL_MS = 3000;
 const ID = /^[0-9a-f]{32}$/;
@@ -49,9 +54,83 @@ export async function decide(fetchFn, row, verb) {
   return decisionText(verb, answer.status, error);
 }
 
+/**
+ * The one reader of the waiting requests: `state()` gives `{rows, message}`, `subscribe` follows it,
+ * `start` reads now and then every `slowMs`, and `hold()` reads every `fastMs` until its release.
+ * `decide(row, verb)` posts one decision for a displayed row and reads again.
+ */
+export function createSearchFeed({ fetch: fetchFn, setInterval: every = globalThis.setInterval,
+  clearInterval: stopEvery = globalThis.clearInterval, slowMs = COUNT_POLL_MS, fastMs = POLL_MS, now = Date.now } = {}) {
+  let state = { rows: [], message: null };
+  const listeners = new Set();
+  let timer = null;
+  let pace = null;
+  let holds = 0;
+  let running = false;
+  const publish = (next) => {
+    state = next;
+    for (const listener of [...listeners]) listener(state);
+  };
+  const arm = () => {
+    const want = holds > 0 ? fastMs : running ? slowMs : null;
+    if (want === pace) return;
+    if (timer !== null) stopEvery(timer);
+    timer = want === null ? null : every(() => { read(); }, want);
+    timer?.unref?.();
+    pace = want;
+  };
+  async function read() {
+    let next = [];
+    try {
+      const answer = await fetchFn('/api/v1/pi-search', { credentials: 'same-origin', cache: 'no-store' });
+      next = answer.status === 200 ? approvalRows(await answer.json(), now()) : [];
+    } catch {
+      next = [];
+    }
+    // A request already on screen keeps its card's facts.
+    const known = new Map(state.rows.map((row) => [row.id, row]));
+    publish({ ...state, rows: next.map((row) => known.get(row.id) ?? row) });
+  }
+  return {
+    state: () => state,
+    count: () => state.rows.length,
+    read,
+    subscribe(listener) {
+      listeners.add(listener);
+      listener(state);
+      return () => listeners.delete(listener);
+    },
+    start() {
+      if (!running) { running = true; read(); }
+      arm();
+    },
+    stop() { running = false; arm(); },
+    hold() {
+      holds += 1;
+      read();
+      arm();
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        holds -= 1;
+        arm();
+      };
+    },
+    async decide(row, verb) {
+      const message = await decide(fetchFn, row, verb).catch(() => decisionText(verb, 0, { message: t('pisearch.unreachable') }));
+      state = { ...state, message: { ...message, id: row.id, session: row.session } };
+      await read();
+    },
+  };
+}
+
+/** The confirmation Ablehnen… asks: it names the query. */
+export const declineQuestion = (row) => t('pisearch.declineConfirm', { query: row.query, session: row.session });
+
 function requestCard(row, onDecide) {
-  return el('li', null, el('article', { class: 'ds-card inbox-report', 'aria-label': t('pisearch.cardLabel', { session: row.session }), 'data-pi-search': row.id },
-    el('h3', { class: 'inbox-report-title' }, t('pisearch.requestedBy'), el('code', null, row.session)),
+  return el('li', { class: 'waiting-row pi-search-row' }, el('article', { class: 'ds-card inbox-report', 'aria-label': t('pisearch.cardLabel', { session: row.session }), 'data-pi-search': row.id },
+    el('h3', { class: 'inbox-report-title' }, t('pisearch.requestedBy'), el('a', { href: `#/chat/${encodeURIComponent(row.session)}` }, row.session)),
     el('p', null, t('pisearch.query'), el('q', { class: 'pi-search-query' }, row.query)),
     el('p', { class: 'inbox-note' }, t('pisearch.scrubbed'),
       t('pisearch.local'),
@@ -61,60 +140,55 @@ function requestCard(row, onDecide) {
       button({ label: t('pisearch.decline'), on: { click: () => onDecide(row, 'decline') } }))));
 }
 
-/** The panel's nodes for one reading and the last decision's message. */
+/** The card nodes for one reading and the last decision's message. */
 export function approvalNodes(rows, message, onDecide) {
   if (rows.length === 0 && !message) return [];
-  return [panel({ title: t('pisearch.title'), id: 'inbox-pi-search' },
+  return [
     message ? notice({ kind: message.kind }, message.text) : null,
-    rows.length === 0 ? null : el('ul', { class: 'inbox-list' }, ...rows.map((row) => requestCard(row, onDecide))))];
+    rows.length === 0 ? null : el('ul', { class: 'waiting-list pi-search-list', 'aria-label': t('pisearch.title') }, ...rows.map((row) => requestCard(row, onDecide))),
+  ].filter(Boolean);
 }
 
-/** One panel that reads and repaints itself; `start` and `stop` follow the view. It repaints only
- * when the set of waiting requests changes, and never while the pointer is over it, so a card
- * cannot move under the owner's click when another request appears or is withdrawn. */
-export function createApprovalPanel({ fetch: fetchFn, setInterval: every = globalThis.setInterval, clearInterval: stopEvery = globalThis.clearInterval }) {
+/**
+ * The cards of one place: all waiting requests (Wartet) or only those of `session` (its
+ * conversation). It repaints only when the set of requests changes, and never while the pointer is
+ * over it, so a card cannot move under the owner's click. `start` holds the feed at the fast pace,
+ * `stop` releases it. Without a `feed` it reads through its own (tests, one panel alone).
+ */
+export function createApprovalPanel({ feed = null, session = null, confirm = (text) => globalThis.confirm(text), ...options } = {}) {
+  const source = feed ?? createSearchFeed(options);
   const node = el('div', { class: 'pi-search-approvals' });
-  let rows = [];
   let shown = null;
-  let message = null;
-  let timer = null;
   let pointing = false;
+  let release = null;
   node.addEventListener('pointerenter', () => { pointing = true; });
   node.addEventListener('pointerleave', () => { pointing = false; });
+  const mine = (rows) => (session === null ? rows : rows.filter((row) => row.session === session));
   const paint = (force = false) => {
-    const key = JSON.stringify([rows.map((row) => row.id), message?.text ?? null]);
+    const { rows, message } = source.state();
+    const own = mine(rows);
+    const said = message && (session === null || message.session === session) ? message : null;
+    const key = JSON.stringify([own.map((row) => row.id), said?.text ?? null]);
     if (!force && (key === shown || pointing)) return;
     shown = key;
     clear(node);
-    node.append(...approvalNodes(rows, message, onDecide));
+    node.append(...approvalNodes(own, said, onDecide));
   };
-  async function read({ force = false } = {}) {
-    let next = [];
-    try {
-      const answer = await fetchFn('/api/v1/pi-search', { credentials: 'same-origin', cache: 'no-store' });
-      next = answer.status === 200 ? approvalRows(await answer.json()) : [];
-    } catch {
-      next = [];
-    }
-    // A request already on screen keeps its card's facts.
-    const known = new Map(rows.map((row) => [row.id, row]));
-    rows = next.map((row) => known.get(row.id) ?? row);
-    paint(force);
-  }
   async function onDecide(row, verb) {
-    message = await decide(fetchFn, row, verb).catch(() => decisionText(verb, 0, { message: t('pisearch.unreachable') }));
-    await read({ force: true });
+    if (verb === 'decline' && !confirm(declineQuestion(row))) return;
+    await source.decide(row, verb);
+    paint(true);
   }
+  const unsubscribe = source.subscribe(() => paint());
   return {
     node,
-    read,
-    start() {
-      read();
-      timer = every(read, POLL_MS);
-    },
-    stop() {
-      if (timer !== null) stopEvery(timer);
-      timer = null;
-    },
+    count: () => mine(source.state().rows).length,
+    read: () => source.read(),
+    start() { release ??= source.hold(); },
+    stop() { release?.(); release = null; },
+    dispose() { release?.(); release = null; unsubscribe(); },
   };
 }
+
+/** The feed the shell's count, Wartet and the conversations share. */
+export const searchFeed = createSearchFeed({ fetch: typeof globalThis.fetch === 'function' ? (url, init) => globalThis.fetch(url, init) : async () => ({ status: 0 }) });

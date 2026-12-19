@@ -896,6 +896,14 @@ off `node:https`.
   `<console state>/notifications/vapid.json`, mode `0600` in a `0700` directory; a key file others
   may read is refused. Only the public key appears in an answer; the private key never leaves the
   host and is never written to an answer or the audit.
+- **The notification target.** A tap opens one of two fixed addresses, `#/cockpit?card=newest` or
+  `#/chat`; a target in the notification's data that is neither opens Wartet. For a cold start the
+  worker stores `{target, at}` under one fixed key of its own `nogging-pending` cache; at boot
+  `web/pending-target.js` takes it once and deletes it, and follows it only when the target is
+  exactly one of the two, less than two minutes old, and the page opened at the start address
+  (`#/` or no hash), so a stale or planted entry cannot steer a later visit or a deep link. The
+  worker's `activate` deletes only its own `nogging-shell-` caches, and nothing under `/api/` and
+  no answer is ever cached.
 - **No act.** A notification has no action button and the notifier only reads the attention read;
   it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
 
@@ -991,6 +999,21 @@ above), and an agent that already runs as your user could reach the agent direct
 gate protects against a stolen or left-open browser session and against cross-site requests,
 not against a compromised host account.
 
+
+**A prefill never sends** (console-chat-first-stage-2). A Wartet review card's "Orchestrator fragen"
+writes one `{text, at}` entry to this browser's sessionStorage and opens `#/chat`. The orchestrator
+composer takes it once, removes it, and sets it only as the textarea's value, never as markup. The
+text is cleaned (control and format characters removed, line breaks kept), capped at 2000 characters
+and dropped after two minutes; it never replaces typed text. Taking it posts nothing, mints no
+idempotency key and changes no send rule: a message still leaves only on the owner's Send tap. The
+review card itself posts only `ticket.accept` and `ticket.reject` (the note only), with the ticket
+page's confirmations and bodies, so the action allow-list stays the single rule.
+The "+" sheet (console-chat-first-stage-2) follows the same rule: its "Nur fragen › Orchestrator" leaves the same
+one-shot prefill, and "Nur fragen › Planer" keeps the research line unsent in a private draft's
+composer store; neither posts a chat turn. The sheet's only action is `ticket.create`, sent on the
+owner's Weiter with one idempotency key while the fields are unchanged; its drafts go through the
+existing owner-gated draft route with a stable request id. It has no start, wake, loop or dispatch
+control.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,

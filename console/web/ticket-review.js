@@ -99,6 +99,20 @@ export function rejectConfirmation(ticket, note) {
   };
 }
 
+/**
+ * The request bodies of the review actions (TASK-CST-002): the ticket page and the Wartet review
+ * card build them here, so both post the same thing. Accept takes no field; a reject takes only its
+ * note (the server reads a missing return path as "decide later").
+ */
+export function acceptFields() {
+  return {};
+}
+
+/** @param {string} note */
+export function rejectFields(note) {
+  return { note: String(note ?? '') };
+}
+
 /** The status line of a running or ended accept or reject. */
 export function reviewProgress(action) {
   const a = action && typeof action === 'object' ? action : {};

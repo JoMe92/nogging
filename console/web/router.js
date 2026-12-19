@@ -159,7 +159,12 @@ export function parseRoute(hash) {
   if (path === '' || path === '/') return { view: 'chat', params: { default: '1' } };
   if (path === '/chat') return { view: 'chat', params: { default: '1' } };
   if (path === '/more') return { view: 'more', params: {} };
-  if (path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
+  // A waiting notification opens the newest card (console-chat-first-stage-2 Decision 6); `newest`
+  // is the one value accepted, any other is ignored.
+  if (path === '/cockpit') {
+    const card = new URLSearchParams(fragment.slice(path.length)).get('card');
+    return { view: 'cockpit', params: card === 'newest' ? { page: 'today', card } : { page: 'today' } };
+  }
   if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
   if (Object.hasOwn(REDIRECTS, path)) return { view: 'redirect', params: { to: REDIRECTS[path] + fragment.slice(path.length) } };
   if (path === '/more/discoveries') return { view: 'findings', params: {} };

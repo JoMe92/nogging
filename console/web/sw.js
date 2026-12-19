@@ -47,7 +47,7 @@ self.addEventListener('fetch', (event) => {
 // Orchestrator conversation; every other push still opens "Wartet auf dich".
 const SUMMARY = '/api/v1/planner/owner/notifications/summary';
 const GENERIC = 'Neuigkeiten in Nogging';
-const WAITING = '/#/inbox';
+const WAITING = '/#/cockpit?card=newest';
 const CHAT = '/#/chat';
 
 const part = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
@@ -78,8 +78,21 @@ self.addEventListener('notificationclick', (event) => {
     // navigate() refuses a window this worker does not control: focus it, or open the target instead.
     if (open) {
       return Promise.resolve().then(() => open.navigate(target))
-        .then((client) => (client ?? open).focus(), () => open.focus().catch(() => self.clients.openWindow(target)));
+        .then((client) => (client ?? open).focus(), () => open.focus().catch(() => remember(target).then(() => self.clients.openWindow(target))));
     }
-    return self.clients.openWindow(target);
+    return remember(target).then(() => self.clients.openWindow(target));
   }));
 });
+
+// console-chat-first-stage-2 Decision 6: a cold start may lose the address it was opened with, so
+// before a new window opens the worker keeps the target and the time under one fixed key of its own
+// cache. pending-target.js takes it once at boot, checks it against the same two targets and two
+// minutes, and deletes it. The cache is not a shell cache, so `activate` leaves it alone.
+const PENDING = 'nogging-pending';
+const PENDING_KEY = '/__nogging-pending';
+
+function remember(target) {
+  return caches.open(PENDING)
+    .then((cache) => cache.put(PENDING_KEY, new Response(JSON.stringify({ target: target.slice(1), at: Date.now() }), { headers: { 'content-type': 'application/json' } })))
+    .catch(() => {});
+}
