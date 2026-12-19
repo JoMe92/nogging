@@ -19,6 +19,7 @@ import { hasHidden } from '../web/hidden-chars.js';
 import { createReaderManager } from './nogg-reader.js';
 import { API_VERSION, NoggError, unwrap, versionMismatch } from './nogg-envelope.js';
 import { createEventLines } from './event-lines.js';
+import { cappedRun } from './capped-run.js';
 
 // The envelope contract lives in nogg-envelope.js (architecture-improvements-32); its public names
 // stay exported here so existing consumers and `instanceof NoggError` keep working.
@@ -458,71 +459,23 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
  * @returns {(args: string[]) => Promise<{status: number | null, stdout: string, stderr: string}>}
  */
 export function createSystemctl({ env = process.env, timeoutMs = 30_000, maxBytes = 64 * 1024 } = {}) {
-  return (args) => new Promise((resolve) => {
-    const out = { stdout: [], stderr: [] };
-    let size = 0;
-    let settled = false;
-    const done = (status, extra = '') => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const text = (name) => Buffer.concat(out[name]).toString('utf8');
-      resolve({ status, stdout: text('stdout'), stderr: `${text('stderr')}${extra}` });
-    };
-    let child;
-    try {
-      child = spawn('systemctl', ['--user', ...args], { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (error) {
-      resolve({ status: null, stdout: '', stderr: `cannot run systemctl: ${error.message}` });
-      return;
-    }
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      done(null, `systemctl --user ${args.join(' ')} gave no answer within ${timeoutMs} ms`);
-    }, timeoutMs);
-    for (const name of ['stdout', 'stderr']) {
-      child[name].on('data', (chunk) => {
-        size += chunk.length;
-        if (size <= maxBytes) out[name].push(chunk);
-      });
-    }
-    child.on('error', (error) => done(null, `cannot run systemctl: ${error.message}`));
-    child.on('close', (status) => done(status));
+  return (args) => cappedRun({
+    start: () => spawn('systemctl', ['--user', ...args], { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }),
+    name: 'systemctl',
+    command: `systemctl --user ${args.join(' ')}`,
+    timeoutMs,
+    maxBytes,
   });
 }
 
 /** Run an argument-vector-only Tailscale CLI call for the explicit Serve operator flow. */
 export function createTailscale({ env = process.env, timeoutMs = 15_000, maxBytes = 256 * 1024 } = {}) {
-  return (args) => new Promise((resolve) => {
-    const out = { stdout: [], stderr: [] };
-    let size = 0;
-    let settled = false;
-    const done = (status, extra = '') => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      const text = (name) => Buffer.concat(out[name]).toString('utf8');
-      resolve({ status, stdout: text('stdout'), stderr: `${text('stderr')}${extra}` });
-    };
-    let child;
-    try {
-      child = spawn('tailscale', args, { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (error) {
-      resolve({ status: null, stdout: '', stderr: `cannot run tailscale: ${error.message}` });
-      return;
-    }
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL');
-      done(null, `tailscale ${args.join(' ')} gave no answer within ${timeoutMs} ms`);
-    }, timeoutMs);
-    for (const name of ['stdout', 'stderr']) {
-      child[name].on('data', (chunk) => {
-        size += chunk.length;
-        if (size <= maxBytes) out[name].push(chunk);
-      });
-    }
-    child.on('error', (error) => done(null, `cannot run tailscale: ${error.message}`));
-    child.on('close', (status) => done(status));
+  return (args) => cappedRun({
+    start: () => spawn('tailscale', args, { env, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }),
+    name: 'tailscale',
+    command: `tailscale ${args.join(' ')}`,
+    timeoutMs,
+    maxBytes,
   });
 }
 
