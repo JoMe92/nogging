@@ -12,6 +12,7 @@ import { badge } from './components.js';
 import { tab, tabs } from './components.js';
 import { BOTTOM_BAR, SECTIONS, WORK_SEGMENTS, navCurrent, sectionById, sectionOf, segmentOf } from './router.js';
 import { message } from './messages.js';
+import { captureButton } from './quick-capture.js';
 
 /** The message of each destination in the drawer and the rail, of each bar entry and of each Arbeit segment. */
 export const SECTION_MESSAGES = Object.freeze({ chat: 'nav.chat', attention: 'nav.attention', work: 'nav.work', more: 'nav.more' });
@@ -86,9 +87,10 @@ export function segmentNodes(route) {
  * Build the shell. Nothing here reads the page or the clock: `env` brings the two things only a
  * browser knows (`desktop()`, whether the width is 1024 px or more, and `focus(node)`). The theme,
  * notification and install controls of this device are on the Mehr page (views/more.js).
- * @param {{brand: Node, main: Node, env: {desktop: () => boolean, focus: (node: any) => void}}} parts
+ * The header's "+" opens the one capture sheet (quick-capture.js) through `onCapture` (TASK-CST-003).
+ * @param {{brand: Node, main: Node, env: {desktop: () => boolean, focus: (node: any) => void}, onCapture?: (from: Node) => void}} parts
  */
-export function buildShell({ brand, main, env }) {
+export function buildShell({ brand, main, env, onCapture = () => {} }) {
   const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, message(SECTION_MESSAGES[section.id])));
   const closeButton = el('button', { type: 'button', class: 'nav-close' }, message('nav.close'));
   const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks);
@@ -96,7 +98,9 @@ export function buildShell({ brand, main, env }) {
   const bottom = el('nav', { class: 'app-bottom', 'aria-label': message('nav.quick') }, ...bottomItems);
   const toggle = el('button', { type: 'button', class: 'nav-toggle', 'aria-controls': 'app-nav', 'aria-expanded': 'true' }, message('nav.menu'));
   const scrim = el('div', { class: 'app-scrim', 'aria-hidden': 'true' });
-  const header = el('header', { class: 'app-header' }, toggle, brand);
+  const capture = captureButton('app-capture');
+  capture.addEventListener('click', () => onCapture(capture));
+  const header = el('header', { class: 'app-header' }, toggle, brand, capture);
   const segments = el('div', { class: 'app-segments', hidden: true });
   const column = el('div', { class: 'app-column' }, segments, main);
   const frame = el('div', { class: 'app-frame' }, rail, scrim, column);
@@ -154,7 +158,7 @@ export function buildShell({ brand, main, env }) {
   sync();
 
   return {
-    shell, rail, bottom, main, toggle, nav, sectionLinks, bottomItems, segments,
+    shell, rail, bottom, main, toggle, capture, nav, sectionLinks, bottomItems, segments,
     /** Mark the parent destination of `route` current in the rail, the drawer and the bottom bar, and show Arbeit's segment row. */
     setCurrent(route, hash = '') {
       for (const section of SECTIONS) {

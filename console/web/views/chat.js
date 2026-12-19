@@ -15,6 +15,7 @@ import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { prefillFor } from '../chat-prefill.js';
+import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
@@ -249,7 +250,10 @@ function renderConversation(container, name) {
       el('div', { class: 'chat-more-menu' }, switcher.node, jumpSlot, detailsLink, stripSlot));
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
-    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, more, status);
+    // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
+    const capture = captureButton('chat-capture');
+    capture.addEventListener('click', () => openQuickCapture(capture));
+    const header = el('header', { class: 'chat-header' }, back, el('h1', { class: 'chat-heading' }, agentLabel), state, capture, more, status);
     /** The agent's name: its role and runtime once the session list or the read names them. */
     const nameAgent = (identity) => {
       const choice = switcher.choices.find((item) => item.name === name);
