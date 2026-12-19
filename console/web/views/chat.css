@@ -197,7 +197,6 @@
 .chat-view .chat-header > .chat-status { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
 .chat-more-menu .chat-switcher-compact { width: 100%; }
-.chat-more-menu .chat-running { margin: 0; }
 .chat-state { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 1rem; }
 .chat-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--text-2); }
 .chat-state[data-state="connected"] .chat-state-dot { background: var(--success-border); }
@@ -258,11 +257,12 @@
   .chat-view .chat-pane { height: 100%; }
 }
 
-/* The read-only "Läuft gerade" strip: one line above the conversation, its list wraps below. */
-.chat-running { margin: 0 0 var(--space-1); font-size: var(--text-sm, 0.875rem); }
-.chat-running-summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
-.chat-running-list { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; padding: 0; list-style: none; }
-.chat-running-list a { display: inline-flex; min-height: 44px; align-items: center; overflow-wrap: anywhere; }
+/* TASK-CFT-002: the agent strip directly above the composer; one button that opens the agent sheet. */
+.agent-strip { display: flex; width: 100%; min-height: var(--target); align-items: center; margin: 0 0 var(--space-1); padding: 0 var(--space-2);
+  border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: var(--type-2); text-align: left; cursor: pointer; }
+.agent-strip:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+/* Hidden while the shell reports the on-screen keyboard open, so the composer keeps the room. */
+.app-shell[data-keyboard="open"] .agent-strip { display: none; }
 
 /* TASK-CPY-003: below 768 px a shown conversation is full screen. The shell's header, bottom bar and
    padding are gone; the view fills the visible viewport (chat-viewport.js sets its height and offset
