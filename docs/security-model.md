@@ -991,6 +991,15 @@ above), and an agent that already runs as your user could reach the agent direct
 gate protects against a stolen or left-open browser session and against cross-site requests,
 not against a compromised host account.
 
+
+**A prefill never sends** (console-chat-first-stage-2). A Wartet review card's "Orchestrator fragen"
+writes one `{text, at}` entry to this browser's sessionStorage and opens `#/chat`. The orchestrator
+composer takes it once, removes it, and sets it only as the textarea's value, never as markup. The
+text is cleaned (control and format characters removed, line breaks kept), capped at 2000 characters
+and dropped after two minutes; it never replaces typed text. Taking it posts nothing, mints no
+idempotency key and changes no send rule: a message still leaves only on the owner's Send tap. The
+review card itself posts only `ticket.accept` and `ticket.reject` (the note only), with the ticket
+page's confirmations and bodies, so the action allow-list stays the single rule.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,
