@@ -91,11 +91,11 @@ test('an entry is the page itself on its landing address and the parent anywhere
   assert.equal(current('work', '#/more'), null);
 });
 
-test('the Arbeit segment row links Aufgaben, Ideen and Agenten and marks the route\'s segment', () => {
+test('the Arbeit segment row links Aufgaben and Agenten and marks the route\'s segment', () => {
   assert.deepEqual(WORK_SEGMENTS.map(({ id, label, href }) => [id, label, href]), [
-    ['tasks', 'Aufgaben', '#/board'], ['ideas', 'Ideen', '#/planner'], ['agents', 'Agenten', '#/agents'],
+    ['tasks', 'Aufgaben', '#/board'], ['agents', 'Agenten', '#/agents'],
   ]);
-  const cases = { '#/board': 'tasks', '#/ticket/SPEC-a': 'tasks', '#/plan/a-b': 'tasks', '#/planner': 'ideas', '#/planner/new': 'ideas',
+  const cases = { '#/board': 'tasks', '#/ticket/SPEC-a': 'tasks', '#/plan/a-b': 'tasks', '#/planner': 'tasks', '#/planner/new': 'tasks',
     '#/agents': 'agents', '#/overview': 'agents', '#/session/sf-x': 'agents', '#/': null, '#/more': null, '#/cockpit': null };
   for (const [hash, id] of Object.entries(cases)) assert.equal(segmentOf(parseRoute(hash)), id, hash);
   for (const segment of WORK_SEGMENTS) assert.equal(sectionOf(parseRoute(segment.href)), 'work', segment.id);

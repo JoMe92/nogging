@@ -82,12 +82,12 @@ export function navCurrent(entry, route, hash = '') {
 }
 
 /**
- * The segment row of Arbeit: Aufgaben, Ideen and Agenten, each one tap from the others. `views`
- * are the views that keep a segment current (a ticket keeps Aufgaben, a session Agenten).
+ * The segment row of Arbeit (console-chat-first-stage-3 Decision 2): Aufgaben and Agenten, each
+ * one tap from the other. `views` are the views that keep a segment current (a ticket, a plan and
+ * the private drafts keep Aufgaben, a session Agenten).
  */
 export const WORK_SEGMENTS = Object.freeze([
-  Object.freeze({ id: 'tasks', label: 'Aufgaben', href: '#/board', views: Object.freeze(['board', 'ticket', 'plan', 'changes']) }),
-  Object.freeze({ id: 'ideas', label: 'Ideen', href: '#/planner', views: Object.freeze(['planner']) }),
+  Object.freeze({ id: 'tasks', label: 'Aufgaben', href: '#/board', views: Object.freeze(['board', 'ticket', 'plan', 'changes', 'planner']) }),
   Object.freeze({ id: 'agents', label: 'Agenten', href: '#/agents', views: Object.freeze(['agents', 'session']) }),
 ]);
 

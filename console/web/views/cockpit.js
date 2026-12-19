@@ -1,8 +1,8 @@
 // "Wartet auf dich" (console-chat-first-stage-1 Decision 3, read-only but for its dismissals): the
 // attention page at `#/cockpit`, with its own heading and no submenu. It shows the Pi search
 // requests as the first cards of the waiting list (TASK-CST-001), the waiting list of /api/v1/attention (from the shared feed the shell also counts),
-// In development, Next and Results, and one health summary row linked to Mehr › Lieferung &
-// Verbrauch › Zustand. Every string from an answer goes in as text (dom.js). The node builders of
+// and one health summary row linked to Mehr › Lieferung & Verbrauch › Zustand. In development,
+// Next and Results left it for Arbeit › Aufgaben (console-chat-first-stage-3 Decision 2). Every string from an answer goes in as text (dom.js). The node builders of
 // Lieferung, Verbrauch and Zustand (deliveryNodes, usageNodes, healthNodes) live here too and are
 // painted by views/delivery.js.
 import { registerView } from '../router.js';
@@ -10,8 +10,7 @@ import { el, clear } from '../dom.js';
 import {
   button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, select, statusRow, table, time,
 } from '../components.js';
-import { attentionFeed, deliveryFeed, healthFeed, roadmapFeed, ticketsFeed } from '../attention-feed.js';
-import { developmentNodes, eligibleNodes, resultNodes } from './cockpit-overview.js';
+import { attentionFeed, deliveryFeed, healthFeed, ticketsFeed } from '../attention-feed.js';
 import {
   attentionRows, developCi, mergedRows, pullRows, pullSummary, summaryText, syncSentence, testRows, testSummary,
   unavailableText, unavailableWords,
@@ -407,18 +406,17 @@ registerView('cockpit', {
   render(container, params) {
     const body = el('div', { class: 'cockpit' });
     container.append(pageHeading(message('nav.attention')), body);
-    // "Today" (the Overview): decisions, running work, next eligible work, recent results and
-    // health, each painted from its own shared feed so one failing source leaves the rest usable.
-    // The shell keeps the attention feed running for its count; the others run only while open.
-    const boxes = ['cockpit-needs', 'cockpit-development', 'cockpit-next', 'cockpit-results', 'cockpit-health'].map((name) => el('div', { class: name }));
-    const [needs, development, next, results, health] = boxes;
+    // The waiting list and the health row, each painted from its own shared feed so one failing
+    // source leaves the other usable. The shell keeps the attention feed running for its count;
+    // the others run only while open.
+    const boxes = ['cockpit-needs', 'cockpit-health'].map((name) => el('div', { class: name }));
+    const [needs, health] = boxes;
     const approvals = createApprovalPanel({ feed: searchFeed });
     body.append(...boxes);
     const paint = (box, build) => {
       clear(box);
       box.append(...build());
     };
-    const paintResults = () => paint(results, () => resultNodes(deliveryFeed.state(), roadmapFeed.state(), Date.now()));
     // "Wartet auf dich" (TASK-CAX-001): the Pi search approvals and the list, a row's detail in
     // place; an old Inbox or Reviews address opens its row expanded once it is read.
     approvals.start();
@@ -496,22 +494,14 @@ registerView('cockpit', {
       attentionFeed.subscribe(paintNeeds),
       ticketsFeed.subscribe(paintNeeds),
       dismissals.subscribe(paintNeeds),
-      roadmapFeed.subscribe((state) => {
-        paint(development, () => developmentNodes(state, Date.now()));
-        paint(next, () => eligibleNodes(state, Date.now()));
-        paintResults();
-      }),
-      deliveryFeed.subscribe(() => {
-        paintResults();
-        paintNeeds();
-      }),
+      deliveryFeed.subscribe(paintNeeds),
       healthFeed.subscribe((state) => paint(health, () => healthRowNodes(state, Date.now()))),
     ];
     unsubscribe = () => stops.forEach((stop) => stop());
-    for (const feed of [attentionFeed, ticketsFeed, roadmapFeed, deliveryFeed, healthFeed]) feed.start();
+    for (const feed of [attentionFeed, ticketsFeed, deliveryFeed, healthFeed]) feed.start();
     dismissals.sync();
     leaveFeed = () => {
-      for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) feed.stop();
+      for (const feed of [deliveryFeed, healthFeed]) feed.stop();
     };
   },
   leave() {

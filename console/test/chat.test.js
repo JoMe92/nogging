@@ -1847,7 +1847,7 @@ test('TASK-AIL-005: each guide link names and opens its page as the rail or the 
   const links = findAll(guideNodes({ onHide: () => {} }), (n) => n.tag === 'a').map((a) => [textOf(a), a.getAttribute('href')]);
   const segment = (id) => WORK_SEGMENTS.find((e) => e.id === id).href;
   assert.deepEqual(links, [
-    ['Neue Idee', '#/planner/new'], ['Ideen öffnen', segment('ideas')], ['Aufgaben öffnen', segment('tasks')],
+    ['Neue Idee', '#/planner/new'], ['Ideen öffnen', '#/planner'], ['Aufgaben öffnen', segment('tasks')],
     ['Agenten öffnen', segment('agents')], ['Wartet auf dich öffnen', SECTIONS.find((e) => e.id === 'attention').href]]);
   assert.equal(GUIDE_STEPS.at(-1).href, '#/cockpit', 'the acceptance link opens the waiting list');
 });
