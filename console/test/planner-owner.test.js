@@ -975,3 +975,21 @@ test('a device that is not enrolled enrols inside the form and keeps the idea', 
     assert.equal(buttonNamed(container, 'Dieses Gerät anmelden'), undefined);
   });
 });
+
+// TASK-CST-003 pins the request it reuses: plannerClient.create posts only {title, request_id} to the
+// existing owner-gated draft route, with the form token.
+test('TASK-CST-003 pin: plannerClient.create posts {title, request_id} to /api/v1/planner/drafts', async () => {
+  const { plannerClient } = await import('../web/planner-client.js');
+  const seen = [];
+  const fetchFn = async (url, init = {}) => {
+    seen.push({ url, init });
+    if (url === '/api/v1/csrf') return { status: 200, ok: true, json: async () => ({ token: 't' }) };
+    return { status: 201, ok: true, json: async () => ({ draft: { id: 'd1' } }) };
+  };
+  const r = await plannerClient(fetchFn).create('Titel', 'req-1');
+  assert.equal(r.ok, true);
+  const post = seen.find((s) => s.url === '/api/v1/planner/drafts');
+  assert.equal(post.init.method, 'POST');
+  assert.equal(post.init.headers['X-Nogg-Csrf'], 't');
+  assert.deepEqual(JSON.parse(post.init.body), { title: 'Titel', request_id: 'req-1' });
+});
