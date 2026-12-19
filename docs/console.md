@@ -1277,7 +1277,13 @@ It is not in the navigation and reads nothing. See [Console design system](conso
 
 ## Roadmap
 
-The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`
+Queue, Roadmap and Automation are the three tabs of **Mehr › Reihenfolge**: each keeps its own
+address (`#/queue`, `#/roadmap`, `#/automation`), the page heading reads *Reihenfolge*, the open
+tab is marked current, and a **Graph** button beside the tabs opens `#/graph`. The tab row replaces
+the links the pages used to carry in their headings; no control was added, removed or changed by
+the move, and every control sends the same request and asks the same confirmation as before.
+
+The Roadmap (`#/roadmap`, the Roadmap tab of Reihenfolge) lists the changes of `openspec/changes/` that `nogg api roadmap`
 reports: the changes with open tasks first, the done ones after them. Each change shows its state,
 its progress as "2 of 5 tasks closed", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
@@ -1381,7 +1387,7 @@ Repository text is shown as text like every other string.
 
 ## Queue
 
-The Queue (`#/queue`, the landing page of Queue and Roadmap) shows what really starts next. It reads
+The Queue (`#/queue`, the first tab of Mehr › Reihenfolge) shows what really starts next. It reads
 the `queue` section of `nogg api roadmap`, from the same refresher as the Roadmap, every 60 seconds
 while it is open. On top one **Next step** sentence names the next eligible change and, when an item
 ahead of it cannot start, why: "Next: beta (step 1), because alpha comes earlier but waits on gamma:
@@ -1421,7 +1427,7 @@ Board's rank stays cosmetic and is never read or written by the queue, and no pe
 
 ## Automation
 
-Automation (`#/automation`, under Queue and Roadmap, linked from the Queue) controls which releases
+Automation (`#/automation`, the Automatik tab of Mehr › Reihenfolge) controls which releases
 are eligible for automatic starts. **It is off by default.** Manual release keeps its own authority,
 and the panel itself starts, releases, merges and signs nothing: it records consent, constraints and
 a pause, and the operator's bounded admission run is what may later start enrolled work.
