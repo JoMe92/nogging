@@ -439,3 +439,127 @@ test('extra reads that answer in reverse order show the newer facts, and a faile
     globalThis.setInterval = realSetInterval;
   }
 });
+
+// ---- TASK-CFT-001: Arbeit › Aufgaben by stage (console-chat-first-stage-3 Decision 2) ----------
+
+const { stageNodes, rowMenu, activeFilterCount, currentFilters } = await import('../web/views/board.js');
+const { runControl } = await import('../web/ticket-board.js');
+const NOW_MS = Date.parse('2026-12-19T12:00:00Z');
+const stageFixture = [
+  { id: 'SPEC-i1', kind: 'ticket', title: 'Idea ticket', status: 'open', stage: 'none', priority: 2, labels: [] },
+  { id: 'SPEC-p1', kind: 'ticket', title: 'Planned', status: 'open', stage: 'plan-review', priority: 2, labels: [] },
+  { id: 'SPEC-w1', kind: 'ticket', title: 'Waits for review', status: 'open', stage: 'review', priority: 1, labels: [] },
+  { id: 'SPEC-r1', kind: 'ticket', title: 'Rejected', status: 'open', stage: 'rejected', priority: 2, labels: [] },
+  { id: 'SPEC-l1', kind: 'ticket', title: 'Running', status: 'in_progress', stage: 'in-work', priority: 2, labels: [] },
+  { id: 'SPEC-d1', kind: 'ticket', title: 'Done', status: 'closed', stage: 'done', priority: 2, labels: [], closed_at: '2026-12-18T12:00:00Z' },
+  { id: 'SPEC-o1', kind: 'ticket', title: 'Old', status: 'closed', stage: 'done', priority: 2, labels: [], closed_at: '2026-11-01T12:00:00Z' },
+];
+const rowIds = (node) => findAll(node, (n) => hasClass(n, 'stage-row')).map((n) => n.getAttribute('data-id'));
+const groupOf = (node, id) => find(node, (n) => hasClass(n, `stage-${id}`));
+
+test('the stage list rows equal the pinned group plus the five stages, and a waiting ticket appears only pinned', () => {
+  const drafts = [{ id: 'a'.repeat(32), title: 'Private idea' }, { id: 'b'.repeat(32), title: 'Old', archived: true }];
+  const list = stageNodes(stageFixture, { drafts, enrolled: true, waitingBeads: ['SPEC-w1'], nowMs: NOW_MS });
+  const groups = ['pinned', 'idea', 'planned', 'running', 'review', 'done'].map((id) => rowIds(groupOf(list, id)));
+  assert.deepEqual(groups, [['SPEC-w1'], ['SPEC-i1', 'a'.repeat(32)], ['SPEC-p1'], ['SPEC-l1'], ['SPEC-r1'], ['SPEC-d1']]);
+  assert.equal(rowIds(list).length, groups.reduce((n, g) => n + g.length, 0), 'the rows add up');
+  assert.equal(rowIds(list).filter((id) => id === 'SPEC-w1').length, 1, 'the waiting ticket is not under Prüfen too');
+  assert.match(textOf(groupOf(list, 'pinned')), /^Braucht dich/);
+  assert.match(textOf(groupOf(list, 'done')), /^Fertig \(7 Tage\)/);
+  assert.ok(findAll(groupOf(list, 'idea'), (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/planner'), 'Idee links Alle Ideen');
+  const other = stageNodes(stageFixture, { drafts, enrolled: false, waitingBeads: [], nowMs: NOW_MS });
+  assert.deepEqual(rowIds(groupOf(other, 'idea')), ['SPEC-i1'], 'no drafts on a device that is not enrolled');
+  assert.ok(findAll(groupOf(other, 'idea'), (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/devices'), 'it links to enrol');
+});
+
+test('a stage other than Läuft shows five rows and the rest behind mehr', () => {
+  const many = Array.from({ length: 7 }, (_, i) => ({ ...stageFixture[1], id: `SPEC-m${i}`, title: `Plan ${i}` }));
+  const list = stageNodes(many, { nowMs: NOW_MS });
+  const planned = groupOf(list, 'planned');
+  const more = find(planned, (n) => hasClass(n, 'stage-more'));
+  assert.equal(rowIds(planned).length, 7);
+  assert.equal(rowIds(more).length, 2);
+  assert.match(textOf(find(more, (n) => n.tag === 'summary')), /^mehr \(2\)/);
+});
+
+test('`#/board?status=deferred` sets the status filter and the chip counts one', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/tickets') return { ok: true, status: 200, json: async () => ({ data: { tickets: stageFixture }, fetched_at: new Date().toISOString() }) };
+    return { ok: false, status: 503, json: async () => ({}) };
+  };
+  const container = new FakeNode('main');
+  try {
+    const { parseRoute } = await import('../web/router.js');
+    const route = parseRoute('#/board?status=deferred');
+    getView('board').render(container, route.params);
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(currentFilters().status, 'deferred');
+    assert.equal(activeFilterCount(), 1);
+    const chipNode = find(container, (n) => hasClass(n, 'board-filter-chip'));
+    assert.equal(textOf(chipNode), 'Filter (1)');
+    assert.equal(chipNode.getAttribute('data-count'), '1');
+    const status = find(container, (n) => n.tag === 'select' && n.getAttribute('name') === 'status');
+    assert.ok(status, 'the filter form has the status choice');
+    assert.equal(findAll(container, (n) => hasClass(n, 'board-filter')).length, 1, 'one Filter chip');
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+    // Back to the default filters for the tests that follow: the form's own reset.
+    await fire(find(filterBar([], () => {}), (n) => hasClass(n, 'filter-reset')), 'click');
+    assert.equal(activeFilterCount(), 0);
+  }
+});
+
+test('every ⋯ control sends the former method, path, body bytes and confirmation', async () => {
+  const open = [
+    { id: 'SPEC-a1', kind: 'ticket', title: 'First', status: 'open', stage: 'none', priority: 2, labels: [] },
+    { id: 'SPEC-a2', kind: 'ticket', title: 'Second', status: 'open', stage: 'none', priority: 2, labels: [] },
+    { id: 'SPEC-a3', kind: 'ticket', title: 'Third', status: 'open', stage: 'none', priority: 2, labels: [] },
+  ];
+  const deferred = { id: 'SPEC-f1', kind: 'ticket', title: 'Later', status: 'deferred', stage: 'none', priority: 3, labels: [] };
+  const closed = { id: 'SPEC-c9', kind: 'ticket', title: 'Closed', status: 'closed', stage: 'done', priority: 2, labels: [], closed_at: '2026-12-18T00:00:00Z' };
+  const deps = (sent) => ({
+    fetch: async (url, init = {}) => {
+      if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      sent.push(`${init.method} ${url} ${init.body}`);
+      return { status: 202, json: async () => ({ action: { id: 'x', state: 'done' } }) };
+    },
+    confirm: (text) => { sent.push(`confirm ${text}`); return true; },
+    prompt: () => 'not needed',
+    randomUUID: () => '00000000-0000-4000-8000-000000000000',
+    wait: async () => {},
+  });
+  // The former controls: each card's controls straight from cardControls (before the ⋯ move).
+  const { cardControls } = await import('../web/ticket-board.js');
+  const before = [];
+  for (const [ticketOf, column] of [[open[1], open], [deferred, [deferred]], [closed, [closed]]]) {
+    for (const control of cardControls(ticketOf, column)) await runControl(ticketOf, control, deps(before));
+  }
+  assert.ok(before.some((line) => line.startsWith('confirm ')), 'the drop asks for a confirmation');
+  // The same controls, pressed in the ⋯ menu of each row of the stage list and of each card.
+  for (const ids of [['SPEC-a2', 'SPEC-f1', 'SPEC-c9']]) {
+    for (const build of ['stages', 'columns']) {
+      const after = [];
+      const pressed = [];
+      const onAct = (t, control) => pressed.push([t, control]);
+      for (const [t, column] of [[open[1], open], [deferred, [deferred]], [closed, [closed]]]) {
+        const menu = build === 'stages'
+          ? find(stageNodes(column, { nowMs: NOW_MS, onAct }), (n) => hasClass(n, 'stage-row') && n.getAttribute('data-id') === t.id)
+          : card(t, { column, onAct });
+        const details = find(menu, (n) => hasClass(n, 'row-menu'));
+        assert.equal(details.tag, 'details', `${build}: the controls sit in a ⋯ menu`);
+        assert.equal(textOf(find(details, (n) => n.tag === 'summary')), '⋯');
+        for (const node of findAll(details, (n) => n.tag === 'button')) await fire(node, 'click');
+      }
+      for (const [t, control] of pressed) await runControl(t, control, deps(after));
+      assert.deepEqual(after, before, `${build}: the same requests and confirmations`);
+      assert.ok(ids.every((id) => pressed.some(([t]) => t.id === id)));
+    }
+  }
+  const filtersBefore = currentFilters();
+  assert.ok(rowMenu(open[1], open, () => {}, undefined));
+  assert.equal(rowMenu({ ...open[1], kind: 'execution' }, open, () => {}), null, 'no ⋯ without a control');
+  assert.deepEqual(currentFilters(), filtersBefore);
+});

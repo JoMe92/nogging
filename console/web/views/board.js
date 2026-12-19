@@ -1,3 +1,7 @@
+// Arbeit › Aufgaben (console-chat-first-stage-3 Decision 2): below 1024 px the work by stage
+// (work-stage.js), the owner's waiting rows pinned under "Braucht dich", the private drafts as Idee
+// on an enrolled device; from 1024 px the status columns below. The filters sit behind one Filter
+// chip and a card's controls behind its ⋯ menu, the same in both layouts.
 // The Board (design Decision 1): every Bead as a card in the column of its status, filtered by
 // kind (human tickets by default), change, label, priority, type and text. It reads
 // /api/v1/tickets, which the server answers from one refresher, every 30 seconds while the page
@@ -17,7 +21,7 @@ import {
   setBusy, setField, tab, tabs, textarea,
 } from '../components.js';
 import {
-  DEFAULT_FILTERS, boardColumns, cardFacts, filterOptions, pruneFilters, ticketHref, plainText,
+  COLUMNS, DEFAULT_FILTERS, boardColumns, cardFacts, filterOptions, matches, pruneFilters, ticketHref, plainText,
 } from '../ticket-format.js';
 import { TECHNICAL_FILTER, cardNext, isRoutine, ownerStage } from '../ticket-stage.js';
 import { readJson, freshnessText } from '../ticket-read.js';
@@ -29,6 +33,11 @@ import { cardControls, controlProgress, offersPriority, priorityControl, runCont
 import {
   DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts,
 } from '../ticket-create.js';
+import { STAGES, groupWork, stateLabel, workerText } from '../work-stage.js';
+import { attentionFeed, deliveryFeed } from '../attention-feed.js';
+import { visibleRows, waitingRows } from '../waiting-model.js';
+import { dismissals } from '../waiting-dismiss.js';
+import { plannerClient } from '../planner-client.js';
 
 export const POLL_MS = 30_000;
 
@@ -83,6 +92,18 @@ export function cardControlsNode(ticket, column, onAct, running = busy.get(ticke
   return buttons.length ? el('p', { class: 'ticket-controls', role: 'group', 'aria-label': message('board.controls', { id: ticket.id }) }, buttons) : null;
 }
 
+/**
+ * A row's ⋯ menu: the card controls, unchanged, behind one toggle; null when the ticket has none.
+ * The menu stays open across a repaint while an act on its ticket runs.
+ */
+export function rowMenu(ticket, column, onAct, running = busy.get(ticket.id)) {
+  const controls = cardControlsNode(ticket, column, onAct, running);
+  if (!controls) return null;
+  return el('details', { class: 'row-menu', ...(running !== undefined ? { open: '' } : {}) },
+    el('summary', { class: 'row-menu-toggle', 'aria-label': message('ws.menu', { id: ticket.id }), title: message('ws.menu', { id: ticket.id }) }, '⋯'),
+    controls);
+}
+
 /** One card: the id links to the detail view; everything else is text. With `onAct`, a human
  * ticket's card carries its board controls. */
 export function card(ticket, { column = [], onAct = null, progress = null } = {}) {
@@ -106,7 +127,7 @@ export function card(ticket, { column = [], onAct = null, progress = null } = {}
     badges.length ? el('p', { class: 'ticket-progress', 'data-progress': '' }, badges) : null,
     facts.labels.length ? el('p', { class: 'ticket-labels' }, facts.labels.map((label) => chip(plainText(label, 80), 'label'))) : null,
     facts.counts.length ? el('p', { class: 'ticket-counts' }, facts.counts.join(' · ')) : null,
-    onAct ? cardControlsNode(ticket, column, onAct) : null);
+    onAct ? rowMenu(ticket, column, onAct) : null);
 }
 
 /**
@@ -146,12 +167,80 @@ export function filterBar(tickets, onChange) {
   });
   return cardBox({ tag: 'form', class: 'filters', 'aria-label': message('board.filters'), on: { submit: (event) => event.preventDefault() } },
     select('kind', message('board.kind'), TECHNICAL_FILTER, filters.kind, set('kind')),
+    select('status', message('board.status'), [any, ...COLUMNS.map((c) => ({ value: c.status, label: c.title }))], filters.status, set('status')),
     select('change', message('board.change'), [any, ...options.changes.map((v) => ({ value: v, label: v }))], filters.change, set('change')),
     select('label', message('board.label'), [any, ...options.labels.map((v) => ({ value: v, label: v }))], filters.label, set('label')),
     select('priority', message('board.priority'), [any, ...options.priorities.map((v) => ({ value: String(v), label: `P${v}` }))], filters.priority, set('priority')),
     select('type', message('board.type'), [any, ...options.types.map((v) => ({ value: v, label: v }))], filters.type, set('type')),
     field({ id: 'filter-text', label: message('board.text'), control: text, class: 'filter filter-text' }),
     reset);
+}
+
+/** How many filters differ from the defaults: the number the Filter chip shows. */
+export function activeFilterCount(current = filters) {
+  return Object.keys(DEFAULT_FILTERS).filter((key) => String(current[key] ?? '') !== String(DEFAULT_FILTERS[key])).length;
+}
+
+/** The current filters, as a copy. */
+export const currentFilters = () => ({ ...filters });
+
+/** The one Filter chip: it opens the filter form and shows the number of active filters. */
+export function filterChip(form, open = false) {
+  const count = activeFilterCount();
+  return el('details', { class: 'board-filter', ...(open ? { open: '' } : {}) },
+    el('summary', { class: 'board-filter-chip', 'data-count': String(count) }, count ? message('ws.filterCount', { count }) : message('ws.filter')),
+    form);
+}
+
+/** The first rows a stage other than Läuft shows before "mehr". */
+export const STAGE_PREVIEW = 5;
+
+const STAGE_LABELS = Object.freeze(Object.fromEntries(STAGES.map((stage) => [stage.id, stage.label])));
+
+function stageRow(row, { pinned, sessions, nowMs, onAct, column }) {
+  const { item, draft } = row;
+  const href = draft ? `#/planner/${encodeURIComponent(String(item.id))}` : ticketHref(item.id);
+  const worker = draft ? '' : workerText(item.id, sessions, nowMs);
+  return cardBox({ tag: 'article', class: 'stage-row', 'data-id': String(item.id) },
+    el('p', { class: 'stage-row-head' },
+      el('a', { class: 'stage-row-title', href }, plainText(String(item.title || item.id || ''), 300)),
+      onAct && !draft ? rowMenu(item, column, onAct) : null),
+    el('p', { class: 'stage-row-meta' },
+      chip(pinned ? stateLabel('needs') : STAGE_LABELS[row.stage], 'stage'),
+      row.later ? chip(message('ws.later'), 'routine') : null,
+      draft ? null : el('span', { class: 'stage-row-id' }, plainText(String(item.id), 80)),
+      worker ? el('span', { class: 'stage-row-worker' }, worker) : null));
+}
+
+/**
+ * The stage list: "Braucht dich (n)" first, then Idee, Geplant, Läuft, Prüfen and Fertig (7 Tage).
+ * Every shown row is in exactly one group. Läuft and the pinned group show all their rows, the
+ * others their first five and the rest behind "mehr". Drafts come only on an enrolled device; any
+ * other device sees a link to enrol instead. The current filters choose the tickets.
+ * @param {object[]} tickets
+ * @param {{drafts?: object[]|null, enrolled?: boolean|null, waitingBeads?: string[], sessions?: object|null, nowMs?: number, onAct?: Function|null}} options
+ */
+export function stageNodes(tickets, { drafts = null, enrolled = null, waitingBeads = [], sessions = null, nowMs = Date.now(), onAct = null } = {}) {
+  const shown = (Array.isArray(tickets) ? tickets : []).filter((t) => t && typeof t === 'object' && matches(t, filters));
+  const { pinned, groups } = groupWork({ tickets: shown, drafts: enrolled === true ? drafts ?? [] : [], waitingBeads, nowMs });
+  const section = (id, title, rows, { pinnedGroup = false, all = false, extra = null } = {}) => {
+    const column = rows.filter((r) => !r.draft).map((r) => r.item);
+    const nodes = rows.map((row) => stageRow(row, { pinned: pinnedGroup, sessions, nowMs, onAct, column }));
+    const head = all ? nodes : nodes.slice(0, STAGE_PREVIEW);
+    const rest = all ? [] : nodes.slice(STAGE_PREVIEW);
+    return el('section', { class: `stage-group stage-${id}`, 'aria-labelledby': `stage-${id}` },
+      el('h2', { id: `stage-${id}`, class: 'group-title' }, title, ' ', badge(rows.length)),
+      rows.length ? el('div', { class: 'stage-rows' }, head) : el('p', { class: 'group-empty' }, message('work.none')),
+      rest.length ? el('details', { class: 'stage-more' }, el('summary', null, `${message('ws.more')} (${rest.length})`), el('div', { class: 'stage-rows' }, rest)) : null,
+      extra);
+  };
+  const ideaLink = enrolled === true
+    ? el('p', { class: 'stage-link' }, el('a', { href: '#/planner' }, message('ws.allIdeas')))
+    : enrolled === false ? el('p', { class: 'stage-link' }, el('a', { href: '#/devices' }, message('ws.enrol'))) : null;
+  return el('div', { class: 'board-stages', role: 'region', 'aria-label': message('ws.list') },
+    section('pinned', message('ws.pinned'), pinned, { pinnedGroup: true, all: true }),
+    ...groups.map((group) => section(group.id, group.id === 'done' ? message('ws.doneWindow') : group.label, group.rows,
+      { all: group.id === 'running', extra: group.id === 'idea' ? ideaLink : null })));
 }
 
 /**
@@ -285,19 +374,36 @@ export function newTicketForm({ isClosed, onCreated }) {
 
 let stopPolling = null;
 
+/** The first node below `root` with class `name` (the fake DOM of the tests has no querySelector). */
+function find(root, name) {
+  for (const child of root?.children ?? []) {
+    if (String(child.className ?? child.getAttribute?.('class') ?? '').split(/\s+/).includes(name)) return child;
+    const deeper = find(child, name);
+    if (deeper) return deeper;
+  }
+  return null;
+}
+
 registerView('board', {
   title: message('work.board'),
   render(container, params = {}) {
-    if (['open', 'in_progress', 'blocked', 'deferred', 'closed'].includes(params.status)) {
-      filters = { ...DEFAULT_FILTERS, kind: params.kind === 'all' ? 'all' : DEFAULT_FILTERS.kind, status: params.status };
-      activeColumn = params.status;
+    // `#/board?status=` and `?kind=` set the filters behind the Filter chip, as before.
+    const status = COLUMNS.some((column) => column.status === params.status) ? params.status : '';
+    const kind = TECHNICAL_FILTER.some((entry) => entry.value === params.kind) ? params.kind : '';
+    if (status || kind) {
+      filters = { ...DEFAULT_FILTERS, kind: kind || DEFAULT_FILTERS.kind, status };
+      if (status) activeColumn = status;
     }
-    const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
+    const freshness = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const bar = el('div', { class: 'board-filters' });
     const body = el('div', { class: 'board' });
     let answer = null;
     // The roadmap, sessions and delivery reads behind the progress badges; a failed one is null.
     let extras = { roadmap: null, sessions: null, delivery: null };
+    // The owner's private drafts (only on an enrolled device) and the Bead ids Wartet lists.
+    let owner = { enrolled: null, drafts: null };
+    let waitingBeads = [];
+    let filterOpen = false;
     let closed = false;
     const creator = newTicketForm({
       isClosed: () => closed,
@@ -306,7 +412,7 @@ registerView('board', {
       },
     });
     const acted = notice({ kind: 'info', class: 'plan-progress board-acted', 'aria-live': 'polite' });
-    container.append(pageHeading(message('work.board'), { actions: creator.toggle }), creator.form, status, acted, boardNotes(), bar, body);
+    container.append(pageHeading(message('work.board'), { actions: creator.toggle }), creator.form, freshness, acted, boardNotes(), bar, body);
     // An idea handed over by "Direkt als Ticket anlegen" opens the form filled in, once.
     const handed = takeForTicket((() => { try { return globalThis.sessionStorage ?? null; } catch { return null; } })());
     if (handed) creator.prefill(handed);
@@ -339,8 +445,46 @@ registerView('board', {
       if (closed || !answer?.data) return;
       clear(body);
       const progress = boardProgress({ tickets: answer.data.tickets, ...extras });
-      body.append(...columnsNodes(answer.data.tickets, paintColumns, act, progress));
+      const summary = find(bar, 'board-filter-chip');
+      if (summary) {
+        const count = activeFilterCount();
+        summary.textContent = count ? message('ws.filterCount', { count }) : message('ws.filter');
+        summary.setAttribute('data-count', String(count));
+      }
+      body.append(
+        stageNodes(answer.data.tickets, { ...owner, waitingBeads, sessions: extras.sessions, nowMs: Date.now(), onAct: act }),
+        el('div', { class: 'board-desktop' }, ...columnsNodes(answer.data.tickets, paintColumns, act, progress)));
     };
+    // The rows waiting on the owner: the Beads of the Wartet list, from the attention feed the shell
+    // keeps running for its count.
+    const readWaiting = () => {
+      const attention = attentionFeed.state().reply?.data;
+      if (!attention || closed) return;
+      const nowMs = Date.now();
+      const rows = visibleRows(waitingRows(attention, deliveryFeed.state().reply?.data ?? null, nowMs, answer?.data ?? null), dismissals.current(), nowMs);
+      const next = rows.map((row) => row.bead).filter((bead) => typeof bead === 'string' && bead);
+      if (next.join('\n') === waitingBeads.join('\n')) return;
+      waitingBeads = next;
+      paintColumns();
+    };
+    const feedStops = [attentionFeed.subscribe(readWaiting), deliveryFeed.subscribe(readWaiting), dismissals.subscribe(readWaiting)];
+    deliveryFeed.start();
+    // Drafts are read only on an enrolled owner device; any other device sees an enrol link.
+    (async () => {
+      const api = plannerClient((url, init) => globalThis.fetch(url, init));
+      let next = { enrolled: false, drafts: null };
+      try {
+        const me = await api.owner();
+        const enrolled = me?.ok ? me.body?.enrolled === true : false;
+        const list = enrolled ? await api.list() : null;
+        next = { enrolled, drafts: list?.ok && Array.isArray(list.body?.drafts) ? list.body.drafts : [] };
+      } catch {
+        // next stays "not enrolled": no drafts are shown
+      }
+      if (closed) return;
+      owner = next;
+      paintColumns();
+    })();
     const paint = (rebuildBar = true) => {
       if (closed) return;
       if (answer?.failure && !answer.data) {
@@ -352,7 +496,9 @@ registerView('board', {
       if (!answer?.data) return;
       if (rebuildBar) {
         clear(bar);
-        bar.appendChild(filterBar(answer.data.tickets, (reset) => (reset ? paint(true) : paintColumns())));
+        const chipNode = filterChip(filterBar(answer.data.tickets, (reset) => (reset ? paint(true) : paintColumns())), filterOpen);
+        chipNode.addEventListener('toggle', () => { filterOpen = chipNode.open === true; });
+        bar.appendChild(chipNode);
       }
       paintColumns();
     };
@@ -360,7 +506,7 @@ registerView('board', {
       if (closed) return;
       if (result.failure) {
         answer = answer?.data ? { ...answer, stale: true } : { failure: result.failure, data: null };
-        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${result.failure}` : '';
+        freshness.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${result.failure}` : '';
         paint(false);
         return;
       }
@@ -369,7 +515,7 @@ registerView('board', {
         // No data is "not available", never an empty board.
         const errorMessage = reply.error?.message ?? message('board.unavailable');
         answer = answer?.data ? { ...answer, stale: true } : { failure: `${errorMessage}.`, data: null };
-        status.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${errorMessage}` : '';
+        freshness.textContent = answer.data ? `${freshnessText(answer, Date.now(), 'board')} · ${errorMessage}` : '';
         paint(false);
         return;
       }
@@ -379,8 +525,8 @@ registerView('board', {
       const pruned = pruneFilters(filters, answer.data?.tickets);
       const changed = Object.keys(pruned).some((key) => pruned[key] !== filters[key]);
       filters = pruned;
-      status.textContent = freshnessText(answer, Date.now(), 'board');
-      status.className = answer.stale ? 'freshness freshness-stale' : 'freshness';
+      freshness.textContent = freshnessText(answer, Date.now(), 'board');
+      freshness.className = answer.stale ? 'freshness freshness-stale' : 'freshness';
       paint(first || changed || !bar.contains(document.activeElement));
     };
     // The badge reads never hold the cards back: they repaint the columns when they arrive.
@@ -408,6 +554,8 @@ registerView('board', {
     stopPolling = () => {
       closed = true;
       poller.stop();
+      feedStops.forEach((stop) => stop());
+      deliveryFeed.stop();
     };
   },
   leave() {

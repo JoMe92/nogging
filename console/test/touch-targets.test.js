@@ -129,6 +129,23 @@ test('Board filters, reset, column picker, card actions and the new-ticket form 
   assert.equal(at('.card-priority', 'width'), 'auto');
 });
 
+test('no status columns and no horizontal scroll at 360 px, columns at 1024 px', () => {
+  const phone = rulesAt(PHONE, ...SHARED, 'views/board.css');
+  assert.equal(phone('.board-desktop', 'display'), 'none', 'the status columns are hidden on a phone');
+  assert.equal(phone('.board-stages', 'display'), 'grid', 'the stage list shows');
+  assert.equal(phone('.board-stages', 'min-width'), '0', 'the stage list never widens the page');
+  assert.equal(phone('.board-columns', 'overflow-x'), undefined, 'nothing scrolls sideways on a phone');
+  assert.equal(phone('.stage-row p', 'overflow-wrap'), 'anywhere', 'long titles and ids wrap');
+  for (const selector of ['.row-menu-toggle', '.board-filter-chip', '.stage-row-title', '.stage-more summary', '.stage-link a']) assertTarget(phone, selector);
+  const tablet = rulesAt(900, ...SHARED, 'views/board.css');
+  assert.equal(tablet('.board-desktop', 'display'), 'none', 'the stage list stays below 1024 px');
+  const desk = rulesAt(1024, ...SHARED, 'views/board.css');
+  assert.equal(desk('.board-stages', 'display'), 'none');
+  assert.equal(desk('.board-desktop', 'display'), 'block');
+  assert.equal(desk('.board-columns', 'grid-auto-flow'), 'column', 'the status columns sit side by side');
+  assert.equal(desk('.board-column:not(.is-active)', 'display'), 'block');
+});
+
 test('Compact density keeps every Board target 44 px', () => {
   const compact = /\[data-density="compact"\]\s*\{([^}]*)\}/.exec(css('css/tokens.css'))[1];
   assert.doesNotMatch(compact, /--target|min-height/, 'compact density trims spacing only');
