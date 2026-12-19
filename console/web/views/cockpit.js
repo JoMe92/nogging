@@ -78,7 +78,7 @@ export function needsYouNodes(state, nowMs) {
  * (hidden until a chosen time) and its detail in place. `delivery` and `tickets` are feed states,
  * used to leave out resolved work and to add the review-stage tickets.
  * @param {{current: () => Map<string, unknown>, dismiss: (row: object, until?: string | null) => unknown, mode?: () => string}} store
- * @param {{tickets?: object, expanded?: Set<string>, onToggle?: (key: string, open: boolean) => void,
+ * @param {{tickets?: object, expanded?: Set<string>, current?: string | null, onToggle?: (key: string, open: boolean) => void,
  *   detailFor?: (row: object) => unknown, searches?: {node: unknown, count: () => number},
  *   cardsFor?: (row: object) => unknown[]}} [view]
  * `searches` are the Pi search cards, shown first and counted; `cardsFor` gives a row's open
@@ -120,7 +120,7 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
     const details = el('details', { class: 'waiting-detail', open },
       el('summary', null, message('waiting.details')), open ? view.detailFor?.(row) ?? null : null);
     details.addEventListener('toggle', () => view.onToggle?.(row.key, details.open));
-    return el('li', { class: 'waiting-row', 'data-key': row.key },
+    return el('li', { class: 'waiting-row', 'data-key': row.key, ...(view.current === row.key ? { 'aria-current': 'true' } : {}) },
       el('div', { class: 'waiting-head' },
         chip({ kind: 'status', value: row.level === 'act' ? 'blocked' : 'in_progress', text: row.label }),
         row.href ? el('a', { href: row.href }, row.title) : el('strong', null, row.title)),
@@ -423,7 +423,10 @@ registerView('cockpit', {
     // place; an old Inbox or Reviews address opens its row expanded once it is read.
     approvals.start();
     const expanded = new Set();
-    let pending = params.focus ? params : null;
+    let pending = params.focus || params.card ? params : null;
+    // card=newest: the newest visible card is opened, marked and scrolled to once.
+    let current = null;
+    let scrollTo = false;
     const answers = createQuestionSlots({
       read: (name) => readQuestion(name, (url, init) => globalThis.fetch(url, init)),
       run: (request) => runAction(request, browserDeps()),
@@ -453,13 +456,17 @@ registerView('cockpit', {
         const rows = visibleRows(waitingRows(attention.reply.data, deliveryFeed.state().reply?.data ?? null, nowMs, ticketsFeed.state().reply?.data ?? null), dismissals.current(), nowMs);
         const key = expandedKey(rows, pending);
         if (key) expanded.add(key);
+        if (key && pending.card === 'newest') {
+          current = key;
+          scrollTo = true;
+        }
         pending = null;
       }
       const inbox = buildInbox(attention.reply, emptyStore(), nowMs);
       const typing = globalThis.document?.activeElement;
       const caret = typing?.closest?.('.waiting-detail, .question-card, .review-wait-card') ? [typing.selectionStart, typing.selectionEnd] : null;
       paint(needs, () => waitingNodes(attention, deliveryFeed.state(), dismissals, nowMs, {
-        tickets: ticketsFeed.state(), expanded, searches: approvals,
+        tickets: ticketsFeed.state(), expanded, searches: approvals, current,
         cardsFor: (row) => questionCards(row, (key) => inbox.rows.find((entry) => entry.key === key) ?? null, answers,
           (id) => reviews.nodeFor(id, evidenceOf(id))),
         onToggle: (key, open) => {
@@ -472,6 +479,10 @@ registerView('cockpit', {
           evidence: evidenceOf,
         }),
       }));
+      if (scrollTo) {
+        scrollTo = false;
+        needs.querySelector?.('[aria-current="true"]')?.scrollIntoView?.({ block: 'start' });
+      }
       if (caret && typing.isConnected) {
         typing.focus({ preventScroll: true });
         typing.setSelectionRange?.(caret[0], caret[1]);

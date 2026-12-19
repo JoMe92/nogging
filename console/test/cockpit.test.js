@@ -672,3 +672,31 @@ test('TASK-CST-002: a review-stage row carries its review card outside Details',
   assert.deepEqual(seen, ['SPEC-a1']);
   assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }), [], 'without review slots nothing is added');
 });
+
+// ---- A waiting notification lands on the newest card (console-chat-first-stage-2 Decision 6) ----
+
+test('card=newest opens and scrolls to the newest visible card; other card values are ignored', async () => {
+  const { expandedKey, newestKey } = await import('../web/waiting-model.js');
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  assert.deepEqual(parseRoute('#/cockpit?card=newest'), { view: 'cockpit', params: { page: 'today', card: 'newest' } });
+  for (const hash of ['#/cockpit?card=oldest', '#/cockpit?card=SPEC-a', '#/cockpit?card=']) {
+    assert.deepEqual(parseRoute(hash), { view: 'cockpit', params: { page: 'today' } }, hash);
+  }
+  const items = [
+    owner({ since: '2026-12-11T08:00:00Z' }),
+    owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-e', since: '2026-12-11T11:00:00Z', instance: null, affected: [{ label: 'SPEC-e' }] }),
+    owner({ kind: 'ci-failing', group: 'problem', ref: 'pr-7', since: '2026-12-11T10:00:00Z', instance: null, affected: [] }),
+  ];
+  const rows = waitingRows({ items }, null, NOW);
+  assert.equal(newestKey(rows), 'bead:SPEC-e', 'the newest by its since time, not the first');
+  assert.equal(expandedKey(rows, { card: 'newest' }), 'bead:SPEC-e');
+  const shown = visibleRows(rows, new Map([['bead:SPEC-e', rows.find((row) => row.key === 'bead:SPEC-e').revision]]), NOW);
+  assert.equal(newestKey(shown), 'ci-failing:pr-7', 'a dismissed card is not visible, so the next newest is chosen');
+  assert.equal(expandedKey(rows, { card: 'oldest' }), null);
+  assert.equal(newestKey([]), null);
+  const store = { current: () => new Map(), dismiss() {} };
+  const nodes = waitingNodes({ loaded: true, reply: { data: { items }, fetched_at: new Date(NOW).toISOString() } }, null, store, NOW,
+    { expanded: new Set(['bead:SPEC-e']), current: 'bead:SPEC-e' });
+  const marked = nodes.flatMap((node) => findAll(node, (n) => n.attrs?.['aria-current'] === 'true'));
+  assert.deepEqual(marked.map((n) => n.attrs['data-key']), ['bead:SPEC-e'], 'only the newest card is marked current');
+});

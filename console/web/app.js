@@ -19,6 +19,7 @@ import { bindConnection, registerWorker } from './offline.js';
 import { pageBuildId } from './build-model.js';
 import { startBuildWatch } from './build-refresh.js';
 import { buildNotificationControl, notificationApi } from './notifications.js';
+import { takePendingTarget } from './pending-target.js';
 
 registerView('not-found', {
   title: message('error.notFoundTitle'),
@@ -71,7 +72,12 @@ function boot() {
     shell.setChatCount(count, { text: countText(count),
       label: count === 1 ? message('chat.unreadOne') : message('chat.unreadMany', { count }) });
   });
-  startRouter(main, (route) => {
+  // A notification tap that opened this window cold (console-chat-first-stage-2 Decision 6): the
+  // allowed target the worker kept replaces the start address, once, before the first route.
+  const pending = takePendingTarget({ caches: globalThis.caches ?? null, nowMs: Date.now(), hash: window.location.hash });
+  pending.then((target) => {
+    if (target) window.history.replaceState(window.history.state, '', target);
+  }, () => {}).then(() => startRouter(main, (route) => {
     // The count is read by the shared feed once per 30 s; the login page has nothing to read yet.
     if (route.view !== 'login') {
       attentionFeed.start();
@@ -88,7 +94,7 @@ function boot() {
     if (route.view === 'delivery' && ['delivery', 'usage'].includes(route.params.page)) dashboardFeed.start();
     else dashboardFeed.stop();
     shell.setCurrent(route, window.location.hash);
-  });
+  }));
 }
 
 boot();
