@@ -271,3 +271,55 @@ test('#/ and #/chat still open the orchestrator conversation with its composer',
     assert.equal(sectionOf(parseRoute(hash)), 'chat');
   }
 });
+
+// ---- The cold-start pending target (console-chat-first-stage-2 Decision 6) ------------------------
+
+import { PENDING_CACHE, PENDING_KEY, PENDING_MAX_MS, takePendingTarget } from '../web/pending-target.js';
+
+/** A Cache API with one optional entry under the fixed key; records the deletes. */
+function pendingCaches(entry) {
+  const store = new Map();
+  if (entry !== undefined) store.set(PENDING_KEY, typeof entry === 'string' ? entry : JSON.stringify(entry));
+  const opened = [];
+  const cache = {
+    match: async (key) => (store.has(key) ? new Response(store.get(key)) : undefined),
+    delete: async (key) => store.delete(key),
+  };
+  return { store, opened, caches: { has: async (name) => name === PENDING_CACHE, open: async (name) => { opened.push(name); return cache; } } };
+}
+
+const T0 = Date.parse('2026-12-19T10:00:00Z');
+
+test('a fresh allowed pending target routes once and is deleted', async () => {
+  for (const target of ['#/cockpit?card=newest', '#/chat']) {
+    for (const hash of ['', '#', '#/']) {
+      const where = pendingCaches({ target, at: T0 });
+      assert.equal(await takePendingTarget({ caches: where.caches, nowMs: T0 + 5_000, hash }), target, `${target} from "${hash}"`);
+      assert.deepEqual(where.opened, [PENDING_CACHE]);
+      assert.equal(where.store.size, 0, 'taken once: the entry is gone');
+      assert.equal(await takePendingTarget({ caches: where.caches, nowMs: T0 + 6_000, hash }), null, 'a second boot finds nothing');
+    }
+  }
+});
+
+test('a foreign, stale or second pending target is dropped and the start page opens', async () => {
+  const cases = [
+    [{ target: 'https://evil.example/', at: T0 }, ''],
+    [{ target: '#/cockpit?card=SPEC-a', at: T0 }, ''],
+    [{ target: '#/inbox', at: T0 }, ''],
+    [{ target: '#/chat', at: T0 - PENDING_MAX_MS }, '', 'two minutes old'],
+    [{ target: '#/chat', at: T0 + 60_000 }, '', 'from the future'],
+    [{ target: '#/chat', at: String(T0) }, ''],
+    [{ target: '#/chat', at: T0 }, '#/board', 'not opened at the start address'],
+    ['not json', ''],
+    [null, ''],
+  ];
+  for (const [entry, hash] of cases) {
+    const where = pendingCaches(entry);
+    assert.equal(await takePendingTarget({ caches: where.caches, nowMs: T0, hash }), null, JSON.stringify(entry) + hash);
+    assert.equal(where.store.size, 0, 'a dropped entry is deleted too');
+  }
+  assert.equal(await takePendingTarget({ caches: null, nowMs: T0, hash: '' }), null, 'no Cache API');
+  const none = { has: async () => false, open: async () => { throw new Error('not opened'); } };
+  assert.equal(await takePendingTarget({ caches: none, nowMs: T0, hash: '' }), null, 'no pending cache is not created');
+});

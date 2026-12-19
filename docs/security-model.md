@@ -896,6 +896,14 @@ off `node:https`.
   `<console state>/notifications/vapid.json`, mode `0600` in a `0700` directory; a key file others
   may read is refused. Only the public key appears in an answer; the private key never leaves the
   host and is never written to an answer or the audit.
+- **The notification target.** A tap opens one of two fixed addresses, `#/cockpit?card=newest` or
+  `#/chat`; a target in the notification's data that is neither opens Wartet. For a cold start the
+  worker stores `{target, at}` under one fixed key of its own `nogging-pending` cache; at boot
+  `web/pending-target.js` takes it once and deletes it, and follows it only when the target is
+  exactly one of the two, less than two minutes old, and the page opened at the start address
+  (`#/` or no hash), so a stale or planted entry cannot steer a later visit or a deep link. The
+  worker's `activate` deletes only its own `nogging-shell-` caches, and nothing under `/api/` and
+  no answer is ever cached.
 - **No act.** A notification has no action button and the notifier only reads the attention read;
   it writes no Bead, signals no session and is no part of dispatch, loops or session wake.
 

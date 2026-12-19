@@ -57,7 +57,7 @@ test('every former address resolves and marks the right entry', () => {
   const parent = (hash) => SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id);
   const expected = {
     '#/': 'chat', '#/chat': 'chat', '#/chat/nogg-orchestrator-codex': 'chat',
-    '#/cockpit': 'attention', '#/inbox': 'attention', '#/inbox/ci-failing/pr-12': 'attention', '#/reviews': 'attention',
+    '#/cockpit': 'attention', '#/cockpit?card=newest': 'attention', '#/inbox': 'attention', '#/inbox/ci-failing/pr-12': 'attention', '#/reviews': 'attention',
     '#/board': 'work', '#/ticket/SPEC-ab12': 'work', '#/plan/board-filters': 'work', '#/ticket/SPEC-a/changes/SPEC-b': 'work',
     '#/planner': 'work', '#/planner?archived=1': 'work', '#/planner/new?q=x': 'work', '#/planner/0123456789abcdef0123456789abcdef': 'work',
     '#/agents': 'work', '#/overview': 'work', '#/session/sf-lead-spec-8s54-20261208t1': 'work',
