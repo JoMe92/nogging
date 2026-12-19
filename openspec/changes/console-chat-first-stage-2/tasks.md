@@ -37,7 +37,7 @@
 
 ## 4. Notification landing
 
-- [ ] TASK-CST-004 [standard] [security] [~200 loc: below the range on purpose; the service worker and boot routing change, kept apart so the pending-target allow-list is reviewed alone] A waiting notification's tap opens Wartet with the newest card open, also after a cold start through an allow-listed pending target.
+- [x] TASK-CST-004 [standard] [security] [~200 loc: below the range on purpose; the service worker and boot routing change, kept apart so the pending-target allow-list is reviewed alone] A waiting notification's tap opens Wartet with the newest card open, also after a cold start through an allow-listed pending target.
   Scope: design Decision 6 (concept slice 11).
   The worker opens `#/cockpit?card=newest` for a waiting push and `#/chat` for a reply push. It focuses and navigates an open window as today. Before opening a new window it stores the target and time in its own pending cache.
   At boot a new pending-target module takes that entry once and deletes it. It routes there, replacing the address, only for the two allowed targets, within two minutes, from the start address. The router accepts `card=newest` only, and Wartet opens and scrolls to its newest visible card.
