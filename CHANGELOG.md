@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.51.0] - 2026-12-19
+
+### Fixed
+
+- Chat send works again: the "+" quick-capture sheet no longer stays over the chat composer. It closes on a scrim tap and on any route change, and the chat "+" closes the ⋯ menu first. (SPEC-f5dam)
+
+### Added
+
+- Console Stage 3 first slices: Arbeit › Aufgaben groups tasks by stage with "Braucht dich" pinned on top, following the work-stage rule. (CFT-001)
+- A planner draft opens in chat first, with Plan and Quellen as sheets. (CFT-005)
+
 ## [3.50.0] - 2026-12-19
 
 ### Added

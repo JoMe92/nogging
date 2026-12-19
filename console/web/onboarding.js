@@ -11,7 +11,7 @@ import { SECTIONS, WORK_SEGMENTS } from './router.js';
 // names and opens it (TASK-AIL-005, console-chat-first-stage-1); the idea step opens the "Neue
 // Idee" form, which has no entry.
 const SECTION_MESSAGES = Object.freeze({ attention: 'nav.attention', work: 'nav.work', chat: 'nav.chat', more: 'nav.more' });
-const SEGMENT_MESSAGES = Object.freeze({ tasks: 'nav.tasks', ideas: 'nav.planner', agents: 'nav.agents' });
+const SEGMENT_MESSAGES = Object.freeze({ tasks: 'nav.tasks', agents: 'nav.agents' });
 const step = (id, { section, segment }) => {
   const entry = segment ? WORK_SEGMENTS.find((item) => item.id === segment) : SECTIONS.find((item) => item.id === section);
   return Object.freeze({ id, href: entry.href, page: segment ? SEGMENT_MESSAGES[segment] : SECTION_MESSAGES[section] });
@@ -20,7 +20,8 @@ const step = (id, { section, segment }) => {
 /** The guide's steps, in order: Idee → Plan → Freigabe → Umsetzung → Abnahme. */
 export const GUIDE_STEPS = Object.freeze([
   Object.freeze({ id: 'idea', href: '#/planner/new', page: null }),
-  step('plan', { segment: 'ideas' }),
+  // Ideen left the segment row (console-chat-first-stage-3); its page `#/planner` stays.
+  Object.freeze({ id: 'plan', href: '#/planner', page: 'nav.planner' }),
   step('release', { segment: 'tasks' }),
   step('work', { segment: 'agents' }),
   step('accept', { section: 'attention' }),

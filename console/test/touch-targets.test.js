@@ -129,6 +129,23 @@ test('Board filters, reset, column picker, card actions and the new-ticket form 
   assert.equal(at('.card-priority', 'width'), 'auto');
 });
 
+test('no status columns and no horizontal scroll at 360 px, columns at 1024 px', () => {
+  const phone = rulesAt(PHONE, ...SHARED, 'views/board.css');
+  assert.equal(phone('.board-desktop', 'display'), 'none', 'the status columns are hidden on a phone');
+  assert.equal(phone('.board-stages', 'display'), 'grid', 'the stage list shows');
+  assert.equal(phone('.board-stages', 'min-width'), '0', 'the stage list never widens the page');
+  assert.equal(phone('.board-columns', 'overflow-x'), undefined, 'nothing scrolls sideways on a phone');
+  assert.equal(phone('.stage-row p', 'overflow-wrap'), 'anywhere', 'long titles and ids wrap');
+  for (const selector of ['.row-menu-toggle', '.board-filter-chip', '.stage-row-title', '.stage-more summary', '.stage-link a']) assertTarget(phone, selector);
+  const tablet = rulesAt(900, ...SHARED, 'views/board.css');
+  assert.equal(tablet('.board-desktop', 'display'), 'none', 'the stage list stays below 1024 px');
+  const desk = rulesAt(1024, ...SHARED, 'views/board.css');
+  assert.equal(desk('.board-stages', 'display'), 'none');
+  assert.equal(desk('.board-desktop', 'display'), 'block');
+  assert.equal(desk('.board-columns', 'grid-auto-flow'), 'column', 'the status columns sit side by side');
+  assert.equal(desk('.board-column:not(.is-active)', 'display'), 'block');
+});
+
 test('Compact density keeps every Board target 44 px', () => {
   const compact = /\[data-density="compact"\]\s*\{([^}]*)\}/.exec(css('css/tokens.css'))[1];
   assert.doesNotMatch(compact, /--target|min-height/, 'compact density trims spacing only');
@@ -159,4 +176,18 @@ test('the four phone bar entries, the Arbeit segments, the Mehr links and the Ne
   assert.equal(at('.more-device > summary', 'min-height'), 'var(--target)', 'the Dieses Gerät toggle');
   assert.equal(at('.new-idea textarea', 'max-width'), '100%', 'the idea field never widens the page');
   assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'the two choices are shared buttons');
+});
+
+test('TASK-CFT-005: the planner sheets, chips and ⋯ have 44 px targets and no horizontal scroll at 320 px', () => {
+  const at = rulesAt(320, ...SHARED, 'views/planner.css');
+  for (const selector of ['.planner-sheet-open', '.planner-sheet-close', '.planner-chip']) assertTarget(at, selector);
+  assert.equal(at('.planner-more-toggle', 'min-height'), 'var(--target)');
+  assert.equal(at('.planner-more-toggle', 'min-width'), 'var(--target)');
+  assert.equal(at('.planner-sheet-panel', 'overflow-x'), 'hidden', 'a sheet never scrolls sideways');
+  assert.equal(at('.planner-sheet-panel', 'width'), '100%');
+  assert.equal(at('.planner-sheet-panel', 'box-sizing'), 'border-box');
+  assert.equal(at('.planner-more-menu', 'overflow-x'), 'hidden', 'the ⋯ menu never scrolls sideways');
+  assert.match(at('.planner-more-menu', 'width') ?? '', /100vw/, 'the ⋯ menu fits the viewport');
+  assert.equal(at('.planner-chip', 'max-width'), '100%', 'a long chip wraps');
+  assert.equal(at('.planner-sheet-row', 'flex-wrap'), 'wrap');
 });

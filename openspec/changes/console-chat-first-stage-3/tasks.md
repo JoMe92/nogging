@@ -2,7 +2,7 @@
 
 ## 1. Work stages and Arbeit › Aufgaben
 
-- [ ] TASK-CFT-001 [standard] [~650 loc] Work is grouped by stage: a pure rule gives Idee, Geplant, Läuft, Prüfen and Fertig and four agent state words, and Arbeit › Aufgaben lists work by stage with "Braucht dich" pinned.
+- [x] TASK-CFT-001 [standard] [~650 loc] Work is grouped by stage: a pure rule gives Idee, Geplant, Läuft, Prüfen and Fertig and four agent state words, and Arbeit › Aufgaben lists work by stage with "Braucht dich" pinned.
   Scope: design Decisions 1 and 2 (concept slices 12 and 13). Wait for PR #1091 (TASK-CST-003) on develop before starting.
   A new pure work-stage module holds the stage and state-word tables of Decision 1. `#/board` shows the stage list below 1024 px and the existing status columns from 1024 px.
   Rows waiting on the owner (the Wartet rows' Beads) are pinned under "Braucht dich" and not repeated below. The existing filters sit behind one Filter chip, and `#/board?status=` and `?kind=` set them.
@@ -51,7 +51,7 @@
 
 ## 5. The chat-first planner draft
 
-- [ ] TASK-CFT-005 [standard] [~400 loc] A planner draft opens on its chat; Plan and Quellen open as sheets over it, the interview offers chips in the chat, and lifetime, export and retention sit under ⋯, with no control lost.
+- [x] TASK-CFT-005 [standard] [~400 loc] A planner draft opens on its chat; Plan and Quellen open as sheets over it, the interview offers chips in the chat, and lifetime, export and retention sit under ⋯, with no control lost.
   Scope: design Decision 7 (concept slice 19).
   The three panes stay mounted. Plan and Quellen show as sheets opened from a row under the chat, so the chat's unsent text, a streaming answer and the plan's state survive.
   The interview's answers are chips in the chat pane. Rename stays visible. Archive, lifetime, export, deletion preview and retention move under the draft's ⋯. Übergeben stays in the Plan sheet with its preview and confirmation.

@@ -78,7 +78,8 @@ export function captureButton(className) {
  *   focus?: (node: any) => void}} deps
  */
 export function createQuickCapture({ api, run, randomUUID, storage = () => null, leave = (text) => leavePrefill(text),
-  go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.() }) {
+  go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.(),
+  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener) }) {
   const text = textarea({ rows: 4, name: 'capture-text' });
   const textField = field({ id: 'capture-text', label: t('capture.textLabel'), control: text });
   const status = el('p', { class: 'capture-status', role: 'status', 'aria-live': 'polite' });
@@ -204,11 +205,17 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   });
 
   function hide() {
+    if (node.hasAttribute('hidden')) return;
     node.setAttribute('hidden', '');
     if (state.returnTo) focus(state.returnTo);
   }
   close.addEventListener('click', hide);
   node.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide(); });
+  // SPEC-f5dam: the sheet covers the whole screen, the chat's composer included. A tap on the scrim
+  // around the panel closes it, and so does any route change (a link in the sheet, Back, a header
+  // link), so an open sheet is never carried over the next page's composer. The text stays.
+  node.addEventListener('click', (event) => { if (event?.target === node) hide(); });
+  onRoute(() => { if (!node.hasAttribute('hidden')) hide(); });
 
   async function readOwner() {
     try {
