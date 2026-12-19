@@ -85,9 +85,21 @@
 .chat-voice-status { flex-basis: 100%; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 /* TASK-CCU-003: the conversation selector sits above the transcript and keeps the selected role visible. */
-.chat-switcher { display: grid; gap: var(--space-1); max-width: 40rem; }
-.chat-switcher-select { width: 100%; }
-.chat-switcher-selected { margin: 0; color: var(--text-2); }
+/* TASK-CFT-003: the switcher sheet the conversation title opens, the same bottom sheet as the agent sheet. */
+.chat-switcher { position: fixed; inset: 0; z-index: calc(var(--z-drawer) + 10); display: flex; align-items: flex-end;
+  justify-content: center; background: var(--shadow); }
+.chat-switcher[hidden] { display: none; }
+.chat-switcher-panel { box-sizing: border-box; width: 100%; max-width: 36rem; max-height: 100%; overflow-y: auto; padding: var(--space-4);
+  border-radius: var(--radius) var(--radius) 0 0; background: var(--surface); color: var(--text); }
+.chat-switcher-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.chat-switcher-group-title { margin: var(--space-3) 0 var(--space-1); font-size: var(--type-1); color: var(--text-2); }
+.chat-switcher-entries { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.chat-switcher-entry { display: flex; align-items: center; width: 100%; min-height: var(--target); padding: var(--space-1) var(--space-2);
+  border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer;
+  overflow-wrap: anywhere; }
+.chat-switcher-entry:hover, .chat-switcher-entry[aria-current="true"] { background: var(--hover); }
+.chat-switcher-entry:focus-visible, .chat-title:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.chat-switcher-close { min-height: var(--target); min-width: var(--target); }
 
 /* TASK-CCU-005: sender-aligned text bubbles with sender and source time, sticky jump controls. */
 /* TASK-CCC-003: agent messages read as plain full-width text (no border, no bar, no card); owner
@@ -196,7 +208,8 @@
   font-size: var(--type-3); font-weight: var(--weight-bold); }
 .chat-view .chat-header > .chat-status { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
-.chat-more-menu .chat-switcher-compact { width: 100%; }
+.chat-title { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--target); padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-state { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 1rem; }
 .chat-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--text-2); }
 .chat-state[data-state="connected"] .chat-state-dot { background: var(--success-border); }
@@ -212,8 +225,11 @@
 /* SPEC-nvcvi: every header control and the jump controls are --target (44 px) touch targets. */
 .chat-details-link { display: inline-flex; align-items: center; flex: 0 0 auto; min-height: var(--target); min-width: var(--target); font-size: var(--type-1); white-space: nowrap; }
 .chat-view .chat-status { min-width: 0; min-height: 0; margin: 0; font-size: var(--type-1); line-height: 1.2; }
-.chat-switcher-compact { min-width: 0; max-width: none; display: block; }
-.chat-switcher-compact .chat-switcher-select { width: 100%; min-width: 0; min-height: var(--target); padding-block: var(--space-1); font-size: var(--type-2); }
+.chat-reply-row .chat-reply-target { flex: 0 1 auto; min-width: 0; max-width: 40%; align-self: center; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-1); color: var(--text-2); }
+.chat-reply-row .chat-reply-target:empty { display: none; }
+.chat-reply-not-running { margin: 0 0 var(--space-1); font-size: var(--type-1); }
+.chat-reply-inactive .chat-reply-fallback { min-height: var(--target); margin-bottom: var(--space-2); }
 .chat-notices { flex: 0 0 auto; }
 .chat-notices:empty { display: none; }
 /* TASK-CX3-003: a runtime question and the one compact line while it waits at the terminal. */

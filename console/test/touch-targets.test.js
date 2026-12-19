@@ -159,7 +159,11 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
     assert.equal(at('.chat-jump-start', 'min-height'), 'var(--target)', `Zum Anfang is 44 px high at ${width}`);
     assert.equal(at('.chat-jump-start', 'white-space'), 'nowrap', `Zum Anfang stays on one line at ${width}`);
     assert.equal(at('.chat-jump-slot', 'flex'), '0 0 auto', 'the jump slot is never squeezed into a wrap');
-    assert.equal(at('.chat-switcher-compact .chat-switcher-select', 'min-height'), 'var(--target)');
+    // TASK-CFT-003: the title that opens the switcher sheet, each sheet entry, its close and the fallback.
+    assert.equal(at('.chat-title', 'min-height'), 'var(--target)', 'the conversation title');
+    assert.equal(at('.chat-switcher-entry', 'min-height'), 'var(--target)', 'each switcher entry');
+    assert.equal(at('.chat-switcher-close', 'min-height'), 'var(--target)', 'the sheet close');
+    assert.equal(at('.chat-reply-inactive .chat-reply-fallback', 'min-height'), 'var(--target)', 'the orchestrator fallback');
     assert.equal(at('.chat-header', 'min-height'), 'var(--target)', 'TASK-CPX-004: the one header row');
     assert.equal(at('.chat-more-toggle', 'min-height'), 'var(--target)', 'the overflow control is 44 px');
     assert.equal(at('.chat-more-toggle', 'min-width'), 'var(--target)');

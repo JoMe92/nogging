@@ -27,7 +27,7 @@
 
 ## 3. The title switcher and the named send target
 
-- [ ] TASK-CFT-003 [complex] [security] [~450 loc] The conversation title opens a switcher sheet grouped by role, the composer names its target, and a not-running target sends nothing and offers an explicit "Stattdessen den Orchestrator fragen" prefill.
+- [x] TASK-CFT-003 [complex] [security] [~450 loc] The conversation title opens a switcher sheet grouped by role, the composer names its target, and a not-running target sends nothing and offers an explicit "Stattdessen den Orchestrator fragen" prefill.
   Scope: design Decision 5 (concept slice 16).
   The switcher sheet replaces the selector. Its groups are Orchestrator, Planer, Leads, Meine Planer-Chats (enrolled device only) and Beendet. Choosing changes only the route.
   Beside the send control the composer names role and title as text.

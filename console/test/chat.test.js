@@ -725,8 +725,10 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
     assert.deepEqual(none.states(), ['none']);
     // TASK-CST-003: the header's "+" only opens the capture sheet; it starts nothing.
     // TASK-CFT-002: the agent strip and its sheet's close button only show or hide the agent sheet.
+    // TASK-CFT-003: the title and the switcher sheet's close button only show or hide the switcher; an entry only changes the route.
     assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)
-      && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n)).length, 0, 'nothing to retry, nothing is started');
+      && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
+    0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
 
@@ -814,35 +816,73 @@ test('TASK-CCU-003, TASK-CX4-003: the selector offers supported sessions, runnin
   assert.deepEqual(chatChoices({ orchestrator: 'bad', execution: [null, { role: 'lead' }] }), []);
 });
 
-test('TASK-CCU-003: rendered options, selected state and agent/role identification', async () => {
+/** TASK-CFT-003: the switcher sheet's entries by group, as `{group: [[href, label], …]}`. */
+const sheetEntries = (node) => Object.fromEntries(findAll(node, hasCls('chat-switcher-group')).map((group) => [group.getAttribute('data-group'),
+  findAll(group, hasCls('chat-switcher-entry')).map((entry) => [entry.getAttribute('data-href'), textOf(entry)])]));
+
+test('TASK-CFT-003: the sheet groups a fixture under its five groups and every former selector choice is present', async () => {
   const { createChatSwitcher } = await import('../web/chat-switcher.js');
-  const navigations = [];
-  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: (hash) => navigations.push(hash) });
+  const { chatChoices } = await import('../web/chat.js');
+  const drafts = Array.from({ length: 12 }, (_, i) => ({ id: 'd' + i, title: 'Idee ' + i, updated_at: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00Z` }));
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), drafts: async () => drafts, navigate: () => {} });
   await switcher.ready;
-  const options = findAll(switcher.node, (n) => n.tag === 'option');
-  assert.deepEqual(options.map((n) => n.getAttribute('value')), ['nogg-orchestrator-new', 'plan-a', 'lead-a', 'nogg-orchestrator-old']);
-  assert.match(textOf(options[3]), /Orchestrator · Claude · nogg-orchestrator-old \(beendet\)/);
-  const groups = findAll(switcher.node, (n) => n.tag === 'optgroup');
-  assert.equal(groups.length, 1, 'ended conversations sit in one group');
-  assert.equal(groups[0].getAttribute('label'), 'Beendet');
-  assert.deepEqual(findAll(groups[0], (n) => n.tag === 'option').map((n) => n.getAttribute('value')), ['nogg-orchestrator-old']);
-  assert.deepEqual(options.filter((n) => n.getAttribute('selected') === '').map((n) => n.getAttribute('value')), ['plan-a']);
-  assert.match(textOf(findAll(switcher.node, hasCls('chat-switcher-selected'))[0]), /Planer · Pi · plan-a/);
-  assert.equal(findAll(switcher.node, (n) => n.tag === 'label').length, 1, 'the selector has a visible label');
-  switcher.control.value = 'lead-a';
-  for (const listener of switcher.control.listeners.change) listener();
-  switcher.control.value = 'spec-a';
-  for (const listener of switcher.control.listeners.change) listener();
-  assert.deepEqual(navigations, ['#/chat/lead-a'], 'only a listed conversation changes the route; nothing else happens');
+  await switcher.show();
+  const entries = sheetEntries(switcher.node);
+  assert.deepEqual(Object.keys(entries), ['orchestrator', 'planning', 'lead', 'drafts', 'ended']);
+  assert.deepEqual(findAll(switcher.node, hasCls('chat-switcher-group-title')).map(textOf), ['Orchestrator', 'Planer', 'Leads', 'Meine Planer-Chats', 'Beendet']);
+  assert.deepEqual(entries.orchestrator, [['#/chat/nogg-orchestrator-new', 'Orchestrator · Codex · nogg-orchestrator-new']]);
+  assert.deepEqual(entries.planning, [['#/chat/plan-a', 'Planer · Pi · plan-a']]);
+  assert.deepEqual(entries.lead, [['#/chat/lead-a', 'Lead · Claude · lead-a']]);
+  assert.deepEqual(entries.ended, [['#/chat/nogg-orchestrator-old', 'Orchestrator · Claude · nogg-orchestrator-old (beendet)']]);
+  assert.equal(entries.drafts.length, 10, 'at most ten drafts');
+  assert.deepEqual(entries.drafts[0], ['#/planner/d11', 'Idee 11'], 'newest draft first');
+  // Every choice the former <select> offered is in the sheet.
+  const hrefs = Object.values(entries).flat().map(([href]) => href);
+  for (const choice of chatChoices(ccuGroups)) assert.ok(hrefs.includes('#/chat/' + choice.name), choice.name);
+  assert.equal(findAll(switcher.node, (n) => n.tag === 'select').length, 0, 'the <select> is gone');
+  assert.deepEqual(findAll(switcher.node, (n) => n.getAttribute?.('aria-current') === 'true').map((n) => n.getAttribute('data-href')), ['#/chat/plan-a']);
+  // A device that is not enrolled has no draft group.
+  const plain = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), drafts: async () => null, navigate: () => {} });
+  await plain.ready;
+  await plain.show();
+  assert.deepEqual(Object.keys(sheetEntries(plain.node)), ['orchestrator', 'planning', 'lead', 'ended']);
 });
 
-test('TASK-CX4-003: a direct link to an ended conversation is shown as selected', async () => {
+test('TASK-CFT-003: choosing an entry changes only the route and posts nothing', async () => {
   const { createChatSwitcher } = await import('../web/chat-switcher.js');
-  const switcher = createChatSwitcher({ current: 'nogg-orchestrator-old', sessions: async () => ({ groups: ccuGroups }), navigate: () => {} });
+  const navigations = [];
+  const requests = [];
+  const old = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => { requests.push([init.method ?? 'GET', String(path)]); return { ok: false, status: 500, json: async () => ({}) }; };
+  try {
+    const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }),
+      drafts: async () => [{ id: 'd1', title: 'Idee' }], navigate: (hash) => navigations.push(hash) });
+    await switcher.ready;
+    await switcher.show();
+    assert.equal(switcher.open, true);
+    const entry = (href) => findAll(switcher.node, (n) => n.getAttribute?.('data-href') === href)[0];
+    await click(entry('#/chat/lead-a'));
+    assert.equal(switcher.open, false, 'choosing closes the sheet');
+    await switcher.show();
+    await click(entry('#/chat/plan-a'));
+    await switcher.show();
+    await click(entry('#/planner/d1'));
+    assert.deepEqual(navigations, ['#/chat/lead-a', '#/planner/d1'], 'the current conversation is not navigated again');
+    assert.deepEqual(requests, [], 'nothing is read or posted by choosing');
+  } finally { globalThis.fetch = old; }
+});
+
+test('TASK-CX4-003: a direct link to an unlisted conversation leads the sheet as the current entry', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const switcher = createChatSwitcher({ current: 'spec-a', sessions: async () => ({ groups: ccuGroups }), navigate: () => {} });
   await switcher.ready;
-  const selected = findAll(switcher.node, (n) => n.tag === 'option' && n.getAttribute('selected') === '');
-  assert.deepEqual(selected.map((n) => n.getAttribute('value')), ['nogg-orchestrator-old']);
-  assert.equal(switcher.control.value, 'nogg-orchestrator-old');
+  switcher.setIdentity({ session: 'spec-a', agent: 'claude', conversation: 'c', role: 'specialist:architect' });
+  const entries = sheetEntries(switcher.node);
+  assert.deepEqual(entries.current, [['#/chat/spec-a', 'Sitzung · Claude · spec-a']]);
+  const ended = createChatSwitcher({ current: 'nogg-orchestrator-old', sessions: async () => ({ groups: ccuGroups }), navigate: () => {} });
+  await ended.ready;
+  assert.equal(sheetEntries(ended.node).current, undefined, 'a listed ended conversation stays in Beendet');
+  assert.deepEqual(findAll(ended.node, (n) => n.getAttribute?.('aria-current') === 'true').map((n) => n.getAttribute('data-href')), ['#/chat/nogg-orchestrator-old']);
 });
 
 test('TASK-CCU-003: a failed or empty session list keeps the current conversation and offers nothing else', async () => {
@@ -850,8 +890,7 @@ test('TASK-CCU-003: a failed or empty session list keeps the current conversatio
   const failed = createChatSwitcher({ current: 'spec-a', sessions: async () => { throw new Error('offline'); }, navigate: () => assert.fail('no navigation') });
   await failed.ready;
   failed.setIdentity({ session: 'spec-a', agent: 'claude', conversation: 'c', role: 'specialist:architect' });
-  assert.deepEqual(findAll(failed.node, (n) => n.tag === 'option').map((n) => n.getAttribute('value')), ['spec-a']);
-  assert.match(textOf(failed.node), /Sitzung · Claude · spec-a/);
+  assert.deepEqual(sheetEntries(failed.node), { current: [['#/chat/spec-a', 'Sitzung · Claude · spec-a']] });
   const empty = createChatSwitcher({ current: 'x', sessions: async () => null, navigate: () => assert.fail('no navigation') });
   await empty.ready;
   assert.deepEqual(empty.choices, []);
@@ -913,18 +952,20 @@ test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead
       view.render(container, { name });
       await settle();
       assert.match(textOf(container), new RegExp(name), name + ' is shown');
-      const select = findAll(container, hasCls('chat-switcher-select'))[0];
-      assert.deepEqual(findAll(select, (n) => n.tag === 'option').map((n) => n.getAttribute('value')),
-        ['nogg-orchestrator-new', 'plan-a', 'lead-a', 'nogg-orchestrator-old']);
-      select.value = next;
-      for (const listener of select.listeners.change) listener();
+      // TASK-CFT-003: the title opens the switcher sheet; an entry changes the route.
+      const sheet = findAll(container, (n) => n.tag === 'div' && hasCls('chat-switcher')(n))[0];
+      await click(findAll(container, hasCls('chat-title'))[0]);
+      assert.deepEqual(Object.values(sheetEntries(sheet)).flat().map(([href]) => href).filter((href) => href.startsWith('#/chat/')),
+        ['#/chat/nogg-orchestrator-new', '#/chat/plan-a', '#/chat/lead-a', '#/chat/nogg-orchestrator-old']);
+      await click(findAll(sheet, (n) => n.getAttribute?.('data-href') === '#/chat/' + next)[0]);
       assert.equal(globalThis.window.location.hash, '#/chat/' + next);
       view.leave();
       name = next;
     }
     assert.ok(requests.every(([method]) => method === 'GET'), 'only reads are sent');
     assert.deepEqual([...new Set(requests.map(([, path]) => path))].sort(),
-      ['/api/v1/chat/lead-a', '/api/v1/chat/nogg-orchestrator-new', '/api/v1/chat/plan-a', '/api/v1/planner/chat-voice/status', '/api/v1/sessions']);
+      ['/api/v1/chat/lead-a', '/api/v1/chat/nogg-orchestrator-new', '/api/v1/chat/plan-a', '/api/v1/planner/chat-voice/status',
+        '/api/v1/planner/owner', '/api/v1/sessions'], 'opening the sheet asks only whether this device is enrolled');
     assert.ok(verbs.every(([verb]) => verb === 'chat'), 'nogg sees only the chat read: ' + JSON.stringify(verbs));
   } finally {
     view.leave();
@@ -1534,7 +1575,8 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       const view = findAll(run.container, hasCls('chat-view'))[0];
       assert.equal(run.container.children.length, 1, 'one chat-first column');
       assert.equal(view.children[0], run.header, 'the header comes first');
-      assert.equal(findAll(run.header, hasCls('chat-switcher-select')).length, 1, 'the switcher is in the header');
+      assert.equal(findAll(run.header, hasCls('chat-title')).length, 1, 'the title that opens the switcher is in the header');
+      assert.equal(findAll(run.header, (n) => n.tag === 'select').length, 0, 'TASK-CFT-003: no <select>');
       assert.equal(findAll(run.header, (n) => n.tag === 'h1').length, 1);
       assert.equal(findAll(run.header, hasCls('chat-switcher-selected')).length, 0, 'the selected-session summary is omitted');
       assert.equal(findAll(run.header, (n) => n.tag === 'label' && textOf(n) === 'Gespräch').length, 0, 'the compact selector has no separate label');
@@ -2959,7 +3001,9 @@ test('TASK-CPY-003: the header holds back, the agent name and one dot; the menu 
     assert.equal(findAll(header, hasCls('chat-back'))[0].getAttribute('aria-label'), 'Zurück');
     assert.equal(textOf(findAll(header, hasCls('chat-heading'))[0]), 'Orchestrator · Claude', 'role and runtime');
     const menu = findAll(header, hasCls('chat-more-menu'))[0];
-    assert.equal(findAll(menu, hasCls('chat-switcher-select')).length, 1, 'the switcher');
+    // TASK-CFT-003: the switcher left the menu; the title opens it as a sheet.
+    assert.equal(findAll(menu, hasCls('chat-switcher')).length, 0, 'no switcher in the menu');
+    assert.equal(findAll(header, hasCls('chat-title'))[0].getAttribute('aria-haspopup'), 'dialog');
     assert.equal(findAll(menu, hasCls('chat-jump-start')).length, 1, 'Zum Anfang');
     assert.equal(findAll(menu, hasCls('chat-details-link')).length, 1, 'the details link');
     // TASK-CFT-002: the running agents left the menu for the strip above the composer.
@@ -3315,7 +3359,7 @@ test('TASK-CX3-004: unread marks compare the newest agent cursor with this devic
       { name: 'lead-a', role: 'lead', harness: 'claude', state: 'running', conversation_ready: true, claude_session_id: 'x' },
       { name: 'lead-new', role: 'lead', harness: 'claude', state: 'running', conversation_ready: true, claude_session_id: 'y' }] } }) });
   await switcher.ready;
-  const label = (name) => textOf(findAll(switcher.control, (n) => n.tag === 'option' && n.getAttribute?.('value') === name)[0] ?? {});
+  const label = (name) => textOf(findAll(switcher.node, (n) => n.getAttribute?.('data-href') === '#/chat/' + name)[0] ?? {});
   assert.equal(switcher.choices.length, 2);
   assert.match(label('lead-a'), /neu/);
   assert.doesNotMatch(label('lead-new'), /neu/);
@@ -4157,4 +4201,122 @@ test('TASK-CST-002: a non-orchestrator or role-less conversation never receives 
   assert.equal(prefillFor({ agent: 'claude', role: 'orchestrator', conversation: 'c' }, 'x', { storage, now: () => 0 }), 'Bitte PR #1 zusammenführen');
   leavePrefill('wieder', { storage, now: () => 0 });
   assert.equal(prefillFor({ agent: 'claude', conversation: 'c' }, 'nogg-orchestrator-x', { storage, now: () => 0 }), 'wieder', 'the orchestrator session name');
+});
+
+// --- TASK-CFT-003: the named target and the not-running fallback --------------------------------
+const cftLead = { session: 'sf-lead-x', agent: 'pi', role: 'lead', conversation: 'p-1' };
+const cftSnapshot = { identity: cftLead, first: null, latest: null, messages: [], cursor: 5, floor: 0, truncated: false };
+const cftSessions = (lead) => ({ groups: { orchestrator: [{ name: 'nogg-orchestrator-x', role: 'orchestrator', harness: 'claude', state: 'running' }],
+  execution: lead ? [lead] : [] } });
+const cftRunning = { name: 'sf-lead-x', role: 'lead', harness: 'pi', state: 'running', bead_id: 'SPEC-a1', conversation_ready: true };
+
+/** Render `sf-lead-x` with `sessions` as the sessions read; every later request lands in `requests`. */
+async function renderLead(sessions) {
+  const run = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(sessions) : chatOk(cftSnapshot)));
+  await run.settle();
+  const requests = [];
+  globalThis.fetch = async (path, init = {}) => {
+    requests.push({ path: String(path), method: init.method ?? 'GET', headers: init.headers, body: init.body });
+    if (String(path) === '/api/v1/csrf') return { ok: true, status: 200, json: async () => ({ token: 't' }) };
+    if (String(path).startsWith('/api/v1/planner/chat-send/')) return { ok: true, status: 200, json: async () => ({ result: 'started' }) };
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  return { ...run, requests, posts: () => requests.filter((r) => r.method === 'POST') };
+}
+
+test('TASK-CFT-003: the target label is always rendered as text, also with markup in a name', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const label = 'an Lead · <img src=x onerror=alert(1)>';
+  const flow = createReplyFlow({ target: 'sf-lead-x', identity: cftLead, targetLabel: label,
+    deps: { fetch: async () => ({ status: 404, json: async () => ({}) }), confirm: () => false, randomUUID: () => 'x' } });
+  const node = findAll(flow.node, hasCls('chat-reply-target'))[0];
+  assert.equal(node.children.length, 1);
+  assert.equal(node.children[0].tag, '#text', 'one text node, never markup');
+  assert.equal(textOf(node), label);
+  assert.equal(findAll(flow.node, (n) => n.tag === 'img').length, 0);
+  flow.setTarget('an Planer · <b>x</b>');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-target'))[0].children[0].tag, '#text');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'b').length, 0);
+  // In the view: role and the session's Bead beside the send icon.
+  const run = await renderLead(cftSessions(cftRunning));
+  try {
+    const row = findAll(run.container, hasCls('chat-reply-row'))[0];
+    const target = findAll(row, hasCls('chat-reply-target'))[0];
+    assert.equal(textOf(target), 'an Lead · SPEC-a1');
+    assert.equal(row.children[row.children.indexOf(target) + 1].className.includes('chat-reply-send'), true, 'directly beside the send icon');
+  } finally { run.restore(); }
+});
+
+for (const [why, lead] of [['ended', { ...cftRunning, state: 'ended', ended_at: '2026-12-19T00:00:00Z' }], ['absent', null]]) {
+  test(`TASK-CFT-003: an ${why} target's composer is disabled and no chat-send request is made`, async () => {
+    const run = await renderLead(cftSessions(lead));
+    try {
+      const dock = findAll(run.container, hasCls('chat-dock'))[0];
+      assert.equal(findAll(dock, hasCls('chat-reply')).length, 0, 'no live composer');
+      assert.match(textOf(findAll(dock, hasCls('chat-reply-not-running'))[0]), /Agent läuft nicht/);
+      assert.ok(findAll(dock, hasCls('chat-reply-text'))[0].hasAttribute('disabled'), 'the field is inactive');
+      assert.ok(findAll(dock, hasCls('chat-reply-send-inactive'))[0].hasAttribute('disabled'), 'the send icon is inactive');
+      for (const node of findAll(dock, (n) => n.tag === 'button' && !hasCls('chat-reply-fallback')(n) && !hasCls('agent-strip')(n))) await click(node);
+      assert.deepEqual(run.posts(), [], 'no chat-send request');
+    } finally { run.restore(); }
+  });
+}
+
+test('TASK-CFT-003: the fallback sets the orchestrator composer\'s value and posts nothing until send', async () => {
+  // The prefill module reads this browser's sessionStorage; here one map stands for it across both views.
+  const store = new Map();
+  globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+  try {
+    const run = await renderLead(cftSessions({ ...cftRunning, state: 'ended', ended_at: '2026-12-19T00:00:00Z' }));
+    try {
+      await click(findAll(run.container, hasCls('chat-reply-fallback'))[0]);
+      assert.equal(globalThis.window.location.hash, '#/chat', 'the orchestrator conversation opens');
+      assert.deepEqual(run.posts(), [], 'the tap posts nothing');
+      assert.equal(JSON.parse(store.get('nogg.chat.prefill')).text, 'Zu Lead sf-lead-x (Ticket SPEC-a1): ');
+    } finally { run.restore(); }
+    const orchestrator = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(null)) : chatOk(chatSnapshot)));
+    try {
+      await orchestrator.settle();
+      const text = findAll(orchestrator.container, (n) => n.tag === 'textarea' && hasCls('chat-reply-text')(n) && !n.hasAttribute('disabled'))[0];
+      assert.equal(text.value, 'Zu Lead sf-lead-x (Ticket SPEC-a1): ', 'the reference is the composer\'s value');
+      assert.equal(store.has('nogg.chat.prefill'), false, 'taken once');
+      assert.deepEqual(orchestrator.calls.filter((path) => path.includes('chat-send') || path === '/api/v1/csrf'), [], 'nothing is sent until the owner taps send');
+    } finally { orchestrator.restore(); }
+  } finally { delete globalThis.sessionStorage; }
+});
+
+test('TASK-CFT-003: a running target\'s send request equals the former one byte for byte', async () => {
+  const run = await renderLead(cftSessions(cftRunning));
+  try {
+    const text = findAll(run.container, (n) => n.tag === 'textarea' && hasCls('chat-reply-text')(n))[0];
+    text.value = 'Bitte weiter mit Schritt 2.';
+    for (const listener of text.listeners.input ?? []) listener({});
+    await click(findAll(run.container, hasCls('chat-reply-send'))[0]);
+    for (let i = 0; i < 8; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    const [post] = run.posts();
+    assert.equal(post.path, '/api/v1/planner/chat-send/sf-lead-x');
+    assert.deepEqual(post.headers, { 'Content-Type': 'application/json', 'X-Nogg-Csrf': 't' });
+    const key = JSON.parse(post.body).idempotency_key;
+    assert.match(key, /^[0-9a-f-]{36}$/);
+    assert.equal(post.body, JSON.stringify({ idempotency_key: key, text: 'Bitte weiter mit Schritt 2.', confirmed: true, agent: 'pi', conversation: 'p-1' }),
+      'no target label, role or title enters the request');
+  } finally { run.restore(); }
+});
+
+test('TASK-CFT-003: `#/` and `#/chat` still open the orchestrator conversation with its composer', async () => {
+  const { parseRoute } = await import('../web/router.js');
+  for (const hash of ['#/', '#/chat']) assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+  const landing = await renderChat(null, (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(null)) : chatOk(chatSnapshot)));
+  try {
+    await landing.settle();
+    assert.equal(globalThis.window.location.hash, '#/chat/nogg-orchestrator-x');
+  } finally { landing.restore(); }
+  // The orchestrator is never disabled by the rule, also when the sessions read shows it ended.
+  const ended = { groups: { orchestrator: [{ name: 'nogg-orchestrator-x', role: 'orchestrator', harness: 'claude', state: 'ended' }] } };
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(ended) : chatOk(chatSnapshot)));
+  try {
+    await run.settle();
+    assert.equal(findAll(run.container, hasCls('chat-reply')).length, 1, 'the orchestrator\'s composer');
+    assert.equal(findAll(run.container, hasCls('chat-reply-not-running')).length, 0);
+  } finally { run.restore(); }
 });
