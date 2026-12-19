@@ -941,17 +941,16 @@ if (sectionOf(chatRoute) !== 'chat' || bottomCurrent(chatRoute) !== 'chat') thro
 if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe chat name accepted');
 const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
 if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
-const desktopNavigation = SECTIONS.slice(0, 8).map(({ label, href }) => [label, href]);
-const expectedDesktop = [['Overview', '#/cockpit'], ['Ideen', '#/planner'],
-  ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
-  ['Agents', '#/agents'], ['Delivery and usage', '#/cockpit/delivery'], ['Dashboard', '#/dashboard'],
-  ['Settings', '#/settings']];
-if (JSON.stringify(desktopNavigation) !== JSON.stringify(expectedDesktop)) throw new Error('desktop navigation changed');
-if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,Ideen,More') throw new Error('phone bar changed');
+// console-chat-first-stage-1: four destinations at every width; Design keeps its address but no entry.
+const navigation = SECTIONS.map(({ label, href }) => [label, href]);
+const expectedNavigation = [['Chat', '#/'], ['Wartet auf dich', '#/cockpit'], ['Arbeit', '#/board'], ['Mehr', '#/more']];
+if (JSON.stringify(navigation) !== JSON.stringify(expectedNavigation)) throw new Error('navigation changed');
+if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet,Arbeit,Mehr') throw new Error('phone bar changed');
+if (parseRoute('#/more').view !== 'more' || (await get('/views/more.js')).status !== 200) throw new Error('the packed Console omits the Mehr page');
 const parentCases = [
-  ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'agents', 'work'],
-  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'ideas'], ['#/planner/new?q=x', 'planner', 'ideas'],
-  ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'], ['#/cockpit/delivery', 'delivery', 'more'],
+  ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'work', 'work'],
+  ['#/ticket/SPEC-ab12', 'work', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'work', 'work'], ['#/planner/new?q=x', 'work', 'work'],
+  ['#/devices', 'more', 'more'], ['#/design', null, null], ['#/cockpit/delivery', 'more', 'more'],
 ];
 for (const [hash, parent, phone] of parentCases) {
   const route = parseRoute(hash);
@@ -965,7 +964,7 @@ for (const [hash, page] of Object.entries(pages)) {
 }
 if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
 const cockpitRoute = parseRoute('#/cockpit');
-if (sectionOf(cockpitRoute) !== 'overview' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
+if (sectionOf(cockpitRoute) !== 'attention' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
 for (const [hash, page] of [['#/dashboard', 'work'], ['#/dashboard/usage', 'usage']]) {
   const route = parseRoute(hash);
   if (route.view !== 'dashboard' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
@@ -1041,7 +1040,7 @@ NODE
           }
           const views = ['#/agents', '#/overview', '#/graph'].map((hash) => parseRoute(hash).view);
           if (views.join() !== 'agents,agents,graph') throw new Error(views.join());
-          if (!['Agents', 'Queue and Roadmap'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
+          if (!['Arbeit', 'Mehr'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
           const graph = await fetch(new URL('/api/v1/graph', base));
           if (graph.status !== 401) throw new Error('graph ' + graph.status);" \
         "$con_url" "file://$packrepo/console/web"

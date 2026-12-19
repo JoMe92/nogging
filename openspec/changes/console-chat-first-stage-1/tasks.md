@@ -2,7 +2,7 @@
 
 ## 1. Four destinations and one name per concept
 
-- [ ] TASK-CFS-001 [standard] [~450 loc] The Console navigates by four destinations, Chat · Wartet · Arbeit · Mehr, with an Arbeit segment row, a Mehr page and one name per concept; every old address still opens.
+- [x] TASK-CFS-001 [standard] [~450 loc] The Console navigates by four destinations, Chat · Wartet · Arbeit · Mehr, with an Arbeit segment row, a Mehr page and one name per concept; every old address still opens.
   Scope: design Decisions 1, 2 and 4 (concept slices 1–3).
   The bar, the drawer and the rail show the four entries. Arbeit owns the Board, the Ideen list, drafts, the new-idea form, Agents and sessions, and the Aufgaben · Ideen · Agenten segment row links them. Mehr is current for Queue, Roadmap, Automation, Graph, Settings, Devices and every Mehr page.
   No list repeats a bar entry, and Design leaves every navigation but keeps its address.
