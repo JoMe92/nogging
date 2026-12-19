@@ -132,6 +132,7 @@
     "scripts/lib/operator_terminal.py",
     "schemas",
     "console",
+    "console/server/capped-run.js",
     "scripts/lib/loop_schedule.py",
     "scripts/lib/loop_config.py",
     "scripts/lib/loop_state.py",
