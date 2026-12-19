@@ -1,7 +1,10 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
-//   #/, #/chat      chat {default}  #/cockpit[/<page>]   cockpit {page} (today, delivery)
+//   #/, #/chat      chat {default}  #/cockpit       cockpit {page: today} ("Wartet auf dich")
 //   #/more          more (the Mehr page: the rarely used pages, help and this device)
+//   #/more/<tab>[?range=&group=]  delivery {page, range, group} (Lieferung & Verbrauch: delivery,
+//                   usage, release, health)    #/more/discoveries  findings (Funde)
+//   #/cockpit/<page>, #/dashboard[/usage][?q]  redirect {to} (the old addresses; replaced, not pushed)
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/chat/<n>      chat {name}
@@ -48,15 +51,12 @@ export const BOTTOM_BAR = Object.freeze(SECTIONS.map((section) => Object.freeze(
 const SECTION_OF_VIEW = Object.freeze({
   chat: 'chat',
   board: 'work', ticket: 'work', plan: 'work', changes: 'work', planner: 'work', agents: 'work', session: 'work',
-  more: 'more', queue: 'more', automation: 'more', roadmap: 'more', graph: 'more', settings: 'more', devices: 'more', dashboard: 'more',
+  more: 'more', queue: 'more', automation: 'more', roadmap: 'more', graph: 'more', settings: 'more', devices: 'more',
+  delivery: 'more', findings: 'more', cockpit: 'attention',
 });
-
-/** The Cockpit pages that belong to Mehr (Lieferung & Verbrauch, Funde) rather than to Wartet auf dich. */
-const DELIVERY_PAGES = Object.freeze(['delivery', 'discoveries', 'usage', 'release']);
 
 /** The id of the parent destination a route belongs to, or null (login, the design page, not found). */
 export function sectionOf(route) {
-  if (route?.view === 'cockpit') return DELIVERY_PAGES.includes(route.params?.page) ? 'more' : 'attention';
   return SECTION_OF_VIEW[route?.view] ?? null;
 }
 
@@ -100,17 +100,40 @@ export function segmentOf(route) {
 const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
 
 /**
- * The Cockpit sub-pages, in the order of its submenu (console-observability Decision 1). A page
- * is listed here only once its task has landed, so the submenu never links to a page that is
- * not there and `#/cockpit/<other>` is not found. "Today" is `#/cockpit` itself.
+ * The tabs of Mehr › Lieferung & Verbrauch (console-chat-first-stage-1 Decision 5), in order.
+ * Lieferung and Verbrauch carry the Dashboard history under "Verlauf", so they keep its range and
+ * grouping in the address.
  */
-export const COCKPIT_PAGES = Object.freeze([
-  { page: 'today', label: 'Today', href: '#/cockpit' },
-  { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' },
-  { page: 'discoveries', label: 'Discoveries', href: '#/cockpit/discoveries' },
-  { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
-  { page: 'release', label: 'Release', href: '#/cockpit/release' },
+export const DELIVERY_TABS = Object.freeze([
+  Object.freeze({ page: 'delivery', label: 'more.delivery.delivery', href: '#/more/delivery', history: true }),
+  Object.freeze({ page: 'usage', label: 'more.delivery.usage', href: '#/more/usage', history: true }),
+  Object.freeze({ page: 'release', label: 'more.delivery.release', href: '#/more/release', history: false }),
+  Object.freeze({ page: 'health', label: 'more.delivery.health', href: '#/more/health', history: false }),
 ]);
+
+/** The history ranges and groupings an address may carry; anything else falls back to the first. */
+const RANGES = Object.freeze(['30d', '90d', 'all']);
+const GROUPS = Object.freeze(['day', 'week']);
+
+/**
+ * The former Cockpit and Dashboard addresses and where each now lives. The router replaces the
+ * address, so Back never lands on an old one; the Dashboard's query goes along unchanged.
+ */
+const REDIRECTS = Object.freeze({
+  '/cockpit/delivery': '#/more/delivery',
+  '/cockpit/usage': '#/more/usage',
+  '/cockpit/release': '#/more/release',
+  '/cockpit/discoveries': '#/more/discoveries',
+  '/dashboard': '#/more/delivery',
+  '/dashboard/usage': '#/more/usage',
+});
+
+/** The address of a Lieferung & Verbrauch tab with a range and grouping (the first of each by default). */
+export function deliveryHref(page = 'delivery', range = '30d', group = 'day') {
+  const known = DELIVERY_TABS.find((entry) => entry.page === page) ?? DELIVERY_TABS[0];
+  if (!known.history) return known.href;
+  return `${known.href}?range=${RANGES.includes(range) ? range : '30d'}&group=${GROUPS.includes(group) ? group : 'day'}`;
+}
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
@@ -138,16 +161,16 @@ export function parseRoute(hash) {
   if (path === '/more') return { view: 'more', params: {} };
   if (path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
   if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
-  if (path === '/dashboard' || path === '/dashboard/usage') {
+  if (Object.hasOwn(REDIRECTS, path)) return { view: 'redirect', params: { to: REDIRECTS[path] + fragment.slice(path.length) } };
+  if (path === '/more/discoveries') return { view: 'findings', params: {} };
+  const tabbed = /^\/more\/([a-z]+)$/.exec(path);
+  if (tabbed && DELIVERY_TABS.some((entry) => entry.page === tabbed[1])) {
     const query = new URLSearchParams(fragment.slice(path.length));
-    const range = ['30d', '90d', 'all'].includes(query.get('range')) ? query.get('range') : '30d';
-    const group = ['day', 'week'].includes(query.get('group')) ? query.get('group') : 'day';
-    return { view: 'dashboard', params: { page: path.endsWith('/usage') ? 'usage' : 'work', range, group } };
+    const range = RANGES.includes(query.get('range')) ? query.get('range') : '30d';
+    const group = GROUPS.includes(query.get('group')) ? query.get('group') : 'day';
+    return { view: 'delivery', params: { page: tabbed[1], range, group } };
   }
-  if (/^\/cockpit\/[^/]+$/.test(path)) {
-    const known = COCKPIT_PAGES.find((entry) => entry.href === `#${path}`);
-    return known ? { view: 'cockpit', params: { page: known.page } } : { view: 'not-found', params: { path } };
-  }
+  if (path.startsWith('/cockpit/') || path.startsWith('/more/')) return { view: 'not-found', params: { path } };
   if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
   if (path === '/devices') return { view: 'devices', params: {} };
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
@@ -302,6 +325,11 @@ export function startRouter(container, onRoute = () => {}) {
 
   const show = () => {
     const route = parseRoute(window.location.hash);
+    // An old address is replaced in place: no history entry, so Back skips it.
+    if (route.view === 'redirect') {
+      window.location.replace(route.params.to);
+      return;
+    }
     // A page left before it was fully restored keeps the position it was being restored to: the
     // scroll now is only as far as the half-built page reaches.
     const unfinished = restoring;

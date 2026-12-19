@@ -198,3 +198,48 @@ test('The health route answers the verb through the shared read, and only reads 
   }
   assert.deepEqual(made.calls(), ['api health'], 'a write method starts no process');
 });
+
+// ---- TASK-CFS-002: one row on Wartet auf dich, the full table on Zustand ------------------------
+
+const { healthRowNodes, healthRowWords } = await import('../web/views/cockpit.js');
+
+test('Wartet shows at most one health row, worded from the line levels, and links to Zustand', () => {
+  const linkOf = (nodes) => findAll(nodes, (n) => n.tag === 'a');
+  const mixed = healthRowNodes(state(example().data), NOW, 'UTC');
+  assert.equal(mixed.length, 1, 'one row');
+  assert.equal(findAll(mixed, (n) => n.tag === 'table' || n.tag === 'tr').length, 0, 'no table');
+  assert.deepEqual(linkOf(mixed).map((a) => [textOf(a), a.getAttribute('href')]), [['3 Hinweise ›', '#/more/health']], 'two at watch and one unknown');
+  const lines = (...levels) => levels.map((level, index) => ({ key: String(index), level }));
+  assert.deepEqual(healthRowWords(lines('ok', 'ok', 'ok')), { text: 'System ok', status: 'ready' });
+  assert.deepEqual(healthRowWords(lines('ok', 'watch')), { text: '1 Hinweis ›', status: 'in_progress' });
+  assert.deepEqual(healthRowWords(lines('act', 'unknown', 'ok')), { text: '2 Hinweise ›', status: 'blocked' });
+  for (const [loaded, words] of [[false, /Lese den Systemzustand/], [true, /Systemzustand nicht gelesen/]]) {
+    const nodes = healthRowNodes({ reply: null, failure: loaded ? 'x' : null, loaded }, NOW);
+    assert.equal(nodes.length, 1);
+    assert.match(textOf(nodes), words);
+    assert.equal(linkOf(nodes)[0].getAttribute('href'), '#/more/health');
+  }
+});
+
+test('the Zustand tab shows the unchanged health table', async () => {
+  await import('../web/views/delivery.js');
+  const { getView, parseRoute } = await import('../web/router.js');
+  const route = parseRoute('#/more/health');
+  assert.deepEqual(route, { view: 'delivery', params: { page: 'health', range: '30d', group: 'day' } });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ ...example(), fetched_at: new Date().toISOString(), stale: false, error: null }) });
+  const view = getView(route.view);
+  const container = { children: [], append(...nodes) { this.children.push(...nodes); } };
+  try {
+    view.render(container, route.params);
+    for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
+    const table = find(container.children, (n) => n.tag === 'table');
+    assert.ok(table, 'the full table');
+    const expected = find(healthNodes(state(example().data), NOW, 'UTC'), (n) => n.tag === 'table');
+    assert.equal(findAll(table, (n) => n.tag === 'tr').length, findAll(expected, (n) => n.tag === 'tr').length);
+    assert.match(textOf(container.children), /Zustand/);
+  } finally {
+    view.leave();
+    globalThis.fetch = realFetch;
+  }
+});

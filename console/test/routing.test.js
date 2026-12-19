@@ -218,3 +218,56 @@ test('#/ticket/<id>/changes/<bead> opens the changes reader and a malformed id i
   assert.equal(sectionOf(parseRoute('#/ticket/SPEC-ab12/changes/SPEC-e001')), 'work');
   assert.equal(parseRoute('#/ticket/SPEC-ab12').view, 'ticket');
 });
+
+// ---- console-chat-first-stage-1 TASK-CFS-002: the old Cockpit and Dashboard addresses ------------
+
+test('each of the six old addresses redirects to its tab with range and group kept, and adds no history entry', async () => {
+  await import('./helpers/fake-dom.js');
+  const { parseRoute, registerView, startRouter } = await import('../web/router.js');
+  const OLD = {
+    '#/cockpit/delivery': '#/more/delivery', '#/cockpit/usage': '#/more/usage', '#/cockpit/release': '#/more/release',
+    '#/cockpit/discoveries': '#/more/discoveries', '#/dashboard?range=90d&group=week': '#/more/delivery?range=90d&group=week',
+    '#/dashboard/usage?range=all&group=day': '#/more/usage?range=all&group=day',
+  };
+  for (const [from, to] of Object.entries(OLD)) assert.deepEqual(parseRoute(from), { view: 'redirect', params: { to } }, from);
+  assert.deepEqual(parseRoute('#/more/delivery?range=90d&group=week').params, { page: 'delivery', range: '90d', group: 'week' });
+  assert.deepEqual(parseRoute('#/more/usage?range=all&group=day').params, { page: 'usage', range: 'all', group: 'day' });
+
+  // In the router: the address is replaced (location.replace), never pushed, and only the target renders.
+  const handlers = new Set();
+  const state = { hash: '#/dashboard/usage?range=90d&group=week', replaced: [], pushed: 0 };
+  const savedWindow = globalThis.window;
+  globalThis.window = {
+    location: { get hash() { return state.hash; }, replace(to) { state.replaced.push(to); state.hash = to; for (const fn of [...handlers]) fn(); } },
+    history: { state: null, replaceState(value) { this.state = value; }, pushState() { state.pushed += 1; } },
+    scrollY: 0, scrollTo() {}, addEventListener: (type, fn) => { if (type === 'hashchange') handlers.add(fn); }, removeEventListener() {},
+  };
+  const rendered = [];
+  registerView('delivery', { title: 'Lieferung', render(_container, params) { rendered.push(params); } });
+  const container = { children: [], firstChild: null, removeChild() {}, addEventListener() {}, focus() {} };
+  const routes = [];
+  try {
+    startRouter(container, (route) => routes.push(route.view));
+    assert.deepEqual(state.replaced, ['#/more/usage?range=90d&group=week']);
+    assert.equal(state.pushed, 0, 'no history entry');
+    assert.deepEqual(routes, ['delivery'], 'the old address itself never renders');
+    assert.deepEqual(rendered, [{ page: 'usage', range: '90d', group: 'week' }]);
+  } finally {
+    globalThis.window = savedWindow;
+  }
+});
+
+test('unknown Cockpit and Dashboard sub-pages are not found', async () => {
+  const { parseRoute } = await import('../web/router.js');
+  for (const hash of ['#/cockpit/today', '#/cockpit/health', '#/cockpit/x', '#/cockpit/delivery/x', '#/dashboard/work', '#/dashboard/x', '#/dashboard/usage/x', '#/more/x', '#/more/Delivery', '#/more/history']) {
+    assert.equal(parseRoute(hash).view, 'not-found', hash);
+  }
+});
+
+test('#/ and #/chat still open the orchestrator conversation with its composer', async () => {
+  const { parseRoute, sectionOf } = await import('../web/router.js');
+  for (const hash of ['#/', '#/chat', '', '#']) {
+    assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+    assert.equal(sectionOf(parseRoute(hash)), 'chat');
+  }
+});

@@ -61,10 +61,10 @@ test('every former address resolves and marks the right entry', () => {
     '#/board': 'work', '#/ticket/SPEC-ab12': 'work', '#/plan/board-filters': 'work', '#/ticket/SPEC-a/changes/SPEC-b': 'work',
     '#/planner': 'work', '#/planner?archived=1': 'work', '#/planner/new?q=x': 'work', '#/planner/0123456789abcdef0123456789abcdef': 'work',
     '#/agents': 'work', '#/overview': 'work', '#/session/sf-lead-spec-8s54-20261208t1': 'work',
-    '#/more': 'more', '#/cockpit/delivery': 'more', '#/cockpit/discoveries': 'more', '#/cockpit/usage': 'more', '#/cockpit/release': 'more',
+    '#/more': 'more', '#/more/delivery': 'more', '#/more/discoveries': 'more', '#/more/usage': 'more', '#/more/release': 'more', '#/more/health': 'more',
     '#/queue': 'more', '#/roadmap': 'more', '#/automation': 'more', '#/graph': 'more', '#/graph/SPEC-ab12': 'more',
     '#/settings': 'more', '#/settings/models': 'more', '#/settings/routing': 'more', '#/settings/defaults': 'more',
-    '#/devices': 'more', '#/dashboard': 'more', '#/dashboard/usage': 'more',
+    '#/devices': 'more', '#/more/delivery?range=90d&group=week': 'more', '#/more/usage?range=all&group=day': 'more',
   };
   for (const [hash, id] of Object.entries(expected)) {
     assert.notEqual(parseRoute(hash).view, 'not-found', hash);

@@ -211,7 +211,7 @@ test('a starter idea fills the field and creates nothing', async () => {
 test('every former navigation target except Design is reachable from Mehr', async () => {
   const { MORE_HREFS, moreNodes } = await import('../web/views/more.js');
   const { SECTIONS, parseRoute } = await import('../web/router.js');
-  const FORMER = ['#/cockpit', '#/planner', '#/board', '#/queue', '#/agents', '#/cockpit/delivery', '#/dashboard', '#/settings', '#/chat', '#/devices'];
+  const FORMER = ['#/cockpit', '#/planner', '#/board', '#/queue', '#/agents', '#/more/delivery', '#/more/usage', '#/settings', '#/chat', '#/devices'];
   const fourAndArbeit = [...SECTIONS.map((s) => s.href), '#/planner', '#/agents'];
   const nodes = moreNodes();
   const links = findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
@@ -220,11 +220,14 @@ test('every former navigation target except Design is reachable from Mehr', asyn
     const reachable = fourAndArbeit.some((h) => parseRoute(h).view === view && (view !== 'cockpit' || h === href)) || links.includes(href);
     assert.ok(reachable, `${href} is a destination, an Arbeit segment or one tap from Mehr`);
   }
-  for (const href of ['#/queue', '#/roadmap', '#/automation', '#/graph', '#/settings', '#/devices', '#/cockpit/discoveries', '#/cockpit/usage', '#/cockpit/release']) {
+  for (const href of ['#/queue', '#/roadmap', '#/automation', '#/graph', '#/settings', '#/devices', '#/more/discoveries', '#/more/delivery', '#/more/usage', '#/more/release', '#/more/health']) {
     assert.ok(MORE_HREFS.includes(href), href);
   }
   assert.ok(!links.includes('#/design'), 'Design is not listed');
-  for (const href of links) assert.notEqual(parseRoute(href).view, 'not-found', href);
+  for (const href of links) {
+    assert.notEqual(parseRoute(href).view, 'not-found', href);
+    assert.notEqual(parseRoute(href).view, 'redirect', `${href} is no former Cockpit or Dashboard address`);
+  }
   assert.equal(getView('more').title, 'Mehr');
 });
 

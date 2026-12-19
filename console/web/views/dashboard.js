@@ -1,23 +1,16 @@
-// Dashboard Work: history and status counts, from the one shared insights feed. Query changes only
-// select data already in the document; they never make a client-side API call.
-import { registerView } from '../router.js';
-import { el, clear } from '../dom.js';
-import { button, emptyState, errorState, loadingState, pageHeading, panel, select, table, tab, tabs } from '../components.js';
+// The Dashboard history: Work history and status counts, and the Usage history, from the one shared
+// insights feed. It is no page of its own: Mehr › Lieferung & Verbrauch shows it under "Verlauf" on
+// the Lieferung and Verbrauch tabs (TASK-CFS-002). Query changes only select data already in the
+// document; they never make a client-side API call.
+import { el } from '../dom.js';
+import { button, emptyState, errorState, loadingState, panel, select, table } from '../components.js';
 import { chartPanel } from '../chart.js';
-import { dashboardFeed } from '../dashboard-feed.js';
 import { DASHBOARD_GROUPS, DASHBOARD_RANGES, changeRows, dashboardHref, durationRows, freshnessLine, groupedSeries, projectAgeText, rangeLabel, statusHref } from '../dashboard-model.js';
 import { freshnessText } from '../ticket-read.js';
 import { message, statusMessage } from '../messages.js';
 
 const STATUS_LABELS = Object.freeze(Object.fromEntries(['open', 'in_progress', 'blocked', 'deferred', 'closed'].map((status) => [status, statusMessage(status)])));
 const groupLabel = (group) => message(group === 'day' ? 'dashboard.groupDay' : 'dashboard.groupWeek');
-
-function dashboardTabs(page, range, group) {
-  return tabs(message('dashboard.pages'), [
-    tab({ label: message('dashboard.work'), href: dashboardHref(range, group), current: page === 'work' }),
-    tab({ label: message('dashboard.usageHistory'), href: dashboardHref(range, group, 'usage'), current: page === 'usage' }),
-  ]);
-}
 
 function tablePanel(title, rows, freshness, caption, summary = null, head = [message('dashboard.measure'), message('dashboard.value')]) {
   const data = table({ caption, head, rows });
@@ -172,21 +165,23 @@ function usageHistoryNodes(data, range, group, freshness, stale) {
   panels.push(chartPanel({ title: message('dashboard.testsUtc', { group: groupLabel(group) }), rows: groupedSeries(testsByDay.map((item) => item.day), testsByDay.map((item) => item.value), group),
     state: stateFor('tests'), freshnessText: historyStatus('tests', sources, freshness, stale),
     caption: message('dashboard.testsUtc', { group: groupLabel(group) }), valueLabel: message('dashboard.seconds') }));
-  panels.push(el('p', { class: 'dashboard-links' }, el('a', { href: '#/cockpit/usage' }, message('dashboard.currentLinks')), ' · ',
-    el('a', { href: '#/cockpit/delivery' }, message('dashboard.currentTests'))));
   return panels;
 }
 
+/**
+ * The history of one tab: its range and grouping controls, then the Work history (`page` 'work',
+ * on Lieferung) or the Usage history ('usage', on Verbrauch). A changed control replaces the
+ * address with the same tab and the new choice.
+ */
 export function dashboardNodes(state, params = {}, nowMs = Date.now()) {
   const range = DASHBOARD_RANGES.includes(params.range) ? params.range : '30d';
   const group = DASHBOARD_GROUPS.includes(params.group) ? params.group : 'day';
   const page = params.page === 'usage' ? 'usage' : 'work';
-  const nodes = [pageHeading(message('dashboard.title')), dashboardTabs(page, range, group)];
-  nodes.push(el('div', { class: 'dashboard-controls' },
+  const nodes = [el('div', { class: 'dashboard-controls' },
     select({ 'aria-label': message('dashboard.historyRange'), options: DASHBOARD_RANGES.map((value) => ({ value, label: rangeLabel(value) })), value: range,
-      on: { change: (event) => { globalThis.location.hash = dashboardHref(event.target.value, group); } } }),
+      on: { change: (event) => { globalThis.location.hash = dashboardHref(event.target.value, group, page); } } }),
     select({ 'aria-label': message('dashboard.groupBy'), options: DASHBOARD_GROUPS.map((value) => ({ value, label: message(value === 'day' ? 'dashboard.byDay' : 'dashboard.byWeek') })), value: group,
-      on: { change: (event) => { globalThis.location.hash = dashboardHref(range, event.target.value); } } })));
+      on: { change: (event) => { globalThis.location.hash = dashboardHref(range, event.target.value, page); } } }))];
   const reply = state?.reply;
   if (!reply?.data) {
     nodes.push(state?.loaded
@@ -204,14 +199,3 @@ export function dashboardNodes(state, params = {}, nowMs = Date.now()) {
   nodes.push(...workNodes(reply.data.work, range, group, freshness, stale));
   return nodes;
 }
-
-let unsubscribe = null;
-registerView('dashboard', {
-  title: message('dashboard.title'),
-  render(container, params = {}) {
-    const paint = (state) => { clear(container); container.append(...dashboardNodes(state, params)); };
-    unsubscribe?.();
-    unsubscribe = dashboardFeed.subscribe(paint);
-  },
-  leave() { unsubscribe?.(); unsubscribe = null; },
-});

@@ -113,11 +113,3 @@ export function resultsSummary(roadmap, rows) {
   if (Number.isInteger(closed) && closed >= 0) return t('ovm.closed', { tasks: plural(closed, 'ovm.task') });
   return rows.length === 0 ? t('ovm.noResult') : t('ovm.lastMerged', { prs: plural(rows.length, 'ovm.pr') });
 }
-
-/** The deep links the Overview keeps, one per sub-page. */
-export const DEEP_LINKS = Object.freeze([
-  { label: t('ovm.link.delivery'), href: '#/cockpit/delivery', text: t('ovm.link.deliveryText') },
-  { label: t('ovm.link.discoveries'), href: '#/cockpit/discoveries', text: t('ovm.link.discoveriesText') },
-  { label: t('ovm.link.usage'), href: '#/cockpit/usage', text: t('ovm.link.usageText') },
-  { label: t('ovm.link.release'), href: '#/cockpit/release', text: t('ovm.link.releaseText') },
-]);

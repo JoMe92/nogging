@@ -81,7 +81,8 @@ function boot() {
       }
       dismissals.sync();
     }
-    if (route.view === 'dashboard') dashboardFeed.start();
+    // The insights feed runs while a tab with "Verlauf" is open (Lieferung, Verbrauch).
+    if (route.view === 'delivery' && ['delivery', 'usage'].includes(route.params.page)) dashboardFeed.start();
     else dashboardFeed.stop();
     shell.setCurrent(route, window.location.hash);
   });

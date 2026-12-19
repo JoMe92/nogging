@@ -6,7 +6,8 @@ export const DASHBOARD_GROUPS = Object.freeze(['day', 'week']);
 export const DASHBOARD_STATUSES = Object.freeze(['open', 'in_progress', 'blocked', 'deferred', 'closed']);
 
 export function dashboardHref(range = '30d', group = 'day', page = 'work') {
-  const path = page === 'usage' ? '/dashboard/usage' : '/dashboard';
+  // The history now sits under "Verlauf" on Mehr › Lieferung & Verbrauch (TASK-CFS-002).
+  const path = page === 'usage' ? '/more/usage' : '/more/delivery';
   const pickedRange = DASHBOARD_RANGES.includes(range) ? range : '30d';
   const pickedGroup = DASHBOARD_GROUPS.includes(group) ? group : 'day';
   return `#${path}?range=${pickedRange}&group=${pickedGroup}`;

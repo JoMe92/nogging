@@ -950,25 +950,28 @@ if (parseRoute('#/more').view !== 'more' || (await get('/views/more.js')).status
 const parentCases = [
   ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'work', 'work'],
   ['#/ticket/SPEC-ab12', 'work', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'work', 'work'], ['#/planner/new?q=x', 'work', 'work'],
-  ['#/devices', 'more', 'more'], ['#/design', null, null], ['#/cockpit/delivery', 'more', 'more'],
+  ['#/devices', 'more', 'more'], ['#/design', null, null], ['#/more/delivery', 'more', 'more'], ['#/more/discoveries', 'more', 'more'],
 ];
 for (const [hash, parent, phone] of parentCases) {
   const route = parseRoute(hash);
   if (sectionOf(route) !== parent || bottomCurrent(route) !== phone) throw new Error(`${hash} has the wrong navigation parent`);
 }
-const pages = { '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
-  '#/cockpit/discoveries': 'discoveries', '#/cockpit/usage': 'usage', '#/cockpit/release': 'release' };
-for (const [hash, page] of Object.entries(pages)) {
+// TASK-CFS-002: the Cockpit has no sub-pages; Lieferung & Verbrauch has four tabs, old addresses redirect.
+if (parseRoute('#/cockpit').view !== 'cockpit') throw new Error('#/cockpit does not open Wartet auf dich');
+for (const page of ['delivery', 'usage', 'release', 'health']) {
+  const route = parseRoute(`#/more/${page}`);
+  if (route.view !== 'delivery' || route.params.page !== page) throw new Error(`#/more/${page} opens ${JSON.stringify(route)}`);
+}
+if ((await get('/views/delivery.js')).status !== 200) throw new Error('the packed Console omits Lieferung & Verbrauch');
+const redirects = { '#/cockpit/delivery': '#/more/delivery', '#/cockpit/discoveries': '#/more/discoveries', '#/cockpit/usage': '#/more/usage',
+  '#/cockpit/release': '#/more/release', '#/dashboard?range=90d&group=week': '#/more/delivery?range=90d&group=week', '#/dashboard/usage': '#/more/usage' };
+for (const [hash, to] of Object.entries(redirects)) {
   const route = parseRoute(hash);
-  if (route.view !== 'cockpit' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
+  if (route.view !== 'redirect' || route.params.to !== to) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
 }
 if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
 const cockpitRoute = parseRoute('#/cockpit');
 if (sectionOf(cockpitRoute) !== 'attention' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
-for (const [hash, page] of [['#/dashboard', 'work'], ['#/dashboard/usage', 'usage']]) {
-  const route = parseRoute(hash);
-  if (route.view !== 'dashboard' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
-}
 const sourceRoot = process.argv[4];
 const packedWeb = process.argv[5];
 const require = createRequire(join(sourceRoot, 'package.json'));

@@ -7,7 +7,7 @@ import { newIdeaAction } from '../onboarding.js';
 import { el } from '../dom.js';
 import { emptyState, errorState, loadingState, panel, table, time } from '../components.js';
 import {
-  DEEP_LINKS, SECTION_LIMIT, developmentRows, developmentSummary, eligibleRows, eligibleSummary, freshnessLine, resultRows, resultsSummary,
+  SECTION_LIMIT, developmentRows, developmentSummary, eligibleRows, eligibleSummary, freshnessLine, resultRows, resultsSummary,
 } from '../overview-model.js';
 import { unavailableWords } from '../cockpit-model.js';
 import { message as t } from '../messages.js';
@@ -99,11 +99,4 @@ export function resultNodes(delivery, roadmap, nowMs) {
           ]),
         })),
   ];
-}
-
-/** The deep links to the sub-pages, so every detail stays one step away. */
-export function deepLinkNodes() {
-  return [panel({ title: t('overview.links.title'), id: 'overview-links' },
-    el('ul', { class: 'overview-links' }, ...DEEP_LINKS.map((entry) =>
-      el('li', null, el('a', { href: entry.href }, entry.label), el('span', { class: 'cockpit-detail' }, ` ${entry.text}`)))))];
 }

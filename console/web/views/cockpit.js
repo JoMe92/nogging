@@ -1,27 +1,17 @@
-// The Cockpit (console-observability Decision 1, read-only): the Console's start page. A submenu
-// of the landed sub-pages and, on "Today", the "Needs you" list of /api/v1/attention: act-now
-// items first, each with its level, title, age and a link to where it is handled, and the words
-// when nothing waits. The answer comes from the shared feed (attention-feed.js), which the shell
-// also uses for the navigation count, so the page asks the Console once per 30 seconds. Every
-// string from an answer goes in as text (dom.js); a link is followed only when it is a Console
-// address of a known page (cockpit-model.js). "Delivery" (console-observability Decision 7) shows
-// the open pull requests with their checks and Beads, the recent merges, CI on develop and the
-// 7-day test trend from /api/v1/delivery, one read per 60 seconds while the page is open. Below
-// "Needs you", the health panel (Decision 4) shows one line per part of the system with its level,
-// from /api/v1/health, one read per 15 seconds while "Today" is open.
-import { registerView, COCKPIT_PAGES } from '../router.js';
+// "Wartet auf dich" (console-chat-first-stage-1 Decision 3, read-only but for its dismissals): the
+// attention page at `#/cockpit`, with its own heading and no submenu. It shows the Pi search
+// approvals, the waiting list of /api/v1/attention (from the shared feed the shell also counts),
+// In development, Next and Results, and one health summary row linked to Mehr › Lieferung &
+// Verbrauch › Zustand. Every string from an answer goes in as text (dom.js). The node builders of
+// Lieferung, Verbrauch and Zustand (deliveryNodes, usageNodes, healthNodes) live here too and are
+// painted by views/delivery.js.
+import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
-  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, select, setBusy, statusRow, table, tab, tabs, time, toolbar,
+  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, select, statusRow, table, time,
 } from '../components.js';
 import { attentionFeed, deliveryFeed, healthFeed, roadmapFeed, ticketsFeed } from '../attention-feed.js';
-import { deepLinkNodes, developmentNodes, eligibleNodes, resultNodes } from './cockpit-overview.js';
-import { usageFeed } from '../usage-feed.js';
-import { discoveriesFeed } from '../discoveries-feed.js';
-import { DEFAULT_FILTERS } from '../discoveries-model.js';
-import { discoveriesNodes } from './cockpit-discoveries.js';
-import { releaseFeed } from '../release-feed.js';
-import { releaseNodes } from './cockpit-release.js';
+import { developmentNodes, eligibleNodes, resultNodes } from './cockpit-overview.js';
 import {
   attentionRows, developCi, mergedRows, pullRows, pullSummary, summaryText, syncSentence, testRows, testSummary,
   unavailableText, unavailableWords,
@@ -40,11 +30,6 @@ import { browserDeps, runAction } from '../actions.js';
 import { createAnswerSlots, readQuestion } from '../worker-answer.js';
 import { createApprovalPanel } from '../pi-search-approvals.js';
 import { message, relativeAgeText } from '../messages.js';
-
-/** The submenu: one entry per landed sub-page, the open one current. */
-export function cockpitMenu(page) {
-  return tabs(message('cockpit.menu'), COCKPIT_PAGES.map((entry) => tab({ label: entry.page === 'today' ? message('cockpit.title') : message(`cockpit.${entry.page}`), href: entry.href, current: entry.page === page })));
-}
 
 function rowCells(row, nowMs) {
   return [
@@ -214,6 +199,31 @@ export function healthNodes(state, nowMs, timeZone) {
   ];
 }
 
+/**
+ * The one health row of "Wartet auf dich" (Decision 3): "System ok" when every line is `ok`,
+ * otherwise the number of lines at watch, act or unknown, as a link to Mehr › Lieferung &
+ * Verbrauch › Zustand, which holds the full table. Before the first read it says so, still linked.
+ */
+export function healthRowNodes(state, nowMs, timeZone) {
+  const data = state.reply?.data;
+  const row = data
+    ? healthRowWords(healthLines(data, nowMs, timeZone))
+    : { text: message(state.loaded ? 'health.row.unavailable' : 'health.row.loading'), status: 'unknown' };
+  return [el('p', { class: 'cockpit-health-row', id: 'cockpit-health' },
+    chip({ kind: 'status', value: row.status, text: message('delivery.health') }), ' ',
+    el('a', { href: '#/more/health' }, row.text))];
+}
+
+/** The words and chip level of the health row for a set of health lines. */
+export function healthRowWords(lines) {
+  const notOk = lines.filter((line) => line.level !== 'ok').length;
+  if (notOk === 0) return { text: message('health.row.ok'), status: 'ready' };
+  return {
+    text: message(notOk === 1 ? 'health.row.one' : 'health.row.many', { count: notOk }),
+    status: lines.some((line) => line.level === 'act') ? 'blocked' : 'in_progress',
+  };
+}
+
 function windowNode(view, nowMs) {
   return el('div', { class: 'usage-window' },
     el('div', { class: 'usage-window-line' },
@@ -289,7 +299,6 @@ export function usageNodes(state, nowMs) {
               rows: beads.map((row) => [row.href ? el('a', { href: row.href }, row.bead) : row.bead, row.runtimes, row.total]),
             }))),
     el('p', { class: 'usage-note' }, message('usage.tokenNote')),
-    el('p', { class: 'usage-note' }, el('a', { href: '#/dashboard/usage?range=30d&group=day' }, message('usage.history'))),
   ].filter(Boolean);
 }
 
@@ -360,76 +369,24 @@ export function deliveryNodes(state, nowMs) {
         })),
     sections.sync?.state !== 'ok' ? missing(message('delivery.develop'), sections.sync)
       : panel({ title: message('delivery.develop'), id: 'delivery-sync' }, el('p', { class: 'cockpit-summary' }, sync)),
-    el('p', { class: 'usage-note' }, el('a', { href: '#/dashboard/usage?range=30d&group=day' }, message('usage.history'))),
   ].filter(Boolean);
 }
 
 let unsubscribe = null;
 let leaveFeed = null;
-/** The Discoveries filters, kept while the operator follows a link and comes back. */
-let discoveryFilters = { ...DEFAULT_FILTERS };
-
-/** "Discoveries": its own shared feed and the two filters; a change of filter paints again. */
-function showDiscoveries(body) {
-  const paint = (state) => {
-    clear(body);
-    body.append(...discoveriesNodes(state, Date.now(), discoveryFilters, (next) => {
-      discoveryFilters = next;
-      paint(discoveriesFeed.state());
-    }));
-  };
-  unsubscribe = discoveriesFeed.subscribe(paint);
-  discoveriesFeed.start();
-}
 
 registerView('cockpit', {
-  title: 'Cockpit',
+  title: message('nav.attention'),
   render(container, params) {
-    const page = COCKPIT_PAGES.some((entry) => entry.page === params.page) ? params.page : 'today';
     const body = el('div', { class: 'cockpit' });
-    container.append(pageHeading('Cockpit'), cockpitMenu(page));
-    if (page === 'usage') {
-      const refresh = button({ label: message('common.refresh'), variant: 'secondary', 'aria-describedby': 'usage-refresh-note' });
-      refresh.addEventListener('click', async () => {
-        setBusy(refresh, true, message('common.refreshing'));
-        await usageFeed.refresh();
-        setBusy(refresh, false);
-      });
-      container.append(toolbar(message('usage.readingsTitle'), refresh),
-        el('p', { id: 'usage-refresh-note', class: 'ds-hint display-note' }, message('usage.refreshNote')));
-    }
-    container.append(body);
-    if (page === 'discoveries') {
-      showDiscoveries(body);
-      return;
-    }
-    if (page === 'usage') {
-      unsubscribe = usageFeed.subscribe((state) => {
-        clear(body);
-        body.append(...usageNodes(state, Date.now()));
-      });
-      usageFeed.start();
-      leaveFeed = () => usageFeed.stop();
-      return;
-    }
-    const paged = { delivery: [deliveryFeed, deliveryNodes], release: [releaseFeed, releaseNodes] }[page];
-    if (paged) {
-      const [feed, nodes] = paged;
-      unsubscribe = feed.subscribe((state) => {
-        clear(body);
-        body.append(...nodes(state, Date.now()));
-      });
-      feed.start();
-      leaveFeed = () => feed.stop();
-      return;
-    }
+    container.append(pageHeading(message('nav.attention')), body);
     // "Today" (the Overview): decisions, running work, next eligible work, recent results and
     // health, each painted from its own shared feed so one failing source leaves the rest usable.
     // The shell keeps the attention feed running for its count; the others run only while open.
     const boxes = ['cockpit-needs', 'cockpit-development', 'cockpit-next', 'cockpit-results', 'cockpit-health'].map((name) => el('div', { class: name }));
     const [needs, development, next, results, health] = boxes;
     const approvals = createApprovalPanel({ fetch: (url, init) => globalThis.fetch(url, init) });
-    body.append(approvals.node, ...boxes, ...deepLinkNodes());
+    body.append(approvals.node, ...boxes);
     const paint = (box, build) => {
       clear(box);
       box.append(...build());
@@ -500,7 +457,7 @@ registerView('cockpit', {
         paintResults();
         paintNeeds();
       }),
-      healthFeed.subscribe((state) => paint(health, () => healthNodes(state, Date.now()))),
+      healthFeed.subscribe((state) => paint(health, () => healthRowNodes(state, Date.now()))),
     ];
     unsubscribe = () => stops.forEach((stop) => stop());
     for (const feed of [attentionFeed, ticketsFeed, roadmapFeed, deliveryFeed, healthFeed]) feed.start();
