@@ -535,10 +535,11 @@ class LiveNode {
   get firstChild() { return this.children[0] ?? null; }
   get textContent() { return this.tag === '#text' ? this.text : this.children.map((child) => child.textContent).join(''); }
   set textContent(value) { this.children = []; this.appendChild(new LiveNode('#text', String(value))); }
-  // Only the selectors the ticket view uses: `[attr]` and `tag[attr]`.
+  // Only the selectors the ticket view uses: `[attr]`, `tag[attr]` and `[attr="value"]`.
   matches(selector) {
-    const [, tag, attr] = /^(\w*)\[([\w-]+)\]$/.exec(selector) ?? [];
-    return this.tag !== '#text' && attr !== undefined && (!tag || this.tag === tag) && attr in this.attrs;
+    const [, tag, attr, value] = /^(\w*)\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector) ?? [];
+    return this.tag !== '#text' && attr !== undefined && (!tag || this.tag === tag) && attr in this.attrs
+      && (value === undefined || String(this.attrs[attr]) === value);
   }
   querySelectorAll(selector) {
     const found = [];
@@ -684,12 +685,12 @@ test('A live update keeps a collapsed release section a closed disclosure with i
     page.source().emit('snapshot', { data: { groups: { execution: [lead('lead-1', 'SPEC-e001')] } } });
     const reopened = page.body.querySelector('[data-release]');
     assert.equal(reopened.open, true, 'an open section stays open');
-    // The in-page link still finds and opens the redrawn disclosure.
-    reopened.open = false;
-    const link = page.body.querySelectorAll('[href]').find((a) => a.getAttribute('href') === `#${id}`);
-    globalThis.document.getElementById = (wanted) => page.body.querySelectorAll('[id]').find((n) => n.getAttribute('id') === wanted) ?? null;
-    for (const listener of link.listeners.click) listener({ preventDefault() {} });
-    assert.equal(reopened.open, true, 'the link opens it');
+    // While in work the release progress sits in Überblick, and its tab still shows it after a redraw.
+    const tab = page.body.querySelector('[data-segment-tab="overview"]');
+    for (const listener of tab.listeners.click) listener({ preventDefault() {} });
+    const panel = page.body.querySelector('[data-segment-panel="overview"]');
+    assert.equal(panel.hidden, false, 'the Überblick tab shows its segment');
+    assert.ok(panel.querySelector('[data-release]') === reopened, 'the redrawn section sits in Überblick');
     // A redraw during a running action keeps its controls disabled.
     const control = page.body.querySelector('[data-next-card]').querySelector('button[data-action]');
     for (const listener of control.listeners.click) listener({ target: control });
