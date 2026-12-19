@@ -636,3 +636,17 @@ test('the ticket plan section, the next-step card at plan review and the Roadmap
   const reader = linksOf(roadmap).filter((a) => /plan-read-link/.test(a.attrs.class ?? '')).map((a) => a.attrs.href);
   assert.deepEqual(reader, ['#/plan/a-change', '#/plan/2026-09-02-old-change']);
 });
+
+test('TASK-CFT-006: Überblick and Plan carry the side-by-side mark while either is chosen, and only then', () => {
+  const shown = unplanned('feature', { stage: 'plan-review' }, { change: 'a-change', on_develop: true });
+  const nodes = ticketNodes(shown, {});
+  const [, row, ...rest] = nodes;
+  const pairOf = () => rest.slice(0, 4).map((panel) => panel.attrs['data-pair-open'] ?? null);
+  assert.deepEqual(pairOf(), ['true', 'true', null, null], 'Überblick chosen: both marked');
+  const key = (k) => row.handlers.keydown({ key: k, preventDefault() {} });
+  key('ArrowRight');
+  assert.deepEqual(pairOf(), ['true', 'true', null, null], 'Plan chosen: both marked');
+  key('ArrowRight');
+  assert.deepEqual(pairOf(), ['false', 'false', null, null], 'Änderungen chosen: the pair is not drawn');
+  assert.deepEqual(rest.slice(0, 4).map((panel) => panel.hidden), [true, true, false, true], 'the tabs still choose one panel');
+});

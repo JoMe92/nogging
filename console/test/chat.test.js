@@ -4320,3 +4320,57 @@ test('TASK-CFT-003: `#/` and `#/chat` still open the orchestrator conversation w
     assert.equal(findAll(run.container, hasCls('chat-reply-not-running')).length, 0);
   } finally { run.restore(); }
 });
+
+// ---- TASK-CFT-006 (Decision 8): the desktop panel beside the conversation -------------------------
+
+const deskAttention = (items) => {
+  const listeners = new Set();
+  return {
+    subscribe(listener) { listeners.add(listener); listener({ reply: { data: { items } } }); return () => listeners.delete(listener); },
+    count: () => listeners.size,
+  };
+};
+const deskItems = [
+  { kind: 'session-blocked', ref: 'sf-lead-x', level: 'act', group: 'decision', title: 'Lead <b>fragt</b>', since: '2026-12-19T10:00:00Z' },
+  { kind: 'pr-review', ref: '42/x', level: 'act', group: 'review', title: 'PR #42', since: '2026-12-19T11:00:00Z' },
+];
+
+test('TASK-CFT-006: the panel holds links only and posts nothing', async () => {
+  const { chatDeskPanel, waitingRows } = await import('../web/chat-desk-panel.js');
+  const now = Date.parse('2026-12-19T12:00:00Z');
+  const rows = waitingRows({ data: { items: deskItems } }, now);
+  assert.deepEqual(rows.map((row) => row.href), ['#/inbox/session-blocked/sf-lead-x', '#/inbox/pr-review/42%2Fx'], 'Wartet rows open #/cockpit with the row open');
+  assert.ok(rows.every((row) => row.kind && row.age), 'each row has its kind and age');
+  const attention = deskAttention(deskItems);
+  const old = globalThis.fetch;
+  const posted = [];
+  globalThis.fetch = async (...args) => { posted.push(args); return { ok: false, status: 500, json: async () => ({}) }; };
+  try {
+    const desk = chatDeskPanel({ attention, nowMs: () => now });
+    desk.update(cftSessions(cftRunning));
+    assert.equal(desk.node.tag, 'aside');
+    assert.equal(findAll(desk.node, (n) => n.tag === 'button' || n.tag === 'form' || n.tag === 'input' || n.tag === 'textarea').length, 0, 'no action');
+    const links = findAll(desk.node, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
+    assert.ok(links.includes('#/inbox/session-blocked/sf-lead-x'));
+    assert.ok(links.includes('#/cockpit') && links.includes('#/agents'));
+    assert.ok(links.includes('#/chat/sf-lead-x') && links.includes('#/session/sf-lead-x'), 'the agent rows of TASK-CFT-002');
+    assert.equal(findAll(desk.node, (n) => n.tag === 'b').length, 0, 'a title is text, never markup');
+    assert.match(textOf(desk.node), /Lead <b>fragt<\/b>/);
+    assert.deepEqual(posted, [], 'the panel reads and posts nothing itself');
+    desk.stop();
+    assert.equal(attention.count(), 0, 'leaving unsubscribes');
+  } finally { globalThis.fetch = old; }
+});
+
+test('TASK-CFT-006: `#/` and `#/chat` still open the orchestrator conversation with its composer, and the panel joins it', async () => {
+  for (const hash of ['#/', '#/chat']) assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+  const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(cftRunning)) : chatOk(chatSnapshot)));
+  try {
+    await run.settle();
+    assert.equal(findAll(run.container, hasCls('chat-reply')).length, 1, 'the composer');
+    const [desk] = findAll(run.container, hasCls('chat-desk'));
+    assert.ok(desk, 'the panel is in the conversation');
+    assert.ok(findAll(desk, (n) => n.tag === 'a').some((n) => n.getAttribute('href') === '#/chat/sf-lead-x'), 'fed by the one sessions read');
+    assert.equal(run.calls.filter((path) => path === '/api/v1/sessions').length, 1, 'no extra sessions read');
+  } finally { run.restore(); }
+});

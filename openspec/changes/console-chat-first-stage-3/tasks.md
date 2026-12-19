@@ -62,7 +62,7 @@
 
 ## 6. Desktop widening
 
-- [ ] TASK-CFT-006 [standard] [~400 loc] From 1024 px the conversation gains a right panel of Wartet and agent rows as links, and the changes reader shows files beside the diff; from 1440 px the ticket shows Plan beside Überblick.
+- [x] TASK-CFT-006 [standard] [~400 loc] From 1024 px the conversation gains a right panel of Wartet and agent rows as links, and the changes reader shows files beside the diff; from 1440 px the ticket shows Plan beside Überblick.
   Scope: design Decision 8 (concept slice 20).
   The panel reuses the existing reads and the agent rows of TASK-CFT-002, holds no action and is not drawn below 1024 px. Wartet rows link `#/cockpit` with the row open.
   Aufgaben's columns (TASK-CFT-001) stay. Motion of sheets and the strip is off under `prefers-reduced-motion`.

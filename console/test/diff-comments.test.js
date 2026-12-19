@@ -186,3 +186,15 @@ test('without a plan commit or a ticket read the page says why and no line is co
   assert.ok(find(root, (n) => n.attrs?.['data-diff-line']).length > 0, 'with a plan commit lines are commentable');
   assert.equal(find(root, (n) => n.attrs?.['data-comments-unavailable']).length, 0);
 });
+
+test('TASK-CFT-006: the file list and the diff share one layout box, so wide screens put them side by side', () => {
+  const data = { bead: 'SPEC-x', files: [{ path: 'a.js', status: 'modified', added: 1, removed: 0, text: '@@ -1,1 +1,2 @@\n x\n+y\n' }] };
+  const root = { children: changesNodes(data, 'SPEC-ab12', commentsUnavailable('x')).filter(Boolean), tag: 'root', attrs: {}, listeners: {} };
+  const [layout] = find(root, (n) => n.attrs?.class === 'diff-layout');
+  assert.ok(layout, 'one layout box');
+  const [files, main] = layout.children;
+  assert.equal(files.attrs.class, 'diff-files', 'the file list comes first');
+  assert.equal(main.attrs.class, 'diff-main');
+  assert.ok(find(main, (n) => n.attrs?.class === 'diff-file').length === 1, 'the diff stands in the main column');
+  assert.ok(find(main, (n) => n.attrs?.['data-diff-comments'] === '').length <= 1);
+});
