@@ -365,13 +365,15 @@ clipboard. On plain HTTP, when the clipboard API is missing, or when writing is 
 selects only that code so you can copy it with the browser's or phone's own copy action. Either way
 the button briefly shows **Kopiert**. Copying never runs, sends or stores the code.
 
-Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
-sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
-conversations that have not ended first, then the ended ones in their own group **Beendet**; within
-each part Orchestrators first, then Planners, then Leads, newest first within each role, an ended
-session marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
-direct link that is not in the list stays shown as the selected entry. A line below the selector
-names the selected role, agent and session. Choosing an entry changes only the route to
+The conversation's title in the header (role and runtime) is a button that opens the **Gespräch**
+switcher sheet (console-chat-first-stage-3 TASK-CFT-003). It lists the recorded Orchestrator,
+Planner and Lead sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated
+session list, grouped as **Orchestrator**, **Planer** and **Leads** (sessions that have not ended,
+newest first within each), **Meine Planer-Chats** (on an enrolled owner device only: up to ten
+newest private drafts, each opening `#/planner/<id>`; their list is read once, when the sheet first
+opens) and **Beendet** (the ended conversations, each marked as ended). Specialists, loops and other
+roles are not listed; a conversation opened by a direct link that is not in the list leads the sheet
+as the current entry. Choosing an entry changes only the route to
 `#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
@@ -382,8 +384,18 @@ returns only where each conversation's newest agent message is, read no more oft
 waiting count and counted again at once when you read a conversation. A conversation this device has
 never opened counts only for messages newer than when it first saw it, and one the read could not
 place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
-sends to or controls a session. If the session list cannot be read, the selector shows only the
+sends to or controls a session. If the session list cannot be read, the sheet shows only the
 current conversation.
+
+Beside the send icon the composer names its target as text, **an <Rolle> · <Titel>** (the role
+and the session's Bead or planning id, else its name); the label never enters the send request.
+When the session list shows a Planner's or Lead's session as ended, or does not list it, the
+composer is drawn inactive with the reason **Agent läuft nicht** and sends nothing. Its one button,
+**Stattdessen den Orchestrator fragen**, leaves the one-shot prefill "Zu <Rolle> <Name> (Ticket
+<Bead>): " and opens `#/chat`; the orchestrator's composer takes it as its value, and nothing is
+sent until you tap send. The orchestrator's own conversation is never disabled by this rule, and a
+running target's send request is unchanged. If the session list cannot be read, the composer stays
+as it was and the server's refusal decides.
 
 While the selected session's status is working, the newest end of the conversation shows one
 compact line, **{agent} arbeitet …** (English: *{agent} is working …*), with a quiet pulse that
@@ -1156,8 +1168,8 @@ status dot. The dot's colour shows the connection state and its accessible
 name says it (**Live**, **Offline**, **Signed out**, or **Loading** while the
 first read is open); the full connection sentence, such as "Checking for new
 messages every three seconds", is announced to a screen reader but not shown.
-Everything else is in the overflow menu (**⋯**): the **Conversation**
-selector, **Jump to start**, the **Session details** link and, while a Lead or
+The title opens the conversation switcher sheet. Everything else is in the overflow menu (**⋯**):
+**Jump to start**, the **Session details** link and, while a Lead or
 a planner runs, the **Running now** list. Notices that need you (login,
 offline, HTTPS) still appear below the header while they apply. There is no
 first/latest summary card and no repeated explanation above the messages.
