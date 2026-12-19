@@ -18,6 +18,7 @@ import { dirname, join } from 'node:path';
 import { hasHidden } from '../web/hidden-chars.js';
 import { createReaderManager } from './nogg-reader.js';
 import { API_VERSION, NoggError, unwrap, versionMismatch } from './nogg-envelope.js';
+import { createEventLines } from './event-lines.js';
 
 // The envelope contract lives in nogg-envelope.js (architecture-improvements-32); its public names
 // stay exported here so existing consumers and `instanceof NoggError` keep working.
@@ -254,50 +255,39 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    */
   function stream(verb, args, { onEvent, onEnd = () => {} }) {
     const child = start(verb, args, 'pipe');
-    let buffered = '';
     let ended = false;
     let failure = null;
+    const lines = createEventLines({
+      maxLineBytes: settings.maxLineBytes,
+      stopped: () => Boolean(failure || ended),
+      accept: (event) => {
+        if (event && event.api_version === API_VERSION) return true;
+        fail('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`);
+        return false;
+      },
+      deliver: (event) => {
+        onEvent(event);
+        return ended;
+      },
+      badJson: () => fail('bad_output', `nogg api ${verb} printed a line that is not JSON`),
+      tooLong: () => fail('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`),
+    });
     const end = (error) => {
       if (ended) return;
       ended = true;
-      buffered = '';
+      lines.clear();
       onEnd(error);
     };
     const fail = (code, message) => {
       if (failure || ended) return;
       failure = new NoggError(code, message);
-      buffered = '';
+      lines.clear();
       child.stdout.pause();
       end(failure);
       stop(child);
     };
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (text) => {
-      if (failure || ended) return;
-      buffered += text;
-      let newline;
-      while ((newline = buffered.indexOf('\n')) >= 0) {
-        const line = buffered.slice(0, newline);
-        buffered = buffered.slice(newline + 1);
-        if (line.trim() === '') continue;
-        let event;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          fail('bad_output', `nogg api ${verb} printed a line that is not JSON`);
-          return;
-        }
-        if (!event || event.api_version !== API_VERSION) {
-          fail('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`);
-          return;
-        }
-        onEvent(event);
-        if (ended) return;
-      }
-      if (Buffer.byteLength(buffered) > settings.maxLineBytes) {
-        fail('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`);
-      }
-    });
+    child.stdout.on('data', lines.push);
     child.stderr.resume();
     child.stdin.on('error', () => {}); // a child that ended before reading its input is not a crash
     const finish = whenFinished(child, (status) =>
@@ -382,16 +372,34 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       throw new NoggError('bad_request', 'a planning turn needs a grant id and a message');
     }
     const child = start('turn', ['--grant', grant], 'pipe', 'planner');
-    let buffered = '';
     let ended = false;
     let done = false;
     let graceTimer = null;
+    const lines = createEventLines({
+      maxLineBytes: maxEventBytes,
+      stopped: () => ended,
+      accept: (event) => {
+        if (event && event.api_version === API_VERSION && typeof event.event === 'string') return true;
+        fail('api_version_mismatch', `nogg planner turn speaks version ${event?.api_version}, the Console ${API_VERSION}`);
+        return false;
+      },
+      deliver: (event) => {
+        onEvent(event);
+        if (event.event !== 'done') return false;
+        done = true;
+        if (child.stdin.writable && !child.stdin.writableEnded) child.stdin.end();
+        end(null);
+        return true;
+      },
+      badJson: () => fail('bad_output', 'nogg planner turn printed a line that is not JSON'),
+      tooLong: () => fail('output_too_large', 'nogg planner turn printed a line that is too long'),
+    });
     const end = (error) => {
       if (ended) return;
       ended = true;
       clearTimeout(hard);
       clearTimeout(graceTimer);
-      buffered = '';
+      lines.clear();
       onEnd(error);
     };
     const fail = (code, text) => {
@@ -414,35 +422,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     child.stdin.on('error', () => {});
     child.stdin.write(`${JSON.stringify({ message })}\n`);
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (text) => {
-      if (ended) return;
-      buffered += text;
-      let newline;
-      while ((newline = buffered.indexOf('\n')) >= 0) {
-        const line = buffered.slice(0, newline);
-        buffered = buffered.slice(newline + 1);
-        if (line.trim() === '') continue;
-        let event;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          fail('bad_output', 'nogg planner turn printed a line that is not JSON');
-          return;
-        }
-        if (!event || event.api_version !== API_VERSION || typeof event.event !== 'string') {
-          fail('api_version_mismatch', `nogg planner turn speaks version ${event?.api_version}, the Console ${API_VERSION}`);
-          return;
-        }
-        onEvent(event);
-        if (event.event === 'done') {
-          done = true;
-          if (child.stdin.writable && !child.stdin.writableEnded) child.stdin.end();
-          end(null);
-          return;
-        }
-      }
-      if (Buffer.byteLength(buffered) > maxEventBytes) fail('output_too_large', 'nogg planner turn printed a line that is too long');
-    });
+    child.stdout.on('data', lines.push);
     child.stderr.resume();
     const finish = whenFinished(child, (status) =>
       end(done ? null : new NoggError('exited', `nogg planner turn ended with status ${status} before its last event`)));
