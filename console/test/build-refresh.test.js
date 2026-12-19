@@ -97,6 +97,20 @@ test('red first: a cache-first worker of the old build never sees the new page\'
   assert.ok(!shellList(one).some((url) => url.startsWith(`/b/${b}/`)));
 });
 
+test('the worker\'s activate still deletes only its own shell caches', async () => {
+  const { one, two, a } = builds();
+  const older = worker(two, offline);
+  await older.fire('install');
+  const current = worker(one, offline);
+  for (const [name, cache] of older.store) current.store.set(name, cache);
+  current.store.set('nogging-pending', new Map([['/__nogging-pending', 'entry']]));
+  current.store.set('someone-else', new Map());
+  await current.fire('install');
+  await current.fire('activate');
+  assert.deepEqual([...current.store.keys()].sort(), ['nogging-pending', `nogging-shell-${a}`, 'someone-else'],
+    'the earlier build goes; the pending target and foreign caches stay');
+});
+
 test('online, the worker answers a shell file from the server and past the HTTP cache', async () => {
   const { one, a } = builds();
   const current = worker(one, async (url) => `server ${url}`);
