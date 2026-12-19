@@ -116,3 +116,27 @@ test('three failed status reads end as unknown, naming the ticket', async () => 
   assert.match(outcome.message, /SPEC-ab12/);
   assert.equal(browser.requests.length, 6);
 });
+
+// TASK-CST-002: pin today's review action requests byte for byte (endpoint and body), written against
+// the code before the review card, so a card that reuses them cannot drift.
+test('TASK-CST-002: the accept and reject requests stay byte for byte', async () => {
+  const { rejectThenSendBack } = await import('../web/ticket-sendback.js');
+  const KEY = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  const posts = [];
+  const deps = {
+    confirm: () => true, randomUUID: () => KEY, wait: async () => {},
+    fetch: async (url, init) => {
+      if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push([url, init.method, init.headers['Content-Type'], init.body]);
+      return { status: 202, json: async () => ({ action: { id: 'a'.repeat(32), state: 'done' } }) };
+    },
+  };
+  await runAction({ name: 'ticket.accept', ticket: 'SPEC-a1', fields: {}, title: 't', lines: [] }, deps);
+  await runAction({ name: 'ticket.reject', ticket: 'SPEC-a1', fields: { note: 'Nein' }, key: KEY, title: 't', lines: [] }, deps);
+  await rejectThenSendBack({ ticket: 'SPEC-a1', note: 'Nein', destination: 'later', key: KEY, confirmation: { title: 't', lines: [] } }, deps, runAction);
+  assert.deepEqual(posts, [
+    ['/api/v1/actions/ticket.accept', 'POST', 'application/json', `{"ticket":"SPEC-a1","idempotency_key":"${KEY}"}`],
+    ['/api/v1/actions/ticket.reject', 'POST', 'application/json', `{"note":"Nein","ticket":"SPEC-a1","idempotency_key":"${KEY}"}`],
+    ['/api/v1/actions/ticket.reject', 'POST', 'application/json', `{"note":"Nein","return_path":"later","ticket":"SPEC-a1","idempotency_key":"${KEY}"}`],
+  ]);
+});

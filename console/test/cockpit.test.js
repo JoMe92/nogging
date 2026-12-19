@@ -662,3 +662,13 @@ test('a blocked Lead\'s question card stands open on its row, and a terminal dia
   assert.equal(find(dialog, (node) => hasClass(node, 'question-card')), null);
   assert.match(textOf(dialog), /am Terminal/);
 });
+
+test('TASK-CST-002: a review-stage row carries its review card outside Details', async () => {
+  const { questionCards } = await import('../web/views/cockpit.js');
+  const seen = [];
+  const card = { tag: 'section', marker: 'review' };
+  const row = { actions: [{ key: 'ticket-review:SPEC-a1', kind: 'ticket-review' }] };
+  assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }, (id) => { seen.push(id); return card; }), [card]);
+  assert.deepEqual(seen, ['SPEC-a1']);
+  assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }), [], 'without review slots nothing is added');
+});
