@@ -52,9 +52,9 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ### First steps
 
 While the project has no human ticket and the owner no draft, Chat and Ideen show a short guide:
-**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the phone bar or the
-More drawer does ("Ideen öffnen", "Arbeit öffnen", "Agenten öffnen", "Wartet auf dich öffnen"); the
-first opens the "Neue Idee" form. "Anleitung
+**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the rail or Arbeit's
+segment row does ("Ideen öffnen", "Aufgaben öffnen", "Agenten öffnen", "Wartet auf dich öffnen");
+the first opens the "Neue Idee" form. Mehr › Hilfe shows the same guide at all times. "Anleitung
 ausblenden" hides it in this browser (local storage); another browser still shows it until the first
 ticket or draft exists. Ideen also offers three starter ideas, each ending in its acceptance check
 ("Fertig, wenn: …"). A starter only fills the idea field; nothing is sent, and no draft or ticket is
@@ -143,7 +143,7 @@ The Console can be installed as an app. It serves a web app manifest
 and the brand mark as icon) and a service worker (`/sw.js`), both from the fixed static map. On a
 phone, open the Console over its HTTPS address (Tailscale Serve, below), then choose *Zum
 Startbildschirm hinzufügen* in the browser menu (Safari: Teilen, then *Zum Home-Bildschirm*); the
-Mehr drawer says the same. A plain-HTTP address other than loopback cannot install it, because a
+Mehr › Dieses Gerät says the same. A plain-HTTP address other than loopback cannot install it, because a
 browser registers a service worker only on a secure origin.
 
 The worker caches only the static shell files of the running build, under a cache named after the
@@ -154,91 +154,78 @@ The policy line gains only `manifest-src 'self'` and `worker-src 'self'` (see Se
 
 ## Navigation
 
-The desktop rail keeps its existing destinations and order. The phone's More drawer adds **Chat**
-(`#/`, `#/chat`, `#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
-available recorded Orchestration Agent transcript through the authenticated read-only chat API; if
-none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
-that transcript. **Ideen** (the Planner section, named Ideen at every width: `#/planner`,
-`#/planner/<id>`, `#/planner/new?q=`; see Planner) opens with the "Neue Idee" form and contains private drafts;
-device pairing and revocation are on Devices and retain the same owner checks and server routes.
-The existing **Overview** (`#/cockpit`, the waiting list Wartet auf dich), **Features**
-(`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
-**Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
-`#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
-**Settings** (`#/settings/…`). Inbox and Reviews are no destinations of their own: `#/inbox`,
+The Console has four destinations at every width, in this order: **Chat**, **Wartet auf dich**,
+**Arbeit** and **Mehr** (console-chat-first-stage-1). No list repeats an entry, and each concept has
+one name: the attention page is *Wartet auf dich* ("Wartet" in the phone bar), the Board
+*Aufgaben*, delivery and usage *Lieferung & Verbrauch*, Queue, Roadmap and Automation
+*Reihenfolge*, discoveries *Funde* and the Planner list *Ideen*.
+
+Chat (`#/`, `#/chat`, `#/chat/<name>`) opens the latest available recorded Orchestration Agent
+transcript through the authenticated read-only chat API; if none is recorded, it shows an empty
+state and starts nothing. A named chat link continues to select that transcript. Wartet auf dich
+(`#/cockpit`) is the waiting list. Inbox and Reviews are no destinations of their own: `#/inbox`,
 `#/inbox/<kind>/<ref>` and `#/reviews` open Wartet auf dich with the matching row expanded and keep
-it current. Every address that worked before still works. A detail page keeps its parent selected: a ticket keeps
-Features current, a session keeps Agents current, a named chat keeps Chat current, Planner draft and
-new-idea links keep Ideen current, and Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
-`aria-current="true"` anywhere deeper. Login and unknown addresses select no section. The theme
-control is in the navigation drawer.
+it current. Arbeit opens the Board and shows the segment row **Aufgaben · Ideen · Agenten** above
+the Board (`#/board`), the Ideen list (`#/planner`, its drafts and the `#/planner/new?q=` form; see
+Planner) and the Agents page (`#/agents`), so each is one tap from the others while Arbeit stays
+current. Mehr (`#/more`) is a page; see [Mehr](#mehr).
 
 | Width | Navigation |
 | --- | --- |
-| 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
-| 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
-| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit, Ideen and Mehr. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details; Ideen opens `#/planner`. Mehr opens the drawer with Settings, Devices, Design, Delivery and usage, Dashboard, Queue and Roadmap and the other sections, plus the theme control. The five entries share 320 px (64 px each); a label wraps to two lines and every entry stays at least 44 px high, with no horizontal scroll. |
+| 1024 px and up | A rail of 216 px beside the page with Chat, Wartet auf dich, Arbeit and Mehr. The header's Menu button collapses and restores it. |
+| 768 to 1023 px | The same four entries as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing an entry close it, and the focus goes back to the button. |
+| Below 768 px | A bottom bar of Chat, Wartet, Arbeit and Mehr, with no Menu button. Mehr opens the Mehr page, not a drawer. The four entries share 320 px (80 px each); a label may wrap and every entry stays at least 44 px high, with no horizontal scroll. |
 
-The phone entries map to these destinations:
+Each address marks its parent entry current:
 
-| Phone entry | Opens | Also stays selected for |
+| Entry | Opens | Also stays current for |
 | --- | --- | --- |
-| Chat | `#/` or `#/chat` | `#/chat/<name>` recorded transcripts |
-| Wartet auf dich | `#/cockpit` | The waiting list, and the old `#/inbox`, `#/inbox/<kind>/<ref>` and `#/reviews` |
-| Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
-| Ideen | `#/planner` | `#/planner?archived=1`, `#/planner/<id>` drafts and the `#/planner/new?q=` new-idea form |
-| Mehr | Opens the navigation drawer | Design, Devices, Settings, Delivery and usage, Dashboard and other secondary pages |
+| Chat | `#/` | `#/chat`, `#/chat/<name>` |
+| Wartet auf dich (Wartet) | `#/cockpit` | `#/inbox`, `#/inbox/<kind>/<ref>`, `#/reviews` |
+| Arbeit | `#/board` | `#/ticket/…`, `#/plan/…`, `#/planner`, `#/planner/<id>`, `#/planner/new`, `#/agents`, `#/overview`, `#/session/<name>` |
+| Mehr | `#/more` | `#/cockpit/delivery`, `discoveries`, `usage` and `release`, `#/queue`, `#/roadmap`, `#/automation`, `#/graph…`, `#/settings…`, `#/devices`, `#/dashboard…` |
+
+The parent is `aria-current="page"` on its own landing address and `aria-current="true"` anywhere
+deeper. Login, unknown addresses and the design reference page `#/design` select no entry; Design is
+in no navigation but still opens at its address. Every address that worked before still opens the
+same content. These are grouping changes in the existing shell, not parallel pages: the same hash
+router, view registrations, browser history and server endpoints serve each destination at every
+width.
+
+### Mehr
+
+`#/more` lists the rarely used pages in groups, each one tap away, and starts, wakes or sends
+nothing:
+
+- **Lieferung & Verbrauch**: Lieferung, Verbrauch and Release (the Cockpit pages `#/cockpit/delivery`, `usage` and `release`) and Verlauf (`#/dashboard`);
+- **Reihenfolge**: Warteschlange (`#/queue`), Roadmap, Automatik and Graph;
+- **Funde**: `#/cockpit/discoveries`;
+- **Einstellungen** (`#/settings`) and **Geräte** (`#/devices`);
+- **Hilfe**: the five-step guide, always shown here, also once the project has tickets;
+- **Dieses Gerät**, collapsed: the theme control, the notification opt-in and the install hint.
+
+Every former navigation target except Design is one of the four entries, an Arbeit segment or one
+tap from Mehr.
 
 The Console is German first: `index.html` declares `lang="de"`, and every Console-owned label,
 message, empty state and refusal comes from the shared message table (`console/web/messages.js`),
 which holds a German entry for each English one. A missing German
 message falls back to English; user and repository content such as task titles, Bead names, pull
-request titles, transcript text and command output stays unchanged. The phone's waiting-list count
+request titles, transcript text and command output stays unchanged. No German text outside the
+collapsed "Im Terminal" detail of an empty or error state names a `nogg` command: an ended login
+says to fetch a new login link on the host, and the command itself is in that detail. The not-found
+page links to Chat with "Zum Chat". The phone's waiting-list count
 matches its visible rows. Dismissing or deferring a row is held for an enrolled owner on the host and
 on a device that is not enrolled in this browser (see the waiting list below); it does not
 acknowledge the item or write to a Bead. The Console's existing
 authentication, owner checks, confirmation, audit and read/write boundaries continue to govern every
 action. The mobile layout does not grant access or add an action.
 
-Direct links retain their parent destinations as follows:
-
-| Address | Drawer parent | Phone selection |
-| --- | --- | --- |
-| `#/chat/<name>` | Chat | Chat |
-| `#/session/<name>` | Agents | Arbeit |
-| `#/ticket/<id>` | Features | Arbeit |
-| `#/queue`, `#/roadmap`, `#/graph/<id>` | Queue and Roadmap | Arbeit |
-| `#/planner/<id>`, `#/planner/new` | Ideen | Ideen |
-| `#/devices` | Devices | More |
-| `#/settings/<page>` | Settings | More |
-
-The rail and drawer retain their descriptive desktop section names. The phone bar uses short task
-labels while keeping the same route targets, and deep links select their owning desktop section as
-well as the matching phone group. For example, a named transcript sets Chat to `aria-current="true"`;
-opening the Chat landing itself sets it to `aria-current="page"`. A session detail page belongs to
-Agents in the rail and Arbeit on a phone, while a device page belongs to Devices and More. This
-keeps browser Back and bookmarks on their existing URLs; navigation grouping does not rewrite a
-deep link except when opening the root Chat route selects the actual recorded transcript.
-At widths of 768 px and above the rail and drawer keep the original ten destinations in their
-original order; Chat, Design and Devices are hidden there. Below 768 px those destinations become
-available in More alongside the existing secondary pages. The tablet drawer keeps its existing
-focus order and does not send keyboard focus to a hidden phone-only link. The phone's More drawer
-does include the theme button, and its label stays synchronized with the desktop header control.
-These are visibility and grouping changes in the existing shell, not parallel pages: the same hash
-router, view registrations, browser history and server endpoints serve each destination at every
-screen size. A direct URL works even when its link is hidden at that width.
-
 Chat treats an explicit named route as authoritative: if that transcript is no longer available,
 the page reports the unavailable transcript instead of silently switching to another session. The
 root selector tries recorded Orchestration Agent entries newest first and stops at the first chat
 read that succeeds. A failed session-list read, an empty orchestrator list, or unavailable
 transcripts all end in a safe empty state; none of those cases start an agent or create a chat.
-
-Planner and Devices are separate routes with distinct navigation parents. `#/planner`,
-`#/planner/<id>` and `#/planner/new` keep Ideen selected in the desktop rail and in the phone bar.
-`#/devices` keeps Devices selected in the drawer and More selected in the phone bar. Existing
-Settings sub-pages keep Settings selected, and `#/design` now selects Design under More. These
-selection rules apply to bookmarks and links opened directly, not just clicks made from the drawer.
 
 Devices shows only active paired devices. Pairing offers the existing short-lived code flow and
 shows its expiry; the code remains one-use. Revocation always asks for confirmation before calling
@@ -552,7 +539,7 @@ consent covers only the current utterance, never a stored or earlier one.
 
 ## Devices
 
-`#/devices` is the device-management destination under More. Planner now contains private drafts
+`#/devices` is the device-management page, Geräte on Mehr. Planner now contains private drafts
 only. Devices uses the existing private Planner owner API and first checks whether this browser is
 enrolled. An unenrolled browser sees the existing enrol and pair choices; an enrolled browser sees
 the active devices, can request a one-use pairing code, and can revoke a device after confirmation.
@@ -563,9 +550,8 @@ their existing refusal responses, owner checks, audit records and server routes.
 ends that device's draft access immediately while leaving its Console login in place. These controls
 are reachable from Devices without moving or weakening the owner boundary.
 
-Design and Settings, along with Dashboard, Delivery and other secondary pages, stay
-available from More. The theme button shown in the phone drawer changes the same saved theme as the
-desktop header button; both controls stay in sync.
+Settings, the Dashboard, Delivery and the other rarely used pages are on Mehr; Design opens only at
+its address. The theme control is under Mehr › Dieses Gerät.
 
 Back returns to where the owner was. Each history entry remembers its scroll position and the link
 that was used to leave it: Back from a ticket or a session restores the list's position and puts the
@@ -638,7 +624,7 @@ The routes, all behind the login, the owner cookie and (for a change) the CSRF t
 ## Cockpit
 
 The Cockpit is the Console's owner overview: `#/cockpit` opens it, and it answers "does anything need me?". The root route `#/` opens Chat.
-The navigation is described under [Navigation](#navigation); the Overview section opens the Cockpit. The Cockpit has a submenu of its
+The navigation is described under [Navigation](#navigation); Wartet auf dich opens the Cockpit. The Cockpit has a submenu of its
 sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
 has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
 Overview: `#/agents`, with `#/overview` still opening it; a session's "← Agents" link goes there.
@@ -904,7 +890,7 @@ Each page has one job, and no list or count is shown on two pages:
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
 | Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
 
-The navigation is the seven sections described in [Navigation](#navigation).
+The navigation is the four destinations described in [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
