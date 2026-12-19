@@ -33,6 +33,7 @@ function sheetOf({ enrolled = true } = {}) {
     storage: () => store,
     leave: (text) => { store.setItem(PREFILL_KEY, JSON.stringify({ text, at: Date.now() })); return text; },
     go: (hash) => calls.went.push(hash),
+    onRoute: (listener) => { calls.route = listener; },
   });
   return { sheet, calls, store };
 }
@@ -142,4 +143,91 @@ test('the sheet offers no start, wake, loop or dispatch control', async () => {
   const text = controls.map((n) => `${textOf(n)} ${n.getAttribute('data-action') ?? ''} ${n.getAttribute('href') ?? ''}`).join('|');
   assert.doesNotMatch(text, /start|wake|weck|loop|schleife|dispatch|verteil|session/i);
   assert.deepEqual(SHEET_ACTIONS, ['ticket.create']);
+});
+
+// SPEC-f5dam: an open sheet covered the chat's composer on the phone after "Idee merken", and Back
+// or a link kept it open over the next page, so no turn could be typed or sent.
+test('SPEC-f5dam: a scrim tap and any route change close the sheet and keep its text', async () => {
+  const { sheet, calls } = sheetOf();
+  await sheet.open();
+  type(sheet, 'Eine Idee');
+  await tap(weiter(sheet));
+  assert.equal(calls.creates.length, 1, 'Idee merken made its draft');
+  assert.equal(sheet.node.hasAttribute('hidden'), false, 'the sheet stays to show the draft link');
+  calls.route();
+  assert.equal(sheet.node.hasAttribute('hidden'), true, 'a route change closes it');
+  await sheet.open();
+  assert.equal(find(sheet.node, (n) => n.tag === 'textarea').value, 'Eine Idee', 'the text stays');
+  const panel = find(sheet.node, (n) => hasClass(n, 'capture-panel'));
+  for (const listener of sheet.node.listeners.click ?? []) listener({ target: panel });
+  assert.equal(sheet.node.hasAttribute('hidden'), false, 'a tap inside the panel keeps it');
+  for (const listener of sheet.node.listeners.click ?? []) listener({ target: sheet.node });
+  assert.equal(sheet.node.hasAttribute('hidden'), true, 'a tap on the scrim closes it');
+});
+
+test('SPEC-f5dam: after the ⋯ menu and every sheet outcome the orchestrator composer still sends one turn', async () => {
+  const { FakeNode } = await import('./helpers/fake-dom.js');
+  const { getView } = await import('../web/router.js');
+  await import('../web/views/chat.js');
+  const { registerQuickCapture } = await import('../web/quick-capture.js');
+  const old = { window: globalThis.window, fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    add: document.addEventListener, remove: document.removeEventListener };
+  const session = memoryStore();
+  const posts = [];
+  globalThis.window = { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '#/chat/nogg-orchestrator-x' },
+    localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: true }), sessionStorage: session };
+  globalThis.setInterval = () => ({ unref() {} });
+  globalThis.clearInterval = () => {};
+  document.addEventListener = () => {};
+  document.removeEventListener = () => {};
+  globalThis.fetch = async (path, init = {}) => {
+    path = String(path);
+    if (init.method === 'POST') posts.push({ path, headers: init.headers, body: JSON.parse(init.body) });
+    if (path === '/api/v1/csrf') return { ok: true, status: 200, json: async () => ({ token: 'tok' }) };
+    if (path.startsWith('/api/v1/chat/')) return { ok: true, status: 200, json: async () => ({ data: {
+      identity: { session: 'nogg-orchestrator-x', agent: 'claude', conversation: 'c-1', role: 'orchestrator' }, first: null, latest: null, messages: [], cursor: 0, floor: 0 } }) };
+    if (path.startsWith('/api/v1/planner/chat-send/')) return { ok: true, status: 200, json: async () => ({ result: 'started' }) };
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setTimeout(resolve, 1)); };
+  const view = getView('chat');
+  const { sheet, calls } = sheetOf();
+  registerQuickCapture((from) => sheet.open(from));
+  try {
+    const container = new FakeNode('main');
+    view.render(container, { name: 'nogg-orchestrator-x' });
+    await settle();
+    const more = find(container, (n) => n.tag === 'details');
+    more.open = true;
+    more.open = false;
+    for (const id of OUTCOMES.map((o) => o.id)) {
+      more.open = true;
+      await tap(find(container, (n) => hasClass(n, 'chat-capture')));
+      assert.equal(more.open, false, 'the + closes the ⋯ menu');
+      assert.equal(sheet.node.hasAttribute('hidden'), false, `${id}: the sheet is open`);
+      type(sheet, `Text für ${id}`);
+      await tap(outcome(sheet, id));
+      await tap(weiter(sheet));
+      calls.route?.(); // the outcome's link, Back or the redirect to #/chat
+      assert.equal(sheet.node.hasAttribute('hidden'), true, `${id}: the sheet no longer covers the composer`);
+    }
+    assert.equal(posts.length, 0, 'no outcome sends a chat turn');
+    const field = find(container, (n) => hasClass(n, 'chat-reply-text'));
+    field.value = 'Hallo Orchestrator';
+    for (const listener of field.listeners.input ?? []) listener({});
+    await tap(find(container, (n) => hasClass(n, 'chat-reply-send')));
+    await settle();
+    assert.equal(posts.length, 1, 'one tap sends one turn');
+    assert.equal(posts[0].path, '/api/v1/planner/chat-send/nogg-orchestrator-x');
+    assert.equal(posts[0].headers['X-Nogg-Csrf'], 'tok');
+    assert.equal(posts[0].body.text, 'Hallo Orchestrator');
+    assert.equal(posts[0].body.confirmed, true);
+  } finally {
+    view.leave();
+    registerQuickCapture(null);
+    if (old.window === undefined) delete globalThis.window; else globalThis.window = old.window;
+    Object.assign(globalThis, { fetch: old.fetch, setInterval: old.setInterval, clearInterval: old.clearInterval });
+    document.addEventListener = old.add;
+    document.removeEventListener = old.remove;
+  }
 });
