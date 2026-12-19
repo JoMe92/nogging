@@ -305,7 +305,7 @@ test('Recent results come from the merged pull requests, and an unreadable sourc
 
 // ---- the page: shared reads, one failing source, and the way to a decision (medium) ----------------
 
-test('Today reads each source once, keeps working when health fails and links a decision to its page', async () => {
+test('Wartet shows no In development, Next or Results section and its count equals the visible rows', async () => {
   const calls = [];
   const bodies = {
     '/api/v1/attention': exampleOf('attention'),
@@ -324,15 +324,16 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.render(container, { page: 'today' });
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
-    for (const heading of ['Wartet auf dich', 'In Entwicklung', 'Als Nächstes', 'Letzte Ergebnisse']) assert.match(text, new RegExp(heading), heading);
+    assert.match(text, /Wartet auf dich/);
+    // console-chat-first-stage-3 Decision 2: the overview sections moved to Arbeit › Aufgaben.
+    for (const heading of ['In Entwicklung', 'Als Nächstes', 'Letzte Ergebnisse']) assert.doesNotMatch(text, new RegExp(heading), heading);
+    for (const box of ['cockpit-development', 'cockpit-next', 'cockpit-results']) assert.equal(findAll(container.children, (n) => hasClass(n, box)).length, 0, box);
     assert.doesNotMatch(text, /Mehr Details/, 'no deep-link block');
     assert.equal(findAll(container.children, (n) => n.tag === 'nav' || hasClass(n, 'ds-tabs')).length, 0, 'no submenu');
     assert.match(text, /Systemzustand nicht gelesen/, 'the failing source is said in words, in one row');
     assert.equal(findAll(container.children, (n) => n.tag === 'table' && /Systemzustand/.test(textOf(n))).length, 0, 'the health table stays on Zustand');
-    assert.match(text, /Task A1\./, 'running work still shows');
-    assert.match(text, /Task A2\./, 'next work still shows');
     // TASK-CAX-001: the review-stage tickets, the Pi search approvals and the owner's dismissals join the list.
-    const sources = ['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/pi-search', '/api/v1/planner/owner/waiting', '/api/v1/roadmap', '/api/v1/tickets'];
+    const sources = ['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/pi-search', '/api/v1/planner/owner/waiting', '/api/v1/tickets'];
     assert.deepEqual(sources, [...new Set(calls)].sort(), 'one read per source');
     assert.equal(calls.length, sources.length, 'one read each, shared by every section');
     const decision = findAll(container.children, (n) => n.tag === 'a').map((a) => a.getAttribute('href')).find((href) => href === '#/ticket/SPEC-cd34');
@@ -348,7 +349,7 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.leave();
     attentionFeed.stop();
     ticketsFeed.stop();
-    for (const feed of [roadmapFeed, deliveryFeed, healthFeed]) assert.ok(feed.state().loaded, 'the feed finished its read');
+    for (const feed of [deliveryFeed, healthFeed]) assert.ok(feed.state().loaded, 'the feed finished its read');
     globalThis.fetch = realFetch;
   }
 });

@@ -3,7 +3,7 @@
 //   768 to 1023 px   the same navigation as a drawer that the header button opens
 //   below 768 px     a bottom bar (Chat, Wartet, Arbeit, Mehr) over one pane; Mehr opens the Mehr page
 // The four destinations are the same at every width (console-chat-first-stage-1 Decision 1), and
-// Arbeit adds the segment row Aufgaben · Ideen · Agenten above its pages.
+// Arbeit adds the segment row Aufgaben · Agenten above its pages.
 // css/shell.css decides what shows at each width; this file builds the markup once and keeps the
 // two bits of state (rail collapsed, drawer open) in createNavState(), which is pure so the rules
 // are tested without a browser. app.js starts the shell; the router keeps the page itself.
@@ -17,7 +17,7 @@ import { captureButton } from './quick-capture.js';
 /** The message of each destination in the drawer and the rail, of each bar entry and of each Arbeit segment. */
 export const SECTION_MESSAGES = Object.freeze({ chat: 'nav.chat', attention: 'nav.attention', work: 'nav.work', more: 'nav.more' });
 export const BAR_MESSAGES = Object.freeze({ chat: 'nav.chat', attention: 'nav.attentionShort', work: 'nav.work', more: 'nav.more' });
-export const SEGMENT_MESSAGES = Object.freeze({ tasks: 'nav.tasks', ideas: 'nav.planner', agents: 'nav.agents' });
+export const SEGMENT_MESSAGES = Object.freeze({ tasks: 'nav.tasks', agents: 'nav.agents' });
 
 /** The width from which the rail replaces the drawer (a media query in css/shell.css says the same). */
 export const DESKTOP_MIN_WIDTH = 1024;
