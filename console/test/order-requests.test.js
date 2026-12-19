@@ -150,12 +150,12 @@ test('every Queue, Roadmap and Automation control sends the same method, path an
       + `"days":["mon","tue","wed","thu","fri"]},"budget_tokens":50000,"agents":["claude"],"quota_percent":80,"capacity":3},"version":4,"idempotency_key":"${KEY}"}`)] });
 });
 
-/** The controls of one page's body (the heading area excluded): tag, label and href. */
+/** The controls of one page's body (the heading area and the Reihenfolge tab row excluded): tag, label and href. */
 async function controlsOf(view) {
   const container = new FakeNode('div');
   getView(view).render(container, {});
   await settle();
-  const found = findAll(container.children.slice(1), (n) => ['button', 'select', 'a', 'summary'].includes(n.tag))
+  const found = findAll(container.children.slice(1).filter((n) => !hasClass(n, 'order-tabs')), (n) => ['button', 'select', 'a', 'summary'].includes(n.tag))
     .map((n) => [n.tag, n.getAttribute('aria-label') ?? textOf(n).trim(), n.getAttribute('href')].filter((x) => x !== null).join(' | '));
   getView(view).leave();
   return found;
@@ -176,4 +176,22 @@ test('the page offers no start, wake, loop or dispatch control beyond those it h
   // The one control today whose words match is the pause of new automatic starts; nothing else may appear.
   const risky = Object.values(pages).flat().filter((label) => /start|wake|loop|dispatch/i.test(label));
   assert.deepEqual(risky, ['button | Neue automatische Starts pausieren']);
+});
+
+test('the three tabs and the Graph button open their addresses with Mehr current', async () => {
+  const { parseRoute, sectionOf } = await import('../web/router.js');
+  for (const view of ['queue', 'roadmap', 'automation']) {
+    const container = new FakeNode('div');
+    getView(view).render(container, {});
+    await settle();
+    getView(view).leave();
+    const row = find(container, (n) => hasClass(n, 'order-tabs'));
+    assert.ok(row, `${view} shows the Reihenfolge tabs`);
+    assert.equal(textOf(container.children[0]).trim(), 'Reihenfolge');
+    const links = findAll(row, (n) => n.tag === 'a');
+    assert.deepEqual(links.map((n) => [textOf(n), n.getAttribute('href')]),
+      [['Warteschlange', '#/queue'], ['Roadmap', '#/roadmap'], ['Automatik', '#/automation'], ['Graph', '#/graph']]);
+    assert.deepEqual(links.filter((n) => n.getAttribute('aria-current') === 'page').map((n) => n.getAttribute('href')), [`#/${view}`]);
+    for (const link of links) assert.equal(sectionOf(parseRoute(link.getAttribute('href'))), 'more');
+  }
 });
