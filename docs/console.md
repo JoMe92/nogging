@@ -620,7 +620,14 @@ asks the Console, over the tailnet with the device's cookies, for a summary of c
 (`GET /api/v1/planner/owner/notifications/summary`: `needs_you`, `info`, the calling owner's rows
 left visible after that owner's own dismissals and deferrals) and shows "Wartet auf dich: N" with N
 their sum, the number the phone bar shows beside "Wartet auf dich", or "Neuigkeiten in Nogging"
-when no row waits or the Console cannot be reached. A notification has no action buttons; a tap opens the waiting list. It never
+when no row waits or the Console cannot be reached. A notification has no action buttons; a tap opens
+Wartet auf dich at `#/cockpit?card=newest`, which opens and scrolls to the newest visible card (by
+its `since` time) and marks it with `aria-current`; the router accepts `card=newest` only and ignores
+any other value. A tap focuses an open Console window and navigates it. Before it opens a new window
+the service worker keeps the target and the time in its own `nogging-pending` cache, so a cold start
+that loses the address still lands there: at boot `web/pending-target.js` takes that entry once and
+deletes it, and replaces the address with it only for `#/cockpit?card=newest` or `#/chat`, less than
+two minutes old, when the page opened at `#/` or with no hash. It never
 approves, answers, releases or acts. The notifier writes no Bead, signals no session and is no part
 of dispatch, loops or session wake.
 
@@ -643,7 +650,7 @@ The routes, all behind the login, the owner cookie and (for a change) the CSRF t
 `replies`), `POST …/subscribe` `{endpoint, kind, replies}` (`kind` is `needs_you` or `all`,
 `replies` is `true` or `false`, `false` when left out), `POST …/unsubscribe` and
 `GET …/summary`. The code is `server/notifications/`, `server/routes/notifications.js`,
-`web/notifications.js` and `web/sw.js`; the security side is in
+`web/notifications.js`, `web/pending-target.js` and `web/sw.js`; the security side is in
 [Security model](security-model.md#console-notifications).
 
 ## Cockpit
