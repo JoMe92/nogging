@@ -27,7 +27,7 @@
 
 ## 3. Reihenfolge
 
-- [ ] TASK-CFS-003 [standard] [~150 loc: below the range on purpose; frozen Queue, Roadmap and Automation actions only move, kept apart so the byte-identical payload check is reviewed alone] Queue, Roadmap and Automation become the three tabs of Mehr › Reihenfolge with a Graph button, and every control sends byte-identical requests.
+- [x] TASK-CFS-003 [standard] [~150 loc: below the range on purpose; frozen Queue, Roadmap and Automation actions only move, kept apart so the byte-identical payload check is reviewed alone] Queue, Roadmap and Automation become the three tabs of Mehr › Reihenfolge with a Graph button, and every control sends byte-identical requests.
   Scope: design Decision 5, Reihenfolge part (concept slice 6).
   `#/queue`, `#/roadmap` and `#/automation` keep their addresses and render in one tab row, with a button that opens `#/graph`. The pages' cross-links in their headings give way to the tabs.
   Feature freeze: no control is added, removed or changed. Before the move, a fixture test records the method, path and body bytes and the confirmation of every Queue, Roadmap and Automation control; after it, the same test passes unchanged.
