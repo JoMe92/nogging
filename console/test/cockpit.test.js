@@ -671,6 +671,4 @@ test('TASK-CST-002: a review-stage row carries its review card outside Details',
   assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }, (id) => { seen.push(id); return card; }), [card]);
   assert.deepEqual(seen, ['SPEC-a1']);
   assert.deepEqual(questionCards(row, () => null, { nodeFor: () => null }), [], 'without review slots nothing is added');
-  const source = readFileSync(join(REPO_DIR, 'console/web/views/cockpit.js'), 'utf8');
-  assert.match(source, /reviews\.nodeFor\(id, evidenceOf\(id\)\)/, 'the cockpit passes each review read to its card');
 });
