@@ -59,3 +59,17 @@ export function takePrefill({ storage = sessionStore(), now = Date.now } = {}) {
 export function mergeSuggestion(pr, ticket) {
   return cleanPrefill(`Bitte PR #${Number(pr)} (Ticket ${String(ticket ?? '')}) zusammenführen, wenn alles grün ist.`);
 }
+
+/** True only for an explicit orchestrator conversation: its recorded role, or its session name. */
+export function isOrchestratorConversation(identity, name) {
+  return identity?.role === 'orchestrator' || (typeof name === 'string' && /^nogg-orchestrator-[A-Za-z0-9._-]+$/.test(name));
+}
+
+/**
+ * The prefill a mounting composer gets: taken (and so cleared) on every mount, handed over only to an
+ * explicit orchestrator conversation. A Planner, a Lead or a role-less other session never receives it.
+ */
+export function prefillFor(identity, name, options = {}) {
+  const text = takePrefill(options);
+  return isOrchestratorConversation(identity, name) ? text : '';
+}

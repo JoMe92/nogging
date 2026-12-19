@@ -14,7 +14,7 @@ import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
-import { takePrefill } from '../chat-prefill.js';
+import { prefillFor } from '../chat-prefill.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
@@ -487,7 +487,7 @@ function renderConversation(container, name) {
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
             // TASK-CST-002: only the orchestrator's composer takes the one-shot prefill, as text.
-            prefill: (identity.role ?? 'orchestrator') === 'orchestrator' ? takePrefill() : '',
+            prefill: prefillFor(identity, name),
             // TASK-COS-001: bound to this session's panel, so a late answer never reaches another one.
             onPending: (sent) => own.showPending(sent),
             onPendingSettle: (id, result) => own.settleAttempt(id, result),

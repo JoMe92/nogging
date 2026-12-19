@@ -4117,3 +4117,23 @@ test('TASK-CST-002: a prefill with markup stays text, a stale one is dropped, ty
   assert.equal(findAll(typed.node, (n) => n.tag === 'textarea')[0].value, 'Mein Text\nVorschlag');
   assert.equal(findAll(typed.node, hasCls('chat-reply-suggestion')).length, 0);
 });
+
+test('TASK-CST-002: a non-orchestrator or role-less conversation never receives the prefill, and its mount clears it', async () => {
+  const { leavePrefill, prefillFor, PREFILL_KEY } = await import('../web/chat-prefill.js');
+  const storage = memoryStore();
+  const cases = [
+    [{ agent: 'pi', role: 'lead', conversation: 'p' }, 'sf-lead-spec-a-1'],
+    [{ agent: 'claude', role: 'planning', conversation: 'p' }, 'sf-plan-x'],
+    [{ agent: 'claude', conversation: 'c' }, 'sf-lead-spec-b-1'],
+    [null, 'sf-lead-spec-c-1'],
+  ];
+  for (const [identity, name] of cases) {
+    leavePrefill('Bitte PR #1 zusammenführen', { storage, now: () => 0 });
+    assert.equal(prefillFor(identity, name, { storage, now: () => 0 }), '', name);
+    assert.equal(storage.map.has(PREFILL_KEY), false, `${name} clears the prefill`);
+  }
+  leavePrefill('Bitte PR #1 zusammenführen', { storage, now: () => 0 });
+  assert.equal(prefillFor({ agent: 'claude', role: 'orchestrator', conversation: 'c' }, 'x', { storage, now: () => 0 }), 'Bitte PR #1 zusammenführen');
+  leavePrefill('wieder', { storage, now: () => 0 });
+  assert.equal(prefillFor({ agent: 'claude', conversation: 'c' }, 'nogg-orchestrator-x', { storage, now: () => 0 }), 'wieder', 'the orchestrator session name');
+});
