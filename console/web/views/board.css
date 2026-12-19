@@ -1,6 +1,6 @@
-/* The Board: layout only. Status columns of cards; on a phone one column shows at a time, picked by
-   the strip above it; from 768 pixels all columns sit side by side and the row scrolls sideways
-   inside its own box. Buttons, fields, chips, cards, tabs and notices are the shared components
+/* Arbeit › Aufgaben: layout only. Below 1024 pixels the work by stage (console-chat-first-stage-3
+   Decision 2) and no status columns; from 1024 pixels the status columns side by side, the row
+   scrolling sideways inside its own box, and no stage list. Buttons, fields, chips, cards, tabs and notices are the shared components
    (css/components.css). */
 
 .filters {
@@ -26,10 +26,35 @@
 .ticket-labels .ds-chip { white-space: normal; overflow-wrap: anywhere; }
 .ticket-counts { color: var(--text-2); font-size: var(--type-2); }
 
+/* The stage list (below 1024 px), the Filter chip and the row ⋯ menu. */
+.board-desktop { display: none; }
+.board-stages { display: grid; gap: var(--space-4); min-width: 0; }
+.stage-group { min-width: 0; }
+.stage-rows { display: grid; gap: var(--space-2); }
+.stage-row p { margin: 0; overflow-wrap: anywhere; }
+.stage-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.stage-row-title { display: inline-flex; align-items: center; min-height: var(--target); font-weight: var(--weight-medium); min-width: 0; }
+.stage-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--type-2); }
+.stage-more summary, .stage-link a { display: inline-flex; align-items: center; min-height: var(--target); cursor: pointer; }
+.board-filter { margin: 0 0 var(--space-3); }
+.board-filter-chip { display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); padding: 0 var(--space-3);
+  border: 1px solid var(--border); border-radius: 999px; cursor: pointer; font-weight: var(--weight-medium); }
+.board-filter[open] .filters { margin-top: var(--space-3); }
+.row-menu { position: relative; }
+.row-menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target); min-width: var(--target);
+  cursor: pointer; list-style: none; font-weight: var(--weight-bold); }
+.row-menu-toggle::-webkit-details-marker { display: none; }
+.stage-row .row-menu[open] { flex-basis: 100%; }
+
 @media (min-width: 768px) {
   .filters { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .filter-text { grid-column: 1 / 5; }
   .filter-reset { grid-column: 5; align-self: end; }
+}
+
+@media (min-width: 1024px) {
+  .board-stages { display: none; }
+  .board-desktop { display: block; }
   .board-tabs { display: none; }
   .board-scroll-hint { display: block; margin: 0 0 var(--space-2); color: var(--text-2); text-align: right; }
   .board-columns { grid-auto-flow: column; grid-auto-columns: minmax(260px, 1fr); overflow-x: auto; align-items: start; }
