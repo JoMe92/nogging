@@ -359,7 +359,7 @@ test('TASK-CAG-001: the rendered session list links each supported conversation 
   root.append(...agentsNodes({ data }, now));
   const links = [];
   const walk = (node) => {
-    if (node?.tag === 'p' && hasClass(node, 'card-chat')) links.push(find(node, (child) => child.tag === 'a'));
+    if (node?.tag === 'a' && hasClass(node, 'agent-row-chat')) links.push(node);
     for (const child of node?.children ?? []) walk(child);
   };
   walk(root);
