@@ -302,6 +302,16 @@ the running Planners and Leads with the same rows as Arbeit › Agenten ([Agents
 "Alle Agenten ›" to that page. The strip and the sheet hold links only: they cannot start, wake, stop,
 nudge or steer a session. The strip is no longer in the conversation's ⋯ menu.
 
+**Wide screens.** From 1024 px the conversation keeps its column and gains a right panel. The panel
+lists what waits for you (title, kind and age; each row is a link that opens Wartet auf dich with
+that row open, `#/inbox/<kind>/<ref>`) and the running Planners and Leads with the agent rows of
+Arbeit › Agenten. It holds links only, posts nothing and reads nothing of its own: the shared
+attention read and the conversation's one session-list read feed it. Below 1024 px it is not drawn.
+From 1024 px Aufgaben shows its status columns and the changes reader shows its file list beside
+the diff; from 1440 px a ticket shows Überblick and Plan side by side while either is chosen. The
+sheets and the agent strip move only when the system does not ask for reduced motion
+(`prefers-reduced-motion`).
+
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
 its bounded message window, and pauses polling when the page is hidden. A new message appears within about 3 seconds while the

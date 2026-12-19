@@ -280,6 +280,35 @@
 /* Hidden while the shell reports the on-screen keyboard open, so the composer keeps the room. */
 .app-shell[data-keyboard="open"] .agent-strip { display: none; }
 
+/* TASK-CFT-006 (Decision 8): the right panel of Wartet and agent rows. It is not drawn below 1024 px;
+   from there the transcript and the composer keep their column and the panel sits beside them. */
+.chat-desk { display: none; }
+@media (min-width: 1024px) {
+  .chat-view { --chat-desk-width: 18rem; position: relative; padding-inline-end: calc(var(--chat-desk-width) + var(--space-4)); }
+  .chat-desk { display: block; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: var(--chat-desk-width); box-sizing: border-box;
+    overflow-y: auto; padding: 0 0 0 var(--space-3); border-inline-start: 1px solid var(--border); }
+}
+.chat-desk-section { margin: 0 0 var(--space-4); }
+.chat-desk-heading { margin: 0 0 var(--space-1); font-size: var(--type-2); }
+.chat-desk-heading a { display: inline-flex; align-items: center; min-height: var(--target); }
+.chat-desk-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.chat-desk-agents { display: grid; gap: var(--space-2); }
+.chat-desk-link { display: grid; min-height: var(--target); align-content: center; padding: var(--space-1) var(--space-2); border-radius: var(--radius);
+  color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.chat-desk-link:hover { background: var(--hover); }
+.chat-desk-link:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.chat-desk-meta { font-size: var(--type-1); color: var(--text-2); }
+/* The strip and the sheets move only for those who allow motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .agent-strip { transition: background-color var(--motion-fast); }
+  .chat-switcher-panel, .agent-sheet-panel { animation: chat-sheet-in var(--motion-base) ease-out; }
+}
+@keyframes chat-sheet-in { from { transform: translateY(1rem); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .agent-strip, .chat-desk-link { transition: none; }
+  .chat-switcher-panel, .agent-sheet-panel { animation: none; }
+}
+
 /* TASK-CPY-003: below 768 px a shown conversation is full screen. The shell's header, bottom bar and
    padding are gone; the view fills the visible viewport (chat-viewport.js sets its height and offset
    from visualViewport, else 100dvh, then 100vh) inside the top and bottom safe-area insets, and the

@@ -195,3 +195,55 @@ test('TASK-CFT-005: the planner sheets, chips and ⋯ have 44 px targets and no 
   assert.equal(at('.planner-chip', 'max-width'), '100%', 'a long chip wraps');
   assert.equal(at('.planner-sheet-row', 'flex-wrap'), 'wrap');
 });
+
+// ---- TASK-CFT-006 (Decision 8): desktop widening ---------------------------------------------------
+
+test('TASK-CFT-006: at 1024 and 1440 px the panel, the changes file list and the ticket side-by-side layout apply', () => {
+  for (const width of [1024, 1440]) {
+    const chat = rulesAt(width, ...SHARED, 'views/chat.css');
+    assert.equal(chat('.chat-desk', 'display'), 'block', `the panel is drawn at ${width} px`);
+    assert.equal(chat('.chat-desk', 'width'), 'var(--chat-desk-width)');
+    assert.match(chat('.chat-view', 'padding-inline-end') ?? '', /var\(--chat-desk-width\)/, 'the conversation keeps its own column');
+    const changes = rulesAt(width, ...SHARED, 'views/changes.css', 'views/changes-wide.css');
+    assert.equal(changes('.diff-layout', 'display'), 'grid', `the file list stands beside the diff at ${width} px`);
+    assert.match(changes('.diff-layout', 'grid-template-columns') ?? '', /minmax/);
+  }
+  const at1024 = rulesAt(1024, ...SHARED, 'views/ticket.css');
+  assert.equal(at1024('.ticket-segment[data-pair-open="true"]', 'display'), undefined, 'below 1440 px the ticket keeps its tabs');
+  const at1440 = rulesAt(1440, ...SHARED, 'views/ticket.css');
+  assert.equal(at1440('.ticket-segment[data-pair-open="true"]', 'display'), 'inline-block', 'Überblick and Plan side by side');
+  assert.equal(at1440('.ticket-segment[data-pair-open="true"]', 'width'), 'calc(50% - var(--space-2))');
+  const html = readFileSync(join(WEB, 'index.html'), 'utf8');
+  assert.match(html, /href="\/views\/changes-wide\.css"/);
+});
+
+test('TASK-CFT-006: at 360 px no panel is drawn and the composer stays at the bottom edge', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/chat.css');
+  assert.equal(at('.chat-desk', 'display'), 'none', 'no panel on a phone');
+  assert.equal(at('.chat-view', 'padding-inline-end'), undefined, 'the conversation keeps the whole width');
+  assert.equal(at('.app-shell[data-chat-full] .chat-dock', 'bottom'), '0', 'the composer sits at the bottom edge');
+  assert.equal(at('.chat-view .chat-dock', 'flex'), '0 0 auto');
+  const changes = rulesAt(PHONE, ...SHARED, 'views/changes.css', 'views/changes-wide.css');
+  assert.equal(changes('.diff-layout', 'display'), undefined, 'the files stay above the diff on a phone');
+});
+
+test('TASK-CFT-006: reduced motion turns the new transitions off', () => {
+  const chat = css('views/chat.css');
+  const block = (kind) => {
+    const start = chat.indexOf(`@media (prefers-reduced-motion: ${kind})`, chat.indexOf('.chat-desk'));
+    assert.ok(start >= 0, `a ${kind} block follows the panel rules`);
+    let depth = 0;
+    let i = chat.indexOf('{', start);
+    const from = i;
+    do { depth += chat[i] === '{' ? 1 : chat[i] === '}' ? -1 : 0; i += 1; } while (depth > 0);
+    return chat.slice(from + 1, i - 1);
+  };
+  const allowed = block('no-preference');
+  assert.match(allowed, /\.agent-strip\s*\{[^}]*transition:/, 'the strip moves only where motion is allowed');
+  assert.match(allowed, /\.chat-switcher-panel, \.agent-sheet-panel\s*\{[^}]*animation:/, 'the sheets slide only where motion is allowed');
+  const reduced = block('reduce');
+  assert.match(reduced, /\.agent-strip[^{]*\{[^}]*transition:\s*none/);
+  assert.match(reduced, /\.chat-switcher-panel, \.agent-sheet-panel\s*\{[^}]*animation:\s*none/);
+  const outside = chat.replace(/@media \(prefers-reduced-motion: no-preference\) \{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '');
+  assert.doesNotMatch(outside, /\.(?:agent-strip|chat-switcher-panel|agent-sheet-panel)\s*\{[^}]*(?:transition|animation):(?!\s*none)/, 'no motion outside the allowed block');
+});

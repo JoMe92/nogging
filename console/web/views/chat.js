@@ -24,6 +24,7 @@ import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js'
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { agentStrip, createAgentSheet } from '../agent-sheet.js';
+import { chatDeskPanel } from '../chat-desk-panel.js';
 import { createLiveClient } from '../live.js';
 import { attentionFeed } from '../attention-feed.js';
 import { buildInbox, emptyStore } from '../workspace-inbox.js';
@@ -306,7 +307,10 @@ function renderConversation(container, name) {
     // sheet; links only. CSS hides it while the shell reports the keyboard open.
     const sheet = createAgentSheet();
     const strip = agentStrip({ sheet });
-    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, sheet.node, switcher.node);
+    // TASK-CFT-006 (Decision 8): from 1024 px a right panel of Wartet and agent rows, links only;
+    // the shared attention feed and this view's one sessions read feed it. CSS draws it only there.
+    const desk = chatDeskPanel({ attention: attentionFeed });
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, desk.node, sheet.node, switcher.node);
     container.append(view);
     const stopFullScreen = fullScreen(container, view);
     let closed = false;
@@ -580,6 +584,7 @@ function renderConversation(container, name) {
     leaveChat = () => {
       closed = true;
       pinned.stop();
+      desk.stop();
       switcher.stop?.();
       live?.stop();
       cancelRetry();
@@ -594,7 +599,7 @@ function renderConversation(container, name) {
     live?.start();
     // After the transcript read has started, so the conversation never waits for the strip.
     readSessions()
-      .then((data) => { noteSession(data); renameTarget(); if (panel) showWorking(); if (!closed && data) strip.update(data); })
+      .then((data) => { noteSession(data); renameTarget(); if (panel) showWorking(); if (!closed && data) { strip.update(data); desk.update(data); } })
       .catch(() => { /* without the read the strip says that none works */ });
 }
 

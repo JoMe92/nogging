@@ -622,6 +622,12 @@ function showSegment(tabs, panels, name) {
     tab.setAttribute('tabindex', on ? '0' : '-1');
     panels.get(segment).hidden = !on;
   }
+  // TASK-CFT-006: the wide ticket shows Überblick and Plan together while either is chosen.
+  for (const segment of ['overview', 'plan']) {
+    const panel = panels.get(segment);
+    if (!panel) continue;
+    panel.setAttribute('data-pair-open', name === 'overview' || name === 'plan' ? 'true' : 'false');
+  }
 }
 
 /** The detail for one answer of /api/v1/tickets/<id>: header, segment tabs, panels and Details ▸. */
