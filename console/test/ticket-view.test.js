@@ -134,6 +134,28 @@ test('every former section id is in exactly one segment or Details', () => {
   assert.equal(nextSegment(unplanned('feature', { stage: 'review' }, { change: 'a-change', on_develop: true })), 'overview');
 });
 
+test('the segment tabs follow arrow keys and a reload keeps the chosen segment', () => {
+  const shown = unplanned('feature', { stage: 'plan-review' }, { change: 'a-change', on_develop: true });
+  let chosen = null;
+  const nodes = ticketNodes(shown, { onSegment: (name) => { chosen = name; } });
+  const [, row, ...rest] = nodes;
+  const hiddenOf = () => rest.slice(0, 4).map((panel) => panel.hidden);
+  const key = (k) => row.handlers.keydown({ key: k, preventDefault() {} });
+  key('ArrowRight');
+  assert.deepEqual(hiddenOf(), [true, false, true, true]);
+  assert.equal(chosen, 'plan');
+  key('End');
+  assert.equal(chosen, 'evidence');
+  key('ArrowRight');
+  assert.equal(chosen, 'overview', 'wraps around');
+  key('ArrowLeft');
+  assert.equal(chosen, 'evidence');
+  key('Tab');
+  assert.equal(chosen, 'evidence', 'other keys change nothing');
+  const again = ticketNodes(shown, { segment: 'changes' });
+  assert.deepEqual(again.slice(2, 6).map((panel) => panel.hidden), [true, true, false, true]);
+});
+
 test('Details ▸ omits sections that are not rendered for an execution Bead', () => {
   const nodes = ticketNodes({ ...unplanned('task'), kind: 'execution', stage: 'in-work' });
   const ids = allNodes(nodes).filter((node) => node.tag === 'details' && node.attrs.id).map((node) => node.attrs.id);

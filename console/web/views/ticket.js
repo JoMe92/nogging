@@ -475,7 +475,7 @@ function sectionLink(id, text) {
     // Show the segment (or open Details ▸) that holds the section first.
     const holder = target?.closest?.('[data-segment-panel]');
     if (holder?.tagName?.toLowerCase?.() === 'details') holder.open = true;
-    else globalThis.document?.getElementById?.(`ticket-tab-${holder?.dataset?.segmentPanel}`)?.click?.();
+    else if (holder) globalThis.document?.getElementById?.(`ticket-tab-${holder.dataset?.segmentPanel}`)?.click?.();
     if (target && 'open' in target) target.open = true;
     target?.scrollIntoView?.({ block: 'start' });
     target?.focus?.({ preventScroll: true });
@@ -670,7 +670,10 @@ export function ticketNodes(ticket, actions = {}) {
     const tab = el('button', { type: 'button', role: 'tab', class: 'ticket-segment-tab', id: `ticket-tab-${segment}`,
       'aria-controls': `ticket-seg-${segment}`, 'data-segment-tab': segment, ...(segment === next ? { 'data-next': '' } : {}) },
     message(`seg.${segment}`), segment === next ? el('span', { class: 'segment-next', 'aria-label': message('seg.next') }, ' •') : null);
-    tab.addEventListener('click', () => showSegment(tabs, panels, segment));
+    tab.addEventListener('click', () => {
+      showSegment(tabs, panels, segment);
+      actions.onSegment?.(segment);
+    });
     tabs.set(segment, tab);
     const panel = el('div', { class: 'ticket-segment', role: 'tabpanel', id: `ticket-seg-${segment}`, 'aria-labelledby': `ticket-tab-${segment}`,
       'data-segment-panel': segment });
@@ -679,7 +682,20 @@ export function ticketNodes(ticket, actions = {}) {
     panels.set(segment, panel);
     tabRow.append(tab);
   }
-  showSegment(tabs, panels, 'overview');
+  // Arrow keys, Home and End move between the tabs (only the selected one is in the tab order).
+  tabRow.addEventListener('keydown', (event) => {
+    const order = [...tabs.keys()];
+    const at = order.findIndex((segment) => tabs.get(segment).getAttribute?.('aria-selected') === 'true'
+      || tabs.get(segment).attrs?.['aria-selected'] === 'true');
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: order.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault?.();
+    const segment = order[(to + order.length) % order.length];
+    showSegment(tabs, panels, segment);
+    actions.onSegment?.(segment);
+    tabs.get(segment).focus?.();
+  });
+  showSegment(tabs, panels, SEGMENTS.includes(actions.segment) ? actions.segment : 'overview');
   const details = el('details', { class: 'ticket-more', 'data-segment-panel': 'details' },
     el('summary', { class: 'detail-section-summary' }, message('seg.details')), ...bySegment.details);
   return [lead, tabRow, ...panels.values(), details];
@@ -727,6 +743,8 @@ registerView('ticket', {
     let shown = null;
     let liveState = null;
     let live = null;
+    // The shown segment survives a reload after Refresh or an action.
+    let segment = 'overview';
     // The release section and the "Nächster Schritt" card follow the live stream, since both
     // read the live state; the rest of the view stays as read.
     const disableIfActing = (node) => {
@@ -950,7 +968,8 @@ registerView('ticket', {
       } else {
         shown = result.body.data;
         body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onKeep: keep, onAccept: accept,
-          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask }));
+          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
+          segment, onSegment: (name) => { segment = name; } }));
         follow();
         loadWorkRecord();
         status.textContent = message(result.body.stale ? 'ticket.readStale' : 'ticket.readAt', { time: new Date().toLocaleTimeString() });
