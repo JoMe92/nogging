@@ -96,5 +96,8 @@ export function chatStateNotice(state, { onRetry, detail, compact = false } = {}
       : chatRetryable(known) && onRetry ? button({ label: msg(known === 'stale' ? 'chat.staleAction' : 'chat.retry'),
         variant: 'secondary', class: 'chat-state-action', on: { click: () => onRetry() } }) : null;
   return notice({ kind, title: msg(title), class: 'chat-state chat-state-' + known, 'data-chat-state': known },
-    el('p', null, msg(text)), detail ? el('p', { class: 'chat-state-detail' }, String(detail)) : null, action);
+    el('p', null, msg(text)), detail ? el('p', { class: 'chat-state-detail' }, String(detail)) : null,
+    // The host command for a new login link stays inside the collapsed "Im Terminal" detail.
+    known === 'login' ? el('details', { class: 'ds-state-hint' }, el('summary', null, msg('state.terminal')), el('code', null, 'nogg console login')) : null,
+    action);
 }

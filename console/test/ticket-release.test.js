@@ -406,7 +406,7 @@ test('a bounded scope keeps the rest in the backlog and a partial plan names its
   assert.deepEqual(bounded.missing, []);
   const partial = releaseConfirmation(t, BOARD, null, null, ['TASK-BF-002']);
   assert.deepEqual(partial.missing, [['TASK-BF-002', 'TASK-BF-001']]);
-  assert.match(partial.lines.join('\n'), /Fehlende Voraussetzungen: TASK-BF-002 braucht TASK-BF-001\. nogg lehnt diesen Umfang ab/);
+  assert.match(partial.lines.join('\n'), /Fehlende Voraussetzungen: TASK-BF-002 braucht TASK-BF-001\. Nogging lehnt diesen Umfang ab/);
   assert.equal(partial.starting, 0, 'no ready Bead of the scope, so no likely start');
   // A closed prerequisite is done: the same partial scope misses nothing.
   const done = previewed([bead(1, { status: 'closed', ready: false }), bead(2)], { dependencies: DEPENDS.slice(0, 1) });

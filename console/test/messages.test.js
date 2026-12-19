@@ -2,6 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_LOCALE, message, statusMessage } from '../web/messages.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
 
 test('message lookup defaults to German, falls back to English, and interpolates values', () => {
   assert.equal(DEFAULT_LOCALE, 'de');
@@ -302,4 +305,39 @@ test('TASK-CX5-004: the catalogs hold the image count and the cut note', () => {
   assert.equal(message('chat.imageOne', {}, 'en'), '1 image');
   assert.equal(message('chat.imageMany', { count: 3 }, 'en'), '3 images');
   assert.equal(message('chat.cut', {}, 'en'), 'shortened');
+});
+
+// console-chat-first-stage-1 TASK-CFS-001 Decision 4: one name per concept, no command in visible text.
+test('no German message value names a nogg command outside the terminal detail, and the navigation labels are unique', async () => {
+  const { CATALOGS, message } = await import('../web/messages.js');
+  const naming = Object.entries(CATALOGS.de).filter(([, value]) => /\bnogg /.test(value)).map(([key]) => key);
+  assert.deepEqual(naming, [], 'a host command belongs in the collapsed "Im Terminal" detail');
+  for (const key of ['chat.loginText', 'session.loginEnded', 'ticket.loginEnded', 'refusal.login_required', 'bld.loginNext']) {
+    assert.match(message(key), /auf dem Host einen neuen Anmeldelink/, key);
+  }
+  const { SECTION_MESSAGES, BAR_MESSAGES, SEGMENT_MESSAGES } = await import('../web/shell.js');
+  for (const table of [SECTION_MESSAGES, BAR_MESSAGES, SEGMENT_MESSAGES]) {
+    const labels = Object.values(table).map((key) => message(key));
+    assert.equal(new Set(labels).size, labels.length, labels.join(', '));
+  }
+  assert.deepEqual(Object.values(SECTION_MESSAGES).map((key) => message(key)), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
+  assert.deepEqual(Object.values(BAR_MESSAGES).map((key) => message(key)), ['Chat', 'Wartet', 'Arbeit', 'Mehr']);
+  assert.deepEqual(Object.values(SEGMENT_MESSAGES).map((key) => message(key)), ['Aufgaben', 'Ideen', 'Agenten']);
+  const { MORE_GROUPS } = await import('../web/views/more.js');
+  const navigation = [...Object.values(SECTION_MESSAGES), ...Object.values(SEGMENT_MESSAGES), ...MORE_GROUPS.map((group) => group.title)].map((key) => message(key));
+  assert.equal(new Set(navigation).size, navigation.length, navigation.join(', '));
+  for (const old of ['Cockpit', 'Overview', 'Übersicht', 'Features', 'Funktionen', 'Dashboard', 'Queue and Roadmap', 'Warteschlange und Roadmap']) {
+    assert.ok(!navigation.includes(old), old);
+  }
+  // Every key the four destinations, the segment row and Mehr show has a German value of its own.
+  for (const group of MORE_GROUPS) for (const key of [group.title, ...group.links.map((link) => link.label)]) assert.ok(Object.hasOwn(CATALOGS.de, key), key);
+  for (const key of ['more.help', 'more.device', 'nav.workSegments', 'nav.install']) assert.ok(Object.hasOwn(CATALOGS.de, key), key);
+  assert.equal(message('more.delivery.history'), 'Verlauf', 'History reads Verlauf');
+});
+
+test('the not-found link reads Zum Chat', async () => {
+  const { message } = await import('../web/messages.js');
+  assert.equal(message('error.backChat'), 'Zum Chat');
+  const app = readFileSync(join(CONSOLE_DIR, 'web', 'app.js'), 'utf8');
+  assert.match(app, /el\('a', \{ href: '#\/' \}, message\('error\.backChat'\)\)/, 'the not-found page links to #/ with that text');
 });

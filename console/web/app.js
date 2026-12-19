@@ -1,12 +1,13 @@
-// The shell: header with the brand and the theme switch, the responsive navigation (rail, drawer and
+// The shell: header with the brand, the responsive navigation (rail, drawer and
 // bottom bar; shell.js) and the view container.
 // Views and live updates register themselves from their own files (index.html loads every
 // script); this file only builds the frame and starts the router, so it is loaded last.
 import { el, clear } from './dom.js';
-import { button, emptyState } from './components.js';
+import { emptyState } from './components.js';
 import { startRouter, registerView } from './router.js';
 import { DESKTOP_MIN_WIDTH, buildShell } from './shell.js';
-import { applyTheme, nextTheme, setTheme, storedTheme } from './theme.js';
+import { applyTheme, storedTheme } from './theme.js';
+import { provideDeviceControls } from './views/more.js';
 import { attentionFeed, deliveryFeed, ticketsFeed } from './attention-feed.js';
 import { countLabel, countText } from './cockpit-model.js';
 import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
@@ -18,35 +19,24 @@ import { pageBuildId } from './build-model.js';
 import { startBuildWatch } from './build-refresh.js';
 import { buildNotificationControl, notificationApi } from './notifications.js';
 
-const THEME_LABELS = { system: message('nav.theme.system'), light: message('nav.theme.light'), dark: message('nav.theme.dark') };
-
 registerView('not-found', {
   title: message('error.notFoundTitle'),
   render(container, params) {
     const state = emptyState({ title: message('error.nothingHere'), text: message('error.noPage', { path: params.path || '/' }) });
-    state.appendChild(el('p', null, el('a', { href: '#/' }, message('error.backCockpit'))));
+    state.appendChild(el('p', null, el('a', { href: '#/' }, message('error.backChat'))));
     container.appendChild(state);
   },
 });
 
 function boot() {
   applyTheme(storedTheme());
-  const themeButton = button({ label: THEME_LABELS[storedTheme()] });
-  const moreThemeButton = button({ label: THEME_LABELS[storedTheme()] });
-  const chooseTheme = () => {
-    const choice = setTheme(nextTheme(storedTheme()));
-    themeButton.textContent = THEME_LABELS[choice];
-    moreThemeButton.textContent = THEME_LABELS[choice];
-  };
-  themeButton.addEventListener('click', chooseTheme);
-  moreThemeButton.addEventListener('click', chooseTheme);
   const brand = el('a', { href: '#/', class: 'brand' },
     el('img', { src: '/images/nogging-mark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-light' }),
     el('img', { src: '/images/nogging-mark-dark.svg', alt: '', width: 28, height: 28, class: 'brand-mark brand-dark' }),
     el('span', { class: 'brand-name' }, 'Nogging Console'));
   const main = el('main', { id: 'view', class: 'app-main', tabindex: '-1' });
   const desktop = window.matchMedia(`(min-width: ${DESKTOP_MIN_WIDTH}px)`);
-  // Mehr: the notification opt-in of this device (TASK-CAX-008).
+  // Mehr › Dieses Gerät: the notification opt-in of this device (TASK-CAX-008).
   const notifications = buildNotificationControl({
     api: notificationApi((url, init) => fetch(url, init)),
     env: {
@@ -56,13 +46,13 @@ function boot() {
     },
   });
   const shell = buildShell({
-    brand, themeButton, moreThemeButton, main, moreExtras: [notifications.node],
+    brand, main,
     env: {
       desktop: () => desktop.matches,
-      phone: () => window.matchMedia('(max-width: 767px)').matches,
       focus: (node) => node.focus({ preventScroll: true }),
     },
   });
+  provideDeviceControls([notifications.node]);
   desktop.addEventListener('change', () => shell.resized());
   const root = document.getElementById('app');
   clear(root);

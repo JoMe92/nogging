@@ -671,7 +671,7 @@ test('the router knows the Planner, its archived filter and a draft, and nothing
   for (const hash of ['#/planner/../secret', '#/planner/ABC', `#/planner/${'f'.repeat(32)}/x`]) {
     assert.equal(parseRoute(hash).view, 'not-found', hash);
   }
-  assert.equal(sectionOf(parseRoute(`#/planner/${'f'.repeat(32)}`)), 'planner');
+  assert.equal(sectionOf(parseRoute(`#/planner/${'f'.repeat(32)}`)), 'work');
 });
 
 // --- the contract: schemas/console-api/v1/planner.schema.json ---------------------------------

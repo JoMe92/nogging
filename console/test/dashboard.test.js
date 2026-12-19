@@ -27,7 +27,7 @@ test('Dashboard navigation and range survive reload, and offer no 7-day range', 
   assert.deepEqual(parseRoute('#/dashboard/usage?range=all&group=day'), { view: 'dashboard', params: { page: 'usage', range: 'all', group: 'day' } });
   assert.deepEqual(parseRoute('#/dashboard?range=7d&group=day').params, { page: 'work', range: '30d', group: 'day' });
   assert.equal(parseRoute('#/dashboard/unknown').view, 'not-found');
-  assert.equal(sectionOf(parseRoute('#/dashboard?range=30d&group=day')), 'dashboard');
+  assert.equal(sectionOf(parseRoute('#/dashboard?range=30d&group=day')), 'more');
   assert.deepEqual(['30d', '90d', 'all'].map((range) => dashboardHref(range, 'day')), [
     '#/dashboard?range=30d&group=day', '#/dashboard?range=90d&group=day', '#/dashboard?range=all&group=day',
   ]);

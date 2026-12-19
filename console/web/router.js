@@ -1,6 +1,7 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
-//   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page} (today, delivery)
+//   #/, #/chat      chat {default}  #/cockpit[/<page>]   cockpit {page} (today, delivery)
+//   #/more          more (the Mehr page: the rarely used pages, help and this device)
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/chat/<n>      chat {name}
@@ -16,84 +17,83 @@
 //   #/planner/new[?q=<text>]  planner {new, q} (the "Neue Idee" form, prefilled by cleanPrefill(); TASK-CAX-002)
 //   #/plan/<change>[?tab=<tab>]  plan {change, tab} (the plan reader, a kebab-case change; TASK-CAX-004)
 //   #/ticket/<id>/changes/<bead>  changes {id, bead} (a result's changed files and diffs; TASK-CAX-005)
-// parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
-// are the route metadata of the shell: which parent section a route keeps selected.
+// parseRoute() is pure, so the routing table is tested without a browser. SECTIONS, sectionOf()
+// and segmentOf() are the route metadata of the shell: which destination a route keeps selected.
 
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
 import { cleanPrefill } from './new-idea.js';
 import { CHANGE_NAME, planTab } from './plan-reader.js';
 
 /**
- * Desktop destinations retain their established order. Chat also appears in the phone bar; the
- * two phone-only destinations are appended for the More drawer. Each section's `group` determines
- * the active phone entry.
+ * The four destinations (console-chat-first-stage-1 Decision 1): the bottom bar below 768 px, the
+ * drawer from 768 px and the rail from 1024 px all show exactly these, in this order. Every route
+ * marks one of them current, except login, the design reference page and not found.
  */
 export const SECTIONS = Object.freeze([
-  { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },
-  { id: 'planner', view: 'planner', label: 'Ideen', href: '#/planner', group: 'ideas' },
-  { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
-  { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
-  { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
-  { id: 'delivery', view: 'cockpit', label: 'Delivery and usage', href: '#/cockpit/delivery', group: 'more' },
-  { id: 'dashboard', view: 'dashboard', label: 'Dashboard', href: '#/dashboard', group: 'more' },
-  { id: 'settings', view: 'settings', label: 'Settings', href: '#/settings', group: 'more' },
-  { id: 'chat', view: 'chat', label: 'Chat', href: '#/chat', group: 'chat' },
-  { id: 'design', view: 'design', label: 'Design', href: '#/design', group: 'more' },
-  { id: 'devices', view: 'devices', label: 'Devices', href: '#/devices', group: 'more' },
+  { id: 'chat', view: 'chat', label: 'Chat', href: '#/' },
+  { id: 'attention', view: 'cockpit', label: 'Wartet auf dich', href: '#/cockpit' },
+  { id: 'work', view: 'board', label: 'Arbeit', href: '#/board' },
+  { id: 'more', view: 'more', label: 'Mehr', href: '#/more' },
 ]);
 
 /**
- * The bottom bar of a phone (below 768 px): Chat, Wartet auf dich, Arbeit, Ideen, then More, which opens the
- * drawer. Each direct entry stands for one drawer section (`section`) and takes that section's
- * name and address, so the bar and the drawer name and open the same page; `groups` are the
- * section groups each entry marks current.
+ * The bottom bar of a phone (below 768 px): the same four destinations and addresses as the
+ * drawer; only Wartet auf dich is shortened to "Wartet". Mehr opens the Mehr page.
  */
-const barEntry = (id, sectionId, groups, label = null) => {
-  const section = SECTIONS.find((entry) => entry.id === sectionId);
-  return Object.freeze({ id, section: sectionId, label: label ?? section.label, href: section.href, groups });
-};
-export const BOTTOM_BAR = Object.freeze([
-  barEntry('chat', 'chat', ['chat'], 'Chat'),
-  barEntry('attention', 'overview', ['attention'], 'Wartet auf dich'),
-  barEntry('work', 'features', ['work'], 'Arbeit'),
-  barEntry('ideas', 'planner', ['ideas'], 'Ideen'),
-  Object.freeze({ id: 'more', section: null, label: 'More', href: null, groups: ['more'] }),
-]);
+export const BOTTOM_BAR = Object.freeze(SECTIONS.map((section) => Object.freeze({
+  id: section.id, section: section.id, label: section.id === 'attention' ? 'Wartet' : section.label, href: section.href,
+})));
 
-/** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
+/** The parent destination of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  board: 'features', ticket: 'features', plan: 'features', changes: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
-  agents: 'agents', session: 'agents', chat: 'chat', devices: 'devices', settings: 'settings', planner: 'planner', design: 'design', dashboard: 'dashboard',
+  chat: 'chat',
+  board: 'work', ticket: 'work', plan: 'work', changes: 'work', planner: 'work', agents: 'work', session: 'work',
+  more: 'more', queue: 'more', automation: 'more', roadmap: 'more', graph: 'more', settings: 'more', devices: 'more', dashboard: 'more',
 });
 
-/** The Cockpit pages that are Delivery and usage rather than the Overview. */
+/** The Cockpit pages that belong to Mehr (Lieferung & Verbrauch, Funde) rather than to Wartet auf dich. */
 const DELIVERY_PAGES = Object.freeze(['delivery', 'discoveries', 'usage', 'release']);
 
-/** The id of the parent section a route belongs to, or null (login, the design page, not found). */
+/** The id of the parent destination a route belongs to, or null (login, the design page, not found). */
 export function sectionOf(route) {
-  if (route?.view === 'cockpit') return DELIVERY_PAGES.includes(route.params?.page) ? 'delivery' : 'overview';
+  if (route?.view === 'cockpit') return DELIVERY_PAGES.includes(route.params?.page) ? 'more' : 'attention';
   return SECTION_OF_VIEW[route?.view] ?? null;
 }
 
-/** The entry of a section by id. */
+/** The entry of a destination by id. */
 export function sectionById(id) {
   return SECTIONS.find((entry) => entry.id === id) ?? null;
 }
 
-/** Whether a navigation entry is the parent of the current route: a ticket keeps Features selected. */
+/** Whether a navigation entry is the parent of the current route: a ticket keeps Arbeit selected. */
 export function isCurrentNav(entry, route) {
   return entry.id === sectionOf(route);
 }
 
 /**
- * How an entry is current: 'page' on the section's own landing page, 'true' deeper inside it (a
- * ticket, a session, a graph node, a Settings sub-page), null when it is not the parent at all.
+ * How an entry is current: 'page' on the destination's own landing page, 'true' deeper inside it
+ * (a ticket, a session, a Mehr page), null when it is not the parent at all.
  */
 export function navCurrent(entry, route, hash = '') {
   if (!isCurrentNav(entry, route)) return null;
   const path = `#${String(hash).replace(/^#/, '').split('?', 1)[0]}`;
-  const landing = path === entry.href || (entry.id === 'overview' && (path === '#/' || path === '#')) || (entry.id === 'chat' && (path === '#/' || path === '#'));
+  const landing = path === entry.href || (entry.id === 'chat' && (path === '#' || path === '#/chat'));
   return landing ? 'page' : 'true';
+}
+
+/**
+ * The segment row of Arbeit: Aufgaben, Ideen and Agenten, each one tap from the others. `views`
+ * are the views that keep a segment current (a ticket keeps Aufgaben, a session Agenten).
+ */
+export const WORK_SEGMENTS = Object.freeze([
+  Object.freeze({ id: 'tasks', label: 'Aufgaben', href: '#/board', views: Object.freeze(['board', 'ticket', 'plan', 'changes']) }),
+  Object.freeze({ id: 'ideas', label: 'Ideen', href: '#/planner', views: Object.freeze(['planner']) }),
+  Object.freeze({ id: 'agents', label: 'Agenten', href: '#/agents', views: Object.freeze(['agents', 'session']) }),
+]);
+
+/** The id of the Arbeit segment a route belongs to, or null outside Arbeit. */
+export function segmentOf(route) {
+  return WORK_SEGMENTS.find((segment) => segment.views.includes(route?.view))?.id ?? null;
 }
 
 /** The Settings sub-pages; `#/settings` shows the first. */
@@ -135,6 +135,7 @@ export function parseRoute(hash) {
   const path = fragment.split('?', 1)[0];
   if (path === '' || path === '/') return { view: 'chat', params: { default: '1' } };
   if (path === '/chat') return { view: 'chat', params: { default: '1' } };
+  if (path === '/more') return { view: 'more', params: {} };
   if (path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
   if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
   if (path === '/dashboard' || path === '/dashboard/usage') {

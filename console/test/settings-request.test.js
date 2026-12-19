@@ -267,7 +267,7 @@ test('unknown facts are unknown, never current', () => {
   const noCli = diagnose({ pageId: A, read: ok(buildAnswer({ cli: { version: null, state: 'unavailable' }, installed_files: { build_id: null, state: 'unavailable' } })) });
   assert.equal(noCli.state, 'unknown');
   assert.match(noCli.guidance.join(' '), /Nicht bekannt: .*installierte CLI-Version.*installierten Console-Dateien/);
-  assert.match(noCli.guidance.join(' '), /nogg api version/);
+  assert.match(noCli.guidance.join(' '), /Version und Dienststatus lassen sich auf dem Host nachsehen/);
   assert.equal(valueOf(noCli, 'Installierte CLI'), 'Version unbekannt');
   const older = diagnose({ pageId: null, read: ok(buildAnswer()) });
   assert.equal(older.state, 'unknown', 'a page an older service did not stamp');
