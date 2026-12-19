@@ -204,7 +204,7 @@ test('TASK-CFT-006: at 1024 and 1440 px the panel, the changes file list and the
     assert.equal(chat('.chat-desk', 'display'), 'block', `the panel is drawn at ${width} px`);
     assert.equal(chat('.chat-desk', 'width'), 'var(--chat-desk-width)');
     assert.match(chat('.chat-view', 'padding-inline-end') ?? '', /var\(--chat-desk-width\)/, 'the conversation keeps its own column');
-    const changes = rulesAt(width, ...SHARED, 'views/changes.css', 'views/changes-wide.css');
+    const changes = rulesAt(width, ...SHARED, 'css/shell.css', 'views/changes.css');
     assert.equal(changes('.diff-layout', 'display'), 'grid', `the file list stands beside the diff at ${width} px`);
     assert.match(changes('.diff-layout', 'grid-template-columns') ?? '', /minmax/);
   }
@@ -213,8 +213,6 @@ test('TASK-CFT-006: at 1024 and 1440 px the panel, the changes file list and the
   const at1440 = rulesAt(1440, ...SHARED, 'views/ticket.css');
   assert.equal(at1440('.ticket-segment[data-pair-open="true"]', 'display'), 'inline-block', 'Überblick and Plan side by side');
   assert.equal(at1440('.ticket-segment[data-pair-open="true"]', 'width'), 'calc(50% - var(--space-2))');
-  const html = readFileSync(join(WEB, 'index.html'), 'utf8');
-  assert.match(html, /href="\/views\/changes-wide\.css"/);
 });
 
 test('TASK-CFT-006: at 360 px no panel is drawn and the composer stays at the bottom edge', () => {
@@ -223,7 +221,7 @@ test('TASK-CFT-006: at 360 px no panel is drawn and the composer stays at the bo
   assert.equal(at('.chat-view', 'padding-inline-end'), undefined, 'the conversation keeps the whole width');
   assert.equal(at('.app-shell[data-chat-full] .chat-dock', 'bottom'), '0', 'the composer sits at the bottom edge');
   assert.equal(at('.chat-view .chat-dock', 'flex'), '0 0 auto');
-  const changes = rulesAt(PHONE, ...SHARED, 'views/changes.css', 'views/changes-wide.css');
+  const changes = rulesAt(PHONE, ...SHARED, 'css/shell.css', 'views/changes.css');
   assert.equal(changes('.diff-layout', 'display'), undefined, 'the files stay above the diff on a phone');
 });
 

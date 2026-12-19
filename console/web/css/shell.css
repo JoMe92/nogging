@@ -232,3 +232,13 @@
 .more-device > summary { display: flex; align-items: center; min-height: var(--target); cursor: pointer; font-weight: var(--weight-medium); }
 .more-device > * + * { margin-top: var(--space-2); }
 .more-install { color: var(--text-2); font-size: var(--type-2); }
+
+/* TASK-CFT-006 (Decision 8): from 1024 px the changes reader shows its file list beside the diff.
+   In shell.css, so changes.css keeps its phone-only promise (no width above 360 px). */
+.diff-layout { min-width: 0; }
+.diff-main { min-width: 0; }
+@media (min-width: 1024px) {
+  .diff-layout { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+  .diff-files { position: sticky; top: var(--space-3); max-height: calc(100vh - 2 * var(--space-3)); overflow-y: auto; }
+  .diff-main > .diff-file:first-child { margin-top: 0; }
+}

@@ -1,9 +1,0 @@
-/* TASK-CFT-006 (Decision 8): from 1024 px the changes reader shows its file list beside the diff.
-   A file of its own, so changes.css keeps its phone-only promise (no width above 360 px). */
-.diff-layout { min-width: 0; }
-.diff-main { min-width: 0; }
-@media (min-width: 1024px) {
-  .diff-layout { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: var(--space-4); align-items: start; }
-  .diff-files { position: sticky; top: var(--space-3); max-height: calc(100vh - 2 * var(--space-3)); overflow-y: auto; }
-  .diff-main > .diff-file:first-child { margin-top: 0; }
-}
