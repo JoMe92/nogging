@@ -177,10 +177,10 @@ test('The Agents page is built from the shared components', () => {
   ] }, unmanaged: [{ harness: 'codex', status: 'idle', working_directory: 'project', terminal_title: HOSTILE }] };
   const nodes = agentsNodes({ fetched_at: '2026-12-11T12:00:00Z', stale: false, live: false, data: sessions, error: null }, Date.parse('2026-12-11T12:00:00Z'));
   const classes = classesOf(nodes);
-  for (const name of ['ds-card', 'ds-chip-agent-claude', 'ds-chip-agent-codex', 'ds-chip-status-limit', 'ds-chip-status-idle', 'ds-badge']) assert.ok(classes.has(name), name);
+  for (const name of ['ds-card', 'agent-row', 'ds-chip-agent-codex', 'ds-chip-status-failed', 'ds-chip-status-idle', 'ds-badge']) assert.ok(classes.has(name), name);
   for (const legacy of ['badge', 'card', 'group-count']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
-  const status = find(nodes, (n) => hasClass(n, 'card-status'));
-  assert.equal(textOf(status), 'Bereit · Nutzungslimit', 'the state word first, then its note');
+  const head = find(nodes, (n) => hasClass(n, 'agent-row-head'));
+  assert.equal(textOf(head), 'Lead · SPEC-a Fehler', 'TASK-CFT-002: role, title, then the state word');
   assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0, 'a terminal title stays text');
 });
 
