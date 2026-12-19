@@ -1065,7 +1065,10 @@ test('every control of a fixture draft is found in the chat, a sheet or the ⋯ 
   const fake = draftWindow();
   await withIdeas(fake, async () => {
     const page = await openDraft(fake);
-    const more = byClass(page, 'planner-more');
+    let more = byClass(page, 'planner-more');
+    more.open = true; more.listeners.toggle[0]();
+    await settle();
+    more = byClass(page, 'planner-more');
     const chat = findAll(page, (n) => n.getAttribute('id') === 'planner-pane-chat')[0];
     const places = { chat, plan: sheetOf(page, 'plan'), sources: sheetOf(page, 'sources'), more };
     const where = (match) => Object.entries(places).filter(([, root]) => findAll(root, match).length).map(([name]) => name);
@@ -1073,10 +1076,9 @@ test('every control of a fixture draft is found in the chat, a sheet or the ⋯ 
     // The controls of the former layout (heading, tabs, chat, interview, lifetime, retention).
     const former = {
       Archivieren: 'more', 'Als JSON exportieren': 'more', 'Dauerhaft löschen …': 'more', Speichern: 'more',
-      Senden: 'chat', 'Stopp': 'chat', 'What outcome should this feature achieve, and for whom?': null,
+      Senden: 'chat', 'Stopp': 'chat',
     };
     for (const [label, expected] of Object.entries(former)) {
-      if (expected === null) continue; // the interview's prompts load from a route this fixture refuses
       assert.deepEqual(where(control(label)), [expected], `${label} is under ${expected}`);
     }
     assert.ok(findAll(more, (n) => n.tag === 'select' && n.getAttribute('name') === 'archived_days').length, 'retention is under ⋯');
@@ -1087,4 +1089,54 @@ test('every control of a fixture draft is found in the chat, a sheet or the ⋯ 
     assert.ok(byClass(page, 'planner-tabs') === undefined, 'the tab row is gone');
     assert.ok(fake.calls.every((c) => c.method === 'GET'), 'opening the draft posts nothing');
   });
+});
+
+test('opening a draft sends the requests it sent before; ⋯ reads retention only when opened', async () => {
+  const fake = draftWindow();
+  await withIdeas(fake, async () => {
+    const page = await openDraft(fake);
+    const opened = fake.calls.map((c) => `${c.method} ${c.path}`);
+    assert.deepEqual(opened.slice(0, 2), ['GET /api/v1/planner/owner', `GET /api/v1/planner/drafts/${DRAFT_ID}`]);
+    assert.ok(opened.every((c) => !c.endsWith('/retention')), 'no retention read on open');
+    assert.ok(fake.calls.every((c) => c.method === 'GET'));
+    const more = byClass(page, 'planner-more');
+    more.open = true; more.listeners.toggle[0]();
+    await settle();
+    assert.equal(fake.calls.filter((c) => c.path.endsWith('/retention')).length, 1, 'one read when ⋯ opens');
+    assert.equal(byClass(page, 'planner-more').hasAttribute('open'), true, 'the menu stays open after the read');
+  });
+});
+
+test('a sheet takes the focus, Escape anywhere closes it and the focus returns to its opener', async () => {
+  const { plannerPanes } = await import('../web/views/planner-panes.js');
+  const keys = [];
+  const doc = globalThis.document;
+  const oldAdd = doc.addEventListener; const oldRemove = doc.removeEventListener;
+  doc.addEventListener = (type, fn) => keys.push(fn);
+  doc.removeEventListener = (type, fn) => keys.splice(keys.indexOf(fn), 1);
+  try {
+    const workspace = plannerPanes();
+    const focused = [];
+    const opener = buttonNamed(workspace.tabs, 'Plan');
+    const closer = buttonNamed(workspace.sheets.plan, 'Schließen');
+    opener.focus = () => focused.push('opener'); closer.focus = () => focused.push('close');
+    opener.listeners.click[0]();
+    assert.deepEqual(focused, ['close'], 'focus moves into the sheet');
+    assert.equal(keys.length, 1, 'Escape is heard page-wide while open');
+    keys[0]({ key: 'Escape' });
+    assert.equal(workspace.sheets.plan.hasAttribute('hidden'), true);
+    assert.deepEqual(focused, ['close', 'opener'], 'focus returns to the opener');
+    assert.equal(keys.length, 0, 'the page-wide listener goes with the sheet');
+  } finally { doc.addEventListener = oldAdd; doc.removeEventListener = oldRemove; }
+});
+
+test('the interview offers its prompts and suggested answers as chips', async () => {
+  const { interviewNodes } = await import('../web/views/planner-interview-panel.js');
+  const chips = (nodes) => findAll({ tag: 'div', children: nodes }, (n) => n.tag === 'button' && (n.getAttribute('class') ?? '').includes('planner-chip')).map(textOf);
+  const on = new Proxy({}, { get: () => () => {} });
+  const idle = interviewNodes({ interview: { mode: 'explore', language: 'en', questions: [], current: null } }, on);
+  assert.equal(chips(idle).length, 4, 'each prompt is a chip');
+  const q = { id: 'q1', text: 'Who?', status: 'open', suggestions: [{ id: 's1', label: 'Owners', tradeoffs: 'narrow' }] };
+  const asking = interviewNodes({ interview: { mode: 'explore', language: 'en', questions: [q], current: 'q1' } }, on);
+  assert.deepEqual(chips(asking), ['Owners'], 'a suggested answer is a chip');
 });

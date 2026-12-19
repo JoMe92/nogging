@@ -129,9 +129,9 @@ export function devicesPanel({ devices, pairing, nowMs }, on) {
  * times, archive or restore and, when given, export with the deletion preview (`exportHref`) and
  * the retention for archived drafts (`retention`). Nothing of the former page is dropped.
  */
-export function draftNodes({ draft, problem = null, nowMs = Date.now(), exportHref = null, preview = null, retention = undefined }, on) {
+export function draftNodes({ draft, problem = null, nowMs = Date.now(), exportHref = null, preview = null, retention = undefined, moreOpen = false }, on) {
   const title = input({ name: 'title', value: draft.title, maxlength: '120', required: true });
-  const more = el('details', { class: 'planner-more' },
+  const more = el('details', { class: 'planner-more', on: { toggle: () => on.more?.(Boolean(more.open)) } },
     el('summary', { class: 'planner-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
     el('div', { class: 'planner-more-menu' },
       el('p', null, message('planner.started'), time(draft.created_at, { nowMs }), message('planner.changedAt'), time(draft.updated_at, { nowMs }),
@@ -141,7 +141,7 @@ export function draftNodes({ draft, problem = null, nowMs = Date.now(), exportHr
       exportHref ? lifetimeNodes({ draft, exportHref, preview }, on) : null,
       retention !== undefined ? retentionNodes({ retention }, on) : null));
   // A deletion waiting for its confirmation keeps the menu open, so the preview is in view.
-  if (preview) more.setAttribute('open', '');
+  if (preview || moreOpen) more.setAttribute('open', '');
   return [
     el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))),
     pageHeading(draft.title, { actions: [more] }),
@@ -218,10 +218,20 @@ registerView('planner', {
         paintDraft(state.draft);
       },
     };
+    // Retention is read only when ⋯ first opens, so opening a draft sends the requests it always did.
+    const moreOn = async (open) => {
+      state.moreOpen = open;
+      if (!open || state.retention !== undefined || state.retentionLoading) return;
+      state.retentionLoading = true;
+      const r = await api.retention();
+      state.retentionLoading = false;
+      state.retention = r.ok ? r.body.retention : null;
+      if (!closed && state.draft) paintDraft(state.draft);
+    };
     const paintDraft = (draft) => {
       state.draft = draft;
       show([...draftNodes({ draft, problem: state.problem, exportHref: api.exportHref(draft.id), preview: state.preview,
-        retention: state.retention ?? null }, { ...draftOn, ...lifetimeOn }), chatFor(draft)]);
+        retention: state.retention, moreOpen: state.moreOpen }, { ...draftOn, ...lifetimeOn, more: moreOn }), chatFor(draft)]);
     };
 
     const listOn = {
@@ -294,8 +304,7 @@ registerView('planner', {
           await guideFor(false), ideaNode(false)]);
       }
       if (!params.id) return paintList();
-      const [one, retention] = await Promise.all([api.get(params.id), api.retention()]);
-      state.retention = retention.ok ? retention.body.retention : null;
+      const one = await api.get(params.id);
       if (!one.ok) return show([el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))), errorState({ title: message('planner.draftUnavailable'), text: one.text })]);
       return paintDraft(one.body.draft);
     };
