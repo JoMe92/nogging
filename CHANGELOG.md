@@ -9,6 +9,22 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.49.0] - 2026-12-19
+
+### Added
+
+- Console Stage 1 of the chat-first concept: navigation by four destinations, Chat, Wartet, Arbeit and Mehr, with an Arbeit segment row and a Mehr page. (CFS-001)
+- "Wartet auf dich" gets one health row, and Mehr › Lieferung & Verbrauch groups delivery and usage in tabs; old addresses redirect. (CFS-002)
+- Mehr › Reihenfolge: Queue, Roadmap and Automation become tabs with a Graph button. (CFS-003)
+
+### Security
+
+- A Pi search approve or decline now needs the enrolled owner device; an ambiguous owner is refused with `owner_required`, and the approval card posts to the owner path. (CFS-004)
+
+### Changed
+
+- The Console code is split further without changing behavior: chat row adapters, sender and paste classification, transcript line processing, display sanitization, the unread reader, inline-image removal (`console_chat_images`), the attention session reader, the API envelope contract, reader framing and lifecycle, a shared event-line reader, and the watch transport, sources and comparison each live in their own module. The package ships and checks each new module. (AJD..AJQ)
+
 ## [3.48.1] - 2026-12-17
 
 ### Security

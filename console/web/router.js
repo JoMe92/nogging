@@ -1,6 +1,10 @@
 // The hash router. A view registers itself under a name with registerView(); the router maps
 // the location's fragment to a view name and its parameters and asks that view to render.
-//   #/              cockpit {page: today}   #/cockpit[/<page>]   cockpit {page} (today, delivery)
+//   #/, #/chat      chat {default}  #/cockpit       cockpit {page: today} ("Wartet auf dich")
+//   #/more          more (the Mehr page: the rarely used pages, help and this device)
+//   #/more/<tab>[?range=&group=]  delivery {page, range, group} (Lieferung & Verbrauch: delivery,
+//                   usage, release, health)    #/more/discoveries  findings (Funde)
+//   #/cockpit/<page>, #/dashboard[/usage][?q]  redirect {to} (the old addresses; replaced, not pushed)
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/chat/<n>      chat {name}
@@ -8,109 +12,128 @@
 //   #/inbox, #/reviews, #/inbox/<kind>/<ref>  cockpit {page: today, focus | kind, ref}: "Wartet auf dich"
 //                   with the matching row expanded (the old Inbox and Reviews addresses, TASK-CAX-001)
 //   #/board         board           #/roadmap       roadmap
-//   #/queue         queue (the landing page of Queue and Roadmap)
-//   #/automation    automation (which releases may start automatically; under Queue and Roadmap)
+//   #/queue         queue (the first tab of Mehr › Reihenfolge)
+//   #/automation    automation (which releases may start automatically; a Reihenfolge tab)
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
 //   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)
 //   #/planner/new[?q=<text>]  planner {new, q} (the "Neue Idee" form, prefilled by cleanPrefill(); TASK-CAX-002)
 //   #/plan/<change>[?tab=<tab>]  plan {change, tab} (the plan reader, a kebab-case change; TASK-CAX-004)
 //   #/ticket/<id>/changes/<bead>  changes {id, bead} (a result's changed files and diffs; TASK-CAX-005)
-// parseRoute() is pure, so the routing table is tested without a browser. SECTIONS and sectionOf()
-// are the route metadata of the shell: which parent section a route keeps selected.
+// parseRoute() is pure, so the routing table is tested without a browser. SECTIONS, sectionOf()
+// and segmentOf() are the route metadata of the shell: which destination a route keeps selected.
 
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
 import { cleanPrefill } from './new-idea.js';
 import { CHANGE_NAME, planTab } from './plan-reader.js';
 
 /**
- * Desktop destinations retain their established order. Chat also appears in the phone bar; the
- * two phone-only destinations are appended for the More drawer. Each section's `group` determines
- * the active phone entry.
+ * The four destinations (console-chat-first-stage-1 Decision 1): the bottom bar below 768 px, the
+ * drawer from 768 px and the rail from 1024 px all show exactly these, in this order. Every route
+ * marks one of them current, except login, the design reference page and not found.
  */
 export const SECTIONS = Object.freeze([
-  { id: 'overview', view: 'cockpit', label: 'Overview', href: '#/cockpit', group: 'attention' },
-  { id: 'planner', view: 'planner', label: 'Ideen', href: '#/planner', group: 'ideas' },
-  { id: 'features', view: 'board', label: 'Features', href: '#/board', group: 'work' },
-  { id: 'queue', view: 'queue', label: 'Queue and Roadmap', href: '#/queue', group: 'work' },
-  { id: 'agents', view: 'agents', label: 'Agents', href: '#/agents', group: 'work' },
-  { id: 'delivery', view: 'cockpit', label: 'Delivery and usage', href: '#/cockpit/delivery', group: 'more' },
-  { id: 'dashboard', view: 'dashboard', label: 'Dashboard', href: '#/dashboard', group: 'more' },
-  { id: 'settings', view: 'settings', label: 'Settings', href: '#/settings', group: 'more' },
-  { id: 'chat', view: 'chat', label: 'Chat', href: '#/chat', group: 'chat' },
-  { id: 'design', view: 'design', label: 'Design', href: '#/design', group: 'more' },
-  { id: 'devices', view: 'devices', label: 'Devices', href: '#/devices', group: 'more' },
+  { id: 'chat', view: 'chat', label: 'Chat', href: '#/' },
+  { id: 'attention', view: 'cockpit', label: 'Wartet auf dich', href: '#/cockpit' },
+  { id: 'work', view: 'board', label: 'Arbeit', href: '#/board' },
+  { id: 'more', view: 'more', label: 'Mehr', href: '#/more' },
 ]);
 
 /**
- * The bottom bar of a phone (below 768 px): Chat, Wartet auf dich, Arbeit, Ideen, then More, which opens the
- * drawer. Each direct entry stands for one drawer section (`section`) and takes that section's
- * name and address, so the bar and the drawer name and open the same page; `groups` are the
- * section groups each entry marks current.
+ * The bottom bar of a phone (below 768 px): the same four destinations and addresses as the
+ * drawer; only Wartet auf dich is shortened to "Wartet". Mehr opens the Mehr page.
  */
-const barEntry = (id, sectionId, groups, label = null) => {
-  const section = SECTIONS.find((entry) => entry.id === sectionId);
-  return Object.freeze({ id, section: sectionId, label: label ?? section.label, href: section.href, groups });
-};
-export const BOTTOM_BAR = Object.freeze([
-  barEntry('chat', 'chat', ['chat'], 'Chat'),
-  barEntry('attention', 'overview', ['attention'], 'Wartet auf dich'),
-  barEntry('work', 'features', ['work'], 'Arbeit'),
-  barEntry('ideas', 'planner', ['ideas'], 'Ideen'),
-  Object.freeze({ id: 'more', section: null, label: 'More', href: null, groups: ['more'] }),
-]);
+export const BOTTOM_BAR = Object.freeze(SECTIONS.map((section) => Object.freeze({
+  id: section.id, section: section.id, label: section.id === 'attention' ? 'Wartet' : section.label, href: section.href,
+})));
 
-/** The parent section of each view; a view that is in none (login, design, not-found) selects none. */
+/** The parent destination of each view; a view that is in none (login, design, not-found) selects none. */
 const SECTION_OF_VIEW = Object.freeze({
-  board: 'features', ticket: 'features', plan: 'features', changes: 'features', queue: 'queue', automation: 'queue', roadmap: 'queue', graph: 'queue',
-  agents: 'agents', session: 'agents', chat: 'chat', devices: 'devices', settings: 'settings', planner: 'planner', design: 'design', dashboard: 'dashboard',
+  chat: 'chat',
+  board: 'work', ticket: 'work', plan: 'work', changes: 'work', planner: 'work', agents: 'work', session: 'work',
+  more: 'more', queue: 'more', automation: 'more', roadmap: 'more', graph: 'more', settings: 'more', devices: 'more',
+  delivery: 'more', findings: 'more', cockpit: 'attention',
 });
 
-/** The Cockpit pages that are Delivery and usage rather than the Overview. */
-const DELIVERY_PAGES = Object.freeze(['delivery', 'discoveries', 'usage', 'release']);
-
-/** The id of the parent section a route belongs to, or null (login, the design page, not found). */
+/** The id of the parent destination a route belongs to, or null (login, the design page, not found). */
 export function sectionOf(route) {
-  if (route?.view === 'cockpit') return DELIVERY_PAGES.includes(route.params?.page) ? 'delivery' : 'overview';
   return SECTION_OF_VIEW[route?.view] ?? null;
 }
 
-/** The entry of a section by id. */
+/** The entry of a destination by id. */
 export function sectionById(id) {
   return SECTIONS.find((entry) => entry.id === id) ?? null;
 }
 
-/** Whether a navigation entry is the parent of the current route: a ticket keeps Features selected. */
+/** Whether a navigation entry is the parent of the current route: a ticket keeps Arbeit selected. */
 export function isCurrentNav(entry, route) {
   return entry.id === sectionOf(route);
 }
 
 /**
- * How an entry is current: 'page' on the section's own landing page, 'true' deeper inside it (a
- * ticket, a session, a graph node, a Settings sub-page), null when it is not the parent at all.
+ * How an entry is current: 'page' on the destination's own landing page, 'true' deeper inside it
+ * (a ticket, a session, a Mehr page), null when it is not the parent at all.
  */
 export function navCurrent(entry, route, hash = '') {
   if (!isCurrentNav(entry, route)) return null;
   const path = `#${String(hash).replace(/^#/, '').split('?', 1)[0]}`;
-  const landing = path === entry.href || (entry.id === 'overview' && (path === '#/' || path === '#')) || (entry.id === 'chat' && (path === '#/' || path === '#'));
+  const landing = path === entry.href || (entry.id === 'chat' && (path === '#' || path === '#/chat'));
   return landing ? 'page' : 'true';
+}
+
+/**
+ * The segment row of Arbeit: Aufgaben, Ideen and Agenten, each one tap from the others. `views`
+ * are the views that keep a segment current (a ticket keeps Aufgaben, a session Agenten).
+ */
+export const WORK_SEGMENTS = Object.freeze([
+  Object.freeze({ id: 'tasks', label: 'Aufgaben', href: '#/board', views: Object.freeze(['board', 'ticket', 'plan', 'changes']) }),
+  Object.freeze({ id: 'ideas', label: 'Ideen', href: '#/planner', views: Object.freeze(['planner']) }),
+  Object.freeze({ id: 'agents', label: 'Agenten', href: '#/agents', views: Object.freeze(['agents', 'session']) }),
+]);
+
+/** The id of the Arbeit segment a route belongs to, or null outside Arbeit. */
+export function segmentOf(route) {
+  return WORK_SEGMENTS.find((segment) => segment.views.includes(route?.view))?.id ?? null;
 }
 
 /** The Settings sub-pages; `#/settings` shows the first. */
 const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
 
 /**
- * The Cockpit sub-pages, in the order of its submenu (console-observability Decision 1). A page
- * is listed here only once its task has landed, so the submenu never links to a page that is
- * not there and `#/cockpit/<other>` is not found. "Today" is `#/cockpit` itself.
+ * The tabs of Mehr › Lieferung & Verbrauch (console-chat-first-stage-1 Decision 5), in order.
+ * Lieferung and Verbrauch carry the Dashboard history under "Verlauf", so they keep its range and
+ * grouping in the address.
  */
-export const COCKPIT_PAGES = Object.freeze([
-  { page: 'today', label: 'Today', href: '#/cockpit' },
-  { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' },
-  { page: 'discoveries', label: 'Discoveries', href: '#/cockpit/discoveries' },
-  { page: 'usage', label: 'Usage', href: '#/cockpit/usage' },
-  { page: 'release', label: 'Release', href: '#/cockpit/release' },
+export const DELIVERY_TABS = Object.freeze([
+  Object.freeze({ page: 'delivery', label: 'more.delivery.delivery', href: '#/more/delivery', history: true }),
+  Object.freeze({ page: 'usage', label: 'more.delivery.usage', href: '#/more/usage', history: true }),
+  Object.freeze({ page: 'release', label: 'more.delivery.release', href: '#/more/release', history: false }),
+  Object.freeze({ page: 'health', label: 'more.delivery.health', href: '#/more/health', history: false }),
 ]);
+
+/** The history ranges and groupings an address may carry; anything else falls back to the first. */
+const RANGES = Object.freeze(['30d', '90d', 'all']);
+const GROUPS = Object.freeze(['day', 'week']);
+
+/**
+ * The former Cockpit and Dashboard addresses and where each now lives. The router replaces the
+ * address, so Back never lands on an old one; the Dashboard's query goes along unchanged.
+ */
+const REDIRECTS = Object.freeze({
+  '/cockpit/delivery': '#/more/delivery',
+  '/cockpit/usage': '#/more/usage',
+  '/cockpit/release': '#/more/release',
+  '/cockpit/discoveries': '#/more/discoveries',
+  '/dashboard': '#/more/delivery',
+  '/dashboard/usage': '#/more/usage',
+});
+
+/** The address of a Lieferung & Verbrauch tab with a range and grouping (the first of each by default). */
+export function deliveryHref(page = 'delivery', range = '30d', group = 'day') {
+  const known = DELIVERY_TABS.find((entry) => entry.page === page) ?? DELIVERY_TABS[0];
+  if (!known.history) return known.href;
+  return `${known.href}?range=${RANGES.includes(range) ? range : '30d'}&group=${GROUPS.includes(group) ? group : 'day'}`;
+}
 
 const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
@@ -135,18 +158,19 @@ export function parseRoute(hash) {
   const path = fragment.split('?', 1)[0];
   if (path === '' || path === '/') return { view: 'chat', params: { default: '1' } };
   if (path === '/chat') return { view: 'chat', params: { default: '1' } };
+  if (path === '/more') return { view: 'more', params: {} };
   if (path === '/cockpit') return { view: 'cockpit', params: { page: 'today' } };
   if (path === '/agents' || path === '/overview') return { view: 'agents', params: {} };
-  if (path === '/dashboard' || path === '/dashboard/usage') {
+  if (Object.hasOwn(REDIRECTS, path)) return { view: 'redirect', params: { to: REDIRECTS[path] + fragment.slice(path.length) } };
+  if (path === '/more/discoveries') return { view: 'findings', params: {} };
+  const tabbed = /^\/more\/([a-z]+)$/.exec(path);
+  if (tabbed && DELIVERY_TABS.some((entry) => entry.page === tabbed[1])) {
     const query = new URLSearchParams(fragment.slice(path.length));
-    const range = ['30d', '90d', 'all'].includes(query.get('range')) ? query.get('range') : '30d';
-    const group = ['day', 'week'].includes(query.get('group')) ? query.get('group') : 'day';
-    return { view: 'dashboard', params: { page: path.endsWith('/usage') ? 'usage' : 'work', range, group } };
+    const range = RANGES.includes(query.get('range')) ? query.get('range') : '30d';
+    const group = GROUPS.includes(query.get('group')) ? query.get('group') : 'day';
+    return { view: 'delivery', params: { page: tabbed[1], range, group } };
   }
-  if (/^\/cockpit\/[^/]+$/.test(path)) {
-    const known = COCKPIT_PAGES.find((entry) => entry.href === `#${path}`);
-    return known ? { view: 'cockpit', params: { page: known.page } } : { view: 'not-found', params: { path } };
-  }
+  if (path.startsWith('/cockpit/') || path.startsWith('/more/')) return { view: 'not-found', params: { path } };
   if (path === '/settings') return { view: 'settings', params: { page: 'models' } };
   if (path === '/devices') return { view: 'devices', params: {} };
   const settings = /^\/settings\/([a-z]+)$/.exec(path);
@@ -301,6 +325,11 @@ export function startRouter(container, onRoute = () => {}) {
 
   const show = () => {
     const route = parseRoute(window.location.hash);
+    // An old address is replaced in place: no history entry, so Back skips it.
+    if (route.view === 'redirect') {
+      window.location.replace(route.params.to);
+      return;
+    }
     // A page left before it was fully restored keeps the position it was being restored to: the
     // scroll now is only as far as the half-built page reaches.
     const unfinished = restoring;

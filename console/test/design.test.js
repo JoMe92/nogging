@@ -40,10 +40,10 @@ test('Every button variant appears disabled and busy', () => {
   }
 });
 
-test('The Design page is available from the secondary navigation and makes no read', () => {
+test('The Design page keeps its address, is in no navigation and makes no read', () => {
   assert.deepEqual(parseRoute('#/design'), { view: 'design', params: {} });
-  assert.ok(SECTIONS.some((entry) => entry.view === 'design' && entry.group === 'more'));
-  assert.equal(sectionOf(parseRoute('#/design')), 'design');
+  assert.ok(!SECTIONS.some((entry) => entry.view === 'design'));
+  assert.equal(sectionOf(parseRoute('#/design')), null);
   assert.equal(parseRoute('#/design/x').view, 'not-found');
   const view = getView('design');
   assert.equal(view.title, 'Designsystem');

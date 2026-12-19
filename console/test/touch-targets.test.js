@@ -150,10 +150,13 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
   }
 });
 
-test('the five phone bar entries and the Neue Idee choices are 44 px targets at 320 px', () => {
+test('the four phone bar entries, the Arbeit segments, the Mehr links and the Neue Idee choices are 44 px targets at 320 px', () => {
   const at = rulesAt(320, ...SHARED, 'css/shell.css', 'views/planner.css');
   assert.equal(at('.bottom-link', 'min-height'), 'calc(var(--target) + var(--space-2))');
   assert.equal(at('.bottom-link', 'display'), 'flex');
+  assert.equal(at('.app-segments .ds-tab', 'min-height'), 'var(--target)', 'each Arbeit segment');
+  assert.equal(at('.more-link', 'min-height'), 'var(--target)', 'each Mehr link');
+  assert.equal(at('.more-device > summary', 'min-height'), 'var(--target)', 'the Dieses Gerät toggle');
   assert.equal(at('.new-idea textarea', 'max-width'), '100%', 'the idea field never widens the page');
   assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'the two choices are shared buttons');
 });

@@ -82,7 +82,7 @@ export function inboxNodes(state, model, nowMs, handlers) {
     ...sections,
     model.deferred.length === 0 ? null : panel({ title: message('inbox.deferred'), id: 'inbox-deferred' },
       el('ul', { class: 'inbox-list' }, ...model.deferred.map((row) => reportCard(row, { nowMs, ...handlers })))),
-    panel({ title: 'History', id: 'inbox-history' },
+    panel({ title: message('inbox.history'), id: 'inbox-history' },
       model.history.length === 0
         ? el('p', { class: 'inbox-note' }, message('inbox.nothingLeft'))
         : historyList(model.history, handlers)),

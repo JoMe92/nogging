@@ -139,7 +139,7 @@ test('the policy form shows the saved policy and its configuration errors, and s
 
 test('#/automation is its own page under Queue and Roadmap', () => {
   assert.deepEqual(parseRoute('#/automation'), { view: 'automation', params: {} });
-  assert.equal(sectionOf(parseRoute('#/automation')), 'queue');
+  assert.equal(sectionOf(parseRoute('#/automation')), 'more');
 });
 
 // ---- medium ----

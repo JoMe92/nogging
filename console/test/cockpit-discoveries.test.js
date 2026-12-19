@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { COCKPIT_PAGES, parseRoute } from '../web/router.js';
+import { parseRoute, sectionOf } from '../web/router.js';
 import {
   DEFAULT_FILTERS, NO_CHANGE, discoveryRows, filterOptions, groupCounts, pruneFilters, summaryText, ticketHref, unavailableText,
 } from '../web/discoveries-model.js';
@@ -21,7 +21,8 @@ import { CONSOLE_DIR, REPO_DIR, makeRoot, send, stubEnv } from './helpers/root.j
 
 globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
-const { cockpitMenu } = await import('../web/views/cockpit.js');
+await import('../web/views/delivery.js');
+const { getView } = await import('../web/router.js');
 const { discoveriesNodes } = await import('../web/views/cockpit-discoveries.js');
 
 const NOW = Date.parse('2026-12-11T12:00:00Z');
@@ -37,13 +38,12 @@ const page = (body, filters = DEFAULT_FILTERS, onFilter = () => {}) => discoveri
 
 // ---- routing --------------------------------------------------------------------------------
 
-test('The Discoveries page is a landed sub-page of the submenu', () => {
-  assert.deepEqual(parseRoute('#/cockpit/discoveries'), { view: 'cockpit', params: { page: 'discoveries' } });
-  assert.ok(COCKPIT_PAGES.some((entry) => entry.page === 'discoveries' && entry.href === '#/cockpit/discoveries'));
-  const links = findAll(cockpitMenu('discoveries'), (n) => n.tag === 'a');
-  const current = links.filter((link) => link.getAttribute('aria-current') === 'page');
-  assert.deepEqual(current.map(textOf), ['Erkenntnisse']);
-  for (const hash of ['#/cockpit/discoveries/x', '#/cockpit/Discoveries']) assert.equal(parseRoute(hash).view, 'not-found', hash);
+test('Funde is Mehr › Funde, and the old Discoveries address redirects there', () => {
+  assert.deepEqual(parseRoute('#/more/discoveries'), { view: 'findings', params: {} });
+  assert.equal(sectionOf(parseRoute('#/more/discoveries')), 'more');
+  assert.equal(getView('findings').title, 'Funde');
+  assert.deepEqual(parseRoute('#/cockpit/discoveries'), { view: 'redirect', params: { to: '#/more/discoveries' } });
+  for (const hash of ['#/cockpit/discoveries/x', '#/cockpit/Discoveries', '#/more/discoveries/x']) assert.equal(parseRoute(hash).view, 'not-found', hash);
 });
 
 // ---- the model ------------------------------------------------------------------------------

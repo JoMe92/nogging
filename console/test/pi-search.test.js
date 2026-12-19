@@ -97,9 +97,11 @@ test('pending requests are capped and closing settles every one as unavailable',
 test('only a decision path takes a POST, with an Origin and JSON', () => {
   const json = { origin: 'http://127.0.0.1:1', 'content-type': 'application/json' };
   const id = 'a'.repeat(32);
+  assert.deepEqual(checkMethod('POST', `/api/v1/planner/pi-search/${id}/approve`, json), { ok: true });
+  assert.deepEqual(checkMethod('POST', `/api/v1/planner/pi-search/${id}/decline`, json), { ok: true });
+  assert.equal(checkMethod('POST', `/api/v1/planner/pi-search/${id}/approve`, { 'content-type': 'application/json' }).status, 403);
+  // The old address still takes a POST, so that its route can answer owner_required.
   assert.deepEqual(checkMethod('POST', `/api/v1/pi-search/${id}/approve`, json), { ok: true });
-  assert.deepEqual(checkMethod('POST', `/api/v1/pi-search/${id}/decline`, json), { ok: true });
-  assert.equal(checkMethod('POST', `/api/v1/pi-search/${id}/approve`, { 'content-type': 'application/json' }).status, 403);
   for (const path of ['/api/v1/pi-search', `/api/v1/pi-search/${id}`, `/api/v1/pi-search/${id}/grant`, '/api/v1/pi-search/x/approve']) {
     assert.equal(checkMethod('POST', path, json).status, 405, path);
   }
@@ -107,11 +109,11 @@ test('only a decision path takes a POST, with an Origin and JSON', () => {
 
 // ---- medium: a temporary Console server and broker-side sockets --------------------------
 
-function http(port, { method = 'GET', path, cookie, csrf, body }) {
+function http(port, { method = 'GET', path, cookie, csrf, body, origin = `http://127.0.0.1:${port}` }) {
   const headers = { host: `127.0.0.1:${port}` };
   if (cookie) headers.cookie = cookie;
   if (csrf) headers['x-nogg-csrf'] = csrf;
-  if (body !== undefined) Object.assign(headers, { origin: `http://127.0.0.1:${port}`, 'content-type': 'application/json' });
+  if (body !== undefined) Object.assign(headers, { origin, 'content-type': 'application/json' });
   return new Promise((resolve, reject) => {
     const req = request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       const chunks = [];
@@ -153,7 +155,7 @@ async function consoleFixture(deps = {}) {
   const stateDir = tempDir();
   const auth = createAuth({ stateDir });
   const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth,
-    deps: { stateDir, auth, piSearchLive: async (name) => name === 'sf-plan-x', ...deps } });
+    deps: { stateDir, root: stateDir, auth, piSearchLive: async (name) => name === 'sf-plan-x', ...deps } });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
   const socket = join(stateDir, SOCKET_NAME);
@@ -166,20 +168,28 @@ async function consoleFixture(deps = {}) {
     const csrf = (await http(port, { path: '/api/v1/csrf', cookie })).json.token;
     return { cookie, csrf };
   };
+  /** A logged-in browser that also enrolled as an owner: its cookie carries both keys. */
+  const enrol = async () => {
+    const session = await login();
+    const done = await http(port, { method: 'POST', path: '/api/v1/planner/owner/enrol', ...session, body: { label: 'Phone' } });
+    assert.equal(done.status, 201);
+    const ownerCookie = done.headers['set-cookie'][0].split(';')[0];
+    return { session, owner: { cookie: `${session.cookie}; ${ownerCookie}`, csrf: session.csrf }, ownerCookie };
+  };
   const pending = async (owner) => (await http(port, { path: '/api/v1/pi-search', ...owner })).json.requests;
-  return { stateDir, port, socket, login, pending, server };
+  return { stateDir, port, socket, login, enrol, pending, server };
 }
 
-test('The owner approves the exact query through login and CSRF', async () => {
+test('an enrolled owner approves the exact displayed query once', async () => {
   const f = await consoleFixture();
   assert.equal(statSync(f.socket).mode & 0o777, 0o600, 'the approval socket is private');
   const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
   assert.equal((await http(f.port, { path: '/api/v1/pi-search' })).status, 401, 'nobody logged out sees a request');
-  const owner = await f.login();
+  const { owner } = await f.enrol();
   const [shown] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
   assert.equal(shown.session, 'sf-plan-x');
   assert.equal(shown.query, SUBMISSION.query);
-  const path = `/api/v1/pi-search/${shown.id}/approve`;
+  const path = `/api/v1/planner/pi-search/${shown.id}/approve`;
   const exact = { session: shown.session, query: shown.query };
   assert.equal((await http(f.port, { method: 'POST', path, cookie: owner.cookie, body: exact })).status, 403, 'no CSRF token');
   assert.equal((await http(f.port, { method: 'POST', path, csrf: owner.csrf, body: exact })).status, 401, 'no session');
@@ -193,10 +203,10 @@ test('The owner approves the exact query through login and CSRF', async () => {
 
 test('Decline, expiry, cancellation and logout make no provider request', async () => {
   const f = await consoleFixture({ piSearch: createApprovals({ ttlMs: 600 }) });
-  const owner = await f.login();
+  const { owner } = await f.enrol();
   const declined = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
   const [first] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
-  assert.equal((await http(f.port, { method: 'POST', path: `/api/v1/pi-search/${first.id}/decline`, ...owner, body: {} })).status, 200);
+  assert.equal((await http(f.port, { method: 'POST', path: `/api/v1/planner/pi-search/${first.id}/decline`, ...owner, body: {} })).status, 200);
   assert.deepEqual(await declined.decided, { decision: 'declined' });
 
   const expired = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
@@ -210,9 +220,56 @@ test('Decline, expiry, cancellation and logout make no provider request', async 
   const loggedOut = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
   const [last] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
   rotateSecret(f.stateDir);
-  const after = await http(f.port, { method: 'POST', path: `/api/v1/pi-search/${last.id}/approve`, ...owner, body: { session: last.session, query: last.query } });
+  const after = await http(f.port, { method: 'POST', path: `/api/v1/planner/pi-search/${last.id}/approve`, ...owner, body: { session: last.session, query: last.query } });
   assert.equal(after.status, 401, 'an ended Console session approves nothing');
   assert.deepEqual(await loggedOut.decided, { decision: 'expired' });
+});
+
+test('a decision without the owner cookie is refused with owner_required and the search stays undecided', async () => {
+  const f = await consoleFixture();
+  const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  const login = await f.login();
+  const [shown] = await waitFor(async () => (await f.pending(login)).length && f.pending(login), 'the request');
+  const exact = { session: shown.session, query: shown.query };
+  for (const verb of ['approve', 'decline']) {
+    const answer = await http(f.port, { method: 'POST', path: `/api/v1/planner/pi-search/${shown.id}/${verb}`, ...login, body: verb === 'approve' ? exact : {} });
+    assert.deepEqual([answer.status, answer.json.error.code], [403, 'owner_required'], verb);
+  }
+  assert.equal((await f.pending(login)).length, 1, 'the search is still waiting');
+  ask.conn.destroy();
+});
+
+test('a foreign Origin, a missing CSRF token or an ambiguous owner is refused', async () => {
+  const f = await consoleFixture();
+  const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  const first = await f.enrol();
+  const second = await f.enrol();
+  const { owner } = first;
+  const [shown] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
+  const path = `/api/v1/planner/pi-search/${shown.id}/approve`;
+  const exact = { session: shown.session, query: shown.query };
+  const foreign = await http(f.port, { method: 'POST', path, ...owner, body: exact, origin: 'http://evil.example' });
+  assert.equal(foreign.status, 403, 'a foreign Origin');
+  const noCsrf = await http(f.port, { method: 'POST', path, cookie: owner.cookie, body: exact });
+  assert.deepEqual([noCsrf.status, noCsrf.json.error.code], [403, 'csrf_required']);
+  const both = { cookie: `${owner.cookie}; ${second.ownerCookie}`, csrf: owner.csrf };
+  const ambiguous = await http(f.port, { method: 'POST', path, ...both, body: exact });
+  assert.deepEqual([ambiguous.status, ambiguous.json.error.code], [403, 'owner_required']);
+  assert.equal((await f.pending(owner)).length, 1, 'nothing was decided');
+  ask.conn.destroy();
+});
+
+test('a decision posted to the old address with login and CSRF decides nothing', async () => {
+  const f = await consoleFixture();
+  const ask = brokerAsk(f.socket, `${JSON.stringify(SUBMISSION)}\n`);
+  const { owner } = await f.enrol();
+  const [shown] = await waitFor(async () => (await f.pending(owner)).length && f.pending(owner), 'the request');
+  for (const [verb, body] of [['approve', { session: shown.session, query: shown.query }], ['decline', {}]]) {
+    const answer = await http(f.port, { method: 'POST', path: `/api/v1/pi-search/${shown.id}/${verb}`, ...owner, body });
+    assert.deepEqual([answer.status, answer.json.error.code], [403, 'owner_required'], verb);
+  }
+  assert.equal((await f.pending(owner)).length, 1, 'the search is still waiting');
+  ask.conn.destroy();
 });
 
 test('Malformed, partial and oversized submissions are refused and never shown', async () => {
@@ -311,7 +368,7 @@ test('the Inbox panel shows the session and exact query and sends back exactly w
   const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Diese Suche erlauben')[0];
   await approve.listeners.click[0]();
   const post = requests.find((row) => row.method === 'POST');
-  assert.equal(post.url, `/api/v1/pi-search/${id}/approve`);
+  assert.equal(post.url, `/api/v1/planner/pi-search/${id}/approve`, 'the card posts to the new path');
   assert.equal(post.headers['X-Nogg-Csrf'], 't'.repeat(43));
   assert.deepEqual(JSON.parse(post.body), { session: 'sf-plan-x', query: 'pi extension api' });
   assert.match(textOf(panel.node), /Erlaubt\. Der Host sendet nur diese Anfrage/);

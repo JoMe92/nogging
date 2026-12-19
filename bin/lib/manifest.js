@@ -23,6 +23,9 @@ module.exports = {
     'scripts/lib/tier_overrides.py',
     'scripts/lib/console_api.py',
     'scripts/lib/console_api_watch.py',
+    'scripts/lib/console_watch_transport.py',
+    'scripts/lib/console_watch_diff.py',
+    'scripts/lib/console_watch_sources.py',
     'scripts/lib/console_api_detail.py',
     'scripts/lib/console_api_routing.py',
     'scripts/lib/console_api_capabilities.py',
@@ -36,6 +39,7 @@ module.exports = {
     'scripts/lib/console_ticket_evidence.py',
     'scripts/lib/console_api_evidence.py',
     'scripts/lib/console_api_attention.py',
+    'scripts/lib/console_attention_sessions.py',
     'scripts/lib/console_api_delivery.py',
     'scripts/lib/console_api_discoveries.py',
     'scripts/lib/console_api_graph.py',
@@ -47,7 +51,13 @@ module.exports = {
     'scripts/lib/hidden_chars.py',
     'scripts/lib/console_api_usage.py',
     'scripts/lib/console_api_chat.py',
+    'scripts/lib/console_chat_images.py',
+    'scripts/lib/console_chat_lines.py',
+    'scripts/lib/console_chat_adapters.py',
     'scripts/lib/console_chat_time.py',
+    'scripts/lib/console_chat_unread.py',
+    'scripts/lib/console_chat_display.py',
+    'scripts/lib/console_chat_sender.py',
     'scripts/lib/console_api_insights.py',
     'scripts/lib/console_api_insights_sources.py',
     'scripts/lib/console_api_work_record.py',
@@ -199,6 +209,7 @@ module.exports = {
     { from: 'schemas', to: 'schemas' },
     // The Nogging Console: a separate Node.js component with no runtime dependency and no
     // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
+    // The whole directory ships, so server modules such as event-lines.js need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
     // the Codex launch specs (<level>.codex.toml); the whole directory rides

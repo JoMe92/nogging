@@ -479,6 +479,15 @@ if command -v npm >/dev/null 2>&1; then
     # TASK-AJC-001: a packed chat reader still carries a row's recorded source time.
     check "packed chat reader keeps a row's source time" \
       env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c; m = c.claude_message({'type': 'user', 'timestamp': '2026-12-14T21:01:02+01:00', 'message': {'role': 'user', 'content': 'hi'}}); assert m and m['time'] == '2026-12-14T20:01:02.000Z', m"
+    # TASK-AJD-001: a packed chat reader still drops inline image data from a large line.
+    check "packed chat reader reads an image chat line" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c; line = json.dumps({'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'look'}, {'type': 'image', 'source': {'type': 'base64', 'data': 'A' * 400000}}]}}).encode() + b'\\n'; m = c._lines(line, 0, c.claude_message); assert [(x['text'], x['images']) for x in m] == [('look', 1)], m"
+    # TASK-AJE-001: a packed chat reader still classifies senders through the extracted module.
+    check "packed chat reader keeps the sender and paste rule" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import console_api_chat as c, console_chat_sender as s; u = lambda t: {'type': 'user', 'message': {'role': 'user', 'content': t}}; assert c.user_sender is s.user_sender; got = [c.claude_message(u(t))['sender'] for t in ('hi', '[nogg x] y', '<pasted_content id=\"p\">[nogg x]</pasted_content id=\"p\">', '<pasted_content broken')]; assert got == ['owner', 'system', 'system', 'system'], got"
+    # TASK-AJG-001: a packed chat reader still reads a packed transcript through the extracted adapters.
+    check "packed chat reader reads every runtime through the adapter module" \
+      env PYTHONPATH="$pkg/scripts/lib" python3 -c "import json, console_api_chat as c, console_chat_adapters as a; assert c.claude_message is a.claude_message; rows = [({'type': 'user', 'message': {'role': 'user', 'content': 'hi'}}, c.claude_message), ({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'yo'}]}}, c.codex_message), ({'type': 'message', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'pi'}]}}, c.pi_message)]; got = [(m['sender'], m['text']) for r, f in rows for m in c._lines(json.dumps(r).encode() + b'\\n', 0, f)]; assert got == [('owner', 'hi'), ('agent', 'yo'), ('owner', 'pi')], got"
     # One packed install on a PATH without Pi; personal runtime state is never touched.
     np="$work/no-pi"; mkdir -p "$np/repo" "$np/bin" "$np/home/.pi/nested" "$np/home/.codex/nested" "$np/home/.claude/nested"
     git -C "$np/repo" init -q
@@ -932,35 +941,37 @@ if (sectionOf(chatRoute) !== 'chat' || bottomCurrent(chatRoute) !== 'chat') thro
 if (parseRoute('#/chat/%2e%2e').view !== 'not-found') throw new Error('unsafe chat name accepted');
 const namedChat = parseRoute('#/chat/nogg-orchestrator-codex');
 if (namedChat.view !== 'chat' || namedChat.params.name !== 'nogg-orchestrator-codex') throw new Error('named chat route changed');
-const desktopNavigation = SECTIONS.slice(0, 8).map(({ label, href }) => [label, href]);
-const expectedDesktop = [['Overview', '#/cockpit'], ['Ideen', '#/planner'],
-  ['Features', '#/board'], ['Queue and Roadmap', '#/queue'],
-  ['Agents', '#/agents'], ['Delivery and usage', '#/cockpit/delivery'], ['Dashboard', '#/dashboard'],
-  ['Settings', '#/settings']];
-if (JSON.stringify(desktopNavigation) !== JSON.stringify(expectedDesktop)) throw new Error('desktop navigation changed');
-if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet auf dich,Arbeit,Ideen,More') throw new Error('phone bar changed');
+// console-chat-first-stage-1: four destinations at every width; Design keeps its address but no entry.
+const navigation = SECTIONS.map(({ label, href }) => [label, href]);
+const expectedNavigation = [['Chat', '#/'], ['Wartet auf dich', '#/cockpit'], ['Arbeit', '#/board'], ['Mehr', '#/more']];
+if (JSON.stringify(navigation) !== JSON.stringify(expectedNavigation)) throw new Error('navigation changed');
+if (BOTTOM_BAR.map(({ label }) => label).join() !== 'Chat,Wartet,Arbeit,Mehr') throw new Error('phone bar changed');
+if (parseRoute('#/more').view !== 'more' || (await get('/views/more.js')).status !== 200) throw new Error('the packed Console omits the Mehr page');
 const parentCases = [
-  ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'agents', 'work'],
-  ['#/ticket/SPEC-ab12', 'features', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'planner', 'ideas'], ['#/planner/new?q=x', 'planner', 'ideas'],
-  ['#/devices', 'devices', 'more'], ['#/design', 'design', 'more'], ['#/cockpit/delivery', 'delivery', 'more'],
+  ['#/chat/nogg-orchestrator-codex', 'chat', 'chat'], ['#/session/sf-lead-1', 'work', 'work'],
+  ['#/ticket/SPEC-ab12', 'work', 'work'], ['#/planner/0123456789abcdef0123456789abcdef', 'work', 'work'], ['#/planner/new?q=x', 'work', 'work'],
+  ['#/devices', 'more', 'more'], ['#/design', null, null], ['#/more/delivery', 'more', 'more'], ['#/more/discoveries', 'more', 'more'],
 ];
 for (const [hash, parent, phone] of parentCases) {
   const route = parseRoute(hash);
   if (sectionOf(route) !== parent || bottomCurrent(route) !== phone) throw new Error(`${hash} has the wrong navigation parent`);
 }
-const pages = { '#/cockpit': 'today', '#/cockpit/delivery': 'delivery',
-  '#/cockpit/discoveries': 'discoveries', '#/cockpit/usage': 'usage', '#/cockpit/release': 'release' };
-for (const [hash, page] of Object.entries(pages)) {
+// TASK-CFS-002: the Cockpit has no sub-pages; Lieferung & Verbrauch has four tabs, old addresses redirect.
+if (parseRoute('#/cockpit').view !== 'cockpit') throw new Error('#/cockpit does not open Wartet auf dich');
+for (const page of ['delivery', 'usage', 'release', 'health']) {
+  const route = parseRoute(`#/more/${page}`);
+  if (route.view !== 'delivery' || route.params.page !== page) throw new Error(`#/more/${page} opens ${JSON.stringify(route)}`);
+}
+if ((await get('/views/delivery.js')).status !== 200) throw new Error('the packed Console omits Lieferung & Verbrauch');
+const redirects = { '#/cockpit/delivery': '#/more/delivery', '#/cockpit/discoveries': '#/more/discoveries', '#/cockpit/usage': '#/more/usage',
+  '#/cockpit/release': '#/more/release', '#/dashboard?range=90d&group=week': '#/more/delivery?range=90d&group=week', '#/dashboard/usage': '#/more/usage' };
+for (const [hash, to] of Object.entries(redirects)) {
   const route = parseRoute(hash);
-  if (route.view !== 'cockpit' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
+  if (route.view !== 'redirect' || route.params.to !== to) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
 }
 if (parseRoute('#/cockpit/unknown').view !== 'not-found') throw new Error('#/cockpit/unknown is not "not found"');
 const cockpitRoute = parseRoute('#/cockpit');
-if (sectionOf(cockpitRoute) !== 'overview' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
-for (const [hash, page] of [['#/dashboard', 'work'], ['#/dashboard/usage', 'usage']]) {
-  const route = parseRoute(hash);
-  if (route.view !== 'dashboard' || route.params.page !== page) throw new Error(`${hash} opens ${JSON.stringify(route)}`);
-}
+if (sectionOf(cockpitRoute) !== 'attention' || bottomCurrent(cockpitRoute) !== 'attention') throw new Error('Cockpit selection changed');
 const sourceRoot = process.argv[4];
 const packedWeb = process.argv[5];
 const require = createRequire(join(sourceRoot, 'package.json'));
@@ -1032,7 +1043,7 @@ NODE
           }
           const views = ['#/agents', '#/overview', '#/graph'].map((hash) => parseRoute(hash).view);
           if (views.join() !== 'agents,agents,graph') throw new Error(views.join());
-          if (!['Agents', 'Queue and Roadmap'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
+          if (!['Arbeit', 'Mehr'].every((label) => SECTIONS.some((entry) => entry.label === label))) throw new Error('nav');
           const graph = await fetch(new URL('/api/v1/graph', base));
           if (graph.status !== 401) throw new Error('graph ' + graph.status);" \
         "$con_url" "file://$packrepo/console/web"

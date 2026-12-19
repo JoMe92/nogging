@@ -89,7 +89,7 @@ test('Empty, loading and failed read the same everywhere: a failed session read'
 test('Empty, loading and failed read the same everywhere: an empty Settings sub-page', () => {
   const empty = settingsNodes('models', answer({ ...EXAMPLE.data, models: null }), NOW);
   assert.ok(findAll(empty.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length === 1, 'the models page is empty in the shared way');
-  assert.match(textOf(empty.flat(Infinity)), /Die Modelltabelle ist hier nicht verfügbar\. Sie wird mit nogg models gelesen/);
+  assert.match(textOf(empty.flat(Infinity)), /Die Modelltabelle ist hier nicht verfügbar\. Die Console zeigt nichts an/);
   const routing = settingsNodes('routing', answer({ ...EXAMPLE.data, roles: [], sessions: [] }), NOW);
   assert.equal(findAll(routing.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length, 1, 'no routing order, and no session section at all');
   assert.doesNotMatch(textOf(routing.flat(Infinity)), /session/i, 'Settings lists no session');
@@ -204,5 +204,61 @@ test('a starter idea fills the field and creates nothing', async () => {
     assert.equal(plan.disabled, false, 'the owner may now choose what happens with it');
   } finally {
     globalThis.fetch = oldFetch;
+  }
+});
+
+// console-chat-first-stage-1 TASK-CFS-001: the Mehr page.
+test('every former navigation target except Design is reachable from Mehr', async () => {
+  const { MORE_HREFS, moreNodes } = await import('../web/views/more.js');
+  const { SECTIONS, parseRoute } = await import('../web/router.js');
+  const FORMER = ['#/cockpit', '#/planner', '#/board', '#/queue', '#/agents', '#/more/delivery', '#/more/usage', '#/settings', '#/chat', '#/devices'];
+  const fourAndArbeit = [...SECTIONS.map((s) => s.href), '#/planner', '#/agents'];
+  const nodes = moreNodes();
+  const links = findAll(nodes, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
+  for (const href of FORMER) {
+    const view = parseRoute(href).view;
+    const reachable = fourAndArbeit.some((h) => parseRoute(h).view === view && (view !== 'cockpit' || h === href)) || links.includes(href);
+    assert.ok(reachable, `${href} is a destination, an Arbeit segment or one tap from Mehr`);
+  }
+  for (const href of ['#/queue', '#/roadmap', '#/automation', '#/graph', '#/settings', '#/devices', '#/more/discoveries', '#/more/delivery', '#/more/usage', '#/more/release', '#/more/health']) {
+    assert.ok(MORE_HREFS.includes(href), href);
+  }
+  assert.ok(!links.includes('#/design'), 'Design is not listed');
+  for (const href of links) {
+    assert.notEqual(parseRoute(href).view, 'not-found', href);
+    assert.notEqual(parseRoute(href).view, 'redirect', `${href} is no former Cockpit or Dashboard address`);
+  }
+  assert.equal(getView('more').title, 'Mehr');
+});
+
+test('Mehr lists its groups, always shows Hilfe and keeps the device controls collapsed, and sends nothing', async () => {
+  const { moreNodes, provideDeviceControls } = await import('../web/views/more.js');
+  const calls = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (...args) => { calls.push(args); return { ok: false, status: 500, json: async () => ({}) }; };
+  try {
+    const optIn = new FakeNode('div');
+    optIn.setAttribute('class', 'nav-notifications');
+    provideDeviceControls([optIn]);
+    const container = new FakeNode('main');
+    getView('more').render(container, {});
+    const titles = findAll(container, (n) => hasClass(n, 'more-group-title')).map(textOf);
+    assert.deepEqual(titles, ['Lieferung & Verbrauch', 'Reihenfolge', 'Funde', 'Einstellungen', 'Geräte', 'Hilfe']);
+    const guide = find(container, (n) => hasClass(n, 'owner-guide'));
+    assert.ok(guide, 'the five-step guide is shown, also on a project that has tickets');
+    assert.equal(findAll(guide, (n) => n.tag === 'li').length, 5);
+    assert.equal(find(guide, (n) => hasClass(n, 'owner-guide-hide')), null, 'Hilfe cannot be hidden on Mehr');
+    const device = find(container, (n) => hasClass(n, 'more-device'));
+    assert.equal(device.tag, 'details');
+    assert.equal(device.getAttribute('open'), null, 'Dieses Gerät starts collapsed');
+    assert.equal(textOf(find(device, (n) => n.tag === 'summary')), 'Dieses Gerät');
+    assert.ok(find(device, (n) => hasClass(n, 'more-theme')), 'the theme control');
+    assert.ok(find(device, (n) => hasClass(n, 'nav-notifications')), 'the notification opt-in');
+    assert.match(textOf(find(device, (n) => hasClass(n, 'more-install'))), /Startbildschirm/);
+    assert.deepEqual(calls, [], 'Mehr reads and sends nothing');
+    assert.equal(moreNodes().length > 0, true);
+  } finally {
+    globalThis.fetch = oldFetch;
+    provideDeviceControls([]);
   }
 });

@@ -139,8 +139,8 @@ test('the outcome of a queue write is a notice; stale and changed reads say what
 
 test('the queue route is the landing page of Queue and Roadmap and the Roadmap stays in it', () => {
   assert.deepEqual(parseRoute('#/queue'), { view: 'queue', params: {} });
-  assert.equal(sectionOf(parseRoute('#/queue')), 'queue');
-  assert.equal(sectionOf(parseRoute('#/roadmap')), 'queue');
+  assert.equal(sectionOf(parseRoute('#/queue')), 'more');
+  assert.equal(sectionOf(parseRoute('#/roadmap')), 'more');
 });
 
 // ---- medium ----

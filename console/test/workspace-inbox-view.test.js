@@ -126,7 +126,7 @@ test('A stale report and a reminder say so on the card, and an operator instruct
 test('The page has the four groups, a history and the words for a missing or failed read', () => {
   const state = { reply: reply([item()]), failure: null, loggedOut: false, loaded: true };
   const nodes = inboxNodes(state, buildInbox(state.reply, emptyStore(), NOW), NOW, {});
-  assert.deepEqual(findAll(nodes, (n) => n.tag === 'h2').map(textOf), ['Entscheidungen', 'Prüfungen', 'Betriebliche Probleme', 'Im Blick', 'History']);
+  assert.deepEqual(findAll(nodes, (n) => n.tag === 'h2').map(textOf), ['Entscheidungen', 'Prüfungen', 'Betriebliche Probleme', 'Im Blick', 'Verlauf']);
   assert.match(textOf(nodes), /In diesem Browser ist bisher nichts aus der Liste verschwunden\./);
   const none = { reply: null, failure: null, loggedOut: false, loaded: false };
   assert.match(textOf(inboxNodes(none, buildInbox(null, emptyStore(), NOW, { loaded: false }), NOW, {})), /Posteingang wird gelesen/);

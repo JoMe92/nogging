@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { COCKPIT_PAGES, parseRoute } from '../web/router.js';
+import { DELIVERY_TABS, parseRoute } from '../web/router.js';
 import {
   CI_TEXT, DELIVERY_POLL_MS, attentionRows, developCi, mergedRows, pullHref, pullRows, pullSummary, safeHref, syncSentence,
   testRows, testSummary, ticketHref, unavailableText,
@@ -35,10 +35,11 @@ const withSection = (name, section) => {
 
 // ---- routing -------------------------------------------------------------------------------------
 
-test('Delivery is a landed sub-page of the Cockpit', () => {
-  assert.deepEqual(COCKPIT_PAGES.find((entry) => entry.page === 'delivery'), { page: 'delivery', label: 'Delivery', href: '#/cockpit/delivery' });
-  assert.deepEqual(parseRoute('#/cockpit/delivery'), { view: 'cockpit', params: { page: 'delivery' } });
-  for (const hash of ['#/cockpit/nothing', '#/cockpit/delivery/x', '#/cockpit/Delivery']) assert.equal(parseRoute(hash).view, 'not-found', hash);
+test('Lieferung is the first tab of Mehr › Lieferung & Verbrauch, and the old address redirects', () => {
+  assert.equal(DELIVERY_TABS[0].href, '#/more/delivery');
+  assert.deepEqual(parseRoute('#/more/delivery'), { view: 'delivery', params: { page: 'delivery', range: '30d', group: 'day' } });
+  assert.deepEqual(parseRoute('#/cockpit/delivery'), { view: 'redirect', params: { to: '#/more/delivery' } });
+  for (const hash of ['#/cockpit/nothing', '#/cockpit/delivery/x', '#/cockpit/Delivery', '#/more/delivery/x', '#/more/Delivery']) assert.equal(parseRoute(hash).view, 'not-found', hash);
 });
 
 // ---- the model ----------------------------------------------------------------------------------
@@ -104,7 +105,7 @@ test('The table: pull requests with check chips and ticket links', () => {
   const text = textOf(nodes);
   for (const heading of ['Offene Pull Requests', 'Kürzlich integriert', 'CI auf develop', 'Tests, letzte 7 Tage', 'Develop']) assert.ok(text.includes(heading), heading);
   assert.match(text, /Testläufe pro Stufe der letzten 7 Tage/);
-  assert.ok(findAll(nodes, (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/dashboard/usage?range=30d&group=day'));
+  assert.ok(!findAll(nodes, (n) => n.tag === 'a').some((a) => /^#\/(dashboard|cockpit)/.test(a.getAttribute('href'))), 'the history is on the same tab, not a link away');
   for (const a of findAll(nodes, (n) => n.tag === 'a' && /^https:/.test(n.getAttribute('href') ?? ''))) assert.equal(a.getAttribute('rel'), 'noopener noreferrer');
 });
 

@@ -1338,6 +1338,33 @@ class ChatUnreadTests(unittest.TestCase):
         self.assertEqual(answer["left_out"], 1)
 
 
+    def test_an_invalid_recorded_conversation_is_answered_without_its_identifier(self):
+        self.records = [dict(self.records[0], claude_session_id="../not a session")]
+        answer = self.unread()
+        self.assertIsNone(answer["conversations"][0]["identity"]["conversation"])
+        self.assertTrue(answer["conversations"][0]["unknown"])
+
+    def test_an_empty_transcript_has_no_agent_message_and_a_redacted_reply_does_not_count(self):
+        self.assertEqual(self.newest(b""), 0)
+        data = row(claude("user", "hi")) + row(claude("assistant", "secret"))
+        path = Path(self.temp.name) / "r.jsonl"
+        path.write_bytes(data)
+        fd, size = chat._open(path)
+        try:
+            blank = chat.newest_agent_cursor(fd, size, chat.claude_message, redact=lambda v: "",
+                                             scrub_secrets=lambda v: v)
+        finally:
+            os.close(fd)
+        self.assertEqual(blank, 0)
+
+    def test_the_reader_and_the_unread_module_share_one_selection_rule(self):
+        import console_chat_unread as cu
+        self.assertIs(chat.record_ended, cu.record_ended)
+        self.assertEqual(chat.MAX_UNREAD_CONVERSATIONS, cu.MAX_UNREAD_CONVERSATIONS)
+        self.assertTrue(chat.record_ended({"state": "Done"}))
+        self.assertFalse(chat.record_ended({"state": "running"}))
+
+
 class UnreadUnchangedBySenderTests(SenderFixture, unittest.TestCase):
     """TASK-CXH-004: the sender wrapper and receipt matches never move the unread count or the
     newest-agent cursor: matched and unmatched owner input around agent replies, later input too."""
@@ -1671,6 +1698,253 @@ class SenderEntryPointTests(unittest.TestCase):
             for message in self.reads(text, False):
                 self.assertIsNone(message, repr(text))
             self.assertIsNone(chat.adapter_message("assistant", text, 0, None))
+
+
+class SenderModuleTests(unittest.TestCase):
+    """TASK-AJE-001: sender and paste classification live in console_chat_sender, unchanged."""
+
+    def setUp(self):
+        import console_chat_sender
+        self.s = console_chat_sender
+
+    def test_the_reader_keeps_its_callable_seams(self):
+        for name in ("user_sender", "paste_sender", "unwrap_pastes", "_shown", "_only_harness_tags",
+                     "_HARNESS_OPEN", "_INJECTED_PREFIXES", "_BLANK_LOOKING", "_PASTE_OPEN", "_PASTE_TAG"):
+            self.assertIs(getattr(chat, name), getattr(self.s, name), name)
+
+    def test_flags_injected_and_tag_only_text(self):
+        s = self.s
+        self.assertEqual(s.user_sender("hello"), "owner")
+        self.assertEqual(s.user_sender("hello", machine_flag=True), "system")
+        for text in ("[nogg wake] x", "  # AGENTS.md instructions\nx", "<environment_context>x",
+                     "<user_instructions>x", "<system-reminder>a</system-reminder>\n<command-name>b</command-name>"):
+            self.assertEqual(s.user_sender(text), "system", text)
+        for text in ("<system-reminder>a</system-reminder> hi", "<system-reminder>open", "<other>a</other>", ""):
+            self.assertEqual(s.user_sender(text), "owner", text)
+
+    def test_hidden_and_blank_looking_characters_cannot_make_an_owner(self):
+        for mark in ("\u200b", "\u2800", "\u3164", "\ufe0f", "\u034f", "\r\n"):
+            self.assertEqual(self.s.user_sender(mark + "[nogg x]"), "system", repr(mark))
+        self.assertEqual(self.s._shown("a\r\nb\u200b\tc\u2800"), "a\nb\tc")
+
+    def test_valid_and_malformed_pastes(self):
+        s = self.s
+        ok = '<pasted_content id="a1">\nhi\n</pasted_content id="a1"> tail'
+        self.assertEqual(s.unwrap_pastes(ok), "hi tail")
+        for bad in ('<pasted_content id="a">x', '<pasted_content id="a">x</pasted_content id="b">',
+                    '<pasted_content id="a"><pasted_content id="b">x</pasted_content id="b"></pasted_content id="a">',
+                    '<pasted_content id="a">x</pasted_content id="a"> <pasted_content junk',
+                    '<pasted_content id="' + "x" * 65 + '">y</pasted_content id="' + "x" * 65 + '">'):
+            self.assertEqual(s.unwrap_pastes(bad), bad, bad)
+        self.assertEqual(s.paste_sender('<pasted_content id="a"> hi'), "owner")
+        self.assertEqual(s.paste_sender("<pasted_content junk"), "system")
+        self.assertEqual(s.paste_sender('</pasted_content id="a">[nogg x]'), "system")
+        self.assertEqual(s.paste_sender("hi", machine_flag=True), "system")
+
+    def test_long_inputs_scan_in_bounded_time(self):
+        import time
+        start = time.monotonic()
+        self.assertEqual(self.s.user_sender("<system-reminder>" * 20000), "owner")
+        self.assertEqual(self.s.paste_sender('<pasted_content id="a">' * 20000), "owner")
+        self.assertEqual(self.s.unwrap_pastes('<pasted_content id="a">' * 20000), '<pasted_content id="a">' * 20000)
+        self.assertLess(time.monotonic() - start, 5)
+
+
+class ChatImageModuleTests(unittest.TestCase):
+    """TASK-AJD-001: inline-image removal lives in console_chat_images, unchanged."""
+
+    def test_the_reader_keeps_its_callable_seam(self):
+        import console_chat_images as images
+        self.assertIs(chat.strip_image_data, images.strip_image_data)
+
+    def test_claude_and_pi_data_blocks_are_emptied(self):
+        data = "QUJD" * 32
+        claude = json.dumps({"type": "image", "source": {"type": "base64", "data": data}}).encode()
+        pi = json.dumps({"type": "image", "data": data, "mimeType": "image/png"}).encode()
+        self.assertEqual(chat.strip_image_data(claude),
+                         b'{"type": "image", "source": {"type": "base64", "data": ""}}')
+        self.assertEqual(chat.strip_image_data(pi), b'{"type": "image", "data": "", "mimeType": "image/png"}')
+
+    def test_codex_data_urls_and_escaped_slashes_are_emptied(self):
+        line = b'{"image_url": "data:image/png;base64,ab\\/cd+/=="}'
+        self.assertEqual(chat.strip_image_data(line), b'{"image_url": "data:image/x;base64,"}')
+        escaped = b'{"data": "' + b"A\\/" * 40 + b'"}'
+        self.assertEqual(chat.strip_image_data(escaped), b'{"data": ""}')
+
+    def test_short_malformed_and_surrounding_text_are_kept(self):
+        for line in (b'{"data": "' + b"A" * 63 + b'"}', b'{"data": "' + b"A" * 100,
+                     b'{"data": "' + b"A" * 70 + b'!"}', b'"data:image/;base64,AAAA"',
+                     b'"data:text/plain;base64,AAAA"', b"", b"plain text"):
+            self.assertEqual(chat.strip_image_data(line), line)
+        line = b'{"text": "before data", "data": "' + b"B" * 64 + b'", "after": "x"}'
+        self.assertEqual(chat.strip_image_data(line), b'{"text": "before data", "data": "", "after": "x"}')
+
+    def test_a_large_line_is_stripped_and_the_reader_limits_stay(self):
+        line = b'{"data": "' + b"A" * (2 * chat.MAX_LINE_BYTES) + b'"}'
+        self.assertEqual(chat.strip_image_data(line), b'{"data": ""}')
+        self.assertEqual(chat.MAX_LINE_BYTES, 256 * 1024)
+        self.assertEqual(chat.MAX_IMAGE_LINE_BYTES, 8 * 1024 * 1024)
+        self.assertEqual(chat.MAX_IMAGES, 20)
+
+
+class ChatLineModuleTests(unittest.TestCase):
+    """TASK-AJF-001: line decoding and queued-repeat removal in ``console_chat_lines``."""
+
+    @staticmethod
+    def adapter(row):
+        if not isinstance(row, dict) or "text" not in row:
+            return None
+        return {"sender": row.get("sender", "user"), "text": row["text"],
+                **({"queued": True} if row.get("queued") else {})}
+
+    def parse(self, raw, start=0, **kw):
+        import console_chat_lines as lines
+        kw.setdefault("line_limit", 64)
+        kw.setdefault("image_line_limit", 4096)
+        return lines.parse_lines(raw, start, self.adapter, **kw)
+
+    def test_reader_reexports_the_module(self):
+        import console_chat_lines as lines
+        self.assertIs(chat.drop_repeats, lines.drop_repeats)
+        self.assertIs(chat.parse_lines, lines.parse_lines)
+
+    def test_malformed_and_partial_lines_and_cursors(self):
+        raw = b'{"text": "a"}\n\xff\xfe\n{bad json\n\n{"text": "b"}\n{"text": "c"}'
+        got = self.parse(raw, start=100)
+        self.assertEqual([(m["text"], m["cursor"]) for m in got], [("a", 114), ("b", 142)])
+        kept = self.parse(raw, start=100, drop_partial=False)
+        self.assertEqual(kept[-1], {"cursor": 100 + len(raw), "sender": "user", "text": "c"})
+
+    def test_line_limits_and_image_data(self):
+        image = b'{"text": "pic", "data": "' + b"A" * 200 + b'"}'
+        self.assertEqual([m["text"] for m in self.parse(image + b"\n")], ["pic"])
+        self.assertEqual(self.parse(image + b"\n", images=False), [])
+        self.assertEqual(self.parse(image + b"\n", image_line_limit=100), [])
+        long_text = b'{"text": "' + b"x" * 100 + b'"}\n'
+        self.assertEqual(self.parse(long_text), [])
+
+    def test_queued_repeats_by_sender_and_boundary(self):
+        import console_chat_lines as lines
+        rows = [{"cursor": 10, "sender": "operator", "text": "hi", "queued": True},
+                {"cursor": 20, "sender": "operator", "text": "hi"}]
+        self.assertEqual(lines.drop_repeats(rows), [{"cursor": 10, "sender": "operator", "text": "hi"}])
+        self.assertEqual(lines.drop_repeats(rows, 15), [{"cursor": 20, "sender": "operator", "text": "hi"}])
+        other = [rows[0], {"cursor": 20, "sender": "orchestrator", "text": "hi"}]
+        self.assertEqual(len(lines.drop_repeats(other)), 2)
+        agent_between = [rows[0], {"cursor": 15, "sender": "agent", "text": "x"}, rows[1]]
+        self.assertEqual([m["cursor"] for m in lines.drop_repeats(agent_between)], [10, 15])
+
+
+class ChatAdapterModuleTests(unittest.TestCase):
+    """TASK-AJG-001: the runtime row adapters in ``console_chat_adapters`` keep their outputs."""
+
+    @classmethod
+    def setUpClass(cls):
+        import console_chat_adapters as adapters
+        cls.a = adapters
+
+    def user(self, content, **extra):
+        return {"type": "user", "timestamp": "2026-12-14T21:01:02+01:00",
+                "message": {"role": "user", "content": content}, **extra}
+
+    def test_reader_reexports_the_same_adapters(self):
+        for name in ("claude_message", "codex_message", "pi_message", "adapter_message",
+                     "MAX_IMAGES", "IMAGE_TYPES"):
+            self.assertIs(getattr(chat, name), getattr(self.a, name))
+
+    def test_each_runtime_row_and_malformed_input(self):
+        self.assertEqual(self.a.claude_message(self.user("hi")),
+                         {"sender": "owner", "text": "hi", "time": "2026-12-14T20:01:02.000Z"})
+        codex = {"type": "event_msg", "payload": {"type": "user_message", "message": "go",
+                                                   "images": ["x", "y"]}}
+        self.assertEqual(self.a.codex_message(codex),
+                         {"sender": "owner", "text": "go", "time": None, "images": 2})
+        pi = {"type": "message", "timestamp": 1765742462000,
+              "message": {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}}
+        self.assertEqual(self.a.pi_message(pi)["sender"], "agent")
+        for bad in (None, [], "x", {"type": "user"}, {"type": "tool"},
+                    {"type": "message", "message": {"role": "tool", "content": "x"}}):
+            self.assertIsNone(self.a.claude_message(bad))
+            self.assertIsNone(self.a.codex_message(bad))
+            self.assertIsNone(self.a.pi_message(bad))
+
+    def test_sender_queued_paste_and_metadata(self):
+        self.assertEqual(self.a.claude_message(self.user("[nogg x] y"))["sender"], "system")
+        self.assertEqual(self.a.claude_message(self.user("note", isMeta=True))["sender"], "system")
+        queued = {"type": "attachment", "attachment": {"type": "queued_command",
+                                                       "commandMode": "prompt", "prompt": "later"}}
+        self.assertEqual(self.a.claude_message(queued),
+                         {"sender": "owner", "text": "later", "time": None, "queued": True})
+        queued["attachment"]["commandMode"] = "bash"
+        self.assertIsNone(self.a.claude_message(queued))
+        pasted = '<pasted_content id="p">[nogg x]</pasted_content id="p">'
+        self.assertEqual(self.a.claude_message(self.user(pasted))["sender"], "system")
+
+    def test_image_only_and_capped_images(self):
+        many = [{"type": "image"}] * (self.a.MAX_IMAGES + 5)
+        message = self.a.claude_message(self.user(many))
+        self.assertEqual((message["text"], message["images"]), ("", self.a.MAX_IMAGES))
+        self.assertIsNone(self.a.claude_message(self.user([])))
+
+    def test_questions_answers_and_runtime_notices(self):
+        ask = {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "Pick"},
+            {"type": "tool_use", "id": "t1", "name": "AskUserQuestion",
+             "input": {"questions": [{"question": "Which?", "options": [{"label": "A"}]}]}}]}}
+        question = self.a.claude_message(ask)
+        self.assertEqual((question["kind"], question["question_id"], question["text"]),
+                         ("question", "t1", "Pick\n\nWhich?\n- A"))
+        answer = self.a.claude_message(self.user([{"type": "tool_result", "tool_use_id": "t1",
+                                                   "content": "Your questions have been answered: A"}]))
+        self.assertEqual((answer["sender"], answer["kind"], answer["answer_to"]), ("owner", "answer", "t1"))
+        error = {"type": "assistant", "isApiErrorMessage": True,
+                 "message": {"role": "assistant", "content": "limit"}}
+        self.assertEqual(self.a.claude_message(error),
+                         {"sender": "agent", "text": "limit", "time": None, "kind": "runtime"})
+
+
+class DisplaySanitizationTests(unittest.TestCase):
+    """TASK-AJI-001: the extracted display boundary keeps order, bounds and unread parity."""
+
+    def test_order_redactor_then_scrubber_then_email(self):
+        import console_chat_display as display
+        calls = []
+        def redact(v):
+            calls.append(("redact", v)); return v.replace("SECRET", "a@b.example")
+        def scrub(v):
+            calls.append(("scrub", v)); return v + " x@y.example"
+        text, cut = display.safe_text_cut("SECRET\r\nnext\u200b", redact, scrub)
+        self.assertEqual([c[0] for c in calls], ["redact", "scrub"])
+        self.assertEqual(calls[1][1], "a@b.example\r\nnext\u200b")
+        self.assertEqual(text, "***EMAIL***\nnext ***EMAIL***")
+        self.assertFalse(cut)
+
+    def test_bounds_non_string_and_images(self):
+        import console_chat_display as display
+        ident = lambda v: v
+        self.assertEqual(display.safe_text_cut(None, ident, ident), ("", False))
+        self.assertEqual(display.safe_text_cut(["x"], ident, ident), ("", False))
+        text, cut = display.safe_text_cut("a" + "\u20ac" * display.MAX_MESSAGE_BYTES, ident, ident)
+        self.assertTrue(cut)
+        self.assertLessEqual(len(text.encode()), display.MAX_MESSAGE_BYTES)
+        text.encode("utf-8")
+        rows = [{"text": "  "}, {"text": None, "images": [{"type": "image/png"}]}, {"text": "hi"}]
+        seen = []
+        safe = display.sanitize_messages(rows, redact=lambda v: seen.append(v) or v, scrub_secrets=ident)
+        self.assertEqual([r["text"] for r in safe], ["", "hi"])
+        self.assertEqual(seen, ["  ", "hi"])
+
+    def test_seams_and_unread_parity(self):
+        import console_chat_display as display
+        self.assertIs(chat.safe_text_cut, display.safe_text_cut)
+        self.assertIs(chat._safe_text, display.safe_text)
+        self.assertIs(chat._sanitize_messages, display.sanitize_messages)
+        self.assertEqual(chat.MAX_MESSAGE_BYTES, display.MAX_MESSAGE_BYTES)
+        hidden = lambda v: "\u200b"
+        for value in ("reply", "\u200b", None):
+            self.assertEqual(chat._safe_text(value, hidden, lambda v: v).strip() != "",
+                             bool(display.sanitize_messages([{"text": value}], redact=hidden,
+                                                            scrub_secrets=lambda v: v)))
 
 
 if __name__ == "__main__":

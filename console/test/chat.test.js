@@ -1840,14 +1840,14 @@ test('TASK-AIL-005, TASK-COS-001: a refused send gives the exact text back witho
   } finally { delete globalThis.localStorage; delete globalThis.sessionStorage; }
 });
 
-test('TASK-AIL-005: each guide link names and opens its page as the phone bar or the drawer does', async () => {
+test('TASK-AIL-005: each guide link names and opens its page as the rail or the segment row does', async () => {
   const { GUIDE_STEPS, guideNodes } = await import('../web/onboarding.js');
-  const { BOTTOM_BAR, SECTIONS } = await import('../web/router.js');
+  const { SECTIONS, WORK_SEGMENTS } = await import('../web/router.js');
   const links = findAll(guideNodes({ onHide: () => {} }), (n) => n.tag === 'a').map((a) => [textOf(a), a.getAttribute('href')]);
-  const bar = (id) => BOTTOM_BAR.find((e) => e.id === id).href;
+  const segment = (id) => WORK_SEGMENTS.find((e) => e.id === id).href;
   assert.deepEqual(links, [
-    ['Neue Idee', '#/planner/new'], ['Ideen öffnen', bar('ideas')], ['Arbeit öffnen', bar('work')],
-    ['Agenten öffnen', SECTIONS.find((e) => e.id === 'agents').href], ['Wartet auf dich öffnen', bar('attention')]]);
+    ['Neue Idee', '#/planner/new'], ['Ideen öffnen', segment('ideas')], ['Aufgaben öffnen', segment('tasks')],
+    ['Agenten öffnen', segment('agents')], ['Wartet auf dich öffnen', SECTIONS.find((e) => e.id === 'attention').href]]);
   assert.equal(GUIDE_STEPS.at(-1).href, '#/cockpit', 'the acceptance link opens the waiting list');
 });
 
@@ -3994,4 +3994,26 @@ test('chat status module: same exports, transitions, repeats, questions, encoded
   assert.equal(working.state, null, 'an open question keeps its own line');
   working.update(null, 'Pi');
   assert.equal(working.node.children.length, 0, 'a missing session shows nothing');
+});
+
+// console-chat-first-stage-1 TASK-CFS-001: Chat is the first destination; its two addresses land on
+// the orchestrator conversation, and that conversation offers its composer.
+test('#/ and #/chat open the orchestrator conversation with its composer', async () => {
+  for (const hash of ['#/', '#/chat']) {
+    assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+    const landing = await renderChat(null, (path) => (path === '/api/v1/sessions'
+      ? chatOk({ groups: { orchestrator: [{ name: 'nogg-orchestrator-x', role: 'orchestrator', started_at: '2026-12-18T08:00:00Z' }] } })
+      : chatOk(chatSnapshot)), { location: { protocol: 'http:', hostname: '127.0.0.1', hash } });
+    try {
+      assert.equal(globalThis.window.location.hash, '#/chat/nogg-orchestrator-x', `${hash} opens the orchestrator conversation`);
+    } finally {
+      landing.restore();
+    }
+  }
+  const run = await renderChat('nogg-orchestrator-x', () => chatOk(chatSnapshot));
+  try {
+    assert.equal(findAll(run.container, (n) => n.tag === 'textarea').length, 1, 'the conversation shows its composer');
+  } finally {
+    run.restore();
+  }
 });

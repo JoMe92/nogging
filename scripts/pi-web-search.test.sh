@@ -202,7 +202,7 @@ console.log('local-planning');
 const auth = createAuth({ stateDir });
 // The Console's session list, as `nogg api sessions` would report this one live Pi planner.
 const sessionsSource = { current: async () => ({ data: { groups: { planning: [{ name: 'sf-plan-e2e', role: 'planning', harness: 'pi', state: 'running' }] } } }) };
-const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, auth, sessionsSource } });
+const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck: auth, deps: { stateDir, root: stateDir, auth, sessionsSource } });
 const { port } = await server.listen();
 await until(() => existsSync(consoleSocket), 'the Console approval socket');
 const http = (method, path, { cookie, csrf, body } = {}) => new Promise((resolve, reject) => {
@@ -215,8 +215,12 @@ const http = (method, path, { cookie, csrf, body } = {}) => new Promise((resolve
   req.on('error', reject); req.end(body ? JSON.stringify(body) : undefined);
 });
 const { code } = createLoginCode(stateDir);
-const cookie = (await http('POST', '/api/v1/login', { body: { code } })).headers['set-cookie'][0].split(';')[0];
-const csrf = (await http('GET', '/api/v1/csrf', { cookie })).json.token;
+const login = (await http('POST', '/api/v1/login', { body: { code } })).headers['set-cookie'][0].split(';')[0];
+const csrf = (await http('GET', '/api/v1/csrf', { cookie: login })).json.token;
+// A decision needs an enrolled owner device (TASK-CFS-004): enrol this browser.
+const enrolled = await http('POST', '/api/v1/planner/owner/enrol', { cookie: login, csrf, body: { label: 'e2e' } });
+assert.equal(enrolled.status, 201);
+const cookie = `${login}; ${enrolled.headers['set-cookie'][0].split(';')[0]}`;
 const pending = async () => (await http('GET', '/api/v1/pi-search', { cookie })).json.requests;
 
 // Direct same-UID callers: neither socket can approve, and nothing grant-shaped appears.
@@ -236,8 +240,9 @@ const [shown] = await pending();
 assert.equal(shown.session, 'sf-plan-e2e');
 assert.doesNotMatch(shown.query, /do-not-send/, 'the Console shows the scrubbed query');
 assert.equal(readFileSync(calls, 'utf8'), '', 'no provider request before approval');
-assert.equal((await http('POST', `/api/v1/pi-search/${shown.id}/approve`, { cookie, body: { session: shown.session, query: shown.query } })).status, 403);
-assert.equal((await http('POST', `/api/v1/pi-search/${shown.id}/approve`, { cookie, csrf, body: { session: shown.session, query: shown.query } })).status, 200);
+assert.equal((await http('POST', `/api/v1/planner/pi-search/${shown.id}/approve`, { cookie, body: { session: shown.session, query: shown.query } })).status, 403);
+assert.equal((await http('POST', `/api/v1/planner/pi-search/${shown.id}/approve`, { cookie: login, csrf, body: { session: shown.session, query: shown.query } })).status, 403, 'a login without an owner device decides nothing');
+assert.equal((await http('POST', `/api/v1/planner/pi-search/${shown.id}/approve`, { cookie, csrf, body: { session: shown.session, query: shown.query } })).status, 200);
 const result = await running;
 assert.equal(readFileSync(calls, 'utf8'), `${shown.query}\n`);
 assert.equal(result.details.citations.length, 5);
@@ -252,7 +257,7 @@ console.log('approved-results');
 const declined = search('second query');
 await until(async () => (await pending()).length === 1, 'the second request');
 const [second] = await pending();
-await http('POST', `/api/v1/pi-search/${second.id}/decline`, { cookie, csrf, body: {} });
+await http('POST', `/api/v1/planner/pi-search/${second.id}/decline`, { cookie, csrf, body: {} });
 await assert.rejects(declined, /declined/);
 assert.equal(readFileSync(calls, 'utf8').split('\n').filter(Boolean).length, 1);
 

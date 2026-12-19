@@ -22,32 +22,38 @@ from pathlib import Path
 from typing import Any, Callable
 
 import console_chat_questions as cq
+# TASK-AJG-001: the runtime row adapters live in their own module; re-exported here.
+from console_chat_adapters import (IMAGE_TYPES, MAX_IMAGES, _claude_answer, _claude_queued,
+                                   _content_text, _image_count, _with_images, adapter_message,
+                                   claude_message, codex_message, pi_message)
 import console_chat_send as cs
+# TASK-AJD-001: inline-image data removal lives in its own module; re-exported here.
+from console_chat_images import strip_image_data
+# TASK-AJF-001: line decoding and queued-repeat removal live in their own module; re-exported here.
+from console_chat_lines import drop_repeats, parse_lines
+# TASK-AJE-001: the sender and paste classification lives in its own module; re-exported here.
+from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIXES, _PASTE_OPEN,
+                                 _PASTE_TAG, _only_harness_tags, _shown, paste_sender,
+                                 unwrap_pastes, user_sender)
 # TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
 from console_chat_time import source_time
+import console_chat_unread as cu
 import console_receipts as store
-import hidden_chars
+# TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
+from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
+from console_chat_display import safe_text as _safe_text, sanitize_messages as _sanitize_messages
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
 from console_chat_send import IDENTITY_FIELD, SESSION_NAME
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
-EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_SNAPSHOT_MESSAGES = 100
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 MAX_GAP_BYTES = 256 * 1024
-MAX_MESSAGE_BYTES = 12 * 1024
 MAX_LINE_BYTES = 256 * 1024
 # TASK-CX5-004 (console-chat-ux-5 Decision 4): a line made large by inline images is read whole up
 # to this bound, and its image data is dropped before parsing; the rest must fit MAX_LINE_BYTES.
 MAX_IMAGE_LINE_BYTES = 8 * 1024 * 1024
-MAX_IMAGES = 20
 LINE_START_CHUNK_BYTES = 64 * 1024
-IMAGE_TYPES = frozenset({"image", "input_image"})
-# The inline data of an image block: a base64 ``data`` value (Claude ``source.data``, Pi ``data``)
-# or a ``data:image/…;base64,`` URL (Codex ``image_url`` and ``images``). Each pattern is one
-# run of one class or an escaped slash, which never overlap, so the scan is linear in the line.
-_IMAGE_DATA = re.compile(rb'("data"\s*:\s*)"(?:[A-Za-z0-9+/=]|\\/){64,}"')
-_IMAGE_URL = re.compile(rb'"data:image/[A-Za-z0-9.+-]{1,40};base64,(?:[A-Za-z0-9+/=]|\\/)*"')
 MAX_CODEX_FILES = 2000
 # History pages toward older messages (``before``): at most this many messages per page, read
 # backwards in bounded chunks with a total scan budget per request; ``older`` names where to resume.
@@ -118,207 +124,6 @@ def _read_at(path: Path, start: int, length: int) -> bytes:
         os.close(fd)
 
 
-def _content_text(content: Any) -> str:
-    if isinstance(content, str):
-        return content
-    if not isinstance(content, list):
-        return ""
-    parts = []
-    for item in content:
-        if (isinstance(item, dict) and item.get("type") in {"text", "input_text", "output_text"}
-                and isinstance(item.get("text"), str)):
-            parts.append(item["text"])
-    return "\n".join(parts)
-
-
-def strip_image_data(line: bytes) -> bytes:
-    """The line without the inline data of its image blocks, by one linear scan."""
-    return _IMAGE_URL.sub(b'"data:image/x;base64,"', _IMAGE_DATA.sub(rb'\1""', line))
-
-
-def _image_count(content: Any, extra: Any = None) -> int:
-    count = 0
-    if isinstance(content, list):
-        count = sum(1 for item in content if isinstance(item, dict) and item.get("type") in IMAGE_TYPES)
-    if isinstance(extra, list):
-        count += len(extra)
-    return min(count, MAX_IMAGES)
-
-
-def _with_images(message: dict | None, count: int) -> dict | None:
-    if message is not None and count > 0:
-        message["images"] = count
-    return message
-
-
-def safe_text_cut(value: Any, redact: Callable[[str], str],
-                  scrub_secrets: Callable[[str], str]) -> tuple[str, bool]:
-    """The display text and whether it was cut at the ``MAX_MESSAGE_BYTES`` bound (TASK-CX5-004)."""
-    if not isinstance(value, str):
-        return "", False
-    # Secret patterns see a bounded input, then the final display text is bounded by UTF-8 bytes.
-    cut = len(value) > MAX_MESSAGE_BYTES * 4
-    text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
-    text = EMAIL.sub("***EMAIL***", text)
-    # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
-    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
-    encoded = text.encode("utf-8")
-    if len(encoded) > MAX_MESSAGE_BYTES:
-        cut, encoded = True, encoded[:MAX_MESSAGE_BYTES]
-    return encoded.decode("utf-8", errors="ignore"), cut
-
-
-def _safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> str:
-    return safe_text_cut(value, redact, scrub_secrets)[0]
-
-
-# TASK-CPX-003 (design Decision 3): a user-role row is shown as the owner unless it has one of these
-# exact machine-made shapes. The shown sender is a trust signal: an assistant row is never
-# reclassified, and only the shapes below move a user row to ``system``.
-_HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>")
-_INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
-
-
-# Blank-rendering characters outside the hidden-character categories: Hangul fillers, the Braille
-# blank, the combining grapheme joiner, the Khmer inherent vowels and the (Mongolian free) variation
-# selectors. Removed for the sender decision only.
-_BLANK_LOOKING = re.compile("[\u115f\u1160\u3164\uffa0\u2800\u034f\u17b4\u17b5\u180b-\u180d\u180f\ufe00-\ufe0f\U000e0100-\U000e01ef]")
-
-
-def _shown(text: str) -> str:
-    """TASK-CX5-001 (design Decision 1): the text as the reader sees it, for the sender rule only.
-
-    Hidden characters (the one rule of ``hidden_chars``) are removed, keeping line feeds and tabs as
-    the display does, so a character the reader cannot see cannot move a row to the owner."""
-    text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
-    return _BLANK_LOOKING.sub("", text)
-
-
-def user_sender(text: str, *, machine_flag: bool = False) -> str:
-    """``system`` for a machine-made user-role row, otherwise ``owner``.
-
-    Machine-made: the runtime flagged it (meta or compaction summary), it starts with a Nogging
-    delivery (``[nogg ``) or an injected instruction block, or its text is only harness tags."""
-    if machine_flag:
-        return "system"
-    text = _shown(text)
-    lead = text.lstrip()
-    if lead.startswith(_INJECTED_PREFIXES):
-        return "system"
-    return "system" if _only_harness_tags(text) else "owner"
-
-
-def _only_harness_tags(text: str) -> bool:
-    """True when the text is one or more closed harness tags with only blanks between.
-
-    A forward scan (TASK-AIJ-001): each position is visited a bounded number of times, so the time
-    grows with the length, unlike a lazy dot-all pattern retried at every opener."""
-    pos, end, seen = 0, len(text), False
-    while True:
-        while pos < end and text[pos].isspace():
-            pos += 1
-        if pos == end:
-            return seen
-        opener = _HARNESS_OPEN.match(text, pos)
-        if opener is None:
-            return False
-        close = text.find(f"</{opener.group(1)}>", opener.end())
-        if close < 0:
-            return False
-        pos, seen = close + len(opener.group(1)) + 3, True
-
-
-# TASK-CX4-001 (design Decision 1): Claude Code records a pasted input inside a paste wrapper. A text
-# holding complete wrappers has each replaced by its content before the sender rule; an unmatched or
-# malformed wrapper stays text. Only the Claude adapter applies it.
-_PASTE_OPEN = re.compile(r'<pasted_content id="([A-Za-z0-9_-]{1,64})">')
-
-
-def unwrap_pastes(text: str) -> str:
-    """Replace each complete paste wrapper by its content; leave the text unchanged otherwise."""
-    if "<pasted_content " not in text:
-        return text
-    parts, pos = [], 0
-    while True:
-        opener = _PASTE_OPEN.search(text, pos)
-        if opener is None:
-            break
-        closer = f'</pasted_content id="{opener.group(1)}">'
-        close = text.find(closer, opener.end())
-        if close < 0:
-            return text
-        inner = text[opener.end():close]
-        if "<pasted_content " in inner or "</pasted_content " in inner:
-            return text  # A nested or crossed wrapper is malformed: keep the text as it is.
-        parts.append(text[pos:opener.start()])
-        parts.append(inner.strip("\n"))
-        pos = close + len(closer)
-    if not parts:
-        return text
-    rest = text[pos:]
-    if any("pasted_content " in part for part in parts[0::2] + [rest]):
-        return text  # A stray or unrecognised tag outside the wrappers is malformed.
-    parts.append(rest)
-    return "".join(parts).strip()
-
-
-_PASTE_TAG = re.compile(r"</?pasted_content\b[^<>]{0,128}>")
-
-
-def paste_sender(text: str, *, machine_flag: bool = False) -> str:
-    """The sender rule for a Claude user text after ``unwrap_pastes``.
-
-    A malformed wrapper stays as text, but its leading paste tags never decide the sender: they are
-    skipped first (one forward scan), and a leading paste tag that does not parse makes the row
-    ``system``, so a text led by a wrapper fails closed instead of defaulting to the owner."""
-    text = _shown(text)
-    pos, end = 0, len(text)
-    while True:
-        while pos < end and text[pos].isspace():
-            pos += 1
-        tag = _PASTE_TAG.match(text, pos)
-        if tag is None:
-            break
-        pos = tag.end()
-    if text.startswith(("<pasted_content", "</pasted_content"), pos):
-        return "system"
-    return user_sender(text[pos:], machine_flag=machine_flag)
-
-
-def adapter_message(role: str, text: str, images: int, time: str | None, *,
-                    machine_flag: bool = False, paste: bool = False) -> dict | None:
-    """TASK-CCA-002 (design Decision 2): the one sender entry point of every adapter.
-
-    Returns ``None`` for an empty row, the agent for an assistant row and the sender rule's answer
-    for a user row. ``paste`` skips leading paste tags (Claude only); Codex and Pi do not."""
-    if not _shown(text).strip() and not images:
-        return None
-    if role != "user":
-        sender = "agent"
-    elif paste:
-        sender = paste_sender(text, machine_flag=machine_flag)
-    else:
-        sender = user_sender(text, machine_flag=machine_flag)
-    return _with_images({"sender": sender, "text": text, "time": time}, images)
-
-
-def _claude_queued(row: dict) -> dict | None:
-    """TASK-CX3-001 (design Decision 1): a prompt the runtime queued during a turn is a user-role row.
-
-    Only the prompt mode counts; a queued slash command or shell escape is not a message. The text
-    passes the same sender rule as every user row, so a delivery or harness tag stays ``system``."""
-    attachment = row.get("attachment")
-    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
-        return None
-    if attachment.get("commandMode") != "prompt":
-        return None
-    text = unwrap_pastes(_content_text(attachment.get("prompt")))
-    result = adapter_message("user", text, 0, source_time(row.get("timestamp")), paste=True)
-    if result is not None:
-        result["queued"] = True
-    return result
-
-
 # TASK-CX3-003 (design Decision 3): a runtime question dialog. TASK-AJB-001: its formatting,
 # validation and pairing live in console_chat_questions; these names keep the existing seams.
 QUESTION_TOOL = cq.QUESTION_TOOL
@@ -333,75 +138,6 @@ _short = cq.short
 _question_text = cq.question_text
 _claude_question = cq.claude_question
 pair_questions = cq.pair_questions
-
-
-def _claude_answer(content: Any) -> dict | None:
-    """The tool result that answers a question, read with this module's text and visibility rules."""
-    return cq.claude_answer(content, content_text=_content_text, shown=_shown)
-
-
-def claude_message(row: Any) -> dict | None:
-    if not isinstance(row, dict):
-        return None
-    if row.get("type") == "attachment":
-        return _claude_queued(row)
-    if row.get("type") not in ("user", "assistant"):
-        return None  # TASK-CX4-001: only conversation rows; an api-request-blob copy yields nothing.
-    message = row.get("message") if isinstance(row.get("message"), dict) else {}
-    role = message.get("role") or row.get("type")
-    if role not in ("user", "assistant"):
-        return None
-    content = message.get("content", row.get("content"))
-    time = source_time(row.get("timestamp"))
-    if role == "assistant":
-        question = _claude_question(content)
-        if question:
-            said = _content_text(content).strip()
-            text = (said + "\n\n" if said else "") + question["text"]
-            return {"sender": "agent", "text": text, "time": time, "kind": "question",
-                    "question_id": question["question_id"]}
-    elif not (row.get("isMeta") is True or row.get("isCompactSummary") is True):
-        answer = _claude_answer(content)
-        said = answer and adapter_message("user", answer["text"], 0, time)
-        if said and said["sender"] == "owner":
-            return {"sender": "owner", "text": answer["text"], "time": time, "kind": "answer",
-                    "answer_to": answer["answer_to"]}
-    text = _content_text(content)
-    if role == "user":
-        text = unwrap_pastes(text)
-    flagged = row.get("isMeta") is True or row.get("isCompactSummary") is True
-    result = adapter_message(role, text, _image_count(content), time, machine_flag=flagged, paste=True)
-    if result is not None and role == "assistant" and row.get("isApiErrorMessage") is True:
-        # TASK-CX5-002: Claude Code's own error (login expiry, usage limit) is a notice of the
-        # runtime, not the agent's reply. The sender stays the agent so it is still announced.
-        result["kind"] = "runtime"
-    return result
-
-
-def codex_message(row: Any) -> dict | None:
-    if not isinstance(row, dict):
-        return None
-    payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-    role = content = extra = None
-    if row.get("type") == "response_item" and payload.get("type") == "message":
-        role, content = payload.get("role"), payload.get("content")
-    elif row.get("type") == "event_msg" and payload.get("type") == "user_message":
-        role, content, extra = "user", payload.get("message"), payload.get("images")
-    if role not in ("user", "assistant"):
-        return None
-    return adapter_message(role, _content_text(content), _image_count(content, extra),
-                           source_time(row.get("timestamp")))
-
-
-def pi_message(row: Any) -> dict | None:
-    if not isinstance(row, dict) or row.get("type") != "message":
-        return None
-    message = row.get("message") if isinstance(row.get("message"), dict) else {}
-    role = message.get("role")
-    if role not in ("user", "assistant"):
-        return None
-    return adapter_message(role, _content_text(message.get("content")), _image_count(message.get("content")),
-                           source_time(row.get("timestamp"), message.get("timestamp")))
 
 
 def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
@@ -443,72 +179,10 @@ def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
            pair: bool = True, images: bool = True) -> list[dict]:
     """The messages of the complete lines in ``raw``; with ``images``, a line above the line bound
-    is parsed when it fits after its image data is dropped (TASK-CX5-004)."""
-    limit = MAX_IMAGE_LINE_BYTES if images else MAX_LINE_BYTES
-    result = []
-    offset = 0
-    while offset < len(raw):
-        newline = raw.find(b"\n", offset)
-        if newline < 0 and drop_partial:
-            break
-        end = len(raw) if newline < 0 else newline
-        line_end = len(raw) if newline < 0 else newline + 1
-        line = raw[offset:end]
-        absolute_end = start + line_end
-        offset = line_end
-        if not line or len(line) > limit:
-            continue
-        if len(line) > MAX_LINE_BYTES:
-            line = strip_image_data(line)
-            if len(line) > MAX_LINE_BYTES:
-                continue
-        try:
-            row = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        message = adapter(row)
-        if message:
-            result.append({"cursor": absolute_end, **message})
+    is parsed when it fits after its image data is dropped (TASK-CX5-004, TASK-AJF-001)."""
+    result = parse_lines(raw, start, adapter, line_limit=MAX_LINE_BYTES,
+                         image_line_limit=MAX_IMAGE_LINE_BYTES, drop_partial=drop_partial, images=images)
     return pair_questions(drop_repeats(result)) if pair else result
-
-
-def drop_repeats(messages: list[dict], *boundaries: int | None) -> list[dict]:
-    """TASK-CX3-001: a queued row and the user-role row that repeats it show once, at the queued cursor.
-
-    Only the next user-role row after queued rows with the same sender and text is a repeat, so no
-    sender can be swapped. A ``boundary`` splits what a newer read shows (above it) from what this or an
-    older read shows: a repeat above it with its queued row at or below shows, and the queued row is
-    the one left out."""
-    pending: list[int] = []
-    dropped: set[int] = set()
-    for index, message in enumerate(messages):
-        if message.get("queued"):
-            pending.append(index)
-        elif message["sender"] != "agent":
-            match = next((i for i in pending if (messages[i]["sender"], messages[i]["text"])
-                          == (message["sender"], message["text"])), None)
-            pending = []
-            if match is not None:
-                if any(b is not None and messages[match]["cursor"] <= b < message["cursor"] for b in boundaries):
-                    dropped.add(match)
-                else:
-                    dropped.add(index)
-    return [{key: value for key, value in message.items() if key != "queued"}
-            for index, message in enumerate(messages) if index not in dropped]
-
-
-def _sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
-                       scrub_secrets: Callable[[str], str]) -> list[dict]:
-    """Redact only messages selected for the bounded response, never the full parsed window."""
-    safe = []
-    for message in messages:
-        text, cut = safe_text_cut(message.get("text"), redact, scrub_secrets)
-        if text.strip() or message.get("images"):
-            item = {**message, "text": text}
-            if cut:
-                item["cut"] = True
-            safe.append(item)
-    return safe
 
 
 def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path | None:
@@ -818,51 +492,22 @@ def _resume(window: list[dict], older: int | None, cursor: int, identity: dict,
             "cursor": current, "floor": floor}
 
 
-# TASK-CX3-004 (console-chat-ux-3 Decision 4): where each conversation's newest agent message is,
-# for the unread marks outside the open conversation. Identity and a cursor only, never text.
-MAX_UNREAD_CONVERSATIONS = 12
-UNREAD_CHUNK_BYTES = 512 * 1024
-UNREAD_SCAN_BYTES = 1024 * 1024
-UNREAD_ROLE_ORDER = ("orchestrator", "planning", "lead")
-# The session list's terminal lifecycle (console_api.TERMINAL_LIFECYCLE), kept here without the import.
-UNREAD_TERMINAL_LIFECYCLE = frozenset({"stopped", "failed", "ended", "exited", "done", "completed", "killed"})
-
-
-def record_ended(record: dict) -> bool:
-    """TASK-CX4-003 (console-chat-ux-4 Decision 3): ended when the record has an end time or a
-    terminal lifecycle state, the session list's rule."""
-    return bool(record.get("ended_at")) or str(record.get("state") or "").lower() in UNREAD_TERMINAL_LIFECYCLE
+# TASK-CX3-004 (console-chat-ux-3 Decision 4): the unread marks live in console_chat_unread
+# (TASK-AJH-001); this reader supplies its transcript access and keeps the callable seams.
+MAX_UNREAD_CONVERSATIONS = cu.MAX_UNREAD_CONVERSATIONS
+UNREAD_CHUNK_BYTES = cu.UNREAD_CHUNK_BYTES
+UNREAD_SCAN_BYTES = cu.UNREAD_SCAN_BYTES
+UNREAD_ROLE_ORDER = cu.UNREAD_ROLE_ORDER
+UNREAD_TERMINAL_LIFECYCLE = cu.UNREAD_TERMINAL_LIFECYCLE
+record_ended = cu.record_ended
 
 
 def newest_agent_cursor(fd: int, size: int, adapter: Callable, *, redact: Callable[[str], str],
                         scrub_secrets: Callable[[str], str], chunk: int = UNREAD_CHUNK_BYTES,
                         budget: int = UNREAD_SCAN_BYTES) -> int | None:
-    """The cursor of the newest agent message that would show, read backwards within ``budget``.
-
-    ``0`` when the transcript has no agent message; ``None`` (unknown) when the budget ran out first,
-    or when a line longer than a chunk was skipped and nothing newer was found (it may be the reply).
-    Only complete lines count, as in a chat read, and a partial line is read again with the next chunk."""
-    end, scanned, skipped = size, 0, False
-    while end > 0:
-        if scanned >= budget:
-            return None
-        start = max(0, end - min(chunk, budget - scanned))
-        raw = _pread(fd, start, end - start)
-        scanned += end - start
-        if start > 0:
-            newline = raw.find(b"\n")
-            if newline < 0 or newline + 1 >= len(raw):
-                # No whole line in this chunk: the line is longer than a chunk and is skipped.
-                skipped = True
-                end = start
-                continue
-            start += newline + 1
-            raw = raw[newline + 1:]
-        for message in reversed(_lines(raw, start, adapter, pair=False, images=False)):
-            if message["sender"] == "agent" and _safe_text(message.get("text"), redact, scrub_secrets).strip():
-                return message["cursor"]
-        end = start
-    return None if skipped else 0
+    """See ``console_chat_unread.newest_agent_cursor``."""
+    return cu.newest_agent_cursor(fd, size, adapter, pread=_pread, lines=_lines, safe_text=_safe_text,
+                                  redact=redact, scrub_secrets=scrub_secrets, chunk=chunk, budget=budget)
 
 
 def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Callable[[str], str],
@@ -871,27 +516,10 @@ def unread_data(records: list[dict], *, home: Path, codex_home: Path, redact: Ca
     """For at most ``limit`` Orchestrator, Planning and Lead conversations (the selector's order:
     not ended first, then role, then newest start), each identity and its newest agent-message
     cursor, or ``unknown``."""
-    chosen = [record for record in records if eligible(record) and (record.get("role") or "lead") in CHAT_ROLES
-              and isinstance(record.get("name"), str) and SESSION_NAME.fullmatch(record["name"])]
-    chosen.sort(key=lambda record: str(record.get("started_at") or ""), reverse=True)
-    chosen.sort(key=lambda record: (record_ended(record), UNREAD_ROLE_ORDER.index(record.get("role") or "lead")))
-    conversations = []
-    for record in chosen[:max(0, limit)]:
-        agent = record.get("agent") or "claude"
-        identity = {"session": record["name"], "agent": agent, "role": record.get("role") or "lead",
-                    "conversation": cs.conversation_of(record)}
-        if not (isinstance(identity["conversation"], str) and PI_SESSION_ID.fullmatch(identity["conversation"])):
-            identity["conversation"] = None
-        newest = None
-        try:
-            path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
-            fd, size = _open(path)
-            try:
-                newest = newest_agent_cursor(fd, size, adapter, redact=redact, scrub_secrets=scrub_secrets,
-                                             chunk=chunk, budget=budget)
-            finally:
-                os.close(fd)
-        except (ChatUnavailable, OSError):
-            newest = None  # one unreadable transcript is unknown and never fails the whole read
-        conversations.append({"identity": identity, "newest": newest, "unknown": newest is None})
-    return {"conversations": conversations, "limit": limit, "left_out": max(0, len(chosen) - max(0, limit))}
+    deps = {"eligible": eligible, "chat_roles": CHAT_ROLES, "session_name": SESSION_NAME,
+            "conversation_pattern": PI_SESSION_ID, "conversation_of": cs.conversation_of,
+            "source": _source, "open": _open, "unavailable": ChatUnavailable}
+    return cu.unread_data(records, home=home, codex_home=codex_home, deps=deps, limit=limit,
+                          scan=lambda fd, size, adapter: newest_agent_cursor(
+                              fd, size, adapter, redact=redact, scrub_secrets=scrub_secrets,
+                              chunk=chunk, budget=budget))

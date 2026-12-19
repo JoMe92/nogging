@@ -6,7 +6,7 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console opens on a Cockpit that says what waits for you and how the system is doing, and
+The Console opens on Chat; Wartet auf dich says what waits for you and how the system is doing, and
 shows sessions, their output, how launches are routed, and every Bead as a ticket on a Board and
 a Roadmap; it cannot stop or type into anything. Its only writes are named, confirmed actions on
 tickets, which reach Nogging through `nogg ticket` with a single-use grant (Actions). From a
@@ -14,9 +14,9 @@ fresh install to a phone:
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
-2. The Console opens on the Cockpit: "Today" lists what needs you and the system's health, and
-   its sub-pages show delivery, discoveries, usage and release readiness, all read-only
-   (Cockpit, Usage).
+2. Wartet auf dich (`#/cockpit`) lists what needs you with one line on the system's health, and
+   Mehr › Lieferung & Verbrauch and Funde show delivery, usage, release readiness, health and
+   discoveries, all read-only (Cockpit, Usage).
 3. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
 4. To reach it from a phone, enable the service on `127.0.0.1`, configure
@@ -52,9 +52,9 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ### First steps
 
 While the project has no human ticket and the owner no draft, Chat and Ideen show a short guide:
-**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the phone bar or the
-More drawer does ("Ideen öffnen", "Arbeit öffnen", "Agenten öffnen", "Wartet auf dich öffnen"); the
-first opens the "Neue Idee" form. "Anleitung
+**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the rail or Arbeit's
+segment row does ("Ideen öffnen", "Aufgaben öffnen", "Agenten öffnen", "Wartet auf dich öffnen");
+the first opens the "Neue Idee" form. Mehr › Hilfe shows the same guide at all times. "Anleitung
 ausblenden" hides it in this browser (local storage); another browser still shows it until the first
 ticket or draft exists. Ideen also offers three starter ideas, each ending in its acceptance check
 ("Fertig, wenn: …"). A starter only fills the idea field; nothing is sent, and no draft or ticket is
@@ -143,7 +143,7 @@ The Console can be installed as an app. It serves a web app manifest
 and the brand mark as icon) and a service worker (`/sw.js`), both from the fixed static map. On a
 phone, open the Console over its HTTPS address (Tailscale Serve, below), then choose *Zum
 Startbildschirm hinzufügen* in the browser menu (Safari: Teilen, then *Zum Home-Bildschirm*); the
-Mehr drawer says the same. A plain-HTTP address other than loopback cannot install it, because a
+Mehr › Dieses Gerät says the same. A plain-HTTP address other than loopback cannot install it, because a
 browser registers a service worker only on a secure origin.
 
 The worker caches only the static shell files of the running build, under a cache named after the
@@ -154,91 +154,91 @@ The policy line gains only `manifest-src 'self'` and `worker-src 'self'` (see Se
 
 ## Navigation
 
-The desktop rail keeps its existing destinations and order. The phone's More drawer adds **Chat**
-(`#/`, `#/chat`, `#/chat/<name>`), **Devices** (`#/devices`) and **Design** (`#/design`). Chat opens the latest
-available recorded Orchestration Agent transcript through the authenticated read-only chat API; if
-none is recorded, it shows an empty state and starts nothing. A named chat link continues to select
-that transcript. **Ideen** (the Planner section, named Ideen at every width: `#/planner`,
-`#/planner/<id>`, `#/planner/new?q=`; see Planner) opens with the "Neue Idee" form and contains private drafts;
-device pairing and revocation are on Devices and retain the same owner checks and server routes.
-The existing **Overview** (`#/cockpit`, the waiting list Wartet auf dich), **Features**
-(`#/board`, `#/ticket/<id>`), **Queue and Roadmap** (`#/queue`, `#/roadmap`, `#/graph`, `#/graph/<id>`),
-**Agents** (`#/agents`, `#/overview`, `#/session/<name>`), **Delivery and usage** (the Cockpit pages
-`#/cockpit/delivery`, `discoveries`, `usage` and `release`), **Dashboard** (`#/dashboard`) and
-**Settings** (`#/settings/…`). Inbox and Reviews are no destinations of their own: `#/inbox`,
+The Console has four destinations at every width, in this order: **Chat**, **Wartet auf dich**,
+**Arbeit** and **Mehr** (console-chat-first-stage-1). No list repeats an entry, and each concept has
+one name: the attention page is *Wartet auf dich* ("Wartet" in the phone bar), the Board
+*Aufgaben*, delivery and usage *Lieferung & Verbrauch*, Queue, Roadmap and Automation
+*Reihenfolge*, discoveries *Funde* and the Planner list *Ideen*.
+
+Chat (`#/`, `#/chat`, `#/chat/<name>`) opens the latest available recorded Orchestration Agent
+transcript through the authenticated read-only chat API; if none is recorded, it shows an empty
+state and starts nothing. A named chat link continues to select that transcript. Wartet auf dich
+(`#/cockpit`) is the waiting list. Inbox and Reviews are no destinations of their own: `#/inbox`,
 `#/inbox/<kind>/<ref>` and `#/reviews` open Wartet auf dich with the matching row expanded and keep
-it current. Every address that worked before still works. A detail page keeps its parent selected: a ticket keeps
-Features current, a session keeps Agents current, a named chat keeps Chat current, Planner draft and
-new-idea links keep Ideen current, and Devices links keep More current. The parent is `aria-current="page"` on its own landing address and
-`aria-current="true"` anywhere deeper. Login and unknown addresses select no section. The theme
-control is in the navigation drawer.
+it current. Arbeit opens the Board and shows the segment row **Aufgaben · Ideen · Agenten** above
+the Board (`#/board`), the Ideen list (`#/planner`, its drafts and the `#/planner/new?q=` form; see
+Planner) and the Agents page (`#/agents`), so each is one tap from the others while Arbeit stays
+current. Mehr (`#/more`) is a page; see [Mehr](#mehr).
 
 | Width | Navigation |
 | --- | --- |
-| 1024 px and up | A rail of 216 px beside the page. The header's Menu button collapses and restores it. |
-| 768 to 1023 px | The same list as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing a section close it, and the focus goes back to the button. |
-| Below 768 px | A bottom bar of Chat, Wartet auf dich, Arbeit, Ideen and Mehr. Wartet auf dich opens `#/cockpit`; Arbeit opens Features and stays current for session, Queue and Roadmap details; Ideen opens `#/planner`. Mehr opens the drawer with Settings, Devices, Design, Delivery and usage, Dashboard, Queue and Roadmap and the other sections, plus the theme control. The five entries share 320 px (64 px each); a label wraps to two lines and every entry stays at least 44 px high, with no horizontal scroll. |
+| 1024 px and up | A rail of 216 px beside the page with Chat, Wartet auf dich, Arbeit and Mehr. The header's Menu button collapses and restores it. |
+| 768 to 1023 px | The same four entries as a drawer over the page; the Menu button opens it. Escape, the scrim, Close menu and choosing an entry close it, and the focus goes back to the button. |
+| Below 768 px | A bottom bar of Chat, Wartet, Arbeit and Mehr, with no Menu button. Mehr opens the Mehr page, not a drawer. The four entries share 320 px (80 px each); a label may wrap and every entry stays at least 44 px high, with no horizontal scroll. |
 
-The phone entries map to these destinations:
+Each address marks its parent entry current:
 
-| Phone entry | Opens | Also stays selected for |
+| Entry | Opens | Also stays current for |
 | --- | --- | --- |
-| Chat | `#/` or `#/chat` | `#/chat/<name>` recorded transcripts |
-| Wartet auf dich | `#/cockpit` | The waiting list, and the old `#/inbox`, `#/inbox/<kind>/<ref>` and `#/reviews` |
-| Arbeit | `#/board` (Features) | Tickets, Queue, Roadmap, Graph, Agents and session details |
-| Ideen | `#/planner` | `#/planner?archived=1`, `#/planner/<id>` drafts and the `#/planner/new?q=` new-idea form |
-| Mehr | Opens the navigation drawer | Design, Devices, Settings, Delivery and usage, Dashboard and other secondary pages |
+| Chat | `#/` | `#/chat`, `#/chat/<name>` |
+| Wartet auf dich (Wartet) | `#/cockpit` | `#/inbox`, `#/inbox/<kind>/<ref>`, `#/reviews` |
+| Arbeit | `#/board` | `#/ticket/…`, `#/plan/…`, `#/planner`, `#/planner/<id>`, `#/planner/new`, `#/agents`, `#/overview`, `#/session/<name>` |
+| Mehr | `#/more` | `#/more/delivery`, `#/more/usage`, `#/more/release`, `#/more/health`, `#/more/discoveries`, `#/queue`, `#/roadmap`, `#/automation`, `#/graph…`, `#/settings…`, `#/devices` |
+
+The six former Cockpit and Dashboard addresses redirect by replacing the address, so Back skips them:
+
+| Old address | Opens |
+| --- | --- |
+| `#/cockpit/delivery` | `#/more/delivery` |
+| `#/cockpit/usage` | `#/more/usage` |
+| `#/cockpit/release` | `#/more/release` |
+| `#/cockpit/discoveries` | `#/more/discoveries` |
+| `#/dashboard[?range=…&group=…]` | `#/more/delivery` with the same query |
+| `#/dashboard/usage[?range=…&group=…]` | `#/more/usage` with the same query |
+
+Any other `#/cockpit/<page>`, `#/dashboard/<page>` or `#/more/<page>` is "Nothing here".
+
+The parent is `aria-current="page"` on its own landing address and `aria-current="true"` anywhere
+deeper. Login, unknown addresses and the design reference page `#/design` select no entry; Design is
+in no navigation but still opens at its address. Every address that worked before still opens the
+same content. These are grouping changes in the existing shell, not parallel pages: the same hash
+router, view registrations, browser history and server endpoints serve each destination at every
+width.
+
+### Mehr
+
+`#/more` lists the rarely used pages in groups, each one tap away, and starts, wakes or sends
+nothing:
+
+- **Lieferung & Verbrauch**: one page with four tabs, Lieferung (`#/more/delivery`), Verbrauch (`#/more/usage`), Release (`#/more/release`) and Zustand (`#/more/health`); Lieferung and Verbrauch end with the Dashboard history under "Verlauf";
+- **Reihenfolge**: Warteschlange (`#/queue`), Roadmap, Automatik and Graph;
+- **Funde**: `#/more/discoveries`;
+- **Einstellungen** (`#/settings`) and **Geräte** (`#/devices`);
+- **Hilfe**: the five-step guide, always shown here, also once the project has tickets;
+- **Dieses Gerät**, collapsed: the theme control, the notification opt-in and the install hint.
+
+Every former navigation target except Design is one of the four entries, an Arbeit segment or one
+tap from Mehr.
 
 The Console is German first: `index.html` declares `lang="de"`, and every Console-owned label,
 message, empty state and refusal comes from the shared message table (`console/web/messages.js`),
 which holds a German entry for each English one. A missing German
 message falls back to English; user and repository content such as task titles, Bead names, pull
-request titles, transcript text and command output stays unchanged. The phone's waiting-list count
+request titles, transcript text and command output stays unchanged. No German text outside the
+collapsed "Im Terminal" detail of an empty or error state names a `nogg` command: an ended login
+says to fetch a new login link on the host, and the command itself is in that detail. The not-found
+page links to Chat with "Zum Chat". The phone's waiting-list count
 matches its visible rows. Dismissing or deferring a row is held for an enrolled owner on the host and
 on a device that is not enrolled in this browser (see the waiting list below); it does not
 acknowledge the item or write to a Bead. The Console's existing
 authentication, owner checks, confirmation, audit and read/write boundaries continue to govern every
 action. The mobile layout does not grant access or add an action.
 
-Direct links retain their parent destinations as follows:
-
-| Address | Drawer parent | Phone selection |
-| --- | --- | --- |
-| `#/chat/<name>` | Chat | Chat |
-| `#/session/<name>` | Agents | Arbeit |
-| `#/ticket/<id>` | Features | Arbeit |
-| `#/queue`, `#/roadmap`, `#/graph/<id>` | Queue and Roadmap | Arbeit |
-| `#/planner/<id>`, `#/planner/new` | Ideen | Ideen |
-| `#/devices` | Devices | More |
-| `#/settings/<page>` | Settings | More |
-
-The rail and drawer retain their descriptive desktop section names. The phone bar uses short task
-labels while keeping the same route targets, and deep links select their owning desktop section as
-well as the matching phone group. For example, a named transcript sets Chat to `aria-current="true"`;
-opening the Chat landing itself sets it to `aria-current="page"`. A session detail page belongs to
-Agents in the rail and Arbeit on a phone, while a device page belongs to Devices and More. This
-keeps browser Back and bookmarks on their existing URLs; navigation grouping does not rewrite a
-deep link except when opening the root Chat route selects the actual recorded transcript.
-At widths of 768 px and above the rail and drawer keep the original ten destinations in their
-original order; Chat, Design and Devices are hidden there. Below 768 px those destinations become
-available in More alongside the existing secondary pages. The tablet drawer keeps its existing
-focus order and does not send keyboard focus to a hidden phone-only link. The phone's More drawer
-does include the theme button, and its label stays synchronized with the desktop header control.
-These are visibility and grouping changes in the existing shell, not parallel pages: the same hash
-router, view registrations, browser history and server endpoints serve each destination at every
-screen size. A direct URL works even when its link is hidden at that width.
-
 Chat treats an explicit named route as authoritative: if that transcript is no longer available,
 the page reports the unavailable transcript instead of silently switching to another session. The
 root selector tries recorded Orchestration Agent entries newest first and stops at the first chat
 read that succeeds. A failed session-list read, an empty orchestrator list, or unavailable
 transcripts all end in a safe empty state; none of those cases start an agent or create a chat.
-
-Planner and Devices are separate routes with distinct navigation parents. `#/planner`,
-`#/planner/<id>` and `#/planner/new` keep Ideen selected in the desktop rail and in the phone bar.
-`#/devices` keeps Devices selected in the drawer and More selected in the phone bar. Existing
-Settings sub-pages keep Settings selected, and `#/design` now selects Design under More. These
-selection rules apply to bookmarks and links opened directly, not just clicks made from the drawer.
 
 Devices shows only active paired devices. Pairing offers the existing short-lived code flow and
 shows its expiry; the code remains one-use. Revocation always asks for confirmation before calling
@@ -552,7 +552,7 @@ consent covers only the current utterance, never a stored or earlier one.
 
 ## Devices
 
-`#/devices` is the device-management destination under More. Planner now contains private drafts
+`#/devices` is the device-management page, Geräte on Mehr. Planner now contains private drafts
 only. Devices uses the existing private Planner owner API and first checks whether this browser is
 enrolled. An unenrolled browser sees the existing enrol and pair choices; an enrolled browser sees
 the active devices, can request a one-use pairing code, and can revoke a device after confirmation.
@@ -563,9 +563,8 @@ their existing refusal responses, owner checks, audit records and server routes.
 ends that device's draft access immediately while leaving its Console login in place. These controls
 are reachable from Devices without moving or weakening the owner boundary.
 
-Design and Settings, along with Dashboard, Delivery and other secondary pages, stay
-available from More. The theme button shown in the phone drawer changes the same saved theme as the
-desktop header button; both controls stay in sync.
+Settings, the Dashboard, Delivery and the other rarely used pages are on Mehr; Design opens only at
+its address. The theme control is under Mehr › Dieses Gerät.
 
 Back returns to where the owner was. Each history entry remembers its scroll position and the link
 that was used to leave it: Back from a ticket or a session restores the list's position and puts the
@@ -637,13 +636,14 @@ The routes, all behind the login, the owner cookie and (for a change) the CSRF t
 
 ## Cockpit
 
-The Cockpit is the Console's owner overview: `#/cockpit` opens it, and it answers "does anything need me?". The root route `#/` opens Chat.
-The navigation is described under [Navigation](#navigation); the Overview section opens the Cockpit. The Cockpit has a submenu of its
-sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
-has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
+Wartet auf dich is the Console's attention page: `#/cockpit` opens it under the heading "Wartet auf
+dich", and it answers "does anything need me?". The root route `#/` opens Chat. It has no submenu:
+Delivery, Usage, Release, Health and the Dashboard history are the tabs of Mehr › Lieferung &
+Verbrauch, and Discoveries is Mehr › Funde (see [Navigation](#navigation) for the redirects of their
+old addresses). An address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
 Overview: `#/agents`, with `#/overview` still opening it; a session's "← Agents" link goes there.
 
-**Today** (`#/cockpit`) lists everything that waits for the Product Owner under "Needs you", act-now
+The page (`#/cockpit`, formerly "Today") lists everything that waits for the Product Owner under "Needs you", act-now
 items first and then watch items, oldest first, at most 100 with the total said in words. A row shows
 its level, a title that links to where it is handled (a session, a ticket, the Roadmap or the
 Cockpit), and how long it has been waiting. The kinds are:
@@ -688,7 +688,7 @@ shows the error and the command to try. Every string is shown as text, and a lin
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
 
-**Today** reads as the Overview: it separates what needs a decision, what is running, what can start
+**Wartet auf dich** reads as the Overview: it separates what needs a decision, what is running, what can start
 next and what finished. In order the page shows:
 
 - *Needs you*, the decisions above.
@@ -700,15 +700,16 @@ next and what finished. In order the page shows:
   change is planned"). The links open pages; nothing on the Overview starts work.
 - *Recent results*: the last merged pull requests from the delivery read, with the number of tasks
   closed in the last 7 days from the roadmap.
-- *Health*, below, and a *More detail* list that keeps the deep links to Delivery, Discoveries, Usage
-  and Release.
+- one *health row*: "System ok" when every health line is OK, otherwise the number of lines at
+  Watch, Act now or Unknown ("2 Hinweise ›"). It links to Mehr › Lieferung & Verbrauch › Zustand,
+  which holds the full health table below. There is no deep-link block.
 
 Each section has its own read and its own freshness line ("Roadmap read 1 min ago"). When a read
 fails, the section keeps the last good answer, dated and marked "the last refresh failed", and a source
 never read says so in words ("The health is not available", "Results are unknown") rather than showing
 an empty list. One failing source leaves the other sections and every link usable.
 
-Below "Needs you", **Today** has a *Health* panel that answers "is the system healthy?". It has one line
+**Zustand** (`#/more/health`), the fourth tab of Lieferung & Verbrauch, has the *Health* table that answers "is the system healthy?". It has one line
 per part, each with a level in words (OK, Watch, Act now, Unknown) and a sentence:
 
 | Line | What it says | Watch when |
@@ -725,11 +726,11 @@ counts are those of the Agents page for the same read, by the one session state 
 `ended`). The panel only reads: loops come through the reader of `nogg loop list --json`, the pause
 through that of `nogg pause --status --json`, the test slots through the one `nogg test` uses, and
 the nightly run from its state file; nothing it reads is changed, and it never fetches. The page asks
-the Console every 15 seconds while Today is open, and the Console reads `nogg api health` at most
+the Console every 15 seconds while Wartet auf dich or Zustand is open, and the Console reads `nogg api health` at most
 once every 15 seconds from one refresher shared by every browser. A failed read keeps the last good
 answer, marked stale with its age.
 
-**Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
+**Lieferung** (`#/more/delivery`) shows what is on its way into `develop`:
 
 - *Open pull requests* against `develop`, each with its check state as a chip with words (checks
   passing, failing, running, none, unknown; a draft says so), the branch, how long ago it changed
@@ -741,7 +742,7 @@ answer, marked stale with its age.
   long runs waited for a test slot, from the same records as `nogg test report`.
 - *Develop*: local `develop` against `origin/develop`, from local refs (no fetch).
 
-A failing pull request also appears under "Needs you" on Today, without anyone opening Delivery. All
+A failing pull request also appears under "Needs you" on Wartet auf dich, without anyone opening Delivery. All
 GitHub data comes through one `gh pr list` call and one `gh run list` call kept in a private cache
 for 60 seconds, however many browsers look; a missing or signed-out `gh` makes only the GitHub
 sections say so in words, and the test and develop sections still answer. The page asks the
@@ -749,7 +750,7 @@ Console once a minute while it is open. Titles and branch names are shown as tex
 link is followed only when it is a plain `https://` pull request link on the configured host, and the
 page has no control: it never merges, re-runs or comments.
 
-**Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
+**Funde** (`#/more/discoveries`) lists the discoveries that wait for the next planning
 session: the Beads with the `discovery` label that no planning session has acknowledged, the same
 ones `nogg discoveries` counts. They come in three groups, blocking first (the task cannot finish as
 specified), then open and in progress, then closed and awaiting planning review, oldest first inside
@@ -763,7 +764,7 @@ page says so in words rather than showing "0 wait". The page asks the Console ev
 the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
 browser.
 
-**Release** (`#/cockpit/release`) is a checklist for the operator or the Orchestration Agent who cuts a
+**Release** (`#/more/release`) is a checklist for the operator or the Orchestration Agent who cuts a
 release (`docs/releasing.md`). Each check has a level in words (passes, needs attention, failing or
 unknown) and the page says "N of M checks pass". The checks are: the commits on `develop` since the
 latest version tag, counted as features, fixes and other; whether the `[Unreleased]` section of the
@@ -778,8 +779,8 @@ shared by every browser; CI and sync come from the same cache as the Delivery pa
 
 ### Usage
 
-**Usage** (`#/cockpit/usage`) answers "how much of my quota is used, and where do the tokens go?".
-It is a part of the Cockpit and has its own entry in the submenu. It shows:
+**Verbrauch** (`#/more/usage`) answers "how much of my quota is used, and where do the tokens go?".
+It is a tab of Mehr › Lieferung & Verbrauch, and the Usage history follows under "Verlauf". It shows:
 
 - **Quota windows**, one card per harness (Claude, Codex, Pi, Antigravity): the 5-hour and the weekly
   window as a bar with the provider's own used share, the time until it resets and how long ago the
@@ -806,8 +807,10 @@ in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens ar
 
 The standalone dashboard server is retired. `nogg dashboard` refuses with exit 2 and points here;
 `nogg dashboard status` and `nogg dashboard service disable` remain available to inspect and end an
-older exposure. Start the Console with `nogg console`, then open Dashboard (`#/dashboard`) for the
-read-only Work history. Its range and grouping live in the address:
+older exposure. Start the Console with `nogg console`. The Dashboard is no page of its own any more:
+its read-only Work history is the "Verlauf" part of Mehr › Lieferung & Verbrauch › Lieferung
+(`#/more/delivery`), and its Usage history that of Verbrauch (`#/more/usage`); `#/dashboard` and
+`#/dashboard/usage` redirect there. Its range and grouping live in the address:
 `?range=30d|90d|all&group=day|week`. Changing a selector updates the address, so it can be bookmarked
 or shared. **Work** shows Beads by status (each status opens the Board filtered to that status and all
 kinds), project age, closed Beads over time and by change, and cycle and lead time. Cycle and lead
@@ -823,7 +826,7 @@ change Beads. The Work page also shows activity per UTC day or week: Beads creat
 commits, sessions started and test runs. Each series starts at its own first record; earlier dates are
 shown as gaps.
 
-**Usage history** (`#/dashboard/usage`) shows finished agent hours per UTC day or week, running
+**Usage history** (Verlauf on `#/more/usage`) shows finished agent hours per UTC day or week, running
 sessions, requested launch models and tiers per agent, and observed models from the usage store in a
 separate list. The always-on orchestrator's hours have their own line and do not inflate the agent
 hours. Session records are local to this host; the page gives the first record date, or says
@@ -834,8 +837,8 @@ to be outside the totals. There are no prices or quota shares on this page.
 The page also lists commits with Bead tokens and their production and test lines, counts commits
 without a token, and shows test runs, failures, total and median seconds per stage plus seconds per
 day. A stage with no run reads “No run”. A large Git history is counted in steps, with the counted
-and total commits shown while it continues. Links lead to the Cockpit's current Usage and Delivery
-pages; both pages link back to Usage history. See [`console-api.md`](console-api.md#insights) for the
+and total commits shown while it continues. Present and history share one tab, so no page links to
+the other in a circle. See [`console-api.md`](console-api.md#insights) for the
 read and cache contract.
 
 ## Inbox
@@ -896,15 +899,15 @@ Each page has one job, and no list or count is shown on two pages:
 
 | Page | Address | Its one job | It does not show |
 | --- | --- | --- | --- |
-| Cockpit | `#/`, `#/cockpit/…` | What needs you now, and the system's health | single sessions, configuration |
-| Dashboard | `#/dashboard` | Work history by status, age, closed count, cycle and lead time | live activity |
+| Wartet auf dich | `#/cockpit` | What needs you now, and one health row | single sessions, configuration |
+| Lieferung & Verbrauch | `#/more/delivery`, `usage`, `release`, `health` | Delivery, usage, release, the health table, and the Work and Usage history under Verlauf | single sessions |
 | Agents | `#/agents` (`#/overview` too) | Every session, live, grouped by role, with the session counts | configuration |
 | Board | `#/board` | Human tickets and their stages | execution Beads |
 | Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
 | Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
 
-The navigation is the seven sections described in [Navigation](#navigation).
+The navigation is the four destinations described in [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
 Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
@@ -1274,7 +1277,13 @@ It is not in the navigation and reads nothing. See [Console design system](conso
 
 ## Roadmap
 
-The Roadmap (`#/roadmap`) lists the changes of `openspec/changes/` that `nogg api roadmap`
+Queue, Roadmap and Automation are the three tabs of **Mehr › Reihenfolge**: each keeps its own
+address (`#/queue`, `#/roadmap`, `#/automation`), the page heading reads *Reihenfolge*, the open
+tab is marked current, and a **Graph** button beside the tabs opens `#/graph`. The tab row replaces
+the links the pages used to carry in their headings; no control was added, removed or changed by
+the move, and every control sends the same request and asks the same confirmation as before.
+
+The Roadmap (`#/roadmap`, the Roadmap tab of Reihenfolge) lists the changes of `openspec/changes/` that `nogg api roadmap`
 reports: the changes with open tasks first, the done ones after them. Each change shows its state,
 its progress as "2 of 5 tasks closed", the first sentence of its proposal's reason, the human
 tickets linked to it, and a task list that expands to each task's text, tier, size and its Bead
@@ -1378,7 +1387,7 @@ Repository text is shown as text like every other string.
 
 ## Queue
 
-The Queue (`#/queue`, the landing page of Queue and Roadmap) shows what really starts next. It reads
+The Queue (`#/queue`, the first tab of Mehr › Reihenfolge) shows what really starts next. It reads
 the `queue` section of `nogg api roadmap`, from the same refresher as the Roadmap, every 60 seconds
 while it is open. On top one **Next step** sentence names the next eligible change and, when an item
 ahead of it cannot start, why: "Next: beta (step 1), because alpha comes earlier but waits on gamma:
@@ -1418,7 +1427,7 @@ Board's rank stays cosmetic and is never read or written by the queue, and no pe
 
 ## Automation
 
-Automation (`#/automation`, under Queue and Roadmap, linked from the Queue) controls which releases
+Automation (`#/automation`, the Automatik tab of Mehr › Reihenfolge) controls which releases
 are eligible for automatic starts. **It is off by default.** Manual release keeps its own authority,
 and the panel itself starts, releases, merges and signs nothing: it records consent, constraints and
 a pause, and the operator's bounded admission run is what may later start enrolled work.

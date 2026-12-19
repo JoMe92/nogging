@@ -1,8 +1,9 @@
 # Dashboard
 
 The separate `nogg dashboard` web view is retired. Its history views now live on the Console's
-**Dashboard** page: **Work** at `#/dashboard` and **Usage history** at `#/dashboard/usage`. Open
-it with the Console's own login (`nogg console login`, or a link the Orchestration Agent sends
+Mehr › Lieferung & Verbrauch page, under "Verlauf": **Work** on Lieferung (`#/more/delivery`) and
+**Usage history** on Verbrauch (`#/more/usage`); the old `#/dashboard` and `#/dashboard/usage`
+addresses redirect there. Open it with the Console's own login (`nogg console login`, or a link the Orchestration Agent sends
 when you ask for the dashboard). See [Console](console.md).
 
 ## What moved where

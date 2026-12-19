@@ -37,7 +37,7 @@ export async function decide(fetchFn, row, verb) {
   const tokenAnswer = await fetchFn('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
   if (tokenAnswer.status !== 200) return decisionText(verb, tokenAnswer.status, null);
   const { token } = await tokenAnswer.json();
-  const answer = await fetchFn(`/api/v1/pi-search/${row.id}/${verb}`, {
+  const answer = await fetchFn(`/api/v1/planner/pi-search/${row.id}/${verb}`, {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
     headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': token },
     body: JSON.stringify(verb === 'approve' ? { session: row.session, query: row.query } : {}),

@@ -13,6 +13,7 @@ import { registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import { badge, button, card, chip, emptyState, notice, pageHeading } from '../components.js';
+import { orderTabs } from './order-tabs.js';
 import { browserDeps, runAction } from '../actions.js';
 import { PROGRESS_SCOPE, blockersOf, changeState, flowParts, frontierOf, plainText, progressOf, statusLabel, taskLine, ticketHref } from '../ticket-format.js';
 import { readJson, freshnessText } from '../ticket-read.js';
@@ -407,7 +408,7 @@ registerView('roadmap', {
   render(container) {
     const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const body = el('div', { class: 'roadmap' });
-    container.append(pageHeading(message('work.roadmap')), status, body);
+    container.append(pageHeading(message('more.order')), orderTabs('roadmap'), status, body);
     let closed = false;
     let good = null;
     let context = null;  // the order on the screen

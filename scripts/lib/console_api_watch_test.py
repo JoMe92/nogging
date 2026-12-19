@@ -26,6 +26,7 @@ sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 import console_api as api  # noqa: E402
 import console_api_watch as watch  # noqa: E402
+import console_watch_sources as sources  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("console_api_test_helpers", HERE / "console_api_test.py")
 _helpers = importlib.util.module_from_spec(_spec)
@@ -371,6 +372,26 @@ class StreamAndSocketSmallTests(unittest.TestCase):
             for _ in range(5):
                 stream.frames()
 
+    def test_the_transport_seams_are_re_exported_unchanged(self):
+        import console_watch_transport as transport
+        for name in ("HerdrUnavailable", "StreamLost", "SubscriptionRejected", "HerdrEventStream",
+                     "check_socket", "event_name", "frame_pane", "MAX_FRAME"):
+            self.assertIs(getattr(watch, name), getattr(transport, name), name)
+        self.assertEqual(watch.MAX_FRAME, 1024 * 1024)
+
+    def test_a_fragmented_frame_is_joined(self):
+        path, receipt = self.serve([b'{"id":"nogg-api-watch","result":{"type":"subscripti',
+                                    b'on_started"}}\n{"event":"pane_cre',
+                                    b'ated","data":{"pane":{"pane_id":"w1:p2"}}}\n'])
+        stream = watch.HerdrEventStream(path, receipt, timeout=2)
+        stream.open([])
+        frames = []
+        while not frames:
+            frames = stream.frames()
+        self.assertEqual([watch.event_name(f) for f in frames], ["pane.created"])
+        self.assertEqual(watch.frame_pane(frames[0]), "w1:p2")
+        stream.close()
+
     def test_a_malformed_frame_is_lost(self):
         path, receipt = self.serve([b'{"id":"nogg-api-watch","result":{"type":"subscription_started"}}\n', b"not json\n"])
         stream = watch.HerdrEventStream(path, receipt, timeout=2)
@@ -428,6 +449,66 @@ sources = watch.Sources(records=records, classify=classify, latest_signal=lambda
                         known_panes=lambda recs: sorted(watch.record_panes(recs)))
 sys.exit(watch.run(api, sources))
 '''
+
+
+class WatchSourcesSmallTests(unittest.TestCase):
+    """The input reads extracted to console_watch_sources (TASK-AJO-001)."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_watch_reexports_the_same_functions(self):
+        self.assertIs(watch.stat_fingerprint, sources.stat_fingerprint)
+        self.assertIs(watch.record_panes, sources.record_panes)
+
+    def test_fingerprint_keeps_sizes_and_skips_closed_malformed_records(self):
+        (self.dir / "a.json").write_text("{}")
+        (self.dir / "b.json").write_text("{}")
+        (self.dir / "a.events.jsonl").write_text("xyz")
+        recs = [record("a"), record("b", state="stopped"), "junk", {"name": 3}, {"state": "running"}]
+        fp = sources.stat_fingerprint(self.dir, lambda n: self.dir / f"{n}.events.jsonl", recs)
+        self.assertEqual(fp[("record", "a.json")][0], 2)
+        self.assertIn(("record", "b.json"), fp)
+        self.assertEqual(fp[("events", "a")][0], 3)
+        self.assertEqual(sorted(k for k in fp if k[0] == "events"), [("events", "a")])
+
+    def test_fingerprint_missing_events_and_path_errors_are_none(self):
+        def events(name):
+            if name == "bad":
+                raise ValueError("unsafe name")
+            return self.dir / f"{name}.events.jsonl"
+        fp = sources.stat_fingerprint(self.dir, events, [record("gone"), record("bad")])
+        self.assertEqual(fp, {("events", "gone"): None, ("events", "bad"): None})
+
+    def test_fingerprint_record_stat_failure_is_skipped(self):
+        (self.dir / "a.json").write_text("{}")
+        (self.dir / "b.json").write_text("{}")
+        real = os.stat
+
+        def stat_fn(path):
+            if Path(path).name == "a.json":
+                raise OSError("vanished")
+            return real(path)
+        fp = sources.stat_fingerprint(self.dir, lambda n: self.dir / n, [], stat_fn=stat_fn)
+        self.assertEqual(list(fp), [("record", "b.json")])
+
+    def test_fingerprint_missing_records_dir_is_empty(self):
+        self.assertEqual(sources.stat_fingerprint(self.dir / "nope", lambda n: self.dir / n, []), {})
+
+    def test_record_panes_shared_pane_and_filters(self):
+        other = record("x", pane="p1")
+        other["backend_ref"]["herdr_session"] = "other"
+        no_session = record("y", pane="p2")
+        del no_session["backend_ref"]["herdr_session"]
+        tmux = record("z", pane="p3")
+        tmux["backend"] = "tmux"
+        recs = [record("a", pane="p1"), record("b", pane="p1"), record("c", pane="p4", state="stopped"),
+                record("d"), other, no_session, tmux,
+                {"name": "e", "backend": "herdr", "state": "running", "backend_ref": {"pane_id": 7}}]
+        self.assertEqual(sources.record_panes(recs), {"p1": {"a", "b", "x"}, "p2": {"y"}})
+        self.assertEqual(sources.record_panes(recs, "t"), {"p1": {"a", "b"}, "p2": {"y"}})
+        self.assertEqual(sources.record_panes(recs, "other"), {"p1": {"x"}, "p2": {"y"}})
 
 
 class LivenessPerRebuildTests(unittest.TestCase):
@@ -616,6 +697,60 @@ class WatchMediumTests(unittest.TestCase):
         self.assertFalse(os.path.exists(self.sock))
         calls = (self.stub / "calls.log").read_text() if (self.stub / "calls.log").exists() else ""
         self.assertNotIn("server", calls)
+
+
+class WatchDiffSmallTests(unittest.TestCase):
+    """The isolated comparison keeps the event order, payloads and multiplicity."""
+
+    def setUp(self):
+        import console_watch_diff as diff
+        self.diff = diff
+
+    @staticmethod
+    def data(groups, unmanaged=()):
+        return {"groups": groups, "unmanaged": list(unmanaged)}
+
+    def test_watcher_reuses_the_module(self):
+        self.assertIs(watch.watch_changes, self.diff.watch_changes)
+        self.assertIs(watch._flatten, self.diff.flatten)
+        self.assertIs(watch._canonical, self.diff.canonical)
+
+    def test_identical_state_yields_no_events(self):
+        a = {"name": "a", "state": "idle"}
+        data = self.data({"g": [a]}, [{"pid": 1}])
+        self.assertEqual(self.diff.watch_changes({"a": dict(a)}, [{"pid": 1}], data, 7), [])
+
+    def test_order_changed_then_sorted_removed_then_agents(self):
+        old = {"z": {"name": "z"}, "b": {"name": "b"}, "a": {"name": "a", "v": 1},
+               "keep": {"name": "keep"}}
+        new_a, new_c = {"name": "a", "v": 2}, {"name": "c"}
+        data = self.data({"g1": [new_c, {"name": "keep"}], "g2": [new_a, "junk", {"x": 1}]},
+                         [{"pid": 2}])
+        self.assertEqual(self.diff.watch_changes(old, [], data, "v1"), [
+            {"api_version": "v1", "type": "session.changed", "session": new_c},
+            {"api_version": "v1", "type": "session.changed", "session": new_a},
+            {"api_version": "v1", "type": "session.removed", "name": "b"},
+            {"api_version": "v1", "type": "session.removed", "name": "z"},
+            {"api_version": "v1", "type": "agent.changed", "agent": {"pid": 2}},
+        ])
+
+    def test_duplicate_agents_emit_every_occurrence_of_an_added_value(self):
+        # Current behavior: one more copy of a value re-sends every copy of it.
+        dup = {"pid": 3, "cmd": "x"}
+        data = self.data({}, [dup, {"cmd": "x", "pid": 3}, {"pid": 4}])
+        events = self.diff.watch_changes({}, [{"pid": 3, "cmd": "x"}, {"pid": 4}], data, 1)
+        self.assertEqual([e["agent"] for e in events], [dup, {"cmd": "x", "pid": 3}])
+
+    def test_vanished_or_changed_agent_needs_a_snapshot(self):
+        self.assertIsNone(self.diff.watch_changes({}, [{"pid": 1}], self.data({}), 1))
+        self.assertIsNone(self.diff.watch_changes({}, [{"pid": 1}, {"pid": 1}],
+                                                  self.data({}, [{"pid": 1}]), 1))
+        self.assertIsNone(self.diff.watch_changes({"a": {"name": "a"}}, [{"pid": 1}],
+                                                  self.data({}, [{"pid": 9}]), 1))
+
+    def test_canonical_json_ignores_key_order(self):
+        data = self.data({}, [{"b": 1, "a": 2}])
+        self.assertEqual(self.diff.watch_changes({}, [{"a": 2, "b": 1}], data, 1), [])
 
 
 if __name__ == "__main__":

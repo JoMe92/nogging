@@ -1,25 +1,25 @@
 // The responsive shell (design Decision 1): one navigation, three layouts.
 //   1024 px and up   a rail of 216 px beside the page; the header button collapses and restores it
 //   768 to 1023 px   the same navigation as a drawer that the header button opens
-//   below 768 px     a bottom bar (Chat, Wartet auf dich, Arbeit, Ideen, More) over one pane; More opens the drawer
+//   below 768 px     a bottom bar (Chat, Wartet, Arbeit, Mehr) over one pane; Mehr opens the Mehr page
+// The four destinations are the same at every width (console-chat-first-stage-1 Decision 1), and
+// Arbeit adds the segment row Aufgaben · Ideen · Agenten above its pages.
 // css/shell.css decides what shows at each width; this file builds the markup once and keeps the
 // two bits of state (rail collapsed, drawer open) in createNavState(), which is pure so the rules
 // are tested without a browser. app.js starts the shell; the router keeps the page itself.
 import { el } from './dom.js';
 import { badge } from './components.js';
-import { BOTTOM_BAR, SECTIONS, navCurrent, sectionById, sectionOf } from './router.js';
+import { tab, tabs } from './components.js';
+import { BOTTOM_BAR, SECTIONS, WORK_SEGMENTS, navCurrent, sectionById, sectionOf, segmentOf } from './router.js';
 import { message } from './messages.js';
 
-const SECTION_MESSAGES = Object.freeze({
-  overview: 'nav.overview', planner: 'nav.planner',
-  features: 'nav.features', queue: 'nav.queue', agents: 'nav.agents', delivery: 'nav.delivery',
-  dashboard: 'nav.dashboard', settings: 'nav.settings', chat: 'nav.chat', design: 'nav.design', devices: 'nav.devices',
-});
-const sectionMessage = (id, fallback) => SECTION_MESSAGES[id] ? message(SECTION_MESSAGES[id]) : fallback;
+/** The message of each destination in the drawer and the rail, of each bar entry and of each Arbeit segment. */
+export const SECTION_MESSAGES = Object.freeze({ chat: 'nav.chat', attention: 'nav.attention', work: 'nav.work', more: 'nav.more' });
+export const BAR_MESSAGES = Object.freeze({ chat: 'nav.chat', attention: 'nav.attentionShort', work: 'nav.work', more: 'nav.more' });
+export const SEGMENT_MESSAGES = Object.freeze({ tasks: 'nav.tasks', ideas: 'nav.planner', agents: 'nav.agents' });
 
 /** The width from which the rail replaces the drawer (a media query in css/shell.css says the same). */
 export const DESKTOP_MIN_WIDTH = 1024;
-const PHONE_ONLY_SECTIONS = new Set(['design', 'devices']);
 
 /**
  * The state of the navigation. On a desktop the header button collapses and restores the rail;
@@ -39,10 +39,6 @@ export function createNavState({ desktop, onChange = () => {} }) {
     toggle() {
       if (desktop()) set({ railCollapsed: !state.railCollapsed, drawerOpen: false });
       else set({ drawerOpen: !state.drawerOpen });
-    },
-    /** The bottom bar's More: the drawer, on a width that has no rail. */
-    openDrawer() {
-      if (!desktop()) set({ drawerOpen: true });
     },
     close() {
       set({ drawerOpen: false });
@@ -74,44 +70,44 @@ export function takesText(target) {
   return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(String(target.type ?? 'text').toLowerCase());
 }
 
-/** The bottom-bar entry (by id) that stands for a route: Chat, Wartet auf dich, Arbeit, Ideen or More, or null on no section. */
+/** The bottom-bar entry (by id) that stands for a route: Chat, Wartet, Arbeit or Mehr, or null on no destination. */
 export function bottomCurrent(route) {
-  const section = sectionById(sectionOf(route));
-  return section ? BOTTOM_BAR.find((item) => item.groups.includes(section.group))?.id ?? null : null;
+  return BOTTOM_BAR.find((item) => item.section === sectionOf(route))?.id ?? null;
+}
+
+/** The Arbeit segment row, current segment marked; it is shown only on an Arbeit route. */
+export function segmentNodes(route) {
+  const active = segmentOf(route);
+  return tabs(message('nav.workSegments'), WORK_SEGMENTS.map((segment) =>
+    tab({ label: message(SEGMENT_MESSAGES[segment.id]), href: segment.href, current: segment.id === active, 'data-segment': segment.id })), { bar: true });
 }
 
 /**
  * Build the shell. Nothing here reads the page or the clock: `env` brings the two things only a
- * browser knows (`desktop()`, whether the width is 1024 px or more, and `focus(node)`).
- * @param {{brand: Node, themeButton: Node, moreThemeButton: Node, main: Node, env: {desktop: () => boolean, phone?: () => boolean, focus: (node: any) => void}}} parts
+ * browser knows (`desktop()`, whether the width is 1024 px or more, and `focus(node)`). The theme,
+ * notification and install controls of this device are on the Mehr page (views/more.js).
+ * @param {{brand: Node, main: Node, env: {desktop: () => boolean, focus: (node: any) => void}}} parts
  */
-export function buildShell({ brand, themeButton, moreThemeButton, main, env, moreExtras = [] }) {
-  const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, sectionMessage(section.id, section.label)));
+export function buildShell({ brand, main, env }) {
+  const sectionLinks = SECTIONS.map((section) => el('a', { class: 'nav-link', href: section.href, 'data-section': section.id }, message(SECTION_MESSAGES[section.id])));
   const closeButton = el('button', { type: 'button', class: 'nav-close' }, message('nav.close'));
-  moreThemeButton.setAttribute('class', 'nav-theme');
-  // Mehr says how to put the Console on the home screen (console-agentic-ux Decision 9).
-  const install = el('p', { class: 'nav-install' }, message('nav.install'));
-  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks, moreThemeButton, install, ...moreExtras);
-  const bottomLabel = (item) => ({ chat: message('nav.chat'), attention: message('nav.attention'), work: message('nav.work'), ideas: message('nav.planner'), more: message('nav.more') })[item.id] ?? item.label;
-  const bottomItems = BOTTOM_BAR.map((item) => (item.href
-    ? el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, bottomLabel(item))
-    : el('button', { type: 'button', class: 'bottom-link', 'data-bottom': item.id, 'aria-controls': 'app-nav', 'aria-expanded': 'false' }, message('nav.more'))));
+  const rail = el('nav', { id: 'app-nav', class: 'app-rail', 'aria-label': message('nav.main') }, closeButton, ...sectionLinks);
+  const bottomItems = BOTTOM_BAR.map((item) => el('a', { class: 'bottom-link', href: item.href, 'data-bottom': item.id }, message(BAR_MESSAGES[item.id])));
   const bottom = el('nav', { class: 'app-bottom', 'aria-label': message('nav.quick') }, ...bottomItems);
   const toggle = el('button', { type: 'button', class: 'nav-toggle', 'aria-controls': 'app-nav', 'aria-expanded': 'true' }, message('nav.menu'));
   const scrim = el('div', { class: 'app-scrim', 'aria-hidden': 'true' });
   const header = el('header', { class: 'app-header' }, toggle, brand);
-  const frame = el('div', { class: 'app-frame' }, rail, scrim, main);
+  const segments = el('div', { class: 'app-segments', hidden: true });
+  const column = el('div', { class: 'app-column' }, segments, main);
+  const frame = el('div', { class: 'app-frame' }, rail, scrim, column);
   const shell = el('div', { class: 'app-shell', 'data-rail': 'open', 'data-drawer': 'closed' }, header, frame, bottom);
   const badges = new Map();
-  const moreButton = bottomItems.find((node) => node.getAttribute('data-bottom') === 'more');
   const linkOf = (id) => sectionLinks.find((node) => node.getAttribute('data-section') === id);
-  const visibleSectionLinks = () => sectionLinks.filter((node) =>
-    env.phone?.() || !PHONE_ONLY_SECTIONS.has(node.getAttribute('data-section')));
+  const barOf = (id) => bottomItems.find((node) => node.getAttribute('data-bottom') === id);
 
   /** Keep the buttons' `aria-expanded` in step with the state. */
   const sync = () => {
     toggle.setAttribute('aria-expanded', String(nav.expanded()));
-    moreButton.setAttribute('aria-expanded', String(nav.state.drawerOpen));
   };
   const nav = createNavState({
     desktop: env.desktop,
@@ -123,21 +119,15 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env, mor
   });
 
   /** The drawer's controls in order, for the focus trap. */
-  const trapped = () => [closeButton, ...visibleSectionLinks(), ...(env.phone?.() ? [moreThemeButton] : [])];
-  let opener = toggle;
+  const trapped = () => [closeButton, ...sectionLinks];
+  const opener = toggle;
   const openFrom = (button) => {
-    opener = button;
     if (nav.state.drawerOpen) nav.close();
-    else if (button === moreButton) nav.openDrawer();
     else nav.toggle();
-    if (nav.state.drawerOpen) {
-      const links = visibleSectionLinks();
-      env.focus(links.find((link) => link.getAttribute('aria-current')) ?? links[0]);
-    }
+    if (nav.state.drawerOpen) env.focus(sectionLinks.find((link) => link.getAttribute('aria-current')) ?? sectionLinks[0]);
     else env.focus(button);
   };
   toggle.addEventListener('click', () => openFrom(toggle));
-  moreButton.addEventListener('click', () => openFrom(moreButton));
   closeButton.addEventListener('click', () => { nav.close(); env.focus(opener); });
   scrim.addEventListener('click', () => nav.close());
   for (const link of sectionLinks) link.addEventListener('click', () => nav.close());
@@ -164,8 +154,8 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env, mor
   sync();
 
   return {
-    shell, rail, bottom, main, toggle, nav, sectionLinks, bottomItems,
-    /** Mark the parent section of `route` current in the rail, the drawer and the bottom bar. */
+    shell, rail, bottom, main, toggle, nav, sectionLinks, bottomItems, segments,
+    /** Mark the parent destination of `route` current in the rail, the drawer and the bottom bar, and show Arbeit's segment row. */
     setCurrent(route, hash = '') {
       for (const section of SECTIONS) {
         const current = navCurrent(section, route, hash);
@@ -174,16 +164,22 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env, mor
       }
       const active = bottomCurrent(route);
       for (const [index, node] of bottomItems.entries()) {
-        const item = BOTTOM_BAR[index];
-        const own = item.section ? navCurrent(sectionById(item.section), route, hash) : null;
+        const own = navCurrent(sectionById(BOTTOM_BAR[index].section), route, hash);
         if (node.getAttribute('data-bottom') === active) node.setAttribute('aria-current', own ?? 'true');
         else node.removeAttribute('aria-current');
       }
+      while (segments.firstChild) segments.removeChild(segments.firstChild);
+      if (sectionOf(route) === 'work') {
+        segments.appendChild(segmentNodes(route));
+        segments.removeAttribute('hidden');
+      } else {
+        segments.setAttribute('hidden', '');
+      }
       nav.routeChanged();
     },
-    /** Show the number of things to act on at the Overview entries, and nothing at zero. */
+    /** Show the number of things to act on at the Wartet auf dich entries, and nothing at zero. */
     setCount(count, { text, label }) {
-      const targets = [[linkOf('overview'), message('nav.overview')], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'attention'), message('nav.attention')]];
+      const targets = [[linkOf('attention'), message('nav.attention')], [barOf('attention'), message('nav.attentionShort')]];
       for (const [link, name] of targets) {
         const old = badges.get(link);
         if (old) link.removeChild(old);
@@ -198,7 +194,7 @@ export function buildShell({ brand, themeButton, moreThemeButton, main, env, mor
     },
     /** TASK-CX3-004: how many conversations hold unread agent messages, at the Chat entries; nothing at zero. */
     setChatCount(count, { text, label }) {
-      const targets = [[linkOf('chat'), message('nav.chat')], [bottomItems.find((node) => node.getAttribute('data-bottom') === 'chat'), message('nav.chat')]];
+      const targets = [[linkOf('chat'), message('nav.chat')], [barOf('chat'), message('nav.chat')]];
       for (const [link, name] of targets) {
         if (!link) continue;
         const old = badges.get(link);

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { SECTIONS, COCKPIT_PAGES, getView, isCurrentNav, parseRoute } from '../web/router.js';
+import { SECTIONS, getView, isCurrentNav, parseRoute } from '../web/router.js';
 import { actCount, attentionRows, countLabel, countText, safeHref, summaryText, unavailableText } from '../web/cockpit-model.js';
 import { createAttentionFeed } from '../web/attention-feed.js';
 import { manualClock } from './helpers/clock.js';
@@ -13,8 +13,9 @@ import { REPO_DIR } from './helpers/root.js';
 
 globalThis.fetch = () => { throw new Error('a pure test must not read'); };
 globalThis.EventSource = class { constructor() { throw new Error('a pure test must not open a stream'); } };
-const { needsYouNodes, cockpitMenu } = await import('../web/views/cockpit.js');
-const { developmentNodes, eligibleNodes, resultNodes, deepLinkNodes } = await import('../web/views/cockpit-overview.js');
+const { needsYouNodes } = await import('../web/views/cockpit.js');
+const cockpitOverview = await import('../web/views/cockpit-overview.js');
+const { developmentNodes, eligibleNodes, resultNodes } = cockpitOverview;
 const { attentionFeed, deliveryFeed, healthFeed, roadmapFeed, ticketsFeed } = await import('../web/attention-feed.js');
 const overviewModel = await import('../web/overview-model.js');
 await import('../web/views/agents.js');
@@ -32,14 +33,14 @@ test('The root opens Chat and the Cockpit remains at its named route', () => {
   assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
   const marked = SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
   assert.deepEqual(marked.map((entry) => entry.id), ['chat']);
-  assert.ok(SECTIONS.some((entry) => entry.id === 'overview' && entry.href === '#/cockpit'));
+  assert.ok(SECTIONS.some((entry) => entry.id === 'attention' && entry.href === '#/cockpit'));
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 
 test('Both addresses open Agents', () => {
   for (const hash of ['#/overview', '#/agents']) {
     assert.deepEqual(parseRoute(hash), { view: 'agents', params: {} }, hash);
-    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['agents'], hash);
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['work'], hash);
   }
   const agents = getView('agents');
   assert.equal(agents.title, 'Agenten');
@@ -53,15 +54,13 @@ test('An unknown sub-page is not found', () => {
   }
 });
 
-test('The submenu lists only the landed sub-pages and marks the open one', () => {
-  assert.deepEqual(COCKPIT_PAGES.map((entry) => entry.label), ['Today', 'Delivery', 'Discoveries', 'Usage', 'Release']);
-  const menu = cockpitMenu('today');
-  const links = findAll(menu, (n) => n.tag === 'a');
-  assert.deepEqual(links.map(textOf), ['Heute', 'Auslieferung', 'Erkenntnisse', 'Nutzung', 'Veröffentlichung']);
-  assert.deepEqual(links.map((link) => link.getAttribute('href')), ['#/cockpit', '#/cockpit/delivery', '#/cockpit/discoveries', '#/cockpit/usage', '#/cockpit/release']);
-  assert.deepEqual(links.map((link) => link.getAttribute('aria-current')), ['page', null, null, null, null]);
-  assert.ok(hasClass(menu, 'ds-tabs'), 'it is the shared submenu component');
-  for (const entry of COCKPIT_PAGES) assert.equal(parseRoute(entry.href).view, 'cockpit', entry.href);
+test('Wartet auf dich has its own heading and no submenu (TASK-CFS-002)', async () => {
+  const view = getView('cockpit');
+  assert.equal(view.title, 'Wartet auf dich');
+  const cockpit = await import('../web/views/cockpit.js');
+  assert.equal(cockpit.cockpitMenu, undefined, 'the submenu is gone');
+  assert.equal(cockpitOverview.deepLinkNodes, undefined, 'the deep-link block is gone');
+  assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
 });
 
 test('The navigation counts what needs the Product Owner', () => {
@@ -304,13 +303,6 @@ test('Recent results come from the merged pull requests, and an unreadable sourc
   assert.match(text, /`gh` ist nicht installiert/);
 });
 
-test('The Overview keeps its deep links to Delivery, Discoveries, Usage and Release', () => {
-  const links = findAll(deepLinkNodes(), (n) => n.tag === 'a');
-  assert.deepEqual(links.map((a) => [textOf(a), a.getAttribute('href')]), [
-    ['Auslieferung', '#/cockpit/delivery'], ['Erkenntnisse', '#/cockpit/discoveries'], ['Nutzung', '#/cockpit/usage'], ['Release', '#/cockpit/release']]);
-  for (const a of links) assert.equal(parseRoute(a.getAttribute('href')).view, 'cockpit');
-});
-
 // ---- the page: shared reads, one failing source, and the way to a decision (medium) ----------------
 
 test('Today reads each source once, keeps working when health fails and links a decision to its page', async () => {
@@ -332,8 +324,11 @@ test('Today reads each source once, keeps working when health fails and links a 
     view.render(container, { page: 'today' });
     for (let tick = 0; tick < 10; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const text = textOf(container.children);
-    for (const heading of ['Wartet auf dich', 'In Entwicklung', 'Als Nächstes', 'Letzte Ergebnisse', 'Mehr Details']) assert.match(text, new RegExp(heading), heading);
-    assert.match(text, /Systemzustand ist nicht verfügbar/, 'the failing source is said in words');
+    for (const heading of ['Wartet auf dich', 'In Entwicklung', 'Als Nächstes', 'Letzte Ergebnisse']) assert.match(text, new RegExp(heading), heading);
+    assert.doesNotMatch(text, /Mehr Details/, 'no deep-link block');
+    assert.equal(findAll(container.children, (n) => n.tag === 'nav' || hasClass(n, 'ds-tabs')).length, 0, 'no submenu');
+    assert.match(text, /Systemzustand nicht gelesen/, 'the failing source is said in words, in one row');
+    assert.equal(findAll(container.children, (n) => n.tag === 'table' && /Systemzustand/.test(textOf(n))).length, 0, 'the health table stays on Zustand');
     assert.match(text, /Task A1\./, 'running work still shows');
     assert.match(text, /Task A2\./, 'next work still shows');
     // TASK-CAX-001: the review-stage tickets, the Pi search approvals and the owner's dismissals join the list.
@@ -343,6 +338,12 @@ test('Today reads each source once, keeps working when health fails and links a 
     const decision = findAll(container.children, (n) => n.tag === 'a').map((a) => a.getAttribute('href')).find((href) => href === '#/ticket/SPEC-cd34');
     assert.equal(parseRoute(decision).view, 'ticket', 'a decision opens its ticket');
     assert.deepEqual(parseRoute(decision).params, { id: 'SPEC-cd34' });
+    // TASK-CFS-002: the Wartet count equals the visible rows.
+    const model = await import('../web/waiting-model.js');
+    const { dismissals } = await import('../web/waiting-dismiss.js');
+    const shown = findAll(container.children, (n) => hasClass(n, 'waiting-row')).length;
+    assert.ok(shown > 0, 'the example has waiting rows');
+    assert.equal(model.waitingCount(attentionFeed.state().reply.data, deliveryFeed.state().reply?.data ?? null, dismissals.current(), Date.now(), ticketsFeed.state().reply?.data ?? null), shown);
   } finally {
     view.leave();
     attentionFeed.stop();
@@ -542,7 +543,7 @@ test('an old Inbox or Reviews address selects the matching row', async () => {
   assert.equal(open('#/inbox/ci-failing/pr-99'), null, 'a row that is gone opens nothing');
   for (const hash of ['#/inbox', '#/reviews', '#/inbox/ci-failing/pr-7']) {
     assert.equal(parseRoute(hash).view, 'cockpit', hash);
-    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['overview'], `${hash} marks Wartet auf dich`);
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['attention'], `${hash} marks Wartet auf dich`);
   }
 });
 

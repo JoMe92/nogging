@@ -68,10 +68,27 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/testing_cli.py', 'the test and run-quiet commands'],
                                ['scripts/lib/worktree_cli.py', 'the worktree and pr commands'],
                                ['scripts/lib/doctor_cli.py', 'the doctor command'],
+                               ['scripts/lib/console_watch_transport.py', 'the live watch transport'],
+                               ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
+                               ['scripts/lib/console_watch_sources.py', 'the live watch input reads'],
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
-                               ['scripts/lib/console_chat_time.py', 'the chat source-time rule']]) {
+                               ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
+                               ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
+                               ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
+                               ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
+                               ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
+                               ['scripts/lib/console_chat_lines.py', 'the chat transcript line processing'],
+                               ['scripts/lib/console_chat_adapters.py', 'the chat runtime row adapters'],
+                               ['scripts/lib/console_attention_sessions.py', 'the attention session reader']]) {
   if (!manifest.verbatim.includes(module) || !packed.has(module)) {
     throw new Error(`${module} (${what} and their help) must ship with init and update`);
+  }
+}
+// The Console ships as one directory; its reader client, the reader lifecycle and the frame decoder must all
+// be in the pack (architecture-improvements-31, -36), the event-line parser (-37) and the Mehr view (console-chat-first-stage-1).
+for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js']) {
+  if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
+    throw new Error(`${module} (the Console reader client, its lifecycle and its framing) must ship with init and update`);
   }
 }
 if (!manifest.verbatim.includes('scripts/lib/dashboard_retired.py')) {
@@ -132,5 +149,67 @@ if (imported.size) {
   throw new Error('an installed script imports a module that init and update do not install');
 }
 NODE
+
+# TASK-AJH-001: the installed reader runs the unread path from the packed files alone.
+installed="$snapshot/.installed"
+node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files) console.log(f.path)' "$pack_json" |
+  grep '^scripts/lib/.*\.py$' | while read -r file; do
+    mkdir -p "$installed/$(dirname "$file")"; cp "$file" "$installed/$file"
+  done
+PYTHONPATH="$installed/scripts/lib" PYTHONDONTWRITEBYTECODE=1 python3 - "$installed" <<'PY' || fail 'the installed chat reader cannot answer an unread read'
+import json, sys
+from pathlib import Path
+import console_api_chat as chat
+home = Path(sys.argv[1]) / "home"
+ident = "123e4567-e89b-42d3-a456-426614174000"
+path = home / ".claude" / "projects" / "-tmp-project" / f"{ident}.jsonl"
+path.parent.mkdir(parents=True)
+head = "".join(json.dumps({"type": "user", "message": {"role": "user", "content": "q" * 1000}}) + "\n"
+               for _ in range(2000))
+reply = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": "reply"}}) + "\n"
+path.write_text(head + reply)
+record = {"name": "sf-lead-1", "role": "lead", "agent": "claude", "working_dir": "/tmp/project",
+          "claude_session_id": ident}
+answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
+                          redact=lambda v: v, scrub_secrets=lambda v: v)
+assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
+assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
+PY
+
+# TASK-AJK-001: the installed Console client reads `chat` through a reader, from packed files alone,
+# with the frames split across chunks and two answers in one chunk.
+node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))[0].files) console.log(f.path)' "$pack_json" |
+  grep '^console/' | while read -r file; do
+    mkdir -p "$installed/$(dirname "$file")"; cp "$file" "$installed/$file"
+  done
+cat >"$installed/reader.cjs" <<'JS'
+let input = '';
+const queue = [];
+process.stdin.on('data', (chunk) => {
+  input += chunk;
+  let nl;
+  while ((nl = input.indexOf('\n')) >= 0) {
+    const req = JSON.parse(input.slice(0, nl));
+    input = input.slice(nl + 1);
+    const body = Buffer.from(JSON.stringify({ api_version: 1, data: { argv: req.argv } }));
+    queue.push(Buffer.concat([Buffer.from(JSON.stringify({ id: req.id, status: 0, error: null, length: body.length }) + '\n'), body]));
+    if (queue.length === 2) {
+      const all = Buffer.concat(queue.splice(0));
+      process.stdout.write(all.subarray(0, 7));
+      setTimeout(() => process.stdout.write(all.subarray(7)), 20);
+    }
+  }
+});
+JS
+(cd "$installed" && node --input-type=module - "$installed" <<'JS') || fail 'the installed Console client cannot read chat through the reader'
+const root = process.argv[2];
+const { createNoggClient } = await import(`${root}/console/server/nogg-client.js`);
+const nogg = createNoggClient({ root, nogg: `${root}/missing-nogg`, reader: [process.execPath, `${root}/reader.cjs`] });
+const [chat, unread] = await Promise.all([nogg.call('chat', ['sf-lead-1']), nogg.call('chat-unread')]);
+if (chat.argv.join(' ') !== 'api chat sf-lead-1' || unread.argv.join(' ') !== 'api chat-unread') {
+  throw new Error(JSON.stringify({ chat, unread }));
+}
+nogg.close();
+JS
 
 printf 'clean package manifest: ok\n'

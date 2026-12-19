@@ -16,9 +16,13 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hasHidden } from '../web/hidden-chars.js';
+import { createReaderManager } from './nogg-reader.js';
+import { API_VERSION, NoggError, unwrap, versionMismatch } from './nogg-envelope.js';
+import { createEventLines } from './event-lines.js';
 
-/** The `nogg api` version this Console speaks. */
-export const API_VERSION = 1;
+// The envelope contract lives in nogg-envelope.js (architecture-improvements-32); its public names
+// stay exported here so existing consumers and `instanceof NoggError` keep working.
+export { API_VERSION, NoggError, unwrap, versionMismatch };
 
 /** The only command words the Console starts, and the only `ticket` verbs. */
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
@@ -63,7 +67,6 @@ export const DEFAULTS = Object.freeze({
  */
 export const READER = Object.freeze({ restartMs: 5_000, maxFailures: 3, maxHeaderBytes: 4096, slackMs: 5_000,
   maxLineBytes: 60 * 1024, switch: 'NOGG_CONSOLE_READER' });
-const READER_SKIPS = Object.freeze(['caller', 'watch']);
 
 /**
  * The command that starts the reader for `nogg`, or null: the environment switch is off
@@ -75,16 +78,6 @@ export function readerCommand(nogg, env = process.env) {
   if (env.NOGG_SESSION_AUTHORITY === 'restricted' || env.CODEX_SANDBOX) return null;
   const launcher = join(dirname(nogg), 'lib', 'nogg_launch.py');
   return existsSync(launcher) ? ['python3', '-I', '-B', launcher, '--reader', nogg] : null;
-}
-
-/** A failed call: `code` is the API's error code or one of the client's own. */
-export class NoggError extends Error {
-  /** @param {string} code @param {string} message */
-  constructor(code, message) {
-    super(message);
-    this.name = 'NoggError';
-    this.code = code;
-  }
 }
 
 /**
@@ -100,144 +93,12 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
   const settings = { ...DEFAULTS, ...limits };
   const readerSettings = { ...READER, ...readerLimits };
   const readerArgv = reader === undefined ? readerCommand(nogg, env) : reader;
-  let current = null;
-  let failures = 0;
-  let pausedUntil = 0;
-  let nextId = 1;
-
-  function readerFailed(state) {
-    if (state.dead) return;
-    state.dead = true;
-    if (current === state) current = null;
-    failures += 1;
-    pausedUntil = Date.now() + readerSettings.restartMs;
-    // Closing its input or SIGTERM makes the reader end its children's groups; SIGKILL is the last resort.
-    try {
-      state.child.stdin.end();
-      state.child.kill('SIGTERM');
-      setTimeout(() => { try { state.child.kill('SIGKILL'); } catch { /* already gone */ } }, settings.killGraceMs).unref();
-    } catch { /* already gone */ }
-    const waiting = [...state.pending.values()];
-    state.pending.clear();
-    waiting.forEach((entry) => entry.fallback());
-  }
-
-  /** Split the reader's output into framed answers; anything out of frame ends the reader. */
-  function parse(state) {
-    for (;;) {
-      if (!state.header) {
-        const newline = state.buffer.indexOf(10);
-        if (newline < 0) {
-          if (state.buffer.length > readerSettings.maxHeaderBytes) readerFailed(state);
-          return;
-        }
-        let header;
-        try {
-          header = JSON.parse(state.buffer.subarray(0, newline).toString('utf8'));
-        } catch {
-          header = null;
-        }
-        state.buffer = state.buffer.subarray(newline + 1);
-        if (!header || !state.pending.has(header.id) || !Number.isSafeInteger(header.length) || header.length < 0
-            || header.length > state.pending.get(header.id).maxBytes + readerSettings.maxHeaderBytes) {
-          readerFailed(state);
-          return;
-        }
-        state.header = header;
-      }
-      if (state.buffer.length < state.header.length) return;
-      const body = state.buffer.subarray(0, state.header.length);
-      state.buffer = state.buffer.subarray(state.header.length);
-      const header = state.header;
-      state.header = null;
-      const entry = state.pending.get(header.id);
-      state.pending.delete(header.id);
-      entry.settle(header, body);
-    }
-  }
-
-  function startReader() {
-    let child;
-    try {
-      child = spawn(readerArgv[0], readerArgv.slice(1), { cwd: root, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
-    } catch {
-      failures += 1;
-      pausedUntil = Date.now() + readerSettings.restartMs;
-      return null;
-    }
-    const state = { child, pending: new Map(), buffer: Buffer.alloc(0), header: null, dead: false };
-    child.on('error', () => readerFailed(state));
-    child.on('exit', () => readerFailed(state));
-    child.stdin.on('error', () => readerFailed(state));
-    child.stdout.on('data', (chunk) => {
-      if (state.dead) return;
-      state.buffer = Buffer.concat([state.buffer, chunk]);
-      parse(state);
-    });
-    // The reader never keeps the Console alive: a waiting read holds its own timer.
-    child.unref();
-    child.stdin.unref?.();
-    child.stdout.unref?.();
-    return state;
-  }
-
-  function readerFor(verb, inheritStdin) {
-    if (!readerArgv || inheritStdin || READER_SKIPS.includes(verb) || failures >= readerSettings.maxFailures) return null;
-    if (current) return current;
-    if (Date.now() < pausedUntil) return null;
-    current = startReader();
-    return current;
-  }
-
-  /** One read through the reader; `fallback` runs it as a separate process instead. */
-  function viaReader(state, verb, args, { anyVersion, timeoutMs, maxBytes }, fallback) {
-    const label = `nogg api ${verb}`;
-    const line = JSON.stringify({ id: nextId, argv: ['api', verb, ...args], deadline_ms: timeoutMs, max_bytes: maxBytes });
-    if (Buffer.byteLength(line) > readerSettings.maxLineBytes) return fallback();
-    const id = nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => readerFailed(state),
-        timeoutMs + settings.killGraceMs + settings.drainMs + readerSettings.slackMs);
-      state.pending.set(id, {
-        maxBytes,
-        fallback: () => { clearTimeout(timer); fallback().then(resolve, reject); },
-        settle: (header, body) => {
-          clearTimeout(timer);
-          if (header.error === 'refused') {
-            fallback().then(resolve, reject);
-            return;
-          }
-          failures = 0;
-          if (header.error === 'timeout') reject(new NoggError('timeout', `${label} gave no answer within ${timeoutMs} ms`));
-          else if (header.error === 'output_too_large') reject(new NoggError('output_too_large', `${label} printed more than ${maxBytes} bytes`));
-          else if (header.error !== null || !Number.isInteger(header.status)) {
-            readerFailed(state);
-            fallback().then(resolve, reject);
-          }
-          else {
-            try {
-              resolve(unwrap(verb, header.status, body.toString('utf8'), anyVersion, 'api'));
-            } catch (error) {
-              reject(error);
-            }
-          }
-        },
-      });
-      state.child.stdin.write(`${line}\n`);
-    });
-  }
-
-  /** End the reader, if one runs; the next read starts a new one. */
-  function close() {
-    if (!current) return;
-    const state = current;
-    current = null;
-    state.dead = true;
-    state.child.stdin.end();
-    const waiting = [...state.pending.values()];
-    state.pending.clear();
-    waiting.forEach((entry) => entry.fallback());
-  }
+  const readers = createReaderManager({
+    argv: readerArgv,
+    settings: { ...readerSettings, killGraceMs: settings.killGraceMs, drainMs: settings.drainMs },
+    spawnReader: () => spawn(readerArgv[0], readerArgv.slice(1), { cwd: root, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }),
+  });
+  const { close } = readers;
 
   function start(verb, args, stdin, word = 'api') {
     if (!COMMAND_WORDS.includes(word) || (word === 'api' && !API_VERBS.includes(verb))
@@ -302,9 +163,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     const cap = verb === 'evidence' && maxBytes !== undefined ? Math.min(maxBytes, EVIDENCE_MAX_BYTES)
       : Object.hasOwn(READ_LIMITS, verb) ? Math.max(settings.maxBytes, READ_LIMITS[verb].maxBytes) : settings.maxBytes;
     const options = { anyVersion, inheritStdin, ...settings, maxBytes: cap };
-    const state = readerFor(verb, inheritStdin);
-    const spawned = () => run('api', verb, args, options);
-    return state ? viaReader(state, verb, args, options, spawned) : spawned();
+    return readers.read(verb, args, options, () => run('api', verb, args, options));
   }
 
   /**
@@ -396,50 +255,39 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    */
   function stream(verb, args, { onEvent, onEnd = () => {} }) {
     const child = start(verb, args, 'pipe');
-    let buffered = '';
     let ended = false;
     let failure = null;
+    const lines = createEventLines({
+      maxLineBytes: settings.maxLineBytes,
+      stopped: () => Boolean(failure || ended),
+      accept: (event) => {
+        if (event && event.api_version === API_VERSION) return true;
+        fail('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`);
+        return false;
+      },
+      deliver: (event) => {
+        onEvent(event);
+        return ended;
+      },
+      badJson: () => fail('bad_output', `nogg api ${verb} printed a line that is not JSON`),
+      tooLong: () => fail('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`),
+    });
     const end = (error) => {
       if (ended) return;
       ended = true;
-      buffered = '';
+      lines.clear();
       onEnd(error);
     };
     const fail = (code, message) => {
       if (failure || ended) return;
       failure = new NoggError(code, message);
-      buffered = '';
+      lines.clear();
       child.stdout.pause();
       end(failure);
       stop(child);
     };
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (text) => {
-      if (failure || ended) return;
-      buffered += text;
-      let newline;
-      while ((newline = buffered.indexOf('\n')) >= 0) {
-        const line = buffered.slice(0, newline);
-        buffered = buffered.slice(newline + 1);
-        if (line.trim() === '') continue;
-        let event;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          fail('bad_output', `nogg api ${verb} printed a line that is not JSON`);
-          return;
-        }
-        if (!event || event.api_version !== API_VERSION) {
-          fail('api_version_mismatch', `nogg api ${verb} speaks version ${event?.api_version}, the Console ${API_VERSION}`);
-          return;
-        }
-        onEvent(event);
-        if (ended) return;
-      }
-      if (Buffer.byteLength(buffered) > settings.maxLineBytes) {
-        fail('output_too_large', `nogg api ${verb} printed a line longer than ${settings.maxLineBytes} bytes`);
-      }
-    });
+    child.stdout.on('data', lines.push);
     child.stderr.resume();
     child.stdin.on('error', () => {}); // a child that ended before reading its input is not a crash
     const finish = whenFinished(child, (status) =>
@@ -524,16 +372,34 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
       throw new NoggError('bad_request', 'a planning turn needs a grant id and a message');
     }
     const child = start('turn', ['--grant', grant], 'pipe', 'planner');
-    let buffered = '';
     let ended = false;
     let done = false;
     let graceTimer = null;
+    const lines = createEventLines({
+      maxLineBytes: maxEventBytes,
+      stopped: () => ended,
+      accept: (event) => {
+        if (event && event.api_version === API_VERSION && typeof event.event === 'string') return true;
+        fail('api_version_mismatch', `nogg planner turn speaks version ${event?.api_version}, the Console ${API_VERSION}`);
+        return false;
+      },
+      deliver: (event) => {
+        onEvent(event);
+        if (event.event !== 'done') return false;
+        done = true;
+        if (child.stdin.writable && !child.stdin.writableEnded) child.stdin.end();
+        end(null);
+        return true;
+      },
+      badJson: () => fail('bad_output', 'nogg planner turn printed a line that is not JSON'),
+      tooLong: () => fail('output_too_large', 'nogg planner turn printed a line that is too long'),
+    });
     const end = (error) => {
       if (ended) return;
       ended = true;
       clearTimeout(hard);
       clearTimeout(graceTimer);
-      buffered = '';
+      lines.clear();
       onEnd(error);
     };
     const fail = (code, text) => {
@@ -556,35 +422,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     child.stdin.on('error', () => {});
     child.stdin.write(`${JSON.stringify({ message })}\n`);
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (text) => {
-      if (ended) return;
-      buffered += text;
-      let newline;
-      while ((newline = buffered.indexOf('\n')) >= 0) {
-        const line = buffered.slice(0, newline);
-        buffered = buffered.slice(newline + 1);
-        if (line.trim() === '') continue;
-        let event;
-        try {
-          event = JSON.parse(line);
-        } catch {
-          fail('bad_output', 'nogg planner turn printed a line that is not JSON');
-          return;
-        }
-        if (!event || event.api_version !== API_VERSION || typeof event.event !== 'string') {
-          fail('api_version_mismatch', `nogg planner turn speaks version ${event?.api_version}, the Console ${API_VERSION}`);
-          return;
-        }
-        onEvent(event);
-        if (event.event === 'done') {
-          done = true;
-          if (child.stdin.writable && !child.stdin.writableEnded) child.stdin.end();
-          end(null);
-          return;
-        }
-      }
-      if (Buffer.byteLength(buffered) > maxEventBytes) fail('output_too_large', 'nogg planner turn printed a line that is too long');
-    });
+    child.stdout.on('data', lines.push);
     child.stderr.resume();
     const finish = whenFinished(child, (status) =>
       end(done ? null : new NoggError('exited', `nogg planner turn ended with status ${status} before its last event`)));
@@ -686,38 +524,6 @@ export function createTailscale({ env = process.env, timeoutMs = 15_000, maxByte
     child.on('error', (error) => done(null, `cannot run tailscale: ${error.message}`));
     child.on('close', (status) => done(status));
   });
-}
-
-/** The refusal line of a version mismatch, naming both sides. */
-export function versionMismatch(supported) {
-  const theirs = supported.length ? supported.join(', ') : 'none';
-  return `this Console speaks nogg api version ${API_VERSION}, but nogg supports version ${theirs}; ` +
-    'update Nogging so both match';
-}
-
-/**
- * The `data` of an envelope, or a NoggError: exit 0 carries `data`, 1 an `error` document,
- * 2 a usage error. Anything else, or a different API version, is refused.
- * @param {string} verb @param {number | null} status @param {string} text
- * @param {boolean} [anyVersion] accept another envelope version (for `version` alone)
- */
-export function unwrap(verb, status, text, anyVersion = false, word = 'api') {
-  const label = word === 'api' ? `nogg api ${verb}` : `nogg ${verb}`;
-  let doc;
-  try {
-    doc = JSON.parse(text);
-  } catch {
-    throw new NoggError('bad_output', `${label} exited ${status} without a JSON document`);
-  }
-  if (!doc || typeof doc !== 'object' || (!anyVersion && doc.api_version !== API_VERSION)) {
-    throw new NoggError('api_version_mismatch',
-      `${label} answered in version ${doc?.api_version}, the Console speaks ${API_VERSION}`);
-  }
-  if (status === 0 && 'data' in doc) return doc.data;
-  if (doc.error && typeof doc.error.code === 'string') {
-    throw new NoggError(doc.error.code, String(doc.error.message ?? ''));
-  }
-  throw new NoggError(status === 2 ? 'usage' : 'bad_output', `${label} exited ${status}`);
 }
 
 /**
