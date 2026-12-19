@@ -2,11 +2,15 @@
    colours and sizes are tokens.
      1024 px and up    a rail of --rail-width beside the page, collapsible with the header button
      768 to 1023 px    the same navigation as a drawer, opened with the header button
-     below 768 px      a bottom bar (Chat, Wartet auf dich, Arbeit, Ideen, More) over one pane; More opens the drawer
-   The header's Menu button is hidden below 768 px, where More does its job. */
+     below 768 px      a bottom bar (Chat, Wartet, Arbeit, Mehr) over one pane; Mehr opens the Mehr page
+   The header's Menu button is hidden below 768 px, where the bar shows every destination. */
 
 .app-shell { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
 .app-frame { display: flex; flex: 1 1 auto; align-items: flex-start; min-width: 0; }
+.app-column { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; }
+.app-segments { padding: var(--space-2) var(--gutter) 0; }
+.app-segments[hidden] { display: none; }
+.app-segments .ds-tab { min-height: var(--target); }
 .app-main { flex: 1 1 auto; min-width: 0; padding-bottom: calc(var(--bottom-bar) + var(--gutter)); }
 .app-shell[data-keyboard="open"] .app-main { padding-bottom: var(--gutter); }
 
@@ -36,9 +40,7 @@
 .nav-link[aria-current="page"] { font-weight: var(--weight-bold); }
 .nav-link .ds-badge { margin-left: var(--space-2); flex: 0 0 auto; }
 .nav-close { display: none; }
-.nav-install { display: none; margin: var(--space-3) 0 0; padding: 0 var(--space-3); color: var(--text-2); font-size: var(--type-2); }
 .offline-state { padding: var(--space-4); }
-.nav-theme { display: none; align-items: center; justify-content: center; min-height: var(--target); margin-top: var(--space-3); padding: 0 var(--space-3); border: 1px solid var(--control-border); border-radius: var(--radius); background: transparent; color: var(--text); font: inherit; }
 .app-scrim { display: none; }
 
 /* ---- the header's Menu button ---- */
@@ -89,7 +91,7 @@
 .bottom-link:hover { background: var(--hover); color: var(--text); }
 .bottom-link[aria-current] { border-top-color: var(--selected-border); background: var(--emphasis-bg); color: var(--emphasis-text); font-weight: var(--weight-bold); }
 .bottom-link .ds-badge { margin-left: var(--space-1); }
-/* Five entries share 320 px (64 px each): a label wraps to two lines instead of widening the bar. */
+/* Four entries share 320 px (80 px each): a label wraps to two lines instead of widening the bar. */
 .bottom-link { flex-wrap: wrap; padding: var(--space-1); font-size: var(--type-2); line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 
 /* ---- below 1024 px the navigation is a drawer over the page ---- */
@@ -118,15 +120,12 @@
 @media (min-width: 768px) {
   .app-bottom { display: none; }
   .app-main { padding-bottom: var(--gutter); }
-  .nav-link[data-section="design"], .nav-link[data-section="devices"] { display: none; }
   html { scroll-padding-bottom: 0; }
 }
 
-/* ---- below 768 px: the drawer is reached through More ---- */
+/* ---- below 768 px: the bar shows every destination, so there is no drawer ---- */
 @media (max-width: 767px) {
   .nav-toggle { display: none; }
-  .nav-theme { display: flex; }
-  .nav-install { display: block; }
 }
 
 /* ---- 1024 px and up: the rail ---- */
@@ -149,3 +148,14 @@
   padding: var(--space-1) var(--space-2); border-radius: var(--radius); background: var(--surface); color: var(--text); border: 1px solid var(--border); }
 .build-refresh[hidden] { display: none; }
 .build-refresh .build-refresh-action { flex: none; min-height: 44px; }
+
+/* ---- the Mehr page (views/more.js): grouped links, the guide and this device's controls ---- */
+.more-group { margin: var(--space-4) 0 0; }
+.more-group-title { margin: 0 0 var(--space-2); font-size: var(--type-3); }
+.more-links { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.more-link { display: flex; align-items: center; min-height: var(--target); padding: 0 var(--space-3); border-radius: var(--radius); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.more-link:hover { background: var(--hover); }
+.more-device { margin: var(--space-4) 0 0; }
+.more-device > summary { display: flex; align-items: center; min-height: var(--target); cursor: pointer; font-weight: var(--weight-medium); }
+.more-device > * + * { margin-top: var(--space-2); }
+.more-install { color: var(--text-2); font-size: var(--type-2); }

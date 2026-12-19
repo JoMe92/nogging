@@ -204,7 +204,7 @@ test('#/plan/<change> opens the plan reader and a malformed change is not found'
   for (const bad of ['#/plan/..%2Fx', '#/plan/Board', '#/plan/archive', '#/plan/a_b', '#/plan/a/b', '#/plan/%E0']) {
     assert.equal(parseRoute(bad).view, 'not-found', bad);
   }
-  assert.equal(sectionOf(parseRoute('#/plan/board-filters')), 'features');
+  assert.equal(sectionOf(parseRoute('#/plan/board-filters')), 'work');
 });
 
 // TASK-CAX-005: a result's changes under its ticket; both ids are Bead ids.
@@ -215,6 +215,6 @@ test('#/ticket/<id>/changes/<bead> opens the changes reader and a malformed id i
     '#/ticket/%E0/changes/SPEC-a', '#/ticket/SPEC-a/changes/']) {
     assert.equal(parseRoute(bad).view, 'not-found', bad);
   }
-  assert.equal(sectionOf(parseRoute('#/ticket/SPEC-ab12/changes/SPEC-e001')), 'features');
+  assert.equal(sectionOf(parseRoute('#/ticket/SPEC-ab12/changes/SPEC-e001')), 'work');
   assert.equal(parseRoute('#/ticket/SPEC-ab12').view, 'ticket');
 });

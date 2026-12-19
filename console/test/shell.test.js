@@ -28,8 +28,6 @@ test('on a desktop the header button collapses and restores the rail and never o
   nav.toggle();
   assert.deepEqual(nav.state, { railCollapsed: true, drawerOpen: false });
   assert.equal(nav.expanded(), false);
-  nav.openDrawer();
-  assert.equal(nav.state.drawerOpen, false, 'More has nothing to open beside a rail');
   nav.toggle();
   assert.deepEqual(nav.state, { railCollapsed: false, drawerOpen: false });
   assert.equal(seen.length, 2);
@@ -45,10 +43,10 @@ test('on a tablet or phone the button opens the drawer, Escape and a route chang
   assert.equal(nav.escape(), true);
   assert.equal(nav.state.drawerOpen, false);
   assert.equal(nav.escape(), false, 'Escape with a closed drawer is not consumed, so the page keeps it');
-  nav.openDrawer();
+  nav.toggle();
   nav.routeChanged();
   assert.equal(nav.state.drawerOpen, false);
-  nav.openDrawer();
+  nav.toggle();
   width.value = true;
   nav.resized();
   assert.equal(nav.state.drawerOpen, false, 'growing to a desktop closes the drawer');
@@ -71,111 +69,100 @@ function shellOf(width = { value: false }) {
   const focused = [];
   const built = buildShell({
     brand: el('a', { href: '#/', class: 'brand' }, 'Nogging Console'),
-    themeButton: el('button', { type: 'button' }, 'Theme: system'),
-    moreThemeButton: el('button', { type: 'button' }, 'Theme: system'),
     main: el('main', { id: 'view', tabindex: '-1' }),
-    env: { desktop: () => width.value, phone: () => width.phone ?? !width.value, focus: (node) => focused.push(node) },
+    env: { desktop: () => width.value, focus: (node) => focused.push(node) },
   });
   return { ...built, focused, width };
 }
 const fire = (node, type, event = {}) => { for (const listener of node.listeners[type] ?? []) listener({ target: node, ...event }); };
 const attr = (node, name) => node.getAttribute(name);
 
-test('the shell has one main navigation with every parent, a bottom bar and the page', () => {
+test('the shell has one main navigation with the four destinations, a bottom bar and the page', () => {
   const { shell, rail, bottom, main } = shellOf();
   assert.equal(attr(rail, 'aria-label'), 'Hauptmenü');
-  const railLabels = SECTIONS.map((s) => [({ overview: 'Übersicht', planner: 'Ideen', inbox: 'Posteingang', reviews: 'Prüfungen',
-    features: 'Funktionen', queue: 'Warteschlange und Roadmap', agents: 'Agenten', delivery: 'Auslieferung und Nutzung',
-    dashboard: 'Dashboard', settings: 'Einstellungen', chat: 'Chat', design: 'Design', devices: 'Geräte' })[s.id], s.href]);
-  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]), railLabels);
-  // Inbox and Reviews left the rail and the drawer (TASK-CAX-001): their addresses open the waiting list.
-  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').slice(0, 8).map(textOf),
-    ['Übersicht', 'Ideen', 'Funktionen', 'Warteschlange und Roadmap', 'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen'],
-    'the existing desktop rail order stays first');
-  assert.ok(!SECTIONS.some((s) => s.id === 'inbox' || s.id === 'reviews'), 'no Inbox or Reviews destination');
-  assert.equal(textOf(find(rail, (n) => attr(n, 'data-section') === 'chat')), 'Chat');
+  assert.deepEqual(findAll(rail, (n) => n.tag === 'a').map((n) => [textOf(n), attr(n, 'href')]),
+    [['Chat', '#/'], ['Wartet auf dich', '#/cockpit'], ['Arbeit', '#/board'], ['Mehr', '#/more']]);
   assert.equal(attr(bottom, 'aria-label'), 'Schnellzugriff');
-  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Ideen', 'Mehr']);
-  assert.ok(hasClass(find(rail, (n) => hasClass(n, 'nav-theme')), 'nav-theme'), 'theme control belongs to the drawer used by More');
+  assert.deepEqual(findAll(bottom, (n) => n.tag === 'a' || n.tag === 'button').map((n) => [textOf(n), attr(n, 'href')]),
+    [['Chat', '#/'], ['Wartet', '#/cockpit'], ['Arbeit', '#/board'], ['Mehr', '#/more']]);
   assert.equal(findAll(shell, (n) => n.tag === 'main').length, 1);
   assert.equal(find(shell, (n) => n.tag === 'main'), main);
   assert.equal(attr(shell, 'data-rail'), 'open');
   assert.equal(attr(shell, 'data-drawer'), 'closed');
-  // Every link a section or the bottom bar offers is a fragment the router knows.
   for (const link of findAll(shell, (n) => n.tag === 'a' && attr(n, 'href')?.startsWith('#/'))) {
     assert.notEqual(parseRoute(attr(link, 'href')).view, 'not-found', attr(link, 'href'));
   }
+});
+
+test('no drawer or rail list repeats a bar entry and none lists Design', () => {
+  const built = shellOf({ value: false });
+  for (const hash of ['#/', '#/board', '#/planner', '#/agents', '#/more', '#/settings', '#/design']) {
+    built.setCurrent(parseRoute(hash), hash);
+    for (const list of [built.rail, built.bottom, built.segments]) {
+      const labels = findAll(list, (n) => n.tag === 'a').map(textOf);
+      assert.equal(new Set(labels).size, labels.length, `${hash}: a list names an entry twice`);
+      assert.ok(!labels.includes('Design'), `${hash}: Design is listed`);
+    }
+    const hrefs = findAll(built.rail, (n) => n.tag === 'a').map((n) => attr(n, 'href'));
+    assert.deepEqual(hrefs, ['#/', '#/cockpit', '#/board', '#/more'], 'the drawer holds the four destinations once each');
+  }
+  assert.equal(built.bottomItems.filter((n) => n.tag === 'button').length, 0, 'Mehr is a link to #/more, not a drawer opener');
 });
 
 test('a ticket, a session and a settings page keep their parent selected in the drawer and the bottom bar', () => {
   const built = shellOf();
   const current = () => ({
     sections: built.sectionLinks.filter((n) => attr(n, 'aria-current')).map((n) => `${attr(n, 'data-section')}:${attr(n, 'aria-current')}`),
-    bottom: built.bottomItems.filter((n) => attr(n, 'aria-current')).map((n) => attr(n, 'data-bottom')),
+    bottom: built.bottomItems.filter((n) => attr(n, 'aria-current')).map((n) => `${attr(n, 'data-bottom')}:${attr(n, 'aria-current')}`),
   });
   const go = (hash) => built.setCurrent(parseRoute(hash), hash);
-  go('#/board');
-  assert.deepEqual(current(), { sections: ['features:page'], bottom: ['work'] });
-  go('#/ticket/SPEC-ab12');
-  assert.deepEqual(current(), { sections: ['features:true'], bottom: ['work'] });
-  go('#/chat/nogg-orchestrator-codex');
-  assert.deepEqual(current(), { sections: ['chat:true'], bottom: ['chat'] });
-  go('#/');
-  assert.deepEqual(current(), { sections: ['chat:page'], bottom: ['chat'] });
-  go('#/session/sf-lead-1');
-  assert.deepEqual(current(), { sections: ['agents:true'], bottom: ['work'] });
-  go('#/settings/routing');
-  assert.deepEqual(current(), { sections: ['settings:true'], bottom: ['more'] });
-  go('#/planner/0123456789abcdef0123456789abcdef');
-  assert.deepEqual(current(), { sections: ['planner:true'], bottom: ['ideas'] });
-  go('#/devices');
-  assert.deepEqual(current(), { sections: ['devices:page'], bottom: ['more'] });
-  go('#/');
-  assert.deepEqual(current(), { sections: ['chat:page'], bottom: ['chat'] });
-  go('#/design');
-  assert.deepEqual(current(), { sections: ['design:page'], bottom: ['more'] });
-});
-
-test('each phone entry opens its destination and Planner and new-idea routes mark Ideen current', () => {
-  const built = shellOf({ value: false, phone: true });
-  const hrefs = Object.fromEntries(built.bottomItems.map((n) => [attr(n, 'data-bottom'), attr(n, 'href') ?? null]));
-  assert.deepEqual(hrefs, { chat: '#/chat', attention: '#/cockpit', work: '#/board', ideas: '#/planner', more: null });
-  assert.deepEqual(Object.fromEntries(Object.entries(hrefs).filter(([, h]) => h).map(([id, h]) => [id, parseRoute(h).view])),
-    { chat: 'chat', attention: 'cockpit', work: 'board', ideas: 'planner' });
-  const bottomOf = (hash) => {
-    built.setCurrent(parseRoute(hash), hash);
-    return built.bottomItems.filter((n) => attr(n, 'aria-current')).map((n) => `${attr(n, 'data-bottom')}:${attr(n, 'aria-current')}`);
-  };
-  assert.deepEqual(bottomOf('#/planner'), ['ideas:page']);
-  assert.deepEqual(bottomOf('#/planner?archived=1'), ['ideas:page']);
-  assert.deepEqual(bottomOf(`#/planner/${'a'.repeat(32)}`), ['ideas:true']);
-  assert.deepEqual(bottomOf('#/planner/new?q=Hallo'), ['ideas:true']);
-  for (const hash of ['#/settings', '#/devices', '#/design', '#/dashboard', '#/cockpit/delivery']) {
-    assert.deepEqual(bottomOf(hash).map((x) => x.split(':')[0]), ['more'], hash);
+  const cases = [
+    ['#/board', 'work:page'], ['#/ticket/SPEC-ab12', 'work:true'], ['#/chat/nogg-orchestrator-codex', 'chat:true'], ['#/', 'chat:page'],
+    ['#/chat', 'chat:page'], ['#/session/sf-lead-1', 'work:true'], ['#/settings/routing', 'more:true'], ['#/planner/0123456789abcdef0123456789abcdef', 'work:true'],
+    ['#/devices', 'more:true'], ['#/more', 'more:page'], ['#/cockpit', 'attention:page'], ['#/reviews', 'attention:true'],
+  ];
+  for (const [hash, mark] of cases) {
+    go(hash);
+    assert.deepEqual(current(), { sections: [mark], bottom: [mark] }, hash);
   }
-  // Mehr keeps Settings, Devices, Design, Delivery and usage, Dashboard, Queue and Roadmap and the theme control.
-  const drawer = built.sectionLinks.map((n) => attr(n, 'href'));
-  for (const href of ['#/settings', '#/devices', '#/design', '#/cockpit/delivery', '#/dashboard', '#/queue']) assert.ok(drawer.includes(href), href);
-  assert.equal(attr(find(built.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
-  fire(built.bottomItems.find((n) => attr(n, 'data-bottom') === 'more'), 'click');
-  assert.equal(built.nav.state.drawerOpen, true, 'Mehr opens the drawer');
+  go('#/design');
+  assert.deepEqual(current(), { sections: [], bottom: [] }, 'the reference page marks no entry');
 });
 
-test('the five-entry bar has no horizontal scroll at 320 px', () => {
+test('Arbeit shows the Aufgaben · Ideen · Agenten segment row and keeps Arbeit current in it', () => {
+  const built = shellOf({ value: false });
+  const segmentRow = (hash) => {
+    built.setCurrent(parseRoute(hash), hash);
+    if (attr(built.segments, 'hidden') !== null) return null;
+    return findAll(built.segments, (n) => n.tag === 'a').map((n) => `${textOf(n)}${attr(n, 'aria-current') ? '*' : ''}`);
+  };
+  assert.deepEqual(segmentRow('#/board'), ['Aufgaben*', 'Ideen', 'Agenten']);
+  assert.deepEqual(segmentRow('#/planner'), ['Aufgaben', 'Ideen*', 'Agenten']);
+  assert.equal(attr(built.bottomItems.find((n) => attr(n, 'data-bottom') === 'work'), 'aria-current'), 'true', 'Arbeit stays current on Ideen');
+  assert.deepEqual(segmentRow('#/agents'), ['Aufgaben', 'Ideen', 'Agenten*']);
+  assert.deepEqual(segmentRow('#/planner/new?q=x'), ['Aufgaben', 'Ideen*', 'Agenten']);
+  assert.deepEqual(findAll(built.segments, (n) => n.tag === 'a').map((n) => attr(n, 'href')), ['#/board', '#/planner', '#/agents']);
+  for (const hash of ['#/', '#/cockpit', '#/more', '#/settings', '#/design']) assert.equal(segmentRow(hash), null, hash);
+});
+
+test('the four-entry bar has no horizontal scroll at 320 px and 44 px targets', () => {
   const at = rulesAt(320);
   assert.equal(at('.app-bottom', 'display'), 'flex');
   assert.equal(at('.app-bottom', 'left'), '0');
   assert.equal(at('.app-bottom', 'right'), '0');
-  // Five equal shares of 320 px are 64 px; each shrinks to its share and wraps its label instead of widening the bar.
+  // Four equal shares of 320 px are 80 px; each shrinks to its share and wraps its label instead of widening the bar.
   assert.equal(at('.bottom-link', 'flex'), '1 1 0');
   assert.equal(at('.bottom-link', 'min-width'), '0');
   assert.equal(at('.bottom-link', 'overflow-wrap'), 'anywhere');
   assert.equal(at('.bottom-link', 'flex-wrap'), 'wrap');
-  assert.equal(at('.bottom-link', 'padding'), 'var(--space-1)', '4 px each side leaves 56 px for a label');
+  assert.equal(at('.bottom-link', 'padding'), 'var(--space-1)', '4 px each side leaves 72 px for a label');
   assert.equal(at('.bottom-link', 'min-height'), 'calc(var(--target) + var(--space-2))', 'every entry stays at least 44 px high');
   assert.equal(at('.bottom-link', 'white-space'), undefined, 'no rule keeps a label on one line');
-  const longest = Math.max(...'Wartet auf dich'.split(' ').map((word) => word.length));
-  assert.ok(longest * 8 <= 56, 'the longest word fits its 56 px at about 8 px a character');
+  const { bottomItems } = shellOf();
+  assert.equal(bottomItems.length, 4);
+  const longest = Math.max(...bottomItems.map((node) => textOf(node).length));
+  assert.ok(longest * 8 <= 72, 'the longest label fits its 72 px at about 8 px a character');
+  assert.equal(at('.app-segments .ds-tab', 'min-height'), 'var(--target)', 'a segment is a 44 px target');
 });
 
 test('at 768 px the header button opens the drawer, moves the focus in and Escape returns it', () => {
@@ -185,34 +172,31 @@ test('at 768 px the header button opens the drawer, moves the focus in and Escap
   fire(built.toggle, 'click');
   assert.equal(attr(built.shell, 'data-drawer'), 'open');
   assert.equal(attr(built.toggle, 'aria-expanded'), 'true');
-  assert.equal(built.focused.at(-1), built.sectionLinks.find((n) => attr(n, 'data-section') === 'features'), 'the focus starts at the current section');
+  assert.equal(built.focused.at(-1), built.sectionLinks.find((n) => attr(n, 'data-section') === 'work'), 'the focus starts at the current section');
   fire(built.shell, 'keydown', { key: 'Escape' });
   assert.equal(attr(built.shell, 'data-drawer'), 'closed');
   assert.equal(built.focused.at(-1), built.toggle, 'the focus returns to the button that opened it');
   fire(built.toggle, 'click');
-  fire(find(built.shell, (n) => attr(n, 'data-section') === 'agents'), 'click');
+  fire(find(built.shell, (n) => attr(n, 'data-section') === 'more'), 'click');
   assert.equal(attr(built.shell, 'data-drawer'), 'closed', 'choosing a section closes the drawer');
 });
 
-test('at 360 px More opens the same navigation and the focus stays inside it', () => {
+test('in the drawer the focus stays inside it and Close returns it to the Menu button', () => {
   const built = shellOf({ value: false });
-  const more = built.bottomItems.find((n) => attr(n, 'data-bottom') === 'more');
-  assert.equal(attr(more, 'aria-controls'), 'app-nav');
-  fire(more, 'click');
+  fire(built.toggle, 'click');
   assert.equal(attr(built.shell, 'data-drawer'), 'open');
-  assert.equal(attr(more, 'aria-expanded'), 'true');
-  const last = find(built.rail, (n) => hasClass(n, 'nav-theme'));
+  const last = built.sectionLinks.at(-1);
   const close = find(built.rail, (n) => hasClass(n, 'nav-close'));
   let prevented = 0;
   // Listeners sit on the shell, so the keydown is dispatched there with the link as its target.
   for (const listener of built.shell.listeners.keydown) listener({ target: last, key: 'Tab', shiftKey: false, preventDefault: () => { prevented += 1; } });
-  assert.equal(built.focused.at(-1), close, 'Tab from the theme control wraps to the first control');
+  assert.equal(built.focused.at(-1), close, 'Tab from Mehr wraps to the first control');
   for (const listener of built.shell.listeners.keydown) listener({ target: close, key: 'Tab', shiftKey: true, preventDefault: () => { prevented += 1; } });
   assert.equal(built.focused.at(-1), last, 'Shift+Tab from the first control wraps to the last link');
   assert.ok(prevented >= 2);
   fire(close, 'click');
   assert.equal(attr(built.shell, 'data-drawer'), 'closed');
-  assert.equal(built.focused.at(-1), more, 'Close returns the focus to More');
+  assert.equal(built.focused.at(-1), built.toggle, 'Close returns the focus to the Menu button');
 });
 
 test('the rail collapses on a desktop and leaves the drawer closed', () => {
@@ -237,18 +221,18 @@ test('the bottom bar steps aside while a text field has the focus, so the keyboa
   assert.equal(attr(shell, 'data-keyboard'), null);
 });
 
-test('the open-work count shows on Overview and Home and nowhere else, and goes at zero', () => {
+test('the open-work count shows on the Wartet entries and nowhere else, and goes at zero', () => {
   const built = shellOf();
   const badged = () => findAll(built.shell, (n) => hasClass(n, 'ds-badge')).length;
   built.setCount(3, { text: '3', label: '3 to act on' });
   assert.equal(badged(), 2);
-  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'overview'), 'aria-label'), 'Übersicht, 3 to act on');
-  assert.equal(attr(built.bottomItems[1], 'aria-label'), 'Wartet auf dich, 3 to act on');
+  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'attention'), 'aria-label'), 'Wartet auf dich, 3 to act on');
+  assert.equal(attr(built.bottomItems[1], 'aria-label'), 'Wartet, 3 to act on');
   built.setCount(5, { text: '5', label: '5 to act on' });
   assert.equal(badged(), 2, 'a new count replaces the old badge');
   built.setCount(0, { text: '', label: '' });
   assert.equal(badged(), 0);
-  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'overview'), 'aria-label'), null);
+  assert.equal(attr(built.sectionLinks.find((n) => attr(n, 'data-section') === 'attention'), 'aria-label'), null);
 });
 
 // ---- what the stylesheet shows at each width -------------------------------------------------
@@ -290,10 +274,10 @@ function rulesAt(width) {
   return (selector, property) => applied.get(`${selector}|${property}`);
 }
 
-test('at 360 px the bottom bar and the drawer show, the rail and the Menu button do not', () => {
+test('at 360 px the bottom bar shows, the rail and the Menu button do not', () => {
   const at = rulesAt(360);
   assert.equal(at('.app-bottom', 'display'), 'flex');
-  assert.equal(at('.nav-toggle', 'display'), 'none', 'More opens the drawer on a phone');
+  assert.equal(at('.nav-toggle', 'display'), 'none', 'the bar shows every destination on a phone');
   assert.equal(at('.app-rail', 'position'), 'fixed');
   assert.equal(at('.app-rail', 'visibility'), 'hidden');
   assert.equal(at('.app-shell[data-drawer="open"] .app-rail', 'visibility'), 'visible');
@@ -302,8 +286,7 @@ test('at 360 px the bottom bar and the drawer show, the rail and the Menu button
   assert.equal(at('.app-main', 'min-width'), '0', 'a wide table cannot widen the page');
   assert.equal(at('.nav-link', 'overflow-wrap'), 'anywhere', 'a long name wraps');
   assert.equal(at('.nav-link', 'min-height'), 'var(--target)');
-  assert.equal(at('.nav-theme', 'display'), 'flex', 'the drawer theme control is available in More');
-  assert.equal(at('.nav-link[data-section="chat"]', 'display'), undefined, 'phone-only links are visible by default on a phone');
+  assert.equal(at('.app-column', 'min-width'), '0', 'the segment row and the page cannot widen the frame');
 });
 
 test('at 768 px the bottom bar is gone and the Menu button opens the drawer', () => {
@@ -314,9 +297,6 @@ test('at 768 px the bottom bar is gone and the Menu button opens the drawer', ()
   assert.equal(at('.app-rail', 'visibility'), 'hidden');
   assert.equal(at('.app-main', 'padding-bottom'), 'var(--gutter)');
   assert.equal(at('.nav-link[data-section="chat"]', 'display'), undefined);
-  assert.equal(at('.nav-link[data-section="design"]', 'display'), 'none');
-  assert.equal(at('.nav-link[data-section="devices"]', 'display'), 'none');
-  assert.equal(at('.nav-theme', 'display'), 'none');
 });
 
 test('at 1024 px the rail is a column beside the page, 216 px wide, and it can collapse', () => {
@@ -324,31 +304,12 @@ test('at 1024 px the rail is a column beside the page, 216 px wide, and it can c
   assert.equal(at('.app-rail', 'position'), 'sticky');
   assert.equal(at('.app-rail', 'width'), 'var(--rail-width)');
   assert.equal(at('.app-rail', 'visibility'), undefined, 'the rail is always visible');
-  for (const section of ['design', 'devices']) {
-    assert.equal(at(`.nav-link[data-section="${section}"]`, 'display'), 'none', `${section} does not change the desktop rail`);
-  }
   assert.equal(at('.nav-link[data-section="chat"]', 'display'), undefined, 'Chat is visible in the desktop rail');
   assert.equal(at('.app-shell[data-rail="collapsed"] .app-rail', 'display'), 'none');
   assert.equal(at('.app-bottom', 'display'), 'none');
   assert.equal(at('.nav-toggle', 'display'), 'inline-flex', 'the button collapses the rail');
   assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'css', 'tokens.css'), 'utf8'), /--rail-width:\s*216px;/);
   assert.equal(at('.app-scrim', 'display'), 'none', 'no scrim behind a rail');
-});
-
-test('phone More contains Chat, Design and Devices while a tablet drawer keeps desktop links', () => {
-  const phone = shellOf({ value: false, phone: true });
-  const labels = phone.sectionLinks.map(textOf);
-  assert.deepEqual(labels, ['Übersicht', 'Ideen', 'Funktionen', 'Warteschlange und Roadmap',
-    'Agenten', 'Auslieferung und Nutzung', 'Dashboard', 'Einstellungen', 'Chat', 'Design', 'Geräte']);
-  assert.equal(attr(find(phone.rail, (node) => hasClass(node, 'nav-theme')), 'class'), 'nav-theme');
-  assert.deepEqual(phone.bottomItems.map(textOf), ['Chat', 'Wartet auf dich', 'Arbeit', 'Ideen', 'Mehr']);
-  assert.equal(attr(phone.bottomItems[0], 'href'), '#/chat', 'the phone Chat entry keeps its existing route');
-
-  const tablet = shellOf({ value: false, phone: false });
-  tablet.setCurrent(parseRoute('#/'), '#/');
-  fire(tablet.toggle, 'click');
-  assert.equal(tablet.focused.at(-1), tablet.sectionLinks.find((node) => attr(node, 'data-section') === 'chat'),
-    'Chat is available in the tablet drawer');
 });
 
 test('the shell asks for the whole screen and the keyboard resizes the page, not the layout viewport', () => {
@@ -586,14 +547,6 @@ test('the worker is registered through a policy that accepts only /sw.js', async
   assert.deepEqual(seen, [[{ trusted: '/sw.js' }, { scope: '/' }]]);
   assert.throws(() => rules.createScriptURL('/evil.js'), TypeError);
   assert.equal(registerWorker({}), null);
-});
-
-test('Mehr explains adding the Console to the home screen', () => {
-  const shell = buildShell({ brand: el('a'), themeButton: el('button'), moreThemeButton: el('button'), main: el('main'), env: { desktop: () => false, focus() {} } });
-  const install = find(shell.shell, (node) => hasClass(node, 'nav-install'));
-  assert.ok(install, 'the drawer carries the hint');
-  assert.match(textOf(install), /Startbildschirm/);
-  assert.match(css('css/shell.css'), /@media \(max-width: 767px\)[\s\S]*\.nav-install \{ display: block; \}/);
 });
 
 test('TASK-CX3-004: the Chat entries show how many conversations hold unread messages, and nothing at zero', () => {

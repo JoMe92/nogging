@@ -32,14 +32,14 @@ test('The root opens Chat and the Cockpit remains at its named route', () => {
   assert.deepEqual(parseRoute('#/cockpit'), { view: 'cockpit', params: { page: 'today' } });
   const marked = SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute('#/')));
   assert.deepEqual(marked.map((entry) => entry.id), ['chat']);
-  assert.ok(SECTIONS.some((entry) => entry.id === 'overview' && entry.href === '#/cockpit'));
+  assert.ok(SECTIONS.some((entry) => entry.id === 'attention' && entry.href === '#/cockpit'));
   assert.ok(getView('cockpit'), 'the Cockpit view is registered');
 });
 
 test('Both addresses open Agents', () => {
   for (const hash of ['#/overview', '#/agents']) {
     assert.deepEqual(parseRoute(hash), { view: 'agents', params: {} }, hash);
-    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['agents'], hash);
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['work'], hash);
   }
   const agents = getView('agents');
   assert.equal(agents.title, 'Agenten');
@@ -542,7 +542,7 @@ test('an old Inbox or Reviews address selects the matching row', async () => {
   assert.equal(open('#/inbox/ci-failing/pr-99'), null, 'a row that is gone opens nothing');
   for (const hash of ['#/inbox', '#/reviews', '#/inbox/ci-failing/pr-7']) {
     assert.equal(parseRoute(hash).view, 'cockpit', hash);
-    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['overview'], `${hash} marks Wartet auf dich`);
+    assert.deepEqual(SECTIONS.filter((entry) => isCurrentNav(entry, parseRoute(hash))).map((entry) => entry.id), ['attention'], `${hash} marks Wartet auf dich`);
   }
 });
 
