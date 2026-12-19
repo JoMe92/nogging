@@ -15,7 +15,7 @@
 
 ## 2. Arbeit › Agenten and the agent strip
 
-- [ ] TASK-CFT-002 [standard] [~500 loc] Arbeit › Agenten shows one row per session with role, title, state word, last event and age and no control; capabilities move to Einstellungen; an agent strip above every composer opens an agent sheet.
+- [x] TASK-CFT-002 [standard] [~500 loc] Arbeit › Agenten shows one row per session with role, title, state word, last event and age and no control; capabilities move to Einstellungen; an agent strip above every composer opens an agent sheet.
   Scope: design Decisions 3 and 4 (concept slices 14 and 15).
   Agenten: the rows of Decision 3, with links to the conversation and the session page. Refresh is the only button. `#/agents` and `#/overview` keep opening it.
   The capabilities section moves unchanged to the new Settings page `#/settings/capabilities` (Fähigkeiten).
