@@ -25,6 +25,7 @@ import { DEFER_CHOICES, buildInbox, emptyStore } from '../workspace-inbox.js';
 import { reportFacts } from './inbox.js';
 import { evidenceCard } from './reviews.js';
 import { reviewEvidence } from '../workspace-review.js';
+import { createReviewSlots } from '../review-card.js';
 import { readJson } from '../ticket-read.js';
 import { browserDeps, runAction } from '../actions.js';
 import { readQuestion } from '../worker-answer.js';
@@ -157,10 +158,12 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
  * from `slots`, and a terminal dialog's question read-only with its reason. `report(key)` gives the
  * Inbox row of `<kind>/<ref>`.
  */
-export function questionCards(row, report, slots) {
+export function questionCards(row, report, slots, reviews = null) {
   return row.actions.map((action) => {
     const at = action.key.indexOf(':');
     const kind = action.key.slice(0, at);
+    // TASK-CST-002: a review-stage ticket is judged on its row, without opening its details.
+    if (kind === 'ticket-review') return reviews ? reviews(action.key.slice(at + 1)) : null;
     const found = report(`${kind}/${action.key.slice(at + 1)}`);
     if (kind === 'session-blocked') return found ? slots.nodeFor(found) : null;
     if (kind === 'session-needs-input') return el('p', { class: 'inbox-note question-dialog' }, message('waiting.dialogLine'));
@@ -427,6 +430,11 @@ registerView('cockpit', {
       randomUUID: () => globalThis.crypto.randomUUID(),
     });
     const evidence = new Map();
+    const reviews = createReviewSlots({
+      run: (request) => runAction(request, browserDeps()),
+      randomUUID: () => globalThis.crypto.randomUUID(),
+      reload: (id) => { evidence.delete(id); paintNeeds(); },
+    });
     const evidenceOf = (id) => {
       if (!evidence.has(id)) {
         evidence.set(id, { state: 'loading' });
@@ -449,10 +457,11 @@ registerView('cockpit', {
       }
       const inbox = buildInbox(attention.reply, emptyStore(), nowMs);
       const typing = globalThis.document?.activeElement;
-      const caret = typing?.closest?.('.waiting-detail, .question-card') ? [typing.selectionStart, typing.selectionEnd] : null;
+      const caret = typing?.closest?.('.waiting-detail, .question-card, .review-wait-card') ? [typing.selectionStart, typing.selectionEnd] : null;
       paint(needs, () => waitingNodes(attention, deliveryFeed.state(), dismissals, nowMs, {
         tickets: ticketsFeed.state(), expanded, searches: approvals,
-        cardsFor: (row) => questionCards(row, (key) => inbox.rows.find((entry) => entry.key === key) ?? null, answers),
+        cardsFor: (row) => questionCards(row, (key) => inbox.rows.find((entry) => entry.key === key) ?? null, answers,
+          (id) => reviews.nodeFor(id, evidenceOf(id))),
         onToggle: (key, open) => {
           if (open === expanded.has(key)) return;
           if (open) expanded.add(key); else expanded.delete(key);

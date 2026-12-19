@@ -499,6 +499,13 @@ hash, a short device hash, the target, the agent, the outcome, the byte length a
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
+
+**A prefill never sends.** A Wartet card's "Orchestrator fragen" leaves a one-shot suggestion for the
+orchestrator's composer in this browser's session storage (cleaned like a `#/planner/new?q=` prefill,
+at most 2000 characters). The orchestrator conversation's composer takes it once when it mounts, as
+the field's value only, and drops it when it is older than two minutes. If the field already holds
+text, that text stays and a quiet **Vorschlag einfügen** adds the suggestion on a tap. The send rules
+are unchanged.
 ### Dictating a message
 
 Inside the composer, and only there, dictation needs **no terminal code** (console-chat-voice-direct):
@@ -682,6 +689,18 @@ the text runs the confirmation (worker, task, question, quoted answer); only a c
 `ticket.answer`, with the same fields and idempotency key reuse as the former answer form. A receipt
 replaces the controls, a new question clears an unsent draft, and the card never resolves on a timer.
 A terminal dialog (`session-needs-input`) shows the line "answer it at the terminal" instead.
+
+**Review cards.** A ticket at stage `review` carries its review card on the row, not inside Details:
+each Bead's pull request, its state and CI, and its test proof as "Tests: n von m belegt" (no line
+counts), then **Prüfen** (the first Bead's changes), **Annehmen** and **Zurückgeben…**. Accept and
+reject use the ticket page's confirmations and request bodies: `ticket.accept` with `{}`, and
+`ticket.reject` with the note only. The reject stays disabled until the note meets the note rules
+(not empty, at most 4096 bytes, no control or invisible characters); a retry of the same note reuses
+its idempotency key. The card has no send-back, release or merge control; after a reject it links
+the ticket ("Weiter im Ticket"), where sending the result back to a planner or to Leads stays. Under
+the actions the card reads "Zusammenführen: PR #n auf GitHub, oder den Orchestrator fragen".
+**Orchestrator fragen** prefills the orchestrator's composer with a merge request line and opens
+`#/chat`; nothing is sent until you tap Send.
 
 **Pi search cards.** Each waiting Pi public search request is a card at the top of the list, above the
 attention rows, and counts in the Wartet badge and in the page's summary. It shows the requesting
