@@ -23,7 +23,7 @@
 
 ## 3. The "+" sheet
 
-- [ ] TASK-CST-003 [complex] [security] [~450 loc] A "+" in the shell header and the chat header opens one sheet: Idee merken, Ticket anlegen inline, Mit Planer ausarbeiten and Nur fragen; only Weiter acts, through existing writes, and a prefill never sends.
+- [x] TASK-CST-003 [complex] [security] [~450 loc] A "+" in the shell header and the chat header opens one sheet: Idee merken, Ticket anlegen inline, Mit Planer ausarbeiten and Nur fragen; only Weiter acts, through existing writes, and a prefill never sends.
   Scope: design Decision 4 (concept slice 10). Wait for PR #1084 (TASK-CFS-003) on develop before starting.
   A new quick-capture module renders the sheet: a text field with the existing dictation where offered, then the outcomes.
   Idee merken makes a private draft titled with the first line; the full text waits in the draft's composer store, and the sheet says so when it is longer.
