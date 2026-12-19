@@ -14,6 +14,7 @@ export const SETTINGS_PAGES = Object.freeze([
   { page: 'models', get label() { return message('settings.modelsTier'); }, href: '#/settings/models' },
   { page: 'routing', get label() { return message('settings.routing'); }, href: '#/settings/routing' },
   { page: 'defaults', get label() { return message('settings.defaults'); }, href: '#/settings/defaults' },
+  { page: 'capabilities', get label() { return message('settings.capabilities'); }, href: '#/settings/capabilities' },
 ]);
 
 const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});

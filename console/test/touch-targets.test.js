@@ -159,7 +159,11 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
     assert.equal(at('.chat-jump-start', 'min-height'), 'var(--target)', `Zum Anfang is 44 px high at ${width}`);
     assert.equal(at('.chat-jump-start', 'white-space'), 'nowrap', `Zum Anfang stays on one line at ${width}`);
     assert.equal(at('.chat-jump-slot', 'flex'), '0 0 auto', 'the jump slot is never squeezed into a wrap');
-    assert.equal(at('.chat-switcher-compact .chat-switcher-select', 'min-height'), 'var(--target)');
+    // TASK-CFT-003: the title that opens the switcher sheet, each sheet entry, its close and the fallback.
+    assert.equal(at('.chat-title', 'min-height'), 'var(--target)', 'the conversation title');
+    assert.equal(at('.chat-switcher-entry', 'min-height'), 'var(--target)', 'each switcher entry');
+    assert.equal(at('.chat-switcher-close', 'min-height'), 'var(--target)', 'the sheet close');
+    assert.equal(at('.chat-reply-inactive .chat-reply-fallback', 'min-height'), 'var(--target)', 'the orchestrator fallback');
     assert.equal(at('.chat-header', 'min-height'), 'var(--target)', 'TASK-CPX-004: the one header row');
     assert.equal(at('.chat-more-toggle', 'min-height'), 'var(--target)', 'the overflow control is 44 px');
     assert.equal(at('.chat-more-toggle', 'min-width'), 'var(--target)');
@@ -190,4 +194,54 @@ test('TASK-CFT-005: the planner sheets, chips and ⋯ have 44 px targets and no 
   assert.match(at('.planner-more-menu', 'width') ?? '', /100vw/, 'the ⋯ menu fits the viewport');
   assert.equal(at('.planner-chip', 'max-width'), '100%', 'a long chip wraps');
   assert.equal(at('.planner-sheet-row', 'flex-wrap'), 'wrap');
+});
+
+// ---- TASK-CFT-006 (Decision 8): desktop widening ---------------------------------------------------
+
+test('TASK-CFT-006: at 1024 and 1440 px the panel, the changes file list and the ticket side-by-side layout apply', () => {
+  for (const width of [1024, 1440]) {
+    const chat = rulesAt(width, ...SHARED, 'views/chat.css');
+    assert.equal(chat('.chat-desk', 'display'), 'block', `the panel is drawn at ${width} px`);
+    assert.equal(chat('.chat-desk', 'width'), 'var(--chat-desk-width)');
+    assert.match(chat('.chat-view', 'padding-inline-end') ?? '', /var\(--chat-desk-width\)/, 'the conversation keeps its own column');
+    const changes = rulesAt(width, ...SHARED, 'css/shell.css', 'views/changes.css');
+    assert.equal(changes('.diff-layout', 'display'), 'grid', `the file list stands beside the diff at ${width} px`);
+    assert.match(changes('.diff-layout', 'grid-template-columns') ?? '', /minmax/);
+  }
+  const at1024 = rulesAt(1024, ...SHARED, 'views/ticket.css');
+  assert.equal(at1024('.ticket-segment[data-pair-open="true"]', 'display'), undefined, 'below 1440 px the ticket keeps its tabs');
+  const at1440 = rulesAt(1440, ...SHARED, 'views/ticket.css');
+  assert.equal(at1440('.ticket-segment[data-pair-open="true"]', 'display'), 'inline-block', 'Überblick and Plan side by side');
+  assert.equal(at1440('.ticket-segment[data-pair-open="true"]', 'width'), 'calc(50% - var(--space-2))');
+});
+
+test('TASK-CFT-006: at 360 px no panel is drawn and the composer stays at the bottom edge', () => {
+  const at = rulesAt(PHONE, ...SHARED, 'views/chat.css');
+  assert.equal(at('.chat-desk', 'display'), 'none', 'no panel on a phone');
+  assert.equal(at('.chat-view', 'padding-inline-end'), undefined, 'the conversation keeps the whole width');
+  assert.equal(at('.app-shell[data-chat-full] .chat-dock', 'bottom'), '0', 'the composer sits at the bottom edge');
+  assert.equal(at('.chat-view .chat-dock', 'flex'), '0 0 auto');
+  const changes = rulesAt(PHONE, ...SHARED, 'css/shell.css', 'views/changes.css');
+  assert.equal(changes('.diff-layout', 'display'), undefined, 'the files stay above the diff on a phone');
+});
+
+test('TASK-CFT-006: reduced motion turns the new transitions off', () => {
+  const chat = css('views/chat.css');
+  const block = (kind) => {
+    const start = chat.indexOf(`@media (prefers-reduced-motion: ${kind})`, chat.indexOf('.chat-desk'));
+    assert.ok(start >= 0, `a ${kind} block follows the panel rules`);
+    let depth = 0;
+    let i = chat.indexOf('{', start);
+    const from = i;
+    do { depth += chat[i] === '{' ? 1 : chat[i] === '}' ? -1 : 0; i += 1; } while (depth > 0);
+    return chat.slice(from + 1, i - 1);
+  };
+  const allowed = block('no-preference');
+  assert.match(allowed, /\.agent-strip\s*\{[^}]*transition:/, 'the strip moves only where motion is allowed');
+  assert.match(allowed, /\.chat-switcher-panel, \.agent-sheet-panel\s*\{[^}]*animation:/, 'the sheets slide only where motion is allowed');
+  const reduced = block('reduce');
+  assert.match(reduced, /\.agent-strip[^{]*\{[^}]*transition:\s*none/);
+  assert.match(reduced, /\.chat-switcher-panel, \.agent-sheet-panel\s*\{[^}]*animation:\s*none/);
+  const outside = chat.replace(/@media \(prefers-reduced-motion: no-preference\) \{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '');
+  assert.doesNotMatch(outside, /\.(?:agent-strip|chat-switcher-panel|agent-sheet-panel)\s*\{[^}]*(?:transition|animation):(?!\s*none)/, 'no motion outside the allowed block');
 });

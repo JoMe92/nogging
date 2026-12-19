@@ -1014,6 +1014,17 @@ composer store; neither posts a chat turn. The sheet's only action is `ticket.cr
 owner's Weiter with one idempotency key while the fields are unchanged; its drafts go through the
 existing owner-gated draft route with a stable request id. It has no start, wake, loop or dispatch
 control.
+
+**A not-running target sends nothing** (console-chat-first-stage-3). When the
+authenticated session list shows a Planner's or Lead's conversation as ended or does not list it,
+the chat composer is drawn inactive with the reason "Agent läuft nicht"; it posts no chat-send
+request. Its one fallback, "Stattdessen den Orchestrator fragen", only leaves the one-shot prefill
+above ("Zu <Rolle> <Name> (Ticket <Bead>): ", cleaned and capped the same way) and opens `#/chat`:
+nothing is woken, started or rerouted without that tap, and the orchestrator message still leaves
+only on the owner's send tap. The client check only stops a send the server would refuse; the
+server's `not_ready` refusal stays the authority, and a running target's chat-send request (path,
+headers and body) is byte for byte unchanged. The composer names its target ("an <Rolle> ·
+<Titel>") as text only, and the conversation switcher sheet changes only the route.
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,

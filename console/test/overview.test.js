@@ -167,16 +167,15 @@ test('Counts name the state and ended sessions stay apart', () => {
   assert.deepEqual(groupSessions(old).find((entry) => entry.key === 'execution').active, []);
 });
 
-test('A running card shows its last output line, as text, and an idle one does not', async () => {
+test('A running row shows its last output line as its last event, as text', async () => {
   const { agentsNodes } = await import('../web/views/agents.js');
   const { find, findAll, hasClass, textOf } = await import('./helpers/fake-dom.js');
   const data = { groups: { orchestrator: [], planning: [], loop: [], execution: [
     session({ name: 'lead-run', state: 'running', last_output: '<img src=x onerror=alert(1)> editing file' }),
     finishedLead({ name: 'lead-idle', last_output: 'stale line' })] }, unmanaged: [] };
   const nodes = agentsNodes({ fetched_at: '2026-12-08T12:00:00Z', stale: false, live: false, data, error: null }, NOW);
-  const lines = findAll(nodes, (n) => hasClass(n, 'card-output'));
-  assert.equal(lines.length, 1);
-  assert.equal(textOf(lines[0]), '<img src=x onerror=alert(1)> editing file');
+  const lines = findAll(nodes, (n) => hasClass(n, 'agent-row-event'));
+  assert.match(textOf(lines[0]), /^<img src=x onerror=alert\(1\)> editing file/);
   assert.equal(findAll(nodes, (n) => n.tag === 'img').length, 0);
 });
 
@@ -220,4 +219,62 @@ test('the Agents empty state offers Neue Idee and keeps the command in the colla
   assert.deepEqual(codes.map(textOf), ['nogg session launch']);
   assert.ok(codes.every((code) => findAll(detail, (node) => node === code).length === 1), 'no command outside the detail');
   assert.doesNotMatch(textOf(state), /Starte einen Agenten mit$/);
+});
+
+// ---- TASK-CFT-002: Arbeit › Agenten rows, the agent strip and the agent sheet ----
+
+const AT = '2026-12-08T11:48:00Z';
+const FIXTURES = [
+  session({ name: 'lead-work', role: 'lead', bead_id: 'SPEC-w1', state: 'running', status: 'working', started_at: AT, last_output: 'editing file' }),
+  session({ name: 'lead-ask', role: 'lead', bead_id: 'SPEC-q1', state: 'idle', status: 'needs_input', started_at: AT }),
+  session({ name: 'plan-fail', role: 'planning', bead_id: null, planning_id: 'idea-x', state: 'ended', status: 'failed', ended_at: AT, exit_reason: 'crashed' }),
+  session({ name: 'lead-done', role: 'lead', bead_id: 'SPEC-d1', state: 'ended', status: 'done', ended_at: AT, exit_reason: 'PR #1 open' }),
+];
+
+test('fixture sessions show arbeitet, braucht dich, Fehler and fertig', async () => {
+  const { agentRow, agentRowModel } = await import('../web/agent-sheet.js');
+  const { textOf } = await import('./helpers/fake-dom.js');
+  assert.deepEqual(FIXTURES.map((s) => agentRowModel(s, NOW).word), ['arbeitet', 'braucht dich', 'Fehler', 'fertig']);
+  const model = agentRowModel(FIXTURES[2], NOW);
+  assert.deepEqual([model.role, model.title, model.event], ['Planer', 'idea-x', 'crashed'], 'role, title and the last event');
+  assert.match(model.age, /12 min/);
+  assert.match(textOf(agentRow(FIXTURES[0], NOW)), /^Lead · SPEC-w1 arbeitet.*editing file/);
+});
+
+test('the Agenten page, the strip and the sheet hold no form and no posting button for any fixture', async () => {
+  const { agentsNodes } = await import('../web/views/agents.js');
+  const { agentStrip, createAgentSheet } = await import('../web/agent-sheet.js');
+  const { findAll } = await import('./helpers/fake-dom.js');
+  const data = { groups: { orchestrator: [], loop: [], planning: [FIXTURES[2]], execution: [FIXTURES[0], FIXTURES[1], FIXTURES[3]] }, unmanaged: [] };
+  const posted = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { posted.push([url, init?.method]); return { ok: false, json: async () => ({}) }; };
+  try {
+    const page = agentsNodes({ fetched_at: AT, stale: false, live: false, data, error: null }, NOW);
+    const sheet = createAgentSheet({ focus: () => {} });
+    const strip = agentStrip({ sheet });
+    strip.update(data);
+    for (const l of strip.node.listeners?.click ?? []) l({});
+    for (const [label, nodes] of [['page', page], ['strip', strip.node], ['sheet', sheet.node]]) {
+      assert.equal(findAll(nodes, (n) => n.tag === 'form' || n.tag === 'input' || n.tag === 'textarea' || n.tag === 'select').length, 0, `${label}: no form`);
+      const buttons = findAll(nodes, (n) => n.tag === 'button').map((n) => n.className);
+      assert.ok(buttons.every((c) => /agent-strip|agent-sheet-close/.test(c)), `${label}: only the strip and the close button: ${buttons}`);
+    }
+    assert.ok(findAll(page, (n) => n.tag === 'a').length >= 8, 'the rows link their conversation and session page');
+    assert.deepEqual(posted, [], 'nothing is read or posted');
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test('a sheet row opens that agent\'s conversation and Details its session page', async () => {
+  const { createAgentSheet } = await import('../web/agent-sheet.js');
+  const { findAll, hasClass } = await import('./helpers/fake-dom.js');
+  const sheet = createAgentSheet({ focus: () => {} });
+  sheet.show({ groups: { execution: [FIXTURES[0], FIXTURES[3]], planning: [FIXTURES[2]], orchestrator: [session({ name: 'nogg-orchestrator-a', role: 'orchestrator', state: 'running' })] } });
+  assert.equal(sheet.open, true);
+  const rows = findAll(sheet.node, (n) => hasClass(n, 'agent-row'));
+  assert.equal(rows.length, 1, 'only the running Planners and Leads');
+  assert.equal(findAll(rows[0], (n) => hasClass(n, 'agent-row-chat'))[0].getAttribute('href'), '#/chat/lead-work');
+  assert.equal(findAll(rows[0], (n) => hasClass(n, 'agent-row-details'))[0].getAttribute('href'), '#/session/lead-work');
+  for (const l of sheet.node.listeners?.click ?? []) l({ target: { closest: () => ({}) } });
+  assert.equal(sheet.open, false, 'following a link closes the sheet');
 });

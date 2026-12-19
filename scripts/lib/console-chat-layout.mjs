@@ -40,14 +40,15 @@ try {
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
   // TASK-CPY-003: the one-row header of views/chat.js (back, name, dot, overflow); the overflow menu
-  // holds the selector, Zum Anfang and the details link and is opened for the target checks.
+  // holds Zum Anfang and the details link and is opened for the target checks. TASK-CFT-003: the
+  // title is the button that opens the switcher sheet.
   const more = el('details', { class: 'chat-more' }, el('summary', { class: 'chat-more-toggle', 'aria-label': 'Mehr' }, '⋯'),
-    el('div', { class: 'chat-more-menu' }, el('nav', { class: 'chat-switcher chat-switcher-compact' },
-      el('select', { class: 'ds-select chat-switcher-select' }, el('option', {}, 'nogg-lead-spec-abc'))),
+    el('div', { class: 'chat-more-menu' },
     el('div', { class: 'chat-jump-slot' }, panel.jumps),
       el('a', { class: 'chat-details-link', href: '#' }, '← Sitzungsdetails')));
   const header = el('header', { class: 'chat-header' }, el('a', { class: 'chat-back', href: '#/cockpit', 'aria-label': 'Zurück' }, '←'),
-    el('h1', { class: 'chat-heading' }, 'Lead · Claude'),
+    el('h1', { class: 'chat-heading' }, el('button', { type: 'button', class: 'chat-title', 'aria-haspopup': 'dialog' },
+      el('span', { class: 'chat-agent-name' }, 'Lead · Claude'))),
     el('span', { class: 'chat-state', 'data-state': 'connected' }, el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': 'Verbindung: Live' })),
     more, el('p', { class: 'chat-status', role: 'status' }, 'Verbunden. Suche alle drei Sekunden nach neuen Nachrichten.'));
   more.open = true;
@@ -114,7 +115,7 @@ try {
   // clear of its neighbours, at every size.
   const start = header.querySelector('.chat-jump-start');
   const box = (n) => n.getBoundingClientRect();
-  const targets = ['.chat-back', '.chat-switcher-select', '.chat-jump-start', '.chat-details-link'].map((s) => [s, header.querySelector(s)]);
+  const targets = ['.chat-back', '.chat-title', '.chat-jump-start', '.chat-details-link'].map((s) => [s, header.querySelector(s)]);
   const sr = box(start);
   const lineHeight = parseFloat(getComputedStyle(start).lineHeight) || parseFloat(getComputedStyle(start).fontSize) * 1.6;
   const range = document.createRange(); range.selectNodeContents(start);

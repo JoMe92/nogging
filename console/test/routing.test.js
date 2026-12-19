@@ -331,6 +331,7 @@ test('every old address resolves, and `#/` and `#/chat` open the orchestrator co
     '#/planner': ['planner', 'tasks'], '#/planner/new': ['planner', 'tasks'], '#/planner?archived=1': ['planner', 'tasks'],
     '#/ticket/SPEC-a1': ['ticket', 'tasks'], '#/plan/some-change': ['plan', 'tasks'], '#/ticket/SPEC-a1/changes/SPEC-b2': ['changes', 'tasks'],
     '#/agents': ['agents', 'agents'], '#/overview': ['agents', 'agents'], '#/session/sf-x': ['session', 'agents'],
+    '#/settings/capabilities': ['settings', null], '#/settings': ['settings', null],
     '#/cockpit': ['cockpit', null], '#/inbox': ['cockpit', null], '#/reviews': ['cockpit', null],
   };
   for (const [hash, [view, segment]] of Object.entries(cases)) {

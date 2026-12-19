@@ -26,7 +26,7 @@ globalThis.document = {
   createTextNode: (text) => new FakeNode('#text', text),
 };
 
-const { ticketNodes, stageSection } = await import('../web/views/ticket.js');
+const { nextSegment, segmentOf, stageSection, ticketAgents, ticketNodes } = await import('../web/views/ticket.js');
 const { card, columnsNodes } = await import('../web/views/board.js');
 const { roadmapNodes } = await import('../web/views/roadmap.js');
 const workRecord = await import('../web/ticket-work-record.js');
@@ -90,56 +90,150 @@ test('the desktop Board offers a visible horizontal-scroll instruction', () => {
 
 test('the ticket page has no control that edits a Bead', () => {
   const found = [];
-  for (const node of [...ticketNodes(ticket), card(ticket)]) walk(node, (n) => found.push(n.tag));
+  // The segment tabs only switch the view in the page; they are not controls that edit.
+  for (const node of [...ticketNodes(ticket), card(ticket)]) walk(node, (n) => n.attrs.role !== 'tab' && found.push(n.tag));
   for (const control of ['button', 'input', 'select', 'textarea', 'form']) assert.ok(!found.includes(control), control);
 });
 
-test('Ticket section navigation scrolls to and focuses each existing section', () => {
-  const nodes = ticketNodes(unplanned('feature', { description: 'Long description' }));
+const FORMER_SECTIONS = ['ticket-stage', 'ticket-fields', 'ticket-description', 'ticket-notes', 'ticket-dependencies', 'ticket-dependents',
+  'ticket-parent', 'ticket-children', 'ticket-plan', 'ticket-release', 'ticket-results', 'ticket-review'];
+const allNodes = (nodes) => {
   const all = [];
   for (const node of nodes) walk(node, (n) => all.push(n));
-  const nav = all.find((node) => node.tag === 'nav' && node.attrs['aria-label'] === 'Zu diesem Ticket');
-  assert.ok(nav, 'the section links have a navigation landmark');
-  const links = all.filter((node) => node.tag === 'a' && node.attrs.href?.startsWith('#ticket-'));
-  assert.ok(links.length >= 8, 'links cover the long Ticket sections');
-  const labels = links.map((link) => texts([link]).join(''));
-  assert.deepEqual(labels, ['Aktueller Stand', 'Felder', 'Beschreibung', 'Notizen', 'Abhängigkeiten', 'Abhängige Tickets', 'Übergeordnetes Ticket', 'Untergeordnete Tickets',
-    'Plan', 'Freigabe und Fortschritt', 'Ergebnisse']);
-  assert.equal(new Set(links.map((link) => link.attrs.href)).size, links.length, 'each section has one distinct destination');
-  for (const link of links) {
-    const target = all.find((node) => node.tag === 'details' && node.attrs.id === link.attrs.href.slice(1));
-    assert.ok(target, `${link.attrs.href} targets a section disclosure`);
-    assert.equal(target.attrs.tabindex, '-1', 'the target can receive focus');
-    assert.equal(target.children[0].tag, 'summary', 'its heading uses a native disclosure control');
-    assert.equal(target.children[0].children[0].tag, 'h2', 'the section heading remains semantic');
-    assert.equal(target.open, link.attrs.href === '#ticket-plan', 'only the section holding the next step starts expanded');
-    let prevented = false;
-    let scrolled = false;
-    let focused = false;
-    target.scrollIntoView = ({ block }) => { scrolled = block === 'start'; };
-    target.focus = ({ preventScroll }) => { focused = preventScroll === true; };
-    document.getElementById = (id) => id === target.attrs.id ? target : null;
-    link.handlers.click({ preventDefault() { prevented = true; } });
-    assert.ok(prevented && scrolled && focused, 'the link scrolls to and focuses its section without changing the route');
-    assert.equal(target.open, true, 'following the link opens a collapsed section');
-    const before = texts([target]).join('');
-    target.open = false;
-    assert.equal(target.open, false, 'native expanded state changes when collapsed');
-    target.open = true;
-    assert.equal(target.open, true, 'native expanded state changes when reopened');
-    assert.equal(texts([target]).join(''), before, 'collapsing does not discard section content');
+  return all;
+};
+
+test('every former section id is in exactly one segment or Details', () => {
+  for (const stage of ['none', 'plan-review', 'in-work', 'review']) {
+    const shown = unplanned('feature', { stage, description: 'Long description',
+      review: { rounds: [{ verdict: 'rejected' }] } }, { change: 'a-change', on_develop: true });
+    const nodes = ticketNodes(shown);
+    const holders = nodes.filter((node) => 'data-segment-panel' in node.attrs);
+    assert.deepEqual(holders.map((node) => node.attrs['data-segment-panel']), ['overview', 'plan', 'changes', 'evidence', 'details']);
+    assert.equal(holders.at(-1).tag, 'details', 'Details ▸ is a disclosure');
+    assert.equal(holders.at(-1).open, undefined, 'Details ▸ starts collapsed');
+    for (const id of FORMER_SECTIONS) {
+      const found = holders.filter((holder) => allNodes([holder]).some((n) => n.tag === 'details' && n.attrs.id === id));
+      if (id === 'ticket-review' && stage !== 'review') continue;
+      assert.equal(found.length, 1, `${stage}: ${id} is in one place`);
+      assert.equal(found[0].attrs['data-segment-panel'], segmentOf(id, shown), `${stage}: ${id}`);
+    }
+    assert.equal(segmentOf('ticket-release', shown), stage === 'in-work' ? 'overview' : 'plan', 'the release progress shows in Überblick while in work');
+    // The tab row: four tabs, Überblick selected, the others hidden.
+    const tabs = allNodes(nodes).filter((n) => n.attrs.role === 'tab');
+    assert.deepEqual(tabs.map((t) => texts([t]).join('').replace(' •', '')), ['Überblick', 'Plan', 'Änderungen', 'Nachweise']);
+    assert.deepEqual(holders.slice(0, 4).map((h) => h.hidden), [false, true, true, true]);
+    // nextSectionId selects the segment that holds the next step: its tab carries the mark.
+    const marked = tabs.filter((t) => 'data-next' in t.attrs).map((t) => t.attrs['data-segment-tab']);
+    assert.deepEqual(marked, nextSegment(shown) ? [nextSegment(shown)] : []);
+    tabs[2].handlers.click();
+    assert.deepEqual(holders.slice(0, 4).map((h) => h.hidden), [true, true, false, true], 'a tab shows its segment, no route change');
+    assert.equal(tabs[2].attrs['aria-selected'], 'true');
+  }
+  assert.equal(nextSegment(unplanned('feature', { stage: 'plan-review' }, { change: 'a-change', on_develop: true })), 'plan');
+  assert.equal(nextSegment(unplanned('feature', { stage: 'review' }, { change: 'a-change', on_develop: true })), 'overview');
+});
+
+test('the segment tabs follow arrow keys and a reload keeps the chosen segment', () => {
+  const shown = unplanned('feature', { stage: 'plan-review' }, { change: 'a-change', on_develop: true });
+  let chosen = null;
+  const nodes = ticketNodes(shown, { onSegment: (name) => { chosen = name; } });
+  const [, row, ...rest] = nodes;
+  const hiddenOf = () => rest.slice(0, 4).map((panel) => panel.hidden);
+  const key = (k) => row.handlers.keydown({ key: k, preventDefault() {} });
+  key('ArrowRight');
+  assert.deepEqual(hiddenOf(), [true, false, true, true]);
+  assert.equal(chosen, 'plan');
+  key('End');
+  assert.equal(chosen, 'evidence');
+  key('ArrowRight');
+  assert.equal(chosen, 'overview', 'wraps around');
+  key('ArrowLeft');
+  assert.equal(chosen, 'evidence');
+  key('Tab');
+  assert.equal(chosen, 'evidence', 'other keys change nothing');
+  const again = ticketNodes(shown, { segment: 'changes' });
+  assert.deepEqual(again.slice(2, 6).map((panel) => panel.hidden), [true, true, false, true]);
+});
+
+test('Details ▸ omits sections that are not rendered for an execution Bead', () => {
+  const nodes = ticketNodes({ ...unplanned('task'), kind: 'execution', stage: 'in-work' });
+  const ids = allNodes(nodes).filter((node) => node.tag === 'details' && node.attrs.id).map((node) => node.attrs.id);
+  assert.ok(!ids.includes('ticket-stage'), 'execution Beads omit the human-ticket stage');
+  assert.ok(ids.includes('ticket-fields'));
+});
+
+// TASK-CFT-004: "Mit dem Agenten sprechen ›" links a running matching Lead or Planner only.
+test('the agent link is shown for a running matching session and not for an ended or other one', () => {
+  const shown = unplanned('feature', { stage: 'in-work', progress: { beads: [{ bead_id: 'SPEC-e001', status: 'in_progress' }] } },
+    { change: 'a-change', on_develop: true });
+  const session = (name, extra) => ({ name, role: 'lead', bead_id: 'SPEC-e001', state: 'running', status: 'working',
+    started_at: '2026-12-19T09:00:00Z', ...extra });
+  const linkOf = (liveState) => {
+    const holder = allNodes(ticketNodes(shown, { liveState })).find((n) => 'data-agent-link' in n.attrs);
+    return allNodes([holder]).filter((n) => n.tag === 'a').map((n) => n.attrs.href);
+  };
+  assert.deepEqual(linkOf({ groups: { execution: [session('lead-1')] } }), ['#/chat/lead-1']);
+  assert.deepEqual(linkOf({ groups: { planning: [session('plan-1', { role: 'planning', bead_id: 'SPEC-ab12' })] } }), ['#/chat/plan-1']);
+  assert.deepEqual(linkOf({ groups: { execution: [session('lead-1', { state: 'ended', ended_at: '2026-12-19T10:00:00Z' })] } }), [], 'ended');
+  assert.deepEqual(linkOf({ groups: { execution: [session('lead-2', { bead_id: 'SPEC-other' })] } }), [], 'another Bead');
+  assert.deepEqual(linkOf({ groups: { other: [session('spec-1', { role: 'specialist' })] } }), [], 'another role');
+  assert.deepEqual(linkOf(null), [], 'no read, no link');
+  // Several: the newest is linked, the others listed under it.
+  assert.deepEqual(linkOf({ groups: { execution: [session('lead-old'), session('lead-new', { started_at: '2026-12-19T11:00:00Z' })] } }),
+    ['#/chat/lead-new', '#/chat/lead-old']);
+  const holder = allNodes(ticketNodes(shown, { liveState: { groups: { execution: [session('lead-1')] } } })).find((n) => 'data-agent-link' in n.attrs);
+  assert.match(texts([holder]).join(''), /Mit dem Agenten sprechen ›/);
+  assert.deepEqual(ticketAgents({ ...shown, kind: 'execution' }, { groups: { execution: [session('lead-1')] } }), []);
+});
+
+test('each ticket action keeps its data-action and handler in its segment', () => {
+  const calls = [];
+  const handlers = { onHandToPlanner: (e) => calls.push(['plan', e]), onRelease: (e) => calls.push(['release', e]),
+    onAccept: (e) => calls.push(['accept', e]), onSendBack: (d, e) => calls.push(['sendback', d, e]),
+    onReject: (note, d, e) => calls.push(['reject', note, d, e]) };
+  const cases = [
+    ['none', 'plan', 'ticket.plan', ['plan']],
+    ['plan-review', 'plan', 'ticket.release', ['release']],
+    ['review', 'overview', 'ticket.accept', ['accept']],
+    ['rejected', 'overview', 'ticket.rework', ['sendback', 'leads']],
+  ];
+  for (const [stage, segment, action, expected] of cases) {
+    const shown = unplanned('feature', { stage, review: { rounds: [{ verdict: 'rejected' }] },
+      progress: { beads: [{ bead_id: 'SPEC-e001', status: 'open', ready: true, task_id: 'TASK-A-001' }] } },
+    { change: 'a-change', on_develop: true, plan_commit: 'abc1234', tasks: [{ id: 'TASK-A-001', bead_id: 'SPEC-e001', done: false, text: 't' }] });
+    const panel = ticketNodes(shown, handlers).find((n) => n.attrs['data-segment-panel'] === segment);
+    const inSections = allNodes([panel]).filter((n) => n.tag === 'details').flatMap((d) => buttonsOf([d]))
+      .filter((b) => b.attrs['data-action'] === action);
+    assert.ok(inSections.length >= 1, `${stage}: ${action} sits in ${segment}`);
+    calls.length = 0;
+    const event = { target: inSections[0] };
+    inSections[0].handlers.click(event);
+    assert.deepEqual(calls[0].slice(0, expected.length), expected, `${stage}: the same handler`);
+    assert.equal(calls[0].at(-1), event, 'the event is passed on unchanged');
   }
 });
 
-test('Ticket section navigation omits sections that are not rendered', () => {
-  const nodes = ticketNodes({ ...unplanned('task'), kind: 'execution', stage: 'in-work' });
-  const all = [];
-  for (const node of nodes) walk(node, (n) => all.push(n));
-  const links = all.filter((node) => node.tag === 'a' && node.attrs.href?.startsWith('#ticket-'));
-  const targets = new Set(all.filter((node) => node.tag === 'details').map((node) => `#${node.attrs.id}`));
-  assert.ok(links.length > 0);
-  assert.ok(links.every((link) => targets.has(link.attrs.href)), 'every link names a heading that is present');
-  assert.ok(!links.some((link) => texts([link]).join('') === 'Where this stands'), 'execution Beads omit the human-ticket stage');
+test('the plan reader and changes reader addresses still open from the segments', async () => {
+  const { parseRoute } = await import('../web/router.js');
+  const shown = unplanned('feature', { stage: 'review', progress: { beads: [{ bead_id: 'SPEC-e001', status: 'closed' }] } },
+    { change: 'a-change', on_develop: true });
+  const hrefs = allNodes(ticketNodes(shown)).filter((n) => n.tag === 'a').map((n) => n.attrs.href);
+  assert.ok(hrefs.includes('#/plan/a-change'));
+  assert.ok(hrefs.includes('#/ticket/SPEC-ab12/changes/SPEC-e001'));
+  assert.equal(parseRoute('#/plan/a-change').view, 'plan');
+  assert.deepEqual(parseRoute('#/ticket/SPEC-ab12/changes/SPEC-e001'), { view: 'changes', params: { id: 'SPEC-ab12', bead: 'SPEC-e001' } });
+});
+
+test('the Änderungen segment links each Bead to its changes reader and lists the diff comments as text', () => {
+  const shown = unplanned('feature', { stage: 'review', progress: { beads: [{ bead_id: 'SPEC-e001', status: 'closed' }] } },
+    { change: 'a-change', on_develop: true });
+  const nodes = ticketNodes(shown, { comments: [{ path: 'a.js', line: 3, text: HOSTILE }] });
+  const panel = nodes.find((n) => n.attrs['data-segment-panel'] === 'changes');
+  const links = allNodes([panel]).filter((n) => n.tag === 'a').map((n) => n.attrs.href);
+  assert.deepEqual(links, ['#/ticket/SPEC-ab12/changes/SPEC-e001']);
+  assert.ok(texts([panel]).includes(HOSTILE), 'a comment stays text');
+  assert.ok(!allNodes([panel]).some((n) => n.tag === 'img'));
 });
 
 // A routine ticket (a bug, a chore, a task such as preparing a release) is worked without an
@@ -153,13 +247,14 @@ const unplanned = (type, extra = {}, plan = {}) => ({
   progress: { beads: [] }, review: { rounds: [] }, results: { beads: [] }, ...extra,
 });
 const sectionText = (nodes, marker) => {
-  const section = nodes.find((node) => marker in node.attrs);
+  const section = allNodes(nodes).find((node) => marker in node.attrs);
   assert.ok(section, `the ${marker} section is shown`);
   return texts([section]).join('');
 };
 const buttonsOf = (nodes) => {
   const found = [];
-  for (const node of nodes) walk(node, (n) => n.tag === 'button' && found.push(n));
+  // The segment tabs only switch the view in the page; they are not actions.
+  for (const node of nodes) walk(node, (n) => n.tag === 'button' && n.attrs.role !== 'tab' && found.push(n));
   return found;
 };
 const WAITING = ['Noch keine Änderung verknüpft', 'Eine Freigabe ist erst möglich', 'Ergebnisse erscheinen, sobald eine Änderung verknüpft ist',
@@ -250,7 +345,7 @@ test('a planned feature shows its timeline, one next step and the transitions it
 
 test('a routine ticket shows which steps do not apply and offers no primary step', () => {
   const nodes = ticketNodes(unplanned('chore'), { onHandToPlanner: () => {} });
-  const section = nodes.find((node) => 'data-stage' in node.attrs);
+  const section = allNodes(nodes).find((node) => 'data-stage' in node.attrs);
   const shown = stageText(section);
   assert.match(shown, /Direkt erledigt/);
   assert.match(shown, /Einfache Aufgabe/);
@@ -420,9 +515,12 @@ test('a phone ticket at plan review shows the card above the fold at 360 × 800 
   const nodes = ticketNodes(shown, { onRelease: () => {} });
   // Only the title precedes the card, and every other section starts collapsed, so at 360 × 800
   // the card is in view before any section content.
-  assert.ok('data-next-card' in nodes[1].attrs, 'the card follows the title directly');
-  assert.equal(nodes[0].attrs.class, 'detail-lead');
-  const open = nodes.filter((n) => n.tag === 'details' && n.open).map((n) => n.attrs.id);
+  assert.equal(nodes[0].attrs.class, 'detail-lead ticket-header');
+  assert.equal(nodes[1].attrs.role, 'tablist', 'one row of tabs after the header');
+  assert.equal(nodes[2].attrs['data-segment-panel'], 'overview');
+  assert.equal(nodes[2].hidden, false, 'Überblick is shown by default');
+  assert.ok('data-next-card' in nodes[2].children[0].attrs, 'the card opens Überblick, right below the header and the tabs');
+  const open = allNodes(nodes).filter((n) => n.tag === 'details' && n.attrs.id && n.open).map((n) => n.attrs.id);
   assert.deepEqual(open, ['ticket-release'], 'only the release section is expanded');
   const css = readFileSync(new URL('../web/views/ticket.css', import.meta.url), 'utf8');
   assert.ok(!/\.ticket-next-card[^{]*\{[^}]*(display:\s*none|position:\s*(fixed|absolute))/.test(css), 'the card is in the flow, never hidden');
@@ -537,4 +635,18 @@ test('the ticket plan section, the next-step card at plan review and the Roadmap
     archived: [{ name: 'old-change', date: '2026-09-02' }] });
   const reader = linksOf(roadmap).filter((a) => /plan-read-link/.test(a.attrs.class ?? '')).map((a) => a.attrs.href);
   assert.deepEqual(reader, ['#/plan/a-change', '#/plan/2026-09-02-old-change']);
+});
+
+test('TASK-CFT-006: Überblick and Plan carry the side-by-side mark while either is chosen, and only then', () => {
+  const shown = unplanned('feature', { stage: 'plan-review' }, { change: 'a-change', on_develop: true });
+  const nodes = ticketNodes(shown, {});
+  const [, row, ...rest] = nodes;
+  const pairOf = () => rest.slice(0, 4).map((panel) => panel.attrs['data-pair-open'] ?? null);
+  assert.deepEqual(pairOf(), ['true', 'true', null, null], 'Überblick chosen: both marked');
+  const key = (k) => row.handlers.keydown({ key: k, preventDefault() {} });
+  key('ArrowRight');
+  assert.deepEqual(pairOf(), ['true', 'true', null, null], 'Plan chosen: both marked');
+  key('ArrowRight');
+  assert.deepEqual(pairOf(), ['false', 'false', null, null], 'Änderungen chosen: the pair is not drawn');
+  assert.deepEqual(rest.slice(0, 4).map((panel) => panel.hidden), [true, true, false, true], 'the tabs still choose one panel');
 });

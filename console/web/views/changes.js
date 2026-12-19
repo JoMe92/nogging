@@ -99,13 +99,15 @@ export function changesNodes(data, ticketId, comments = null) {
     el('p', { class: 'diff-source', 'data-diff-head': model.head ?? '' }, model.source),
     el('p', { class: 'ds-hint diff-hint' }, message('changes.note')),
     model.truncated ? notice({ kind: 'warning' }, el('p', null, message('changes.answerTruncated'))) : null,
-    model.files.length
-      ? el('nav', { class: 'diff-files', 'aria-label': message('changes.files', { count: model.files.length }) },
-        el('h2', null, message('changes.files', { count: model.files.length })),
-        el('ul', { class: 'diff-file-list' }, model.files.map((file) => fileEntry(file, href))))
-      : emptyState({ title: message('changes.files', { count: 0 }), text: message('changes.none') }),
-    comments?.section ?? null,
-    ...model.files.map((file) => fileSection(file, comments?.open ?? null)),
+    // TASK-CFT-006: one layout box, so the file list can stand beside the diff from 1024 px.
+    el('div', { class: 'diff-layout' },
+      model.files.length
+        ? el('nav', { class: 'diff-files', 'aria-label': message('changes.files', { count: model.files.length }) },
+          el('h2', null, message('changes.files', { count: model.files.length })),
+          el('ul', { class: 'diff-file-list' }, model.files.map((file) => fileEntry(file, href))))
+        : emptyState({ title: message('changes.files', { count: 0 }), text: message('changes.none') }),
+      el('div', { class: 'diff-main' },
+        ...[comments?.section ?? null, ...model.files.map((file) => fileSection(file, comments?.open ?? null))].filter(Boolean))),
     el('p', null, el('a', { href: `#/ticket/${encodeURIComponent(ticketId)}` }, message('changes.back'))),
   ].filter(Boolean);
 }

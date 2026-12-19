@@ -140,3 +140,34 @@ test('TASK-CST-002: the accept and reject requests stay byte for byte', async ()
     ['/api/v1/actions/ticket.reject', 'POST', 'application/json', `{"note":"Nein","return_path":"later","ticket":"SPEC-a1","idempotency_key":"${KEY}"}`],
   ]);
 });
+
+// TASK-CFT-004: the segmented ticket page moves the start actions, never their requests. A literal
+// pin of hand to planner, release, both send-backs, accept and reject, method, path and body bytes.
+test('TASK-CFT-004: each ticket action posts the former method, path and body bytes', async () => {
+  const KEY = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  const posts = [];
+  const confirms = [];
+  const deps = {
+    confirm: (text) => { confirms.push(text); return true; }, randomUUID: () => KEY, wait: async () => {},
+    fetch: async (url, init) => {
+      if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push([url, init.method, init.body]);
+      return { status: 202, json: async () => ({ action: { id: 'a'.repeat(32), state: 'done' } }) };
+    },
+  };
+  await runAction({ name: 'ticket.plan', ticket: 'SPEC-a1', title: 'Plan', lines: [] }, deps);
+  await runAction({ name: 'ticket.release', ticket: 'SPEC-a1', planCommit: 'abc1234', fields: { tasks: ['TASK-A-001'] }, title: 'Release', lines: [] }, deps);
+  await runAction({ name: 'ticket.plan', ticket: 'SPEC-a1', key: KEY, title: 'Back', lines: [] }, deps);
+  await runAction({ name: 'ticket.rework', ticket: 'SPEC-a1', key: KEY, title: 'Back', lines: [] }, deps);
+  await runAction({ name: 'ticket.accept', ticket: 'SPEC-a1', fields: {}, title: 't', lines: [] }, deps);
+  await runAction({ name: 'ticket.reject', ticket: 'SPEC-a1', fields: { note: 'Nein' }, key: KEY, title: 't', lines: [] }, deps);
+  assert.deepEqual(posts, [
+    ['/api/v1/actions/ticket.plan', 'POST', (`{"ticket":"SPEC-a1","idempotency_key":"${KEY}"}`)],
+    ['/api/v1/actions/ticket.release', 'POST', (`{"tasks":["TASK-A-001"],"ticket":"SPEC-a1","idempotency_key":"${KEY}","plan_commit":"abc1234"}`)],
+    ['/api/v1/actions/ticket.plan', 'POST', (`{"ticket":"SPEC-a1","idempotency_key":"${KEY}"}`)],
+    ['/api/v1/actions/ticket.rework', 'POST', (`{"ticket":"SPEC-a1","idempotency_key":"${KEY}"}`)],
+    ['/api/v1/actions/ticket.accept', 'POST', (`{"ticket":"SPEC-a1","idempotency_key":"${KEY}"}`)],
+    ['/api/v1/actions/ticket.reject', 'POST', (`{"note":"Nein","ticket":"SPEC-a1","idempotency_key":"${KEY}"}`)],
+  ]);
+  assert.equal(confirms.length, 6, 'every action confirms before it posts');
+});

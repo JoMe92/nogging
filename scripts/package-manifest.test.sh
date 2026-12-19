@@ -86,7 +86,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
 }
 // The Console ships as one directory; its reader client, the reader lifecycle and the frame decoder must all
 // be in the pack (architecture-improvements-31, -36), the event-line parser (-37), the Mehr view (console-chat-first-stage-1) and the question card (console-chat-first-stage-2).
-for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js']) {
+for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js', 'console/web/agent-sheet.js', 'console/web/chat-desk-panel.js']) {
   if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
     throw new Error(`${module} (the Console reader client, its lifecycle and its framing) must ship with init and update`);
   }

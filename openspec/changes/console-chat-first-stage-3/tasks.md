@@ -15,7 +15,7 @@
 
 ## 2. Arbeit › Agenten and the agent strip
 
-- [ ] TASK-CFT-002 [standard] [~500 loc] Arbeit › Agenten shows one row per session with role, title, state word, last event and age and no control; capabilities move to Einstellungen; an agent strip above every composer opens an agent sheet.
+- [x] TASK-CFT-002 [standard] [~500 loc] Arbeit › Agenten shows one row per session with role, title, state word, last event and age and no control; capabilities move to Einstellungen; an agent strip above every composer opens an agent sheet.
   Scope: design Decisions 3 and 4 (concept slices 14 and 15).
   Agenten: the rows of Decision 3, with links to the conversation and the session page. Refresh is the only button. `#/agents` and `#/overview` keep opening it.
   The capabilities section moves unchanged to the new Settings page `#/settings/capabilities` (Fähigkeiten).
@@ -27,7 +27,7 @@
 
 ## 3. The title switcher and the named send target
 
-- [ ] TASK-CFT-003 [complex] [security] [~450 loc] The conversation title opens a switcher sheet grouped by role, the composer names its target, and a not-running target sends nothing and offers an explicit "Stattdessen den Orchestrator fragen" prefill.
+- [x] TASK-CFT-003 [complex] [security] [~450 loc] The conversation title opens a switcher sheet grouped by role, the composer names its target, and a not-running target sends nothing and offers an explicit "Stattdessen den Orchestrator fragen" prefill.
   Scope: design Decision 5 (concept slice 16).
   The switcher sheet replaces the selector. Its groups are Orchestrator, Planer, Leads, Meine Planer-Chats (enrolled device only) and Beendet. Choosing changes only the route.
   Beside the send control the composer names role and title as text.
@@ -39,7 +39,7 @@
 
 ## 4. The segmented ticket page
 
-- [ ] TASK-CFT-004 [standard] [security] [~550 loc] The ticket page shows Überblick, Plan, Änderungen, Nachweise and Details ▸ with every action's request and confirmation unchanged, and links a running agent's conversation.
+- [x] TASK-CFT-004 [standard] [security] [~550 loc] The ticket page shows Überblick, Plan, Änderungen, Nachweise and Details ▸ with every action's request and confirmation unchanged, and links a running agent's conversation.
   Scope: design Decision 6 (concept slices 17 and 18).
   The header carries the title, the work-stage chip and the id. The segments are in-page tabs (no new route); Überblick is the default. Every former section sits in exactly one segment or in Details, as the table of Decision 6 says.
   The next step stays above the fold at 360 × 800. `nextSectionId()` selects the segment that holds it. `#/plan/<change>` and the changes reader keep their addresses and are linked.
@@ -62,7 +62,7 @@
 
 ## 6. Desktop widening
 
-- [ ] TASK-CFT-006 [standard] [~400 loc] From 1024 px the conversation gains a right panel of Wartet and agent rows as links, and the changes reader shows files beside the diff; from 1440 px the ticket shows Plan beside Überblick.
+- [x] TASK-CFT-006 [standard] [~400 loc] From 1024 px the conversation gains a right panel of Wartet and agent rows as links, and the changes reader shows files beside the diff; from 1440 px the ticket shows Plan beside Überblick.
   Scope: design Decision 8 (concept slice 20).
   The panel reuses the existing reads and the agent rows of TASK-CFT-002, holds no action and is not drawn below 1024 px. Wartet rows link `#/cockpit` with the row open.
   Aufgaben's columns (TASK-CFT-001) stay. Motion of sheets and the strip is off under `prefers-reduced-motion`.

@@ -294,11 +294,23 @@ session list cannot be read, it shows a safe empty state rather than treating th
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.
 
-Above the conversation a one-line **Läuft gerade** strip counts the Leads and planners that run
-now, from one read of the session list, with a short label per session that links to its ticket
-(when it works a Bead) or to its session page. It is collapsed when nothing runs. The strip is
-read-only: it holds no control and cannot wake, nudge or steer a session; without the session read
-it is left out.
+Directly above the composer of every conversation the **agent strip** counts the Planners and Leads
+that run now, from the same one read of the session list: "● 2 arbeiten · 1 braucht dich", or
+"Gerade arbeitet kein Agent" when none runs (also without the session read). It is hidden while the
+on-screen keyboard is open. The strip is one button that opens the **agent sheet**: a dialog listing
+the running Planners and Leads with the same rows as Arbeit › Agenten ([Agents](#agents)) and a link
+"Alle Agenten ›" to that page. The strip and the sheet hold links only: they cannot start, wake, stop,
+nudge or steer a session. The strip is no longer in the conversation's ⋯ menu.
+
+**Wide screens.** From 1024 px the conversation keeps its column and gains a right panel. The panel
+lists what waits for you (title, kind and age; each row is a link that opens Wartet auf dich with
+that row open, `#/inbox/<kind>/<ref>`) and the running Planners and Leads with the agent rows of
+Arbeit › Agenten. It holds links only, posts nothing and reads nothing of its own: the shared
+attention read and the conversation's one session-list read feed it. Below 1024 px it is not drawn.
+From 1024 px Aufgaben shows its status columns and the changes reader shows its file list beside
+the diff; from 1440 px a ticket shows Überblick and Plan side by side while either is chosen. The
+sheets and the agent strip move only when the system does not ask for reduced motion
+(`prefers-reduced-motion`).
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
@@ -363,13 +375,15 @@ clipboard. On plain HTTP, when the clipboard API is missing, or when writing is 
 selects only that code so you can copy it with the browser's or phone's own copy action. Either way
 the button briefly shows **Kopiert**. Copying never runs, sends or stores the code.
 
-Above the transcript, a **Conversation** selector lists the recorded Orchestrator, Planner and Lead
-sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated session list:
-conversations that have not ended first, then the ended ones in their own group **Beendet**; within
-each part Orchestrators first, then Planners, then Leads, newest first within each role, an ended
-session marked as ended. Specialists, loops and other roles are not listed; a conversation opened by a
-direct link that is not in the list stays shown as the selected entry. A line below the selector
-names the selected role, agent and session. Choosing an entry changes only the route to
+The conversation's title in the header (role and runtime) is a button that opens the **Gespräch**
+switcher sheet (console-chat-first-stage-3). It lists the recorded Orchestrator,
+Planner and Lead sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated
+session list, grouped as **Orchestrator**, **Planer** and **Leads** (sessions that have not ended,
+newest first within each), **Meine Planer-Chats** (on an enrolled owner device only: up to ten
+newest private drafts, each opening `#/planner/<id>`; their list is read once, when the sheet first
+opens) and **Beendet** (the ended conversations, each marked as ended). Specialists, loops and other
+roles are not listed; a conversation opened by a direct link that is not in the list leads the sheet
+as the current entry. Choosing an entry changes only the route to
 `#/chat/<name>`, so the selection survives a reload or a bookmark, and that route performs the
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
@@ -380,8 +394,18 @@ returns only where each conversation's newest agent message is, read no more oft
 waiting count and counted again at once when you read a conversation. A conversation this device has
 never opened counts only for messages newer than when it first saw it, and one the read could not
 place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
-sends to or controls a session. If the session list cannot be read, the selector shows only the
+sends to or controls a session. If the session list cannot be read, the sheet shows only the
 current conversation.
+
+Beside the send icon the composer names its target as text, **an <Rolle> · <Titel>** (the role
+and the session's Bead or planning id, else its name); the label never enters the send request.
+When the session list shows a Planner's or Lead's session as ended, or does not list it, the
+composer is drawn inactive with the reason **Agent läuft nicht** and sends nothing. Its one button,
+**Stattdessen den Orchestrator fragen**, leaves the one-shot prefill "Zu <Rolle> <Name> (Ticket
+<Bead>): " and opens `#/chat`; the orchestrator's composer takes it as its value, and nothing is
+sent until you tap send. The orchestrator's own conversation is never disabled by this rule, and a
+running target's send request is unchanged. If the session list cannot be read, the composer stays
+as it was and the server's refusal decides.
 
 While the selected session's status is working, the newest end of the conversation shows one
 compact line, **{agent} arbeitet …** (English: *{agent} is working …*), with a quiet pulse that
@@ -973,17 +997,20 @@ Each page has one job, and no list or count is shown on two pages:
 | Board | `#/board` | Human tickets and their stages | execution Beads |
 | Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
-| Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
+| Settings | `#/settings/…` | Configuration: models per tier, routing, defaults, capabilities | sessions |
 
 The navigation is the four destinations described in [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
-Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
-of this repository that no session record owns. A card shows the session name (a link to its detail
-view), a harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
-the **state word** and its note, the Bead or planning id, the backend and the age. A running session
-also shows one line of its last output, read once by the server for every browser. Open sessions come
-first; sessions that ended within the last 24 hours are folded below each group.
+Execution (specialists under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
+of this repository that no session record owns. Each session is **one row**: its role label, its title
+(the Bead, the planning id or the name), a chip with its state word, its last event as text (the
+signal excerpt, else the last output line) and its age, then the links **Gespräch öffnen** (its
+conversation, where the Console can read it) and **Details** (its session page). The state words
+come from the work-stage rule: **braucht dich** (needs input or blocked), **Fehler** (failed, at a
+usage limit, or ended without `done` or `stopped`), **fertig** (ended after `done` or `stopped`) and
+otherwise **arbeitet**. Open sessions come first; sessions that ended within the last 24 hours are
+folded below each group. The page holds no control: Refresh, which only reads, is its one button.
 
 **One state.** Every session is `running` (a turn is in progress, or it is starting), `idle` (waiting
 for input, at a usage limit, after a `done` or `blocked` signal, or of unknown status) or `ended` (it has
@@ -998,7 +1025,7 @@ The **Loops** group lists the loop definitions (`nogg loop list`) with their sta
 and next run, not sessions; a session a loop started is listed under it like any other. The definitions
 come from `nogg api loops`, which the Console reads at most once a minute for all browsers.
 
-**What each agent may do** closes the page: one card per agent (Claude Code, Codex, Pi, Antigravity)
+**What each agent may do** moved unchanged to Settings › **Fähigkeiten** (`#/settings/capabilities`): one card per agent (Claude Code, Codex, Pi, Antigravity)
 for a Lead under the default profile, from `nogg api capabilities` (see
 [console-api](console-api.md#capabilities)), which the Console reads at most once a minute for all
 browsers. A card says the isolation answer in words ("Pi runs without OS isolation; its limits come
@@ -1151,8 +1178,8 @@ status dot. The dot's colour shows the connection state and its accessible
 name says it (**Live**, **Offline**, **Signed out**, or **Loading** while the
 first read is open); the full connection sentence, such as "Checking for new
 messages every three seconds", is announced to a screen reader but not shown.
-Everything else is in the overflow menu (**⋯**): the **Conversation**
-selector, **Jump to start**, the **Session details** link and, while a Lead or
+The title opens the conversation switcher sheet. Everything else is in the overflow menu (**⋯**):
+**Jump to start**, the **Session details** link and, while a Lead or
 a planner runs, the **Running now** list. Notices that need you (login,
 offline, HTTPS) still appear below the header while they apply. There is no
 first/latest summary card and no repeated explanation above the messages.
@@ -1185,7 +1212,7 @@ text rendering, and the composer keeps its confirmation exactly as described in
 
 Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
 tier" ([Changing a setting](#changing-a-setting)), and
-has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
+has four sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
 sub-page is marked and Settings stays the current entry on all of them. An address such as `#/settings/nope` is "Nothing here".
 Each sub-page with nothing to show says in words what is in force and where it is set.
 
@@ -1201,6 +1228,9 @@ Each sub-page with nothing to show says in words what is in force and where it i
   The page lists no session: a session's model, effort and tier are on its Agents card and its session page.
 - **Defaults** (`#/settings/defaults`): the default harness and backend, the Lead cap
   (`console.max_leads`) and the Lead access (`console.lead_access`), each with where it is set.
+- **Fähigkeiten** (`#/settings/capabilities`): what each agent may do, moved unchanged from the
+  Agents page ([Agents](#agents)); read from `nogg api capabilities` at most once a minute. Mehr stays
+  the current destination.
 
 Above the sub-page a **Which Console is this** row tells the page, the service and the installed
 files apart, so a stale browser tab or a service that was never restarted after an update is not
@@ -1642,8 +1672,30 @@ planner, Release, Accept with a link to Reject in the Review section, or Back to
 control is the section's own: built from the same action and bound to the same handler, so its
 confirmation, single-use grant, idempotency key and refusal texts are exactly those of the
 section. When the agents work (a planner plans, the Leads build) the card says who and links to
-the progress, with no control. Below the card, the section navigation stays; every section is a
-collapsed disclosure except the one holding the next step, and a section link opens its section.
+the progress, with no control.
+
+The page is split into segments. The header carries the title, the work-stage chip (Idee, Geplant,
+Läuft, Prüfen or Fertig) and the id. A row of in-page tabs follows; a tab changes what is shown, never
+the address:
+
+| Segment | Holds |
+|---|---|
+| Überblick (shown first) | the Nächster Schritt card, "Mit dem Agenten sprechen ›", the Review section and, while the Leads work, the release progress |
+| Plan | the Plan section with "Plan lesen ›" (`#/plan/<change>`) and the release section |
+| Änderungen | per Bead a link to its changes reader (`#/ticket/<id>/changes/<bead>`) and your diff comments as text |
+| Nachweise | the results, their checks and evidence, and the Work record |
+| Details ▸ (collapsed, below the tabs) | fields, description, notes, Where this stands, dependencies, dependents, parent and children |
+
+The tab of the segment that holds the next step carries a dot, and a link in the card shows that
+segment. Inside a segment every section is a collapsed disclosure except the one holding the next
+step. Moving a section changes none of its actions: Hand to planner, Release, Accept, Reject and
+both send-backs keep their handler, confirmation and request, and the release and plan
+confirmations still name what they start.
+
+"Mit dem Agenten sprechen ›" opens `#/chat/<name>` of a running Lead or Planner whose recorded
+Bead is the ticket or a Bead of its plan. It comes from the live session read the page already
+follows for a ticket with a change; an ended session or another role shows no link. With several,
+the newest is linked and the others are listed under it.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a

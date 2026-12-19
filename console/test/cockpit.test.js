@@ -192,7 +192,8 @@ test('A hidden tab reads nothing', async () => {
 
 // ---- the capability lines of the Agents page (TASK-PPR-001) ----------------------------------
 
-const { agentsNodes, capabilitiesSection } = await import('../web/views/agents.js');
+const { agentsNodes } = await import('../web/views/agents.js');
+const { capabilitiesSection } = await import('../web/views/settings.js');
 const { capabilityLines, isolationText } = await import('../web/capabilities-model.js');
 const capabilities = () => JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'capabilities.json'), 'utf8')).data;
 
@@ -215,15 +216,16 @@ test('The Console says where isolation is missing', () => {
   assert.equal(isolationText('X', { answer: 'no', limited_by: ['root', 'none'] }), 'X läuft ohne OS-Isolation.');
 });
 
-test('The Agents page shows each agent\'s line, and says when the answer is unavailable', () => {
+test('Einstellungen › Fähigkeiten shows each agent\'s line, and says when the answer is unavailable', () => {
   const sessions = { groups: { orchestrator: [], planning: [], execution: [], loop: [] }, unmanaged: [] };
   const answer = { fetched_at: '2026-12-11T11:59:30Z', stale: false, live: false, data: sessions, error: null, loops: { loops: [] } };
-  const text = textOf(agentsNodes({ ...answer, capabilities: capabilities() }, NOW));
+  const text = textOf(capabilitiesSection(capabilities()));
   assert.match(text, /Was die einzelnen Agenten dürfen/);
   assert.match(text, /Pi läuft ohne OS-Isolation; Grenzen setzen: Guard/);
   assert.match(text, /Pushen: nein, durchgesetzt von: Guard/);
   assert.match(text, /nicht erzwungen/);
-  assert.doesNotMatch(textOf(agentsNodes(answer, NOW)), /Was die einzelnen Agenten dürfen/, 'nothing before the first read');
+  assert.equal(capabilitiesSection(undefined), null, 'nothing before the first read');
+  assert.doesNotMatch(textOf(agentsNodes({ ...answer, capabilities: capabilities() }, NOW)), /Was die einzelnen Agenten dürfen/, 'TASK-CFT-002: no longer on the Agents page');
   assert.match(textOf(capabilitiesSection(null)), /Die Agentenfunktionen sind nicht verfügbar/);
   const hostile = capabilities();
   hostile.agents[2].capabilities.push.reason = '<img src=x onerror=alert(1)>';

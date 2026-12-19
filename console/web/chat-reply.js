@@ -38,12 +38,22 @@ export const REPLY_COUNTER_FROM = REPLY_MAX_BYTES - 512;
 /**
  * The dock's composer before the first read names the conversation (TASK-CPY-001): the field and the
  * send icon are there from the first paint, but inactive. It sends nothing and holds no draft.
+ *
+ * TASK-CFT-003 (Decision 5): for a conversation whose session is not running it also names the
+ * reason ("Agent läuft nicht") and, given `onFallback`, offers one "Stattdessen den Orchestrator
+ * fragen" button. That button only calls `onFallback`; this composer never sends anything.
+ * @param {{reason?: string, onFallback?: () => void}} [options]
  */
-export function inactiveComposer() {
+export function inactiveComposer({ reason = '', onFallback = null } = {}) {
   const text = textarea({ rows: 1, class: 'chat-reply-text', disabled: '', 'aria-label': msg('reply.textLabel') });
   const send = button({ label: '\u27A4', variant: 'primary', class: 'chat-reply-send-inactive', 'aria-label': msg('reply.send'), title: msg('reply.send') });
   send.setAttribute('disabled', '');
-  return el('div', { class: 'chat-reply-inactive' }, el('div', { class: 'chat-reply-row' }, text, send));
+  const why = reason ? el('p', { class: 'ds-hint chat-reply-not-running', role: 'status' }, reason) : null;
+  const fallback = typeof onFallback === 'function'
+    ? button({ label: msg('reply.askOrchestrator'), variant: 'secondary', class: 'chat-reply-fallback', on: { click: () => onFallback() } })
+    : null;
+  return el('div', { class: 'chat-reply-inactive' + (reason ? ' is-not-running' : '') },
+    ...(why ? [why] : []), ...(fallback ? [fallback] : []), el('div', { class: 'chat-reply-row' }, text, send));
 }
 
 /** One short line for a conversation that cannot be answered from here (a Pi orchestrator, a specialist). */
@@ -74,8 +84,10 @@ export function resultText(answer) {
  *   deps: {fetch: Function, confirm: (text: string) => boolean, randomUUID: () => string, media?: object}}} options
  * `deps.confirm` is used only by dictation's one-time cloud consent; a send is confirmed by its tap.
  */
-export function createReplyFlow({ target, identity, deps }) {
+export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
+  // TASK-CFT-003: "an <Rolle> · <Titel>" beside the send icon, always as text; it never enters a request.
+  const named = el('span', { class: 'chat-reply-target' }, String(targetLabel ?? ''));
   let draft = '';
   let drawn = 0;
   let sending = false;
@@ -217,7 +229,7 @@ export function createReplyFlow({ target, identity, deps }) {
     const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
       on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
     node.append(...(note ? [note] : []), ...(restore ? [restore] : []), ...(insert ? [insert] : []), problem, counter, reason,
-      el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), sendButton));
+      el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), named, sendButton));
     // Enter adds a new line on every width: no key handler sends, so a phone's return key never does.
     if (refocus) focus(text);
     // After a send the field lets go of the focus, so a phone keyboard closes (TASK-CPY-001).
@@ -300,5 +312,6 @@ export function createReplyFlow({ target, identity, deps }) {
   openComposer(null, { refocus: false });
   // TASK-CERCHAT-002: a reload waits while text is unsent or a send or dictation is in flight.
   const busy = () => sending || draft.trim() !== '' || (capture !== null && capture.state !== 'idle');
-  return { node, offer, get busy() { return busy(); }, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
+  const setTarget = (value) => { named.textContent = String(value ?? ''); };
+  return { node, offer, setTarget, get target() { return named.textContent; }, get busy() { return busy(); }, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
 }

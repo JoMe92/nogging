@@ -103,8 +103,8 @@ test('The Settings sub-pages use the shared submenu, table and chips', () => {
   assert.equal(menu.tag, 'nav');
   assert.ok(hasClass(menu, 'ds-tabs'));
   const tabs = findAll(menu, (n) => n.tag === 'a');
-  assert.deepEqual(tabs.map(textOf), ['Modelle pro Stufe', 'Weiterleitung', 'Vorgaben']);
-  assert.deepEqual(tabs.map((t) => t.getAttribute('aria-current')), [null, 'page', null]);
+  assert.deepEqual(tabs.map(textOf), ['Modelle pro Stufe', 'Weiterleitung', 'Vorgaben', 'Fähigkeiten']);
+  assert.deepEqual(tabs.map((t) => t.getAttribute('aria-current')), [null, 'page', null, null]);
 
   const models = settingsNodes('models', answer(EXAMPLE.data), NOW);
   const modelClasses = classesOf(models);
@@ -261,4 +261,28 @@ test('Mehr lists its groups, always shows Hilfe and keeps the device controls co
     globalThis.fetch = oldFetch;
     provideDeviceControls([]);
   }
+});
+
+test('`#/settings/capabilities` shows the unchanged capabilities and marks Mehr', async () => {
+  const { parseRoute, navCurrent, sectionById } = await import('../web/router.js');
+  const { SETTINGS_PAGES } = await import('../web/settings-model.js');
+  const { capabilitiesSection } = await import('../web/views/settings.js');
+  const route = parseRoute('#/settings/capabilities');
+  assert.deepEqual(route, { view: 'settings', params: { page: 'capabilities' } });
+  assert.equal(navCurrent(sectionById('more'), route, '#/settings/capabilities'), 'true', 'Mehr is marked');
+  assert.deepEqual(SETTINGS_PAGES.map((p) => p.page), ['models', 'routing', 'defaults', 'capabilities']);
+  assert.equal(textOf(submenu('capabilities')).includes('Fähigkeiten'), true);
+  const data = JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'capabilities.json'), 'utf8')).data;
+  const oldFetch = globalThis.fetch;
+  const reads = [];
+  globalThis.fetch = async (path, init) => { reads.push([path, init?.method ?? 'GET']); return response(200, { data }); };
+  const container = new FakeNode('div');
+  const view = getView('settings');
+  try {
+    view.render(container, { page: 'capabilities' });
+    for (let i = 0; i < 10; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(textOf(find(container, (n) => n.getAttribute?.('aria-labelledby') === 'group-capabilities')), textOf(capabilitiesSection(data)), 'the same section as before the move');
+    assert.match(textOf(container), /Was die einzelnen Agenten dürfen/);
+    assert.deepEqual(reads, [['/api/v1/capabilities', 'GET']], 'one GET read, nothing else');
+  } finally { view.leave(); globalThis.fetch = oldFetch; }
 });
