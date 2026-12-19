@@ -6,7 +6,7 @@ only, no `node_modules` and no build step. It learns Nogging's state only by run
 `nogg api`, Nogging's versioned read-only JSON interface, and it writes only inside its own state
 directory, `.nogging/state/console/` in the canonical checkout.
 
-The Console opens on a Cockpit that says what waits for you and how the system is doing, and
+The Console opens on Chat; Wartet auf dich says what waits for you and how the system is doing, and
 shows sessions, their output, how launches are routed, and every Bead as a ticket on a Board and
 a Roadmap; it cannot stop or type into anything. Its only writes are named, confirmed actions on
 tickets, which reach Nogging through `nogg ticket` with a single-use grant (Actions). From a
@@ -14,9 +14,9 @@ fresh install to a phone:
 
 1. At your own terminal on the host, run `./scripts/nogg console` and open the one-time
    link it prints (Start, Login).
-2. The Console opens on the Cockpit: "Today" lists what needs you and the system's health, and
-   its sub-pages show delivery, discoveries, usage and release readiness, all read-only
-   (Cockpit, Usage).
+2. Wartet auf dich (`#/cockpit`) lists what needs you with one line on the system's health, and
+   Mehr › Lieferung & Verbrauch and Funde show delivery, usage, release readiness, health and
+   discoveries, all read-only (Cockpit, Usage).
 3. Check the Agents page against `./scripts/nogg session list`; open a session and the
    Settings area (Agents, Live, Session, Settings).
 4. To reach it from a phone, enable the service on `127.0.0.1`, configure
@@ -183,7 +183,20 @@ Each address marks its parent entry current:
 | Chat | `#/` | `#/chat`, `#/chat/<name>` |
 | Wartet auf dich (Wartet) | `#/cockpit` | `#/inbox`, `#/inbox/<kind>/<ref>`, `#/reviews` |
 | Arbeit | `#/board` | `#/ticket/…`, `#/plan/…`, `#/planner`, `#/planner/<id>`, `#/planner/new`, `#/agents`, `#/overview`, `#/session/<name>` |
-| Mehr | `#/more` | `#/cockpit/delivery`, `discoveries`, `usage` and `release`, `#/queue`, `#/roadmap`, `#/automation`, `#/graph…`, `#/settings…`, `#/devices`, `#/dashboard…` |
+| Mehr | `#/more` | `#/more/delivery`, `#/more/usage`, `#/more/release`, `#/more/health`, `#/more/discoveries`, `#/queue`, `#/roadmap`, `#/automation`, `#/graph…`, `#/settings…`, `#/devices` |
+
+The six former Cockpit and Dashboard addresses redirect by replacing the address, so Back skips them:
+
+| Old address | Opens |
+| --- | --- |
+| `#/cockpit/delivery` | `#/more/delivery` |
+| `#/cockpit/usage` | `#/more/usage` |
+| `#/cockpit/release` | `#/more/release` |
+| `#/cockpit/discoveries` | `#/more/discoveries` |
+| `#/dashboard[?range=…&group=…]` | `#/more/delivery` with the same query |
+| `#/dashboard/usage[?range=…&group=…]` | `#/more/usage` with the same query |
+
+Any other `#/cockpit/<page>`, `#/dashboard/<page>` or `#/more/<page>` is "Nothing here".
 
 The parent is `aria-current="page"` on its own landing address and `aria-current="true"` anywhere
 deeper. Login, unknown addresses and the design reference page `#/design` select no entry; Design is
@@ -197,9 +210,9 @@ width.
 `#/more` lists the rarely used pages in groups, each one tap away, and starts, wakes or sends
 nothing:
 
-- **Lieferung & Verbrauch**: Lieferung, Verbrauch and Release (the Cockpit pages `#/cockpit/delivery`, `usage` and `release`) and Verlauf (`#/dashboard`);
+- **Lieferung & Verbrauch**: one page with four tabs, Lieferung (`#/more/delivery`), Verbrauch (`#/more/usage`), Release (`#/more/release`) and Zustand (`#/more/health`); Lieferung and Verbrauch end with the Dashboard history under "Verlauf";
 - **Reihenfolge**: Warteschlange (`#/queue`), Roadmap, Automatik and Graph;
-- **Funde**: `#/cockpit/discoveries`;
+- **Funde**: `#/more/discoveries`;
 - **Einstellungen** (`#/settings`) and **Geräte** (`#/devices`);
 - **Hilfe**: the five-step guide, always shown here, also once the project has tickets;
 - **Dieses Gerät**, collapsed: the theme control, the notification opt-in and the install hint.
@@ -623,13 +636,14 @@ The routes, all behind the login, the owner cookie and (for a change) the CSRF t
 
 ## Cockpit
 
-The Cockpit is the Console's owner overview: `#/cockpit` opens it, and it answers "does anything need me?". The root route `#/` opens Chat.
-The navigation is described under [Navigation](#navigation); Wartet auf dich opens the Cockpit. The Cockpit has a submenu of its
-sub-pages (tabs on a desktop, a stacked list on a phone); a sub-page is in the submenu only once it
-has landed, and an address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
+Wartet auf dich is the Console's attention page: `#/cockpit` opens it under the heading "Wartet auf
+dich", and it answers "does anything need me?". The root route `#/` opens Chat. It has no submenu:
+Delivery, Usage, Release, Health and the Dashboard history are the tabs of Mehr › Lieferung &
+Verbrauch, and Discoveries is Mehr › Funde (see [Navigation](#navigation) for the redirects of their
+old addresses). An address such as `#/cockpit/unknown` is "Nothing here". The Agents page is the former
 Overview: `#/agents`, with `#/overview` still opening it; a session's "← Agents" link goes there.
 
-**Today** (`#/cockpit`) lists everything that waits for the Product Owner under "Needs you", act-now
+The page (`#/cockpit`, formerly "Today") lists everything that waits for the Product Owner under "Needs you", act-now
 items first and then watch items, oldest first, at most 100 with the total said in words. A row shows
 its level, a title that links to where it is handled (a session, a ticket, the Roadmap or the
 Cockpit), and how long it has been waiting. The kinds are:
@@ -674,7 +688,7 @@ shows the error and the command to try. Every string is shown as text, and a lin
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
 
-**Today** reads as the Overview: it separates what needs a decision, what is running, what can start
+**Wartet auf dich** reads as the Overview: it separates what needs a decision, what is running, what can start
 next and what finished. In order the page shows:
 
 - *Needs you*, the decisions above.
@@ -686,15 +700,16 @@ next and what finished. In order the page shows:
   change is planned"). The links open pages; nothing on the Overview starts work.
 - *Recent results*: the last merged pull requests from the delivery read, with the number of tasks
   closed in the last 7 days from the roadmap.
-- *Health*, below, and a *More detail* list that keeps the deep links to Delivery, Discoveries, Usage
-  and Release.
+- one *health row*: "System ok" when every health line is OK, otherwise the number of lines at
+  Watch, Act now or Unknown ("2 Hinweise ›"). It links to Mehr › Lieferung & Verbrauch › Zustand,
+  which holds the full health table below. There is no deep-link block.
 
 Each section has its own read and its own freshness line ("Roadmap read 1 min ago"). When a read
 fails, the section keeps the last good answer, dated and marked "the last refresh failed", and a source
 never read says so in words ("The health is not available", "Results are unknown") rather than showing
 an empty list. One failing source leaves the other sections and every link usable.
 
-Below "Needs you", **Today** has a *Health* panel that answers "is the system healthy?". It has one line
+**Zustand** (`#/more/health`), the fourth tab of Lieferung & Verbrauch, has the *Health* table that answers "is the system healthy?". It has one line
 per part, each with a level in words (OK, Watch, Act now, Unknown) and a sentence:
 
 | Line | What it says | Watch when |
@@ -711,11 +726,11 @@ counts are those of the Agents page for the same read, by the one session state 
 `ended`). The panel only reads: loops come through the reader of `nogg loop list --json`, the pause
 through that of `nogg pause --status --json`, the test slots through the one `nogg test` uses, and
 the nightly run from its state file; nothing it reads is changed, and it never fetches. The page asks
-the Console every 15 seconds while Today is open, and the Console reads `nogg api health` at most
+the Console every 15 seconds while Wartet auf dich or Zustand is open, and the Console reads `nogg api health` at most
 once every 15 seconds from one refresher shared by every browser. A failed read keeps the last good
 answer, marked stale with its age.
 
-**Delivery** (`#/cockpit/delivery`) shows what is on its way into `develop`:
+**Lieferung** (`#/more/delivery`) shows what is on its way into `develop`:
 
 - *Open pull requests* against `develop`, each with its check state as a chip with words (checks
   passing, failing, running, none, unknown; a draft says so), the branch, how long ago it changed
@@ -727,7 +742,7 @@ answer, marked stale with its age.
   long runs waited for a test slot, from the same records as `nogg test report`.
 - *Develop*: local `develop` against `origin/develop`, from local refs (no fetch).
 
-A failing pull request also appears under "Needs you" on Today, without anyone opening Delivery. All
+A failing pull request also appears under "Needs you" on Wartet auf dich, without anyone opening Delivery. All
 GitHub data comes through one `gh pr list` call and one `gh run list` call kept in a private cache
 for 60 seconds, however many browsers look; a missing or signed-out `gh` makes only the GitHub
 sections say so in words, and the test and develop sections still answer. The page asks the
@@ -735,7 +750,7 @@ Console once a minute while it is open. Titles and branch names are shown as tex
 link is followed only when it is a plain `https://` pull request link on the configured host, and the
 page has no control: it never merges, re-runs or comments.
 
-**Discoveries** (`#/cockpit/discoveries`) lists the discoveries that wait for the next planning
+**Funde** (`#/more/discoveries`) lists the discoveries that wait for the next planning
 session: the Beads with the `discovery` label that no planning session has acknowledged, the same
 ones `nogg discoveries` counts. They come in three groups, blocking first (the task cannot finish as
 specified), then open and in progress, then closed and awaiting planning review, oldest first inside
@@ -749,7 +764,7 @@ page says so in words rather than showing "0 wait". The page asks the Console ev
 the Console reads `nogg api discoveries` at most once a minute from one refresher shared by every
 browser.
 
-**Release** (`#/cockpit/release`) is a checklist for the operator or the Orchestration Agent who cuts a
+**Release** (`#/more/release`) is a checklist for the operator or the Orchestration Agent who cuts a
 release (`docs/releasing.md`). Each check has a level in words (passes, needs attention, failing or
 unknown) and the page says "N of M checks pass". The checks are: the commits on `develop` since the
 latest version tag, counted as features, fixes and other; whether the `[Unreleased]` section of the
@@ -764,8 +779,8 @@ shared by every browser; CI and sync come from the same cache as the Delivery pa
 
 ### Usage
 
-**Usage** (`#/cockpit/usage`) answers "how much of my quota is used, and where do the tokens go?".
-It is a part of the Cockpit and has its own entry in the submenu. It shows:
+**Verbrauch** (`#/more/usage`) answers "how much of my quota is used, and where do the tokens go?".
+It is a tab of Mehr › Lieferung & Verbrauch, and the Usage history follows under "Verlauf". It shows:
 
 - **Quota windows**, one card per harness (Claude, Codex, Pi, Antigravity): the 5-hour and the weekly
   window as a bar with the provider's own used share, the time until it resets and how long ago the
@@ -792,8 +807,10 @@ in [Usage limits](https://jome92.github.io/nogging/usage-limits/); how tokens ar
 
 The standalone dashboard server is retired. `nogg dashboard` refuses with exit 2 and points here;
 `nogg dashboard status` and `nogg dashboard service disable` remain available to inspect and end an
-older exposure. Start the Console with `nogg console`, then open Dashboard (`#/dashboard`) for the
-read-only Work history. Its range and grouping live in the address:
+older exposure. Start the Console with `nogg console`. The Dashboard is no page of its own any more:
+its read-only Work history is the "Verlauf" part of Mehr › Lieferung & Verbrauch › Lieferung
+(`#/more/delivery`), and its Usage history that of Verbrauch (`#/more/usage`); `#/dashboard` and
+`#/dashboard/usage` redirect there. Its range and grouping live in the address:
 `?range=30d|90d|all&group=day|week`. Changing a selector updates the address, so it can be bookmarked
 or shared. **Work** shows Beads by status (each status opens the Board filtered to that status and all
 kinds), project age, closed Beads over time and by change, and cycle and lead time. Cycle and lead
@@ -809,7 +826,7 @@ change Beads. The Work page also shows activity per UTC day or week: Beads creat
 commits, sessions started and test runs. Each series starts at its own first record; earlier dates are
 shown as gaps.
 
-**Usage history** (`#/dashboard/usage`) shows finished agent hours per UTC day or week, running
+**Usage history** (Verlauf on `#/more/usage`) shows finished agent hours per UTC day or week, running
 sessions, requested launch models and tiers per agent, and observed models from the usage store in a
 separate list. The always-on orchestrator's hours have their own line and do not inflate the agent
 hours. Session records are local to this host; the page gives the first record date, or says
@@ -820,8 +837,8 @@ to be outside the totals. There are no prices or quota shares on this page.
 The page also lists commits with Bead tokens and their production and test lines, counts commits
 without a token, and shows test runs, failures, total and median seconds per stage plus seconds per
 day. A stage with no run reads “No run”. A large Git history is counted in steps, with the counted
-and total commits shown while it continues. Links lead to the Cockpit's current Usage and Delivery
-pages; both pages link back to Usage history. See [`console-api.md`](console-api.md#insights) for the
+and total commits shown while it continues. Present and history share one tab, so no page links to
+the other in a circle. See [`console-api.md`](console-api.md#insights) for the
 read and cache contract.
 
 ## Inbox
@@ -882,8 +899,8 @@ Each page has one job, and no list or count is shown on two pages:
 
 | Page | Address | Its one job | It does not show |
 | --- | --- | --- | --- |
-| Cockpit | `#/`, `#/cockpit/…` | What needs you now, and the system's health | single sessions, configuration |
-| Dashboard | `#/dashboard` | Work history by status, age, closed count, cycle and lead time | live activity |
+| Wartet auf dich | `#/cockpit` | What needs you now, and one health row | single sessions, configuration |
+| Lieferung & Verbrauch | `#/more/delivery`, `usage`, `release`, `health` | Delivery, usage, release, the health table, and the Work and Usage history under Verlauf | single sessions |
 | Agents | `#/agents` (`#/overview` too) | Every session, live, grouped by role, with the session counts | configuration |
 | Board | `#/board` | Human tickets and their stages | execution Beads |
 | Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
