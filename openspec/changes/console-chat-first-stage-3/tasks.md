@@ -39,7 +39,7 @@
 
 ## 4. The segmented ticket page
 
-- [ ] TASK-CFT-004 [standard] [security] [~550 loc] The ticket page shows Überblick, Plan, Änderungen, Nachweise and Details ▸ with every action's request and confirmation unchanged, and links a running agent's conversation.
+- [x] TASK-CFT-004 [standard] [security] [~550 loc] The ticket page shows Überblick, Plan, Änderungen, Nachweise and Details ▸ with every action's request and confirmation unchanged, and links a running agent's conversation.
   Scope: design Decision 6 (concept slices 17 and 18).
   The header carries the title, the work-stage chip and the id. The segments are in-page tabs (no new route); Überblick is the default. Every former section sits in exactly one segment or in Details, as the table of Decision 6 says.
   The next step stays above the fold at 360 × 800. `nextSectionId()` selects the segment that holds it. `#/plan/<change>` and the changes reader keep their addresses and are linked.
