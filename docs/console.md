@@ -761,7 +761,7 @@ shows the error and the command to try. Every string is shown as text, and a lin
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
 
-**Wartet auf dich** shows only what waits for you (console-chat-first-stage-3 Decision 2). In order
+**Wartet auf dich** shows only what waits for you. In order
 the page shows:
 
 - *Needs you*, the decisions above, with their cards. The Wartet count equals the visible rows.
@@ -1292,7 +1292,7 @@ applies it are in [Model selection](model-selection.md#project-overrides).
 
 ## Board
 
-**Aufgaben by stage** (console-chat-first-stage-3 Decision 2). Below 1024 px Arbeit › Aufgaben
+**Aufgaben by stage**. Below 1024 px Arbeit › Aufgaben
 (`#/board`) lists the work by stage, with no status columns and no horizontal scroll. In order:
 
 1. a header with "Neues Ticket" and one **Filter** chip. The chip opens the filter form (kind,

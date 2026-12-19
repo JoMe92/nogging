@@ -38,7 +38,7 @@
 .stage-more summary, .stage-link a { display: inline-flex; align-items: center; min-height: var(--target); cursor: pointer; }
 .board-filter { margin: 0 0 var(--space-3); }
 .board-filter-chip { display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); padding: 0 var(--space-3);
-  border: 1px solid var(--border); border-radius: 999px; cursor: pointer; font-weight: var(--weight-medium); }
+  border: 1px solid var(--border); border-radius: var(--radius-pill); cursor: pointer; font-weight: var(--weight-medium); }
 .board-filter[open] .filters { margin-top: var(--space-3); }
 .row-menu { position: relative; }
 .row-menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-height: var(--target); min-width: var(--target);
