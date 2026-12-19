@@ -254,3 +254,33 @@ test('A sent answer shows completion', async () => {
   one.update(reading({ question: null, answerable: false, reason: 'no_question' }));
   assert.match(textOf(done()), /Antwort an sf-lead-a gesendet/);
 });
+
+test('a failed call keeps its key, a refusal or another answer takes a fresh one, and only a done answer reloads', async () => {
+  const runs = [];
+  let reloads = 0;
+  let uuid = 0;
+  const outcomes = [{ state: 'failed', code: 'timeout', message: 'nogg did not answer in time' }, { state: 'done', message: 'received' }];
+  const one = card(async (request) => { runs.push(request); return outcomes.shift(); },
+    { reload: () => { reloads += 1; }, randomUUID: () => `00000000-0000-4000-8000-00000000000${uuid += 1}` });
+  one.update(reading());
+  typeInto(one.node, 'use SQLite with WAL');
+  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  assert.match(textOf(one.node), /Nichts wurde gesendet: nogg did not answer in time/);
+  assert.equal(reloads, 0, 'a failed call does not reload');
+  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  assert.equal(runs[0].key, runs[1].key, 'a retry of a failed call is the same action');
+  assert.equal(reloads, 1, 'a done answer reloads once');
+  // Another answer (an option) is a new action with a fresh key.
+  outcomes.push({ state: 'done', message: '' });
+  await chips(one.node)[1].listeners.click[0]();
+  assert.deepEqual(runs[2].fields, { ...TARGET, kind: 'option', option: 2 });
+  assert.notEqual(runs[2].key, runs[0].key);
+  // A refusal sent nothing: answering again is a new action, not the refused one replayed.
+  outcomes.push({ state: 'refused', code: 'not_delivered', message: 'it never reached Pi' }, { state: 'done', message: '' });
+  await chips(one.node)[0].listeners.click[0]();
+  assert.match(textOf(one.node), /Nichts wurde gesendet: it never reached Pi/);
+  await chips(one.node)[0].listeners.click[0]();
+  assert.deepEqual(runs[3].fields, runs[4].fields);
+  assert.notEqual(runs[3].key, runs[4].key);
+  assert.equal(reloads, 3);
+});
