@@ -256,3 +256,18 @@ test('the ticket choice opens the existing create form and nothing is created be
     getView('planner').leave();
   }
 });
+
+// TASK-CST-003 pins the request it reuses: the Board form's `ticket.create` body (createFields with a
+// createKeys key) passes the server's allow-list, and one key holds while the fields are unchanged.
+test('TASK-CST-003 pin: the ticket.create body built by createFields and createKeys passes parseActionBody', () => {
+  let n = 0;
+  const keys = createKeys(() => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`);
+  const fields = createFields({ title: 'Login bricht ab', description: 'Login bricht ab\nzweiter Versuch', type: 'bug', priority: 0 });
+  assert.deepEqual(fields, { title: 'Login bricht ab', type: 'bug', priority: 0, description: 'Login bricht ab\nzweiter Versuch' });
+  const key = keys.keyFor(fields);
+  assert.equal(keys.keyFor({ ...fields }), key, 'unchanged fields keep the key');
+  const parsed = parseActionBody(JSON.stringify({ ...fields, idempotency_key: key }), 'ticket.create');
+  assert.equal(parsed.ok, true, JSON.stringify(parsed));
+  assert.equal(parseActionBody(JSON.stringify({ ...fields, idempotency_key: key, start: true }), 'ticket.create').ok, false,
+    'an extra field is refused');
+});
