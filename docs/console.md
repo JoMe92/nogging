@@ -205,6 +205,26 @@ same content. These are grouping changes in the existing shell, not parallel pag
 router, view registrations, browser history and server endpoints serve each destination at every
 width.
 
+### The "+" sheet
+
+A **+** sits in the shell header at every width and in the chat header, because below 768 px a
+conversation is full screen and hides the shell header (console-chat-first-stage-2). Both open one
+sheet: a text field, the existing Dictate control where this Console offers dictation, and five
+outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
+
+| Outcome | What Weiter does |
+| --- | --- |
+| Idee merken | A private planner draft titled with the first line (at most 120 characters). The full text waits unsent in the draft's composer on this device; when it is longer than the first line, the sheet says so. A line links the draft. |
+| Ticket anlegen | `ticket.create` inline, with type and priority chips (task and 2 by default), the first line as title and the whole text as description, within the Board form's limits. The idempotency key stays the same while the fields are unchanged, so a double tap or a retry makes one ticket. A line links it. |
+| Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
+| Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
+| Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
+
+The planner outcomes need an enrolled owner device; on another device they are disabled with a link
+to Geräte, and Ticket anlegen stays available. A draft made from unchanged text is made once. The
+sheet starts, wakes, loops or dispatches nothing and adds no route: `#/planner/new`, the Board's
+"Neues Ticket" and the Ideen form stay as they are.
+
 ### Mehr
 
 `#/more` lists the rarely used pages in groups, each one tap away, and starts, wakes or sends
