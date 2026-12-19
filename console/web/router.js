@@ -12,8 +12,8 @@
 //   #/inbox, #/reviews, #/inbox/<kind>/<ref>  cockpit {page: today, focus | kind, ref}: "Wartet auf dich"
 //                   with the matching row expanded (the old Inbox and Reviews addresses, TASK-CAX-001)
 //   #/board         board           #/roadmap       roadmap
-//   #/queue         queue (the landing page of Queue and Roadmap)
-//   #/automation    automation (which releases may start automatically; under Queue and Roadmap)
+//   #/queue         queue (the first tab of Mehr › Reihenfolge)
+//   #/automation    automation (which releases may start automatically; a Reihenfolge tab)
 //   #/graph         graph           #/graph/<id>    graph {node} (that Bead's cluster and panel)
 //   #/ticket/<id>   ticket {id}  #/design  design (the reference page; in no section)
 //   #/planner[?archived=1]  planner {archived}   #/planner/<id>  planner {id} (a private draft)

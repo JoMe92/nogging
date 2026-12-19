@@ -9,6 +9,7 @@
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import { button, card, emptyState, field, input, notice, pageHeading } from '../components.js';
+import { orderTabs } from './order-tabs.js';
 import { browserDeps, runAction } from '../actions.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { ticketHref } from '../ticket-format.js';
@@ -145,8 +146,7 @@ registerView('automation', {
     stopPolling?.();
     const status = el('p', { class: 'freshness', role: 'status' }, t('automation.loading'));
     const body = el('div', { class: 'automation' });
-    container.append(pageHeading(t('automation.title'), { actions: el('a', { href: '#/queue', class: 'ds-btn ds-btn-quiet' }, t('automation.openQueue')) }),
-      status, body);
+    container.append(pageHeading(t('more.order')), orderTabs('automation'), status, body);
     let closed = false;
     let good = null;
     const shown = () => (good ? automationModel(good.data.automation) : null);

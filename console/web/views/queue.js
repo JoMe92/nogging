@@ -10,6 +10,7 @@ import { registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import { button, card, emptyState, notice, pageHeading } from '../components.js';
+import { orderTabs } from './order-tabs.js';
 import { browserDeps, runAction } from '../actions.js';
 import { readJson, freshnessText } from '../ticket-read.js';
 import { createViewPoller } from '../view-poller.js';
@@ -117,9 +118,7 @@ registerView('queue', {
     stopPolling?.();
     const status = el('p', { class: 'freshness', role: 'status' }, message('work.loading'));
     const body = el('div', { class: 'queue' });
-    container.append(pageHeading(message('work.queue'), { actions: [el('a', { href: '#/roadmap', class: 'ds-btn ds-btn-quiet' }, message('queue.openRoadmap')),
-      el('a', { href: '#/automation', class: 'ds-btn ds-btn-quiet' }, message('queue.automation'))] }),
-      status, body);
+    container.append(pageHeading(message('more.order')), orderTabs('queue'), status, body);
     let closed = false;
     let good = null;
     let dragging = null;
