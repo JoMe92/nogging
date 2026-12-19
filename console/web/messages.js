@@ -3,6 +3,10 @@
 export const DEFAULT_LOCALE = 'de';
 
 const EN = Object.freeze({
+  'seg.tabs': 'Ticket parts', 'seg.overview': 'Overview', 'seg.plan': 'Plan', 'seg.changes': 'Changes', 'seg.evidence': 'Evidence',
+  'seg.details': 'Details ▸', 'seg.next': 'next step', 'seg.agentTalk': 'Talk to the agent ›',
+  'seg.agentMore': 'Other running agents on this ticket', 'seg.changesNone': 'No changes recorded yet.',
+  'seg.comments': 'Your comments on the changes', 'seg.commentsNone': 'No comments on the changes.',
   'ws.idea': 'Idea', 'ws.planned': 'Planned', 'ws.running': 'Running', 'ws.review': 'Review', 'ws.done': 'Done',
   'ws.state.needs': 'needs you', 'ws.state.error': 'error', 'ws.state.done': 'done', 'ws.state.working': 'working',
   'ws.worker.lead': 'Lead', 'ws.worker.planner': 'Planner', 'ws.pinned': 'Needs you', 'ws.doneWindow': 'Done (7 days)',
@@ -432,7 +436,7 @@ const EN = Object.freeze({
   'ticket.release': 'Release and progress', 'ticket.noTicketBeads': 'The change has no Beads yet.', 'ticket.noPlanTasks': 'The change has no tasks yet.',
   'ticket.reviewRounds': 'Review rounds', 'ticket.noVerdict': 'No verdict yet.', 'ticket.noLeadYet': 'No Lead yet.', 'ticket.summary': 'Summary',
   'ticket.noSuch': 'No such ticket', 'ticket.unavailable': 'The ticket is not available', 'ticket.loginEnded': 'Your login has ended. Log in again with a new link from `nogg console login`.',
-  'ticket.loading': 'Loading…', 'ticket.openBoard': '← Board', 'ticket.onThis': 'On this ticket',
+  'ticket.loading': 'Loading…', 'ticket.openBoard': '← Board',
   'ticket.handToPlanner': 'Hand to planner', 'ticket.keepBacklog': 'Keep in backlog', 'ticket.accept': 'Accept', 'ticket.reject': 'Reject',
   'ticket.backPlanner': 'Back to planner', 'ticket.backLeads': 'Back to Leads', 'ticket.refresh': 'Refresh', 'ticket.reading': 'Reading…',
   'ticket.routine': 'Routine ticket', 'ticket.description': 'Description', 'ticket.noDescription': 'No description.', 'ticket.descriptionHidden': 'The rest of the description is not shown.',
@@ -1267,6 +1271,10 @@ const EN = Object.freeze({
 });
 
 const DE = Object.freeze({
+  'seg.tabs': 'Teile des Tickets', 'seg.overview': 'Überblick', 'seg.plan': 'Plan', 'seg.changes': 'Änderungen', 'seg.evidence': 'Nachweise',
+  'seg.details': 'Details ▸', 'seg.next': 'nächster Schritt', 'seg.agentTalk': 'Mit dem Agenten sprechen ›',
+  'seg.agentMore': 'Weitere laufende Agenten zu diesem Ticket', 'seg.changesNone': 'Noch keine Änderungen erfasst.',
+  'seg.comments': 'Deine Kommentare zu den Änderungen', 'seg.commentsNone': 'Keine Kommentare zu den Änderungen.',
   'ws.idea': 'Idee', 'ws.planned': 'Geplant', 'ws.running': 'Läuft', 'ws.review': 'Prüfen', 'ws.done': 'Fertig',
   'ws.state.needs': 'braucht dich', 'ws.state.error': 'Fehler', 'ws.state.done': 'fertig', 'ws.state.working': 'arbeitet',
   'ws.worker.lead': 'Lead', 'ws.worker.planner': 'Planer', 'ws.pinned': 'Braucht dich', 'ws.doneWindow': 'Fertig (7 Tage)',
@@ -1696,7 +1704,7 @@ const DE = Object.freeze({
   'ticket.release': 'Freigabe und Fortschritt', 'ticket.noTicketBeads': 'Die Änderung enthält noch keine Beads.', 'ticket.noPlanTasks': 'Die Änderung enthält noch keine Aufgaben.',
   'ticket.reviewRounds': 'Prüfrunden', 'ticket.noVerdict': 'Noch kein Urteil.', 'ticket.noLeadYet': 'Noch kein Lead.', 'ticket.summary': 'Zusammenfassung',
   'ticket.noSuch': 'Ticket nicht gefunden', 'ticket.unavailable': 'Das Ticket ist nicht verfügbar', 'ticket.loginEnded': 'Deine Anmeldung ist abgelaufen. Hol dir auf dem Host einen neuen Anmeldelink.',
-  'ticket.loading': 'Wird geladen …', 'ticket.openBoard': '← Funktionen', 'ticket.onThis': 'Zu diesem Ticket',
+  'ticket.loading': 'Wird geladen …', 'ticket.openBoard': '← Funktionen',
   'ticket.handToPlanner': 'An die Planung übergeben', 'ticket.keepBacklog': 'Im Rückstand behalten', 'ticket.accept': 'Annehmen', 'ticket.reject': 'Ablehnen',
   'ticket.backPlanner': 'Zurück zur Planung', 'ticket.backLeads': 'Zurück zu den Leads', 'ticket.refresh': 'Aktualisieren', 'ticket.reading': 'Wird gelesen …',
   'ticket.routine': 'Einfache Aufgabe', 'ticket.description': 'Beschreibung', 'ticket.noDescription': 'Keine Beschreibung.', 'ticket.descriptionHidden': 'Der Rest der Beschreibung wird nicht angezeigt.',

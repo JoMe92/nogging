@@ -535,10 +535,11 @@ class LiveNode {
   get firstChild() { return this.children[0] ?? null; }
   get textContent() { return this.tag === '#text' ? this.text : this.children.map((child) => child.textContent).join(''); }
   set textContent(value) { this.children = []; this.appendChild(new LiveNode('#text', String(value))); }
-  // Only the selectors the ticket view uses: `[attr]` and `tag[attr]`.
+  // Only the selectors the ticket view uses: `[attr]`, `tag[attr]` and `[attr="value"]`.
   matches(selector) {
-    const [, tag, attr] = /^(\w*)\[([\w-]+)\]$/.exec(selector) ?? [];
-    return this.tag !== '#text' && attr !== undefined && (!tag || this.tag === tag) && attr in this.attrs;
+    const [, tag, attr, value] = /^(\w*)\[([\w-]+)(?:="([^"]*)")?\]$/.exec(selector) ?? [];
+    return this.tag !== '#text' && attr !== undefined && (!tag || this.tag === tag) && attr in this.attrs
+      && (value === undefined || String(this.attrs[attr]) === value);
   }
   querySelectorAll(selector) {
     const found = [];
@@ -684,12 +685,12 @@ test('A live update keeps a collapsed release section a closed disclosure with i
     page.source().emit('snapshot', { data: { groups: { execution: [lead('lead-1', 'SPEC-e001')] } } });
     const reopened = page.body.querySelector('[data-release]');
     assert.equal(reopened.open, true, 'an open section stays open');
-    // The in-page link still finds and opens the redrawn disclosure.
-    reopened.open = false;
-    const link = page.body.querySelectorAll('[href]').find((a) => a.getAttribute('href') === `#${id}`);
-    globalThis.document.getElementById = (wanted) => page.body.querySelectorAll('[id]').find((n) => n.getAttribute('id') === wanted) ?? null;
-    for (const listener of link.listeners.click) listener({ preventDefault() {} });
-    assert.equal(reopened.open, true, 'the link opens it');
+    // While in work the release progress sits in Überblick, and its tab still shows it after a redraw.
+    const tab = page.body.querySelector('[data-segment-tab="overview"]');
+    for (const listener of tab.listeners.click) listener({ preventDefault() {} });
+    const panel = page.body.querySelector('[data-segment-panel="overview"]');
+    assert.equal(panel.hidden, false, 'the Überblick tab shows its segment');
+    assert.ok(panel.querySelector('[data-release]') === reopened, 'the redrawn section sits in Überblick');
     // A redraw during a running action keeps its controls disabled.
     const control = page.body.querySelector('[data-next-card]').querySelector('button[data-action]');
     for (const listener of control.listeners.click) listener({ target: control });
@@ -701,5 +702,58 @@ test('A live update keeps a collapsed release section a closed disclosure with i
     for (const b of actionButtons(during)) assert.equal(b.disabled, true);
   } finally {
     page.restore();
+  }
+});
+
+// TASK-CFT-004: the buttons of the segmented page post the exact former request descriptors. The
+// page is rendered, its button pressed in its segment, and the network request captured.
+test('each button of the segmented ticket page posts the former request bytes after its confirmation', async () => {
+  const KEY = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  const saved = { confirm: globalThis.confirm, uuid: globalThis.crypto.randomUUID };
+  globalThis.crypto.randomUUID = () => KEY;
+  const press = async (answer, segment, action) => {
+    const page = await renderLive(answer);
+    const posts = [];
+    const asked = [];
+    globalThis.confirm = (text) => { asked.push(text); return true; };
+    globalThis.fetch = async (url, init = {}) => {
+      if (init.method === 'POST') {
+        posts.push([url, init.method, init.body]);
+        return { ok: true, status: 202, json: async () => ({ action: { id: 'a'.repeat(32), state: 'done' } }) };
+      }
+      if (url === `/api/v1/tickets/${answer.id}`) return { ok: true, status: 200, json: async () => ({ data: answer }) };
+      if (url === '/api/v1/csrf') return { ok: true, status: 200, json: async () => ({ token: 't' }) };
+      return { ok: false, status: 404, json: async () => ({ error: { code: 'not_found' } }) };
+    };
+    try {
+      const panel = page.body.querySelector(`[data-segment-panel="${segment}"]`);
+      const control = panel.querySelectorAll('button[data-action]').find((b) => b.getAttribute('data-action') === action);
+      assert.ok(control, `${action} is in ${segment}`);
+      for (const listener of control.listeners.click) listener({ target: control });
+      for (let i = 0; i < 10; i += 1) await settle();
+      return { posts, asked };
+    } finally {
+      page.restore();
+    }
+  };
+  try {
+    const body = (extra = '') => `{${extra}"ticket":"SPEC-ab12","idempotency_key":"${KEY}"`;
+    const release = await press(ticket('plan-review', [bead(1)]), 'plan', 'ticket.release');
+    assert.deepEqual(release.posts, [['/api/v1/actions/ticket.release', 'POST', `${body('"tasks":["TASK-BF-001"],"access":"default","max_leads":5,')},"plan_commit":"${PLAN}"}`]]);
+    assert.equal(release.asked.length, 1, 'one confirmation');
+    assert.match(release.asked[0], /Lead/, 'the release confirmation names the Leads it starts');
+    const handoff = await press({ ...ticket('none', []), plan: { ...ticket('none', []).plan, change: null } }, 'plan', 'ticket.plan');
+    assert.deepEqual(handoff.posts, [['/api/v1/actions/ticket.plan', 'POST', `${body()}}`]]);
+    assert.equal(handoff.asked.length, 1);
+    const review = { ...ticket('review', [bead(1, { status: 'closed' })], RELEASED), review: { rounds: [] } };
+    const accept = await press(review, 'overview', 'ticket.accept');
+    assert.deepEqual(accept.posts, [['/api/v1/actions/ticket.accept', 'POST', `${body()}}`]]);
+    const rejected = { ...ticket('rejected', [bead(1, { status: 'closed' })], RELEASED), review: { rounds: [{ verdict: 'rejected' }] } };
+    const back = await press(rejected, 'overview', 'ticket.rework');
+    assert.deepEqual(back.posts, [['/api/v1/actions/ticket.rework', 'POST', `${body()}}`]]);
+    assert.equal(back.asked.length, 1);
+  } finally {
+    globalThis.confirm = saved.confirm;
+    globalThis.crypto.randomUUID = saved.uuid;
   }
 });

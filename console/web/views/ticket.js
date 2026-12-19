@@ -27,7 +27,7 @@ import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
-import { BACKLOG_TEXT, COMPARISON_LIMIT, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
+import { BACKLOG_TEXT, COMPARISON_LIMIT, liveIndex, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
   from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, acceptFields, rejectFields, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
@@ -35,8 +35,10 @@ import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
 import { createKeys } from '../ticket-create.js';
 import { planHref } from '../plan-reader.js';
+import { STAGES, workStage } from '../work-stage.js';
+import { sessionState } from '../format.js';
 import { changesHref } from '../diff-reader.js';
-import { clearComments, clearsComments, loadComments, quoteComments, storageKey } from '../diff-comments.js';
+import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
   DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
@@ -399,14 +401,14 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
   }
   if (offer.planner || offer.leads) {
     const press = (destination) => (onSendBack ? { click: (event) => onSendBack(destination, event) } : null);
-    section.append(el('p', { class: 'ds-actions plan-offer review-sendback' },
+    section.append(...[el('p', { class: 'ds-actions plan-offer review-sendback' },
       offer.planner
         ? button({ label: message('ticket.backPlanner'), class: 'sendback-planner', 'data-action': 'ticket.plan', on: press('planner') })
         : null,
       button({ label: message('ticket.backLeads'), class: 'sendback-leads', 'data-action': 'ticket.rework', on: press('leads') })),
     offer.rework
       ? el('p', { class: 'detail-none' }, message('ticket.reworkWaits', { id: offer.rework.id }))
-      : null);
+      : null].filter(Boolean));
   }
   section.append(el('h3', null, message('ticket.reviewRounds')),
     panel.rounds.length === 0
@@ -470,6 +472,10 @@ function sectionLink(id, text) {
   link.addEventListener('click', (event) => {
     event.preventDefault();
     const target = globalThis.document?.getElementById?.(id);
+    // Show the segment (or open Details ▸) that holds the section first.
+    const holder = target?.closest?.('[data-segment-panel]');
+    if (holder?.tagName?.toLowerCase?.() === 'details') holder.open = true;
+    else if (holder) globalThis.document?.getElementById?.(`ticket-tab-${holder.dataset?.segmentPanel}`)?.click?.();
     if (target && 'open' in target) target.open = true;
     target?.scrollIntoView?.({ block: 'start' });
     target?.focus?.({ preventScroll: true });
@@ -526,12 +532,112 @@ export function nextStepCard(ticket, { onHandToPlanner = null, onRelease = null,
   return box;
 }
 
-/** The detail for one answer of /api/v1/tickets/<id>. */
+/** The four in-page segments of a ticket (console-chat-first-stage-3 Decision 6); Details ▸ follows them. */
+export const SEGMENTS = Object.freeze(['overview', 'plan', 'changes', 'evidence']);
+/** The sections Details ▸ holds, in their order. */
+export const DETAIL_SECTIONS = Object.freeze(['ticket-stage', 'ticket-fields', 'ticket-description', 'ticket-notes',
+  'ticket-dependencies', 'ticket-dependents', 'ticket-parent', 'ticket-children']);
+const SEGMENT_OF = Object.freeze({
+  'ticket-review': 'overview', 'ticket-plan': 'plan', 'ticket-changes': 'changes', 'ticket-results': 'evidence',
+  'ticket-work-record': 'evidence',
+});
+
+/** The segment that holds a section id ('details' for Details ▸): the release progress sits in Überblick while in work. */
+export function segmentOf(sectionId, ticket = null) {
+  if (sectionId === 'ticket-release') return ticket?.stage === 'in-work' ? 'overview' : 'plan';
+  if (DETAIL_SECTIONS.includes(sectionId)) return 'details';
+  return SEGMENT_OF[sectionId] ?? null;
+}
+
+/** The segment that holds the next step's section, or null. */
+export const nextSegment = (ticket, liveState = null) => {
+  const id = nextSectionId(ticket, liveState);
+  return id ? segmentOf(id, ticket) : null;
+};
+
+const ROLES = new Set(['lead', 'planning']);
+const startedAt = (entry) => {
+  const at = Date.parse(entry?.started_at ?? '');
+  return Number.isNaN(at) ? 0 : at;
+};
+
+/**
+ * The running Leads and Planners of the live session read whose recorded Bead is this ticket or a
+ * Bead of its plan, newest first. Ended sessions and other roles are left out. Reads nothing.
+ */
+export function ticketAgents(ticket, liveState) {
+  if (ticket?.kind !== 'ticket' || typeof ticket.id !== 'string') return [];
+  const beads = new Set([ticket.id]);
+  for (const bead of asArray(ticket.progress?.beads)) if (typeof bead?.bead_id === 'string') beads.add(bead.bead_id);
+  for (const task of asArray(ticket.plan?.tasks)) if (typeof task?.bead_id === 'string') beads.add(task.bead_id);
+  return [...liveIndex(liveState).values()]
+    .filter((entry) => ROLES.has(entry.role) && sessionState(entry) !== 'ended' && beads.has(entry.bead_id))
+    .sort((a, b) => startedAt(b) - startedAt(a));
+}
+
+const chatHref = (name) => `#/chat/${encodeURIComponent(name)}`;
+
+/** "Mit dem Agenten sprechen ›" to the newest matching agent's conversation, the others listed under it. Always a holder, empty when none. */
+export function agentLink(ticket, liveState) {
+  const holder = el('div', { class: 'ticket-agent-link', 'data-agent-link': '' });
+  const [newest, ...others] = ticketAgents(ticket, liveState);
+  if (!newest) return holder;
+  holder.append(el('p', null, el('a', { class: 'next-card-link agent-talk', href: chatHref(newest.name) }, message('seg.agentTalk')),
+    ' ', el('span', { class: 'detail-none' }, plainText(newest.name, 80))));
+  if (others.length) {
+    holder.append(el('p', { class: 'detail-none' }, message('seg.agentMore')),
+      el('ul', { class: 'related-list' }, others.map((entry) =>
+        el('li', { class: 'related' }, el('a', { href: chatHref(entry.name) }, plainText(entry.name, 80))))));
+  }
+  return holder;
+}
+
+/** The Änderungen section: per Bead of the plan a link to its changes reader, and the owner's diff comments. */
+export function changesSection(ticket, comments = []) {
+  const section = el('section', { class: 'detail-section ticket-changes', 'aria-labelledby': 'ticket-changes', 'data-changes': '' },
+    el('h2', { id: 'ticket-changes' }, message('seg.changes')));
+  const beads = [];
+  for (const bead of asArray(ticket?.progress?.beads)) if (typeof bead?.bead_id === 'string') beads.push(bead.bead_id);
+  for (const row of resultsPanel(ticket).rows) if (!beads.includes(row.beadId)) beads.push(row.beadId);
+  const links = beads.map((bead) => [bead, changesHref(ticket?.id, bead)]).filter(([, href]) => href);
+  section.append(links.length === 0
+    ? el('p', { class: 'detail-none' }, message('seg.changesNone'))
+    : el('ul', { class: 'related-list' }, links.map(([bead, href]) => el('li', { class: 'related' },
+      el('a', { class: 'result-changes', href, 'data-changes-link': '' }, `${plainText(bead, 80)} · ${message('changes.link')}`)))));
+  const list = asArray(comments);
+  section.append(el('h3', null, message('seg.comments')), list.length === 0
+    ? el('p', { class: 'detail-none' }, message('seg.commentsNone'))
+    : el('ul', { class: 'related-list diff-comment-list' }, list.map((comment) =>
+      el('li', { class: 'related' }, el('span', { class: 'plan-session' }, commentRef(comment)), ' ', plainText(String(comment.text ?? ''), 300)))));
+  return section;
+}
+
+const sectionIdOf = (section) => section.getAttribute?.('aria-labelledby') ?? section.attrs?.['aria-labelledby'] ?? null;
+
+/** Show one segment: its tab selected, its panel shown, the others hidden. */
+function showSegment(tabs, panels, name) {
+  for (const [segment, tab] of tabs) {
+    const on = segment === name;
+    tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    tab.setAttribute('tabindex', on ? '0' : '-1');
+    panels.get(segment).hidden = !on;
+  }
+}
+
+/** The detail for one answer of /api/v1/tickets/<id>: header, segment tabs, panels and Details ▸. */
 export function ticketNodes(ticket, actions = {}) {
   const labels = asArray(ticket.labels).filter((label) => typeof label === 'string');
-  const lead = el('p', { class: 'detail-lead' }, chip({ kind: 'status', value: ticket.status, text: statusLabel(ticket.status) }), ' ',
-    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)));
-  const sections = [
+  const stageId = workStage(ticket);
+  const stage = STAGES.find((entry) => entry.id === stageId);
+  const lead = el('header', { class: 'detail-lead ticket-header' },
+    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)), ' ',
+    chip({ kind: 'status', value: ticket.status, text: stage?.label ?? statusLabel(ticket.status) }), ' ',
+    el('span', { class: 'ticket-id' }, plainText(String(ticket.id ?? ''), 80)));
+  const human = ticket?.kind === 'ticket';
+  const liveState = actions.liveState ?? null;
+  const comments = actions.comments ?? loadComments(commentsKey(ticket));
+  const bySegment = { overview: [], plan: [], changes: [], evidence: [], details: [] };
+  const detailSections = [
     stageSection(ticket, actions),
     el('section', { class: 'detail-section', 'aria-labelledby': 'ticket-fields' },
       el('h2', { id: 'ticket-fields' }, message('ticket.fields')), fieldsList(ticket),
@@ -542,20 +648,57 @@ export function ticketNodes(ticket, actions = {}) {
     relatedSection('ticket-dependents', message('ticket.dependents'), ticket.dependents, message('ticket.noDependents')),
     relatedSection('ticket-parent', message('ticket.parent'), ticket.parent_ticket ? [ticket.parent_ticket] : [], message('ticket.noParent')),
     relatedSection('ticket-children', message('ticket.children'), ticket.children, message('ticket.noChildren')),
+  ];
+  const sections = [
+    ...detailSections,
+    reviewSection(ticket, { ...actions, comments }),
     planSection(ticket, actions),
     releaseSection(ticket, actions),
+    changesSection(ticket, comments),
     resultsSection(ticket),
-    reviewSection(ticket, { ...actions, comments: actions.comments ?? loadComments(commentsKey(ticket)) }),
   ].filter(Boolean);
   // A human ticket opens only the section that holds its next step; an execution Bead keeps all open.
-  const human = ticket?.kind === 'ticket';
-  const openId = human ? nextSectionId(ticket, actions.liveState ?? null) : null;
-  return [
-    lead,
-    nextStepCard(ticket, actions),
-    sectionNavigation(sections),
-    ...sections.map((section) => collapsibleSection(section, human ? openId : undefined)),
-  ].filter(Boolean);
+  const openId = human ? nextSectionId(ticket, liveState) : null;
+  for (const section of sections) {
+    bySegment[segmentOf(sectionIdOf(section), ticket)].push(collapsibleSection(section, human ? openId : undefined));
+  }
+  const next = human ? nextSegment(ticket, liveState) : null;
+  const tabs = new Map();
+  const panels = new Map();
+  const tabRow = el('div', { class: 'ticket-segments', role: 'tablist', 'aria-label': message('seg.tabs') });
+  for (const segment of SEGMENTS) {
+    const tab = el('button', { type: 'button', role: 'tab', class: 'ticket-segment-tab', id: `ticket-tab-${segment}`,
+      'aria-controls': `ticket-seg-${segment}`, 'data-segment-tab': segment, ...(segment === next ? { 'data-next': '' } : {}) },
+    message(`seg.${segment}`), segment === next ? el('span', { class: 'segment-next', 'aria-label': message('seg.next') }, ' •') : null);
+    tab.addEventListener('click', () => {
+      showSegment(tabs, panels, segment);
+      actions.onSegment?.(segment);
+    });
+    tabs.set(segment, tab);
+    const panel = el('div', { class: 'ticket-segment', role: 'tabpanel', id: `ticket-seg-${segment}`, 'aria-labelledby': `ticket-tab-${segment}`,
+      'data-segment-panel': segment });
+    if (segment === 'overview') panel.append(...[nextStepCard(ticket, actions), agentLink(ticket, liveState)].filter(Boolean));
+    panel.append(...bySegment[segment]);
+    panels.set(segment, panel);
+    tabRow.append(tab);
+  }
+  // Arrow keys, Home and End move between the tabs (only the selected one is in the tab order).
+  tabRow.addEventListener('keydown', (event) => {
+    const order = [...tabs.keys()];
+    const at = order.findIndex((segment) => tabs.get(segment).getAttribute?.('aria-selected') === 'true'
+      || tabs.get(segment).attrs?.['aria-selected'] === 'true');
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: order.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault?.();
+    const segment = order[(to + order.length) % order.length];
+    showSegment(tabs, panels, segment);
+    actions.onSegment?.(segment);
+    tabs.get(segment).focus?.();
+  });
+  showSegment(tabs, panels, SEGMENTS.includes(actions.segment) ? actions.segment : 'overview');
+  const details = el('details', { class: 'ticket-more', 'data-segment-panel': 'details' },
+    el('summary', { class: 'detail-section-summary' }, message('seg.details')), ...bySegment.details);
+  return [lead, tabRow, ...panels.values(), details];
 }
 
 /** Native disclosures preserve their children and expose expanded state to assistive technology. */
@@ -580,29 +723,6 @@ function collapsibleSection(section, openId = undefined) {
   return disclosure;
 }
 
-function sectionNavigation(sections) {
-  const attr = (node, name) => node.getAttribute?.(name) ?? node.attrs?.[name] ?? null;
-  const textOf = (node) => node.textContent ?? (node.text ?? '') + Array.from(node.childNodes ?? node.children ?? []).map(textOf).join('');
-  return el('nav', { class: 'ticket-section-nav', 'aria-label': message('ticket.onThis') },
-    el('h2', null, message('ticket.onThis')),
-    el('ul', null, sections.map((section) => {
-      const headingId = attr(section, 'aria-labelledby');
-      const heading = Array.from(section.children ?? []).find((child) => attr(child, 'id') === headingId);
-      const id = attr(section, 'id') ?? headingId;
-      if (!id || !heading) return null;
-      heading.setAttribute('tabindex', '-1');
-      const link = el('a', { href: `#${id}` }, textOf(heading));
-      link.addEventListener('click', (event) => {
-        event.preventDefault();
-        const target = globalThis.document?.getElementById?.(id);
-        if (target && 'open' in target) target.open = true;
-        target?.scrollIntoView?.({ block: 'start' });
-        target?.focus?.({ preventScroll: true });
-      });
-      return el('li', null, link);
-    }).filter(Boolean)));
-}
-
 let leaveView = null;
 
 registerView('ticket', {
@@ -623,6 +743,8 @@ registerView('ticket', {
     let shown = null;
     let liveState = null;
     let live = null;
+    // The shown segment survives a reload after Refresh or an action.
+    let segment = 'overview';
     // The release section and the "Nächster Schritt" card follow the live stream, since both
     // read the live state; the rest of the view stays as read.
     const disableIfActing = (node) => {
@@ -640,6 +762,8 @@ registerView('ticket', {
           disableIfActing(nextCard);
         }
       }
+      // The agent link follows the same live read: a Lead starting or ending shows without a reload.
+      body.querySelector?.('[data-agent-link]')?.replaceWith(agentLink(shown, liveState));
       const current = body.querySelector?.('[data-release]');
       if (!current) return;
       const section = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
@@ -823,7 +947,7 @@ registerView('ticket', {
     let workReads = 0;
     const loadWorkRecord = () => {
       const mine = ++workReads;
-      attachWorkRecord(body, () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}/work-record`),
+      attachWorkRecord(body.querySelector?.('[data-segment-panel="evidence"]') ?? body, () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}/work-record`),
         () => !closed && mine === workReads);
     };
     const load = async () => {
@@ -844,7 +968,8 @@ registerView('ticket', {
       } else {
         shown = result.body.data;
         body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onKeep: keep, onAccept: accept,
-          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask }));
+          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
+          segment, onSegment: (name) => { segment = name; } }));
         follow();
         loadWorkRecord();
         status.textContent = message(result.body.stale ? 'ticket.readStale' : 'ticket.readAt', { time: new Date().toLocaleTimeString() });

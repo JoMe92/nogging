@@ -1642,8 +1642,30 @@ planner, Release, Accept with a link to Reject in the Review section, or Back to
 control is the section's own: built from the same action and bound to the same handler, so its
 confirmation, single-use grant, idempotency key and refusal texts are exactly those of the
 section. When the agents work (a planner plans, the Leads build) the card says who and links to
-the progress, with no control. Below the card, the section navigation stays; every section is a
-collapsed disclosure except the one holding the next step, and a section link opens its section.
+the progress, with no control.
+
+The page is split into segments. The header carries the title, the work-stage chip (Idee, Geplant,
+Läuft, Prüfen or Fertig) and the id. A row of in-page tabs follows; a tab changes what is shown, never
+the address:
+
+| Segment | Holds |
+|---|---|
+| Überblick (shown first) | the Nächster Schritt card, "Mit dem Agenten sprechen ›", the Review section and, while the Leads work, the release progress |
+| Plan | the Plan section with "Plan lesen ›" (`#/plan/<change>`) and the release section |
+| Änderungen | per Bead a link to its changes reader (`#/ticket/<id>/changes/<bead>`) and your diff comments as text |
+| Nachweise | the results, their checks and evidence, and the Work record |
+| Details ▸ (collapsed, below the tabs) | fields, description, notes, Where this stands, dependencies, dependents, parent and children |
+
+The tab of the segment that holds the next step carries a dot, and a link in the card shows that
+segment. Inside a segment every section is a collapsed disclosure except the one holding the next
+step. Moving a section changes none of its actions: Hand to planner, Release, Accept, Reject and
+both send-backs keep their handler, confirmation and request, and the release and plan
+confirmations still name what they start.
+
+"Mit dem Agenten sprechen ›" opens `#/chat/<name>` of a running Lead or Planner whose recorded
+Bead is the ticket or a Bead of its plan. It comes from the live session read the page already
+follows for a ticket with a change; an ended session or another role shows no link. With several,
+the newest is linked and the others are listed under it.
 
 The id in the address must match the Bead id pattern (letters, digits, `.`, `_`, `-`, at most 64
 characters, no leading punctuation) or the Console answers 404 `unknown_ticket` without starting a
