@@ -294,11 +294,13 @@ session list cannot be read, it shows a safe empty state rather than treating th
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.
 
-Above the conversation a one-line **Läuft gerade** strip counts the Leads and planners that run
-now, from one read of the session list, with a short label per session that links to its ticket
-(when it works a Bead) or to its session page. It is collapsed when nothing runs. The strip is
-read-only: it holds no control and cannot wake, nudge or steer a session; without the session read
-it is left out.
+Directly above the composer of every conversation the **agent strip** counts the Planners and Leads
+that run now, from the same one read of the session list: "● 2 arbeiten · 1 braucht dich", or
+"Gerade arbeitet kein Agent" when none runs (also without the session read). It is hidden while the
+on-screen keyboard is open. The strip is one button that opens the **agent sheet**: a dialog listing
+the running Planners and Leads with the same rows as Arbeit › Agenten ([Agents](#agents)) and a link
+"Alle Agenten ›" to that page. The strip and the sheet hold links only: they cannot start, wake, stop,
+nudge or steer a session. The strip is no longer in the conversation's ⋯ menu.
 
 The Chat view uses the existing transcript cursor in this browser's local storage. Its chat API is
 authenticated and read-only; the page renders transcript content as safe Markdown (below), retains
@@ -973,17 +975,20 @@ Each page has one job, and no list or count is shown on two pages:
 | Board | `#/board` | Human tickets and their stages | execution Beads |
 | Roadmap | `#/roadmap` | The changes, their progress and the order of work | sessions |
 | Graph | `#/graph` | The whole Beads graph and its history | anything editable |
-| Settings | `#/settings/…` | Configuration: models per tier, routing, defaults | sessions |
+| Settings | `#/settings/…` | Configuration: models per tier, routing, defaults, capabilities | sessions |
 
 The navigation is the four destinations described in [Navigation](#navigation).
 
 The Agents page (`#/agents`, also `#/overview`) lists every session in groups: Orchestrator, Planning,
-Execution (specialists nested under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
-of this repository that no session record owns. A card shows the session name (a link to its detail
-view), a harness badge (Claude Code, Codex, Pi, Antigravity, or the harness's own name), model and tier,
-the **state word** and its note, the Bead or planning id, the backend and the age. A running session
-also shows one line of its last output, read once by the server for every browser. Open sessions come
-first; sessions that ended within the last 24 hours are folded below each group.
+Execution (specialists under their Lead) and Loops, then "Not managed by Nogging" for herdr agents
+of this repository that no session record owns. Each session is **one row**: its role label, its title
+(the Bead, the planning id or the name), a chip with its state word, its last event as text (the
+signal excerpt, else the last output line) and its age, then the links **Gespräch öffnen** (its
+conversation, where the Console can read it) and **Details** (its session page). The state words
+come from the work-stage rule: **braucht dich** (needs input or blocked), **Fehler** (failed, at a
+usage limit, or ended without `done` or `stopped`), **fertig** (ended after `done` or `stopped`) and
+otherwise **arbeitet**. Open sessions come first; sessions that ended within the last 24 hours are
+folded below each group. The page holds no control: Refresh, which only reads, is its one button.
 
 **One state.** Every session is `running` (a turn is in progress, or it is starting), `idle` (waiting
 for input, at a usage limit, after a `done` or `blocked` signal, or of unknown status) or `ended` (it has
@@ -998,7 +1003,7 @@ The **Loops** group lists the loop definitions (`nogg loop list`) with their sta
 and next run, not sessions; a session a loop started is listed under it like any other. The definitions
 come from `nogg api loops`, which the Console reads at most once a minute for all browsers.
 
-**What each agent may do** closes the page: one card per agent (Claude Code, Codex, Pi, Antigravity)
+**What each agent may do** moved unchanged to Settings › **Fähigkeiten** (`#/settings/capabilities`): one card per agent (Claude Code, Codex, Pi, Antigravity)
 for a Lead under the default profile, from `nogg api capabilities` (see
 [console-api](console-api.md#capabilities)), which the Console reads at most once a minute for all
 browsers. A card says the isolation answer in words ("Pi runs without OS isolation; its limits come
@@ -1185,7 +1190,7 @@ text rendering, and the composer keeps its confirmation exactly as described in
 
 Settings (`#/settings`) is read-only except for one form, the settings request on "Models per
 tier" ([Changing a setting](#changing-a-setting)), and
-has three sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
+has four sub-pages under one submenu (tabs on a desktop, a stacked list on a phone); the open
 sub-page is marked and Settings stays the current entry on all of them. An address such as `#/settings/nope` is "Nothing here".
 Each sub-page with nothing to show says in words what is in force and where it is set.
 
@@ -1201,6 +1206,9 @@ Each sub-page with nothing to show says in words what is in force and where it i
   The page lists no session: a session's model, effort and tier are on its Agents card and its session page.
 - **Defaults** (`#/settings/defaults`): the default harness and backend, the Lead cap
   (`console.max_leads`) and the Lead access (`console.lead_access`), each with where it is set.
+- **Fähigkeiten** (`#/settings/capabilities`): what each agent may do, moved unchanged from the
+  Agents page ([Agents](#agents)); read from `nogg api capabilities` at most once a minute. Mehr stays
+  the current destination.
 
 Above the sub-page a **Which Console is this** row tells the page, the service and the installed
 files apart, so a stale browser tab or a service that was never restarted after an update is not

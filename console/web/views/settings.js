@@ -1,4 +1,4 @@
-// The Settings area (design Decision 2): three sub-pages under one submenu. "Models per
+// The Settings area (design Decision 2): four sub-pages under one submenu (Fähigkeiten since TASK-CFT-002). "Models per
 // tier" shows the model and effort of each harness and tier with where each comes from, the one
 // editing control of the area (the settings request form of Decision 3, which runs the named
 // action `ticket.settings` after a confirmation and writes no file) and the pending requests; "Routing"
@@ -11,11 +11,12 @@ import { registerView } from '../router.js';
 import { message, statusMessage } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
-  button, card, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
+  button, card, card as cardBox, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
   statusRow, submenu as submenuNav, tab, table as dsTable, toolbar,
 } from '../components.js';
 import { modelAvailability, refreshNote } from '../activity-model.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
+import { capabilityLines, gapText } from '../capabilities-model.js';
 import { readJson } from '../ticket-read.js';
 import { createViewPoller } from '../view-poller.js';
 import { ticketHref } from '../ticket-format.js';
@@ -32,6 +33,7 @@ import {
 } from '../settings-model.js';
 
 export const POLL_MS = 30_000;
+export const CAPABILITIES_POLL_MS = 60_000;
 
 function badge(harness) {
   const b = harnessBadge(harness);
@@ -235,6 +237,37 @@ function defaultsPage(data, board) {
       rows.map((row) => [row.label, row.value, row.where]), true));
 }
 
+// TASK-CFT-002: "What each agent may do" moved here unchanged from the Agents page, as the page
+// Fähigkeiten (`#/settings/capabilities`); it reads /api/v1/capabilities.
+function capabilityCard(line) {
+  const harness = harnessBadge(line.agent);
+  return cardBox({ class: 'session-card capability-card' },
+    el('div', { class: 'card-head' },
+      chip({ kind: 'agent', value: harness.key, text: line.label }),
+      line.profile ? el('span', { class: 'card-facts' }, `${line.profile} profile`) : null),
+    line.error ? el('p', { class: 'card-facts' }, message('agents.answerFailed', { error: line.error })) : null,
+    line.isolation ? el('p', { class: 'capability-isolation' }, line.isolation) : null,
+    line.gaps.length
+      ? el('ul', { class: 'capability-gaps', 'aria-label': message('agents.capabilityGaps', { agent: line.label }) },
+        line.gaps.map((gap) => el('li', { title: gap.reason }, gapText(gap))))
+      : (line.error ? null : el('p', { class: 'card-facts' }, message('agents.everyOtherYes'))));
+}
+
+/**
+ * "What each agent may do": one card per agent of /api/v1/capabilities. `capabilities` is the
+ * answer's data, null while it could not be read, and undefined before the first read.
+ */
+export function capabilitiesSection(capabilities) {
+  if (capabilities === undefined) return null;
+  const lines = capabilities === null ? [] : capabilityLines(capabilities);
+  return el('section', { class: 'group', 'aria-labelledby': 'group-capabilities' },
+    el('h2', { id: 'group-capabilities', class: 'group-title' }, message('agents.capabilities')),
+    el('p', { class: 'group-empty' }, message('agents.capabilityLead')),
+    lines.length
+      ? el('div', { class: 'cards' }, lines.map(capabilityCard))
+      : el('p', { class: 'group-empty' }, message('agents.capabilityUnavailable')));
+}
+
 /** The nodes of one sub-page for one answer of /api/v1/routing (and, for Defaults, of the board). */
 export function settingsNodes(page, answer, nowMs, board = null) {
   if (answer.error && !answer.data) {
@@ -298,6 +331,24 @@ registerView('settings', {
         request.refresh(); // the table's models may have changed; a choice still offered is kept
       }
     };
+    if (page === 'capabilities') {
+      let capabilities; // undefined before the first read, null while it could not be read
+      const shown = (capabilities) => { if (!closed) { clear(body); body.append(...[capabilitiesSection(capabilities)].filter(Boolean)); } };
+      const capabilitiesPoller = createViewPoller({
+        read: () => readJson('/api/v1/capabilities'),
+        apply(result) { capabilities = result.body?.data ?? capabilities ?? null; shown(capabilities); }, // a failed read keeps the last good answer
+        intervalMs: CAPABILITIES_POLL_MS,
+      });
+      refresh.addEventListener('click', async () => {
+        setBusy(refresh, true, message('settings.refreshing'));
+        await capabilitiesPoller.load({ fresh: true });
+        setBusy(refresh, false);
+      });
+      body.appendChild(loadingState({ title: message('session.loading'), text: message('settings.loading') }));
+      capabilitiesPoller.start();
+      stopPolling = () => { closed = true; capabilitiesPoller.stop(); };
+      return;
+    }
     const read = () => Promise.all([
       readJson('/api/v1/routing'), page !== 'routing' ? readJson('/api/v1/tickets') : null, readJson('/api/v1/build'),
     ]);

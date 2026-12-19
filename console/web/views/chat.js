@@ -22,7 +22,7 @@ import { holdReload } from '../build-refresh.js';
 import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
-import { runningStrip } from '../running-strip.js';
+import { agentStrip, createAgentSheet } from '../agent-sheet.js';
 import { createLiveClient } from '../live.js';
 import { attentionFeed } from '../attention-feed.js';
 import { buildInbox, emptyStore } from '../workspace-inbox.js';
@@ -222,7 +222,7 @@ function renderConversation(container, name) {
     const questions = el('div', { class: 'chat-questions' });
     // The selector reads only the session list; choosing changes the route, and the route's own
     // render does the existing bounded transcript read with that conversation's own unread cursor.
-    // One session-list read serves the selector and the "Läuft gerade" strip.
+    // One session-list read serves the selector and the agent strip (TASK-CFT-002).
     let sessionsRead = null;
     const readSessions = () => {
       sessionsRead ??= fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
@@ -240,14 +240,13 @@ function renderConversation(container, name) {
     // sentence stays in the live region (`status`), announced but not shown.
     const detailsLink = el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'));
     const jumpSlot = el('div', { class: 'chat-jump-slot' });
-    const stripSlot = el('div', { class: 'chat-running-slot' });
     const back = el('a', { class: 'chat-back', href: chatBackHref(), 'aria-label': message('chat.backLabel'), title: message('chat.backLabel') }, '←');
     const agentLabel = el('span', { class: 'chat-agent-name' }, name);
     const dot = el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': message('chat.stateLabel', { state: message('chat.state.loading') }) });
     const state = el('span', { class: 'chat-state', 'data-state': 'loading' }, dot);
     const more = el('details', { class: 'chat-more' },
       el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
-      el('div', { class: 'chat-more-menu' }, switcher.node, jumpSlot, detailsLink, stripSlot));
+      el('div', { class: 'chat-more-menu' }, switcher.node, jumpSlot, detailsLink));
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
     // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
@@ -263,7 +262,11 @@ function renderConversation(container, name) {
       if (role || agent) agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
     };
     switcher.ready?.then(() => { if (!closed) nameAgent(null); });
-    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body);
+    // TASK-CFT-002 (Decision 4): the agent strip sits directly above the composer and opens the agent
+    // sheet; links only. CSS hides it while the shell reports the keyboard open.
+    const sheet = createAgentSheet();
+    const strip = agentStrip({ sheet });
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, sheet.node);
     container.append(view);
     const stopFullScreen = fullScreen(container, view);
     let closed = false;
@@ -428,7 +431,7 @@ function renderConversation(container, name) {
     body.appendChild(placeholder);
     // TASK-CPY-001: the dock is drawn with the view, its field and icon inactive until the read names
     // an answerable conversation; the transcript and any error card go above it.
-    const dock = el('div', { class: 'chat-dock' }, inactiveComposer());
+    const dock = el('div', { class: 'chat-dock' }, strip.node, inactiveComposer());
     body.appendChild(dock);
     const above = (node) => body.insertBefore(node, dock);
     const dropPlaceholder = () => { if (body.contains(placeholder)) body.removeChild(placeholder); };
@@ -484,6 +487,7 @@ function renderConversation(container, name) {
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void recoverGap();
         clear(dock);
+        dock.appendChild(strip.node);
         if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
         else {
           const own = panel;
@@ -537,8 +541,8 @@ function renderConversation(container, name) {
     live?.start();
     // After the transcript read has started, so the conversation never waits for the strip.
     readSessions()
-      .then((data) => { noteSession(data); if (panel) showWorking(); const strip = !closed && data ? runningStrip(data, { hideIdle: true }) : null; if (strip) stripSlot.appendChild(strip); })
-      .catch(() => { /* without the read the strip is left out */ });
+      .then((data) => { noteSession(data); if (panel) showWorking(); if (!closed && data) strip.update(data); })
+      .catch(() => { /* without the read the strip says that none works */ });
 }
 
 registerView('chat', {

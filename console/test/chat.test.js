@@ -9,6 +9,8 @@ import { chatAtBottom, chatCursorKey, createChatPanel, createWorkingLine, chatDa
 import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
 import { getView, parseRoute } from '../web/router.js';
 import { CONSOLE_DIR, send } from './helpers/root.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { chatRetryTimer, retryDelay } from '../web/views/chat.js';
 import { message } from '../web/messages.js';
 import { chatUnread } from '../web/chat-unread.js';
@@ -722,7 +724,9 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
   try {
     assert.deepEqual(none.states(), ['none']);
     // TASK-CST-003: the header's "+" only opens the capture sheet; it starts nothing.
-    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)).length, 0, 'nothing to retry, nothing is started');
+    // TASK-CFT-002: the agent strip and its sheet's close button only show or hide the agent sheet.
+    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)
+      && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n)).length, 0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
 
@@ -1673,20 +1677,36 @@ test('the strip is collapsed and control-free when nothing runs', async () => {
 });
 
 // TASK-CPX-004: the phone header is one row; the transcript owns the screen.
-test('TASK-CPX-004: the Chat strip draws nothing while nothing runs and the running entries otherwise', async () => {
-  const { runningStrip } = await import('../web/running-strip.js');
-  const idle = { groups: { execution: [{ name: 'lead-old', role: 'lead', active: false, bead_id: 'SPEC-a1' }] } };
-  assert.equal(runningStrip(idle, { hideIdle: true }), null, 'nothing drawn in the chat');
-  assert.notEqual(runningStrip(idle), null, 'other callers keep the collapsed strip');
-  const busy = runningStrip({ groups: { execution: [{ name: 'lead-a', role: 'lead', active: true, bead_id: 'SPEC-a1' }] } }, { hideIdle: true });
-  assert.deepEqual(findAll(busy, (n) => n.tag === 'a').map((a) => a.getAttribute('href')), ['#/ticket/SPEC-a1']);
-  for (const [sessions, count] of [[idle, 0], [{ groups: { execution: [{ name: 'lead-a', role: 'lead', active: true }] } }, 1]]) {
+test('TASK-CFT-002: the strip reads its counts, says so when nothing runs and opens the sheet', async () => {
+  const at = '2026-12-19T20:00:00Z';
+  const idle = { groups: { execution: [{ name: 'lead-old', role: 'lead', state: 'ended', status: 'done', ended_at: at, bead_id: 'SPEC-a1' }] } };
+  const busy = { groups: {
+    execution: [{ name: 'lead-a', role: 'lead', state: 'running', status: 'working', started_at: at, bead_id: 'SPEC-a1' },
+      { name: 'lead-b', role: 'lead', state: 'idle', status: 'needs_input', started_at: at, bead_id: 'SPEC-b2' }],
+    planning: [{ name: 'plan-c', role: 'planning', state: 'running', status: 'working', started_at: at, planning_id: 'idea-c' }],
+    orchestrator: [{ name: 'nogg-orchestrator-x', role: 'orchestrator', state: 'running', status: 'working', started_at: at }],
+  } };
+  for (const [sessions, words, rows] of [[idle, 'Gerade arbeitet kein Agent', 0], [busy, '● 2 arbeiten · 1 braucht dich', 3]]) {
     const run = await renderChat('nogg-orchestrator-x', (path) => (path === '/api/v1/sessions' ? chatOk(sessions) : chatOk(cclSnapshot)));
     try {
       await run.settle();
-      assert.equal(findAll(run.container, hasCls('chat-running')).length, count);
+      const [strip] = findAll(run.container, hasCls('agent-strip'));
+      assert.equal(textOf(strip), words);
+      const [sheet] = findAll(run.container, hasCls('agent-sheet'));
+      assert.equal(sheet.hasAttribute('hidden'), true, 'the sheet is closed until the strip is tapped');
+      await click(strip);
+      assert.equal(sheet.hasAttribute('hidden'), false, 'one tap opens the sheet');
+      assert.equal(sheet.getAttribute('role'), 'dialog');
+      assert.equal(findAll(sheet, hasCls('agent-row')).length, rows, 'the running Planners and Leads only');
+      assert.equal(findAll(sheet, (n) => n.tag === 'a' && n.getAttribute('href') === '#/agents').length, 1, 'a link to Arbeit › Agenten');
     } finally { run.restore(); }
   }
+});
+
+test('TASK-CFT-002: the strip is hidden while the keyboard is open', () => {
+  const css = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.css'), 'utf8');
+  assert.match(css, /\.app-shell\[data-keyboard="open"\] \.agent-strip \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.chat-running/, 'the old menu strip is gone');
 });
 
 test('TASK-CPX-004: the overflow control holds Zum Anfang and the details link, and both work', async () => {
@@ -2751,7 +2771,7 @@ test('TASK-CPY-001: the dock is drawn before the first read, inactive, then enab
     assert.ok(dock, 'the dock is there before the read answers');
     const [field] = findAll(dock, (n) => n.tag === 'textarea');
     assert.ok(field && field.hasAttribute('disabled'), 'the field is there and inactive');
-    assert.ok(findAll(dock, (n) => n.tag === 'button').every((n) => n.hasAttribute('disabled')), 'the icon is inactive');
+    assert.ok(findAll(dock, (n) => n.tag === 'button' && !hasCls('agent-strip')(n)).every((n) => n.hasAttribute('disabled')), 'the icon is inactive');
     answer(chatOk(chatSnapshot));
     await run.settle();
     assert.equal(findAll(dock, hasCls('chat-reply-inactive')).length, 0);
@@ -2942,10 +2962,10 @@ test('TASK-CPY-003: the header holds back, the agent name and one dot; the menu 
     assert.equal(findAll(menu, hasCls('chat-switcher-select')).length, 1, 'the switcher');
     assert.equal(findAll(menu, hasCls('chat-jump-start')).length, 1, 'Zum Anfang');
     assert.equal(findAll(menu, hasCls('chat-details-link')).length, 1, 'the details link');
-    assert.equal(findAll(menu, hasCls('chat-running')).length, 1, 'the running sessions');
-    const view = findAll(run.container, hasCls('chat-view'))[0];
-    assert.equal(findAll(view, hasCls('chat-running-slot')).filter((n) => !findAll(menu, (m) => m === n).length).length, 0,
-      'no running strip below the header');
+    // TASK-CFT-002: the running agents left the menu for the strip above the composer.
+    assert.equal(findAll(menu, hasCls('agent-strip')).length, 0, 'no strip in the menu');
+    const dock = findAll(run.container, hasCls('chat-dock'))[0];
+    assert.equal(dock.children[0].className, 'agent-strip', 'the strip sits directly above the composer');
   } finally { run.restore(); }
 });
 

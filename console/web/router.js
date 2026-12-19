@@ -97,7 +97,7 @@ export function segmentOf(route) {
 }
 
 /** The Settings sub-pages; `#/settings` shows the first. */
-const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults']);
+const SETTINGS_PAGE_NAMES = Object.freeze(['models', 'routing', 'defaults', 'capabilities']);
 
 /**
  * The tabs of Mehr › Lieferung & Verbrauch (console-chat-first-stage-1 Decision 5), in order.
