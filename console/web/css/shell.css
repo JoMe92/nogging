@@ -59,6 +59,61 @@
 }
 .nav-toggle:hover { background: var(--hover); }
 
+/* ---- the "+" of the shell header and the chat header, and its sheet (TASK-CST-003) ---- */
+.capture-open {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-width: var(--target);
+  min-height: var(--target);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--type-3);
+  cursor: pointer;
+}
+.app-capture { margin-left: auto; }
+.capture-open:hover { background: var(--hover); }
+.capture-open:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
+.capture-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-drawer) + 10);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--shadow);
+}
+.capture-sheet[hidden] { display: none; }
+.capture-panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 36rem;
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--space-4);
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface);
+  color: var(--text);
+}
+.capture-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.capture-panel textarea { box-sizing: border-box; width: 100%; max-width: 100%; }
+.capture-outcomes, .capture-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.capture-outcome, .capture-type, .capture-priority, .capture-close, .capture-next {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--target);
+  overflow-wrap: anywhere;
+}
+.capture-outcome[aria-checked="true"], .capture-type[aria-checked="true"], .capture-priority[aria-checked="true"] { font-weight: var(--weight-bold); }
+.capture-devices, .capture-link { display: inline-flex; align-items: center; min-height: var(--target); }
+.capture-actions { display: flex; justify-content: flex-end; margin-top: var(--space-3); }
+.capture-status { overflow-wrap: anywhere; }
+
 /* ---- the bottom bar: below 768 px only ---- */
 .app-bottom {
   display: flex;

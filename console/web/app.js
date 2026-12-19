@@ -14,6 +14,7 @@ import { bindWaitingCount, dismissals } from './waiting-dismiss.js';
 import { searchFeed } from './pi-search-approvals.js';
 import { dashboardFeed } from './dashboard-feed.js';
 import { message } from './messages.js';
+import { browserQuickCapture, registerQuickCapture } from './quick-capture.js';
 import { chatUnread } from './chat-unread.js';
 import { bindConnection, registerWorker } from './offline.js';
 import { pageBuildId } from './build-model.js';
@@ -47,8 +48,11 @@ function boot() {
       permission: () => Notification.requestPermission(),
     },
   });
+  // TASK-CST-003: one "+" sheet for the shell header and the chat header.
+  const capture = browserQuickCapture();
+  registerQuickCapture((from) => capture.open(from));
   const shell = buildShell({
-    brand, main,
+    brand, main, onCapture: (from) => capture.open(from),
     env: {
       desktop: () => desktop.matches,
       focus: (node) => node.focus({ preventScroll: true }),
@@ -58,7 +62,7 @@ function boot() {
   desktop.addEventListener('change', () => shell.resized());
   const root = document.getElementById('app');
   clear(root);
-  root.append(shell.shell);
+  root.append(shell.shell, capture.node);
   // The phone count is the visible rows of "Wartet auf dich" (TASK-CMF-002, TASK-CAX-001): the
   // attention read, the review-stage tickets and the owner's dismissals, held on the host when enrolled,
   // plus the waiting Pi search requests (TASK-CST-001).

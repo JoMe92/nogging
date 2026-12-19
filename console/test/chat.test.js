@@ -721,7 +721,8 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
   const none = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
   try {
     assert.deepEqual(none.states(), ['none']);
-    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled')).length, 0, 'nothing to retry, nothing is started');
+    // TASK-CST-003: the header's "+" only opens the capture sheet; it starts nothing.
+    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)).length, 0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
 
@@ -2933,8 +2934,8 @@ test('TASK-CPY-003: the header holds back, the agent name and one dot; the menu 
   try {
     await run.settle();
     const header = findAll(run.container, hasCls('chat-header'))[0];
-    assert.deepEqual(header.children.map((n) => String(n.className)), ['chat-back', 'chat-heading', 'chat-state', 'chat-more', 'chat-status'],
-      'back, name, dot, overflow and the hidden live sentence; nothing else');
+    assert.deepEqual(header.children.map((n) => String(n.className)), ['chat-back', 'chat-heading', 'chat-state', 'capture-open chat-capture', 'chat-more', 'chat-status'],
+      'back, name, dot, the "+" of TASK-CST-003, overflow and the hidden live sentence; nothing else');
     assert.equal(findAll(header, hasCls('chat-back'))[0].getAttribute('aria-label'), 'Zurück');
     assert.equal(textOf(findAll(header, hasCls('chat-heading'))[0]), 'Orchestrator · Claude', 'role and runtime');
     const menu = findAll(header, hasCls('chat-more-menu'))[0];
