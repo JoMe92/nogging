@@ -1538,7 +1538,7 @@ for (const [viewport, phone] of [['desktop', false], ['phone', true]]) {
       assert.equal(findAll(run.container, hasCls('chat-boundary')).length, 0, 'no first/latest summary card');
       assert.doesNotMatch(textOf(run.container), /Erste Nachricht|Nur lesbares Transkript/);
       const body = findAll(view, hasCls('chat-body'))[0];
-      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-working-slot', 'chat-dock'], 'transcript, its working line (TASK-CX4-004), then the docked composer');
+      assert.deepEqual(body.children.map((n) => String(n.className)), ['chat-panel', 'chat-working-slot', 'chat-pinned', 'chat-dock'], 'transcript, its working line (TASK-CX4-004), the pinned cards (TASK-CST-001), then the docked composer');
       const panel = body.children[0];
       const paneWrap = panel.children.at(-1);
       assert.ok(paneWrap.className.includes('chat-pane-wrap') && paneWrap.children.includes(run.pane), 'the pane is the last, expanding region of the transcript');
@@ -4016,4 +4016,44 @@ test('#/ and #/chat open the orchestrator conversation with its composer', async
   } finally {
     run.restore();
   }
+});
+
+// ---- pinned cards (console-chat-first-stage-2 TASK-CST-001) ---------------------------------------
+
+test('an answerable Lead\'s conversation pins the card above the composer, and a terminal dialog keeps its line', async () => {
+  const { pinnedCards } = await import('../web/views/chat.js');
+  const { createSearchFeed } = await import('../web/pi-search-approvals.js');
+  const { createDraftStore, createQuestionSlots } = await import('../web/question-card.js');
+  const { createAttentionFeed } = await import('../web/attention-feed.js');
+  const name = 'sf-lead-spec-a-20261211t090000-aa11';
+  const blocked = { kind: 'session-blocked', level: 'act', group: 'decision', ref: name, since: '2026-12-11T09:00:00Z', title: 'blocked (SPEC-a)',
+    target: { kind: 'console', href: `#/session/${name}` }, observation: 'x', affected: [{ label: 'SPEC-a' }] };
+  let items = [blocked];
+  const attention = createAttentionFeed({ read: async () => ({ body: { data: { items, sections: {} } } }), timers: { setTimeout: () => 1, clearTimeout: () => {} }, isVisible: () => true });
+  let answerable = true;
+  const slots = createQuestionSlots({ drafts: createDraftStore(), run: async () => ({ state: 'cancelled' }), randomUUID: () => 'k',
+    read: async (session) => ({ data: { session, instance: 'i', bead: 'SPEC-a', task: 'T', answerable,
+      reason: answerable ? null : 'dialog_question', question: { observation: 'o', text: 'Which API shape?', options: ['REST'] } } }) });
+  const feed = createSearchFeed({ fetch: async () => ({ status: 200, json: async () => ({ requests: [
+    { id: 'c'.repeat(32), session: name, query: 'mine' }, { id: 'd'.repeat(32), session: 'sf-other', query: 'not mine' }] }) }),
+  setInterval: () => 1, clearInterval: () => {} });
+  const states = [];
+  await attention.refresh();
+  const pinned = pinnedCards(name, { feed, attention, slots, onQuestion: (on) => states.push(on) });
+  await new Promise((resolve) => setImmediate(resolve));
+  await feed.read();
+  assert.match(textOf(pinned.node), /Which API shape\?/, 'the question card is pinned');
+  assert.deepEqual(states, [true], 'it stands in place of the question line');
+  assert.match(textOf(pinned.node), /mine/);
+  assert.doesNotMatch(textOf(pinned.node), /not mine/, 'only this session\'s search request');
+  // A terminal dialog: the read is not answerable, the card leaves, and the question line is back.
+  answerable = false;
+  items = [{ ...blocked, since: '2026-12-11T09:05:00Z' }];
+  await attention.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(states, [true, false]);
+  assert.doesNotMatch(textOf(pinned.node), /Which API shape\?/);
+  const line = questionLine([{ kind: 'question', text: 'Allow?' }], { name, status: 'needs_input' });
+  assert.match(textOf(line), /Terminal/);
+  pinned.stop();
 });
