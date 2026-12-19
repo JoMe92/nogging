@@ -9,6 +9,15 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.50.0] - 2026-12-19
+
+### Added
+
+- Console Stage 2 of the chat-first concept, "Antworten, wo es fragt": Pi search requests and the questions of blocked Leads appear as cards on Wartet and pinned above the chat composer; one shared Pi search read feeds the Wartet badge. (CST-001)
+- A review is judged on its Wartet card with accept, reject and a merge hint; a one-shot prefill hands text only to an explicit orchestrator conversation and never sends by itself. (CST-002)
+- A "+" quick-capture sheet opens from the shell and chat headers and offers five outcomes behind Weiter; its prefill never sends. (CST-003)
+- A notification tap lands on Wartet's newest card, also after a cold start, through an allow-listed pending target. (CST-004)
+
 ## [3.49.0] - 2026-12-19
 
 ### Added
