@@ -437,8 +437,15 @@ eight wait, two per session. Because the model writes the query, both the
 broker and the Console refuse any character the owner could not see (control,
 zero-width, bidi, private-use or unassigned characters, and whitespace other
 than a plain space after normalization). The owner sees the request in the
-Inbox and approves with the Console session cookie and its CSRF token,
-repeating the displayed session and query. The decision is delivered only on
+Inbox and decides at `POST /api/v1/planner/pi-search/<id>/(approve|decline)`,
+below the owner cookie's path, as a chat send does. The Console checks, in this
+order: the login, the CSRF token, its own `Origin`, exactly one enrolled owner
+from the owner cookie (none, or two different owners, answers 403
+`owner_required`), the body allow-list, then the exact displayed session and
+query, one use and the expiry. A login alone decides nothing: a POST to the old
+address `/api/v1/pi-search/<id>/(approve|decline)` answers 403
+`owner_required`. Reading the waiting list (`GET /api/v1/pi-search`) still needs
+only the login. The decision is delivered only on
 the broker connection that asked, so it cannot be replayed or moved; no grant
 file or approval token exists and none reaches Pi. Decline, expiry,
 cancellation (Pi closing its connection), a stopped Console and secret rotation

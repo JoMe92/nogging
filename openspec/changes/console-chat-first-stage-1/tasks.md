@@ -37,7 +37,7 @@
 
 ## 4. Owner gate on Pi search decisions
 
-- [ ] TASK-CFS-004 [standard] [security] [~90 loc: security fix] A Pi search approval or decline needs an enrolled owner device, as a chat send does; the decision routes move below the owner cookie's path and the old ones decide nothing.
+- [x] TASK-CFS-004 [standard] [security] [~90 loc: security fix] A Pi search approval or decline needs an enrolled owner device, as a chat send does; the decision routes move below the owner cookie's path and the old ones decide nothing.
   Scope: design Decision 6 (concept slice 7, server part).
   `POST /api/v1/planner/pi-search/<id>/(approve|decline)` checks, in this order: the login, the CSRF token, the own `Origin`, exactly one enrolled owner from the owner cookie, the body allow-list, then the store's exact-match, one-use and expiry rules. `console/server/policy.js` admits the new path.
   A POST to `/api/v1/pi-search/<id>/(approve|decline)` answers 403 `owner_required` and decides nothing. `GET /api/v1/pi-search`, the broker socket and the Pi side are unchanged.
