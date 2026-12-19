@@ -296,7 +296,8 @@ test('The shared feed keeps the last good answer and the Inbox shows it as stale
 // send, and the panel reads the question of exactly the reported session.
 const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
 const { inboxNodes, reportCard } = await import('../web/views/inbox.js');
-const { createAnswerSlots, readQuestion } = await import('../web/worker-answer.js');
+const { readQuestion } = await import('../web/worker-answer.js');
+const { createDraftStore, createQuestionSlots } = await import('../web/question-card.js');
 
 const QUESTION = {
   session: 'sf-lead-a', instance: '0123456789abcdef', role: 'lead', agent: 'claude', bead: 'SPEC-ab12', task: 'TASK-X-001',
@@ -306,7 +307,7 @@ const QUESTION = {
   discussion: { href: '#/planner', label: 'Discuss this in a new private draft' },
 };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const answerSlots = (read) => createAnswerSlots({ read, run: async () => ({ state: 'cancelled' }), randomUUID: () => '0f8fad5b-d9cb-469f-a165-70867728950e' });
+const answerSlots = (read) => createQuestionSlots({ read, drafts: createDraftStore(), run: async () => ({ state: 'cancelled' }), randomUUID: () => '0f8fad5b-d9cb-469f-a165-70867728950e' });
 const noop = () => {};
 
 test('a blocked Lead\'s report carries the answer panel beside its defer control, and no other report does', async () => {
@@ -318,11 +319,11 @@ test('a blocked Lead\'s report carries the answer panel beside its defer control
   await settle();
   const [lead, ci] = [rows.findIndex((row) => row.kind === 'session-blocked'), rows.findIndex((row) => row.kind === 'ci-failing')];
   assert.deepEqual(reads, ['sf-lead-a'], 'the panel reads the reported session only');
-  assert.ok(find(cards[lead], (n) => n.attrs.class === 'inbox-answer'));
-  assert.equal(findAll(cards[lead], (n) => n.tag === 'input' && n.attrs.type === 'radio').length, 2);
+  assert.ok(find(cards[lead], (n) => n.attrs.class === 'question-card'));
+  assert.equal(findAll(cards[lead], (n) => n.tag === 'button' && /question-chip/.test(n.attrs.class ?? '')).length, 2);
   assert.ok(find(cards[lead], (n) => n.tag === 'button' && textOf(n) === 'Zurückstellen'), 'defer stays the report\'s own control');
-  assert.equal(find(cards[ci], (n) => n.attrs.class === 'inbox-answer'), null);
-  assert.equal(find(reportCard(rows[ci], { nowMs: NOW, onDefer: noop, onRestore: noop }), (n) => n.attrs.class === 'inbox-answer'), null,
+  assert.equal(find(cards[ci], (n) => n.attrs.class === 'question-card'), null);
+  assert.equal(find(reportCard(rows[ci], { nowMs: NOW, onDefer: noop, onRestore: noop }), (n) => n.attrs.class === 'question-card'), null,
     'a card without the hook stays as it was');
 });
 
@@ -332,10 +333,13 @@ test('a repaint of the Inbox keeps the same answer panel and its unsent text', a
   const handlers = { onDefer: noop, onRestore: noop, onDismiss: noop, answerFor: slots.nodeFor };
   const first = inboxNodes({ loaded: true }, model, NOW, handlers);
   await settle();
-  const panel = find(first, (n) => n.attrs.class === 'inbox-answer');
-  find(panel, (n) => n.tag === 'textarea').value = 'ship it on Monday';
+  const panel = find(first, (n) => n.attrs.class === 'question-card');
+  find(panel, (n) => n.tag === 'button' && textOf(n) === 'Antworten…').listeners.click[0]();
+  const area = find(panel, (n) => n.tag === 'textarea');
+  area.value = 'ship it on Monday';
+  area.listeners.input[0]();
   const again = inboxNodes({ loaded: true }, buildInbox(reply([blocked()]), emptyStore(), NOW), NOW, handlers);
-  assert.equal(find(again, (n) => n.attrs.class === 'inbox-answer'), panel);
+  assert.equal(find(again, (n) => n.attrs.class === 'question-card'), panel);
   assert.equal(find(panel, (n) => n.tag === 'textarea').value, 'ship it on Monday');
 });
 

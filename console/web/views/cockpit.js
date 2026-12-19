@@ -1,6 +1,6 @@
 // "Wartet auf dich" (console-chat-first-stage-1 Decision 3, read-only but for its dismissals): the
 // attention page at `#/cockpit`, with its own heading and no submenu. It shows the Pi search
-// approvals, the waiting list of /api/v1/attention (from the shared feed the shell also counts),
+// requests as the first cards of the waiting list (TASK-CST-001), the waiting list of /api/v1/attention (from the shared feed the shell also counts),
 // In development, Next and Results, and one health summary row linked to Mehr › Lieferung &
 // Verbrauch › Zustand. Every string from an answer goes in as text (dom.js). The node builders of
 // Lieferung, Verbrauch and Zustand (deliveryNodes, usageNodes, healthNodes) live here too and are
@@ -27,8 +27,9 @@ import { evidenceCard } from './reviews.js';
 import { reviewEvidence } from '../workspace-review.js';
 import { readJson } from '../ticket-read.js';
 import { browserDeps, runAction } from '../actions.js';
-import { createAnswerSlots, readQuestion } from '../worker-answer.js';
-import { createApprovalPanel } from '../pi-search-approvals.js';
+import { readQuestion } from '../worker-answer.js';
+import { createQuestionSlots } from '../question-card.js';
+import { createApprovalPanel, searchFeed } from '../pi-search-approvals.js';
 import { message, relativeAgeText } from '../messages.js';
 
 function rowCells(row, nowMs) {
@@ -77,7 +78,10 @@ export function needsYouNodes(state, nowMs) {
  * used to leave out resolved work and to add the review-stage tickets.
  * @param {{current: () => Map<string, unknown>, dismiss: (row: object, until?: string | null) => unknown, mode?: () => string}} store
  * @param {{tickets?: object, expanded?: Set<string>, onToggle?: (key: string, open: boolean) => void,
- *   detailFor?: (row: object) => unknown}} [view]
+ *   detailFor?: (row: object) => unknown, searches?: {node: unknown, count: () => number},
+ *   cardsFor?: (row: object) => unknown[]}} [view]
+ * `searches` are the Pi search cards, shown first and counted; `cardsFor` gives a row's open
+ * question cards (TASK-CST-001).
  */
 export function waitingNodes(state, delivery, store, nowMs, view = {}) {
   const reply = state.reply;
@@ -95,11 +99,13 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
   const all = waitingRows(reply.data, delivery?.reply?.data ?? null, nowMs, view.tickets?.reply?.data ?? null);
   const rows = visibleRows(all, store.current(), nowMs);
   const hidden = all.length - rows.length;
+  const searchCount = view.searches?.count() ?? 0;
+  const shownCount = rows.length + searchCount;
   const mode = store.mode?.() ?? 'local';
   const missing = unavailableText(reply.data);
-  const summary = rows.length === 0
+  const summary = shownCount === 0
     ? message('cockpit.noItems')
-    : rows.length === 1 ? message('cockpit.oneItemWaits') : message('cockpit.itemWaits', { count: rows.length, items: message('cockpit.items') }) + ' auf dich.';
+    : shownCount === 1 ? message('cockpit.oneItemWaits') : message('cockpit.itemWaits', { count: shownCount, items: message('cockpit.items') }) + ' auf dich.';
   const rowNode = (row) => {
     const dismiss = button({ label: message('waiting.done'), variant: 'secondary', class: 'waiting-done', 'aria-label': message('waiting.dismissLabel', { title: row.title }) });
     dismiss.addEventListener('click', () => store.dismiss(row));
@@ -121,6 +127,7 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
         action.href ? el('a', { href: action.href }, action.text) : action.text,
         action.detail ? el('span', { class: 'cockpit-detail' }, ` ${action.detail}`) : null,
         ' · ', action.since ? time(action.since, { nowMs, text: action.ageText }) : action.ageText))),
+      ...(view.cardsFor?.(row) ?? []),
       el('div', { class: 'waiting-controls' }, dismiss, picker, later),
       details);
   };
@@ -138,10 +145,27 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
       el('p', { class: 'cockpit-summary' }, summary,
         hidden > 0 ? ` ${message(mode === 'owner' ? 'waiting.hidden' : 'waiting.dismissed', { count: hidden })}` : ''),
       where,
-      rows.length === 0
+      view.searches?.node ?? null,
+      shownCount === 0
         ? emptyState({ title: message('cockpit.noItems'), text: message('cockpit.noItems') })
-        : el('ul', { class: 'waiting-list', 'aria-label': message('cockpit.needs') }, ...rows.map(rowNode))),
+        : rows.length === 0 ? null : el('ul', { class: 'waiting-list', 'aria-label': message('cockpit.needs') }, ...rows.map(rowNode))),
   ].filter(Boolean);
+}
+
+/**
+ * The open question cards of one row (TASK-CST-001, Decision 2): a blocked Lead's answerable card
+ * from `slots`, and a terminal dialog's question read-only with its reason. `report(key)` gives the
+ * Inbox row of `<kind>/<ref>`.
+ */
+export function questionCards(row, report, slots) {
+  return row.actions.map((action) => {
+    const at = action.key.indexOf(':');
+    const kind = action.key.slice(0, at);
+    const found = report(`${kind}/${action.key.slice(at + 1)}`);
+    if (kind === 'session-blocked') return found ? slots.nodeFor(found) : null;
+    if (kind === 'session-needs-input') return el('p', { class: 'inbox-note question-dialog' }, message('waiting.dialogLine'));
+    return null;
+  }).filter(Boolean);
 }
 
 /**
@@ -385,8 +409,8 @@ registerView('cockpit', {
     // The shell keeps the attention feed running for its count; the others run only while open.
     const boxes = ['cockpit-needs', 'cockpit-development', 'cockpit-next', 'cockpit-results', 'cockpit-health'].map((name) => el('div', { class: name }));
     const [needs, development, next, results, health] = boxes;
-    const approvals = createApprovalPanel({ fetch: (url, init) => globalThis.fetch(url, init) });
-    body.append(approvals.node, ...boxes);
+    const approvals = createApprovalPanel({ feed: searchFeed });
+    body.append(...boxes);
     const paint = (box, build) => {
       clear(box);
       box.append(...build());
@@ -397,7 +421,7 @@ registerView('cockpit', {
     approvals.start();
     const expanded = new Set();
     let pending = params.focus ? params : null;
-    const answers = createAnswerSlots({
+    const answers = createQuestionSlots({
       read: (name) => readQuestion(name, (url, init) => globalThis.fetch(url, init)),
       run: (request) => runAction(request, browserDeps()),
       randomUUID: () => globalThis.crypto.randomUUID(),
@@ -425,9 +449,10 @@ registerView('cockpit', {
       }
       const inbox = buildInbox(attention.reply, emptyStore(), nowMs);
       const typing = globalThis.document?.activeElement;
-      const caret = typing?.closest?.('.waiting-detail') ? [typing.selectionStart, typing.selectionEnd] : null;
+      const caret = typing?.closest?.('.waiting-detail, .question-card') ? [typing.selectionStart, typing.selectionEnd] : null;
       paint(needs, () => waitingNodes(attention, deliveryFeed.state(), dismissals, nowMs, {
-        tickets: ticketsFeed.state(), expanded,
+        tickets: ticketsFeed.state(), expanded, searches: approvals,
+        cardsFor: (row) => questionCards(row, (key) => inbox.rows.find((entry) => entry.key === key) ?? null, answers),
         onToggle: (key, open) => {
           if (open === expanded.has(key)) return;
           if (open) expanded.add(key); else expanded.delete(key);
@@ -435,7 +460,7 @@ registerView('cockpit', {
         },
         detailFor: (row) => waitingDetail(row, {
           nowMs, report: (key) => inbox.rows.find((entry) => entry.key === key) ?? null,
-          answerFor: (found) => answers.nodeFor(found), evidence: evidenceOf,
+          evidence: evidenceOf,
         }),
       }));
       if (caret && typing.isConnected) {
@@ -444,7 +469,10 @@ registerView('cockpit', {
       }
     };
     const stops = [
-      () => approvals.stop(),
+      () => approvals.dispose(),
+      () => answers.stop(),
+      // The list repaints only when the number of waiting searches changes; the cards paint themselves.
+      ((count) => searchFeed.subscribe(() => { if (approvals.count() !== count) { count = approvals.count(); paintNeeds(); } }))(0),
       attentionFeed.subscribe(paintNeeds),
       ticketsFeed.subscribe(paintNeeds),
       dismissals.subscribe(paintNeeds),

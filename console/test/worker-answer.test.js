@@ -15,9 +15,9 @@ import { grantsDir } from '../server/grants.js';
 import { TICKET_VERBS } from '../server/nogg-client.js';
 import sessionRoute from '../server/routes/session.js';
 import {
-  ANSWER_ACTION, PANEL_LIMIT, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, createAnswerPanel,
-  createAnswerSlots, outcomeText,
+  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, outcomeText,
 } from '../web/worker-answer.js';
+import { CARD_LIMIT, createDraftStore, createQuestionCard, createQuestionSlots } from '../web/question-card.js';
 
 const KEY = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const NOW = Date.parse('2026-12-12T12:00:00Z');
@@ -110,55 +110,85 @@ test('a draft is checked, confirmed with the target and the quoted answer, and b
 
 // ---- medium ----
 
-test('the panel sends one reviewed answer, keeps its draft across readings and reuses its key on a retry', async () => {
-  const runs = [];
-  let reloads = 0;
-  let uuid = 0;
-  const outcomes = [{ state: 'failed', code: 'timeout', message: 'nogg did not answer in time' }, { state: 'done', message: 'received' }];
-  const panel = createAnswerPanel({ name: 'sf-lead-a', run: async (request) => { runs.push(request); return outcomes.shift(); },
-    reload: () => { reloads += 1; }, randomUUID: () => `00000000-0000-4000-8000-00000000000${uuid += 1}` });
-  panel.update(reading());
-  const radios = findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio');
-  assert.equal(radios.length, 2);
-  const area = find(panel.node, (n) => n.tag === 'textarea');
-  area.value = 'use SQLite with WAL';
+const chips = (node) => findAll(node, (n) => n.tag === 'button' && /question-chip/.test(n.attrs.class ?? ''));
+const byText = (node, label) => find(node, (n) => n.tag === 'button' && textOf(n) === label);
+const card = (run, extra = {}) => createQuestionCard({ name: 'sf-lead-a', run, reload: () => {}, drafts: createDraftStore(),
+  randomUUID: () => KEY.toUpperCase(), ...extra });
+const typeInto = (node, text) => {
+  if (!find(node, (n) => n.tag === 'textarea')) byText(node, 'Antworten…').listeners.click[0]();
+  const area = find(node, (n) => n.tag === 'textarea');
+  area.value = text;
   area.listeners.input[0]();
-  panel.update(reading());   // a repaint of the Inbox keeps the unsent text
-  assert.equal(find(panel.node, (n) => n.tag === 'textarea').value, 'use SQLite with WAL');
-  const send = find(panel.node, (n) => n.tag === 'button');
-  await send.listeners.click[0]();
-  assert.match(textOf(panel.node), /Nichts wurde gesendet: nogg did not answer in time/);
-  await send.listeners.click[0]();
-  assert.equal(runs.length, 2);
-  assert.equal(runs[0].name, 'ticket.answer');
-  assert.deepEqual(runs[0].fields, { ...TARGET, kind: 'free', text: 'use SQLite with WAL' });
-  assert.equal(runs[0].key, runs[1].key, 'a retry of a failed call is the same action');
-  assert.equal(runs[0].ask, 'Diese Antwort jetzt senden?');
-  assert.ok(runs[0].lines.includes('Deine Antwort: „use SQLite with WAL“'));
-  assert.equal(reloads, 1);
-  // A new question clears the draft: it needs its own review.
-  panel.update(reading({ question: { ...reading().question, observation: 'a'.repeat(24), text: 'Another?', options: [] } }));
-  assert.equal(find(panel.node, (n) => n.tag === 'textarea').value, '');
-  assert.equal(findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio').length, 0);
-  // Choosing an option sends that option.
-  panel.update(reading());
-  findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio')[1].listeners.change[0]();
-  outcomes.push({ state: 'done', message: '' });
-  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
-  assert.deepEqual(runs[2].fields, { ...TARGET, kind: 'option', option: 2 });
-  assert.notEqual(runs[2].key, runs[0].key);
-  // A refusal sent nothing: answering again is a new action, not the refused one replayed.
-  outcomes.push({ state: 'refused', code: 'not_delivered', message: 'it never reached Pi' }, { state: 'done', message: '' });
-  findAll(panel.node, (n) => n.tag === 'input' && n.attrs.type === 'radio')[0].listeners.change[0]();
-  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
-  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
-  assert.notEqual(runs[3].key, runs[4].key);
-  // Read-only: no controls, the reason, and the discussion link that copies nothing.
-  panel.update(reading({ answerable: false, reason: 'dialog_question' }));
-  assert.equal(find(panel.node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
-  assert.match(textOf(panel.node), /tippt nie in einen Dialog/);
-  assert.equal(find(panel.node, (n) => n.tag === 'a').attrs.href, '#/planner');
-  assert.match(textOf(panel.node), /Nichts aus dieser Frage wird hineinkopiert/);
+  return area;
+};
+
+test('the answer request (fields, confirmation lines, idempotency key reuse) equals the former form\'s for an option and for free text', async () => {
+  const runs = [];
+  const outcomes = [{ state: 'failed', code: 'timeout', message: 'late' }, { state: 'failed', code: 'timeout', message: 'late' }, { state: 'done', message: '' }];
+  const one = card(async (request) => { runs.push(request); return outcomes.shift() ?? { state: 'done', message: '' }; });
+  one.update(reading());
+  // The former form's request, byte for byte: the action, the target as read, the answer, the
+  // lowercased key, and the confirmation's title, lines and question.
+  const former = (fields, answer) => ({ name: 'ticket.answer', fields: { ...TARGET, ...fields }, key: KEY, title: 'Frage dieses Workers beantworten',
+    lines: ['Worker: sf-lead-a (Start 0123456789abcdef)', 'Aufgabe: TASK-NCW-024 auf SPEC-ab12',
+      'Frage (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', `Deine Antwort: „${answer}“`,
+      'Sie geht nur an diesen Start dieses Workers, und nur einmal. Hat sich seine Frage bis dahin geändert, wird nichts gesendet.'],
+    ask: 'Diese Antwort jetzt senden?' });
+  await chips(one.node)[1].listeners.click[0]();
+  await chips(one.node)[1].listeners.click[0]();
+  assert.equal(JSON.stringify(runs[0]), JSON.stringify(former({ kind: 'option', option: 2 }, 'Option 2: JSON files')));
+  assert.equal(runs[1].key, runs[0].key, 'a retry of a failed call is the same action');
+  typeInto(one.node, ' use SQLite ');
+  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  assert.equal(JSON.stringify(runs[2]), JSON.stringify(former({ kind: 'free', text: 'use SQLite' }, 'use SQLite')));
+});
+
+test('no post without a chosen option or non-empty text, and none on a timer', async () => {
+  const runs = [];
+  const timers = [];
+  const saved = { setTimeout: globalThis.setTimeout, setInterval: globalThis.setInterval };
+  globalThis.setTimeout = (...args) => { timers.push('timeout'); return saved.setTimeout(...args); };
+  globalThis.setInterval = (...args) => { timers.push('interval'); return saved.setInterval(...args); };
+  try {
+    const one = card(async (request) => { runs.push(request); return { state: 'done', message: '' }; });
+    one.update(reading());
+    typeInto(one.node, '   ');
+    await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+    assert.match(textOf(one.node), /Schreib eine Antwort oder wähle eine Option/);
+    one.update(reading({ question: { ...reading().question, options: [] } }));
+    assert.equal(chips(one.node).length, 0, 'no option to choose, no chip');
+    assert.deepEqual(timers, [], 'the card schedules nothing');
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+  assert.deepEqual(runs, []);
+});
+
+test('a pinned card and its Wartet card share one unsent draft', async () => {
+  const drafts = createDraftStore();
+  const make = () => createQuestionCard({ name: 'sf-lead-a', run: async () => ({ state: 'cancelled' }), reload: () => {}, drafts, randomUUID: () => KEY });
+  const wartet = make();
+  wartet.update(reading());
+  typeInto(wartet.node, 'use SQLite with WAL');
+  const pinned = make();
+  pinned.update(reading());
+  assert.equal(find(pinned.node, (n) => n.tag === 'textarea').value, 'use SQLite with WAL', 'the open field and its text are shared');
+  typeInto(pinned.node, 'use JSON');
+  assert.equal(find(wartet.node, (n) => n.tag === 'textarea').value, 'use JSON', 'typed in one, shown in the other');
+  // A new question clears the shared draft: it needs its own review.
+  pinned.update(reading({ question: { ...reading().question, observation: 'a'.repeat(24), text: 'Another?' } }));
+  assert.equal(find(wartet.node, (n) => n.tag === 'textarea')?.value ?? '', '');
+});
+
+test('a receipt replaces the controls, and a read-only question keeps its reason and the discussion link', () => {
+  const one = card(async () => ({ state: 'done' }));
+  one.update(reading({ receipt: { state: 'queued', observation: TARGET.observation, updated_at: '2026-12-12T11:58:00Z' } }));
+  assert.equal(chips(one.node).length + findAll(one.node, (n) => n.tag === 'textarea').length, 0);
+  assert.match(textOf(one.node), /In der Warteschlange/);
+  one.update(reading({ answerable: false, reason: 'dialog_question' }));
+  assert.equal(find(one.node, (n) => n.tag === 'button' || n.tag === 'textarea'), null);
+  assert.match(textOf(one.node), /tippt nie in einen Dialog/);
+  assert.equal(find(one.node, (n) => n.tag === 'a').attrs.href, '#/planner');
 });
 
 test('the handler hands the answer to nogg only inside the grant', async () => {
@@ -191,16 +221,16 @@ test('the handler hands the answer to nogg only inside the grant', async () => {
   for (const data of [null, {}, { result: 'resolved' }, { result: '<b>' }]) assert.equal(answerMessage(data), '');
 });
 
-test('the Inbox keeps one panel per blocked Lead and reads its question only when it changes', async () => {
+test('Wartet keeps one card per blocked Lead and reads its question only when it changes', async () => {
   const reads = [];
-  const slots = createAnswerSlots({ read: async (name) => { reads.push(name); return { data: reading() }; },
+  const slots = createQuestionSlots({ read: async (name) => { reads.push(name); return { data: reading() }; }, drafts: createDraftStore(),
     run: async () => ({ state: 'cancelled' }), randomUUID: () => KEY });
   const row = { kind: 'session-blocked', key: 'session-blocked/sf-lead-a', since: '2026-12-12T11:55:00Z' };
   const node = slots.nodeFor(row);
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(slots.nodeFor({ ...row }), node, 'a repaint gets the same node back');
   assert.deepEqual(reads, ['sf-lead-a']);
-  assert.ok(find(node, (n) => n.tag === 'textarea'));
+  assert.equal(chips(node).length, 2);
   slots.nodeFor({ ...row, since: '2026-12-12T11:59:00Z' });
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(reads, ['sf-lead-a', 'sf-lead-a'], 'a new observation reads again');
@@ -209,22 +239,18 @@ test('the Inbox keeps one panel per blocked Lead and reads its question only whe
     assert.equal(slots.nodeFor(other), null);
   }
   for (let i = 0; i < 12; i += 1) slots.nodeFor({ kind: 'session-blocked', key: `session-blocked/sf-lead-${i}`, since: 'x' });
-  assert.equal(slots.size(), PANEL_LIMIT);
+  assert.equal(slots.size(), CARD_LIMIT);
 });
 
 test('A sent answer shows completion', async () => {
-  const panel = createAnswerPanel({ name: 'sf-lead-a', run: async () => ({ state: 'done', message: 'The worker received the answer.' }),
-    reload: () => {}, randomUUID: () => '00000000-0000-4000-8000-000000000009' });
-  panel.update(reading());
-  const area = find(panel.node, (n) => n.tag === 'textarea');
-  area.value = 'go ahead';
-  area.listeners.input[0]();
-  await find(panel.node, (n) => n.tag === 'button').listeners.click[0]();
-  const done = () => find(panel.node, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
-  assert.ok(done(), 'a completion notice in the session\'s panel');
+  const one = card(async () => ({ state: 'done', message: 'The worker received the answer.' }));
+  one.update(reading());
+  typeInto(one.node, 'go ahead');
+  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  const done = () => find(one.node, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
+  assert.ok(done(), 'a completion notice in the session\'s card');
   assert.equal(done().getAttribute('role'), 'status');
   assert.match(textOf(done()), /Antwort an sf-lead-a gesendet.*The worker received the answer\./);
-  // The reading after the answer shows the question resolved: the completion stays.
-  panel.update(reading({ question: null, answerable: false, reason: 'no_question' }));
+  one.update(reading({ question: null, answerable: false, reason: 'no_question' }));
   assert.match(textOf(done()), /Antwort an sf-lead-a gesendet/);
 });
