@@ -89,7 +89,7 @@ test('Empty, loading and failed read the same everywhere: a failed session read'
 test('Empty, loading and failed read the same everywhere: an empty Settings sub-page', () => {
   const empty = settingsNodes('models', answer({ ...EXAMPLE.data, models: null }), NOW);
   assert.ok(findAll(empty.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length === 1, 'the models page is empty in the shared way');
-  assert.match(textOf(empty.flat(Infinity)), /Die Modelltabelle ist hier nicht verfügbar\. Sie wird mit nogg models gelesen/);
+  assert.match(textOf(empty.flat(Infinity)), /Die Modelltabelle ist hier nicht verfügbar\. Die Console zeigt nichts an/);
   const routing = settingsNodes('routing', answer({ ...EXAMPLE.data, roles: [], sessions: [] }), NOW);
   assert.equal(findAll(routing.flat(Infinity), (n) => hasClass(n, 'ds-state-empty')).length, 1, 'no routing order, and no session section at all');
   assert.doesNotMatch(textOf(routing.flat(Infinity)), /session/i, 'Settings lists no session');
