@@ -15,7 +15,7 @@
 
 ## 2. Wartet auf dich and Lieferung & Verbrauch
 
-- [ ] TASK-CFS-002 [standard] [~400 loc] Wartet auf dich gets its own heading and one health row, and Mehr › Lieferung & Verbrauch joins Delivery, Usage, Release, Health and the Dashboard history in four tabs, with old addresses redirected.
+- [x] TASK-CFS-002 [standard] [~400 loc] Wartet auf dich gets its own heading and one health row, and Mehr › Lieferung & Verbrauch joins Delivery, Usage, Release, Health and the Dashboard history in four tabs, with old addresses redirected.
   Scope: design Decisions 3 and 5 (concept slices 4–5).
   `#/cockpit` shows the heading "Wartet auf dich" and no submenu. The page holds the Pi search approvals, the waiting list, In development, Next and Results, and one health summary row ("System ok" or the number of lines not `ok`) that links to Zustand. The deep-link block is removed, and the count still equals the visible rows.
   `#/more/delivery|usage|release|health` are one tabbed page, with the Dashboard history under "Verlauf" on Lieferung and Verbrauch, keeping `range` and `group`. `#/more/discoveries` is Funde. The Mehr links point at the new pages.
