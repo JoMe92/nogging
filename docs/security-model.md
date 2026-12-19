@@ -1008,7 +1008,7 @@ and dropped after two minutes; it never replaces typed text. Taking it posts not
 idempotency key and changes no send rule: a message still leaves only on the owner's Send tap. The
 review card itself posts only `ticket.accept` and `ticket.reject` (the note only), with the ticket
 page's confirmations and bodies, so the action allow-list stays the single rule.
-The "+" sheet (TASK-CST-003) follows the same rule: its "Nur fragen › Orchestrator" leaves the same
+The "+" sheet (console-chat-first-stage-2) follows the same rule: its "Nur fragen › Orchestrator" leaves the same
 one-shot prefill, and "Nur fragen › Planer" keeps the research line unsent in a private draft's
 composer store; neither posts a chat turn. The sheet's only action is `ticket.create`, sent on the
 owner's Weiter with one idempotency key while the fields are unchanged; its drafts go through the
