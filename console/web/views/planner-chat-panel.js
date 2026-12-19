@@ -157,8 +157,10 @@ export function chatPanel(on) {
   const controls = el('div', { class: 'planner-chat-head' });
   const transcript = el('ol', { class: 'planner-transcript' });
   const status = el('p', { class: 'planner-chat-status', role: 'status', 'aria-live': 'polite' });
-  const node = panel({ title: message('plannerChat.panel') }, el('p', { class: 'planner-note' }, AUTHORITY_NOTE), controls, transcript, status, form);
-  return { node, controls, transcript, status, message: messageBox, send, stop };
+  // The interview's chips sit here, in the chat and above the composer (TASK-CFT-005).
+  const chips = el('div', { class: 'planner-chat-chips' });
+  const node = panel({ title: message('plannerChat.panel') }, el('p', { class: 'planner-note' }, AUTHORITY_NOTE), controls, transcript, status, chips, form);
+  return { node, controls, transcript, status, chips, message: messageBox, send, stop };
 }
 
 /**
@@ -314,6 +316,8 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
   })();
   paintTurns();
   return {
+    chips: view.chips,
+    message: view.message,
     leave() {
       state.closed = true;
       clearTimeout(state.timer);

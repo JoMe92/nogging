@@ -1,5 +1,5 @@
 // The optional guided interview of one draft (console-product-workspace TASK-NCW-011, design §2).
-// It sits beside the planning chat and never replaces it: the owner can ignore it and keep
+// It sits in the planning chat, above the composer, and never replaces it: the owner can ignore it and keep
 // talking. Explore, Design and Prepare are reversible views on the same draft. When no question
 // is open the panel offers interview prompts; a question shows its suggested answers with their
 // tradeoffs, a field for the owner's own answer and reason, and Decide later. Decisions can be
@@ -7,7 +7,7 @@
 // an answer is always the owner's click or text, never a default or a suggestion.
 import { el, clear } from '../dom.js';
 import { message } from '../messages.js';
-import { button, field, input, notice, panel, select } from '../components.js';
+import { button, field, input, notice, select } from '../components.js';
 
 export const MODES = Object.freeze([['explore', 'plannerInterview.explore'], ['design', 'plannerInterview.design'], ['prepare', 'plannerInterview.prepare']]);
 export const LANGUAGES = Object.freeze([['en', 'plannerInterview.english'], ['de', 'plannerInterview.german']]);
@@ -40,7 +40,7 @@ export function questionNodes(q, on) {
   return el('section', { class: 'planner-interview-question', 'data-status': q.status },
     el('p', { class: 'planner-text' }, q.text),
     q.suggestions.length ? el('ul', { class: 'planner-interview-suggestions' }, ...q.suggestions.map((s) => el('li', null,
-      button({ label: s.label, on: { click: () => on.answer(q, { choice: s.id, reason: reason.value || undefined }) } }),
+      button({ label: s.label, class: 'planner-chip', on: { click: () => on.answer(q, { choice: s.id, reason: reason.value || undefined }) } }),
       el('span', { class: 'planner-chat-meta' }, s.tradeoffs)))) : null,
     custom,
     q.status === 'open' ? el('div', { class: 'ds-actions' }, button({ label: message('plannerInterview.later'), variant: 'quiet', on: { click: () => on.skip(q) } })) : null);
@@ -64,7 +64,7 @@ export function interviewNodes({ interview, problem, conflict, answering }, on) 
   if (current) nodes.push(questionNodes(current, on));
   else if (!iv.current) {
     nodes.push(el('div', { class: 'planner-interview-prompts' }, el('p', null, message('plannerInterview.ask')),
-      ...promptsFor(iv.language).map(([topic, text]) => button({ label: text, variant: 'quiet', on: { click: () => on.ask({ topic, text }) } }))));
+      ...promptsFor(iv.language).map(([topic, text]) => button({ label: text, variant: 'quiet', class: 'planner-chip', on: { click: () => on.ask({ topic, text }) } }))));
   }
   const open = iv.questions.filter((q) => q.status === 'deferred' && q.id !== current?.id);
   if (open.length) {
@@ -88,7 +88,9 @@ export function interviewNodes({ interview, problem, conflict, answering }, on) 
 export function mountInterview(container, { api, draftId }) {
   const state = { interview: null, problem: null, conflict: null, answering: null, closed: false, retry: null };
   const body = el('div', { class: 'planner-interview-body' });
-  container.append(panel({ title: message('plannerInterview.panel') }, body));
+  // In the chat, above the composer, its answers offered as chips (TASK-CFT-005).
+  container.append(el('section', { class: 'planner-interview', 'aria-labelledby': 'planner-interview-title' },
+    el('h3', { id: 'planner-interview-title', class: 'planner-interview-title' }, message('plannerInterview.panel')), body));
 
   const paint = () => {
     if (state.closed || !state.interview) return;

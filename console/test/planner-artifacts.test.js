@@ -166,20 +166,23 @@ test('diagram validation uses the typed client refusal for manual edits and sugg
   assert.deepEqual(unchanged.proposals, []);
 });
 
-test('Chat, Plan and Sources tabs switch panes without unmounting the chat', async () => {
+test('Plan and Quellen open as sheets over the chat without unmounting it (TASK-CFT-005)', async () => {
   const { find, textOf } = await import('./helpers/fake-dom.js');
   const { plannerPanes } = await import('../web/views/planner-panes.js');
   const workspace = plannerPanes();
   const transcript = document.createElement('p'); transcript.append('unsent message');
   workspace.panes.chat.append(transcript);
-  const tab = (name) => find(workspace.tabs, (node) => node.tag === 'button' && textOf(node) === name);
-  tab('Plan').listeners.click[0]();
-  assert.equal(workspace.panes.chat.hasAttribute('hidden'), true);
-  assert.equal(workspace.panes.plan.hasAttribute('hidden'), false);
-  assert.equal(tab('Plan').getAttribute('aria-selected'), 'true');
-  tab('Quellen').listeners.click[0]();
-  assert.equal(workspace.panes.sources.hasAttribute('hidden'), false);
-  tab('Chat').listeners.click[0]();
+  const open = (name) => find(workspace.tabs, (node) => node.tag === 'button' && textOf(node) === name);
+  open('Plan').listeners.click[0]();
+  assert.equal(workspace.sheets.plan.hasAttribute('hidden'), false);
+  assert.equal(workspace.sheets.sources.hasAttribute('hidden'), true);
+  assert.equal(open('Plan').getAttribute('aria-expanded'), 'true');
+  assert.equal(workspace.root.children.includes(workspace.panes.chat), true, 'the chat stays in the page under the sheet');
+  open('Quellen').listeners.click[0]();
+  assert.equal(workspace.sheets.sources.hasAttribute('hidden'), false);
+  assert.equal(workspace.sheets.plan.hasAttribute('hidden'), true);
+  find(workspace.sheets.sources, (node) => node.tag === 'button' && textOf(node) === 'Schließen').listeners.click[0]();
+  assert.equal(workspace.sheets.sources.hasAttribute('hidden'), true);
   assert.equal(workspace.panes.chat.children[0], transcript);
   assert.equal(textOf(transcript), 'unsent message');
 });
