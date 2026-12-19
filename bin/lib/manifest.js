@@ -209,7 +209,8 @@ module.exports = {
     { from: 'schemas', to: 'schemas' },
     // The Nogging Console: a separate Node.js component with no runtime dependency and no
     // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
-    // The whole directory ships, so server modules such as event-lines.js need no own entry.
+    // The whole directory ships, so server modules such as event-lines.js and capped-run.js
+    // (the shared capped runner, TASK-AJR-001) need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
     // the Codex launch specs (<level>.codex.toml); the whole directory rides
