@@ -124,21 +124,32 @@ export function devicesPanel({ devices, pairing, nowMs }, on) {
     rows.length ? el('ul', { class: 'planner-devices' }, rows) : null);
 }
 
-/** One draft: its title with a rename form, its times, archive or restore. */
-export function draftNodes({ draft, problem = null, nowMs = Date.now() }, on) {
+/**
+ * One draft (TASK-CFT-005): its title with ⋯ and the visible rename form. The ⋯ menu holds the
+ * times, archive or restore and, when given, export with the deletion preview (`exportHref`) and
+ * the retention for archived drafts (`retention`). Nothing of the former page is dropped.
+ */
+export function draftNodes({ draft, problem = null, nowMs = Date.now(), exportHref = null, preview = null, retention = undefined }, on) {
   const title = input({ name: 'title', value: draft.title, maxlength: '120', required: true });
+  const more = el('details', { class: 'planner-more' },
+    el('summary', { class: 'planner-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
+    el('div', { class: 'planner-more-menu' },
+      el('p', null, message('planner.started'), time(draft.created_at, { nowMs }), message('planner.changedAt'), time(draft.updated_at, { nowMs }),
+        draft.archived ? message('planner.archivedSuffix') : '.'),
+      el('div', { class: 'ds-actions' },
+        button({ label: draft.archived ? message('planner.restore') : message('planner.archive'), variant: 'quiet', on: { click: () => on.archive(draft) } })),
+      exportHref ? lifetimeNodes({ draft, exportHref, preview }, on) : null,
+      retention !== undefined ? retentionNodes({ retention }, on) : null));
+  // A deletion waiting for its confirmation keeps the menu open, so the preview is in view.
+  if (preview) more.setAttribute('open', '');
   return [
     el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))),
-    pageHeading(draft.title),
+    pageHeading(draft.title, { actions: [more] }),
     el('p', { class: 'planner-note' }, PRIVATE_NOTE),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
-    el('p', null, message('planner.started'), time(draft.created_at, { nowMs }), message('planner.changedAt'), time(draft.updated_at, { nowMs }),
-      draft.archived ? message('planner.archivedSuffix') : '.'),
     el('form', { class: 'planner-rename', on: { submit: (event) => { event.preventDefault(); on.rename(title.value); } } },
       field({ id: 'planner-title', label: message('planner.title'), control: title }),
       button({ label: message('planner.rename'), type: 'submit' })),
-    el('div', { class: 'ds-actions' },
-      button({ label: draft.archived ? message('planner.restore') : message('planner.archive'), variant: 'quiet', on: { click: () => on.archive(draft) } })),
   ];
 }
 
@@ -172,7 +183,8 @@ registerView('planner', {
     const chatFor = (draft) => {
       if (chat?.draftId !== draft.id) {
         chat?.mounted.leave();
-        const workspace = plannerPanes(state.pane, (name) => { state.pane = name; });
+        // A draft opens on its chat; Plan and Quellen are closed sheets over it (TASK-CFT-005).
+        const workspace = plannerPanes('chat', (name) => { state.pane = name; });
         const { root: host, panes } = workspace;
         const chatPane = panes.chat; const planPane = panes.plan; const sourcesPane = panes.sources;
         const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
@@ -183,8 +195,9 @@ registerView('planner', {
         const transfer = mountTransfer(planPane, { api, draftId: draft.id });
         const mounted = mountChat(chatPane, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh(),
           onSuggestion: (text) => { plan.suggest(text); workspace.activate('plan'); } });
-        // The guided interview is optional and sits after the chat, never instead of it (TASK-NCW-011).
-        const interview = mountInterview(chatPane, { api, draftId: draft.id });
+        // The guided interview is optional and offers its answers as chips in the chat, above the
+        // composer, never instead of it (TASK-NCW-011, TASK-CFT-005).
+        const interview = mountInterview(mounted.chips ?? chatPane, { api, draftId: draft.id });
         chat = { draftId: draft.id, host, mounted: { leave: () => { mounted.leave(); interview.leave(); attached.leave(); plan.leave(); transfer.leave(); } } };
       }
       return chat.host;
@@ -199,11 +212,16 @@ registerView('planner', {
         state.preview = r.body?.preview ?? null;
         paintDraft(state.draft);
       },
+      retention: async (days) => {
+        const r = await api.setRetention(days); note(r);
+        if (r.ok && r.body?.retention) state.retention = r.body.retention;
+        paintDraft(state.draft);
+      },
     };
     const paintDraft = (draft) => {
       state.draft = draft;
-      show([...draftNodes({ draft, problem: state.problem }, draftOn), chatFor(draft),
-        lifetimeNodes({ draft, exportHref: api.exportHref(draft.id), preview: state.preview }, lifetimeOn)]);
+      show([...draftNodes({ draft, problem: state.problem, exportHref: api.exportHref(draft.id), preview: state.preview,
+        retention: state.retention ?? null }, { ...draftOn, ...lifetimeOn }), chatFor(draft)]);
     };
 
     const listOn = {
@@ -276,7 +294,8 @@ registerView('planner', {
           await guideFor(false), ideaNode(false)]);
       }
       if (!params.id) return paintList();
-      const one = await api.get(params.id);
+      const [one, retention] = await Promise.all([api.get(params.id), api.retention()]);
+      state.retention = retention.ok ? retention.body.retention : null;
       if (!one.ok) return show([el('p', null, el('a', { href: '#/planner' }, message('planner.allDrafts'))), errorState({ title: message('planner.draftUnavailable'), text: one.text })]);
       return paintDraft(one.body.draft);
     };

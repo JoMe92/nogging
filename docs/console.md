@@ -2426,6 +2426,26 @@ anyone.
   (`#/planner?archived=1`), where **Restore** brings one back. Every change names the version it was
   made on: when another device changed the draft first, the page says so and shows the newer one.
 
+### Planner draft
+
+`#/planner/<id>` opens on its chat (TASK-CFT-005). In this order the page shows the draft heading
+with **⋯**, the visible **Rename** form, the planning chat with the guided questions as chips above
+the composer, and a row with **Plan** and **Quellen**.
+
+- **Plan** and **Quellen** open their pane as a sheet over the chat; **Close** or Escape closes it.
+  The chat, the plan and the sources stay mounted the whole time, so the composer's unsent text, an
+  answer that is streaming and the plan's state survive opening and closing a sheet. A reply
+  offered as a plan proposal opens the Plan sheet.
+- **Übergeben** (handing the draft to formal planning) stays in the Plan sheet, with its preview and
+  confirmation.
+- The guided interview's prompts and suggested answers are chips in the chat; your own answer,
+  **Decide later** and the decided and open questions stay with them.
+- **⋯** holds the draft's times, **Archive** or **Restore**, export, permanent deletion with its
+  preview and confirmation, and the retention for archived drafts (also on the list).
+
+The draft's requests are unchanged; the layout only moves controls, and every former control is in
+the chat, a sheet or the ⋯ menu.
+
 Limits: 16 owners with an active device per project (an owner whose last device was revoked holds
 no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 120 characters. One
 login enrols at most three owners an hour and may fail five pairing codes a minute; one owner makes
