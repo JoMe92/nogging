@@ -529,7 +529,8 @@ function renderConversation(container, name) {
         if (panel.gaps.length) void recoverGap();
         // TASK-CFT-003: a Planner's or Lead's conversation whose session the sessions read shows ended
         // or absent sends nothing; a failed read leaves the server's refusal as the only check.
-        const listed = await readSessions().catch(() => null);
+        // The orchestrator's composer never waits for that read: the rule never disables it.
+        const listed = targetRole() === 'orchestrator' ? null : await readSessions().catch(() => null);
         if (closed) return;
         noteSession(listed);
         clear(dock);
