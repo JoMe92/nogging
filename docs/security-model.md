@@ -440,8 +440,8 @@ than a plain space after normalization). The owner sees the request in the
 Inbox and decides at `POST /api/v1/planner/pi-search/<id>/(approve|decline)`,
 below the owner cookie's path, as a chat send does. The Console checks, in this
 order: the login, the CSRF token, its own `Origin`, exactly one enrolled owner
-from the owner cookie (none answers 403 `owner_required`, two owners 409
-`owner_ambiguous`), the body allow-list, then the exact displayed session and
+from the owner cookie (none, or two different owners, answers 403
+`owner_required`), the body allow-list, then the exact displayed session and
 query, one use and the expiry. A login alone decides nothing: a POST to the old
 address `/api/v1/pi-search/<id>/(approve|decline)` answers 403
 `owner_required`. Reading the waiting list (`GET /api/v1/pi-search`) still needs

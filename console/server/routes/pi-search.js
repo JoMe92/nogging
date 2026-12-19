@@ -87,8 +87,7 @@ export default {
       if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
       return refuse(503, 'pi_search_unavailable', 'the enrolled devices cannot be read');
     }
-    if (found.ambiguous) return refuse(409, 'owner_ambiguous', 'this browser sends the keys of two different owners');
-    if (!found.identity) return refuse(403, 'owner_required', 'only an enrolled device decides a search; enrol or pair this device first');
+    if (found.ambiguous || !found.identity) return refuse(403, 'owner_required', 'only an enrolled device decides a search; enrol or pair this device first');
     const body = bodyOf(ctx);
     const allowed = verb === 'approve' ? ['query', 'session'] : [];
     if (!body || Object.keys(body).some((key) => !allowed.includes(key))) {

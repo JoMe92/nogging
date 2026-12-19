@@ -254,7 +254,7 @@ test('a foreign Origin, a missing CSRF token or an ambiguous owner is refused', 
   assert.deepEqual([noCsrf.status, noCsrf.json.error.code], [403, 'csrf_required']);
   const both = { cookie: `${owner.cookie}; ${second.ownerCookie}`, csrf: owner.csrf };
   const ambiguous = await http(f.port, { method: 'POST', path, ...both, body: exact });
-  assert.deepEqual([ambiguous.status, ambiguous.json.error.code], [409, 'owner_ambiguous']);
+  assert.deepEqual([ambiguous.status, ambiguous.json.error.code], [403, 'owner_required']);
   assert.equal((await f.pending(owner)).length, 1, 'nothing was decided');
   ask.conn.destroy();
 });
