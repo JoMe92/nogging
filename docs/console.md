@@ -366,7 +366,7 @@ selects only that code so you can copy it with the browser's or phone's own copy
 the button briefly shows **Kopiert**. Copying never runs, sends or stores the code.
 
 The conversation's title in the header (role and runtime) is a button that opens the **Gespräch**
-switcher sheet (console-chat-first-stage-3 TASK-CFT-003). It lists the recorded Orchestrator,
+switcher sheet (console-chat-first-stage-3). It lists the recorded Orchestrator,
 Planner and Lead sessions of a supported runtime (Claude, Codex or Pi) from the same authenticated
 session list, grouped as **Orchestrator**, **Planer** and **Leads** (sessions that have not ended,
 newest first within each), **Meine Planer-Chats** (on an enrolled owner device only: up to ten
