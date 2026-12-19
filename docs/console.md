@@ -52,8 +52,8 @@ The installer copies `console/` on `init` and `update`. It stays unused until so
 ### First steps
 
 While the project has no human ticket and the owner no draft, Chat and Ideen show a short guide:
-**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the rail or Arbeit's
-segment row does ("Ideen öffnen", "Aufgaben öffnen", "Agenten öffnen", "Wartet auf dich öffnen");
+**Idee → Plan → Freigabe → Umsetzung → Abnahme**, one sentence and one link per step. Each link names and opens its page as the rail, Arbeit's
+segment row or, for Ideen, `#/planner` does ("Ideen öffnen", "Aufgaben öffnen", "Agenten öffnen", "Wartet auf dich öffnen");
 the first opens the "Neue Idee" form. Mehr › Hilfe shows the same guide at all times. "Anleitung
 ausblenden" hides it in this browser (local storage); another browser still shows it until the first
 ticket or draft exists. Ideen also offers three starter ideas, each ending in its acceptance check
@@ -165,10 +165,11 @@ transcript through the authenticated read-only chat API; if none is recorded, it
 state and starts nothing. A named chat link continues to select that transcript. Wartet auf dich
 (`#/cockpit`) is the waiting list. Inbox and Reviews are no destinations of their own: `#/inbox`,
 `#/inbox/<kind>/<ref>` and `#/reviews` open Wartet auf dich with the matching row expanded and keep
-it current. Arbeit opens the Board and shows the segment row **Aufgaben · Ideen · Agenten** above
-the Board (`#/board`), the Ideen list (`#/planner`, its drafts and the `#/planner/new?q=` form; see
-Planner) and the Agents page (`#/agents`), so each is one tap from the others while Arbeit stays
-current. Mehr (`#/more`) is a page; see [Mehr](#mehr).
+it current. Arbeit opens Aufgaben and shows the segment row **Aufgaben · Agenten** above Aufgaben
+(`#/board`) and the Agents page (`#/agents`), so each is one tap from the other while Arbeit stays
+current (console-chat-first-stage-3). The Ideen list (`#/planner`, its drafts and the
+`#/planner/new?q=` form; see Planner) keeps its addresses and marks Aufgaben; Aufgaben links it from
+its Idee group. Mehr (`#/more`) is a page; see [Mehr](#mehr).
 
 | Width | Navigation |
 | --- | --- |
@@ -183,6 +184,10 @@ Each address marks its parent entry current:
 | Chat | `#/` | `#/chat`, `#/chat/<name>` |
 | Wartet auf dich (Wartet) | `#/cockpit` | `#/inbox`, `#/inbox/<kind>/<ref>`, `#/reviews` |
 | Arbeit | `#/board` | `#/ticket/…`, `#/plan/…`, `#/planner`, `#/planner/<id>`, `#/planner/new`, `#/agents`, `#/overview`, `#/session/<name>` |
+
+Inside Arbeit the segment Aufgaben stays current for `#/board` (with `?status=` and `?kind=`),
+`#/ticket/…`, `#/plan/…`, `#/ticket/<id>/changes/<bead>`, `#/planner`, `#/planner/<id>` and
+`#/planner/new`; the segment Agenten for `#/agents`, `#/overview` and `#/session/<name>`.
 | Mehr | `#/more` | `#/more/delivery`, `#/more/usage`, `#/more/release`, `#/more/health`, `#/more/discoveries`, `#/queue`, `#/roadmap`, `#/automation`, `#/graph…`, `#/settings…`, `#/devices` |
 
 The six former Cockpit and Dashboard addresses redirect by replacing the address, so Back skips them:
@@ -756,23 +761,18 @@ shows the error and the command to try. Every string is shown as text, and a lin
 when it is a Console address of a page that exists (or, for `ci-failing`, a plain `https://` link to
 one pull request).
 
-**Wartet auf dich** reads as the Overview: it separates what needs a decision, what is running, what can start
-next and what finished. In order the page shows:
+**Wartet auf dich** shows only what waits for you (console-chat-first-stage-3 Decision 2). In order
+the page shows:
 
-- *Needs you*, the decisions above.
-- *In development*: each open change with a task in progress, its progress ("1 of 3 tasks done") and
-  one link per running task to its ticket. Source: the roadmap read (`nogg api roadmap`, one
-  refresher shared by every browser, read every 60 seconds while the page is open).
-- *Next up*: the tasks that are ready (not done, no open blocker), in roadmap order, at most five, each
-  linking to its ticket. An empty list says why ("3 tasks wait for another task or a decision", "No
-  change is planned"). The links open pages; nothing on the Overview starts work.
-- *Recent results*: the last merged pull requests from the delivery read, with the number of tasks
-  closed in the last 7 days from the roadmap.
+- *Needs you*, the decisions above, with their cards. The Wartet count equals the visible rows.
 - one *health row*: "System ok" when every health line is OK, otherwise the number of lines at
   Watch, Act now or Unknown ("2 Hinweise ›"). It links to Mehr › Lieferung & Verbrauch › Zustand,
   which holds the full health table below. There is no deep-link block.
 
-Each section has its own read and its own freshness line ("Roadmap read 1 min ago"). When a read
+The former sections *In development*, *Next up* and *Recent results* left the page: Arbeit ›
+Aufgaben shows the same work in its stages Läuft, Geplant and Fertig.
+
+Each section has its own read and its own freshness line. When a read
 fails, the section keeps the last good answer, dated and marked "the last refresh failed", and a source
 never read says so in words ("The health is not available", "Results are unknown") rather than showing
 an empty list. One failing source leaves the other sections and every link usable.
@@ -1291,6 +1291,34 @@ merged. At a terminal the operator runs `nogg ticket settings --tier <t> --agent
 applies it are in [Model selection](model-selection.md#project-overrides).
 
 ## Board
+
+**Aufgaben by stage** (console-chat-first-stage-3 Decision 2). Below 1024 px Arbeit › Aufgaben
+(`#/board`) lists the work by stage, with no status columns and no horizontal scroll. In order:
+
+1. a header with "Neues Ticket" and one **Filter** chip. The chip opens the filter form (kind,
+   status, change, label, priority, type, text) and shows the number of active filters, e.g.
+   "Filter (1)". `#/board?status=<status>` and `#/board?kind=<kind>` set the filters as before.
+2. **Braucht dich (n)**: the rows that wait on you, that is the Beads of the Wartet list. Such a row
+   appears only here, not again under its stage.
+3. **Idee**, **Geplant**, **Läuft**, **Prüfen** and **Fertig (7 Tage)**. Läuft shows every row; the
+   others their first five and the rest behind "mehr".
+
+The stage comes from one pure rule, `web/work-stage.js`: a draft that is not archived is Idee; a
+human ticket of stage `none`, `planning`, `planner-ended` or an unknown stage is Idee, `plan-review`
+Geplant, `in-work` Läuft, `review` and `rejected` Prüfen, and a closed one Fertig. An execution task
+that is open or deferred is Geplant, in progress or blocked Läuft, closed Fertig. Fertig shows only
+work closed in the last seven days (`closed_at`, else `updated_at`); older work shows through the
+status filter. A deferred ticket keeps its stage and carries "später". The same module gives a
+session one of four state words: *braucht dich* (`needs_input`, `blocked`), *Fehler* (`failed`,
+`limit`, or ended with another status), *fertig* (ended with `done` or `stopped`) and *arbeitet*.
+
+A row shows its title (a link to the ticket), its stage chip, its id, the Lead or Planner working on
+it with the age ("Lead · 12 min", from the sessions read the Board already makes) and its **⋯**
+menu. The ⋯ menu holds the card controls unchanged: the same requests and confirmations. Your
+private drafts show as Idee only on an enrolled device, read through the Planner API; the Idee group
+links "Alle Ideen ›" to `#/planner`. A device that is not enrolled sees the tickets and a link to
+enrol, and no drafts. From 1024 px the status columns below show instead of the stage list, with
+the same ⋯ menus.
 
 The Board (`#/board`) shows every Bead as a card in the column of its status: Open, In progress,
 Blocked, Deferred and Closed (closed in the last 14 days, at most 100). A card shows the Bead id
