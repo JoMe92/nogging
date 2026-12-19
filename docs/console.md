@@ -367,6 +367,11 @@ unknown or ended status shows nothing. The status comes from the Console's live 
 and the session reads the view already makes, never from an extra transcript read, and the line
 changes only when the conversation itself refreshes. The open-question line stays as it is.
 
+**Pinned cards.** Above the composer a conversation pins the Pi search cards whose `session` is its own
+name, and, while that session's blocked report is answerable, the same question card as on Wartet in
+place of the open-question line. The pinned card and the Wartet card share one unsent draft per
+session in this page. A terminal dialog question keeps its line.
+
 The same line also names two waits. When the session has reached a usage limit it says
 **{agent} hat ein Nutzungslimit erreicht** (*{agent} has reached a usage limit*). When the session
 waits for input and no open question dialog is shown, it says **{agent} wartet am Terminal auf
@@ -666,10 +671,27 @@ The list is computed from current reads: the attention read, the delivery read (
 work and closed pull requests) and the review-stage tickets of `/api/v1/tickets`, one row per Bead or
 ticket. It is the one list of what needs the owner: owner decisions, results to review and
 unresolved failures. **Details** opens a row in place: for an attention record the Inbox report's
-age, source, impact, recommendation and one safe next step, with the existing answer panel of a
-blocked Lead; for a review-stage ticket its review evidence and a link to the ticket, where its
-actions are (deferring a review stays the confirmed ticket move there). The Pi search approval
-panel stands above the list. **Erledigt für mich** hides a row until its source revision changes;
+age, source, impact, recommendation and one safe next step; for a review-stage ticket its review
+evidence and a link to the ticket, where its actions are (deferring a review stays the confirmed
+ticket move there).
+
+**Question cards.** A blocked Lead's row (`session-blocked`) carries its question card open on the
+row, not inside Details: the question as a quote, up to four options as chips, **Antworten…** (a text
+field with the byte counter) and the row's own Später and Erledigt für mich. A chip tap or a send of
+the text runs the confirmation (worker, task, question, quoted answer); only a confirmed tap posts
+`ticket.answer`, with the same fields and idempotency key reuse as the former answer form. A receipt
+replaces the controls, a new question clears an unsent draft, and the card never resolves on a timer.
+A terminal dialog (`session-needs-input`) shows the line "answer it at the terminal" instead.
+
+**Pi search cards.** Each waiting Pi public search request is a card at the top of the list, above the
+attention rows, and counts in the Wartet badge and in the page's summary. It shows the requesting
+session (a link to its conversation), the exact query, the scrubbing note and the expiry time.
+**Freigeben** posts exactly the displayed session and query; **Ablehnen…** asks one confirmation that
+names the query and then posts `{}`. Both go to the owner-gated `/api/v1/planner/pi-search/<id>/…`
+path with the CSRF token; a refusal such as `owner_required` is shown and the request stays undecided.
+The cards have no Später or Erledigt: a request expires within minutes on the host. One shared read
+of `GET /api/v1/pi-search` runs every 30 seconds while the Console is open, and every 3 seconds while
+Wartet or the requesting planner's conversation is open. A Pi search raises no push. **Erledigt für mich** hides a row until its source revision changes;
 **Später** hides it for 1 hour, 4 hours or 1 day, or until its source changes. For an enrolled owner
 both are one owner-held record (row key, source revision, return time; never a title or text) stored
 through `/api/v1/planner/owner/waiting` (see the Planner route table), so every paired device hides

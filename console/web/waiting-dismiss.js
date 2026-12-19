@@ -184,18 +184,20 @@ export const dismissals = createDismissals({ fetch: typeof globalThis.fetch === 
  * read and every dismissal, and forget this browser's dismissals of rows that are gone once a
  * complete read shows it.
  * @param {{attention: object, delivery: object, tickets?: object, store: ReturnType<typeof createDismissals>,
- *   setCount: (n: number) => void, now?: () => number}} parts
+ *   setCount: (n: number) => void, now?: () => number, searches?: {count: () => number, subscribe: Function}}} parts
+ * `searches` are the waiting Pi search requests, which Wartet shows as cards and counts too (TASK-CST-001).
  * @returns {() => void} stop listening
  */
-export function bindWaitingCount({ attention, delivery, tickets = null, store, setCount, now = Date.now }) {
+export function bindWaitingCount({ attention, delivery, tickets = null, store, setCount, now = Date.now, searches = null }) {
   const recount = () => {
     const reply = attention.state().reply;
     const rows = waitingRows(reply?.data, delivery.state().reply?.data ?? null, now(), tickets?.state().reply?.data ?? null);
     const complete = reply?.data && !reply.stale && unavailableText(reply.data) === '' && (!tickets || tickets.state().reply?.data);
     if (complete) store.prune(rows);
-    setCount(visibleRows(rows, store.current(), now()).length);
+    setCount(visibleRows(rows, store.current(), now()).length + (searches?.count() ?? 0));
   };
   const stops = [attention.subscribe(recount), delivery.subscribe(recount), store.subscribe(recount)];
   if (tickets) stops.push(tickets.subscribe(recount));
+  if (searches) stops.push(searches.subscribe(recount));
   return () => stops.forEach((stop) => stop());
 }

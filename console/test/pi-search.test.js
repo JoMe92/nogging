@@ -365,7 +365,7 @@ test('the Inbox panel shows the session and exact query and sends back exactly w
   assert.match(text, /angefragt von sf-plan-x/);
   assert.match(text, /pi extension api/);
   assert.match(text, /Läuft ab um /);
-  const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Diese Suche erlauben')[0];
+  const approve = findAll(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Freigeben')[0];
   await approve.listeners.click[0]();
   const post = requests.find((row) => row.method === 'POST');
   assert.equal(post.url, `/api/v1/planner/pi-search/${id}/approve`, 'the card posts to the new path');
@@ -394,4 +394,65 @@ test('the panel ignores malformed rows and shows nothing when no search waits', 
   const panel = createApprovalPanel({ fetch: async () => ({ status: 200, json: async () => ({ requests: [] }) }), setInterval: () => 1, clearInterval: () => {} });
   await panel.read();
   assert.equal(panel.node.children.length, 0);
+});
+
+// ---- Wartet cards (console-chat-first-stage-2 TASK-CST-001) --------------------------------------
+
+const { createSearchFeed } = await import('../web/pi-search-approvals.js');
+const consoleWith = (answer) => {
+  const posts = [];
+  let waiting = [{ id: 'b'.repeat(32), session: 'sf-planner-pi-1', query: 'pi extension api', expires_in_s: 60 }];
+  const fetchFn = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't'.repeat(43) }) };
+    if (url === '/api/v1/pi-search') return { status: 200, json: async () => ({ requests: waiting }) };
+    posts.push({ url, method: init.method, body: init.body });
+    const reply = answer(url);
+    if (reply.status === 200) waiting = [];
+    return { status: reply.status, json: async () => reply.body };
+  };
+  return { posts, fetchFn };
+};
+const buttonNamed = (node, label) => findAll(node, (n) => n.tag === 'button' && textOf(n) === label)[0];
+
+test('Freigeben posts exactly the displayed session and query, and Ablehnen posts {} only after its confirmation', async () => {
+  for (const [label, verb] of [['Freigeben', 'approve'], ['Ablehnen…', 'decline']]) {
+    const side = consoleWith(() => ({ status: 200, body: { decision: verb } }));
+    const asked = [];
+    let consent = false;
+    const panel = createApprovalPanel({ feed: createSearchFeed({ fetch: side.fetchFn, setInterval: () => 1, clearInterval: () => {} }),
+      confirm: (text) => { asked.push(text); return consent; } });
+    await panel.read();
+    if (verb === 'decline') {
+      await buttonNamed(panel.node, label).listeners.click[0]();
+      assert.equal(side.posts.length, 0, 'a cancelled confirmation posts nothing');
+      assert.match(asked[0], /„pi extension api“/, 'the confirmation names the query');
+      consent = true;
+    }
+    await buttonNamed(panel.node, label).listeners.click[0]();
+    assert.deepEqual(side.posts, [{ url: `/api/v1/planner/pi-search/${'b'.repeat(32)}/${verb}`, method: 'POST',
+      body: verb === 'approve' ? JSON.stringify({ session: 'sf-planner-pi-1', query: 'pi extension api' }) : '{}' }]);
+    if (verb === 'approve') assert.deepEqual(asked, [], 'Freigeben asks nothing more');
+  }
+});
+
+test('an owner_required refusal is shown and the request stays undecided', async () => {
+  const side = consoleWith(() => ({ status: 403, body: { error: { code: 'owner_required', message: 'Only an enrolled owner device decides a search' } } }));
+  const feed = createSearchFeed({ fetch: side.fetchFn, setInterval: () => 1, clearInterval: () => {} });
+  const panel = createApprovalPanel({ feed, confirm: () => true });
+  await panel.read();
+  await buttonNamed(panel.node, 'Freigeben').listeners.click[0]();
+  assert.match(textOf(panel.node), /Nicht gesendet: Only an enrolled owner device decides a search/);
+  assert.equal(feed.count(), 1, 'the request still waits');
+  assert.ok(buttonNamed(panel.node, 'Freigeben'), 'and can still be decided');
+});
+
+test('the shared feed reads at the attention pace, and every three seconds only while held', () => {
+  const timers = [];
+  const feed = createSearchFeed({ fetch: async () => ({ status: 200, json: async () => ({ requests: [] }) }),
+    setInterval: (fn, ms) => (timers.push(ms), timers.length), clearInterval: () => {} });
+  feed.start();
+  const release = feed.hold();
+  release();
+  release();
+  assert.deepEqual(timers, [30000, 3000, 30000]);
 });

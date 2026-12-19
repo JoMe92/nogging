@@ -2,7 +2,7 @@
 
 ## 1. Pi search and question cards
 
-- [ ] TASK-CST-001 [standard] [security] [~550 loc] Pi search requests and blocked Leads' questions become answerable cards on Wartet and pinned in the asking conversation; the badge counts the search cards; requests stay byte for byte.
+- [x] TASK-CST-001 [standard] [security] [~550 loc] Pi search requests and blocked Leads' questions become answerable cards on Wartet and pinned in the asking conversation; the badge counts the search cards; requests stay byte for byte.
   Scope: design Decisions 1 and 2 (concept slices 7 client part and 8). Wait for PR #1084 (TASK-CFS-003) on develop before starting.
   Pi search: one shared read of the waiting requests feeds a card per request at the top of the Wartet list and its count. The same card is pinned in the requesting Pi planner's conversation. Freigeben posts the displayed session and query; Ablehnen… confirms, then posts an empty body, to the owner-gated path merged by TASK-CFS-004.
   Question card: a new card module replaces the worker-answer form. The answer model, confirmation, fields and key reuse stay. The card stands open on a blocked Lead's row and is pinned above that Lead's composer, with one shared draft. A terminal-dialog question keeps its line.
