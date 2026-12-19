@@ -3,6 +3,12 @@
 export const DEFAULT_LOCALE = 'de';
 
 const EN = Object.freeze({
+  'ws.idea': 'Idea', 'ws.planned': 'Planned', 'ws.running': 'Running', 'ws.review': 'Review', 'ws.done': 'Done',
+  'ws.state.needs': 'needs you', 'ws.state.error': 'error', 'ws.state.done': 'done', 'ws.state.working': 'working',
+  'ws.worker.lead': 'Lead', 'ws.worker.planner': 'Planner', 'ws.pinned': 'Needs you', 'ws.doneWindow': 'Done (7 days)',
+  'ws.more': 'more', 'ws.later': 'later', 'ws.allIdeas': 'All ideas ›', 'ws.enrol': 'Enrol this device to see your ideas here',
+  'ws.filter': 'Filter', 'ws.filterCount': 'Filter ({count})', 'ws.menu': 'More for {id}', 'ws.draft': 'Idea', 'ws.list': 'Work by stage',
+  'board.status': 'Status',
   'nav.attentionShort': 'Waiting', 'nav.tasks': 'Tasks', 'nav.workSegments': 'Work pages', 'error.backChat': 'Go to Chat',
   'more.delivery': 'Delivery & usage', 'more.delivery.delivery': 'Delivery', 'more.delivery.usage': 'Usage', 'more.delivery.release': 'Release', 'more.delivery.history': 'History',
   'more.delivery.health': 'Health', 'more.delivery.tabs': 'Delivery & usage pages',
@@ -1261,6 +1267,12 @@ const EN = Object.freeze({
 });
 
 const DE = Object.freeze({
+  'ws.idea': 'Idee', 'ws.planned': 'Geplant', 'ws.running': 'Läuft', 'ws.review': 'Prüfen', 'ws.done': 'Fertig',
+  'ws.state.needs': 'braucht dich', 'ws.state.error': 'Fehler', 'ws.state.done': 'fertig', 'ws.state.working': 'arbeitet',
+  'ws.worker.lead': 'Lead', 'ws.worker.planner': 'Planer', 'ws.pinned': 'Braucht dich', 'ws.doneWindow': 'Fertig (7 Tage)',
+  'ws.more': 'mehr', 'ws.later': 'später', 'ws.allIdeas': 'Alle Ideen ›', 'ws.enrol': 'Gerät einrichten, um deine Ideen hier zu sehen',
+  'ws.filter': 'Filter', 'ws.filterCount': 'Filter ({count})', 'ws.menu': 'Mehr zu {id}', 'ws.draft': 'Idee', 'ws.list': 'Arbeit nach Stand',
+  'board.status': 'Status',
   'nav.attentionShort': 'Wartet', 'nav.tasks': 'Aufgaben', 'nav.workSegments': 'Bereiche der Arbeit', 'error.backChat': 'Zum Chat',
   'more.delivery': 'Lieferung & Verbrauch', 'more.delivery.delivery': 'Lieferung', 'more.delivery.usage': 'Verbrauch', 'more.delivery.release': 'Release', 'more.delivery.history': 'Verlauf',
   'more.delivery.health': 'Zustand', 'more.delivery.tabs': 'Seiten von Lieferung & Verbrauch',

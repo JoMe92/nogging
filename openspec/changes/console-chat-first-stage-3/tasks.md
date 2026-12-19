@@ -2,7 +2,7 @@
 
 ## 1. Work stages and Arbeit › Aufgaben
 
-- [ ] TASK-CFT-001 [standard] [~650 loc] Work is grouped by stage: a pure rule gives Idee, Geplant, Läuft, Prüfen and Fertig and four agent state words, and Arbeit › Aufgaben lists work by stage with "Braucht dich" pinned.
+- [x] TASK-CFT-001 [standard] [~650 loc] Work is grouped by stage: a pure rule gives Idee, Geplant, Läuft, Prüfen and Fertig and four agent state words, and Arbeit › Aufgaben lists work by stage with "Braucht dich" pinned.
   Scope: design Decisions 1 and 2 (concept slices 12 and 13). Wait for PR #1091 (TASK-CST-003) on develop before starting.
   A new pure work-stage module holds the stage and state-word tables of Decision 1. `#/board` shows the stage list below 1024 px and the existing status columns from 1024 px.
   Rows waiting on the owner (the Wartet rows' Beads) are pinned under "Braucht dich" and not repeated below. The existing filters sit behind one Filter chip, and `#/board?status=` and `?kind=` set them.

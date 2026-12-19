@@ -322,7 +322,7 @@ test('no German message value names a nogg command outside the terminal detail, 
   }
   assert.deepEqual(Object.values(SECTION_MESSAGES).map((key) => message(key)), ['Chat', 'Wartet auf dich', 'Arbeit', 'Mehr']);
   assert.deepEqual(Object.values(BAR_MESSAGES).map((key) => message(key)), ['Chat', 'Wartet', 'Arbeit', 'Mehr']);
-  assert.deepEqual(Object.values(SEGMENT_MESSAGES).map((key) => message(key)), ['Aufgaben', 'Ideen', 'Agenten']);
+  assert.deepEqual(Object.values(SEGMENT_MESSAGES).map((key) => message(key)), ['Aufgaben', 'Agenten']);
   const { MORE_GROUPS } = await import('../web/views/more.js');
   const navigation = [...Object.values(SECTION_MESSAGES), ...Object.values(SEGMENT_MESSAGES), ...MORE_GROUPS.map((group) => group.title)].map((key) => message(key));
   assert.equal(new Set(navigation).size, navigation.length, navigation.join(', '));

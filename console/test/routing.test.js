@@ -323,3 +323,23 @@ test('a foreign, stale or second pending target is dropped and the start page op
   const none = { has: async () => false, open: async () => { throw new Error('not opened'); } };
   assert.equal(await takePendingTarget({ caches: none, nowMs: T0, hash: '' }), null, 'no pending cache is not created');
 });
+
+test('every old address resolves, and `#/` and `#/chat` open the orchestrator conversation with its composer', async () => {
+  const { parseRoute, sectionOf, segmentOf } = await import('../web/router.js');
+  const cases = {
+    '#/board': ['board', 'tasks'], '#/board?status=deferred': ['board', 'tasks'], '#/board?kind=all': ['board', 'tasks'],
+    '#/planner': ['planner', 'tasks'], '#/planner/new': ['planner', 'tasks'], '#/planner?archived=1': ['planner', 'tasks'],
+    '#/ticket/SPEC-a1': ['ticket', 'tasks'], '#/plan/some-change': ['plan', 'tasks'], '#/ticket/SPEC-a1/changes/SPEC-b2': ['changes', 'tasks'],
+    '#/agents': ['agents', 'agents'], '#/overview': ['agents', 'agents'], '#/session/sf-x': ['session', 'agents'],
+    '#/cockpit': ['cockpit', null], '#/inbox': ['cockpit', null], '#/reviews': ['cockpit', null],
+  };
+  for (const [hash, [view, segment]] of Object.entries(cases)) {
+    const route = parseRoute(hash);
+    assert.equal(route.view, view, hash);
+    assert.equal(segmentOf(route), segment, hash);
+    assert.notEqual(sectionOf(route), null, hash);
+  }
+  assert.deepEqual(parseRoute('#/board?status=deferred').params, { status: 'deferred' });
+  assert.deepEqual(parseRoute('#/board?kind=all').params, { kind: 'all' });
+  for (const hash of ['#/', '#/chat']) assert.deepEqual(parseRoute(hash), { view: 'chat', params: { default: '1' } }, hash);
+});

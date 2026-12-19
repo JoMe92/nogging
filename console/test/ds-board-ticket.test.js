@@ -439,3 +439,189 @@ test('extra reads that answer in reverse order show the newer facts, and a faile
     globalThis.setInterval = realSetInterval;
   }
 });
+
+// ---- TASK-CFT-001: Arbeit › Aufgaben by stage (console-chat-first-stage-3 Decision 2) ----------
+
+const { stageNodes, rowMenu, activeFilterCount, currentFilters } = await import('../web/views/board.js');
+const { runControl } = await import('../web/ticket-board.js');
+const NOW_MS = Date.parse('2026-12-19T12:00:00Z');
+const stageFixture = [
+  { id: 'SPEC-i1', kind: 'ticket', title: 'Idea ticket', status: 'open', stage: 'none', priority: 2, labels: [] },
+  { id: 'SPEC-p1', kind: 'ticket', title: 'Planned', status: 'open', stage: 'plan-review', priority: 2, labels: [] },
+  { id: 'SPEC-w1', kind: 'ticket', title: 'Waits for review', status: 'open', stage: 'review', priority: 1, labels: [] },
+  { id: 'SPEC-r1', kind: 'ticket', title: 'Rejected', status: 'open', stage: 'rejected', priority: 2, labels: [] },
+  { id: 'SPEC-l1', kind: 'ticket', title: 'Running', status: 'in_progress', stage: 'in-work', priority: 2, labels: [] },
+  { id: 'SPEC-d1', kind: 'ticket', title: 'Done', status: 'closed', stage: 'done', priority: 2, labels: [], closed_at: '2026-12-18T12:00:00Z' },
+  { id: 'SPEC-o1', kind: 'ticket', title: 'Old', status: 'closed', stage: 'done', priority: 2, labels: [], closed_at: '2026-11-01T12:00:00Z' },
+];
+const rowIds = (node) => findAll(node, (n) => hasClass(n, 'stage-row')).map((n) => n.getAttribute('data-id'));
+const groupOf = (node, id) => find(node, (n) => hasClass(n, `stage-${id}`));
+
+test('the stage list rows equal the pinned group plus the five stages, and a waiting ticket appears only pinned', () => {
+  const drafts = [{ id: 'a'.repeat(32), title: 'Private idea' }, { id: 'b'.repeat(32), title: 'Old', archived: true }];
+  const list = stageNodes(stageFixture, { drafts, enrolled: true, waitingBeads: ['SPEC-w1'], nowMs: NOW_MS });
+  const groups = ['pinned', 'idea', 'planned', 'running', 'review', 'done'].map((id) => rowIds(groupOf(list, id)));
+  assert.deepEqual(groups, [['SPEC-w1'], ['SPEC-i1', 'a'.repeat(32)], ['SPEC-p1'], ['SPEC-l1'], ['SPEC-r1'], ['SPEC-d1']]);
+  assert.equal(rowIds(list).length, groups.reduce((n, g) => n + g.length, 0), 'the rows add up');
+  assert.equal(rowIds(list).filter((id) => id === 'SPEC-w1').length, 1, 'the waiting ticket is not under Prüfen too');
+  assert.match(textOf(groupOf(list, 'pinned')), /^Braucht dich/);
+  assert.match(textOf(groupOf(list, 'done')), /^Fertig \(7 Tage\)/);
+  assert.ok(findAll(groupOf(list, 'idea'), (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/planner'), 'Idee links Alle Ideen');
+  const other = stageNodes(stageFixture, { drafts, enrolled: false, waitingBeads: [], nowMs: NOW_MS });
+  assert.deepEqual(rowIds(groupOf(other, 'idea')), ['SPEC-i1'], 'no drafts on a device that is not enrolled');
+  assert.ok(findAll(groupOf(other, 'idea'), (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/devices'), 'it links to enrol');
+});
+
+test('a stage other than Läuft shows five rows and the rest behind mehr', () => {
+  const many = Array.from({ length: 7 }, (_, i) => ({ ...stageFixture[1], id: `SPEC-m${i}`, title: `Plan ${i}` }));
+  const list = stageNodes(many, { nowMs: NOW_MS });
+  const planned = groupOf(list, 'planned');
+  const more = find(planned, (n) => hasClass(n, 'stage-more'));
+  assert.equal(rowIds(planned).length, 7);
+  assert.equal(rowIds(more).length, 2);
+  assert.match(textOf(find(more, (n) => n.tag === 'summary')), /^mehr \(2\)/);
+});
+
+test('`#/board?status=deferred` sets the status filter and the chip counts one', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  globalThis.fetch = async (url) => {
+    if (url === '/api/v1/tickets') return { ok: true, status: 200, json: async () => ({ data: { tickets: stageFixture }, fetched_at: new Date().toISOString() }) };
+    return { ok: false, status: 503, json: async () => ({}) };
+  };
+  const container = new FakeNode('main');
+  try {
+    const { parseRoute } = await import('../web/router.js');
+    const route = parseRoute('#/board?status=deferred');
+    getView('board').render(container, route.params);
+    for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(currentFilters().status, 'deferred');
+    assert.equal(activeFilterCount(), 1);
+    const chipNode = find(container, (n) => hasClass(n, 'board-filter-chip'));
+    assert.equal(textOf(chipNode), 'Filter (1)');
+    assert.equal(chipNode.getAttribute('data-count'), '1');
+    const status = find(container, (n) => n.tag === 'select' && n.getAttribute('name') === 'status');
+    assert.ok(status, 'the filter form has the status choice');
+    assert.equal(findAll(container, (n) => hasClass(n, 'board-filter')).length, 1, 'one Filter chip');
+  } finally {
+    getView('board').leave();
+    globalThis.fetch = realFetch;
+    // Back to the default filters for the tests that follow: the form's own reset.
+    await fire(find(filterBar([], () => {}), (n) => hasClass(n, 'filter-reset')), 'click');
+    assert.equal(activeFilterCount(), 0);
+  }
+});
+
+// The requests the card controls sent before they moved under ⋯, written out literally (pinned
+// on the pre-branch code of develop): method, path and body bytes, and each confirmation text.
+const KEY0 = '00000000-0000-4000-8000-000000000000';
+const DROP_CONFIRM = (id, title) => `confirm Ticket schließen: ${id}\n\n${title}\nGrund: not needed\nDas Ticket wird geschlossen. Mit „Wieder öffnen“ in der Spalte Geschlossen kommt es zurück.\n\nJetzt ausführen?`;
+const PINNED_REQUESTS = Object.freeze([
+  `POST /api/v1/actions/ticket.order {"position":"top","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.order {"position":"before","other":"SPEC-a1","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.order {"position":"after","other":"SPEC-a3","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.move {"to":"deferred","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
+  DROP_CONFIRM('SPEC-a2', 'Second'),
+  `POST /api/v1/actions/ticket.move {"to":"closed","reason":"not needed","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.order {"priority":0,"ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.move {"to":"open","ticket":"SPEC-f1","idempotency_key":"${KEY0}"}`,
+  DROP_CONFIRM('SPEC-f1', 'Later'),
+  `POST /api/v1/actions/ticket.move {"to":"closed","reason":"not needed","ticket":"SPEC-f1","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.order {"priority":0,"ticket":"SPEC-f1","idempotency_key":"${KEY0}"}`,
+  `POST /api/v1/actions/ticket.move {"to":"open","ticket":"SPEC-c9","idempotency_key":"${KEY0}"}`,
+]);
+const pinOpen = ['First', 'Second', 'Third'].map((title, i) => ({ id: `SPEC-a${i + 1}`, kind: 'ticket', title, status: 'open', stage: 'none', priority: 2, labels: [] }));
+const pinDeferred = { id: 'SPEC-f1', kind: 'ticket', title: 'Later', status: 'deferred', stage: 'none', priority: 3, labels: [] };
+const pinClosed = { id: 'SPEC-c9', kind: 'ticket', title: 'Closed', status: 'closed', stage: 'done', priority: 2, labels: [], closed_at: '2026-12-18T00:00:00Z' };
+const PIN_ROWS = [[pinOpen[1], pinOpen], [pinDeferred, [pinDeferred]], [pinClosed, [pinClosed]]];
+const pinDeps = (sent) => ({
+  fetch: async (url, init = {}) => {
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    sent.push(`${init.method} ${url} ${init.body}`);
+    return { status: 202, json: async () => ({ action: { id: 'x', state: 'done' } }) };
+  },
+  confirm: (text) => { sent.push(`confirm ${text}`); return true; },
+  prompt: () => 'not needed',
+  randomUUID: () => KEY0,
+  wait: async () => {},
+});
+/** Press every control of `node` (its buttons, then the priority choice set to P0) and send what each press asks for. */
+async function pressAll(node, pressed) {
+  for (const button of findAll(node, (n) => n.tag === 'button')) await fire(button, 'click');
+  const choice = find(node, (n) => n.tag === 'select');
+  if (choice) {
+    choice.value = '0';
+    await fire(choice, 'change');
+  }
+  return pressed;
+}
+
+test('a card\'s controls send the literal pinned method, path, body bytes and confirmation', async () => {
+  const { runControl: run } = await import('../web/ticket-board.js');
+  const sent = [];
+  for (const [t, column] of PIN_ROWS) {
+    const pressed = [];
+    await pressAll(card(t, { column, onAct: (x, control) => pressed.push([x, control]) }), pressed);
+    for (const [x, control] of pressed) await run(x, control, pinDeps(sent));
+  }
+  assert.deepEqual(sent, PINNED_REQUESTS);
+});
+
+test('every ⋯ control sends the former method, path, body bytes and confirmation', async () => {
+  for (const build of ['stages', 'columns']) {
+    const sent = [];
+    for (const [t, column] of PIN_ROWS) {
+      const pressed = [];
+      const onAct = (x, control) => pressed.push([x, control]);
+      const row = build === 'stages'
+        ? find(stageNodes(column, { nowMs: NOW_MS, onAct }), (n) => hasClass(n, 'stage-row') && n.getAttribute('data-id') === t.id)
+        : card(t, { column, onAct });
+      const details = find(row, (n) => hasClass(n, 'row-menu'));
+      assert.equal(details.tag, 'details', `${build}: the controls sit in a ⋯ menu`);
+      assert.equal(textOf(find(details, (n) => n.tag === 'summary')), '⋯');
+      await pressAll(details, pressed);
+      for (const [x, control] of pressed) await runControl(x, control, pinDeps(sent));
+    }
+    assert.deepEqual(sent, PINNED_REQUESTS, `${build}: the same requests and confirmations`);
+  }
+  assert.equal(rowMenu({ ...pinOpen[1], kind: 'execution' }, pinOpen, () => {}), null, 'no ⋯ without a control');
+});
+
+test('leaving Aufgaben stops only its own delivery read: Wartet and Lieferung opened next read and refresh it', async () => {
+  const feeds = await import('../web/attention-feed.js');
+  const { deliveryFeed } = feeds;
+  await import('../web/views/cockpit.js');
+  await import('../web/views/delivery.js');
+  const realFetch = globalThis.fetch;
+  globalThis.document.hidden = false;
+  const reads = [];
+  globalThis.fetch = async (url) => {
+    reads.push(String(url));
+    return { ok: false, status: 503, json: async () => ({ error: { message: 'down' } }) };
+  };
+  const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const deliveryReads = () => reads.filter((url) => url === '/api/v1/delivery').length;
+  try {
+    for (const [view, params] of [['cockpit', { page: 'today' }], ['delivery', { page: 'delivery', range: '30d', group: 'day' }]]) {
+      getView('board').render(new FakeNode('main'), {});
+      await settle();
+      getView('board').leave();
+      const before = deliveryReads();
+      // The router leaves the old view before it renders the new one (router.js), so the next view starts the feed again.
+      getView(view).render(new FakeNode('main'), params);
+      await settle();
+      assert.ok(deliveryReads() > before, `${view} reads the delivery feed after Aufgaben left`);
+      let updates = 0;
+      const stop = deliveryFeed.subscribe(() => { updates += 1; });
+      await deliveryFeed.refresh();
+      stop();
+      assert.ok(updates >= 2, `${view} still gets delivery updates`);
+      getView(view).leave();
+    }
+  } finally {
+    for (const feed of Object.values(feeds)) if (typeof feed?.stop === 'function') feed.stop();
+    const { searchFeed } = await import('../web/pi-search-approvals.js').catch(() => ({}));
+    searchFeed?.stop?.();
+    globalThis.fetch = realFetch;
+  }
+});

@@ -129,19 +129,20 @@ test('a ticket, a session and a settings page keep their parent selected in the 
   assert.deepEqual(current(), { sections: [], bottom: [] }, 'the reference page marks no entry');
 });
 
-test('Arbeit shows the Aufgaben · Ideen · Agenten segment row and keeps Arbeit current in it', () => {
+test('the segment row has Aufgaben and Agenten, and `#/planner` marks Aufgaben', () => {
   const built = shellOf({ value: false });
   const segmentRow = (hash) => {
     built.setCurrent(parseRoute(hash), hash);
     if (attr(built.segments, 'hidden') !== null) return null;
     return findAll(built.segments, (n) => n.tag === 'a').map((n) => `${textOf(n)}${attr(n, 'aria-current') ? '*' : ''}`);
   };
-  assert.deepEqual(segmentRow('#/board'), ['Aufgaben*', 'Ideen', 'Agenten']);
-  assert.deepEqual(segmentRow('#/planner'), ['Aufgaben', 'Ideen*', 'Agenten']);
+  assert.deepEqual(segmentRow('#/board'), ['Aufgaben*', 'Agenten']);
+  assert.deepEqual(segmentRow('#/planner'), ['Aufgaben*', 'Agenten']);
   assert.equal(attr(built.bottomItems.find((n) => attr(n, 'data-bottom') === 'work'), 'aria-current'), 'true', 'Arbeit stays current on Ideen');
-  assert.deepEqual(segmentRow('#/agents'), ['Aufgaben', 'Ideen', 'Agenten*']);
-  assert.deepEqual(segmentRow('#/planner/new?q=x'), ['Aufgaben', 'Ideen*', 'Agenten']);
-  assert.deepEqual(findAll(built.segments, (n) => n.tag === 'a').map((n) => attr(n, 'href')), ['#/board', '#/planner', '#/agents']);
+  assert.deepEqual(segmentRow('#/agents'), ['Aufgaben', 'Agenten*']);
+  assert.deepEqual(segmentRow('#/planner/new?q=x'), ['Aufgaben*', 'Agenten']);
+  assert.deepEqual(segmentRow(`#/planner/${'a'.repeat(32)}`), ['Aufgaben*', 'Agenten'], 'a private draft marks Aufgaben');
+  assert.deepEqual(findAll(built.segments, (n) => n.tag === 'a').map((n) => attr(n, 'href')), ['#/board', '#/agents']);
   for (const hash of ['#/', '#/cockpit', '#/more', '#/settings', '#/design']) assert.equal(segmentRow(hash), null, hash);
 });
 
