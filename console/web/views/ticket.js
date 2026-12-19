@@ -29,7 +29,7 @@ import { needsNoChange, planConfirmation, planPanel, planProgress } from '../tic
 import { resultsPanel } from '../ticket-results.js';
 import { BACKLOG_TEXT, COMPARISON_LIMIT, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
   from '../ticket-release.js';
-import { NOT_SIGNED, acceptConfirmation, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
+import { NOT_SIGNED, acceptConfirmation, acceptFields, rejectFields, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
 import { createLiveClient } from '../live.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
@@ -757,7 +757,7 @@ registerView('ticket', {
       actionStatus.textContent = reviewProgress(ended);
       if (ended.state !== 'cancelled') load();
     };
-    const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), {}, event);
+    const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), acceptFields(), event);
     // The board (settings, planning lock, live Leads) and the routing view, for a send-back's lines.
     const sendBackFacts = async () => {
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
@@ -773,7 +773,7 @@ registerView('ticket', {
       try {
         const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
         const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
-        const fields = { note };
+        const fields = rejectFields(note);
         // The send-back's round is the one this reject adds.
         const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
         ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields),
