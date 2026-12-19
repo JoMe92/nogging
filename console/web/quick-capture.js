@@ -1,0 +1,288 @@
+// The "+" sheet (console-chat-first-stage-2 TASK-CST-003, design Decision 4). A "+" in the shell
+// header and in the chat header opens this one sheet: a text field, the existing dictation where it
+// is offered, and five outcomes. Only Weiter acts:
+//
+//   Idee merken                 a private draft titled with the first line; the full text waits
+//                               unsent in the draft's composer store (this browser)
+//   Ticket anlegen              `ticket.create` inline, type and priority chips, the Board form's
+//                               limits (formFacts) and one idempotency key while the fields are unchanged
+//   Mit Planer ausarbeiten      the existing new-idea path: a draft, then `#/planner/<id>`
+//   Nur fragen › Orchestrator   a prefill for the orchestrator's composer (chat-prefill.js), then `#/chat`
+//   Nur fragen › Planer         a private Pi draft (the default client) with the same line unsent
+//
+// Security: nothing here starts, wakes, loops or dispatches an agent, and no outcome sends a chat
+// turn. A prefill only sets a field's value. The planner outcomes need an enrolled owner device; on
+// any other device they are disabled with a link to Geräte. A draft's request id and a ticket's
+// idempotency key stay the same while the text is unchanged, so a double tap or a retry makes one.
+// Every string goes in as text (dom.js).
+import { el, clear } from './dom.js';
+import { button, field, setBusy, textarea } from './components.js';
+import { cleanPrefill, ideaRequests, ideaTitle, ticketPrefill } from './new-idea.js';
+import { DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts } from './ticket-create.js';
+import { leavePrefill } from './chat-prefill.js';
+import { composerKeeper } from './planner-resume.js';
+import { browserMedia, createDictateControl } from './chat-voice.js';
+import { plannerClient } from './planner-client.js';
+import { browserDeps, runAction } from './actions.js';
+import { message as t } from './messages.js';
+
+/** The outcomes, in the order the sheet shows them; `planner` marks those needing an enrolled device. */
+export const OUTCOMES = Object.freeze([
+  { id: 'idea', planner: true },
+  { id: 'ticket', planner: false },
+  { id: 'plan', planner: true },
+  { id: 'askOrchestrator', planner: false },
+  { id: 'askPlanner', planner: true },
+]);
+/** The only action the sheet ever posts. */
+export const SHEET_ACTIONS = Object.freeze(['ticket.create']);
+
+/** The research line of "Nur fragen": cleaned as a prefill is. */
+export function researchLine(text) {
+  return cleanPrefill(`${t('capture.researchPrefix')} ${String(text ?? '').trim()}`);
+}
+
+/** Whether the text holds more than the first line that titles a draft, so the rest waits in it. */
+export function restWaits(text) {
+  const whole = String(text ?? '').trim();
+  return whole.length > 0 && whole !== ideaTitle(whole);
+}
+
+/** Whether an outcome can act on this device. */
+export function outcomeAllowed(id, enrolled) {
+  const outcome = OUTCOMES.find((item) => item.id === id);
+  return Boolean(outcome) && (!outcome.planner || enrolled === true);
+}
+
+let opener = null;
+/** Register the sheet's opener (app.js does, once). */
+export function registerQuickCapture(open) { opener = open; }
+/** Open the one sheet, from any header; false when no sheet exists yet. */
+export function openQuickCapture(from = null) {
+  if (!opener) return false;
+  opener(from);
+  return true;
+}
+
+/** The "+" button of a header; `variant` is its CSS hook. */
+export function captureButton(className) {
+  return el('button', { type: 'button', class: `capture-open ${className}`, 'aria-label': t('capture.open'), title: t('capture.open'),
+    'aria-haspopup': 'dialog' }, '+');
+}
+
+/**
+ * Build the sheet.
+ * @param {{api: {owner: () => Promise<any>, create: (title: string, requestId: string) => Promise<any>},
+ *   run: (request: object) => Promise<object>, randomUUID: () => string, storage?: () => Storage | null,
+ *   leave?: (text: string) => string, go?: (hash: string) => void, dictation?: (field: {get: () => string, set: (v: string) => void}) => Node | null,
+ *   focus?: (node: any) => void}} deps
+ */
+export function createQuickCapture({ api, run, randomUUID, storage = () => null, leave = (text) => leavePrefill(text),
+  go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.() }) {
+  const text = textarea({ rows: 4, name: 'capture-text' });
+  const textField = field({ id: 'capture-text', label: t('capture.textLabel'), control: text });
+  const status = el('p', { class: 'capture-status', role: 'status', 'aria-live': 'polite' });
+  const outcomeRow = el('div', { class: 'capture-outcomes', role: 'radiogroup', 'aria-label': t('capture.outcomes') });
+  const ticketRow = el('div', { class: 'capture-ticket' });
+  const enrolRow = el('p', { class: 'capture-enrol ds-hint' });
+  const weiter = button({ label: t('capture.next'), variant: 'primary', class: 'capture-next' });
+  const close = button({ label: t('capture.close'), variant: 'quiet', class: 'capture-close' });
+  const voiceSlot = el('div', { class: 'capture-voice' });
+  const node = el('div', { class: 'capture-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'capture-title', hidden: true },
+    el('div', { class: 'capture-panel' },
+      el('div', { class: 'capture-head' }, el('h2', { id: 'capture-title' }, t('capture.title')), close),
+      textField, voiceSlot, outcomeRow, ticketRow, enrolRow,
+      el('div', { class: 'capture-actions' }, weiter), status));
+
+  const value = () => String(text.value ?? '');
+  const ideas = ideaRequests(randomUUID);
+  const asks = ideaRequests(randomUUID);
+  const keys = createKeys(randomUUID);
+  const state = { outcome: 'idea', type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null };
+
+  const choice = (label, pressed, cls, onClick, disabled = false, extra = {}) => {
+    const b = el('button', { type: 'button', class: `ds-btn ds-btn-secondary ${cls}`, role: 'radio', 'aria-checked': String(pressed), ...extra }, label);
+    if (disabled) b.setAttribute('disabled', '');
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const paintOutcomes = () => {
+    clear(outcomeRow);
+    for (const outcome of OUTCOMES) {
+      const allowed = outcomeAllowed(outcome.id, state.enrolled);
+      outcomeRow.append(choice(t(`capture.outcome.${outcome.id}`), state.outcome === outcome.id, 'capture-outcome',
+        () => { if (allowed) { state.outcome = outcome.id; paint(); } }, !allowed, { 'data-outcome': outcome.id }));
+    }
+    clear(ticketRow);
+    if (state.outcome === 'ticket') {
+      ticketRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.type') },
+        ...TYPES.map((type) => choice(type, state.type === type, 'capture-type', () => { state.type = type; paint(); }))));
+      ticketRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.priority') },
+        ...PRIORITIES.map((p) => choice(p.label, state.priority === p.value, 'capture-priority', () => { state.priority = p.value; paint(); }))));
+    }
+    clear(enrolRow);
+    if (state.enrolled === false) {
+      enrolRow.append(t('capture.enrolFirst'), ' ', el('a', { class: 'capture-devices', href: '#/devices' }, t('nav.devices')));
+    }
+  };
+  const ticketValues = () => ({ ...ticketPrefill(value()), type: state.type, priority: state.priority });
+  const ready = () => {
+    if (!value().trim() || state.busy || !outcomeAllowed(state.outcome, state.enrolled)) return false;
+    return state.outcome === 'ticket' ? formFacts(ticketValues()).ready : Boolean(ideaTitle(value()));
+  };
+  const paint = () => {
+    paintOutcomes();
+    if (ready()) weiter.removeAttribute('disabled'); else weiter.setAttribute('disabled', '');
+    weiter.disabled = !ready();
+  };
+  text.addEventListener('input', () => {
+    if (state.outcome === 'ticket') {
+      const problems = formFacts(ticketValues()).problems;
+      status.textContent = value().trim() ? (problems.title ?? problems.description ?? '') : '';
+    }
+    paint();
+  });
+
+  const say = (line, href = '', linkText = '') => {
+    clear(status);
+    status.append(line);
+    if (href) status.append(' ', el('a', { class: 'capture-link', href }, linkText));
+  };
+  const keep = (id, value) => composerKeeper(storage(), id).write(value);
+  const draftHref = (id) => `#/planner/${encodeURIComponent(id)}`;
+
+  const act = {
+    async idea(value) {
+      const r = await api.create(ideaTitle(value), ideas.idFor(value));
+      if (!r.ok) return say(r.text ?? t('capture.failed'));
+      keep(r.body.draft.id, value.trim());
+      say(restWaits(value) ? t('capture.ideaKeptRest') : t('capture.ideaKept'), draftHref(r.body.draft.id), t('capture.openDraft'));
+    },
+    async ticket() {
+      const values = ticketValues();
+      if (!formFacts(values).ready) return;
+      const fields = createFields(values);
+      const ended = await run({ name: 'ticket.create', fields, key: keys.keyFor(fields), confirm: false });
+      const id = createdTicket(ended);
+      if (id) say(createProgress(ended), `#/ticket/${encodeURIComponent(id)}`, t('capture.openTicket'));
+      else say(createProgress(ended));
+    },
+    async plan(value) {
+      const r = await api.create(ideaTitle(value), ideas.idFor(value));
+      if (!r.ok) return say(r.text ?? t('capture.failed'));
+      keep(r.body.draft.id, value.trim());
+      hide();
+      go(draftHref(r.body.draft.id));
+    },
+    async askOrchestrator(value) {
+      if (!leave(researchLine(value))) return say(t('capture.noStorage'));
+      hide();
+      go('#/chat');
+    },
+    async askPlanner(value) {
+      const line = researchLine(value);
+      const r = await api.create(ideaTitle(value), asks.idFor(line));
+      if (!r.ok) return say(r.text ?? t('capture.failed'));
+      keep(r.body.draft.id, line);
+      hide();
+      go(draftHref(r.body.draft.id));
+    },
+  };
+  weiter.addEventListener('click', async () => {
+    if (!ready()) return;
+    state.busy = true;
+    setBusy(weiter, true);
+    try {
+      await act[state.outcome](value());
+    } catch {
+      say(t('capture.failed'));
+    } finally {
+      state.busy = false;
+      setBusy(weiter, false);
+      paint();
+    }
+  });
+
+  function hide() {
+    node.setAttribute('hidden', '');
+    if (state.returnTo) focus(state.returnTo);
+  }
+  close.addEventListener('click', hide);
+  node.addEventListener('keydown', (event) => { if (event.key === 'Escape') hide(); });
+
+  async function readOwner() {
+    try {
+      const r = await api.owner();
+      state.enrolled = r?.ok ? r.body?.enrolled === true : false;
+    } catch {
+      state.enrolled = false;
+    }
+    if (!outcomeAllowed(state.outcome, state.enrolled)) state.outcome = 'ticket';
+    paint();
+  }
+
+  paint();
+  return {
+    node,
+    /** Open the sheet; `from` gets the focus back on close. */
+    open(from = null) {
+      state.returnTo = from;
+      clear(status);
+      node.removeAttribute('hidden');
+      if (!voiceSlot.firstChild) {
+        const control = dictation({ get: value, set: (value) => { text.value = value; paint(); } });
+        if (control) voiceSlot.append(control);
+      }
+      focus(text);
+      return readOwner();
+    },
+    close: hide,
+    get state() { return { ...state }; },
+  };
+}
+
+/** One POST with the form token, as the composer's dictation posts. */
+async function tokenPost(fetcher, path, body) {
+  const tokenAnswer = await fetcher('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
+  if (tokenAnswer.status !== 200) return { status: tokenAnswer.status, body: null };
+  const { token } = await tokenAnswer.json();
+  const answer = await fetcher(path, { method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': token }, body: JSON.stringify(body) });
+  let parsed = null;
+  try { parsed = await answer.json(); } catch { parsed = null; }
+  return { status: answer.status, body: parsed };
+}
+
+/**
+ * The existing dictation control, where this Console offers it: a slot that stays empty unless the
+ * voice status names a recognizer and the browser has a microphone. Dictation never sends.
+ */
+export function browserDictation(field) {
+  const slot = el('div', { class: 'capture-dictation' });
+  const fetcher = (url, init) => globalThis.fetch(url, init);
+  const media = browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
+    AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext });
+  if (!media) return slot;
+  fetcher('/api/v1/planner/chat-voice/status', { credentials: 'same-origin', cache: 'no-store' })
+    .then((answer) => (answer.status === 200 ? answer.json() : null))
+    .then((status) => {
+      if (!status || !(status.local?.available || status.cloud?.available)) return;
+      const control = createDictateControl({ getDraft: field.get, setDraft: field.set, status,
+        post: (path, body) => tokenPost(fetcher, path, body), deps: { media, confirm: (text) => globalThis.confirm(text) } });
+      slot.append(control.node);
+    })
+    .catch(() => {});
+  return slot;
+}
+
+/** The sheet with this browser's facilities (app.js builds it once). */
+export function browserQuickCapture() {
+  return createQuickCapture({
+    api: plannerClient((url, init) => globalThis.fetch(url, init)),
+    run: (request) => runAction(request, browserDeps()),
+    randomUUID: () => globalThis.crypto.randomUUID(),
+    storage: () => { try { return globalThis.sessionStorage ?? null; } catch { return null; } },
+    dictation: browserDictation,
+    focus: (node) => node.focus?.({ preventScroll: true }),
+  });
+}
