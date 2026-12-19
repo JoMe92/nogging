@@ -4057,3 +4057,63 @@ test('an answerable Lead\'s conversation pins the card above the composer, and a
   assert.match(textOf(line), /Terminal/);
   pinned.stop();
 });
+
+// --- TASK-CST-002: a one-shot prefill for the orchestrator's composer --------------------------
+
+const memoryStore = () => {
+  const map = new Map();
+  return { map, getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+};
+
+test('TASK-CST-002: Orchestrator fragen prefills the composer as text and posts nothing', async () => {
+  const { leavePrefill, takePrefill, mergeSuggestion, PREFILL_KEY } = await import('../web/chat-prefill.js');
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const storage = memoryStore();
+  const line = mergeSuggestion(77, 'SPEC-t1');
+  assert.equal(line, 'Bitte PR #77 (Ticket SPEC-t1) zusammenführen, wenn alles grün ist.');
+  assert.equal(leavePrefill(line, { storage, now: () => 1000 }), line);
+  const requests = [];
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => { throw new Error('no confirmation'); }, randomUUID: () => { throw new Error('no key'); },
+    fetch: async (path) => { requests.push(path); return { status: 500, json: async () => ({}) }; },
+    prefill: takePrefill({ storage, now: () => 2000 }),
+  } });
+  const text = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  assert.equal(text.value, line, 'the prefill is the field\'s value');
+  assert.equal(flow.draft, line);
+  assert.equal(storage.map.has(PREFILL_KEY), false, 'taken once and removed');
+  assert.equal(takePrefill({ storage, now: () => 2000 }), '', 'a second mount finds nothing');
+  assert.deepEqual(requests, [], 'a prefill posts nothing');
+});
+
+test('TASK-CST-002: a prefill with markup stays text, a stale one is dropped, typed text is kept', async () => {
+  const { leavePrefill, takePrefill, PREFILL_TTL_MS } = await import('../web/chat-prefill.js');
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const storage = memoryStore();
+  leavePrefill('<img src=x onerror=alert(1)>\u202Eneu\u0007\nzwei', { storage, now: () => 0 });
+  const markup = takePrefill({ storage, now: () => 10 });
+  assert.equal(markup, '<img src=x onerror=alert(1)>neu\nzwei', 'format and control characters go, line breaks stay');
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => false, randomUUID: () => 'x', fetch: async () => ({ status: 500, json: async () => ({}) }), prefill: markup } });
+  assert.equal(findAll(flow.node, (n) => n.tag === 'img').length, 0, 'never markup');
+  assert.equal(findAll(flow.node, (n) => n.tag === 'textarea')[0].value, markup);
+  leavePrefill('x'.repeat(3000), { storage, now: () => 0 });
+  assert.equal([...takePrefill({ storage, now: () => 0 })].length, 2000, 'at most 2000 characters');
+  leavePrefill('alt', { storage, now: () => 0 });
+  assert.equal(takePrefill({ storage, now: () => PREFILL_TTL_MS + 1 }), '', 'a stale prefill is dropped');
+  storage.setItem('nogg.chat.prefill', '{not json');
+  assert.equal(takePrefill({ storage, now: () => 0 }), '');
+  // Typed text is never replaced: the suggestion waits behind one tap.
+  const typed = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps: {
+    confirm: () => false, randomUUID: () => 'x', fetch: async () => ({ status: 500, json: async () => ({}) }) } });
+  const field = findAll(typed.node, (n) => n.tag === 'textarea')[0];
+  field.value = 'Mein Text';
+  for (const listener of field.listeners.input ?? []) listener({});
+  typed.offer('Vorschlag');
+  assert.equal(findAll(typed.node, (n) => n.tag === 'textarea')[0].value, 'Mein Text', 'typed text is kept');
+  const insert = findAll(typed.node, hasCls('chat-reply-suggestion'))[0];
+  assert.equal(textOf(insert), 'Vorschlag einfügen');
+  await click(insert);
+  assert.equal(findAll(typed.node, (n) => n.tag === 'textarea')[0].value, 'Mein Text\nVorschlag');
+  assert.equal(findAll(typed.node, hasCls('chat-reply-suggestion')).length, 0);
+});

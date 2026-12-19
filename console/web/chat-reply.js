@@ -83,6 +83,7 @@ export function createReplyFlow({ target, identity, deps }) {
   let capture = null; // the drawn composer's dictation, for `busy`
   let attempts = 0; // TASK-COS-001: a local identity per send attempt, never sent anywhere
   let shownNote = null; // the notice above the row, cleared by its timer or the next redraw
+  let suggestion = ''; // TASK-CST-002: a prefill that met typed text, offered behind one tap
   const later = deps.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
   const hand = (name, ...args) => { try { return deps[name]?.(...args); } catch { return undefined; } };
 
@@ -211,9 +212,11 @@ export function createReplyFlow({ target, identity, deps }) {
       msg('reply.confirmTo', { agent: who(), target }), ' ', msg('reply.gatedReason'));
     sendButton.setAttribute('aria-describedby', 'chat-reply-reason');
     text.setAttribute('id', 'chat-reply-text');
+    const insert = suggestion ? button({ label: msg('reply.insertSuggestion'), variant: 'quiet', class: 'chat-reply-suggestion',
+      on: { click: () => { draft = draft.trim() ? `${draft}\n${suggestion}` : suggestion; suggestion = ''; openComposer(); } } }) : null;
     const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
       on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
-    node.append(...(note ? [note] : []), ...(restore ? [restore] : []), problem, counter, reason,
+    node.append(...(note ? [note] : []), ...(restore ? [restore] : []), ...(insert ? [insert] : []), problem, counter, reason,
       el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), sendButton));
     // Enter adds a new line on every width: no key handler sends, so a phone's return key never does.
     if (refocus) focus(text);
@@ -283,8 +286,19 @@ export function createReplyFlow({ target, identity, deps }) {
     }
   }
 
+  /**
+   * TASK-CST-002: a one-shot prefill becomes the field's value only while the field is empty;
+   * typed text is never replaced and gets a "Vorschlag einfügen" tap instead. Nothing is sent.
+   */
+  function offer(text) {
+    if (typeof text !== 'string' || !text.trim()) return;
+    if (draft.trim() === '') { draft = text; suggestion = ''; } else suggestion = text;
+    openComposer(null, { refocus: false });
+  }
+
+  if (typeof deps.prefill === 'string' && deps.prefill.trim()) draft = deps.prefill;
   openComposer(null, { refocus: false });
   // TASK-CERCHAT-002: a reload waits while text is unsent or a send or dictation is in flight.
   const busy = () => sending || draft.trim() !== '' || (capture !== null && capture.state !== 'idle');
-  return { node, get busy() { return busy(); }, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
+  return { node, offer, get busy() { return busy(); }, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
 }
