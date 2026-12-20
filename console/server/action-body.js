@@ -2,10 +2,12 @@
 // actions.js (architecture-improvements-39, TASK-AJS-001) without a change in behavior: the name,
 // identifier and key patterns, the per-field limits, the slot names, `BODY_RULES` and
 // `parseActionBody`. actions.js re-exports all of it, so callers keep importing from there.
-// This module imports only the automation table and the hidden-character check: no file system,
+// This module imports only the automation table, the hidden-character check and the shared JSON
+// body rule (body-doc.js): no file system,
 // no crypto, no process, and never actions.js.
 import { automationFields } from './automation-rules.js';
 import { hasHidden } from '../web/hidden-chars.js';
+import { bad, jsonObject } from './body-doc.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
@@ -217,13 +219,9 @@ export function parseActionBody(body, name) {
   if (typeof name !== 'string' || !ACTION_NAME.test(name)) return bad('an action needs its name');
   const rule = Object.hasOwn(BODY_RULES, name) ? BODY_RULES[name] : null;
   if (!rule) return { ok: false, status: 404, code: 'unknown_action', message: 'there is no action of that name' };
-  let doc;
-  try {
-    doc = JSON.parse(body ? body.toString('utf8') : '');
-  } catch {
-    return bad('an action takes a JSON object');
-  }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('an action takes a JSON object');
+  const parsed = jsonObject(body, 'an action');
+  if (!parsed.ok) return parsed;
+  const { doc } = parsed;
   const allowed = ['idempotency_key', ...(rule.ticket ? ['ticket'] : []), ...Object.keys(rule.fields)];
   const extra = Object.keys(doc).filter((key) => !allowed.includes(key));
   if (extra.length) return bad(`${name} takes only ${allowed.join(', ')}`);
@@ -251,8 +249,4 @@ export function parseActionBody(body, name) {
   const { plan_commit: planCommit = null, ...rest } = params;
   const ticket = rule.ticket ? doc.ticket : name === 'session.intervene' ? params.bead : (rule.slot ?? NEW_TICKET);
   return { ok: true, ticket, key: doc.idempotency_key, planCommit, params: rest };
-}
-
-function bad(message) {
-  return { ok: false, status: 400, code: 'bad_request', message };
 }
