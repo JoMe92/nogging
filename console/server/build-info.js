@@ -5,9 +5,11 @@
 // digest of the files on disk now, so a stale tab, a stale service and an unknown fact are told
 // apart. Nothing here makes a request outside this host, reads Git, starts a process of its own
 // beyond the one `nogg api version` the CLI client already runs, or puts a path into the answer.
+// The always-on service also records the build it serves (served-build.json, below), so
+// `nogg console service status` can report a service left STALE by a merge; see SPEC-0smcb.
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import { scopePage, stampWorker } from './offline-shell.js';
 
 /** The meta element of the loaded page that names its build. */
@@ -110,28 +112,69 @@ export function createBuildDiagnosis({ identity, startedVersion, readVersion, re
 export const isBuildId = (value) => typeof value === 'string' && ID.test(value);
 
 // SPEC-0smcb: the service reads console/web once at start, so after a merge it can serve an old
-// build. At start it records which build it serves; `service status` compares that with the
-// checkout's files now and says STALE. No request reads a path: only the status command looks.
+// build. At start the unit's process records which build it serves, its pid and the real path of
+// the web directory it read; `service status` checks that the pid is alive, digests that same
+// directory now and says STALE when they differ. No request reads a path: only the status command
+// looks, and it prints build ids, never the recorded path.
 export const SERVED_BUILD_FILE = 'served-build.json';
+
+const unlinkQuiet = (path) => { try { unlinkSync(path); } catch { /* already gone */ } };
+
+/** Remove the served-build record (a disabled or failed service names no build). */
+export const removeServedBuild = (stateDir) => unlinkQuiet(join(stateDir, SERVED_BUILD_FILE));
 
 /**
  * Record the build this process serves, through a private temporary file renamed into place.
- * @param {string} stateDir @param {{id: string, files: number}} identity
+ * On any failure the temporary file and the old record are removed, so no stale record survives.
+ * @param {string} stateDir @param {{id: string, files: number}} identity @param {object} options
  */
-export function writeServedBuild(stateDir, identity, { now = Date.now, pid = process.pid } = {}) {
+export function writeServedBuild(stateDir, identity, { webDir, now = Date.now, pid = process.pid }) {
   const temporary = join(stateDir, `.${SERVED_BUILD_FILE}.${randomBytes(8).toString('hex')}.tmp`);
-  writeFileSync(temporary, `${JSON.stringify({ build_id: identity.id, files: identity.files, started_at: new Date(now()).toISOString(), pid })}\n`,
-    { mode: 0o600, flag: 'wx' });
-  renameSync(temporary, join(stateDir, SERVED_BUILD_FILE));
+  try {
+    const record = { build_id: identity.id, files: identity.files, started_at: new Date(now()).toISOString(), pid, web_dir: realpathSync(webDir) };
+    writeFileSync(temporary, `${JSON.stringify(record)}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(temporary, join(stateDir, SERVED_BUILD_FILE));
+  } catch (error) {
+    unlinkQuiet(temporary);
+    removeServedBuild(stateDir);
+    throw error;
+  }
 }
 
-/** The recorded served build, or null when none is recorded or the record is unreadable. */
+/**
+ * What `service run` does once it listens: record the served build, or report why not.
+ * @returns {boolean} whether the record was written
+ */
+export function recordServedBuild(stateDir, identity, { webDir, now, pid, err }) {
+  try {
+    writeServedBuild(stateDir, identity, { webDir, now, pid });
+    return true;
+  } catch (error) {
+    err(`nogg console: cannot record the served build: ${error.code ?? 'error'}`);
+    return false;
+  }
+}
+
+/** The recorded served build, or null when none is recorded or the record is not well formed. */
 export function readServedBuild(stateDir) {
   try {
     const data = JSON.parse(readFileSync(join(stateDir, SERVED_BUILD_FILE), 'utf8'));
-    return isBuildId(data?.build_id) ? { build_id: data.build_id, started_at: typeof data.started_at === 'string' ? data.started_at : null } : null;
+    if (!isBuildId(data?.build_id) || !Number.isInteger(data.pid) || data.pid <= 0) return null;
+    if (typeof data.web_dir !== 'string' || !isAbsolute(data.web_dir)) return null;
+    return { build_id: data.build_id, pid: data.pid, web_dir: data.web_dir,
+      started_at: typeof data.started_at === 'string' ? data.started_at : null };
   } catch {
     return null;
+  }
+}
+
+/** Whether a process with this pid runs (EPERM: it runs, as another user). */
+export function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
   }
 }
 
