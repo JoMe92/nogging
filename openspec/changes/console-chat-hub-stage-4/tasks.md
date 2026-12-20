@@ -7,7 +7,7 @@
 ## 2. A shortened message can be read in full
 
 - [x] TASK-HS4-002 [standard] [security] [~150 loc: PO-sized slice below the range] `nogg api chat <name> --message <cursor>` and `GET /api/v1/chat/<name>/message?cursor=<n>` answer the one message ending at that cursor, text up to 128 KiB, under the other chat reads' login, sender rule and scrub; `message_missing` otherwise. Tests: small (whole, cut, scrubbed, bad cursors); medium (route, stub nogg). Check: `scripts/lib/console_api_chat_test.py`, `console/test/chat-routes.test.js`.
-- [ ] TASK-HS4-003 [standard] [~130 loc: PO-sized slice below the range] A row shown "shortened" gets a "Ganzen Text lesen" button that reads the route once and shows the whole text in place; a failure keeps the cut text with a fixed German retry; no read cursor moves; `docs/console.md` says so. Tests: small (tap, failure and retry, repaint keeps it, bound keeps the note, unread unchanged). Check: `console/test/chat.test.js`, `console/test/chat-routes.test.js`.
+- [x] TASK-HS4-003 [standard] [~130 loc: PO-sized slice below the range] A row shown "shortened" gets a "Ganzen Text lesen" button that reads the route once and shows the whole text in place; a failure keeps the cut text with a fixed German retry; no read cursor moves; `docs/console.md` says so. Tests: small (tap, failure and retry, repaint keeps it, bound keeps the note, unread unchanged). Check: `console/test/chat.test.js`, `console/test/chat-routes.test.js`.
 
 ## 3. Unread elsewhere is visible in the open conversation
 
