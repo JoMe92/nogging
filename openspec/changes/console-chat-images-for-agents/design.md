@@ -126,6 +126,52 @@ all.
 **Retention.** Unchanged: one hour unsent, 14 days sent, 200 MiB and 500 files. A read never extends
 an image's life.
 
+## Tests, docs and packaging per task
+
+**TASK-CAI-001** (Decision 1).
+
+- "A Lead and a Planner target get the text, then one worktree path line per image, in order, and
+  `git status` in that worktree stays clean" (medium: `nogg ticket chat-send` with a stub transport
+  and a temporary repository with a linked worktree).
+- "A linked `.nogging` or `chat-images`, a working directory that is not a worktree of the
+  repository, and a specialist target each refuse, write nothing through a link and deliver
+  nothing" (medium, same harness).
+- "The copy is 0600 and exclusively created; a same-bytes repeat is reused, a different file of that
+  name refuses; the ignore file holds `*`" (small, the copy module on a temporary directory).
+- "Copies older than 14 days, then the oldest beyond 50, are pruned and no other file is touched"
+  (small, injected clock).
+- "A running Planner's or Lead's composer has the attach control, an ended one and a specialist's
+  have none" (small, chat view with stub reads).
+- "The planning, autonomous and no-autonomous-claim prompts state the image-line rule" (small; the
+  prompt wording is the contract).
+- Also check `scripts/lib/console_chat_image_copy_test.py` (new).
+- Docs: `docs/console.md` (attach in Planner and Lead chats), `docs/security-model.md` (the copy, its
+  checks and retention).
+- Packaging: add `scripts/lib/console_chat_image_copy.py` to `bin/lib/manifest.js`, `package.json`
+  and the module list in `scripts/package-manifest.test.sh`.
+
+**TASK-CAI-002** (Decision 2).
+
+- "The uploading device with a login and the CSRF token gets the bytes with `nosniff`,
+  `private, no-store`, the sandbox policy and same-origin resource policy" (medium, server route).
+- "Another device, an unknown, an unsent and an expired id all answer the same 404; no CSRF token
+  or no login serve nothing" (medium, server route).
+- "No other route serves image bytes, logged in or not" (medium, server). This rewrites the
+  TASK-CIM-003 negative test to allow exactly the new read, so its commit carries a
+  `Test-Integrity:` trailer and the Bead a discovery note.
+- "After a restart a sent image keeps its device and ages from its send, an unsent one still goes
+  after one hour, and a broken index makes every file an orphan" (small, store with injected clock).
+- "The index holds hashes only, never a login session id, a device id or a path, and is 0600"
+  (small).
+- "On an enrolled device the chip becomes a thumbnail that opens larger; a refusal keeps the chip;
+  object URLs are revoked when the conversation closes; at most four reads run at once" (small,
+  stub fetch).
+- Also check `console/test/chat-send.test.js` and `console/test/chat-markdown.test.js`.
+- Docs: `docs/console.md` (thumbnails on the uploading device), `docs/console-api.md` (the read
+  route), `docs/security-model.md` (the read, the index, why the device is the binding).
+- Packaging: add `console/web/chat-image-view.js` to `bin/lib/manifest.js`, `package.json`, the
+  module list in `scripts/package-manifest.test.sh` and `console/web/index.html`.
+
 ## Security review
 
 Both tasks are [security]: Decision 1 writes files into a tree an agent controls, Decision 2 is the
