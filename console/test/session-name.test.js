@@ -47,3 +47,11 @@ test('the module imports nothing', () => {
   const text = readFileSync(new URL('../web/session-name.js', import.meta.url), 'utf8');
   assert.doesNotMatch(text, /\bimport\b|require\(/);
 });
+
+test('the page router and question card use the shared rule, no copy', () => {
+  for (const file of ['router.js', 'question-card.js']) {
+    const text = readFileSync(new URL(`../web/${file}`, import.meta.url), 'utf8');
+    assert.match(text, /import \{ SESSION_NAME \} from '\.\/session-name\.js';/, file);
+    assert.doesNotMatch(text, /const SESSION_NAME\b/, file);
+  }
+});

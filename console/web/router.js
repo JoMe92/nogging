@@ -26,6 +26,7 @@
 import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigation.js';
 import { cleanPrefill } from './new-idea.js';
 import { CHANGE_NAME, planTab } from './plan-reader.js';
+import { SESSION_NAME } from './session-name.js';
 
 /**
  * The four destinations (console-chat-first-stage-1 Decision 1): the bottom bar below 768 px, the
@@ -135,7 +136,6 @@ export function deliveryHref(page = 'delivery', range = '30d', group = 'day') {
   return `${known.href}?range=${RANGES.includes(range) ? range : '30d'}&group=${GROUPS.includes(group) ? group : 'day'}`;
 }
 
-const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
 const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
