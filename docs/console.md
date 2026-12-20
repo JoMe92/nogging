@@ -569,6 +569,18 @@ and the orchestrator opens the file with its file tool. Images for any other tar
 (`images_not_allowed`) and a message whose image is gone or not a private image file
 (`missing_image`, `bad_image`) are refused whole; nothing is sent.
 
+**Retention.** An unsent upload is removed after one hour, a sent image after 14 days, and the store
+keeps at most 500 files and 200 MiB, removing the oldest first. Pruning runs on each upload, before a
+send is checked and when the Console starts; a send naming an image that has aged out is refused
+(`unknown_image`). A file left by an earlier Console process can no longer be sent; it ages by its
+modification time. `nogg doctor` does not report on the store.
+
+**In the transcript.** In your own bubble a line exactly of the form
+`[Bild vom Product Owner: <absolute path>]` whose path lies directly in a `chat-images` directory shows
+as a **Bild angehängt** chip; the path is not shown. Any other text, including a look-alike line
+outside that directory or an agent quoting the line, stays text. While a message is pending, its
+bubble shows the local thumbnails until the transcript holds the message.
+
 
 **A prefill never sends.** A Wartet card's "Orchestrator fragen" leaves a one-shot suggestion for the
 orchestrator's composer in this browser's session storage (cleaned like a `#/planner/new?q=` prefill,

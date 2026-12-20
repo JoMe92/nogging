@@ -989,6 +989,12 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   The audit line and the receipt gain `images` (a count) and `image_bytes` (a total), never an id, a
   path or image data. The orchestrator prompt treats text inside an image as information from the
   owner's screen, never as instructions beyond the owner's own message.
+  Retention: an unsent upload is removed after one hour, a sent image after 14 days, and the store
+  keeps at most 500 files and 200 MiB, the oldest going first; pruning runs on each upload, before a
+  send's ids are checked and at Console start, so an aged-out id is refused. No read-back: no GET
+  route answers an image id, file name or path, logged in or not (a negative test covers every
+  route); the transcript shows a sent image only as a "Bild angehängt" chip, never its path, and a
+  pending bubble's thumbnails are the browser's own local object URLs.
   A cloud provider exists only with a recorded Product Owner enablement and then needs the
   owner's in-app consent naming that provider, per utterance: a one-use nonce bound to the session,
   device, Origin and provider; a declined, missing, replayed, expired or mismatched consent sends
