@@ -12,7 +12,7 @@ import { textBytes } from '../../web/chat-text-rules.js';
  */
 export const START_MESSAGES = Object.freeze({
   cap_reached: 'The most Console-started sessions are already running; stop one first. Nothing was started.',
-  bad_config: 'console.max_chat_sessions in .nogging/config.json is not an integer from 1 to 3. Nothing was started.',
+  bad_config: 'console.max_chat_sessions in the project configuration is not an integer from 1 to 3. Nothing was started.',
   usage_denied: 'The usage gate refused the launch for now. Nothing was started.',
   agent_not_ready: 'This runtime is not ready for a planning session here. Nothing was started.',
   launch_failed: 'The session could not be started. Check the session list before trying again.',

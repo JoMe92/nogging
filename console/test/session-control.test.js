@@ -218,11 +218,11 @@ test('both actions need login, enrolled device, CSRF, Origin and confirmed, and 
 test('the start handler shows fixed messages, never the text nogg printed', async () => {
   const { stateDir } = project();
   for (const code of ['launch_uncertain', 'source_error', 'usage_denied']) {
-    const handler = sessionStartHandler({ stateDir, nogg: fakeNogg(stateDir, [], { code, message: 'failed at /home/jome/.nogging/x' }) });
+    const handler = sessionStartHandler({ stateDir, nogg: fakeNogg(stateDir, [], { code, message: 'failed at /home/someone/.nogging/x' }) });
     const outcome = await handler({ params: { agent: 'claude', tier: 'standard', text: 'x' }, key: KEY, actionId: 'a'.repeat(32), sessionHash: 'b'.repeat(16) });
     assert.ok(!outcome.message.includes('/home'), code);
   }
-  const stop = sessionStopHandler({ stateDir, nogg: fakeNogg(stateDir, [], { code: 'stop_failed', message: 'at /home/jome/x' }) });
+  const stop = sessionStopHandler({ stateDir, nogg: fakeNogg(stateDir, [], { code: 'stop_failed', message: 'at /home/someone/x' }) });
   const stopped = await stop({ params: { session: SESSION, instance: STARTED, confirmed: true }, actionId: 'a'.repeat(32), sessionHash: 'b'.repeat(16) });
   assert.ok(!stopped.message.includes('/home'));
 });
@@ -236,7 +236,7 @@ test('route: an unready agent, busy, cap_reached, ticket_busy and audit_unavaila
   assert.deepEqual([unready.status, unready.body.error.code], [409, 'agent_not_ready']);
   assert.equal(where.calls.length, 0);
   for (const code of ['busy', 'cap_reached']) {
-    where.control.fail = { code, message: 'refused at /home/jome/x' };
+    where.control.fail = { code, message: 'refused at /home/someone/x' };
     const posted = await b.post(START, startBody({ idempotency_key: code === 'busy' ? KEY : KEY2 }));
     const ended = await settle(b, posted.body.action.id);
     assert.deepEqual([ended.state, ended.code], ['refused', code]);

@@ -266,7 +266,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(self.launches, [])
 
     def test_a_failed_launch_stays_uncertain_and_shows_no_output(self):
-        self.launch_answer = (1, "launch refused: /home/jome/secret/path is not writable")
+        self.launch_answer = (1, "launch refused: /home/someone/secret/path is not writable")
         with self.assertRaises(grants.GateRefused) as caught:
             self.start()
         self.assertEqual(caught.exception.code, "launch_uncertain")
