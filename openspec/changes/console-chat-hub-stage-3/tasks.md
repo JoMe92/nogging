@@ -2,7 +2,7 @@
 
 ## 1. Start a new chat from "+" that the host will run
 
-- [ ] TASK-HS3-001 [standard] [~90 loc: PO-sized slice below the range] The "+" sheet offers an agent only when its capabilities read is clean and the planning routing lists it at the chosen tier; with none it says so. Tests: small (all ready but routing lists Claude only; tiers; absent, invalid and empty routing; routing read fails). Check: `console/test/quick-capture.test.js`.
+- [x] TASK-HS3-001 [standard] [~90 loc: PO-sized slice below the range] The "+" sheet offers an agent only when its capabilities read is clean and the planning routing lists it at the chosen tier; with none it says so. Tests: small (all ready but routing lists Claude only; tiers; absent, invalid and empty routing; routing read fails). Check: `console/test/quick-capture.test.js`.
 - [ ] TASK-HS3-002 [standard] [security] [~70 loc: PO-sized slice below the range] `session.start` for an agent the planning routing does not list is refused with `agent_not_listed` before any grant, failing closed. Tests: small (listed, unlisted, absent file, unreadable routing; no grant on refusal). Check: `console/test/session-control.test.js`, `console/test/routing.test.js`.
 
 ## 2. The new chat lands and reports

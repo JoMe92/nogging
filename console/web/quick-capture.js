@@ -71,6 +71,30 @@ export async function readCapabilities(fetcher = (url, init) => globalThis.fetch
   }
 }
 
+/**
+ * The planning entries of GET /api/v1/routing (Decision 1): an array, or null when the file is absent or
+ * invalid or the read fails. Only `agent` and a `tiers` list are kept.
+ */
+export async function readPlanningRouting(fetcher = (url, init) => globalThis.fetch(url, init)) {
+  try {
+    const answer = await fetcher('/api/v1/routing', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+    if (answer.status !== 200) return null;
+    const data = (await answer.json())?.data;
+    if (data?.routing_file?.status !== 'present') return null;
+    const list = data?.roles?.planning;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the planning routing lists `agent` at `tier`: an entry with no tiers list allows every tier. */
+export function routedFor(planning, agent, tier) {
+  if (!Array.isArray(planning)) return false;
+  return planning.some((entry) => entry && typeof entry === 'object' && entry.agent === agent
+    && (!Array.isArray(entry.tiers) || entry.tiers.length === 0 || entry.tiers.includes(tier)));
+}
+
 /** The research line of "Nur fragen": cleaned as a prefill is. */
 export function researchLine(text) {
   return cleanPrefill(`${t('capture.researchPrefix')} ${String(text ?? '').trim()}`);
@@ -113,7 +137,7 @@ export function captureButton(className) {
  */
 export function createQuickCapture({ api, run, randomUUID, storage = () => null, leave = (text) => leavePrefill(text),
   go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.(),
-  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities() }) {
+  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities(), routing = () => readPlanningRouting() }) {
   const text = textarea({ rows: 4, name: 'capture-text' });
   const textField = field({ id: 'capture-text', label: t('capture.textLabel'), control: text });
   const status = el('p', { class: 'capture-status', role: 'status', 'aria-live': 'polite' });
@@ -138,7 +162,10 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const startKeys = createKeys(randomUUID);
   // SPEC-bsfp2: no outcome is preselected; Weiter waits until one is chosen.
   const state = { outcome: null, type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null,
-    agents: [], agent: null, tier: 'standard' };
+    agents: [], planning: null, agent: null, tier: 'standard' };
+  /** The ready runtimes the planning routing lists at the chosen tier. */
+  const offered = () => state.agents.filter((agent) => routedFor(state.planning, agent, state.tier));
+  const pickAgent = () => { const list = offered(); if (!list.includes(state.agent)) state.agent = list[0] ?? null; };
 
   const choice = (label, pressed, cls, onClick, disabled = false, extra = {}) => {
     const b = el('button', { type: 'button', class: `ds-btn ds-btn-secondary ${cls}`, role: 'radio', 'aria-checked': String(pressed), ...extra }, label);
@@ -162,16 +189,18 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     }
     clear(startRow);
     if (state.outcome === 'startSession') {
-      if (state.agents.length) {
+      const chips = offered();
+      if (chips.length) {
         startRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.startAgent') },
-          ...state.agents.map((agent) => choice(t(`capture.agent.${agent}`), state.agent === agent, 'capture-agent',
+          ...chips.map((agent) => choice(t(`capture.agent.${agent}`), state.agent === agent, 'capture-agent',
             () => { state.agent = agent; paint(); }, false, { 'data-agent': agent }))));
       } else {
-        startRow.append(el('p', { class: 'capture-no-agent ds-hint' }, t('capture.noReadyAgent')));
+        const routed = Array.isArray(state.planning) && state.planning.length > 0;
+        startRow.append(el('p', { class: 'capture-no-agent ds-hint' }, t(routed ? 'capture.noReadyAgent' : 'capture.noRoutedAgent')));
       }
       startRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.startTier') },
         ...START_TIERS.map((tier) => choice(t(`capture.tier.${tier}`), state.tier === tier, 'capture-tier',
-          () => { state.tier = tier; paint(); }, false, { 'data-tier': tier }))));
+          () => { state.tier = tier; pickAgent(); paint(); }, false, { 'data-tier': tier }))));
     }
     clear(enrolRow);
     if (state.enrolled === false) {
@@ -181,7 +210,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const ticketValues = () => ({ ...ticketPrefill(value()), type: state.type, priority: state.priority });
   const ready = () => {
     if (!state.outcome || !value().trim() || state.busy || !outcomeAllowed(state.outcome, state.enrolled)) return false;
-    if (state.outcome === 'startSession') return Boolean(state.agent) && state.agents.includes(state.agent);
+    if (state.outcome === 'startSession') return Boolean(state.agent) && offered().includes(state.agent);
     return state.outcome === 'ticket' ? formFacts(ticketValues()).ready : Boolean(ideaTitle(value()));
   };
   const paint = () => {
@@ -306,9 +335,13 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     if (!state.enrolled) return;
     // The runtimes ready for planning, read once each time the sheet opens.
     let agents = [];
-    try { agents = readyAgents(await capabilities()); } catch { agents = []; }
+    let planning = null;
+    const [caps, routes] = await Promise.allSettled([capabilities(), routing()]);
+    try { agents = caps.status === 'fulfilled' ? readyAgents(caps.value) : []; } catch { agents = []; }
+    planning = routes.status === 'fulfilled' && Array.isArray(routes.value) ? routes.value : null;
     state.agents = agents;
-    if (!agents.includes(state.agent)) state.agent = agents[0] ?? null;
+    state.planning = planning;
+    pickAgent();
     paint();
   }
 
