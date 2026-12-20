@@ -34,3 +34,11 @@ test('the module imports nothing', () => {
   const src = readFileSync(join(CONSOLE_DIR, 'web', 'chat-routes.js'), 'utf8');
   assert.doesNotMatch(src, /^\s*import\b/m);
 });
+
+test('the view and the landing build no chat read address by hand', () => {
+  for (const file of ['web/views/chat.js', 'web/chat-landing.js']) {
+    const text = readFileSync(join(CONSOLE_DIR, file), 'utf8');
+    assert.match(text, /from '\.\.?\/chat-routes\.js'/);
+    assert.doesNotMatch(text, /'\/api\/v1\/chat\/' \+/);
+  }
+});
