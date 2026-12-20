@@ -582,6 +582,32 @@ test('another device, an unknown, an unsent and an expired id answer the same 40
   assert.equal(new Set(bodies).size, 1, 'every refusal is the same answer');
 });
 
+test('an ambiguous device identity (two owners\' cookies) and a revoked device answer the same 404', async () => {
+  const where = await startConsole({ routes: ROUTES });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { id } = await sentImage(where, b);
+  const path = `/api/v1/planner/chat-images/${id}`;
+  assert.equal((await read(where, path, { cookie: b.cookie })).status, 200);
+  const notFound = await (await read(where, `/api/v1/planner/chat-images/${'f'.repeat(32)}`, { cookie: b.cookie })).text();
+  // Another owner's cookie next to this device's: ambiguous, so no image.
+  const other = browser(where.port, 'sess-3');
+  assert.equal((await other.post('/api/v1/planner/owner/enrol', { label: 'Other' })).status, 201);
+  assert.notEqual(other.cookie, b.cookie);
+  const both = await read(where, path, { cookie: `${b.cookie}; ${other.cookie}` });
+  assert.equal(both.status, 404);
+  assert.equal(await both.text(), notFound);
+  // The device revokes itself: its old cookie reads nothing any more.
+  const cookie = b.cookie;
+  const devices = await (await fetch(`http://127.0.0.1:${where.port}/api/v1/planner/owner/devices`,
+    { headers: { 'x-test-session': 'sess-1', cookie } })).json();
+  const mine = devices.devices.find((d) => d.current) ?? devices.devices[0];
+  assert.equal((await b.post(`/api/v1/planner/owner/devices/${mine.id}/revoke`, {})).status, 200);
+  const revoked = await read(where, path, { cookie });
+  assert.equal(revoked.status, 404);
+  assert.equal(await revoked.text(), notFound);
+});
+
 // PR #1168 review follow-ups.
 test('image ids are reserved before the send is awaited and given back when it is not delivered', async () => {
   let open;
