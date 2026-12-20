@@ -3611,6 +3611,51 @@ test('TASK-CX5-004: image rows show their count and a cut text ends with its not
   assert.ok(children.at(-1)?.className?.includes('chat-cut-note'), 'the note ends the cut text');
 });
 
+test('TASK-HS4-003: a shortened row reads its whole text once, in place, and moves no cursor', async () => {
+  const identity = { session: 's', agent: 'claude', conversation: 'c' };
+  const asked = [];
+  let answer = () => { throw new Error('server detail must not show'); };
+  const reads = [];
+  const panel = createChatPanel({ identity, readCursor: 10, onRead: (at) => reads.push(at),
+    loadMessage: async (at) => { asked.push(at); return answer(at); } });
+  const snapshot = { identity, cursor: 40, floor: 0, messages: [
+    { cursor: 10, sender: 'agent', text: 'short' },
+    { cursor: 30, sender: 'agent', text: 'cut start', cut: true },
+    { cursor: 40, sender: 'agent', text: 'also cut', cut: true }] };
+  panel.apply(snapshot);
+  const item = (at) => findAll(panel.node, (n) => n.tag === 'li' && n.getAttribute?.('data-message-cursor') === String(at))[0];
+  const readButton = (at) => findAll(item(at), hasCls('chat-read-whole'))[0];
+  const before = { cursor: panel.cursor, unread: textOf(panel.readStatus), reads: reads.length };
+  assert.equal(textOf(readButton(30)), 'Ganzen Text lesen');
+  assert.equal(findAll(item(10), hasCls('chat-read-whole')).length, 0, 'an uncut row has no button');
+  // failure: the cut text stays, a fixed German line and a retry, no server text
+  await click(readButton(30));
+  assert.deepEqual(asked, [30]);
+  assert.ok(textOf(item(30)).includes('cut start'));
+  assert.ok(textOf(item(30)).includes('Der ganze Text konnte nicht gelesen werden.'));
+  assert.ok(!textOf(panel.node).includes('server detail'));
+  assert.equal(textOf(readButton(30)), 'Erneut versuchen');
+  // retry succeeds: the whole text replaces the row's text, the note and button go away
+  answer = () => ({ identity, message: { cursor: 30, sender: 'agent', text: 'cut start and the **whole** rest' } });
+  await click(readButton(30));
+  assert.deepEqual(asked, [30, 30]);
+  assert.ok(textOf(item(30)).includes('the whole rest'));
+  assert.equal(findAll(item(30), hasCls('chat-cut-note')).length, 0);
+  // a repaint keeps it
+  panel.apply({ ...snapshot });
+  assert.ok(textOf(item(30)).includes('the whole rest'), 'a repaint keeps the whole text');
+  // beyond the bound the row keeps its note but offers no second read
+  answer = () => ({ identity, message: { cursor: 40, sender: 'agent', text: 'still long', cut: true } });
+  await click(readButton(40));
+  assert.ok(textOf(item(40)).includes('still long'));
+  assert.deepEqual(findAll(item(40), hasCls('chat-cut-note')).map(textOf), ['gekürzt']);
+  assert.equal(findAll(item(40), hasCls('chat-read-whole')).length, 0);
+  // expanding is not reading
+  assert.equal(panel.cursor, before.cursor);
+  assert.equal(textOf(panel.readStatus), before.unread);
+  assert.equal(reads.length, before.reads, 'no read cursor is written');
+});
+
 test('TASK-CXH-004: matched (owner) and unmatched (input) user rows leave the unread count and newest-agent cursor alone', async () => {
   const { unreadConversations } = await import('../web/chat-unread.js');
   const identity = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };

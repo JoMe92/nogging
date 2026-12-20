@@ -8,11 +8,13 @@ import { cleanHidden } from './hidden-chars.js';
 import { formatChatTime, formatChatShortTime } from './chat-time.js';
 
 export const MAX_CHAT_TEXT_BYTES = 12 * 1024;
+/** TASK-HS4-003: a row read whole is bounded at 128 KiB, that row only. */
+export const MAX_WHOLE_CHAT_TEXT_BYTES = 128 * 1024;
 
 /** Display text gets one more bounded pass before it becomes a text node. */
-export function safeChatText(value) {
+export function safeChatText(value, max = MAX_CHAT_TEXT_BYTES) {
   const text = cleanHidden(String(value ?? '').replace(/\r\n?/g, '\n'), { keepNewline: true, keepTab: true });
-  const bytes = new TextEncoder().encode(text).subarray(0, MAX_CHAT_TEXT_BYTES);
+  const bytes = new TextEncoder().encode(text).subarray(0, max);
   return new TextDecoder().decode(bytes).replace(/\uFFFD$/u, '');
 }
 
@@ -82,9 +84,22 @@ export const messageClass = (message, unread, grouped) =>
   'chat-message chat-message-' + message.sender + (message.kind ? ' chat-message-' + message.kind : '')
   + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : '');
 
-export function messageNode(message, agent, unread, clock, grouped = false) {
+/** TASK-HS4-003: the cut note of a row, with "Ganzen Text lesen" while the whole text is not shown,
+ * or the fixed retry line after a failed read. `whole` is null, {state: 'loading'|'failed'} or {text, cut}. */
+function cutNote(message, whole, readWhole) {
+  if (!message.cut || (whole?.text !== undefined && !whole.cut)) return null;
+  const ask = whole?.text === undefined && readWhole;
+  const failed = whole?.state === 'failed';
+  return el('p', { class: 'chat-cut-note' }, msg('chat.cut'),
+    failed ? el('span', { class: 'chat-whole-error', role: 'status' }, ' ' + msg('chat.readWholeFailed')) : null,
+    ask ? el('button', { type: 'button', class: 'chat-read-whole', ...(whole?.state === 'loading' ? { disabled: '' } : {}),
+      on: { click: () => readWhole(message.cursor) } }, msg(failed ? 'chat.readWholeRetry' : 'chat.readWhole')) : null);
+}
+
+export function messageNode(message, agent, unread, clock, grouped = false, whole = null, readWhole = null) {
+  const text = whole?.text !== undefined ? whole.text : message.text;
   // TASK-CIM-003: in an owner bubble each image line becomes an "Bild angehängt" chip, its path unshown.
-  const own = message.sender === 'owner' ? splitImageLines(message.text) : { text: message.text, images: 0 };
+  const own = message.sender === 'owner' ? splitImageLines(text) : { text, images: 0 };
   return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   grouped && !message.kind ? null : byline(message, agent, clock),
@@ -94,7 +109,7 @@ export function messageNode(message, agent, unread, clock, grouped = false) {
   own.text ? renderChatMarkdown(own.text) : null,
   imageChips(own.images, own.ids),
   // TASK-CX5-004: a cut text ends with a short note; images are only counted, never shown.
-  message.cut ? el('p', { class: 'chat-cut-note' }, msg('chat.cut')) : null,
+  cutNote(message, whole, readWhole),
   message.images ? el('p', { class: 'chat-image-note' },
     message.images === 1 ? msg('chat.imageOne') : msg('chat.imageMany', { count: message.images })) : null);
 }
