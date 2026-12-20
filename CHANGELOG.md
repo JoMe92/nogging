@@ -9,6 +9,23 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.56.0] - 2026-12-20
+
+### Added
+
+- Start progress, a German sentence per refusal code, and a link to an undelivered first message. (HS3-004)
+
+### Changed
+
+- The + sheet offers only runtimes the planning routing lists at the chosen tier. (HS3-001)
+- A young session shows "Sitzung startet" and retries by itself. (HS3-003)
+- The conversation switcher re-reads the session list and says when it cannot. (HS3-006)
+
+### Security
+
+- `session.start` refuses an unlisted runtime with `agent_not_listed` before any grant. (HS3-002)
+- The first message of a Console-started session shows as the owner's. (HS3-005)
+
 ## [3.55.0] - 2026-12-20
 
 ### Fixed
