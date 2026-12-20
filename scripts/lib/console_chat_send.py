@@ -8,6 +8,12 @@ never in the grant file, an argument or the environment. This module holds the p
 serialized `session send` path. A receipt is kept per idempotency key and holds the target, the
 outcome, the length and the digest, never the text, so a repeated key reports the first outcome and
 never sends twice. An uncertain delivery is `unverified` and is never retried.
+
+Images (console-chat-images-and-model-switch Decision 1, TASK-CIM-002): a grant may list up to four
+image ids. Only the orchestrator takes them. Each id resolves to a regular, non-symlink 0600 file
+directly in `<console state>/chat-images/`, within 6 MiB and with the magic bytes of its extension;
+one line `[Bild vom Product Owner: <absolute path>]` per image follows the text, in order. A missing
+or unfit image refuses the whole message. The receipt and the result hold the count and total bytes.
 """
 from __future__ import annotations
 
@@ -33,6 +39,12 @@ CONVERSATION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
 KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 OUTCOMES = ("started", "queued", "unverified")
+IMAGES_DIR = "chat-images"
+IMAGE_ID = re.compile(r"^[0-9a-f]{32}\Z")
+IMAGES_PER_MESSAGE = 4
+IMAGE_MAX_BYTES = 6 * 1024 * 1024
+IMAGE_MAGIC = {"jpg": b"\xff\xd8\xff", "png": b"\x89PNG\r\n\x1a\n"}
+IMAGE_LINE = "[Bild vom Product Owner: {path}]"
 
 
 class Refused(Exception):
@@ -99,12 +111,15 @@ def sent_digests(directory: Any, session: str, conversation: Any, *, read: Any,
     return frozenset(normal), frozenset(exact)
 
 
-def read_text(stream) -> str:
+def read_text(stream, *, allow_empty: bool = False) -> str:
     """The message from standard input: raw UTF-8, at most TEXT_MAX_BYTES. A missing, oversized or
-    undecodable input is refused before anything else happens."""
+    undecodable input is refused before anything else happens. With images (``allow_empty``) the
+    text may be empty."""
     if stream is None:
         raise Refused("text_required", "the message must arrive on standard input; nothing was sent")
     raw = stream.read(TEXT_MAX_BYTES + 1)
+    if allow_empty and isinstance(raw, (bytes, bytearray)) and not raw:
+        return ""
     if not isinstance(raw, (bytes, bytearray)) or not raw:
         raise Refused("text_required", "the message must arrive on standard input; nothing was sent")
     if len(raw) > TEXT_MAX_BYTES:
@@ -128,7 +143,11 @@ def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
         raise Refused("bad_field", "the target conversation is not recorded")
     if not isinstance(key, str) or not KEY.fullmatch(key):
         raise Refused("bad_field", "the idempotency key is not a lower-case UUID")
-    if not isinstance(text, str) or not text.strip():
+    images = fields.get("images", [])
+    if not isinstance(images, list) or len(images) > IMAGES_PER_MESSAGE or len(set(map(str, images))) != len(images) \
+            or not all(isinstance(item, str) and IMAGE_ID.fullmatch(item) for item in images):
+        raise Refused("bad_field", f"a message lists at most {IMAGES_PER_MESSAGE} distinct image ids")
+    if not isinstance(text, str) or (not text.strip() and not (images and text == "")):
         raise Refused("bad_field", "the message is empty")
     size = len(text.encode("utf-8"))
     if size > TEXT_MAX_BYTES:
@@ -142,7 +161,67 @@ def check_fields(fields: dict[str, Any]) -> dict[str, Any]:
             or text_digest(text) != digest:
         raise Refused("bad_grant", "the message does not match its confirmed length and digest")
     return {"session": session, "agent": agent, "conversation": conversation, "text": text,
-            "length": size, "digest": digest, "key": key}
+            "length": size, "digest": digest, "key": key, "images": list(images)}
+
+
+def resolve_images(directory: Any, ids: list[str]) -> list[tuple[str, int]]:
+    """Each image id as ``(absolute path, bytes)``, in order, or a refusal of the whole message. The
+    file must lie directly in the image directory (itself a real directory, never a link), be a regular
+    non-symlink file of mode 0600, hold at most IMAGE_MAX_BYTES and start with its type's magic bytes."""
+    import stat as stat_module
+    if not ids:
+        return []
+    base = os.path.abspath(os.fspath(directory))
+    try:
+        info = os.lstat(base)
+    except OSError:
+        raise Refused("missing_image", "an image of this message is gone; nothing was sent") from None
+    if not stat_module.S_ISDIR(info.st_mode) or os.path.realpath(base) != base \
+            or stat_module.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.getuid():
+        raise Refused("bad_image", "the image directory is not a private directory; nothing was sent")
+    found = []
+    for image in ids:
+        candidates = []
+        for ext in IMAGE_MAGIC:
+            path = os.path.join(base, f"{image}.{ext}")
+            try:
+                candidates.append((path, ext, os.lstat(path)))
+            except FileNotFoundError:
+                continue
+            except OSError:
+                raise Refused("bad_image", "an image of this message cannot be read; nothing was sent") from None
+        if len(candidates) != 1:
+            raise Refused("missing_image" if not candidates else "bad_image",
+                          "an image of this message is gone; nothing was sent" if not candidates
+                          else "an image of this message is ambiguous; nothing was sent")
+        path, ext, info = candidates[0]
+        if not stat_module.S_ISREG(info.st_mode) or stat_module.S_IMODE(info.st_mode) != 0o600 \
+                or info.st_uid != os.getuid() \
+                or info.st_size > IMAGE_MAX_BYTES or info.st_size < len(IMAGE_MAGIC[ext]):
+            raise Refused("bad_image", "an image of this message is not a private image file; nothing was sent")
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except OSError:
+            raise Refused("bad_image", "an image of this message cannot be read; nothing was sent") from None
+        try:
+            opened = os.fstat(fd)
+            # The file opened is the one checked: no swap between lstat and open.
+            same = (opened.st_ino, opened.st_dev) == (info.st_ino, info.st_dev)
+            head = os.read(fd, len(IMAGE_MAGIC[ext])) if same else b""
+        finally:
+            os.close(fd)
+        if head != IMAGE_MAGIC[ext]:
+            raise Refused("bad_image", "an image of this message is not of its type; nothing was sent")
+        found.append((path, info.st_size))
+    return found
+
+
+def with_image_lines(text: str, images: list[tuple[str, int]]) -> str:
+    """The delivered message: the owner's text, then one path line per image, in order."""
+    lines = [IMAGE_LINE.format(path=path) for path, _ in images]
+    if not lines:
+        return text
+    return "\n".join(([text] if text else []) + lines)
 
 
 def conversation_of(record: dict[str, Any]) -> str | None:
@@ -169,6 +248,8 @@ def check_target(record: dict[str, Any] | None, fields: dict[str, Any], *, orche
             raise Refused("unsupported_agent", "only a Claude, Codex or Pi Planner or Lead takes a Console message")
     else:
         raise Refused("unsupported_role", "only the orchestrator, a Planner or a Lead session takes a Console message")
+    if fields.get("images") and role != "orchestrator":
+        raise Refused("images_not_allowed", "only the orchestrator takes images; nothing was sent")
     if agent != fields["agent"] or conversation_of(record) != fields["conversation"]:
         raise Refused("stale_target", "the target session changed after the message was confirmed; nothing was sent")
     if state != "running":
@@ -205,9 +286,16 @@ def receipt(fields: dict[str, Any], state: str, at: str) -> dict[str, Any]:
            "length": fields["length"], "digest": fields["digest"], "state": state, "updated_at": at}
     if isinstance(fields.get("text"), str):
         doc["normal_digest"] = normal_digest(fields["text"])
+    if fields.get("images"):
+        doc["images"] = len(fields["images"])
+        if isinstance(fields.get("image_bytes"), int):
+            doc["image_bytes"] = fields["image_bytes"]
     return doc
 
 
 def result(fields: dict[str, Any], state: str, *, repeat: bool) -> dict[str, Any]:
-    return {"session": fields["session"], "agent": fields["agent"], "result": state, "repeat": repeat,
-            "length": fields["length"], "digest": fields["digest"]}
+    doc = {"session": fields["session"], "agent": fields["agent"], "result": state, "repeat": repeat,
+           "length": fields["length"], "digest": fields["digest"]}
+    if fields.get("images"):
+        doc["images"] = len(fields["images"])
+    return doc

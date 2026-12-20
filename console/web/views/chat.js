@@ -16,6 +16,7 @@ import { plannerClient } from '../planner-client.js';
 import { leavePrefill, prefillFor } from '../chat-prefill.js';
 import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
+import { blobBase64, browserImageTools } from '../chat-image-prepare.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
 import { createChatSwitcher, roleLabel } from '../chat-switcher.js';
@@ -417,7 +418,10 @@ function renderConversation(container, name) {
           } }));
         } else {
           const own = panel;
-          const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), deps: {
+          // TASK-CIM-002: only the orchestrator conversation offers the attach control.
+          const tools = targetRole() === 'orchestrator' ? browserImageTools() : null;
+          const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), attach: Boolean(tools), deps: {
+            images: tools ? { tools, base64: blobBase64, thumb: (blob) => URL.createObjectURL(blob), release: (url) => URL.revokeObjectURL(url) } : undefined,
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
             // TASK-CST-002: only the orchestrator's composer takes the one-shot prefill, as text.

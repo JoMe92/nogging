@@ -4374,3 +4374,105 @@ test('TASK-CFT-006: `#/` and `#/chat` still open the orchestrator conversation w
     assert.equal(run.calls.filter((path) => path === '/api/v1/sessions').length, 1, 'no extra sessions read');
   } finally { run.restore(); }
 });
+
+// --- TASK-CIM-002: images in the orchestrator composer ----------------------------------------
+
+const fakeBlob = (type, size = 10) => ({ type, size, arrayBuffer: async () => new Uint8Array(size).buffer });
+/** An injected canvas: decode reports the file's own size; encode records the size and type asked for. */
+function imageTools(encoded = []) {
+  return {
+    decode: async (file) => { if (file.broken) throw new Error('cannot decode'); return { width: file.width, height: file.height, source: { file }, alpha: file.alpha }; },
+    encode: async (source, size, type, quality) => { encoded.push({ ...size, type, quality }); return fakeBlob(type); },
+  };
+}
+const change = async (node, files) => { node.files = files; for (const listener of node.listeners.change ?? []) await listener({}); };
+
+test('TASK-CIM-002: the browser scales a 4000 px image to 2048 px and re-encodes it, and an undecodable file is refused in place', async () => {
+  const { prepareImage, scaledSize } = await import('../web/chat-image-prepare.js');
+  const encoded = [];
+  const photo = await prepareImage({ width: 4000, height: 3000 }, imageTools(encoded));
+  assert.equal(photo.ok, true);
+  assert.deepEqual(encoded[0], { width: 2048, height: 1536, type: 'image/jpeg', quality: 0.85 });
+  assert.equal(photo.type, 'image/jpeg');
+  const shot = await prepareImage({ width: 1170, height: 2532, alpha: true }, imageTools(encoded));
+  assert.deepEqual([shot.type, shot.width, shot.height], ['image/png', 946, 2048], 'a transparent screenshot stays PNG');
+  assert.deepEqual(scaledSize(800, 600), { width: 800, height: 600 }, 'a small image is never enlarged');
+  assert.equal((await prepareImage({ broken: true }, imageTools())).ok, false);
+
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
+    randomUUID: () => 'x', fetch: async () => assert.fail('nothing is uploaded before Send'),
+    images: { tools: imageTools(), base64: async () => 'AAAA', thumb: () => 'blob:t' } } });
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ broken: true }]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 0, 'nothing is attached');
+  assert.match(textOf(findAll(flow.node, hasCls('ds-problem'))[0]), new RegExp(message('reply.imageUnreadable').slice(0, 20)));
+});
+
+test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends nothing and keeps draft and thumbnails', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let uploadOk = false;
+  let refuseSend = false;
+  let next = 0;
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
+    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', setTimeout: () => {},
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path === '/api/v1/planner/chat-images') {
+        if (!uploadOk) return { status: 503, json: async () => ({ error: { code: 'images_unavailable', message: 'nope' } }) };
+        next += 1;
+        return { status: 201, json: async () => ({ id: String(next).repeat(32) }) };
+      }
+      if (refuseSend) return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'not running' } }) };
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+    images: { tools: imageTools(), base64: async (blob) => `data-${blob.type}`, thumb: () => 'blob:t' } } });
+  const picker = findAll(flow.node, hasCls('chat-reply-picker'))[0];
+  assert.equal(picker.getAttribute('accept'), 'image/*');
+  await change(picker, [{ width: 4000, height: 3000 }, { width: 500, height: 900, alpha: true }]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 2, 'two thumbnails');
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Schau mal';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-images'], 'the first upload failed: nothing was sent');
+  assert.equal(flow.draft, 'Schau mal', 'the draft stays');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 2, 'the thumbnails stay');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'a compact notice says why');
+
+  // Remove one, then send: one upload per image, then one message carrying the ids in order.
+  posts.length = 0;
+  uploadOk = true;
+  await click(findAll(flow.node, hasCls('chat-reply-thumb-remove'))[1]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1);
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-images', '/api/v1/planner/chat-send/nogg-orchestrator-x']);
+  assert.deepEqual(posts[0].body, { type: 'image/jpeg', data: 'data-image/jpeg' });
+  assert.deepEqual(posts[1].body.images, ['1'.repeat(32)]);
+  assert.equal(posts[1].body.text, 'Schau mal');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 0, 'sent images leave the composer');
+  assert.equal(flow.draft, '');
+  // A send refused after its upload keeps the image, and the retry reuses its id without uploading again.
+  posts.length = 0;
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ width: 10, height: 10 }]);
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = '   ';
+  refuseSend = true;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(posts[1].body.text, '', 'a blank text beside an image is sent as empty');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1, 'the image comes back');
+  refuseSend = false;
+  posts.length = 0;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-send/nogg-orchestrator-x'], 'no second upload');
+  assert.deepEqual(posts[0].body.images, ['2'.repeat(32)]);
+});
+
+test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const deps = { randomUUID: () => 'x', fetch: async () => ({ status: 200, json: async () => ({}) }),
+    images: { tools: imageTools(), base64: async () => '', thumb: () => '' } };
+  const lead = createReplyFlow({ target: 'sf-lead-x', identity: { agent: 'pi', role: 'lead', conversation: 'p' }, deps });
+  assert.equal(findAll(lead.node, hasCls('chat-reply-attach')).length, 0);
+  assert.equal(findAll(lead.node, hasCls('chat-reply-picker')).length, 0);
+  const orchestrator = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps });
+  assert.equal(findAll(orchestrator.node, hasCls('chat-reply-attach')).length, 1);
+});

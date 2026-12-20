@@ -222,6 +222,7 @@ module.exports = {
     // and web/chat-text-rules.js (the shared chat size limit, command prefix and byte count, TASK-AKF-001)
     // and web/session-name.js (the shared session name rule, TASK-AKG-001)
     // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
+    // and chat-images.js with web/chat-image-prepare.js (the orchestrator chat images, TASK-CIM-002)
     // need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and

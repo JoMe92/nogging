@@ -548,6 +548,27 @@ hash, a short device hash, the target, the agent, the outcome, the byte length a
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
+### Attaching images (orchestrator only)
+
+The orchestrator conversation's composer has an attach control (📎); a Planner or Lead conversation
+has none. It opens the phone's picker (camera or library). A message holds at most **four** images.
+The browser decodes each one (a format it cannot decode, such as HEIC on a browser without HEIC, is
+refused in place with a short notice), scales it so the longer side is at most 2048 px and re-encodes
+it as JPEG at quality 0.85, or as PNG when it has transparency; re-encoding drops EXIF and location
+data. Each image shows as a thumbnail with a remove control. Nothing is uploaded before Send.
+
+Send stays one tap. The browser first uploads each image to `POST /api/v1/planner/chat-images`, then
+posts the message once with the returned ids. If an upload fails, nothing is sent, the draft and the
+thumbnails stay, and a compact notice says why. With an image the text may be empty.
+
+The server takes JPEG and PNG only, judged by their magic bytes, at most 6 MiB decoded and 8192 px per
+side, and at most 20 unsent uploads per login session. It strips the remaining metadata and keeps each
+image privately under the Console state (`chat-images/`). No route shows an image back. `nogg ticket
+chat-send` appends one line `[Bild vom Product Owner: <absolute path>]` per image to the text, in order,
+and the orchestrator opens the file with its file tool. Images for any other target
+(`images_not_allowed`) and a message whose image is gone or not a private image file
+(`missing_image`, `bad_image`) are refused whole; nothing is sent.
+
 
 **A prefill never sends.** A Wartet card's "Orchestrator fragen" leaves a one-shot suggestion for the
 orchestrator's composer in this browser's session storage (cleaned like a `#/planner/new?q=` prefill,
