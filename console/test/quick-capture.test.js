@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { OUTCOMES, SHEET_ACTIONS, createQuickCapture, outcomeAllowed, readyAgents, researchLine, restWaits } from '../web/quick-capture.js';
+import { OUTCOMES, SHEET_ACTIONS, createQuickCapture, outcomeAllowed, readPlanningRouting, readyAgents, researchLine, restWaits, routedFor } from '../web/quick-capture.js';
 import { PREFILL_KEY, takePrefill } from '../web/chat-prefill.js';
 import { parseActionBody } from '../server/actions.js';
 
@@ -14,7 +14,8 @@ const memoryStore = () => {
 
 /** A sheet with recorded effects: draft creates, actions, navigations and the stored text. */
 const READY = [{ agent: 'claude', error: null }, { agent: 'codex', error: null }, { agent: 'pi', error: null }];
-function sheetOf({ enrolled = true, agents = READY, ended = { state: 'done', result: { ticket: 'SPEC-n1' } } } = {}) {
+const ALL_ROUTED = [{ agent: 'claude' }, { agent: 'codex' }, { agent: 'pi' }];
+function sheetOf({ enrolled = true, agents = READY, planning = ALL_ROUTED, ended = { state: 'done', result: { ticket: 'SPEC-n1' } } } = {}) {
   const calls = { creates: [], runs: [], went: [], fetches: [], capabilities: 0 };
   const store = memoryStore();
   const drafts = new Map();
@@ -31,6 +32,7 @@ function sheetOf({ enrolled = true, agents = READY, ended = { state: 'done', res
     },
     run: async (request) => { calls.runs.push(request); return typeof ended === 'function' ? ended(request) : ended; },
     capabilities: async () => { calls.capabilities += 1; return agents; },
+    routing: async () => { if (planning instanceof Error) throw planning; return planning; },
     randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
     storage: () => store,
     leave: (text) => { store.setItem(PREFILL_KEY, JSON.stringify({ text, at: Date.now() })); return text; },
@@ -329,4 +331,49 @@ test('SPEC-bsfp2: Idee merken shows a prominent result, and a repeat press says 
   type(sheet, 'Eine andere Idee');
   await tap(weiter(sheet));
   assert.doesNotMatch(textOf(status), /Schon gemerkt/, 'new text is a new draft');
+});
+
+test('the sheet offers only runtimes the planning routing lists at the chosen tier (Decision 1)', async () => {
+  const chipsOf = (sheet) => findAll(sheet.node, (n) => hasClass(n, 'capture-agent')).map((n) => n.getAttribute('data-agent'));
+  const opened = async (planning) => {
+    const s = sheetOf({ planning });
+    await s.sheet.open();
+    await tap(outcome(s.sheet, 'startSession'));
+    return s.sheet;
+  };
+  // All three ready, the routing lists Claude only.
+  const claudeOnly = await opened([{ agent: 'claude' }]);
+  assert.deepEqual(chipsOf(claudeOnly), ['claude']);
+
+  // Tiers: Pi only for complex, Codex for any tier.
+  const tiered = await opened([{ agent: 'pi', tiers: ['complex'] }, { agent: 'codex' }]);
+  assert.deepEqual(chipsOf(tiered), ['codex'], 'standard: pi is not listed');
+  await tap(find(tiered.node, (n) => n.getAttribute('data-tier') === 'complex'));
+  assert.deepEqual(chipsOf(tiered), ['codex', 'pi']);
+  await tap(find(tiered.node, (n) => n.getAttribute('data-agent') === 'pi'));
+  await tap(find(tiered.node, (n) => n.getAttribute('data-tier') === 'routine'));
+  assert.equal(find(tiered.node, (n) => hasClass(n, 'capture-agent') && n.getAttribute('aria-checked') === 'true').getAttribute('data-agent'),
+    'codex', 'a choice the new tier does not list moves to a listed one');
+
+  // Absent or invalid (null), empty, and a failing read: no chip, one line.
+  for (const planning of [null, [], new Error('down')]) {
+    const sheet = await opened(planning);
+    assert.deepEqual(chipsOf(sheet), []);
+    assert.match(textOf(sheet.node), /Für die Planung ist auf dem Host noch keine Laufzeit freigegeben/);
+    type(sheet, 'Text');
+    assert.equal(weiter(sheet).hasAttribute('disabled'), true);
+  }
+  assert.equal(routedFor([{ agent: 'claude', tiers: [] }], 'claude', 'routine'), true);
+  assert.equal(routedFor('x', 'claude', 'routine'), false);
+});
+
+test('readPlanningRouting fails closed', async () => {
+  const answer = (status, body) => async () => ({ status, json: async () => body });
+  const ok = { data: { routing_file: { status: 'present' }, roles: { planning: [{ agent: 'claude' }] } } };
+  assert.deepEqual(await readPlanningRouting(answer(200, ok)), [{ agent: 'claude' }]);
+  assert.equal(await readPlanningRouting(answer(200, { data: { routing_file: { status: 'absent' }, roles: {} } })), null);
+  assert.equal(await readPlanningRouting(answer(200, { data: { routing_file: { status: 'invalid' }, roles: { planning: [{ agent: 'pi' }] } } })), null);
+  assert.equal(await readPlanningRouting(answer(200, { data: { routing_file: { status: 'present' }, roles: { planning: 'x' } } })), null);
+  assert.equal(await readPlanningRouting(answer(500, ok)), null);
+  assert.equal(await readPlanningRouting(async () => { throw new Error('net'); }), null);
 });
