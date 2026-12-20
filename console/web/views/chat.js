@@ -33,7 +33,7 @@ import { readQuestion } from '../worker-answer.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createModelMenu } from '../orchestrator-model.js';
 import { stopSessionButton } from '../chat-session-stop.js';
-import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
+import { STARTING_CODES, chatAccessState, chatRetryable, chatStartingLine, chatStateNotice, needsHttps, rememberChatReturn, sessionStarting } from '../chat-access.js';
 
 // TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
 import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace, createRetryLoop, retryDelay } from '../chat-pace.js';
@@ -381,6 +381,7 @@ function renderConversation(container, name) {
     const above = (node) => body.insertBefore(node, dock);
     const dropPlaceholder = () => { if (body.contains(placeholder)) body.removeChild(placeholder); };
     let errorCard = null;
+    let starting = false;
     const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
     const load = async (busyRetry = true) => {
       try {
@@ -392,6 +393,23 @@ function renderConversation(container, name) {
           retry.after(Math.min(result.retryAfter, 10) * 1000, () => void load(false));
           return;
         }
+        if (result.error && STARTING_CODES.includes(result.code)) {
+          // TASK-HS3-003: one session-list read (shared, so made once) decides the age; a young open
+          // session shows "Sitzung startet …", keeps the composer inactive and reads again by itself.
+          const listed = await readSessions().catch(() => null);
+          if (closed) return;
+          if (sessionStarting(result.code, findSession(listed, name))) {
+            dropPlaceholder();
+            dropCard();
+            say(message('chat.starting'), 'loading');
+            show(chatStartingLine());
+            if (!starting) { clear(dock); dock.append(strip.node, inactiveComposer({ reason: message('chat.starting') })); }
+            starting = true;
+            scheduleRetry(() => void load());
+            return;
+          }
+        }
+        if (starting) { starting = false; clear(dock); dock.append(strip.node, inactiveComposer()); }
         if (result.error) {
           dropPlaceholder();
           say('');
@@ -403,6 +421,7 @@ function renderConversation(container, name) {
           return;
         }
         settled();
+        starting = false;
         show(null);
         dropCard();
         dropPlaceholder();

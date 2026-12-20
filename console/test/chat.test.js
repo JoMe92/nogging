@@ -4759,3 +4759,65 @@ test('TASK-CHF-007: a received and a sent message are followed at once under red
     }
   } finally { globalThis.window = saved; }
 });
+
+// --- TASK-HS3-003: a young session waits for its transcript instead of failing ------------------
+
+test('TASK-HS3-003: a young open session only counts as starting for a missing transcript or identity', async () => {
+  const { sessionStarting, STARTING_WINDOW_MS } = await import('../web/chat-access.js');
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const young = { name: 's', state: 'running', started_at: new Date(now - 60000).toISOString() };
+  for (const code of ['transcript_missing', 'transcript_unavailable', 'pi_identity_unverified']) assert.equal(sessionStarting(code, young, now), true, code);
+  assert.equal(sessionStarting('source_error', young, now), false);
+  assert.equal(sessionStarting('transcript_missing', { ...young, started_at: new Date(now - STARTING_WINDOW_MS).toISOString() }, now), false, 'at 10 minutes');
+  assert.equal(sessionStarting('transcript_missing', { ...young, state: 'ended' }, now), false);
+  assert.equal(sessionStarting('transcript_missing', { name: 's', state: 'running' }, now), false, 'no start time');
+  assert.equal(sessionStarting('transcript_missing', null, now), false);
+});
+
+const leadName = 'nogg-lead-spec-x';
+const leadList = (startedAt) => ({ status: 200, body: { data: { groups: { execution: [{ name: leadName, role: 'lead', agent: 'claude', state: 'running', started_at: startedAt }] } } } });
+const leadSnapshot = { ...chatSnapshot, identity: { session: leadName, agent: 'claude', role: 'lead', conversation: 'c-2' } };
+
+test('TASK-HS3-003: a Claude session with no transcript yet shows "Sitzung startet", retries and opens its composer', async () => {
+  const retries = fakeRetries();
+  let reads = 0;
+  const run = await renderChat(leadName, (path) => {
+    if (path === '/api/v1/sessions') return leadList(new Date(Date.now() - 30000).toISOString());
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    reads += 1;
+    return reads <= 2 ? chatError(503, 'transcript_missing') : chatOk(leadSnapshot);
+  });
+  try {
+    assert.deepEqual(run.states(), ['starting']);
+    assert.match(textOf(run.container), /Sitzung startet …/);
+    assert.equal(findAll(run.container, hasCls('chat-reply-not-running')).length, 1, 'the composer is inactive with the reason');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['starting'], 'still starting, no error notice');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), [], 'the first good read clears the line');
+    assert.doesNotMatch(textOf(run.container), /Sitzung startet/);
+    assert.equal(findAll(run.container, hasCls('chat-reply-not-running')).length, 0);
+    assert.ok(findAll(run.container, (n) => hasCls('chat-reply-text')(n) && !n.hasAttribute('disabled')).length > 0, 'the composer opens');
+    assert.equal(run.calls.filter((p) => p === '/api/v1/sessions').length, 1, 'one list read decides the age');
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-HS3-003: a Pi session whose header is unfinished waits as well', async () => {
+  const retries = fakeRetries();
+  const run = await renderChat(leadName, (path) => (path === '/api/v1/sessions'
+    ? leadList(new Date(Date.now() - 5000).toISOString()) : chatError(503, 'pi_identity_unverified')));
+  try {
+    assert.deepEqual(run.states(), ['starting']);
+    assert.equal(retries.pending, 1);
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-HS3-003: at 10 minutes the old notice applies', async () => {
+  const retries = fakeRetries();
+  const run = await renderChat(leadName, (path) => (path === '/api/v1/sessions'
+    ? leadList(new Date(Date.now() - 10 * 60 * 1000).toISOString()) : chatError(503, 'transcript_missing')));
+  try {
+    assert.deepEqual(run.states(), ['none']);
+    assert.doesNotMatch(textOf(run.container), /Sitzung startet/);
+  } finally { run.restore(); retries.restore(); }
+});
