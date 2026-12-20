@@ -3,7 +3,7 @@
 ## 1. The orchestrator model switch
 
 - [ ] TASK-CHF-001 [standard] [security] [~60 loc: review follow-up below the range] The model switch delays termination signals in its own process during the restart window, and the programs it starts begin with normal signal handling. Tests: medium (a stub program started in the window shows an empty blocked set; a signal in the window ends the run after the restart). Check: `scripts/orchestrator-recovery.test.sh`.
-- [ ] TASK-CHF-002 [standard] [security] [~90 loc: review follow-up below the range] The model switch answers and the choices read carry no nogg error text; a failed restart after a recorded choice gets a fixed notice; every refusal reason is pinned. Tests: small (each refusal reason and the generic one; no restart or table error text in either answer). Check: `console/test/orchestrator-model.test.js`.
+- [x] TASK-CHF-002 [standard] [security] [~90 loc: review follow-up below the range] The model switch answers and the choices read carry no nogg error text; a failed restart after a recorded choice gets a fixed notice; every refusal reason is pinned. Tests: small (each refusal reason and the generic one; no restart or table error text in either answer). Check: `console/test/orchestrator-model.test.js`.
 
 ## 2. Image hygiene
 
