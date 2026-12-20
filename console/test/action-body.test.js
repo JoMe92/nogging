@@ -6,7 +6,10 @@
 // A run of 64 or more equal characters is written `<c*n>`.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { parseActionBody } from '../server/actions.js';
+import * as body from '../server/action-body.js';
+import * as actions from '../server/actions.js';
 
 const expand = (text) => text.replace(/<(.)\*(\d+)>/g, (_, char, count) => char.repeat(Number(count)));
 
@@ -124,4 +127,21 @@ test('parseActionBody keeps every pinned rule, refusal and limit', () => {
     assert.deepEqual(result, JSON.parse(expand(JSON.stringify(expected))), `${name} ${input.slice(0, 120)}`);
   }
   assert.equal(CASES.length, 105);
+});
+
+test('the rules live in action-body.js and actions.js re-exports the identical surface', () => {
+  for (const [name, value] of Object.entries(body)) assert.equal(actions[name], value, name);
+  assert.equal(Object.keys(body).length, 34);
+  assert.equal(Object.keys(actions).length, 42);
+  assert.equal(Object.keys(body.BODY_RULES).length, 14);
+  for (const [name, input, expected] of CASES) {
+    assert.deepEqual(body.parseActionBody(Buffer.from(expand(input)), name), JSON.parse(expand(JSON.stringify(expected))));
+  }
+});
+
+test('action-body.js imports only the automation table and the hidden-character check', () => {
+  const source = readFileSync(new URL('../server/action-body.js', import.meta.url), 'utf8');
+  const imports = [...source.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(imports, ['../web/hidden-chars.js', './automation-rules.js']);
+  assert.doesNotMatch(source, /actions\.js'|node:|process\./);
 });
