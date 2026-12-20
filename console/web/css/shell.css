@@ -128,10 +128,18 @@
   overflow-wrap: anywhere;
 }
 .capture-outcome[aria-checked="true"], .capture-type[aria-checked="true"], .capture-priority[aria-checked="true"],
-.capture-agent[aria-checked="true"], .capture-tier[aria-checked="true"] { font-weight: var(--weight-bold); }
+.capture-agent[aria-checked="true"], .capture-tier[aria-checked="true"] {
+  /* SPEC-bsfp2: a chosen chip is filled, not only bold, so it reads as chosen on a phone. */
+  font-weight: var(--weight-bold);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
 .capture-devices, .capture-link { display: inline-flex; align-items: center; min-height: var(--target); }
 .capture-actions { display: flex; justify-content: flex-end; margin-top: var(--space-3); }
 .capture-status { overflow-wrap: anywhere; }
+.capture-status-done { padding: var(--space-2) var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius); font-weight: var(--weight-bold); }
 
 /* ---- the bottom bar: below 768 px only ---- */
 .app-bottom {
