@@ -6,7 +6,8 @@ import { message } from './messages.js';
 import { cleanHidden } from './hidden-chars.js';
 
 /** A Bead id as the router and `nogg api diff` take it. */
-export const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID } from './bead-id.js';
+export { BEAD_ID };
 const STATUSES = new Set(['added', 'modified', 'deleted', 'renamed']);
 const META = /^(?:diff --git |index |--- |\+\+\+ |new file mode|deleted file mode|old mode|new mode|similarity index|dissimilarity index|rename from|rename to|copy from|copy to|Binary files |\\ )/;
 

@@ -5,6 +5,7 @@
 import { plainText } from './ticket-format.js';
 import { message as t } from './messages.js';
 import { hasControl, hasFormat } from './hidden-chars.js';
+import { BEAD_ID as ID } from './bead-id.js';
 
 export const NOTE_MAX_BYTES = 4096;
 /** Accept shows at these stages; reject only at `review`. */
@@ -15,7 +16,6 @@ export const NOT_SIGNED = t('tkrev.notSigned');
 
 const VERDICTS = Object.freeze({ accepted: t('tkrev.accepted'), rejected: t('tkrev.rejected') });
 const BY = Object.freeze({ console: t('tkrev.byConsole'), operator: t('tkrev.byOperator') });
-const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const bytes = (text) => new TextEncoder().encode(text).length;

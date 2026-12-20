@@ -4,10 +4,10 @@
 import { planComparison } from './ticket-release.js';
 import { message } from './messages.js';
 import { cleanHidden } from './hidden-chars.js';
+import { BEAD_ID } from './bead-id.js';
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const safeText = (value, max = 500) => typeof value === 'string' ? cleanHidden(value, { replace: ' ' }).slice(0, max) : '';
-const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 /** Reviewable board tickets, capped to keep detail reads bounded and stable. */
 export function reviewCandidates(tickets, limit = 20) {

@@ -14,6 +14,7 @@ import { rejectConfirmation, reviewProgress } from './ticket-review.js';
 import { confirmationText } from './actions.js';
 import { createKeys } from './ticket-create.js';
 import { message as t } from './messages.js';
+import { BEAD_ID as ID } from './bead-id.js';
 
 /** The stage at which the send-back controls stay on the ticket. */
 export const SENDBACK_STAGE = 'rejected';
@@ -23,7 +24,6 @@ export const DESTINATIONS = Object.freeze([
   Object.freeze({ value: 'leads', label: t('sendBack.leads'), toward: t('sendBack.towardLeads'), action: 'ticket.rework' }),
   Object.freeze({ value: 'later', label: t('sendBack.later'), toward: '', action: null }),
 ]);
-const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const asObject = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
