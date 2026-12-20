@@ -75,7 +75,10 @@ test('chat.js re-exports the identical functions', () => {
   for (const name of ['chatEligible', 'chatChoices', 'chatHref', 'replyAllowed']) assert.equal(chat[name], choices[name], name);
 });
 
-test('chat-choices.js imports no other file and touches no DOM', () => {
-  const text = readFileSync(join(CONSOLE_DIR, 'web', 'chat-choices.js'), 'utf8');
+test('chat-choices.js imports only chat-routes.js and touches no DOM', () => {
+  const src = readFileSync(join(CONSOLE_DIR, 'web', 'chat-choices.js'), 'utf8');
+  const imports = src.match(/^import .*$/gm) ?? [];
+  assert.deepEqual(imports, ["import { chatPageHash } from './chat-routes.js';"]);
+  const text = src.replace(/^import .*$/gm, '');
   assert.doesNotMatch(text, /\bimport\b|\brequire\(|\bdocument\b|\bwindow\b|innerHTML/);
 });
