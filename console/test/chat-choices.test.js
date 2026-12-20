@@ -3,9 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findAll } from './helpers/fake-dom.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
+import * as choices from '../web/chat-choices.js';
 import * as chat from '../web/chat.js';
 
-const { chatEligible, chatChoices, chatHref, replyAllowed } = chat;
+const { chatEligible, chatChoices, chatHref, replyAllowed } = choices;
 
 test('chatEligible: supported runtimes and roles, default claude and lead', () => {
   for (const harness of ['claude', 'codex', 'pi']) {
@@ -65,4 +69,13 @@ test('the ticket agent link builds the same href for a name needing encoding', a
   const holder = agentLink(ticket, live);
   const hrefs = findAll(holder, (node) => node.tag === 'a').map((node) => node.getAttribute('href'));
   assert.deepEqual(hrefs, ['#/chat/a%20b%2Fc']);
+});
+
+test('chat.js re-exports the identical functions', () => {
+  for (const name of ['chatEligible', 'chatChoices', 'chatHref', 'replyAllowed']) assert.equal(chat[name], choices[name], name);
+});
+
+test('chat-choices.js imports no other file and touches no DOM', () => {
+  const text = readFileSync(join(CONSOLE_DIR, 'web', 'chat-choices.js'), 'utf8');
+  assert.doesNotMatch(text, /\bimport\b|\brequire\(|\bdocument\b|\bwindow\b|innerHTML/);
 });
