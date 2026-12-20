@@ -42,3 +42,11 @@ test('the view and the landing build no chat read address by hand', () => {
     assert.doesNotMatch(text, /'\/api\/v1\/chat\/' \+/);
   }
 });
+
+test('the page address and the send path are built only through chat-routes', () => {
+  for (const file of ['web/chat-choices.js', 'web/chat-landing.js', 'web/chat-reply.js']) {
+    const text = readFileSync(join(CONSOLE_DIR, file), 'utf8');
+    assert.match(text, /from '\.\/chat-routes\.js'/);
+    assert.doesNotMatch(text, /'#\/chat\/' \+|'\/api\/v1\/planner\/chat-send\/' \+/);
+  }
+});

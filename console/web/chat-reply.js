@@ -30,6 +30,7 @@ import { el, clear } from './dom.js';
 import { button, notice, textarea } from './components.js';
 import { message as msg } from './messages.js';
 import { createDictateControl } from './chat-voice.js';
+import { chatSendPath } from './chat-routes.js';
 
 export const REPLY_MAX_BYTES = 4096;
 /** The byte counter shows only from this many bytes on (TASK-CPX-001). */
@@ -272,7 +273,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
       }
       let answer;
       try {
-        const reply = await post('/api/v1/planner/chat-send/' + encodeURIComponent(target), {
+        const reply = await post(chatSendPath(target), {
           idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
         }, got);
         answer = reply.body;
