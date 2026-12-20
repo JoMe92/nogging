@@ -138,6 +138,7 @@
     "console/server/capped-run.js",
     "console/server/action-body.js",
     "console/web/session-name.js",
+    "console/web/orchestrator-model.js",
     "console/server/body-doc.js",
     "console/server/nogg-planner.js",
     "console/web/chat-pending.js",

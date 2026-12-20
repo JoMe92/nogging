@@ -10000,8 +10000,11 @@ def _session_launch(role, bead, cwd, read_only, owner,
     if routed:
         tier_selection = routed["tier_selection"]
     else:
+        # The orchestrator's tier is the canonical state's choice, resolved at every launch: an
+        # exact resume takes the PO's new choice (console-chat-images-and-model-switch Decision 2).
         tier_selection = resolve_launch_tier(
-            tier, agent, resume, pi_fixed=pi_fixed_provider(model) if agent == "pi" else None
+            tier, agent, None if is_orchestrator else resume,
+            pi_fixed=pi_fixed_provider(model) if agent == "pi" else None
         ) if tier is not None else None
     # Complexity is snapshotted for usage attribution only; it never selects a
     # model. A disagreement with the tier refuses before any side effect.
@@ -16001,10 +16004,11 @@ def orchestrator_run(force=False):
         else:
             session_reap()
             print(f"orchestrator: {decision.reason}")
+            tier = orchestrator_selection_module().saved_tier(orchestrator_saved_state()[0])
             session_launch("orchestrator", None, workdir, False, None,
                            profile="orchestrator", prompt="orchestrator", agent=selection.agent,
                            resume=decision.conversation_id if decision.action == "resume" else None,
-                           control=selection.control)
+                           control=selection.control, tier=tier)
         warning = tmux_sandboxed_warning()
         if warning:
             print(f"WARN: {warning}")
@@ -16194,7 +16198,9 @@ def orchestrator_stop():
     _systemctl("disable", unit)
     terminate_orchestrator_session("stopped by operator")
     print(f"orchestrator: stopped and disabled ({unit}); each selection's checkpoint is kept")
-def orchestrator_restart(supervisor_only=False):
+def orchestrator_restart(supervisor_only=False, before_stop=None):
+    """`before_stop`, when given, runs after every check and right before the stop: a model
+    switch records its choice there, so a refusal leaves it unrecorded."""
     if is_inside_orchestrator_session():
         raise RuntimeError("refusing to restart orchestrator from within its own session "
                            "(terminating the session would abort before restart completes); "
@@ -16234,6 +16240,8 @@ def orchestrator_restart(supervisor_only=False):
     if decision.action == "refuse":
         raise RuntimeError(f"orchestrator restart: {decision.reason}; the running orchestrator "
                            f"was not stopped")
+    if before_stop:
+        before_stop(decision)
     _systemctl("stop", unit)
     terminate_orchestrator_session("restarted by operator")
     res = _systemctl("start", unit)
@@ -16241,8 +16249,181 @@ def orchestrator_restart(supervisor_only=False):
         raise RuntimeError(f"systemctl --user start {unit} failed: "
                            f"{res.stderr.strip() or res.stdout.strip()}")
     print(f"orchestrator: restarted ({unit})")
+# --- the orchestrator's model choice ---------------------------------------
+# console-chat-images-and-model-switch design Decision 2. The choices are `default` and
+# the tier rows `nogg models` resolves for the selected orchestrator agent; the choice
+# lives only in the canonical state's selection. Nothing here writes the model table,
+# config.json or the routing file, and nothing reads the routing file.
+def orchestrator_model_rows(agent):
+    """Each tier's resolved row for `agent` (None for a tier without one)."""
+    table = load_model_selection()
+    overrides = CFG.get("tier_overrides", {})
+    errors = tier_overrides_errors(overrides) or tier_override_order_errors(table, overrides)
+    if errors:
+        raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  " + "\n  ".join(errors)
+                           + "\nfix the project overrides; nothing was changed")
+    rows = {}
+    for tier in MODEL_SELECTION_TIERS:
+        try:
+            rows[tier] = model_selection_entry(table, agent, tier, overrides)
+        except RuntimeError:
+            rows[tier] = None
+    return rows
+def orchestrator_model_document():
+    """The current choice, its model and effort, and the allowed choices. Read-only."""
+    module = orchestrator_selection_module()
+    state, _saved = orchestrator_saved_state()
+    selection = module.saved_selection(state) or module.LEGACY
+    current = module.saved_tier(state) or module.DEFAULT_CHOICE
+    try:
+        rows, rows_error = orchestrator_model_rows(selection.agent), None
+    except RuntimeError as exc:
+        # The table or the overrides do not resolve: `default` stays choosable.
+        rows, rows_error = {}, str(exc).splitlines()[0][:300]
+    choices = module.model_choices(rows)
+    chosen = next((item for item in choices if item["choice"] == current), None)
+    live = orchestrator_live_session()
+    rec = live[1] if live else {}
+    model = (chosen or {}).get("model") or rec.get("requested_model")
+    effort = (chosen or {}).get("effort") or rec.get("reasoning_effort")
+    saved = (state or {}).get("selection") or {}
+    return {"schema_version": 1, "agent": selection.agent, "control": selection.control,
+            "current": current, "model": model, "effort": effort, "live": bool(live),
+            "changed_at": saved.get("changed_at"), "via": saved.get("via"), "choices": choices,
+            "rows_error": rows_error}
+def _orchestrator_model_log(rec_path, event):
+    """Append one `model_choice` line to the orchestrator's session log."""
+    log = log_path_of(rec_path)
+    if not log.parent.is_dir():
+        return
+    with log.open("a") as fh:
+        fh.write(f"# nogg {json.dumps(event, sort_keys=True)}\n")
+def orchestrator_model_set(choice, via="operator"):
+    """Record the PO's model choice and, when the orchestrator is live, apply it through
+    the restart and exact-resume path. A refusal changes nothing; one switch runs at a
+    time. Returns the outcome: `already`, `recorded` or `applied` (a restart that fails
+    after the choice was recorded answers `recorded` with its `restart_error`)."""
+    with _orchestrator_start_lock():
+        return _orchestrator_model_set(choice, via)
+def _orchestrator_model_set(choice, via):
+    module, recovery = orchestrator_selection_module(), orchestrator_recovery_module()
+    doc = orchestrator_model_document()
+    try:
+        module.check_choice(choice, doc["choices"])
+    except module.Refused as exc:
+        raise RuntimeError(str(exc)) from None
+    state, _saved = orchestrator_saved_state()
+    selection = module.saved_selection(state) or module.LEGACY
+    live = orchestrator_live_session()
+    rec_path = orchestrator_sessions_dir() / f"{orchestrator_session_name()}.json"
+    def facts_now(rec):
+        exact = recovery.exact_resume_verified(selection) and (rec.get("control") or "native") != "happier"
+        if exact:
+            exact = orchestrator_resume_decision(selection).action == "resume"
+        return module.SwitchFacts(
+            live=True, control=rec.get("control") or selection.control, exact_resume=exact,
+            unreconciled_stop=orchestrator_unreconciled_stop(),
+            turn_active=classify_session(rec, tmux_sessions())[0] == "working")
+    facts = module.SwitchFacts(live=False)
+    if live:
+        rec_path, rec = live
+        if is_inside_orchestrator_session():
+            raise RuntimeError("refusing a model switch from within the orchestrator's own session: its "
+                               "restart would end this turn. Run it from an external shell or the "
+                               "Console; nothing was changed")
+        facts = facts_now(rec)
+    try:
+        decision = module.switch_decision(doc["current"], choice, facts)
+    except module.Refused as exc:
+        raise RuntimeError(f"orchestrator model: {exc}") from None
+    row = lambda name: next(({"tier": c["tier"], "model": c["model"], "effort": c["effort"]}
+                             for c in doc["choices"] if c["choice"] == name), None)
+    old = row(doc["current"]) or {"tier": None, "model": doc["model"], "effort": doc["effort"]}
+    result = {"schema_version": 1, "from": doc["current"], "to": choice, "agent": selection.agent,
+              "model": row(choice)["model"], "effort": row(choice)["effort"]}
+    if decision == "already":
+        return {**result, "outcome": "already"}
+    tier = None if choice == module.DEFAULT_CHOICE else choice
+    path = orchestrator_state_path()
+    def log(applied, error=None):
+        _orchestrator_model_log(rec_path, {"event": "model_choice", "at": now(), "via": via, "applied": applied,
+                                           "old": old, "new": row(choice),
+                                           **({"restart_error": error} if error else {})})
+    recorded = []
+    def record(_decision=None):
+        latest, _ = orchestrator_saved_state()
+        if module.saved_tier(latest) != module.saved_tier(state):
+            raise RuntimeError("the orchestrator model choice changed during this switch; nothing "
+                               "was changed: try again")
+        if decision == "apply":
+            # Checked again right before the stop: a turn may have started meanwhile.
+            current = orchestrator_live_session()
+            if not current:
+                raise RuntimeError("the orchestrator stopped during this switch; nothing was changed: try again")
+            try:
+                module.switch_decision(doc["current"], choice, facts_now(current[1]))
+            except module.Refused as exc:
+                raise RuntimeError(f"orchestrator model: {exc}") from None
+        module.write_state(path, module.with_tier(latest, tier, now(), via))
+        recorded.append(True)
+    if decision == "record":
+        record()
+        log(False)
+        return {**result, "outcome": "recorded"}
+    # The stop-to-start window is not cut short by SIGTERM or SIGINT: they wait until it ends.
+    held = {signal.SIGTERM, signal.SIGINT}
+    signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    try:
+        try:
+            orchestrator_restart(before_stop=record)
+        except RuntimeError as exc:
+            if not recorded:
+                raise
+            # The choice is recorded; the restart failed after the stop: start the service once more.
+            message = str(exc)[:300]
+            started = _systemctl("start", orchestrator_unit()).returncode == 0
+            log(False, message)
+            return {**result, "outcome": "recorded" if started else "recorded_not_running",
+                    "restart_error": message}
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
+    log(True)
+    return {**result, "outcome": "applied"}
+def orchestrator_model(as_json=False, choice=None):
+    if choice is not None:
+        result = orchestrator_model_set(choice, "operator")
+        if as_json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return
+        shown = f"{result['to']}" + (f" ({result['model']}" + (f" · {result['effort']}" if result["effort"] else "")
+                                       + ")" if result["model"] else "")
+        if result.get("restart_error"):
+            print(f"WARN: the restart failed: {result['restart_error']}", file=sys.stderr)
+        print({"already": f"orchestrator model: already {shown}; nothing restarted",
+               "recorded": f"orchestrator model: recorded {shown}; it applies at the next start",
+               "recorded_not_running": f"orchestrator model: recorded {shown}, but the orchestrator is stopped; "
+                                       f"start it with ./scripts/nogg orchestrator run (or orchestrator start)",
+               "applied": f"orchestrator model: switched to {shown}; restarted into the same conversation"}
+              [result["outcome"]])
+        return
+    doc = orchestrator_model_document()
+    if as_json:
+        print(json.dumps(doc, indent=2, sort_keys=True))
+        return
+    print(f"orchestrator model ({doc['agent']}/{doc['control']}): {doc['current']}"
+          + (f" - {doc['model']}" if doc["model"] else "") + (f" · {doc['effort']}" if doc["effort"] else ""))
+    for item in doc["choices"]:
+        mark = "*" if item["choice"] == doc["current"] else " "
+        if item["tier"] is None:
+            print(f"  {mark} default   the runtime's own default")
+            continue
+        effort = f" effort={item['effort']}" if item["effort"] else ""
+        if item["effort_source"] == "project":
+            effort += " (project)"
+        print(f"  {mark} {item['choice']:<9} model={item['model']}{effort}")
 def orchestrator_cmd(args):
     if args.orchestrator_command == "run": orchestrator_run(args.force)
+    elif args.orchestrator_command == "model": orchestrator_model(args.json, args.set)
     elif args.orchestrator_command == "start": orchestrator_start(args.agent, args.control)
     elif args.orchestrator_command == "status": orchestrator_status(args.json)
     elif args.orchestrator_command == "stop": orchestrator_stop()
@@ -17313,6 +17494,9 @@ def main():
     tchat = ticket_sub.add_parser("chat-send", help="deliver one confirmed Console message, read from standard "
                                   "input, to the recorded orchestrator, Planner or Lead (a Console grant only)")
     tchat.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tomodel = ticket_sub.add_parser("orchestrator-model", help="switch the orchestrator's model to the choice a "
+                                    "Console grant holds (a Console grant only)")
+    tomodel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     ttransfer = ticket_sub.add_parser("transfer", help="hand one confirmed Prepare brief to the formal planner as one "
                                       "human ticket (the operator or a Console grant)")
     ttransfer.add_argument("--receipt", default=None, help="the transfer receipt (32 hex characters)")
@@ -17414,6 +17598,10 @@ def main():
     orcsub.add_parser("status").add_argument("--json", action="store_true",
         help="print the versioned status document (schemas/orchestrator-status/v1)")
     orcsub.add_parser("stop")
+    omodel = orcsub.add_parser("model", help="show or set the orchestrator's model tier")
+    omodel.add_argument("--json", action="store_true")
+    omodel.add_argument("--set", metavar="CHOICE",
+                        help="default, or a tier the selected agent's table rows offer")
     ores = orcsub.add_parser("restart")
     ores.add_argument("--supervisor-only", action="store_true",
                       help="restart only the systemd supervisor without terminating the tmux session")
@@ -17568,7 +17756,8 @@ def main():
     args = p.parse_args(argv)
     if args.command == "api" and args.verb not in ("version", "caller", "sessions", "watch", "session", "output", "chat", "chat-unread", "routing", "capabilities",
                                                   "tickets", "ticket", "roadmap", "evidence", "attention", "delivery", "discoveries", "usage", "loops", "release",
-                                                  "graph", "health", "question", "insights", "work-record", "plan", "diff"):
+                                                  "graph", "health", "question", "insights", "work-record", "plan", "diff",
+                                                  "orchestrator-model"):
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)

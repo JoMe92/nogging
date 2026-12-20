@@ -253,6 +253,8 @@ def console_ticket_command(h, args):
             data = h.console_ticket_intervene(api, args, claimed.get("doc"), now_fn)
         elif args.verb == "chat-send":
             data = h.console_ticket_chat_send(args, claimed.get("doc"), now_fn)
+        elif args.verb == "orchestrator-model":
+            data = console_ticket_orchestrator_model(h, claimed.get("doc"))
         elif args.verb == "transfer":
             data = console_ticket_transfer(h, api, args, claimed.get("doc"), via, now_fn)
         else:
@@ -264,6 +266,30 @@ def console_ticket_command(h, args):
         message = signals.clean_excerpt(str(exc), h.redact, limit=300) or f"nogg ticket {args.verb} failed"
         return answer(error={"code": "source_error", "message": message})
     return answer(data)
+
+
+def console_ticket_orchestrator_model(h, grant):
+    """`nogg ticket orchestrator-model --grant <id>` (console-chat-images-and-model-switch
+    Decision 2): the PO's confirmed model choice for the orchestrator, from the Console grant
+    only. The choice is recorded and applied as `nogg orchestrator model --set` does, with
+    `via: console`; a refusal changes nothing. What the restart prints goes to standard error,
+    so the envelope stays the only standard output."""
+    import contextlib
+    import sys
+    import console_ticket_grants as grants
+    if not isinstance(grant, dict):
+        raise grants.GateRefused("not_allowed", "the orchestrator model is switched from the Console with a grant; "
+                                 "at the terminal run `nogg orchestrator model --set <choice>`")
+    params = grant.get("params") or {}
+    if params.get("confirmed") is not True:
+        raise grants.GateRefused("not_confirmed", "a model switch needs the owner's confirmation; nothing was changed")
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            return h.orchestrator_model_set(params.get("choice"), via="console")
+    except RuntimeError as exc:
+        import session_signals as signals
+        raise grants.GateRefused("model_refused", signals.clean_excerpt(str(exc), h.redact, limit=400)
+                                 or "the model switch was refused; nothing was changed") from None
 
 
 def _ticket_actor(h, via):

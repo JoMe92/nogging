@@ -1201,7 +1201,15 @@ first read is open); the full connection sentence, such as "Checking for new
 messages every three seconds", is announced to a screen reader but not shown.
 The title opens the conversation switcher sheet. Everything else is in the overflow menu (**⋯**):
 **Jump to start**, the **Session details** link and, while a Lead or
-a planner runs, the **Running now** list. Notices that need you (login,
+a planner runs, the **Running now** list. In the orchestrator
+conversation the menu also shows **Modell: <name> · <effort>**, read when the menu
+opens. It opens a small sheet with the allowed choices of `nogg orchestrator
+model` (the runtime's default and the tier rows of the orchestrator's agent);
+picking one asks for one confirmation, then switches once from an enrolled device.
+The orchestrator restarts into the same conversation, and the chat shows its usual
+"not running" state until it is back. A refusal (a turn in progress, Happier
+control, an unverified resume) is a compact notice naming the reason. Other
+conversations have no model entry. Notices that need you (login,
 offline, HTTPS) still appear below the header while they apply. There is no
 first/latest summary card and no repeated explanation above the messages.
 

@@ -565,7 +565,8 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
         if not loaded:
             loaded.append([rec for _, rec in h.session_records(h.canonical_sessions_dir())])
         return loaded[0]
-    records = all_records if verb in ("version", "graph", "discoveries", "chat", "chat-unread") else all_records()
+    records = all_records if verb in ("version", "graph", "discoveries", "chat", "chat-unread",
+                                      "orchestrator-model") else all_records()
     if verb == "version":
         data = api.version_data(str(h.ORCHESTRATOR_HOME.resolve()),
                                 str((h.ORCHESTRATOR_HOME / ".nogging/state/console").resolve()),
@@ -661,6 +662,16 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
             print(json.dumps(api.envelope(error={"code": refused.code,
                                                  "message": messages.get(refused.code, "the conversation is unavailable")},
                                           now=now_fn), ensure_ascii=False))
+            return 1
+    elif verb == "orchestrator-model":
+        # The orchestrator's current model choice and its allowed choices (console-chat-images-and-
+        # model-switch Decision 2). Read-only: nothing here restarts or records anything.
+        try:
+            data = h.orchestrator_model_document()
+        except RuntimeError as exc:
+            message = signals.clean_excerpt(str(exc), h.redact, limit=300) or "the orchestrator model cannot be read"
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": message}, now=now_fn),
+                             ensure_ascii=False))
             return 1
     elif verb == "chat-unread":
         import console_api_chat as chat

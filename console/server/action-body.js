@@ -44,6 +44,10 @@ export const ANSWER_KINDS = Object.freeze(['option', 'free']);
 export const ANSWER_LIMITS = Object.freeze({ textBytes: 4096, options: 4 });
 export { SESSION_NAME };
 export const INSTANCE_ID = /^[0-9a-f]{16}$/;
+/** The per-ticket key of an orchestrator model switch (console-chat-images-and-model-switch Decision 2). */
+export const ORCHESTRATOR_SLOT = 'orchestrator';
+/** The orchestrator model choices a switch may name: the runtime's default or a tier; never a model name. */
+export const MODEL_CHOICES = Object.freeze(['default', 'routine', 'standard', 'complex']);
 export const OBSERVATION_ID = /^[0-9a-f]{24}$/;
 /**
  * A model name as nogg's tier_overrides rule takes it (or `table`): a letter or digit, then letters,
@@ -195,6 +199,17 @@ export const BODY_RULES = Object.freeze({
       confirmed: (v) => v === true,
       text: (v) => typeof v === 'string' && v.trim() !== '' && Buffer.byteLength(v, 'utf8') <= 2048,
       worktree: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v),
+    },
+  },
+  // The PO's orchestrator model choice: a tier or `default`, and the explicit confirmation. nogg checks the
+  // choice against the allowed tier rows of the orchestrator's agent and refuses anything else.
+  'orchestrator.model': {
+    ticket: false,
+    slot: ORCHESTRATOR_SLOT,
+    required: ['choice', 'confirmed'],
+    fields: {
+      choice: (v) => MODEL_CHOICES.includes(v),
+      confirmed: (v) => v === true,
     },
   },
   'ticket.reject': {
