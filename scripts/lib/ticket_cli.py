@@ -406,6 +406,25 @@ def _started_receipts(h):
     return directory, ss.read_receipts(directory, store.read)
 
 
+def _planning_ready(h, agent, tier):
+    """Whether the routing file lists this runtime for the planning role (and, where its entry names
+    tiers, this tier), and the runtime's capability answer derives. Fails closed: no routing file, an
+    unlisted runtime or any error is not ready, so a hand-posted runtime never launches off-list."""
+    import agent_routing
+    try:
+        entries = h.launch_routing_lists().get("planning") or []
+        pinned = agent_routing.pin_entry(entries, agent)
+        if pinned is None:
+            return False
+        tiers = pinned[1].get("tiers")
+        if isinstance(tiers, list) and tier not in tiers:
+            return False
+        h.capability_answer(agent, None)
+    except Exception:
+        return False
+    return True
+
+
 def _deliver_first_message(h, name, text):
     """The text as the session's first message, through the kickoff's readiness wait and the serialized
     `session send` delivery a chat-send uses, in this process: never on a command line."""
@@ -465,6 +484,7 @@ def console_ticket_session_start(h, grant, now_fn, stdin=None):
                 alive, unknown = alive | more_alive, unknown | more_unknown
             console = h.CFG.get("console")
             facts = ss.StartFacts(receipts=receipts, live=live, session_of=by_planning.get,
+                                  ready=lambda agent, tier: _planning_ready(h, agent, tier),
                                   console_config=console if isinstance(console, dict) else {}, now=now_fn())
             def launch(argv):
                 result = _ticket_nogg_call(h, argv, SESSION_START_LAUNCH_TIMEOUT)
@@ -533,9 +553,8 @@ def console_ticket_session_stop(h, api, grant, now_fn):
                                expected_instance=intervention.instance_of(record))
         except h.SessionStopRefusedBeforeEffect:
             raise ss.Refused("stale", "the session changed before the stop; nothing was stopped") from None
-        except Exception as exc:
-            message = signals.clean_excerpt(str(exc), h.redact, limit=300) or "nogg session stop failed"
-            raise ss.Refused("stop_failed", message) from None
+        except Exception:
+            raise ss.Refused("stop_failed", "the stop did not finish; check the session list") from None
         return {"session": name, "result": "stopped", "worktree": "kept"}
     except store.StoreError as exc:
         raise grants.GateRefused("source_error", str(exc)) from None

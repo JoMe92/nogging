@@ -50,6 +50,7 @@ KEY = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 INSTANCE = re.compile(r"^[0-9T:.+\-Z]{1,50}\Z")
 # `nogg session launch` exits with EX_TEMPFAIL when the usage gate refuses admission.
 USAGE_DENIED_EXIT = 75
+RESET = re.compile(r"\breset[s]?\b[^0-9]{0,20}(\d{4}-\d{2}-\d{2}[T ][0-9:]{5,8}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)")
 LAUNCHED = re.compile(r"^launched (\S+)\s*$", re.MULTILINE)
 EXCERPT_LIMIT = 300
 LIVE_STATES = frozenset({"starting", "running", "idle"})
@@ -222,6 +223,8 @@ class StartFacts:
     console_config: dict[str, Any] = field(default_factory=dict)
     # The recorded session of a planning id, for a pending or uncertain receipt that names none.
     session_of: Callable[[str], str | None] = lambda planning_id: None
+    # Whether the runtime is listed and ready for the planning role at this tier (fails closed).
+    ready: Callable[[str, str], bool] = lambda agent, tier: False
     now: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -232,10 +235,6 @@ class StartEffects:
     write: Callable[[dict[str, Any]], None]
     remove: Callable[[], None]
     token: Callable[[], str]
-
-
-def _excerpt(output: str, redact: Callable[[str], str]) -> str:
-    return " ".join(redact(output or "").split())[-EXCERPT_LIMIT:]
 
 
 def live_started(receipts: list[dict[str, Any]], live: Callable[[str], bool],
@@ -260,6 +259,9 @@ def start_session(fields: dict[str, Any], facts: StartFacts, effects: StartEffec
                   redact: Callable[[str], str] = lambda s: s, owner: Any = None) -> dict[str, Any]:
     """Start one Planner session and deliver its first message; returns the `data` document or raises
     Refused. The caller holds the start lock and has found no receipt for the key."""
+    if not facts.ready(fields["agent"], fields["tier"]):
+        raise Refused("agent_not_ready", "this runtime is not listed or not ready for a planning session here; "
+                      "nothing was started")
     cap = max_chat_sessions_of(facts.console_config)
     running = live_started(facts.receipts, facts.live, facts.session_of)
     if len(running) >= cap:
@@ -276,16 +278,17 @@ def start_session(fields: dict[str, Any], facts: StartFacts, effects: StartEffec
     launched = effects.launch(launch_arguments(planning_id, description, fields["agent"], fields["tier"]))
     found = LAUNCHED.search(launched.output or "")
     if launched.code == USAGE_DENIED_EXIT:
+        # The usage gate refuses before anything starts: the key is free again.
         effects.remove()
-        raise Refused("usage_denied", _excerpt(launched.output, redact) or "the usage gate refused the launch")
+        reset = RESET.search(launched.output or "")
+        raise Refused("usage_denied", "the usage gate refused the launch for now; nothing was started",
+                      **({"reset": reset.group(1)} if reset else {}))
     if launched.code != 0 or found is None:
-        if launched.code == 124 or (launched.code == 0 and found is None):
-            # It may have started one: the receipt stays, so the key never launches again.
-            effects.write(_receipt(fields, "uncertain", at, planning_id=planning_id))
-            raise Refused("launch_uncertain", "the launch did not confirm a session; nothing more is started "
-                          "for this request. Check the session list", planning_id=planning_id)
-        effects.remove()
-        raise Refused("launch_failed", _excerpt(launched.output, redact) or "nogg session launch failed")
+        # Any other failure may have started a session: the receipt stays uncertain, so the key never
+        # launches again and the cap counts it once its planning id names a live record.
+        effects.write(_receipt(fields, "uncertain", at, planning_id=planning_id))
+        raise Refused("launch_uncertain", "the launch did not confirm a session; nothing more is started "
+                      "for this request. Check the session list", planning_id=planning_id)
     name = found.group(1)
     effects.write(_receipt(fields, "launched", at, planning_id=planning_id, session=name, first_message="pending"))
     try:

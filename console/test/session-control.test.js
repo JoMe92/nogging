@@ -42,12 +42,14 @@ function project() {
   return { root, stateDir };
 }
 
-function fakeNogg(stateDir, calls, fail = null) {
+function fakeNogg(stateDir, calls, fail = null, control = {}) {
   return {
     ticket: async (verb, args, options = {}) => {
       const grant = JSON.parse(readFileSync(join(stateDir, GRANTS_DIR, `${args[args.length - 1]}.json`), 'utf8'));
       calls.push({ verb, args, grant, stdin: options.stdinText });
-      if (fail) throw Object.assign(new Error(fail.message ?? 'refused'), fail);
+      if (control.hold) await control.hold;
+      const failure = control.fail ?? fail;
+      if (failure) throw Object.assign(new Error(failure.message ?? 'refused'), failure);
       if (verb === 'session-start') {
         return { session: SESSION, planning_id: 'console-0a1b2c3d', agent: grant.params.agent, tier: grant.params.tier,
           outcome: 'launched', first_message: 'sent', launched: [SESSION] };
@@ -114,22 +116,27 @@ test('the session-control route sits before the planner route and matches only i
 
 // --- medium: a real server ---------------------------------------------------------------------
 
+const READY = { data: { agents: [{ agent: 'claude', error: null }, { agent: 'codex', error: null },
+  { agent: 'pi', error: { code: 'profile', message: 'no profile' } }] }, error: null };
+
 async function startConsole() {
   const where = project();
   const calls = [];
+  const control = {};
   const sessionCheck = {
     check: (req) => (req.headers['x-test-session']
       ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
       : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
   };
   const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET },
-    nogg: fakeNogg(where.stateDir, calls), now: () => NOW };
+    nogg: fakeNogg(where.stateDir, calls, null, control), now: () => NOW,
+    capabilitiesSource: { current: async () => READY, snapshot: () => READY } };
   const server = createConsoleServer({
     address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [sessionControlRoute, actionsRoute, plannerRoute], deps,
   });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
-  return { ...where, port, calls };
+  return { ...where, port, calls, control };
 }
 
 function browser(port, session = 'sess-1') {
@@ -206,4 +213,49 @@ test('both actions need login, enrolled device, CSRF, Origin and confirmed, and 
   } };
   walk(where.stateDir);
   for (const text of stored) assert.ok(!text.includes(SENTINEL), 'the text is in no stored record');
+});
+
+test('the start handler shows fixed messages, never the text nogg printed', async () => {
+  const { stateDir } = project();
+  for (const code of ['launch_uncertain', 'source_error', 'usage_denied']) {
+    const handler = sessionStartHandler({ stateDir, nogg: fakeNogg(stateDir, [], { code, message: 'failed at /home/jome/.nogging/x' }) });
+    const outcome = await handler({ params: { agent: 'claude', tier: 'standard', text: 'x' }, key: KEY, actionId: 'a'.repeat(32), sessionHash: 'b'.repeat(16) });
+    assert.ok(!outcome.message.includes('/home'), code);
+  }
+  const stop = sessionStopHandler({ stateDir, nogg: fakeNogg(stateDir, [], { code: 'stop_failed', message: 'at /home/jome/x' }) });
+  const stopped = await stop({ params: { session: SESSION, instance: STARTED, confirmed: true }, actionId: 'a'.repeat(32), sessionHash: 'b'.repeat(16) });
+  assert.ok(!stopped.message.includes('/home'));
+});
+
+test('route: an unready agent, busy, cap_reached, ticket_busy and audit_unavailable', async () => {
+  const where = await startConsole();
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  // pi is listed with an error in the capabilities read: refused before any grant, nothing reaches nogg.
+  const unready = await b.post(START, startBody({ agent: 'pi' }));
+  assert.deepEqual([unready.status, unready.body.error.code], [409, 'agent_not_ready']);
+  assert.equal(where.calls.length, 0);
+  for (const code of ['busy', 'cap_reached']) {
+    where.control.fail = { code, message: 'refused at /home/jome/x' };
+    const posted = await b.post(START, startBody({ idempotency_key: code === 'busy' ? KEY : KEY2 }));
+    const ended = await settle(b, posted.body.action.id);
+    assert.deepEqual([ended.state, ended.code], ['refused', code]);
+    assert.ok(!ended.message.includes('/home'));
+  }
+  where.control.fail = null;
+  let release;
+  where.control.hold = new Promise((resolve) => { release = resolve; });
+  const first = await b.post(START, startBody({ idempotency_key: '4b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d' }));
+  assert.equal(first.status, 202);
+  const second = await b.post(START, startBody({ idempotency_key: '5b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d' }));
+  assert.deepEqual([second.status, second.body.error.code], [429, 'ticket_busy']);
+  release();
+  where.control.hold = null;
+  await settle(b, first.body.action.id);
+  const before = where.calls.length;
+  rmSync(join(where.stateDir, AUDIT_FILE), { force: true });
+  mkdirSync(join(where.stateDir, AUDIT_FILE));
+  const unaudited = await b.post(START, startBody({ idempotency_key: '6b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d' }));
+  assert.deepEqual([unaudited.status, unaudited.body.error.code], [503, 'audit_unavailable']);
+  assert.equal(where.calls.length, before, 'nothing reaches nogg without its audit line');
 });

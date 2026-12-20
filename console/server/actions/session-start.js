@@ -6,6 +6,26 @@ import { createHash } from 'node:crypto';
 import { runGranted } from '../actions.js';
 import { textBytes } from '../../web/chat-text-rules.js';
 
+/**
+ * The browser sees a fixed sentence per code, never nogg's own text: a launch's output can name
+ * absolute paths of the host.
+ */
+export const START_MESSAGES = Object.freeze({
+  cap_reached: 'The most Console-started sessions are already running; stop one first. Nothing was started.',
+  bad_config: 'console.max_chat_sessions in .nogging/config.json is not an integer from 1 to 3. Nothing was started.',
+  usage_denied: 'The usage gate refused the launch for now. Nothing was started.',
+  agent_not_ready: 'This runtime is not ready for a planning session here. Nothing was started.',
+  launch_failed: 'The session could not be started. Check the session list before trying again.',
+  launch_uncertain: 'The launch did not confirm a session. Check the session list; this request starts nothing more.',
+  busy: 'Another session start is running. Nothing was started.',
+  idempotency_conflict: 'This request was already used for another start.',
+});
+const FALLBACK = 'The session could not be started.';
+
+export function fixedMessage(code) {
+  return Object.hasOwn(START_MESSAGES, code) ? START_MESSAGES[code] : FALLBACK;
+}
+
 export function sessionStartHandler(deps) {
   return async ({ params, key, actionId, sessionHash }) => {
     const text = String(params?.text ?? '');
@@ -18,7 +38,7 @@ export function sessionStartHandler(deps) {
     };
     const outcome = await runGranted(deps, 'session-start',
       { action: 'session.start', ticket: null, params: grantParams, actionId, sessionHash }, [], { stdinText: text });
-    if (outcome.state !== 'done') return outcome;
+    if (outcome.state !== 'done') return { ...outcome, message: fixedMessage(outcome.code) };
     const data = outcome.result ?? {};
     const session = typeof data.session === 'string' ? data.session : null;
     const result = {

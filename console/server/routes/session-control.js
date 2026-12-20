@@ -16,6 +16,22 @@ import { identityOf } from './planner.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { parseActionBody, sessionHash } from '../actions.js';
+import { sourcesOf } from '../tickets-source.js';
+
+/**
+ * Whether the capabilities read lists this runtime without an error: the server's own re-check of
+ * what the "+" sheet offers, so a hand-posted runtime that is not ready never reaches a grant.
+ * Fails closed: no read, a failed read or a missing entry is not ready.
+ */
+export async function agentReady(deps, agent) {
+  try {
+    const snap = await sourcesOf(deps).capabilities?.current();
+    const agents = Array.isArray(snap?.data?.agents) ? snap.data.agents : [];
+    return !snap?.error && agents.some((entry) => entry?.agent === agent && entry.error == null);
+  } catch {
+    return false;
+  }
+}
 
 const PATH = /^\/api\/v1\/planner\/actions\/(session\.start|session\.stop)$/;
 
@@ -28,7 +44,7 @@ export default {
     return found ? { name: found[1] } : null;
   },
   /** @param {import('../server.js').RouteContext} ctx */
-  handle(ctx) {
+  async handle(ctx) {
     const refuse = (status, code, message) =>
       ctx.sendJson(status, { error: { code, message } }, { 'Cache-Control': 'no-store' });
     if (typeof ctx.deps.stateDir !== 'string' || !ctx.deps.stateDir) {
@@ -55,6 +71,9 @@ export default {
     const { name } = ctx.params;
     const request = parseActionBody(ctx.body, name);
     if (!request.ok) return refuse(request.status ?? 400, request.code, request.message);
+    if (name === 'session.start' && !(await agentReady(ctx.deps, request.params.agent))) {
+      return refuse(409, 'agent_not_ready', 'this runtime is not ready for a planning session here; nothing was started');
+    }
     const outcome = runner.submit({
       name, ticket: request.ticket, key: request.key, planCommit: null, params: request.params,
       sessionHash: sessionHash(ctx.session.id),

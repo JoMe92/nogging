@@ -115,6 +115,7 @@ class CliTests(unittest.TestCase):
         self.stopped: list[tuple[str, str]] = []
         self.launch_answer = None
         self.cfg = {"console": {}}
+        self.routing = {"planning": [{"agent": "claude"}, {"agent": "codex"}, {"agent": "pi", "tiers": ["standard", "complex"]}]}
         patches = [
             mock.patch.object(NOGG, "ORCHESTRATOR_HOME", self.home),
             mock.patch.object(NOGG, "CFG", self.cfg),
@@ -126,6 +127,8 @@ class CliTests(unittest.TestCase):
             mock.patch.object(NOGG, "canonical_repository_state", lambda root: {"locks_dir": str(self.locks)}),
             mock.patch.object(NOGG, "planning_lock_live", lambda record: record.get("live", True)),
             mock.patch.object(CLI, "_ticket_nogg_call", self.fake_launch),
+            mock.patch.object(NOGG, "launch_routing_lists", lambda: self.routing),
+            mock.patch.object(NOGG, "capability_answer", lambda agent, profile: {"agent": agent}),
         ]
         for patch in patches:
             patch.start()
@@ -218,6 +221,7 @@ class CliTests(unittest.TestCase):
             self.start(key="00000000-0000-4000-8000-000000000005")
         self.assertEqual(caught.exception.code, "usage_denied")
         self.assertIn("usage gate", caught.exception.message)
+        self.assertEqual(caught.exception.extra.get("reset"), "2026-12-20T15:00:00Z")
         self.assertEqual(len(self.delivered), 2, "a refused launch delivers nothing")
         # The refused key is free again once the gate admits.
         self.launch_answer = None
@@ -242,6 +246,33 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(grants.GateRefused) as caught:
             self.start(key="00000000-0000-4000-8000-00000000000b")
         self.assertEqual(caught.exception.code, "cap_reached")
+        self.assertEqual(len(self.launches), 1)
+
+    def test_an_unready_or_unlisted_agent_launches_nothing(self):
+        self.routing = {"planning": [{"agent": "claude"}, {"agent": "pi", "tiers": ["complex"]}]}
+        for kw in ({"agent": "codex"}, {"agent": "pi", "tier": "standard"}):
+            with self.subTest(**kw), self.assertRaises(grants.GateRefused) as caught:
+                self.start(**kw)
+            self.assertEqual(caught.exception.code, "agent_not_ready")
+        self.routing = {}
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.start(agent="claude")
+        self.assertEqual(caught.exception.code, "agent_not_ready", "no routing list for planning fails closed")
+        with mock.patch.object(NOGG, "capability_answer", mock.Mock(side_effect=RuntimeError("no profile"))):
+            self.routing = {"planning": [{"agent": "claude"}]}
+            with self.assertRaises(grants.GateRefused) as caught:
+                self.start(agent="claude")
+        self.assertEqual(caught.exception.code, "agent_not_ready")
+        self.assertEqual(self.launches, [])
+
+    def test_a_failed_launch_stays_uncertain_and_shows_no_output(self):
+        self.launch_answer = (1, "launch refused: /home/jome/secret/path is not writable")
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.start()
+        self.assertEqual(caught.exception.code, "launch_uncertain")
+        self.assertNotIn("/home", caught.exception.message + json.dumps(caught.exception.extra))
+        self.launch_answer = None
+        self.assertEqual(self.start()["outcome"], "unverified", "the key never launches again")
         self.assertEqual(len(self.launches), 1)
 
     def test_an_uncertain_launch_is_never_repeated(self):

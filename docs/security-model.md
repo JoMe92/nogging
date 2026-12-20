@@ -942,6 +942,12 @@ chat send's gates and more:
   field, a receipt field or an audit field. The launch is `nogg session launch --role planning` on the
   planning role's normal profile, never `--full-access`, with the usage gate and the host capacity
   admission of any launch; its `--description` is the kebab-case first line, at most 120 characters.
+  The runtime must be ready twice: the Console refuses one its capabilities read does not list
+  without an error, and nogg refuses one the routing file does not list for the planning role (or for
+  that tier), or whose capability answer does not derive, with `agent_not_ready` before any launch.
+  There is no fallback to another runtime or provider. A failed launch reaches the browser only as a
+  fixed sentence per code, never the launch's output. Any failed launch but a usage-gate refusal keeps
+  its receipt as uncertain, so the key never launches again.
   At most `console.max_chat_sessions` (1 to 3, default 2) Console-started sessions are live; unknown
   liveness counts as live. A receipt under `<console state>/started-sessions/` (0600 in 0700) is
   written before the launch, so a repeated or interrupted request never launches twice.
