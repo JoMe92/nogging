@@ -9,6 +9,7 @@ import { plannerClient } from './planner-client.js';
 import { choiceLabel } from './chat-switcher.js';
 import { chatUnread } from './chat-unread.js';
 import { chatStateNotice } from './chat-access.js';
+import { chatReadPath } from './chat-routes.js';
 
 /** Add the five-step guide to `slot` when this project and owner have nothing yet. */
 function addGuide(slot, isClosed) {
@@ -47,7 +48,7 @@ export function renderLanding(container, { toLogin, notice }) {
             .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''));
           for (const session of candidates) {
             try {
-              const response = await fetch('/api/v1/chat/' + encodeURIComponent(session.name), { headers: { Accept: 'application/json' } });
+              const response = await fetch(chatReadPath(session.name), { headers: { Accept: 'application/json' } });
               if (response.ok && !closed) { window.location.hash = '#/chat/' + encodeURIComponent(session.name); return; }
               if (response.status === 401 && !closed) { loginRequired(); return; }
             } catch { /* try the next recorded orchestrator session */ }

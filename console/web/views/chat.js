@@ -36,6 +36,7 @@ import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace,
 export { retryDelay, chatRetryTimer };
 // TASK-AJY-001: the pinned cards and the not-running fallback rules live in chat-pinned.js; re-exported.
 import { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
+import { chatEventsPath, chatHistoryPath, chatReadPath } from '../chat-routes.js';
 export { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
@@ -284,7 +285,7 @@ function renderConversation(container, name) {
     /** Cursor recovery: re-read the bounded snapshot; read state only moves once it arrives. */
     const recover = async () => {
       try {
-        const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+        const snapshot = await getJson(chatReadPath(name));
         if (closed) return;
         if (snapshot.error) { failed(snapshot, recover); return; }
         panel.apply({ ...snapshot.data, reset: true });
@@ -305,7 +306,7 @@ function renderConversation(container, name) {
       pace.read();
       const before = panel.requestCursor;
       try {
-        const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
+        const path = chatEventsPath(name, panel.requestCursor);
         const result = await getJson(path);
         if (closed) return;
         // TASK-AIG-001: a `busy` answer is repaired by the next tick, so it shows no notice.
@@ -355,7 +356,7 @@ function renderConversation(container, name) {
     const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
     const load = async (busyRetry = true) => {
       try {
-        const result = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+        const result = await getJson(chatReadPath(name));
         if (closed) return;
         // TASK-AIG-001: a first read answered `busy` reads once more after its Retry-After.
         if (result.error && result.code === 'busy' && busyRetry) {
@@ -387,7 +388,7 @@ function renderConversation(container, name) {
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
           onRead: (cursor) => writeChatCursor(storage, identity, cursor),
           loadPage: async (before) => {
-            const page = await getJson('/api/v1/chat/' + encodeURIComponent(name) + '/history?before=' + encodeURIComponent(String(before)));
+            const page = await getJson(chatHistoryPath(name, before));
             if (page.error) throw new Error(page.error);
             return page.data;
           } });
