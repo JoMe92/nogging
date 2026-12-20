@@ -58,6 +58,7 @@ class CopyTests(unittest.TestCase):
         with self.assertRaises(copier.CopyRefused):
             copier.copy_images(str(self.tree), [source], now=lambda: NOW)
         (self.images_dir() / ".gitignore").write_bytes(b"*\n")
+        os.chmod(self.images_dir() / ".gitignore", 0o600)
         target = self.root / "victim"
         target.write_bytes(b"keep")
         os.symlink(target, self.images_dir() / ("a" * 32 + ".jpg"))
@@ -117,6 +118,87 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, "bad_image")
         self.assertFalse((folder / ("b" * 32 + ".jpg")).exists(), "a half-written copy is removed")
         self.assertEqual(copier.copy_images(str(self.tree), [other], now=lambda: NOW)[0][1], len(JPG))
+
+    def fake_fstat(self, closed):
+        """fstat that reports another owner, and an os.close that records each closed descriptor."""
+        real_fstat, real_close = os.fstat, os.close
+        def fstat(fd):
+            info = real_fstat(fd)
+            values = list(info)
+            values[4] = os.getuid() + 1
+            return os.stat_result(values)
+        def close(fd):
+            closed.append(fd)
+            real_close(fd)
+        return fstat, close
+
+    def test_a_foreign_owner_refuses_in_open_dir_and_read_regular_and_closes_the_descriptor(self):
+        from unittest import mock
+        self.images_dir().mkdir(parents=True)
+        (self.images_dir() / "x").write_bytes(b"x")
+        os.chmod(self.images_dir() / "x", 0o600)
+        for call in (lambda: copier._open_dir(str(self.tree), None, create=False),
+                     lambda: copier._read_regular("x", parent)):
+            parent = os.open(self.images_dir(), os.O_RDONLY)
+            try:
+                closed = []
+                fstat, close = self.fake_fstat(closed)
+                opened = []
+                real_open = os.open
+                def spy(*args, **kwargs):
+                    fd = real_open(*args, **kwargs)
+                    opened.append(fd)
+                    return fd
+                with mock.patch.object(copier.os, "fstat", fstat), mock.patch.object(copier.os, "close", close), \
+                        mock.patch.object(copier.os, "open", spy), self.assertRaises(copier.CopyRefused) as caught:
+                    call()
+                self.assertEqual(caught.exception.code, "bad_image")
+                self.assertEqual(len(opened), 1)
+                self.assertEqual(closed, opened, "the opened descriptor is closed")
+            finally:
+                os.close(parent)
+
+    def test_a_copy_with_another_mode_or_a_second_link_refuses(self):
+        source = self.stored()
+        [(path, _)] = copier.copy_images(str(self.tree), [source], now=lambda: NOW)
+        os.chmod(path, 0o644)
+        with self.assertRaises(copier.CopyRefused):
+            copier.copy_images(str(self.tree), [source], now=lambda: NOW)
+        os.chmod(path, 0o600)
+        os.link(path, self.root / "hard")
+        with self.assertRaises(copier.CopyRefused) as caught:
+            copier.copy_images(str(self.tree), [source], now=lambda: NOW)
+        self.assertEqual(caught.exception.code, "bad_image")
+
+    def test_a_file_in_place_of_the_folder_or_a_linked_worktree_refuses(self):
+        source = self.stored()
+        (self.tree / ".nogging").mkdir()
+        (self.tree / ".nogging" / "chat-images").write_bytes(b"not a folder")
+        with self.assertRaises(copier.CopyRefused) as caught:
+            copier.copy_images(str(self.tree), [source], now=lambda: NOW)
+        self.assertEqual(caught.exception.code, "bad_image")
+        link = self.root / "linked"
+        os.symlink(self.tree, link)
+        with self.assertRaises(copier.CopyRefused) as caught:
+            copier.open_image_dir(str(link))
+        self.assertEqual(caught.exception.code, "bad_image")
+
+    def test_a_source_deleted_or_resized_after_its_check_refuses(self):
+        path, size = self.stored()
+        os.unlink(path)
+        with self.assertRaises(copier.CopyRefused) as caught:
+            copier.copy_images(str(self.tree), [(path, size)], now=lambda: NOW)
+        self.assertEqual(caught.exception.code, "missing_image")
+        path, size = self.stored()
+        Path(path).write_bytes(JPG + b"grown")
+        with self.assertRaises(copier.CopyRefused) as caught:
+            copier.copy_images(str(self.tree), [(path, size)], now=lambda: NOW)
+        self.assertEqual(caught.exception.code, "bad_image")
+        self.assertFalse((self.images_dir() / os.path.basename(path)).exists())
+
+    def test_worktree_paths_skips_a_bare_entry(self):
+        porcelain = "worktree /repo.git\nbare\n\nworktree /tree\nHEAD abc\nbranch refs/heads/x\n"
+        self.assertEqual(copier.worktree_paths(porcelain), ["/tree"])
 
     def test_check_worktree_takes_only_listed_unlinked_absolute_paths(self):
         listed = copier.worktree_paths(f"worktree {self.tree}\nHEAD abc\n\nworktree /else\n")

@@ -57,8 +57,14 @@ def check_worktree(working_dir: Any, worktrees: Iterable[str]) -> str:
 
 
 def worktree_paths(porcelain: str) -> list[str]:
-    """The `worktree <path>` entries of `git worktree list --porcelain`."""
-    return [line[len("worktree "):] for line in porcelain.splitlines() if line.startswith("worktree ")]
+    """The `worktree <path>` entries of `git worktree list --porcelain`, without a bare entry."""
+    paths = []
+    for block in porcelain.split("\n\n"):
+        lines = block.splitlines()
+        if not lines or not lines[0].startswith("worktree ") or "bare" in lines[1:]:
+            continue
+        paths.append(lines[0][len("worktree "):])
+    return paths
 
 
 def _open_dir(name: str, parent: int | None, *, create: bool) -> int:
@@ -112,7 +118,8 @@ def _read_all(fd: int) -> bytes:
 
 
 def _read_regular(name: str, dir_fd: int) -> bytes | None:
-    """The bytes of a regular non-link file of this user, None when absent; a refusal otherwise."""
+    """The bytes of a regular non-link 0600 file of this user with one link, None when absent; a
+    refusal otherwise (a hard link could tie the copy to a file outside the folder)."""
     try:
         fd = os.open(name, os.O_RDONLY | NOFOLLOW | CLOEXEC, dir_fd=dir_fd)
     except FileNotFoundError:
@@ -121,8 +128,9 @@ def _read_regular(name: str, dir_fd: int) -> bytes | None:
         raise _bad("an image copy of this worktree is a link or cannot be read") from None
     try:
         info = os.fstat(fd)
-        if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
-            raise _bad("an image copy of this worktree is not a regular file")
+        if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid() \
+                or stat_module.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+            raise _bad("an image copy of this worktree is not a private regular file")
         return _read_all(fd)
     finally:
         os.close(fd)
