@@ -315,7 +315,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       previous = message;
     }
     while (gapIndex < gaps.length) gapNode(gaps[gapIndex++]);
-    pendings.list().forEach((sent) => add(`pending:${sent.id}:${sent.state}:${Boolean(sent.resendable)}`, () => pendingNode(sent, resendAttempt)));
+    pendings.list().forEach((sent) => add(`pending:${sent.id}:${sent.state}:${Boolean(sent.resendable)}:${Boolean(sent.resendRefused)}`, () => pendingNode(sent, resendAttempt)));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && !pendings.size && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
