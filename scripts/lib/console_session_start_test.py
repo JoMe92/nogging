@@ -102,6 +102,27 @@ class SmallTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, code)
         ss.check_stop(fields, receipt, record, {"held": True, "session": "sf-planning-other"})
 
+    def test_started_digest_is_the_receipts_digest_for_that_session_only(self):
+        """TASK-HS3-005: match, another session, a pending receipt and an unreadable store."""
+        digest = ss.text_digest("Plane X")
+        docs = {"a" * 32: {"state": "launched", "session": "sf-planning-a", "planning_id": "console-0a1b2c3d",
+                           "digest": digest},
+                "b" * 32: {"state": "pending", "planning_id": "chat-y", "digest": ss.text_digest("Y")}}
+        with tempfile.TemporaryDirectory() as temp:
+            for issue in docs:
+                (Path(temp) / f"{issue}.json").write_text("{}")
+            read = lambda directory, issue: docs[issue]  # noqa: E731
+            self.assertEqual(ss.started_digest(temp, "sf-planning-a", read), digest)
+            self.assertIsNone(ss.started_digest(temp, "sf-planning-b", read))
+            self.assertIsNone(ss.started_digest(None, "sf-planning-a", read))
+            self.assertIsNone(ss.started_digest(Path(temp) / "absent", "sf-planning-a", read))
+
+            def broken(directory, issue):
+                raise OSError("unreadable")
+            self.assertIsNone(ss.started_digest(temp, "sf-planning-a", broken))
+            docs["a" * 32] = dict(docs["a" * 32], digest="not-a-digest")
+            self.assertIsNone(ss.started_digest(temp, "sf-planning-a", read))
+
 
 class CliTests(unittest.TestCase):
     def setUp(self):

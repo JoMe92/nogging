@@ -183,6 +183,20 @@ def receipt_of_session(receipts: list[dict[str, Any]], session: str) -> dict[str
     return None
 
 
+def started_digest(directory: Any, session: str, read: Callable[[Any, str], Any]) -> str | None:
+    """TASK-HS3-005 (design Decision 4): the SHA-256 of the first message the Console's start receipt
+    records for this session, or None. An unreadable store, or no launched receipt naming the session,
+    matches nothing (fail closed)."""
+    if directory is None or not isinstance(session, str) or not session:
+        return None
+    try:
+        doc = receipt_of_session(read_receipts(directory, read), session)
+    except Exception:
+        return None
+    digest = doc.get("digest") if doc else None
+    return digest if isinstance(digest, str) and DIGEST.fullmatch(digest) else None
+
+
 def _when(now: datetime) -> str:
     return now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
