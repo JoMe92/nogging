@@ -727,7 +727,8 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
     // TASK-CFT-002: the agent strip and its sheet's close button only show or hide the agent sheet.
     // TASK-CFT-003: the title and the switcher sheet's close button only show or hide the switcher; an entry only changes the route.
     // TASK-CIM-004: the orchestrator's model entry only opens its choice sheet.
-    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)
+    // TASK-HS3-006: the switcher's retry only re-reads the session list.
+    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n) && !hasCls('chat-switcher-retry')(n)
       && !hasCls('chat-model-entry')(n) && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
     0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
@@ -895,6 +896,44 @@ test('TASK-CCU-003: a failed or empty session list keeps the current conversatio
   const empty = createChatSwitcher({ current: 'x', sessions: async () => null, navigate: () => assert.fail('no navigation') });
   await empty.ready;
   assert.deepEqual(empty.choices, []);
+});
+
+test('TASK-HS3-006: reopening the switcher re-reads a list older than 15 s and lists a new Planner', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  let clock = 0;
+  let reads = 0;
+  let groups = { planning: [] };
+  const sessionsRead = async () => { reads += 1; return { groups }; };
+  const switcher = createChatSwitcher({ current: 'x', sessions: sessionsRead, navigate: () => {}, now: () => clock });
+  await switcher.ready;
+  groups = ccuGroups;
+  clock = 10000;
+  await switcher.show();
+  assert.equal(reads, 1, 'a list younger than 15 s is not read again');
+  switcher.hide();
+  clock = 16000;
+  await switcher.show();
+  assert.equal(reads, 2);
+  assert.deepEqual(sheetEntries(switcher.node).planning, [['#/chat/plan-a', 'Planer · Pi · plan-a']]);
+});
+
+test('TASK-HS3-006: a failed list read says so with a retry, not an empty sheet', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  let fail = true;
+  const switcher = createChatSwitcher({ current: 'x', navigate: () => {},
+    sessions: async () => { if (fail) throw new Error('offline'); return { groups: ccuGroups }; } });
+  await switcher.ready;
+  await switcher.show();
+  assert.equal(switcher.failed, true);
+  assert.equal(findAll(switcher.node, hasCls('chat-switcher-failed')).length, 1);
+  const retry = findAll(switcher.node, hasCls('chat-switcher-retry'))[0];
+  assert.ok(retry, 'a retry button is offered');
+  fail = false;
+  await click(retry);
+  await switcher.retry();
+  assert.equal(switcher.failed, false);
+  assert.equal(findAll(switcher.node, hasCls('chat-switcher-failed')).length, 0, 'the notice clears on recovery');
+  assert.ok(sheetEntries(switcher.node).planning);
 });
 
 test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
