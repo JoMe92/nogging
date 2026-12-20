@@ -213,7 +213,7 @@ module.exports = {
     // The whole directory ships, so server modules such as event-lines.js and capped-run.js
     // (the shared capped runner, TASK-AJR-001) and action-body.js (the action body rules,
     // TASK-AJS-001) and nogg-planner.js (the planner calls, TASK-AJT-001) and web/chat-pending.js (the pending-send
-    // rules, TASK-AJU-001) and web/chat-pace.js (the retry and read-pace rules, TASK-AJV-001)
+    // rules, TASK-AJU-001) and web/chat-pace.js (the retry and read-pace rules, TASK-AJV-001) and web/chat-choices.js (the conversation-choice rules, TASK-AJX-001)
     // need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
