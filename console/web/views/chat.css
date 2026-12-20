@@ -333,3 +333,21 @@
 .chat-message-runtime { border-color: var(--warning-border); border-style: dashed; }
 .chat-image-note, .chat-cut-note { margin: 0; font-size: var(--type-1); color: var(--text-muted, inherit); }
 .chat-runtime-mark { margin: 0; font-size: var(--type-1); color: var(--warning-text, inherit); }
+
+/* TASK-CIM-004: the orchestrator's model entry in the ⋯ menu and its choice sheet (a bottom sheet). */
+.chat-model-slot[hidden] { display: none; }
+.chat-model-entry { min-height: var(--target); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius);
+  background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.chat-model-notice { margin: 0; font-size: var(--type-1); color: var(--text-2); overflow-wrap: anywhere; }
+.chat-model-notice:empty { display: none; }
+.chat-model-sheet { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: calc(var(--z-drawer) + 10); box-sizing: border-box;
+  display: grid; gap: var(--space-1); width: 100%; max-width: 36rem; max-height: 80vh; margin: 0 auto; overflow-y: auto;
+  padding: var(--space-4); border-radius: var(--radius) var(--radius) 0 0; background: var(--surface); color: var(--text); }
+.chat-model-sheet[hidden] { display: none; }
+.chat-model-title { margin: 0 0 var(--space-2); font-size: var(--type-2); }
+.chat-model-choice, .chat-model-apply, .chat-model-cancel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
+  min-height: var(--target); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: none;
+  color: var(--text); font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.chat-model-choice:hover, .chat-model-choice[aria-current="true"] { background: var(--hover); }
+.chat-model-choice-model, .chat-model-choice-current { color: var(--text-2); font-size: var(--type-1); }
+.chat-model-apply { font-weight: 600; }

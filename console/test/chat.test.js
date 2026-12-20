@@ -726,8 +726,9 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
     // TASK-CST-003: the header's "+" only opens the capture sheet; it starts nothing.
     // TASK-CFT-002: the agent strip and its sheet's close button only show or hide the agent sheet.
     // TASK-CFT-003: the title and the switcher sheet's close button only show or hide the switcher; an entry only changes the route.
+    // TASK-CIM-004: the orchestrator's model entry only opens its choice sheet.
     assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)
-      && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
+      && !hasCls('chat-model-entry')(n) && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
     0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
@@ -4373,4 +4374,66 @@ test('TASK-CFT-006: `#/` and `#/chat` still open the orchestrator conversation w
     assert.ok(findAll(desk, (n) => n.tag === 'a').some((n) => n.getAttribute('href') === '#/chat/sf-lead-x'), 'fed by the one sessions read');
     assert.equal(run.calls.filter((path) => path === '/api/v1/sessions').length, 1, 'no extra sessions read');
   } finally { run.restore(); }
+});
+
+// --- TASK-CIM-004: the orchestrator's model in the ⋯ menu ----------------------------------------
+
+test('TASK-CIM-004: the model entry shows the current model and the choices only for the orchestrator, and a choice posts once after confirmation', async () => {
+  const { createModelMenu, MODEL_PATH } = await import('../web/orchestrator-model.js');
+  const doc = { current: 'default', model: 'claude-sonnet-5-5', effort: 'high', choices: [
+    { choice: 'default', tier: null, model: null, effort: null },
+    { choice: 'complex', tier: 'complex', model: 'claude-opus-5-5', effort: 'high' }] };
+  const calls = [];
+  const fetch = async (path, init = {}) => {
+    calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { status: 200, json: async () => ({ result: { outcome: 'applied' } }) };
+    return { status: 200, json: async () => ({ model: doc }) };
+  };
+  const other = createModelMenu({ fetch, randomUUID: () => 'k' });
+  other.update(false);
+  await other.refresh();
+  assert.equal(other.node.getAttribute('hidden'), '', 'another conversation shows no entry');
+  assert.equal(calls.length, 0, 'and reads nothing');
+
+  const done = [];
+  const menu = createModelMenu({ fetch, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', onDone: (o) => done.push(o) });
+  menu.update(true);
+  assert.equal(calls.length, 0, 'nothing is read before the menu opens');
+  await menu.refresh();
+  assert.equal(menu.node.getAttribute('hidden'), null);
+  const entry = findAll(menu.node, hasCls('chat-model-entry'))[0];
+  assert.equal(textOf(entry), message('chat.model.entry', { model: 'claude-sonnet-5-5 · high' }));
+  await click(entry);
+  const choices = findAll(menu.sheet, hasCls('chat-model-choice'));
+  assert.deepEqual(choices.map((node) => node.getAttribute('data-choice')), ['default', 'complex']);
+  assert.equal(choices[0].getAttribute('aria-current'), 'true');
+  assert.match(textOf(choices[1]), /claude-opus-5-5 · high/);
+  await click(choices[1]);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'picking only asks for the confirmation');
+  assert.match(textOf(menu.sheet), new RegExp(message('chat.model.choice.complex')));
+  const apply = findAll(menu.sheet, hasCls('chat-model-apply'))[0];
+  await click(apply);
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, MODEL_PATH);
+  assert.deepEqual(posts[0].body, { idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', choice: 'complex', confirmed: true });
+  assert.deepEqual(done, ['applied']);
+  assert.equal(menu.sheet.getAttribute('hidden'), '', 'the sheet closes');
+});
+
+test('TASK-CIM-004: a refused switch shows a compact notice with the reason', async () => {
+  const { createModelMenu } = await import('../web/orchestrator-model.js');
+  const fetch = async (path, init = {}) => {
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { status: 409, json: async () => ({ error: { code: 'model_refused', message: 'the orchestrator is in the middle of a turn' } }) };
+    return { status: 200, json: async () => ({ model: { current: 'default', choices: [{ choice: 'default' }, { choice: 'routine', model: 'm' }] } }) };
+  };
+  const menu = createModelMenu({ fetch, randomUUID: () => 'k' });
+  menu.update(true);
+  await click(findAll(menu.node, hasCls('chat-model-entry'))[0]);
+  await click(findAll(menu.sheet, hasCls('chat-model-choice'))[1]);
+  await click(findAll(menu.sheet, hasCls('chat-model-apply'))[0]);
+  assert.equal(textOf(findAll(menu.node, hasCls('chat-model-notice'))[0]),
+    message('chat.model.failed', { reason: 'the orchestrator is in the middle of a turn' }));
 });

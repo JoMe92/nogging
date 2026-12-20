@@ -29,6 +29,7 @@ import { attentionFeed } from '../attention-feed.js';
 import { createQuestionSlots } from '../question-card.js';
 import { readQuestion } from '../worker-answer.js';
 import { browserDeps, runAction } from '../actions.js';
+import { createModelMenu } from '../orchestrator-model.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 // TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
@@ -159,9 +160,13 @@ function renderConversation(container, name) {
     titleButton.addEventListener('click', () => { more.open = false; void switcher.show(titleButton); });
     const dot = el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': message('chat.stateLabel', { state: message('chat.state.loading') }) });
     const state = el('span', { class: 'chat-state', 'data-state': 'loading' }, dot);
+    // TASK-CIM-004: the orchestrator conversation's model entry and its choice sheet; hidden elsewhere.
+    const modelMenu = createModelMenu({ fetch: (url, init) => globalThis.fetch(url, init),
+      randomUUID: () => globalThis.crypto.randomUUID() });
     const more = el('details', { class: 'chat-more' },
       el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
-      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink));
+      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink, modelMenu.node));
+    more.addEventListener?.('toggle', () => { if (more.open) void modelMenu.refresh(); });
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
     // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
@@ -178,6 +183,7 @@ function renderConversation(container, name) {
         agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
         titleButton.setAttribute('aria-label', message('chat.switcher.open', { label: agentLabel.textContent }));
       }
+      if (role) modelMenu.update(role === 'orchestrator');
     };
     /** TASK-CFT-003: the composer's target, "an <Rolle> · <Titel>", from the heading's identity and the session record. */
     const targetRole = () => switcher.choices.find((item) => item.name === name)?.role ?? identity?.role ?? (identity ? 'orchestrator' : undefined);
@@ -194,7 +200,7 @@ function renderConversation(container, name) {
     // TASK-CFT-006 (Decision 8): from 1024 px a right panel of Wartet and agent rows, links only;
     // the shared attention feed and this view's one sessions read feed it. CSS draws it only there.
     const desk = chatDeskPanel({ attention: attentionFeed });
-    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, desk.node, sheet.node, switcher.node);
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, desk.node, sheet.node, switcher.node, modelMenu.sheet);
     container.append(view);
     const stopFullScreen = fullScreen(container, view);
     let closed = false;
