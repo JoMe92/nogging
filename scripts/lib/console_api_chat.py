@@ -45,8 +45,10 @@ from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
 from console_chat_display import safe_text as _safe_text, sanitize_messages as _sanitize_messages
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
 from console_chat_send import IDENTITY_FIELD, SESSION_NAME
+# TASK-AJZ-001: the transcript lookup rules live in console_chat_source; these names keep the seams.
+import console_chat_source as csrc
+from console_chat_source import MAX_CODEX_FILES, UUID
 
-UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 MAX_SNAPSHOT_MESSAGES = 100
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 MAX_GAP_BYTES = 256 * 1024
@@ -55,7 +57,6 @@ MAX_LINE_BYTES = 256 * 1024
 # to this bound, and its image data is dropped before parsing; the rest must fit MAX_LINE_BYTES.
 MAX_IMAGE_LINE_BYTES = 8 * 1024 * 1024
 LINE_START_CHUNK_BYTES = 64 * 1024
-MAX_CODEX_FILES = 2000
 # History pages toward older messages (``before``): at most this many messages per page, read
 # backwards in bounded chunks with a total scan budget per request; ``older`` names where to resume.
 MAX_PAGE_MESSAGES = 50
@@ -143,38 +144,9 @@ pair_questions = cq.pair_questions
 
 def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
              records: list[dict] = ()) -> Path:
-    """The exact recorded Pi transcript, or refusal: no directory is searched.
-
-    The file must resolve inside Pi's sessions root (``~/.pi/agent/sessions``), so a symlinked
-    parent directory cannot lead elsewhere, and no other record may claim the same file or ID."""
-    recorded = record.get("pi_session_file")
-    if not isinstance(recorded, str) or not recorded.startswith("/"):
-        raise ChatUnavailable("pi_identity_unverified")
-    path = Path(recorded)
-    if not path.name.endswith(f"_{identity}.jsonl") or ".." in path.parts:
-        raise ChatUnavailable("pi_identity_unverified")
-    root = os.path.realpath(home / ".pi" / "agent" / "sessions")
-    real = os.path.realpath(path)
-    if os.path.commonpath([root, real]) != root or real == root:
-        raise ChatUnavailable("pi_identity_unverified")
-    for other in records:
-        if other is record or not isinstance(other, dict) or other.get("name") == record.get("name"):
-            continue
-        if (other.get("agent") == "pi" and other.get("pi_session_id") == identity) or \
-                (isinstance(other.get("pi_session_file"), str)
-                 and os.path.realpath(other["pi_session_file"]) == real):
-            raise ChatUnavailable("pi_identity_unverified")
-    first = _read_at(path, 0, 16 * 1024).split(b"\n", 1)[0]
-    try:
-        header = json.loads(first.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise ChatUnavailable("pi_identity_unverified") from None
-    cwd = header.get("cwd") if isinstance(header, dict) else None
-    if (not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != identity
-            or not isinstance(cwd, str) or os.path.realpath(cwd) != os.path.realpath(working_dir)
-            or header.get("parentSession")):
-        raise ChatUnavailable("pi_identity_unverified")
-    return path
+    """The exact recorded Pi transcript, or refusal (``console_chat_source.pi_path``)."""
+    return csrc.pi_path(record, identity, working_dir, home=home, records=records,
+                        unavailable=ChatUnavailable, read_at=_read_at)
 
 
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
@@ -187,64 +159,15 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
 
 
 def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path | None:
-    root = codex_home / "sessions"
-    visited = 0
-    found: list[Path] = []
-    stack = [(root, 0)]
-    while stack and visited <= MAX_CODEX_FILES and len(found) < 2:
-        if visited >= MAX_CODEX_FILES:
-            return None
-        directory, depth = stack.pop()
-        if depth > 3:
-            continue
-        try:
-            entries = os.scandir(directory)
-        except OSError:
-            continue
-        with entries:
-            for entry in entries:
-                if visited >= MAX_CODEX_FILES:
-                    return None
-                visited += 1
-                try:
-                    if entry.is_dir(follow_symlinks=False) and depth < 3:
-                        stack.append((Path(entry.path), depth + 1))
-                    elif entry.is_file(follow_symlinks=False) and entry.name.endswith(f"-{conversation}.jsonl"):
-                        path = Path(entry.path)
-                        try:
-                            header = json.loads(_read_at(path, 0, 16 * 1024).split(b"\n", 1)[0])
-                        except (ChatUnavailable, json.JSONDecodeError, UnicodeDecodeError):
-                            continue
-                        payload = header.get("payload") if isinstance(header, dict) else None
-                        if (isinstance(header, dict) and header.get("type") == "session_meta" and isinstance(payload, dict)
-                                and payload.get("id") == conversation and payload.get("cwd") == working_dir):
-                            found.append(path)
-                except OSError:
-                    continue
-    if len(found) != 1:
-        return None
-    return found[0]
+    """The one matching Codex transcript, or None (``console_chat_source.codex_path``)."""
+    return csrc.codex_path(codex_home, conversation, working_dir, unavailable=ChatUnavailable,
+                           read_at=_read_at)
 
 
 def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] = ()) -> tuple[Path, Callable]:
-    agent = record.get("agent") or "claude"
-    identity = record.get(IDENTITY_FIELD.get(agent, ""))
-    working_dir = record.get("working_dir")
-    if agent not in IDENTITY_FIELD or not isinstance(identity, str):
-        raise ChatUnavailable("pi_identity_unverified" if agent == "pi" else "transcript_unavailable")
-    if not (PI_SESSION_ID if agent == "pi" else UUID).fullmatch(identity):
-        raise ChatUnavailable("pi_identity_unverified" if agent == "pi" else "transcript_unavailable")
-    if not isinstance(working_dir, str) or not working_dir.startswith("/"):
-        raise ChatUnavailable("transcript_unavailable")
-    if agent == "pi":
-        return _pi_path(record, identity, working_dir, home=home, records=records), pi_message
-    if agent == "claude":
-        project = re.sub(r"[^A-Za-z0-9]", "-", working_dir)
-        return home / ".claude" / "projects" / project / f"{identity}.jsonl", claude_message
-    path = _codex_path(codex_home, identity, working_dir)
-    if path is None:
-        raise ChatUnavailable("transcript_missing")
-    return path, codex_message
+    """The transcript and row adapter of a record (``console_chat_source.source``)."""
+    return csrc.source(record, home=home, codex_home=codex_home, records=records,
+                       unavailable=ChatUnavailable, read_at=_read_at)
 
 
 PAGE_LOOKAHEAD_BYTES = 64 * 1024
