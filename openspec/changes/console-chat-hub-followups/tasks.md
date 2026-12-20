@@ -14,7 +14,7 @@
 ## 3. Chat hub gaps
 
 - [x] TASK-CHF-006 [routine] [~70 loc: accessibility fix below the range] The conversation switcher entry, the model sheet choice and the phone map/list toggle show the chosen option filled and bordered. Tests: small (the layout and touch-target scans stay green; the toggle and switcher mark exactly one chosen item). Check: `console/test/design.test.js`, `console/test/touch-targets.test.js`, `console/test/chat.test.js`.
-- [ ] TASK-CHF-007 [routine] [~40 loc: accessibility fix below the range] The chat follows a new or sent message at once when the system asks for reduced motion, smoothly otherwise; `docs/console.md` says so. Tests: small (both settings, for a received and a sent message). Check: `console/test/chat.test.js`, `console/test/chat-pace.test.js`.
+- [x] TASK-CHF-007 [routine] [~40 loc: accessibility fix below the range] The chat follows a new or sent message at once when the system asks for reduced motion, smoothly otherwise; `docs/console.md` says so. Tests: small (both settings, for a received and a sent message). Check: `console/test/chat.test.js`, `console/test/chat-pace.test.js`.
 
 ## Dependencies
 

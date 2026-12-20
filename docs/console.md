@@ -448,6 +448,8 @@ switch of conversation and a return to the chat route land at the newest message
 unread messages lie above; those stay unread, and the unread divider stays in the transcript where
 you find it by scrolling up. When it follows: while you are at the newest message, a new message,
 your sent message and a change of the pane's size (keyboard, composer, rotation) keep it in view.
+The view follows a new or sent message with a smooth scroll, or at once when the system asks for
+reduced motion (`prefers-reduced-motion`).
 Once you scroll up yourself nothing moves the view; a pill above the composer then reads
 "N neue Nachrichten ↓" (or "↓") and a tap lands at the newest message and follows again. Coming
 back to the Console from another app keeps your state: at the newest message you see what arrived

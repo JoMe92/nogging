@@ -18,6 +18,11 @@ export { chatEligible, chatChoices, chatHref, replyAllowed } from './chat-choice
 
 export { chatCursorKey, onChatRead, readChatCursor, writeChatCursor } from './chat-read-state.js';
 
+/** TASK-CHF-007: true when the system asks for reduced motion (`prefers-reduced-motion: reduce`). */
+export function prefersReducedMotion() {
+  try { return Boolean(globalThis.window?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches); } catch { return false; }
+}
+
 export function chatAtBottom(node, slack = 3) {
   return node.scrollTop + node.clientHeight >= node.scrollHeight - slack;
 }
@@ -328,9 +333,12 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor, first?.cursor ?? null,
     pendings.state()]);
 
-  /** TASK-CPX-008: follow the latest message with one smooth scroll; setting the position afterwards would cancel it. */
+  /**
+   * TASK-CPX-008: follow the latest message with one smooth scroll; setting the position afterwards would cancel it.
+   * TASK-CHF-007: under reduced motion the follow is instant.
+   */
   function follow(top) {
-    if (typeof pane.scrollTo === 'function') pane.scrollTo({ top, behavior: 'smooth' });
+    if (typeof pane.scrollTo === 'function') pane.scrollTo({ top, behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
     else pane.scrollTop = top;
   }
 
