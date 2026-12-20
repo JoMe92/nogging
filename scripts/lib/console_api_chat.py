@@ -198,8 +198,28 @@ def _page_before(fd: int, before: int, adapter: Callable, size: int | None = Non
                           lookahead=PAGE_LOOKAHEAD_BYTES)
 
 
+FIRST_ROW_SCAN_BYTES = 256 * 1024
+
+
+def first_owner_row(path: Path, adapter: Callable, limit: int = FIRST_ROW_SCAN_BYTES) -> Any:
+    """TASK-HS3-005: the raw row of the transcript's first owner-sender message within its first
+    ``limit`` bytes, or None; an unreadable transcript has none."""
+    found: list = []
+
+    def probe(row: Any) -> dict | None:
+        message = adapter(row)
+        if not found and isinstance(message, dict) and message.get("sender") == "owner":
+            found.append(row)
+        return message
+    try:
+        _lines(_read_at(path, 0, limit), 0, probe, pair=False)
+    except (ChatUnavailable, OSError):
+        return None
+    return found[0] if found else None
+
+
 def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict,
-              start_dir: Path | None = None) -> Callable:
+              start_dir: Path | None = None, path: Path | None = None) -> Callable:
     """TASK-CX5-003 (design Decision 3): in a Planner, Lead or specialist conversation, a row the
     sender rule calls the owner's stays the owner's only when its digest matches a receipt of a
     Console send to this session and conversation; any other gets the sender ``input``. The
@@ -208,15 +228,19 @@ def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict,
     TASK-CCA-002: this wrapper is the only step after ``adapter_message`` that changes a sender; it
     stays outside the adapter because it needs per-read state the unread read must not pay for.
 
-    TASK-HS3-005 (design Decision 4): the exact digest of the first message that the start receipt
-    in ``start_dir`` records for this very session also counts, under the same fail-closed read."""
+    TASK-HS3-005 (design Decision 4): the start receipt of this very session (``start_dir``) makes
+    only the transcript's first owner-sender row the owner's, when its text has the receipt's exact
+    digest and the first message was not recorded as failed. That row is the one equal to the
+    transcript's first owner row, and at most one row per read matches this way; any later row with
+    the same text needs a send receipt."""
     found: list = []
+    first: list = []
 
     def digests() -> tuple:
         if not found:
-            normal, exact = cs.sent_digests(sent_dir, name, cs.conversation_of(record), read=store.read)
-            first = ss.started_digest(start_dir, name, store.read)
-            found.append((normal, exact | {first} if first else exact))
+            found.append(cs.sent_digests(sent_dir, name, cs.conversation_of(record), read=store.read))
+            digest = ss.started_digest(start_dir, name, store.read) if path is not None else None
+            first.append((digest, first_owner_row(path, adapter) if digest else None))
         return found[0]
 
     def wrapped(row: Any) -> dict | None:
@@ -224,8 +248,13 @@ def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict,
         if isinstance(message, dict) and message.get("sender") == "owner":
             text = message.get("text") if isinstance(message.get("text"), str) else ""
             normal, exact = digests()
-            if cs.normal_digest(text) not in normal and cs.text_digest(text) not in exact:
-                message = {**message, "sender": "input"}
+            if cs.normal_digest(text) in normal or cs.text_digest(text) in exact:
+                return message
+            digest, head = first[0]
+            if digest and head is not None and row == head and cs.text_digest(text) == digest:
+                first[0] = (None, None)   # once per read
+                return message
+            message = {**message, "sender": "input"}
         return message
     return wrapped
 
@@ -259,7 +288,7 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
         before = _whole_int(before)
     path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
     if record.get("role") != "orchestrator":
-        adapter = sent_only(adapter, sent_dir, name, record, start_dir)
+        adapter = sent_only(adapter, sent_dir, name, record, start_dir, path)
     fd, size = _open(path)
     try:
         return _answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets)

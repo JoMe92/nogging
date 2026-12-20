@@ -142,33 +142,56 @@ class SentOnlyTests(SenderFixture, unittest.TestCase):
         os.chmod(self.sends / f"{self.cs.receipt_issue('a')}.json", 0o644)
         self.assertEqual(self.senders()[1], "input", "a receipt that is not private matches nothing")
 
-    def started(self, text, session="sf-lead-x", state="launched", key="s"):
+    def started(self, text, session="sf-lead-x", state="launched", key="s", first="sent"):
         import console_session_start as ss
         starts = self.store.private_dir(self.base / "started")
         doc = {"key": key, "agent": "claude", "tier": "standard", "length": len(text),
                "digest": ss.text_digest(text), "state": state, "at": "2026-12-20T00:00:00Z",
-               "planning_id": "console-0a1b2c3d", **({"session": session} if state == "launched" else {})}
+               "planning_id": "console-0a1b2c3d"}
+        if state == "launched":
+            doc.update(session=session, first_message=first)
         self.store.write(starts, ss.receipt_issue(key), doc)
         return starts
 
-    def start_senders(self, start_dir):
-        data = chat.chat_data([self.session], "sf-lead-x", home=self.home, codex_home=self.home / ".codex",
+    def start_senders(self, start_dir, record=None):
+        record = record or self.session
+        data = chat.chat_data([record], record["name"], home=self.home, codex_home=self.home / ".codex",
                               redact=lambda v: v, scrub_secrets=lambda v: v, sent_dir=self.sends,
                               start_dir=start_dir)
         return [m["sender"] for m in data["messages"]]
 
     def test_the_start_receipts_first_message_is_the_owners_for_that_session_only(self):
         """TASK-HS3-005 (design Decision 4), medium: a real receipt folder and a transcript fixture."""
-        starts = self.started("old exact", session="sf-lead-other")
-        self.assertEqual(self.start_senders(starts), ["input"] * 3 + ["system", "agent"])
-        self.started("old exact", state="pending", key="p")
-        self.assertEqual(self.start_senders(starts)[2], "input", "a pending start names no session")
-        self.started("old exact", key="t")
-        self.assertEqual(self.start_senders(starts), ["input", "input", "owner", "system", "agent"])
-        self.assertEqual(self.start_senders(None)[2], "input")
-        self.assertEqual(self.start_senders(self.base / "absent")[2], "input")
+        record, _ = self.transcript("claude", ["  Plane X\r\n", "später"], role="planning")
+        record["name"] = "sf-planning-a"
+        starts = self.started("  Plane X\r\n", session="sf-planning-other")
+        self.assertEqual(self.start_senders(starts, record), ["input", "input", "agent"])
+        self.started("  Plane X\r\n", state="pending", key="p")
+        self.assertEqual(self.start_senders(starts, record)[0], "input", "a pending start names no session")
+        self.started("später", session="sf-planning-a", key="o")
+        self.assertEqual(self.start_senders(starts, record)[1], "input", "only the first owner row can match")
+        (starts / f"{__import__('console_session_start').receipt_issue('o')}.json").unlink()
+        self.started("  Plane X\r\n", session="sf-planning-a", key="t")
+        self.assertEqual(self.start_senders(starts, record), ["owner", "input", "agent"])
+        self.assertEqual(self.start_senders(None, record)[0], "input")
+        self.assertEqual(self.start_senders(self.base / "absent", record)[0], "input")
         os.chmod(starts / f"{__import__('console_session_start').receipt_issue('t')}.json", 0o644)
-        self.assertEqual(self.start_senders(starts)[2], "input", "an unreadable receipt matches nothing")
+        self.assertEqual(self.start_senders(starts, record)[0], "input", "an unreadable receipt matches nothing")
+
+    def test_a_repeated_text_is_not_the_owners_through_the_start_receipt(self):
+        record, _ = self.transcript("claude", ["Plane X", "Plane X"], role="planning")
+        record["name"] = "sf-planning-a"
+        starts = self.started("Plane X", session="sf-planning-a")
+        self.assertEqual(self.start_senders(starts, record), ["owner", "input", "agent"])
+        self.send("Plane X", session="sf-planning-a", key="r")
+        self.assertEqual(self.start_senders(starts, record), ["owner", "owner", "agent"],
+                         "a send receipt still matches as before")
+
+    def test_a_failed_first_message_matches_nothing(self):
+        record, _ = self.transcript("claude", ["Plane X"], role="planning")
+        record["name"] = "sf-planning-a"
+        starts = self.started("Plane X", session="sf-planning-a", first="failed")
+        self.assertEqual(self.start_senders(starts, record), ["input", "agent"])
 
     def test_the_lookup_reads_at_most_the_newest_receipts(self):
         self.send("mine\nnext", key="a")
