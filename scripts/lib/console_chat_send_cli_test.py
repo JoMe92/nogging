@@ -274,7 +274,7 @@ n.main()
         self.assertNotIn(first, stored, "a receipt holds the count, never an id")
         self.assertNotIn(cs.IMAGES_DIR, stored)
 
-    def test_images_for_a_lead_and_a_missing_or_symlinked_image_are_refused_and_nothing_is_delivered(self):
+    def test_images_for_a_lead_without_a_worktree_and_a_missing_or_symlinked_image_are_refused_and_nothing_is_delivered(self):
         import os
         self.add(ORCH, "orchestrator", "claude", "conv-o")
         self.add("sf-lead-1", "lead", "claude", "conv-l")
@@ -303,6 +303,93 @@ n.main()
         with self.assertRaises(grants.GateRefused) as caught:
             self.send(self.with_images(self.grant(ORCH, "claude", "conv-o"), [good]))
         self.assertEqual(caught.exception.code, "bad_image", "a directory others can read is refused")
+        self.assertEqual(self.delivered, [], "nothing reached the session-send path")
+
+    # --- TASK-CAI-001: images for a Planner or Lead, as copies in its own worktree --------------
+
+    def repo_with_worktree(self):
+        import os
+        repo = (self.home / "repo").resolve()
+        repo.mkdir()
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env=env)
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "root")
+        tree = (self.home / "tree").resolve()
+        git("worktree", "add", "-q", str(tree), "-b", "feat")
+        patch = mock.patch.object(NOGG, "ROOT", repo)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return repo, tree
+
+    def status(self, tree):
+        return subprocess.run(["git", "status", "--porcelain"], cwd=tree, check=True, capture_output=True,
+                              text=True).stdout
+
+    def test_a_planner_and_a_lead_get_worktree_copies_in_order_and_their_tree_stays_clean(self):
+        import os
+        repo, tree = self.repo_with_worktree()
+        self.add("sf-planning-1", "planning", "claude", "conv-p")
+        self.add("sf-lead-1", "lead", "pi", "pi-1")
+        for name, path in (("sf-planning-1", repo), ("sf-lead-1", tree)):
+            self.records[name]["working_dir"] = str(path)
+            (self.sessions / f"{name}.json").write_text(json.dumps(self.records[name]))
+        first, _ = self.image("png")
+        second, _ = self.image("jpg")
+        for index, (name, agent, conv, path) in enumerate((("sf-planning-1", "claude", "conv-p", repo),
+                                                           ("sf-lead-1", "pi", "pi-1", tree))):
+            key = f"{index}c1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+            result = self.send(self.with_images(self.grant(name, agent, conv, text="Schau", key=key), [first, second]))
+            self.assertEqual((result["result"], result["images"]), ("started", 2))
+            copies = path / ".nogging" / "chat-images"
+            self.assertEqual(self.delivered[-1], (name, f"Schau\n[Bild vom Product Owner: {copies / (first + '.png')}]\n"
+                                                        f"[Bild vom Product Owner: {copies / (second + '.jpg')}]"))
+            self.assertEqual(os.stat(copies / f"{first}.png").st_mode & 0o777, 0o600)
+            self.assertEqual(self.status(path), "", "the copies and their ignore file are never staged")
+        receipts = self.home / ".nogging" / "state" / "console" / "chat-sends"
+        stored = "".join(p.read_text() for p in receipts.iterdir())
+        self.assertNotIn("chat-images", stored, "a receipt holds the count, never a path")
+
+    def test_a_link_a_foreign_directory_or_a_specialist_refuses_and_nothing_is_delivered(self):
+        import os
+        repo, tree = self.repo_with_worktree()
+        self.add("sf-lead-1", "lead", "claude", "conv-l")
+        self.add("sf-spec-1", "specialist:test-runner", "claude", "conv-s")
+        good, _ = self.image("jpg")
+        outside = (self.home / "outside").resolve()
+        outside.mkdir()
+        loose = (self.home / "loose").resolve()
+        loose.mkdir()
+        linked_tree = self.home / "linked-tree"
+        os.symlink(tree, linked_tree)
+        cases = []
+        def via(working_dir, setup=None):
+            cases.append((working_dir, setup))
+        via(str(loose))                       # not a worktree of this repository
+        via(str(linked_tree))                 # a link to a worktree
+        via(None)                             # no working directory
+        def link_nogging():
+            os.symlink(outside, tree / ".nogging")
+        def link_images():
+            os.unlink(tree / ".nogging")
+            (tree / ".nogging").mkdir()
+            os.symlink(outside, tree / ".nogging" / "chat-images")
+        via(str(tree), link_nogging)
+        via(str(tree), link_images)
+        for index, (working_dir, setup) in enumerate(cases):
+            if setup:
+                setup()
+            self.records["sf-lead-1"]["working_dir"] = working_dir
+            (self.sessions / "sf-lead-1.json").write_text(json.dumps(self.records["sf-lead-1"]))
+            key = f"{index}d1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+            with self.subTest(case=index), self.assertRaises(grants.GateRefused) as caught:
+                self.send(self.with_images(self.grant("sf-lead-1", "claude", "conv-l", key=key), [good]))
+            self.assertIn(caught.exception.code, ("images_not_allowed", "bad_image"))
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.send(self.with_images(self.grant("sf-spec-1", "claude", "conv-s"), [good]))
+        self.assertEqual(caught.exception.code, "unsupported_role")
+        self.assertEqual(list(outside.iterdir()), [], "nothing was written through a link")
+        self.assertEqual(list(loose.iterdir()), [])
         self.assertEqual(self.delivered, [], "nothing reached the session-send path")
 
 

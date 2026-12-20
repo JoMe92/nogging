@@ -248,8 +248,10 @@ def check_target(record: dict[str, Any] | None, fields: dict[str, Any], *, orche
             raise Refused("unsupported_agent", "only a Claude, Codex or Pi Planner or Lead takes a Console message")
     else:
         raise Refused("unsupported_role", "only the orchestrator, a Planner or a Lead session takes a Console message")
-    if fields.get("images") and role != "orchestrator":
-        raise Refused("images_not_allowed", "only the orchestrator takes images; nothing was sent")
+    # TASK-CAI-001: a Planner or Lead takes images too, as private copies in its own worktree.
+    if fields.get("images") and role != "orchestrator" and role not in AGENT_ROLES:
+        raise Refused("images_not_allowed", "only the orchestrator, a Planner or a Lead takes images; "
+                                            "nothing was sent")
     if agent != fields["agent"] or conversation_of(record) != fields["conversation"]:
         raise Refused("stale_target", "the target session changed after the message was confirmed; nothing was sent")
     if state != "running":

@@ -8147,6 +8147,8 @@ def console_ticket_chat_send(args, grant, now_fn, stdin=None):
 
             target_record = recheck()
             images = cs.resolve_images(images_dir, fields["images"])
+            if images and (target_record.get("role") or "lead") != "orchestrator":
+                images = console_agent_image_copies(target_record, images, cs)
             fields["image_bytes"] = sum(size for _, size in images)
             delivered = cs.with_image_lines(fields["text"], images)
             stamp = lambda: now_fn().isoformat()
@@ -8188,6 +8190,19 @@ def console_ticket_chat_send(args, grant, now_fn, stdin=None):
 
 
 
+
+
+def console_agent_image_copies(record, images, cs):
+    """TASK-CAI-001: a Planner's or Lead's images as private copies in its own worktree (design
+    Decision 1). The worktree must be one Git lists for this repository; any failure refuses all."""
+    copier = _lib_import("console_chat_image_copy")
+    listed = run("git", "worktree", "list", "--porcelain", check=False)
+    try:
+        worktree = copier.check_worktree(record.get("working_dir"),
+                                         copier.worktree_paths(listed.stdout) if listed.returncode == 0 else [])
+        return copier.copy_images(worktree, images, now=time.time)
+    except copier.CopyRefused as refused:
+        raise cs.Refused(refused.code, refused.message) from None
 
 
 def console_usage_data(now_fn):
