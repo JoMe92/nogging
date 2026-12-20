@@ -1323,6 +1323,24 @@ Stop and disable the unit, end the session and release the lock. Safe to repeat.
 
 **Used by.** The operator.
 
+### orchestrator model
+
+Show the orchestrator's model choice and the allowed choices (`default` and the
+tier rows `nogg models` resolves for the selected orchestrator agent), or set one.
+`--set` records the tier in the canonical state; when the orchestrator is live and
+idle it restarts into the same conversation with the new tier, otherwise the
+choice applies at the next start. A model name, an unknown tier, Happier control,
+an unverified exact resume, an unreconciled stop and a turn in progress are
+refused with nothing changed; the current choice answers "already".
+[Operating model › The orchestrator's model choice](operating-model.md#the-orchestrators-model-choice).
+
+```bash
+./scripts/nogg orchestrator model [--json]
+./scripts/nogg orchestrator model --set <default|routine|standard|complex>
+```
+
+**Used by.** The operator; the Console's ⋯ menu through `nogg ticket orchestrator-model --grant <id>`.
+
 ### orchestrator restart
 
 Restart the unit and relaunch the session with the current prompt and settings.
