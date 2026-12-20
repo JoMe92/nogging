@@ -54,3 +54,17 @@
   - Bead note:
     tier standard: Pi extension home, lint, usage-cache helper, offline runner (~standard); Claude per PO (use Claude until 2026-10-31 noon)
     commits 4748a0c, 1f36e63; usage-cache.test.ts red first then 11/11; scripts/pi-extensions.test.sh, pi-extensions-lint.test.sh (16 self-tests), pi-guard.test.sh, pi-lifecycle.test.sh green; full scripts/test left to CI; PR #335
+
+<!-- nogg:SPEC-wyhz:2026-12-11T21:28:25Z -->
+- 2026-12-20T10:36:29+00:00 — SPEC-wyhz closed for TASK-PXG-008 (Bead closed at 2026-12-11T21:28:25Z).
+  - implementation commits: d2f6a31c7111, 2b0d7039eeb3, c5dcc51624f7
+  - Bead note:
+    tier routine on claude: per task tag
+    Commit c5dcc51 sets pi_extensions in config.json. Host steps not run from this worktree (main checkout and personal Pi settings): run './scripts/nogg pi-ext install glm-usage' in the main checkout, then 'pi remove npm:pi-glm-usage'; 'pi list' still shows npm:pi-glm-usage. Bead left open until then. Evidence of host steps (pi-ext list, pi list, usage --agent pi) still to record.
+    orchestrator 2026-12-12, host steps done with PO approval: nogg pi-ext install glm-usage and web-fetch (installed into ~/.pi/agent/settings.json packages), pi remove npm:pi-glm-usage. Evidence: nogg pi-ext list prints 'glm-usage enabled, installed' and 'web-fetch enabled, installed'; pi list shows only the two repo extensions. Z.ai is still not_ready (no login), which blocks SPEC-xj5h.
+
+<!-- nogg:SPEC-xj5h:2026-12-13T09:30:03Z -->
+- 2026-12-20T10:36:30+00:00 — SPEC-xj5h closed for TASK-PXG-009 (Bead closed at 2026-12-13T09:30:03Z).
+  - implementation commits: none found
+  - Bead note:
+    orchestrator 2026-12-12: the host prerequisite from SPEC-wyhz is now done. Still blocked: Pi provider zai is not_ready (no /login zai or ZAI_API_KEY on the host); the live glm-usage quota check needs a real Z.ai key, which only the PO can provide.

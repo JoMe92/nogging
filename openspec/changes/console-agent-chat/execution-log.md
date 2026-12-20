@@ -1,0 +1,23 @@
+# Execution log
+
+<!-- nogg:SPEC-073vz:2026-12-14T20:52:08Z -->
+- 2026-12-20T10:36:22+00:00 — SPEC-073vz closed for TASK-CAG-002 (Bead closed at 2026-12-14T20:52:08Z).
+  - implementation commits: 856df4eea99e, c2146eb16d16, f460a9b0270d, d3a0fc75065e, fb2cee45175b, 21bb9dac6d56
+  - Bead note:
+    Orchestrator: tier complex: [security] remote control of planners and Leads. routing=pi (PO order). Sonnet security review before merge.
+    progress: Allocation only: claimed, worktree ~/src/nogging-spec-073vz on feat/task-cag-002 from origin/develop. No implementation started. Next: restart the Lead session in that worktree and begin TASK-CAG-002.
+    Evidence: commits f460a9b0 d3a0fc75 fb2cee45 21bb9dac . Planner/Lead (Claude, Codex, Pi) admitted in nogg ticket chat-send's last target check; other roles unsupported_role; orchestrator path unchanged; client and server refuse leading ! or /. Tests: console_chat_send_test.py, new console_chat_send_cli_test.py (real handler: send once, no resend, refusals before delivery, unverified not retried, sentinel absent), chat-send.test.js and chat.test.js CAG-002 cases; nogg test commit and nogg test bead green; console-chat.test.sh, actions/audit/csrf-grants/orchestrator/chat-voice tests green.
+    Orchestrator: PR #778 merged after sonnet security review APPROVE. Follow-up: stale orchestrator-only wording in console/web/messages.js (chat.hint, reply.*).
+
+<!-- nogg:SPEC-vfwz2:2026-12-14T20:30:17Z -->
+- 2026-12-20T10:36:22+00:00 — SPEC-vfwz2 closed for TASK-CAG-001 (Bead closed at 2026-12-14T20:30:17Z).
+  - implementation commits: 03712b3f2194, 231987454757, c23b54d4afe9, 6cca06e28bda, 9936ef8e10f8, da7f1b10daad, 0b1341fb
+  - Bead note:
+    Planning update: console-agent-chat was expanded in planning commit 0b1341fb and fast-forward integrated into local develop. Strict OpenSpec validation passed; TASK-CAG-002 and TASK-CAG-003 were materialized and six explicit dependency edges were wired. scripts/nogg validate still reports pre-existing mapping defects: incomplete labels on SPEC-h3v7w, SPEC-sbt4, SPEC-z5lx.1 and SPEC-zhds, plus duplicate/missing closure mapping for TASK-CVS-005. Planning worktree retirement remains with the operator because cleanup was refused for the sandbox mount.
+    Orchestrator: tier complex: [security] reading arbitrary supervised session transcripts. routing=pi (PO order). Sonnet security review before merge.
+    progress: Allocation only: claimed; worktree ~/src/nogging-spec-vfwz2 on branch feat/task-cag-001 from origin/develop. Task not started. Next: restart the Lead session in that worktree, then implement TASK-CAG-001.
+    Discovery: The existing test test_only_a_recorded_orchestrator_is_read asserted that a Lead record is refused by nogg api chat, which TASK-CAG-001 now requires to be readable. It was renamed to test_only_a_recorded_supervised_session_is_read, its refusal cases kept, and loop, researcher, unsupported runtime and path-like names added; commit 9936ef8e carries the Test-Integrity trailer. Also: Pi chat reads only the record's pi_session_file with a matching header, so a cold Pi session that has not yet reported its file is refused as pi_identity_unverified (documented in docs/console-api.md). No follow-up needed unless planning wants cold Pi sessions readable.
+    evidence: commits da7f1b10 (backend: eligible roles, exact Pi match, docs) and 9936ef8e (Console links, reply stays Orchestrator-only, tests). nogg test commit and nogg test bead pass; console_api_chat_test 11 OK, chat.test.js 20 pass, session.test.js 26 pass.
+    Discovery: Security review of PR 776 asked for stronger tests and Pi hardening. The source-text regex test in console/test/session.test.js was replaced by a rendered session-list test that follows the chat link (Test-Integrity trailer on the commit). Pi chat reads now also require the transcript's realpath inside ~/.pi/agent/sessions and refuse when another record claims the same pi_session_id or file; a resumed Pi session whose earlier record still names the same ID will therefore read as unavailable, which is the fail-closed choice. Planning may want a rule that accepts an exact resume chain.
+    evidence (review fixes): c23b54d4 Pi realpath containment + duplicate-claim refusal + token redaction test; 23198745 real nogg api chat medium tests (Claude/Codex/Pi x orchestrator/planning/lead/specialist, reconnect gap, unsupported refusal, no session action) in console-chat.test.sh; 03712b3f rendered session-list navigation + per-session panel unread. Earlier: da7f1b10, 9936ef8e, 6cca06e2. nogg test changed/commit/bead pass.
+    Orchestrator: PR #776 merged after sonnet security review REQUEST_CHANGES -> fixes 03712b3f -> APPROVE.

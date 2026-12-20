@@ -145,7 +145,7 @@
 
 ## 8. Live acceptance (test/)
 
-- [ ] TASK-RTG-008 [standard] Bounded live routing acceptance in a scratch consumer repository.
+- [x] TASK-RTG-008 [standard] Bounded live routing acceptance in a scratch consumer repository.
   Per design Decisions 1, 4 and 7: in a disposable packed scratch consumer
   with a private tmux socket and a scratch routing file, never the fleet
   socket, the canonical planning lock or the Orchestration Agent, run real
