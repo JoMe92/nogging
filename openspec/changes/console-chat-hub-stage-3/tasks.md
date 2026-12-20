@@ -19,7 +19,7 @@
 
 ## 4. No message lost
 
-- [ ] TASK-HS3-009 [standard] [~100 loc: PO-sized slice below the range] An offline event keeps the page, shows the compact offline line and does not reload while a composer holds text or a send runs. Tests: small (draft kept through offline and online; nothing to lose still reloads). Check: `console/test/shell.test.js`, `console/test/build-refresh.test.js`.
+- [x] TASK-HS3-009 [standard] [~100 loc: PO-sized slice below the range] An offline event keeps the page, shows the compact offline line and does not reload while a composer holds text or a send runs. Tests: small (draft kept through offline and online; nothing to lose still reloads). Check: `console/test/shell.test.js`, `console/test/build-refresh.test.js`.
 - [ ] TASK-HS3-010 [standard] [security] [~150 loc: PO-sized slice below the range] An unconfirmed send offers a resend button after 90 s that posts once with the first attempt's idempotency key. Tests: small (button timing; same key; no automatic post); medium (real send route, one delivery for a repeated key). Check: `console/test/chat-pending.test.js`, `console/test/chat-send.test.js`, `console/test/chat.test.js`.
 - [ ] TASK-HS3-011 [routine] [~50 loc: PO-sized slice at the range] A refused planner-draft turn keeps the stored draft text; only an accepted turn clears it. Tests: small (refusal 4xx keeps, accepted clears, repeat clears). Check: `console/test/planner-recovery.test.js`.
 
