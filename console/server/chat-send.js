@@ -22,6 +22,7 @@ import { appendAuditLine } from './audit.js';
 import { removeGrant, writeGrant } from './grants.js';
 import { IDEMPOTENCY_KEY, SESSION_NAME, sessionHash } from './actions.js';
 import { hasHidden } from '../web/hidden-chars.js';
+import { bad, jsonObject } from './body-doc.js';
 
 export const TEXT_MAX_BYTES = 4096;
 export const SEND_KEEP = 200;
@@ -57,13 +58,9 @@ export function deviceHash(device) {
  *         | {ok: false, status: number, code: string, message: string}}
  */
 export function parseSendBody(body) {
-  let doc;
-  try {
-    doc = JSON.parse(body ? body.toString('utf8') : '');
-  } catch {
-    return bad('a message takes a JSON object');
-  }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('a message takes a JSON object');
+  const parsed = jsonObject(body, 'a message');
+  if (!parsed.ok) return parsed;
+  const { doc } = parsed;
   const allowed = ['idempotency_key', 'text', 'confirmed', 'agent', 'conversation'];
   if (Object.keys(doc).some((key) => !allowed.includes(key))) return bad(`a message takes only ${allowed.join(', ')}`);
   if (doc.confirmed !== true) return { ok: false, status: 400, code: 'confirmation_required', message: 'confirm this message before it is sent' };
@@ -84,10 +81,6 @@ export function parseSendBody(body) {
   }
   return { ok: true, key: doc.idempotency_key, text,
     agent: doc.agent, conversation: doc.conversation };
-}
-
-function bad(message) {
-  return { ok: false, status: 400, code: 'bad_request', message };
 }
 
 /**

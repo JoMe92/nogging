@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { parseSendBody } from '../server/chat-send.js';
 import { parseVoiceBody, parseConsentBody } from '../server/chat-voice.js';
 import { parseActionBody } from '../server/action-body.js';
+import { readFileSync } from 'node:fs';
+import { bad, jsonObject } from '../server/body-doc.js';
 
 const KEY = '0123abcd-0123-4abc-8def-0123456789ab';
 const buf = (value) => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value));
@@ -59,4 +61,25 @@ test('action: the name is checked before the body, then the same checks', () => 
   assert.deepEqual(parseActionBody(null, 'no.such'), refusal('there is no action of that name', 'unknown_action', 404));
   assert.deepEqual(parseActionBody(buf({}), 'ticket.plan'), refusal('idempotency_key must be a lower-case UUID'));
   assert.deepEqual(parseActionBody(buf({ x: 1 }), 'ticket.plan'), refusal('ticket.plan takes only idempotency_key, ticket'));
+});
+
+test('bad returns the exact 400 bad_request refusal', () => {
+  assert.deepEqual(bad('x'), refusal('x'));
+});
+
+test('jsonObject passes an object with its document and refuses the rest with the noun', () => {
+  assert.deepEqual(jsonObject(buf('{"a":1,"b":[2]}'), 'a thing'), { ok: true, doc: { a: 1, b: [2] } });
+  assert.deepEqual(jsonObject(buf('{}'), 'a thing'), { ok: true, doc: {} });
+  for (const body of [null, buf(''), buf('null'), buf('3'), buf('"x"'), buf('[]'), buf('{"a":')]) {
+    assert.deepEqual(jsonObject(body, 'a thing'), refusal('a thing takes a JSON object'));
+  }
+});
+
+test('body-doc.js imports nothing and no parser keeps a local bad', () => {
+  const source = readFileSync(new URL('../server/body-doc.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /^\s*import\b|require\(|import\(/m);
+  for (const name of ['chat-send.js', 'chat-voice.js', 'action-body.js']) {
+    const parser = readFileSync(new URL(`../server/${name}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(parser, /^function bad\(/m, name);
+  }
 });
