@@ -74,7 +74,9 @@
 @media (max-width: 767px) {
   .graph-phone-view { display: flex; }
   .graph-phone-view .ds-btn { min-height: var(--target); }
-  .graph-phone-view .ds-btn[aria-pressed="true"] { border-color: var(--accent); font-weight: var(--weight-bold); }
+  /* SPEC-muq5t: the chosen view is filled and bordered. */
+  .graph-phone-view .ds-btn[aria-pressed="true"] { background: var(--emphasis-bg); border-color: var(--selected-border);
+    color: var(--emphasis-text); font-weight: var(--weight-bold); }
   .graph[data-phone-view="map"] .graph-list { display: none; }
   .graph[data-phone-view="list"] .graph-map { display: none; }
   .graph[data-phone-view="list"] .graph-body { grid-template-columns: minmax(0, 1fr); }
