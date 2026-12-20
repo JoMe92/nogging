@@ -662,7 +662,7 @@ async function renderChat(name, answers, { location = { protocol: 'http:', hostn
   const values = new Map();
   const calls = [];
   let tick = null;
-  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: () => ({ matches: phone }), visualViewport,
+  globalThis.window = { location, localStorage: { getItem: () => null, setItem: () => {} }, matchMedia: (q) => ({ matches: phone && !String(q).includes('reduced-motion') }), visualViewport,
     sessionStorage: { getItem: (k) => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: (k) => values.delete(k) } };
   globalThis.fetch = async (path) => {
     // TASK-CPX-001: the composer is drawn at once and reads its dictation status; that is not a chat read.
@@ -4736,4 +4736,26 @@ test('a read refused for a stale CSRF token retries once with a fresh one', asyn
   await view.scan(root);
   assert.deepEqual(seen, ['t1', 't2']);
   assert.equal(findAll(root, (n) => n.tag === 'img').length, 1);
+});
+
+test('TASK-CHF-007: a received and a sent message are followed at once under reduced motion, smoothly otherwise', () => {
+  const saved = globalThis.window;
+  try {
+    for (const reduce of [false, true]) {
+      globalThis.window = { ...(saved ?? {}), matchMedia: (q) => ({ matches: reduce && q === '(prefers-reduced-motion: reduce)' }) };
+      const behavior = reduce ? 'instant' : 'smooth';
+      const panel = createChatPanel({ identity: { session: 's', agent: 'codex', conversation: 'c' }, readCursor: 10, isPhone: () => true });
+      panel.apply({ messages: [{ cursor: 10, sender: 'owner', text: 'one' }], first: { cursor: 10, sender: 'owner', text: 'one' }, cursor: 10 });
+      panel.pane.clientHeight = 100;
+      panel.pane.scrollHeight = 600;
+      panel.pane.scrollTop = 500;
+      const scrolls = [];
+      panel.pane.scrollTo = (value) => scrolls.push(value.behavior);
+      panel.apply({ messages: [{ cursor: 20, sender: 'agent', text: 'two' }], cursor: 20 });
+      assert.deepEqual(scrolls, [behavior], `received, reduce=${reduce}`);
+      scrolls.length = 0;
+      panel.showPending({ text: 'drei', result: 'sending' });
+      assert.deepEqual(scrolls, [behavior], `sent, reduce=${reduce}`);
+    }
+  } finally { globalThis.window = saved; }
 });
