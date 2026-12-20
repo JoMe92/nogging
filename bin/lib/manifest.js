@@ -81,6 +81,7 @@ module.exports = {
     'scripts/lib/console_receipts.py',
     'scripts/lib/console_chat_questions.py',
     'scripts/lib/console_chat_send.py',
+    'scripts/lib/console_session_start.py',
     'scripts/lib/console_ticket_board.py',
     'scripts/lib/console_ticket_review.py',
     'scripts/lib/console_ticket_settings.py',

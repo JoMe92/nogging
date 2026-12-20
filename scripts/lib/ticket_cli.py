@@ -255,6 +255,10 @@ def console_ticket_command(h, args):
             data = h.console_ticket_chat_send(args, claimed.get("doc"), now_fn)
         elif args.verb == "orchestrator-model":
             data = console_ticket_orchestrator_model(h, claimed.get("doc"))
+        elif args.verb == "session-start":
+            data = console_ticket_session_start(h, claimed.get("doc"), now_fn)
+        elif args.verb == "session-stop":
+            data = console_ticket_session_stop(h, api, claimed.get("doc"), now_fn)
         elif args.verb == "transfer":
             data = console_ticket_transfer(h, api, args, claimed.get("doc"), via, now_fn)
         else:
@@ -384,6 +388,132 @@ def console_ticket_transfer(h, api, args, grant, via, now_fn):
         plan=lambda ticket: console_ticket_plan(h, api, ticket, via, now_fn),
         exclusive=lambda: ct.exclusive_file(h.planning_locks() / "tickets" / "transfer.lock"))
     return pt.transfer(fields, project=pt.project_id_of(str(h.ORCHESTRATOR_HOME)), now=now_fn(), effects=effects)
+
+
+# TASK-CIM-005: the launch keeps room for the first message (in-process kickoff, bounded by the startup
+# and delivery timeouts) within the Console's 300 s write call.
+SESSION_START_LAUNCH_TIMEOUT = 120
+
+
+def _console_state(h):
+    return h.ORCHESTRATOR_HOME / ".nogging" / "state" / "console"
+
+
+def _started_receipts(h):
+    import console_receipts as store
+    import console_session_start as ss
+    directory = store.private_dir(_console_state(h) / ss.RECEIPTS_DIR)
+    return directory, ss.read_receipts(directory, store.read)
+
+
+def _deliver_first_message(h, name, text):
+    """The text as the session's first message, through the kickoff's readiness wait and the serialized
+    `session send` delivery a chat-send uses, in this process: never on a command line."""
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        return h.session_kickoff(name, text) in ("delivered", "noop")
+
+
+def console_ticket_session_start(h, grant, now_fn, stdin=None):
+    """`nogg ticket session-start --grant <id>` (TASK-CIM-005, design Decision 3): one Planner session
+    the Product Owner started from the Console. Every field but the text comes from the grant; the text
+    arrives only on standard input. Under the checkout-wide start lock the receipts are read, the cap is
+    checked, the session is launched through this checkout's `nogg session launch` and the text is
+    delivered as its first message."""
+    import secrets
+    import sys
+    import console_chat_send as cs
+    import console_receipts as store
+    import console_session_start as ss
+    import console_ticket as ct
+    import console_ticket_grants as grants
+    import session_signals as signals
+    if grant is None:
+        raise grants.GateRefused("not_allowed", "a Console session start needs a Console grant; the operator "
+                                 "uses `nogg session launch --role planning`")
+    try:
+        params = grants.bind_params(grant, {})
+        if "text" in params:
+            raise ss.Refused("bad_grant", "a Console grant never holds the text; nothing was started")
+        text = cs.read_text(stdin if stdin is not None else getattr(sys.stdin, "buffer", None))
+        fields = ss.check_start_fields(params, text)
+        with ct.exclusive_file(h.planning_locks() / "console" / "session-start.lock") as held:
+            if not held:
+                raise ss.Refused("busy", "another session start is running; nothing was started")
+            directory, receipts = _started_receipts(h)
+            issue = ss.receipt_issue(fields["key"])
+            prior = store.read(directory, issue)
+            if prior is not None:
+                return ss.repeat_result(prior, fields)
+            records = {rec.get("name"): rec for _, rec in h.session_records(h.canonical_sessions_dir())
+                       if isinstance(rec, dict)}
+            named = [records[doc["session"]] for doc in receipts
+                     if isinstance(doc.get("session"), str) and doc["session"] in records
+                     and records[doc["session"]].get("state") in ss.LIVE_STATES]
+            alive, unknown = h.session_liveness(named) if named else (set(), set())
+            # Unknown liveness counts as live: the cap is never overrun on a failed backend query.
+            live = lambda name: (name in records and records[name].get("state") in ss.LIVE_STATES
+                                 and (name in alive or name in unknown))
+            console = h.CFG.get("console")
+            facts = ss.StartFacts(receipts=receipts, live=live,
+                                  console_config=console if isinstance(console, dict) else {}, now=now_fn())
+            def launch(argv):
+                result = _ticket_nogg_call(h, argv, SESSION_START_LAUNCH_TIMEOUT)
+                return ss.LaunchResult(result.code, result.output)
+            effects = ss.StartEffects(
+                launch=launch,
+                deliver=lambda name, message: _deliver_first_message(h, name, message),
+                write=lambda doc: store.write(directory, issue, doc),
+                remove=lambda: store.remove(directory, issue),
+                token=lambda: secrets.token_hex(4))
+            return ss.start_session(fields, facts, effects, redact=_scrubber(h, signals))
+    except store.StoreError as exc:
+        raise grants.GateRefused("source_error", str(exc)) from None
+    except cs.Refused as refused:
+        raise grants.GateRefused(refused.code, refused.message) from None
+    except ss.Refused as refused:
+        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
+
+
+def console_ticket_session_stop(h, api, grant, now_fn):
+    """`nogg ticket session-stop --grant <id>` (TASK-CIM-005): stop one session the Console started, bound
+    to the launch the Product Owner saw; refused for a session without a start receipt and for the holder
+    of the canonical planning lock. `nogg session stop` keeps the worktree."""
+    import contextlib
+    import io
+    import console_receipts as store
+    import console_session_start as ss
+    import console_ticket_grants as grants
+    import session_signals as signals
+    if grant is None:
+        raise grants.GateRefused("not_allowed", "a Console stop needs a Console grant; the operator uses "
+                                 "`nogg session stop`")
+    try:
+        fields = ss.check_stop_fields(grants.bind_params(grant, {}))
+        name = fields["session"]
+        _, receipts = _started_receipts(h)
+        receipt = ss.receipt_of_session(receipts, name)
+        records = [rec for _, rec in h.session_records(h.canonical_sessions_dir())]
+        record = next((rec for rec in records if isinstance(rec, dict) and rec.get("name") == name), None)
+        lock = h.console_ticket_sources(api, records, signals, now_fn).planning_lock()
+        ss.check_stop(fields, receipt, record, lock)
+        import console_intervention as intervention
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                # Bound to the checked launch: a relaunch in between refuses before any effect.
+                h.session_stop(name, "stopped from the Console by the Product Owner",
+                               expected_instance=intervention.instance_of(record))
+        except h.SessionStopRefusedBeforeEffect:
+            raise ss.Refused("stale", "the session changed before the stop; nothing was stopped") from None
+        except Exception as exc:
+            message = signals.clean_excerpt(str(exc), h.redact, limit=300) or "nogg session stop failed"
+            raise ss.Refused("stop_failed", message) from None
+        return {"session": name, "result": "stopped", "worktree": "kept"}
+    except store.StoreError as exc:
+        raise grants.GateRefused("source_error", str(exc)) from None
+    except ss.Refused as refused:
+        raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
 
 
 def _ticket_nogg_call(h, argv, timeout):
