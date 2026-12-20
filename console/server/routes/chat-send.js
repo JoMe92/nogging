@@ -1,6 +1,8 @@
 // The orchestrator message routes (console-chat-send-and-voice Decision 2, TASK-CVS-002):
 //
-//   POST /api/v1/planner/chat-send/<session> {idempotency_key, text, confirmed, agent, conversation}
+//   POST /api/v1/planner/chat-send/<session> {idempotency_key, text, confirmed, agent, conversation, images?}
+//
+// `images` (TASK-CIM-002) lists at most four ids this login session uploaded; another session's id is refused.
 //
 // They live under the planner path so that the enrolled device's owner cookie (Path=/api/v1/planner)
 // reaches them. server.js has checked the Host, the Origin (required on a POST), the JSON content
@@ -18,6 +20,8 @@ import { identityOf } from './planner.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { createChatSender, parseSendBody } from '../chat-send.js';
+import { sessionHash } from '../actions.js';
+import { imageStoreFor } from './chat-images.js';
 
 import { SESSION_NAME_SOURCE } from '../../web/session-name.js';
 
@@ -74,14 +78,23 @@ export default {
     const request = parseSendBody(ctx.body);
     if (!request.ok) return refuse(request.status, request.code, request.message);
     const target = ctx.params.target;
-    const prior = sender.existing({ sessionId, key: request.key, target, text: request.text });
+    const prior = sender.existing({ sessionId, key: request.key, target, text: request.text, images: request.images });
     if (prior?.conflict) return refuse(409, 'idempotency_conflict', 'this idempotency key was used for another message');
     if (prior) {
       const repeated = await prior.done;
       return ctx.sendJson(repeated.status, repeated.status === 200 ? { ...repeated.body, repeat: true } : repeated.body, { 'Cache-Control': 'no-store' });
     }
+    let imageBytes = 0;
+    if (request.images.length) {
+      const store = imageStoreFor(ctx.deps);
+      if (!store || !store.owns(sessionHash(sessionId), request.images)) {
+        return refuse(409, 'unknown_image', 'an image of this message is not one this login session uploaded; nothing was sent');
+      }
+      imageBytes = store.bytesOf(request.images);
+    }
     const sent = await sender.send({ sessionId, device: identity.device, key: request.key, target, agent: request.agent,
-      conversation: request.conversation, text: request.text });
+      conversation: request.conversation, text: request.text, images: request.images, imageBytes });
+    if (sent.status === 200 && request.images.length) imageStoreFor(ctx.deps)?.markSent(request.images);
     return ctx.sendJson(sent.status, sent.body, { 'Cache-Control': 'no-store' });
   },
 };
