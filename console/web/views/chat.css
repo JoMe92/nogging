@@ -13,7 +13,9 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
-.chat-messages { display: grid; gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
+.chat-messages { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: 0; margin: 0; list-style: none; }
+/* TASK-CIM-001: the column is bounded to the pane; no row (a folded first line included) widens it. */
+.chat-messages > * { min-width: 0; }
 .chat-message { min-width: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--surface); }
 .chat-message-text { margin: 0; overflow-wrap: anywhere; }
 .chat-message-text > p, .chat-message-text > .chat-list, .chat-message-text > .chat-quote,
