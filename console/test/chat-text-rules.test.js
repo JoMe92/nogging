@@ -32,3 +32,16 @@ test('the module imports nothing', () => {
   const source = readFileSync(join(REPO_DIR, 'console/web/chat-text-rules.js'), 'utf8');
   assert.doesNotMatch(source, /^\s*import\b|\bimport\(|\brequire\(/m);
 });
+
+// TASK-AKF-002: the reply dock uses the shared limit, byte count and prefix, and the page loads the module.
+test('the reply dock shares the limit, byte count and prefix', async () => {
+  const reply = await import('../web/chat-reply.js');
+  assert.equal(reply.REPLY_MAX_BYTES, CHAT_TEXT_MAX_BYTES);
+  assert.equal(reply.REPLY_COUNTER_FROM, CHAT_TEXT_MAX_BYTES - 512);
+  assert.equal(reply.byteLength, textBytes);
+  const source = readFileSync(join(REPO_DIR, 'console', 'web', 'chat-reply.js'), 'utf8');
+  assert.match(source, /COMMAND_PREFIX\.test\(draft\)/);
+  assert.doesNotMatch(source, /\/\^\\s\*\[!\/\]\//);
+  const page = readFileSync(join(REPO_DIR, 'console', 'web', 'index.html'), 'utf8');
+  assert.ok(page.indexOf('src="/chat-text-rules.js"') !== -1 && page.indexOf('src="/chat-text-rules.js"') < page.indexOf('src="/chat-reply.js"'));
+});

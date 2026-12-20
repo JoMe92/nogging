@@ -31,8 +31,9 @@ import { button, notice, textarea } from './components.js';
 import { message as msg } from './messages.js';
 import { createDictateControl } from './chat-voice.js';
 import { chatSendPath } from './chat-routes.js';
+import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX, textBytes } from './chat-text-rules.js';
 
-export const REPLY_MAX_BYTES = 4096;
+export const REPLY_MAX_BYTES = CHAT_TEXT_MAX_BYTES;
 /** The byte counter shows only from this many bytes on (TASK-CPX-001). */
 export const REPLY_COUNTER_FROM = REPLY_MAX_BYTES - 512;
 
@@ -65,7 +66,7 @@ export function noReplyLine() {
 /** TASK-COS-001: a failure notice clears itself after this long. */
 export const NOTICE_CLEAR_MS = 8000;
 
-export const byteLength = (text) => new TextEncoder().encode(String(text ?? '')).length;
+export const byteLength = textBytes;
 
 /** What the owner reads after a send, by its result or refusal code. */
 export function resultText(answer) {
@@ -203,7 +204,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
       count();
       if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
-      if (/^\s*[!/]/.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
+      if (COMMAND_PREFIX.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
       if (sending) return; // one send at a time: a second tap while one is in flight posts nothing
       sending = true;
       try {
