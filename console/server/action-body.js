@@ -14,7 +14,8 @@ import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX, textBytes } from '../web/chat-text
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
 export const IDEMPOTENCY_KEY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-export const TICKET_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID as TICKET_ID } from '../web/bead-id.js';
+export { TICKET_ID };
 export const PLAN_COMMIT = /^[0-9a-f]{7,64}$/;
 /** A task id of tasks.md, and the bounds of a reviewed release scope (scripts/lib/release_scope.py). */
 export const TASK_ID = /^TASK-[A-Z0-9]+-\d+$/;

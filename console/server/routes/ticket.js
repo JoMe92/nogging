@@ -5,7 +5,8 @@
 import { ERROR_TEXT } from '../tickets-source.js';
 
 /** The Bead id pattern of `nogg api` (scripts/lib/console_api_tickets.py BEAD_ID). */
-export const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID } from '../../web/bead-id.js';
+export { BEAD_ID };
 const PATH = /^\/api\/v1\/tickets\/([^/]+)$/;
 /** Detail reads running at once; more are told to try again. */
 export const MAX_IN_FLIGHT = 4;

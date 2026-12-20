@@ -8,7 +8,7 @@
 import { runGranted } from '../actions.js';
 
 const FIELDS = Object.freeze(['op', 'version', 'policy', 'reason', 'target', 'digest']);
-const TICKET = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID as TICKET } from '../../web/bead-id.js';
 const RESULTS = Object.freeze({
   policy: 'saved the automation policy', pause: 'paused new automatic starts; running Leads continue',
   resume: 'resumed automatic starts', enrol: 'enrolled', withdraw: 'withdrew',
