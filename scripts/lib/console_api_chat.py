@@ -38,6 +38,7 @@ from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIX
 # TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
 from console_chat_time import source_time
 import console_chat_unread as cu
+import console_chat_paging as cp
 import console_receipts as store
 # TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
 from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
@@ -252,86 +253,23 @@ MAX_QUESTION_LOOKUPS = 8
 
 
 def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], bool]:
-    """Whether a question with a tool id lies in the bounded stretch before ``start``.
-
-    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up.
-    Fail closed by design: a question more than ``QUESTION_LOOKBACK_BYTES`` (1 MiB) before the read,
-    or a ninth and later answer crossing one boundary, counts as not asked, so that answer is left
-    out rather than shown without its question. A read never scans further back for it."""
-    found: dict[str, bool] = {}
-    window: list[dict] | None = None
-
-    def earlier(tool_id: str) -> bool:
-        nonlocal window
-        if tool_id in found:
-            return found[tool_id]
-        if len(found) >= MAX_QUESTION_LOOKUPS or start <= 0:
-            return False
-        if window is None:
-            low = max(0, start - QUESTION_LOOKBACK_BYTES)
-            raw = _pread(fd, low, start - low)
-            if low > 0:
-                raw = raw[raw.find(b"\n") + 1:] if b"\n" in raw else b""
-                low = start - len(raw)
-            window = [m for m in _lines(raw, low, adapter, pair=False) if m.get("question_id")]
-        found[tool_id] = any(m["question_id"] == tool_id for m in window)
-        return found[tool_id]
-    return earlier
+    """The bounded question lookback (``console_chat_paging.asked_before``), fail closed."""
+    return cp.asked_before(fd, start, adapter, pread=_pread, lines=_lines,
+                           lookback=QUESTION_LOOKBACK_BYTES, max_lookups=MAX_QUESTION_LOOKUPS)
 
 
 def _line_start(fd: int, pos: int) -> int | None:
-    """Where the line holding byte ``pos`` starts, searched back at most ``MAX_IMAGE_LINE_BYTES``;
-    ``None`` when that line is longer, so it stays out as before (TASK-CX5-004)."""
-    low = max(0, pos - MAX_IMAGE_LINE_BYTES)
-    end = pos
-    while end > low:
-        start = max(low, end - LINE_START_CHUNK_BYTES)
-        newline = _pread(fd, start, end - start).rfind(b"\n")
-        if newline >= 0:
-            return start + newline + 1
-        end = start
-    return 0 if low == 0 else None
+    """Where the line holding ``pos`` starts (``console_chat_paging.line_start``)."""
+    return cp.line_start(fd, pos, pread=_pread, max_line=MAX_IMAGE_LINE_BYTES, chunk=LINE_START_CHUNK_BYTES)
 
 
 def _page_before(fd: int, before: int, adapter: Callable, size: int | None = None) -> tuple[list[dict], int | None]:
-    """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
-    boundary ``older`` below which messages remain (``None`` at the start of the transcript).
-
-    Reads backwards in ``PAGE_CHUNK_BYTES`` chunks and stops after ``MAX_PAGE_SCAN_BYTES``; a page
-    that ran out of budget returns what it found and an ``older`` boundary to continue from, so no
-    message is ever skipped, only deferred to the next page."""
-    end, scanned = before, 0
-    collected: list[dict] = []
-    while end > 0 and len(collected) <= MAX_PAGE_MESSAGES and scanned < MAX_PAGE_SCAN_BYTES:
-        start = max(0, end - PAGE_CHUNK_BYTES)
-        whole = _line_start(fd, start) if start > 0 else None
-        if whole is not None and whole < start:
-            # A line cut by the chunk boundary is read from its start, so it is never lost.
-            start = whole
-        raw = _pread(fd, start, end - start)
-        scanned += end - start
-        if start > 0 and whole != start:
-            newline = raw.find(b"\n")
-            if newline < 0:
-                # One line longer than a chunk exceeds MAX_LINE_BYTES and is skipped anyway.
-                end = start
-                continue
-            start += newline + 1
-            raw = raw[newline + 1:]
-        collected = [m for m in _lines(raw, start, adapter, pair=False) if m["cursor"] <= before] + collected
-        end = start
-    # A repeat just past the page boundary was shown by a newer read: read a little beyond it so
-    # its queued row on this page is left out instead of showing twice.
-    ahead = (_lines(_pread(fd, before, min(PAGE_LOOKAHEAD_BYTES, size - before)), before, adapter, pair=False)
-             if size is not None and size > before else [])
-    rows = collected + ahead
-    earlier = _asked_before(fd, end, adapter)
-    collected = [m for m in pair_questions(drop_repeats(rows, before), earlier) if m["cursor"] <= before]
-    if len(collected) > MAX_PAGE_MESSAGES:
-        cut = collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
-        collected = [m for m in pair_questions(drop_repeats(rows, before, cut), earlier) if m["cursor"] <= before]
-        return collected[-MAX_PAGE_MESSAGES:], cut
-    return collected, (end if end > 0 else None)
+    """One older page and its ``older`` boundary (``console_chat_paging.page_before``)."""
+    return cp.page_before(fd, before, adapter, size, pread=_pread, lines=_lines, drop_repeats=drop_repeats,
+                          pair_questions=pair_questions, line_start_at=_line_start,
+                          asked_before_at=_asked_before, page_messages=MAX_PAGE_MESSAGES,
+                          chunk=PAGE_CHUNK_BYTES, scan_budget=MAX_PAGE_SCAN_BYTES,
+                          lookahead=PAGE_LOOKAHEAD_BYTES)
 
 
 def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict) -> Callable:

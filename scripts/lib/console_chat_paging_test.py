@@ -8,7 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import ast
+
 import console_api_chat as chat
+import console_chat_paging as cp
 
 
 def user(text: str) -> str:
@@ -102,6 +105,31 @@ class PinTest(unittest.TestCase):
             self.assertEqual([s[:4] for s in seen], [f"m{i:03}" for i in range(20)])
         finally:
             t.close()
+
+
+class ModuleTest(unittest.TestCase):
+    """The moved module with explicit arguments matches the wrappers."""
+
+    def test_explicit_arguments_match_wrapper(self):
+        t = Transcript(question("q1") + "".join(user(f"m{i}") for i in range(60)))
+        try:
+            line_at = lambda fd, pos: cp.line_start(fd, pos, pread=chat._pread, max_line=8 << 20, chunk=64 << 10)
+            asked = lambda fd, start, ad: cp.asked_before(fd, start, ad, pread=chat._pread, lines=chat._lines,
+                                                          lookback=1 << 20, max_lookups=8)
+            direct = cp.page_before(t.fd, t.size, chat.claude_message, t.size, pread=chat._pread,
+                                    lines=chat._lines, drop_repeats=chat.drop_repeats,
+                                    pair_questions=chat.pair_questions, line_start_at=line_at,
+                                    asked_before_at=asked, page_messages=50, chunk=512 << 10,
+                                    scan_budget=8 << 20, lookahead=64 << 10)
+            self.assertEqual(direct, chat._page_before(t.fd, t.size, chat.claude_message, t.size))
+        finally:
+            t.close()
+
+    def test_no_import_back(self):
+        tree = ast.parse(Path(cp.__file__).read_text())
+        names = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        names |= {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        self.assertFalse({x for x in names if x and x.startswith("console_")}, names)
 
 
 if __name__ == "__main__":
