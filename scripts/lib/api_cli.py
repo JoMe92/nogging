@@ -550,7 +550,7 @@ def chat_records(name, all_records, directory=None):
             return [rec]
     return all_records()
 
-def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
+def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None, message=None):
     """Read-only console API adapter. The contract module has no CLI imports."""
     os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
     api = h.console_api_modules()
@@ -648,10 +648,21 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                 if not isinstance(before, str) or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", before):
                     raise chat.ChatUnavailable("bad_cursor")
                 before = int(before)
-            data = chat.chat_data(chat_records(name, all_records), name, cursor=cursor, before=before, home=Path.home(), codex_home=h.codex_home(),
-                                 redact=h.redact, scrub_secrets=signals.scrub_secrets,
-                                 sent_dir=h.ORCHESTRATOR_HOME / ".nogging" / "state" / "console" / "chat-sends",
-                                 start_dir=h.ORCHESTRATOR_HOME / ".nogging" / "state" / "console" / "started-sessions")
+            if message is not None:
+                # TASK-HS4-002: one message read whole; it combines with no other bound.
+                if (cursor is not None or before is not None or not isinstance(message, str)
+                        or not re.fullmatch(r"(?:0|[1-9][0-9]{0,15})", message)):
+                    raise chat.ChatUnavailable("bad_cursor")
+            chat_dirs = dict(sent_dir=h.ORCHESTRATOR_HOME / ".nogging" / "state" / "console" / "chat-sends",
+                             start_dir=h.ORCHESTRATOR_HOME / ".nogging" / "state" / "console" / "started-sessions")
+            if message is not None:
+                data = chat.message_data(chat_records(name, all_records), name, message=int(message), home=Path.home(),
+                                         codex_home=h.codex_home(), redact=h.redact,
+                                         scrub_secrets=signals.scrub_secrets, **chat_dirs)
+            else:
+                data = chat.chat_data(chat_records(name, all_records), name, cursor=cursor, before=before,
+                                      home=Path.home(), codex_home=h.codex_home(), redact=h.redact,
+                                      scrub_secrets=signals.scrub_secrets, **chat_dirs)
         except chat.ChatUnavailable as refused:
             messages = {
                 "unknown_session": "no recorded supervised Claude, Codex or Pi session has that name",
@@ -659,6 +670,7 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
                 "transcript_missing": "the recorded conversation is not available on this host",
                 "transcript_unavailable": "the recorded conversation cannot be read safely",
                 "bad_cursor": "the chat cursor must be a non-negative integer",
+                "message_missing": "no message of that conversation ends at that cursor",
             }
             print(json.dumps(api.envelope(error={"code": refused.code,
                                                  "message": messages.get(refused.code, "the conversation is unavailable")},
@@ -749,10 +761,10 @@ def _console_api_command(verb, name=None, lines=None, extra=None, cursor=None, b
     print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
     return 0
 
-def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
+def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None, message=None):
     """Convert source failures to the API's one-document error contract."""
     try:
-        return _console_api_command(verb, name, lines, extra, cursor, before)
+        return _console_api_command(verb, name, lines, extra, cursor, before, message)
     except Exception as exc:
         api = h.console_api_modules()
         import session_signals as signals
