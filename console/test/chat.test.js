@@ -727,7 +727,8 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
     // TASK-CFT-002: the agent strip and its sheet's close button only show or hide the agent sheet.
     // TASK-CFT-003: the title and the switcher sheet's close button only show or hide the switcher; an entry only changes the route.
     // TASK-CIM-004: the orchestrator's model entry only opens its choice sheet.
-    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)
+    // TASK-HS3-006: the switcher's retry only re-reads the session list.
+    assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n) && !hasCls('chat-switcher-retry')(n)
       && !hasCls('chat-model-entry')(n) && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
     0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
@@ -895,6 +896,44 @@ test('TASK-CCU-003: a failed or empty session list keeps the current conversatio
   const empty = createChatSwitcher({ current: 'x', sessions: async () => null, navigate: () => assert.fail('no navigation') });
   await empty.ready;
   assert.deepEqual(empty.choices, []);
+});
+
+test('TASK-HS3-006: reopening the switcher re-reads a list older than 15 s and lists a new Planner', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  let clock = 0;
+  let reads = 0;
+  let groups = { planning: [] };
+  const sessionsRead = async () => { reads += 1; return { groups }; };
+  const switcher = createChatSwitcher({ current: 'x', sessions: sessionsRead, navigate: () => {}, now: () => clock });
+  await switcher.ready;
+  groups = ccuGroups;
+  clock = 10000;
+  await switcher.show();
+  assert.equal(reads, 1, 'a list younger than 15 s is not read again');
+  switcher.hide();
+  clock = 16000;
+  await switcher.show();
+  assert.equal(reads, 2);
+  assert.deepEqual(sheetEntries(switcher.node).planning, [['#/chat/plan-a', 'Planer · Pi · plan-a']]);
+});
+
+test('TASK-HS3-006: a failed list read says so with a retry, not an empty sheet', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  let fail = true;
+  const switcher = createChatSwitcher({ current: 'x', navigate: () => {},
+    sessions: async () => { if (fail) throw new Error('offline'); return { groups: ccuGroups }; } });
+  await switcher.ready;
+  await switcher.show();
+  assert.equal(switcher.failed, true);
+  assert.equal(findAll(switcher.node, hasCls('chat-switcher-failed')).length, 1);
+  const retry = findAll(switcher.node, hasCls('chat-switcher-retry'))[0];
+  assert.ok(retry, 'a retry button is offered');
+  fail = false;
+  await click(retry);
+  await switcher.retry();
+  assert.equal(switcher.failed, false);
+  assert.equal(findAll(switcher.node, hasCls('chat-switcher-failed')).length, 0, 'the notice clears on recovery');
+  assert.ok(sheetEntries(switcher.node).planning);
 });
 
 test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
@@ -4286,6 +4325,41 @@ test('TASK-CFT-003: the fallback sets the orchestrator composer\'s value and pos
   } finally { delete globalThis.sessionStorage; }
 });
 
+// --- TASK-HS3-007: a failed first read keeps an inactive composer with the state's reason ----------
+for (const [state, answer, reason] of [
+  ['none', () => chatError(404, 'unknown_session'), 'chat.noneTitle'],
+  ['unavailable', () => chatError(500, 'internal'), 'chat.unavailable'],
+  ['offline', () => { throw new Error('network'); }, 'chat.offlineTitle'],
+]) {
+  test(`TASK-HS3-007: a ${state} read keeps the composer inactive with its reason; the fallback only prefills`, async () => {
+    const store = new Map();
+    globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+    const run = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(cftRunning)) : answer()));
+    try {
+      await run.settle();
+      const dock = findAll(run.container, hasCls('chat-dock'))[0];
+      assert.equal(findAll(dock, hasCls('chat-reply')).length, 0, 'no live composer');
+      assert.equal(textOf(findAll(dock, hasCls('chat-reply-not-running'))[0]), message(reason));
+      assert.ok(findAll(dock, hasCls('chat-reply-text'))[0].hasAttribute('disabled'), 'the field is inactive');
+      assert.ok(findAll(dock, hasCls('chat-reply-send-inactive'))[0].hasAttribute('disabled'), 'the send icon is inactive');
+      const before = run.calls.length;
+      await click(findAll(dock, hasCls('chat-reply-fallback'))[0]);
+      assert.equal(globalThis.window.location.hash, '#/chat', 'the orchestrator conversation opens');
+      assert.match(JSON.parse(store.get('nogg.chat.prefill')).text, /sf-lead-x/);
+      assert.deepEqual(run.calls.slice(before).filter((path) => path.includes('chat-send') || path === '/api/v1/csrf'), [], 'nothing is sent');
+    } finally { run.restore(); delete globalThis.sessionStorage; }
+  });
+}
+
+test('TASK-HS3-007: the orchestrator\'s own failed read offers no fallback to itself', async () => {
+  const run = await renderChat('nogg-orchestrator-x', () => chatError(500, 'internal'));
+  try {
+    const dock = findAll(run.container, hasCls('chat-dock'))[0];
+    assert.equal(textOf(findAll(dock, hasCls('chat-reply-not-running'))[0]), message('chat.unavailable'));
+    assert.equal(findAll(dock, hasCls('chat-reply-fallback')).length, 0);
+  } finally { run.restore(); }
+});
+
 test('TASK-CFT-003: a running target\'s send request equals the former one byte for byte', async () => {
   const run = await renderLead(cftSessions(cftRunning));
   try {
@@ -4758,4 +4832,66 @@ test('TASK-CHF-007: a received and a sent message are followed at once under red
       assert.deepEqual(scrolls, [behavior], `sent, reduce=${reduce}`);
     }
   } finally { globalThis.window = saved; }
+});
+
+// --- TASK-HS3-003: a young session waits for its transcript instead of failing ------------------
+
+test('TASK-HS3-003: a young open session only counts as starting for a missing transcript or identity', async () => {
+  const { sessionStarting, STARTING_WINDOW_MS } = await import('../web/chat-access.js');
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const young = { name: 's', state: 'running', started_at: new Date(now - 60000).toISOString() };
+  for (const code of ['transcript_missing', 'transcript_unavailable', 'pi_identity_unverified']) assert.equal(sessionStarting(code, young, now), true, code);
+  assert.equal(sessionStarting('source_error', young, now), false);
+  assert.equal(sessionStarting('transcript_missing', { ...young, started_at: new Date(now - STARTING_WINDOW_MS).toISOString() }, now), false, 'at 10 minutes');
+  assert.equal(sessionStarting('transcript_missing', { ...young, state: 'ended' }, now), false);
+  assert.equal(sessionStarting('transcript_missing', { name: 's', state: 'running' }, now), false, 'no start time');
+  assert.equal(sessionStarting('transcript_missing', null, now), false);
+});
+
+const leadName = 'nogg-lead-spec-x';
+const leadList = (startedAt) => ({ status: 200, body: { data: { groups: { execution: [{ name: leadName, role: 'lead', agent: 'claude', state: 'running', started_at: startedAt }] } } } });
+const leadSnapshot = { ...chatSnapshot, identity: { session: leadName, agent: 'claude', role: 'lead', conversation: 'c-2' } };
+
+test('TASK-HS3-003: a Claude session with no transcript yet shows "Sitzung startet", retries and opens its composer', async () => {
+  const retries = fakeRetries();
+  let reads = 0;
+  const run = await renderChat(leadName, (path) => {
+    if (path === '/api/v1/sessions') return leadList(new Date(Date.now() - 30000).toISOString());
+    if (!path.startsWith('/api/v1/chat/')) return chatError(404, 'unknown');
+    reads += 1;
+    return reads <= 2 ? chatError(503, 'transcript_missing') : chatOk(leadSnapshot);
+  });
+  try {
+    assert.deepEqual(run.states(), ['starting']);
+    assert.match(textOf(run.container), /Sitzung startet …/);
+    assert.equal(findAll(run.container, hasCls('chat-reply-not-running')).length, 1, 'the composer is inactive with the reason');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), ['starting'], 'still starting, no error notice');
+    await retries.fire(run.settle);
+    assert.deepEqual(run.states(), [], 'the first good read clears the line');
+    assert.doesNotMatch(textOf(run.container), /Sitzung startet/);
+    assert.equal(findAll(run.container, hasCls('chat-reply-not-running')).length, 0);
+    assert.ok(findAll(run.container, (n) => hasCls('chat-reply-text')(n) && !n.hasAttribute('disabled')).length > 0, 'the composer opens');
+    assert.equal(run.calls.filter((p) => p === '/api/v1/sessions').length, 1, 'one list read decides the age');
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-HS3-003: a Pi session whose header is unfinished waits as well', async () => {
+  const retries = fakeRetries();
+  const run = await renderChat(leadName, (path) => (path === '/api/v1/sessions'
+    ? leadList(new Date(Date.now() - 5000).toISOString()) : chatError(503, 'pi_identity_unverified')));
+  try {
+    assert.deepEqual(run.states(), ['starting']);
+    assert.equal(retries.pending, 1);
+  } finally { run.restore(); retries.restore(); }
+});
+
+test('TASK-HS3-003: at 10 minutes the old notice applies', async () => {
+  const retries = fakeRetries();
+  const run = await renderChat(leadName, (path) => (path === '/api/v1/sessions'
+    ? leadList(new Date(Date.now() - 10 * 60 * 1000).toISOString()) : chatError(503, 'transcript_missing')));
+  try {
+    assert.deepEqual(run.states(), ['none']);
+    assert.doesNotMatch(textOf(run.container), /Sitzung startet/);
+  } finally { run.restore(); retries.restore(); }
 });

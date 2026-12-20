@@ -119,7 +119,10 @@ test('the session-control route sits before the planner route and matches only i
 const READY = { data: { agents: [{ agent: 'claude', error: null }, { agent: 'codex', error: null },
   { agent: 'pi', error: { code: 'profile', message: 'no profile' } }] }, error: null };
 
-async function startConsole() {
+const ROUTED = { at: NOW, error: null, stale: false, data: { routing_file: { status: 'present' },
+  roles: { planning: [{ agent: 'claude' }, { agent: 'codex', tiers: ['complex'] }] } } };
+
+async function startConsole(routing = { current: async () => ROUTED }) {
   const where = project();
   const calls = [];
   const control = {};
@@ -130,7 +133,7 @@ async function startConsole() {
   };
   const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET },
     nogg: fakeNogg(where.stateDir, calls, null, control), now: () => NOW,
-    capabilitiesSource: { current: async () => READY, snapshot: () => READY } };
+    capabilitiesSource: { current: async () => READY, snapshot: () => READY }, routingReader: routing };
   const server = createConsoleServer({
     address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [sessionControlRoute, actionsRoute, plannerRoute], deps,
   });
@@ -259,3 +262,37 @@ test('route: an unready agent, busy, cap_reached, ticket_busy and audit_unavaila
   assert.deepEqual([unaudited.status, unaudited.body.error.code], [503, 'audit_unavailable']);
   assert.equal(where.calls.length, before, 'nothing reaches nogg without its audit line');
 });
+
+test('route: an agent the planning routing does not list is refused with agent_not_listed before any grant', async () => {
+  const absent = { at: NOW, error: null, stale: false, data: { routing_file: { status: 'absent' }, roles: {} } };
+  const failed = { at: null, error: { code: 'timeout' }, stale: true, data: null };
+  const staleGood = { ...ROUTED, error: { code: 'timeout' }, stale: true };
+  const cases = [
+    ['unlisted tier', { current: async () => ROUTED }, { agent: 'codex', tier: 'standard' }],
+    ['absent file', { current: async () => absent }, {}],
+    ['unreadable routing', { current: async () => failed }, {}],
+    ['stale routing', { current: async () => staleGood }, {}],
+    ['throwing reader', { current: async () => { throw new Error('boom'); } }, {}],
+  ];
+  for (const [label, reader, fields] of cases) {
+    const where = await startConsole(reader);
+    const b = browser(where.port);
+    assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+    const refused = await b.post(START, startBody(fields));
+    assert.deepEqual([refused.status, refused.body.error.code], [409, 'agent_not_listed'], label);
+    assert.equal(where.calls.length, 0, `${label}: nothing reaches nogg`);
+    assert.deepEqual(readdirSafe(join(where.stateDir, GRANTS_DIR)), [], `${label}: no grant is written`);
+  }
+  // Listed: codex at complex passes the check and reaches nogg.
+  const where = await startConsole();
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const posted = await b.post(START, startBody({ agent: 'codex', tier: 'complex' }));
+  assert.equal(posted.status, 202);
+  assert.equal((await settle(b, posted.body.action.id)).state, 'done');
+  assert.equal(where.calls[0].grant.params.agent, 'codex');
+});
+
+function readdirSafe(dir) {
+  try { return readdirSync(dir); } catch { return []; }
+}

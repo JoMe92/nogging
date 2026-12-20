@@ -133,3 +133,11 @@ test('chat-landing.js imports no view, builds no markup from strings, and the pa
   assert.ok(at > 0 && at < html.indexOf('src="/chat.js"'));
   assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.js'), 'utf8'), /from '\.\.\/chat-landing\.js'/);
 });
+
+test('TASK-HS3-003: a young orchestrator session without its transcript yet opens and waits there', async () => {
+  const young = new Date(Date.now() - 60000).toISOString();
+  const r = await land((p) => (p === '/api/v1/sessions'
+    ? json(200, { groups: { orchestrator: [{ name: 'fresh', state: 'running', started_at: young }, { name: 'old', state: 'running', started_at: '2026-01-01T00:00:00Z' }] } })
+    : { ok: false, status: 503, json: async () => ({ error: { code: 'transcript_missing' } }) }));
+  assert.equal(r.hash, '#/chat/fresh');
+});

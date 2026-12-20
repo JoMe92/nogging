@@ -31,9 +31,7 @@ import { browserMedia, createDictateControl } from './chat-voice.js';
 import { plannerClient } from './planner-client.js';
 import { browserDeps, runAction } from './actions.js';
 import { message as t } from './messages.js';
-import { plainText } from './ticket-format.js';
 
-const plain = (text) => (typeof text === 'string' ? plainText(text, 300) : '');
 
 /** The outcomes, in the order the sheet shows them; `planner` marks those needing an enrolled device. */
 export const OUTCOMES = Object.freeze([
@@ -50,6 +48,14 @@ export const SHEET_ACTIONS = Object.freeze(['ticket.create', 'session.start']);
 export const START_AGENTS = Object.freeze(['claude', 'codex', 'pi']);
 export const START_TIERS = Object.freeze(['routine', 'standard', 'complex']);
 export const START_PATH = '/api/v1/planner/actions/session.start';
+/** The refusal codes of `session.start` that have their own sentence (stage-3 Decision 3); any other is generic. */
+export const START_CODES = Object.freeze(['agent_not_listed', 'agent_not_ready', 'cap_reached', 'usage_denied', 'launch_uncertain',
+  'planning_lock_held', 'idempotency_conflict', 'too_long', 'command_prefix', 'text_required']);
+
+/** The German sentence for a refused start: by its code only, never the server's text. */
+export function startRefusal(code) {
+  return t(START_CODES.includes(code) ? `capture.refused.${code}` : 'capture.refused.generic');
+}
 
 /** The runtimes ready for planning, in START_AGENTS order: the capabilities' agents with no error. */
 export function readyAgents(agents) {
@@ -69,6 +75,30 @@ export async function readCapabilities(fetcher = (url, init) => globalThis.fetch
   } catch {
     return [];
   }
+}
+
+/**
+ * The planning entries of GET /api/v1/routing (Decision 1): an array, or null when the file is absent or
+ * invalid or the read fails. Only `agent` and a `tiers` list are kept.
+ */
+export async function readPlanningRouting(fetcher = (url, init) => globalThis.fetch(url, init)) {
+  try {
+    const answer = await fetcher('/api/v1/routing', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+    if (answer.status !== 200) return null;
+    const data = (await answer.json())?.data;
+    if (data?.routing_file?.status !== 'present') return null;
+    const list = data?.roles?.planning;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the planning routing lists `agent` at `tier`: an entry with no tiers list allows every tier. */
+export function routedFor(planning, agent, tier) {
+  if (!Array.isArray(planning)) return false;
+  return planning.some((entry) => entry && typeof entry === 'object' && entry.agent === agent
+    && (!Array.isArray(entry.tiers) || entry.tiers.length === 0 || entry.tiers.includes(tier)));
 }
 
 /** The research line of "Nur fragen": cleaned as a prefill is. */
@@ -113,7 +143,7 @@ export function captureButton(className) {
  */
 export function createQuickCapture({ api, run, randomUUID, storage = () => null, leave = (text) => leavePrefill(text),
   go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.(),
-  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities() }) {
+  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities(), routing = () => readPlanningRouting() }) {
   const text = textarea({ rows: 4, name: 'capture-text' });
   const textField = field({ id: 'capture-text', label: t('capture.textLabel'), control: text });
   const status = el('p', { class: 'capture-status', role: 'status', 'aria-live': 'polite' });
@@ -122,6 +152,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const startRow = el('div', { class: 'capture-start' });
   const enrolRow = el('p', { class: 'capture-enrol ds-hint' });
   const pickHint = el('p', { class: 'capture-pick ds-hint' }, t('capture.pick'));
+  let starting = null;
   const weiter = button({ label: t('capture.next'), variant: 'primary', class: 'capture-next' });
   const close = button({ label: t('capture.close'), variant: 'quiet', class: 'capture-close' });
   const voiceSlot = el('div', { class: 'capture-voice' });
@@ -138,7 +169,10 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const startKeys = createKeys(randomUUID);
   // SPEC-bsfp2: no outcome is preselected; Weiter waits until one is chosen.
   const state = { outcome: null, type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null,
-    agents: [], agent: null, tier: 'standard' };
+    agents: [], planning: null, agent: null, tier: 'standard' };
+  /** The ready runtimes the planning routing lists at the chosen tier. */
+  const offered = () => state.agents.filter((agent) => routedFor(state.planning, agent, state.tier));
+  const pickAgent = () => { const list = offered(); if (!list.includes(state.agent)) state.agent = list[0] ?? null; };
 
   const choice = (label, pressed, cls, onClick, disabled = false, extra = {}) => {
     const b = el('button', { type: 'button', class: `ds-btn ds-btn-secondary ${cls}`, role: 'radio', 'aria-checked': String(pressed), ...extra }, label);
@@ -162,16 +196,18 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     }
     clear(startRow);
     if (state.outcome === 'startSession') {
-      if (state.agents.length) {
+      const chips = offered();
+      if (chips.length) {
         startRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.startAgent') },
-          ...state.agents.map((agent) => choice(t(`capture.agent.${agent}`), state.agent === agent, 'capture-agent',
+          ...chips.map((agent) => choice(t(`capture.agent.${agent}`), state.agent === agent, 'capture-agent',
             () => { state.agent = agent; paint(); }, false, { 'data-agent': agent }))));
       } else {
-        startRow.append(el('p', { class: 'capture-no-agent ds-hint' }, t('capture.noReadyAgent')));
+        const routed = Array.isArray(state.planning) && state.planning.length > 0;
+        startRow.append(el('p', { class: 'capture-no-agent ds-hint' }, t(routed ? 'capture.noReadyAgent' : 'capture.noRoutedAgent')));
       }
       startRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.startTier') },
         ...START_TIERS.map((tier) => choice(t(`capture.tier.${tier}`), state.tier === tier, 'capture-tier',
-          () => { state.tier = tier; paint(); }, false, { 'data-tier': tier }))));
+          () => { state.tier = tier; pickAgent(); paint(); }, false, { 'data-tier': tier }))));
     }
     clear(enrolRow);
     if (state.enrolled === false) {
@@ -181,14 +217,23 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const ticketValues = () => ({ ...ticketPrefill(value()), type: state.type, priority: state.priority });
   const ready = () => {
     if (!state.outcome || !value().trim() || state.busy || !outcomeAllowed(state.outcome, state.enrolled)) return false;
-    if (state.outcome === 'startSession') return Boolean(state.agent) && state.agents.includes(state.agent);
+    if (state.outcome === 'startSession') return Boolean(state.agent) && offered().includes(state.agent);
     return state.outcome === 'ticket' ? formFacts(ticketValues()).ready : Boolean(ideaTitle(value()));
   };
   const paint = () => {
     paintOutcomes();
     if (ready()) weiter.removeAttribute('disabled'); else weiter.setAttribute('disabled', '');
     weiter.disabled = !ready();
-    if (state.outcome) pickHint.setAttribute('hidden', ''); else pickHint.removeAttribute('hidden');
+    // Decision 3: a disabled Weiter names what is missing (outcome, text or runtime).
+    const gap = state.busy || ready() ? '' : missing();
+    pickHint.textContent = gap;
+    if (gap) pickHint.removeAttribute('hidden'); else pickHint.setAttribute('hidden', '');
+  };
+  const missing = () => {
+    if (!state.outcome) return t('capture.pick');
+    if (!value().trim()) return t('capture.missing.text');
+    if (state.outcome === 'startSession' && !(state.agent && offered().includes(state.agent))) return t('capture.missing.agent');
+    return '';
   };
   text.addEventListener('input', () => {
     if (state.outcome === 'ticket') {
@@ -253,17 +298,24 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       const fields = { agent: state.agent, tier: state.tier, text: value, confirmed: true };
       const agent = t(`capture.agent.${state.agent}`);
       const tier = t(`capture.tier.${state.tier}`);
+      say(t('capture.starting'));
+      const run_ = starting = {};
       const ended = await run({ name: 'session.start', path: START_PATH, fields, key: startKeys.keyFor(fields), confirm: true,
         title: t('capture.startTitle'), lines: [t('capture.startConfirm', { agent, tier })], ask: t('capture.startAsk') });
-      if (ended?.state === 'cancelled') return undefined;
+      // The sheet was closed (or reopened) while the start ran: the page stays, the switcher lists it.
+      const open = starting === run_ && !node.hasAttribute('hidden');
+      if (ended?.state === 'cancelled') return open ? clear(status) : undefined;
       const session = ended?.state === 'done' && typeof ended.result?.session === 'string' ? ended.result.session : '';
+      if (session) startKeys.done();
+      if (!open) return undefined;
+      const href = session ? `#/chat/${encodeURIComponent(session)}` : '';
+      if (session && ended.result.first_message === 'failed') return say(t('capture.firstFailed'), href, t('capture.openChat'));
       if (session) {
-        startKeys.done();
         hide();
-        return go(`#/chat/${encodeURIComponent(session)}`);
+        return go(href);
       }
       if (ended?.state === 'done') return say(t('capture.startDone'));
-      return say(t('capture.startRefused', { reason: plain(ended?.message) || ended?.code || t('capture.failed') }));
+      return say(startRefusal(ended?.code));
     },
   };
   weiter.addEventListener('click', async () => {
@@ -306,9 +358,13 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     if (!state.enrolled) return;
     // The runtimes ready for planning, read once each time the sheet opens.
     let agents = [];
-    try { agents = readyAgents(await capabilities()); } catch { agents = []; }
+    let planning = null;
+    const [caps, routes] = await Promise.allSettled([capabilities(), routing()]);
+    try { agents = caps.status === 'fulfilled' ? readyAgents(caps.value) : []; } catch { agents = []; }
+    planning = routes.status === 'fulfilled' && Array.isArray(routes.value) ? routes.value : null;
     state.agents = agents;
-    if (!agents.includes(state.agent)) state.agent = agents[0] ?? null;
+    state.planning = planning;
+    pickAgent();
     paint();
   }
 
@@ -318,6 +374,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     /** Open the sheet; `from` gets the focus back on close. */
     open(from = null) {
       state.returnTo = from;
+      starting = null;
       clear(status);
       node.removeAttribute('hidden');
       if (!voiceSlot.firstChild) {

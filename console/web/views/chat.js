@@ -17,6 +17,9 @@ import { createChatImageView } from '../chat-image-view.js';
 import { leavePrefill, prefillFor } from '../chat-prefill.js';
 import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
+
+/** TASK-HS3-007: the reason an inactive composer names for a failed first read, by state. */
+const FAILED_REASON = Object.freeze({ none: 'chat.noneTitle', offline: 'chat.offlineTitle', unavailable: 'chat.unavailable' });
 import { blobBase64, browserImageTools } from '../chat-image-prepare.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
@@ -33,7 +36,7 @@ import { readQuestion } from '../worker-answer.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createModelMenu } from '../orchestrator-model.js';
 import { stopSessionButton } from '../chat-session-stop.js';
-import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
+import { STARTING_CODES, chatAccessState, chatRetryable, chatStartingLine, chatStateNotice, needsHttps, rememberChatReturn, sessionStarting } from '../chat-access.js';
 
 // TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
 import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace, createRetryLoop, retryDelay } from '../chat-pace.js';
@@ -381,7 +384,22 @@ function renderConversation(container, name) {
     const above = (node) => body.insertBefore(node, dock);
     const dropPlaceholder = () => { if (body.contains(placeholder)) body.removeChild(placeholder); };
     let errorCard = null;
+    let starting = false;
     const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
+    // TASK-HS3-007: a failed first read keeps the composer inactive with the state's reason; a
+    // Planner's or Lead's offers the orchestrator fallback, which only prefills.
+    const readFailed = (access) => {
+      if (closed || access === 'login') return;
+      const reason = message(FAILED_REASON[access] ?? 'chat.unavailable');
+      const own = targetRole() === 'orchestrator' || (!targetRole() && /^nogg-orchestrator-/.test(name));
+      const onFallback = own ? null : () => {
+        leavePrefill(askReference(targetRole(), sessionSeen, name));
+        if (!closed) window.location.hash = '#/chat';
+      };
+      starting = false;
+      clear(dock);
+      dock.append(strip.node, inactiveComposer({ reason, onFallback }));
+    };
     const load = async (busyRetry = true) => {
       try {
         const result = await getJson(chatReadPath(name));
@@ -392,10 +410,29 @@ function renderConversation(container, name) {
           retry.after(Math.min(result.retryAfter, 10) * 1000, () => void load(false));
           return;
         }
+        if (result.error && STARTING_CODES.includes(result.code)) {
+          // TASK-HS3-003: one session-list read (shared, so made once) decides the age; a young open
+          // session shows "Sitzung startet …", keeps the composer inactive and reads again by itself.
+          const listed = await readSessions().catch(() => null);
+          if (closed) return;
+          if (sessionStarting(result.code, findSession(listed, name))) {
+            dropPlaceholder();
+            dropCard();
+            say(message('chat.starting'), 'loading');
+            show(chatStartingLine());
+            if (!starting) { clear(dock); dock.append(strip.node, inactiveComposer({ reason: message('chat.starting') })); }
+            starting = true;
+            scheduleRetry(() => void load());
+            return;
+          }
+        }
+        if (starting) { starting = false; clear(dock); dock.append(strip.node, inactiveComposer()); }
         if (result.error) {
           dropPlaceholder();
           say('');
-          if (failed(result, retryLoad) === 'unavailable') {
+          const access = failed(result, retryLoad);
+          readFailed(access);
+          if (access === 'unavailable') {
             dropCard();
             errorCard = errorState({ title: message('chat.unavailable'), text: result.error, hint: message('chat.hint') });
             above(errorCard);
@@ -403,6 +440,7 @@ function renderConversation(container, name) {
           return;
         }
         settled();
+        starting = false;
         show(null);
         dropCard();
         dropPlaceholder();
@@ -483,7 +521,7 @@ function renderConversation(container, name) {
         if (!closed) {
           dropPlaceholder();
           say('');
-          failed({ offline: true }, retryLoad);
+          readFailed(failed({ offline: true }, retryLoad));
         }
       }
     };
