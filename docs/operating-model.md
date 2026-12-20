@@ -155,6 +155,14 @@ release another session's planning lock. A held planning lock never makes `opens
 an execution role. If an active Bead loses its task mapping, stop and resolve the orphan
 explicitly; do not delete it.
 
+A **Console-started Planner** is the same supervised planning session: the Product Owner starts it
+from the Console's "+" sheet (Neue Sitzung starten) with a chosen agent and tier, its planning id is
+`console-<8 hex>`, its description the kebab-case first line of the text, and the text is its first
+message instead of a kickoff. It is listed with every Planner and follows the rules above; nothing
+claims a Bead for it. "Sitzung beenden" in its conversation runs `nogg session stop` and keeps the
+worktree; while it holds the planning lock the stop is refused. Retiring its worktree stays with the
+operator or the Orchestration Agent (`./scripts/nogg worktree cleanup <record>`), never the Console.
+
 When two changes a planner plans will meet in the same files without one depending on the other
 (both rewrite `console/web/router.js`, say), the planner records the conflict with
 `./scripts/nogg roadmap conflict add <a> <b> --reason "<why, at most 200 characters>"` before it ends.

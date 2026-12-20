@@ -924,6 +924,32 @@ a forward scan, so its time grows with the row's length. A system row is redacte
 cleaned exactly like any other row, and the view folds it to one line that expands on tap, so it
 stays readable. The view accepts only `owner`, `agent` and `system` and drops any other sender.
 
+### Starting and stopping a Planner from the Console
+
+"Neue Sitzung starten" in the "+" sheet and "Sitzung beenden" in a conversation's ⋯ menu
+(console-chat-images-and-model-switch Decision 3) are remote control of the host, so both have the
+chat send's gates and more:
+
+- **Who.** `POST /api/v1/planner/actions/session.start` and `.../session.stop` need the login
+  session, the CSRF token, the exact Origin and the owner cookie of an enrolled device; the generic
+  `/api/v1/actions/<name>` refuses both names (`owner_route`). The body needs `confirmed: true`, set
+  only by the one confirmation that names agent and tier (start) or the session (stop).
+- **Audit.** Each goes through the action runner: one audit line before anything reaches nogg (no
+  line, no act) and one with the outcome. The lines name the action, the session hash, the code and
+  the launched session, never the text.
+- **Start.** The grant holds agent, tier, the text's length and SHA-256 and the idempotency key; the
+  text reaches `nogg ticket session-start` only on standard input and is never an argument, a grant
+  field, a receipt field or an audit field. The launch is `nogg session launch --role planning` on the
+  planning role's normal profile, never `--full-access`, with the usage gate and the host capacity
+  admission of any launch; its `--description` is the kebab-case first line, at most 120 characters.
+  At most `console.max_chat_sessions` (1 to 3, default 2) Console-started sessions are live; unknown
+  liveness counts as live. A receipt under `<console state>/started-sessions/` (0600 in 0700) is
+  written before the launch, so a repeated or interrupted request never launches twice.
+- **Stop.** Only a session with a start receipt, of the receipt's planning id and at the launch the
+  owner saw, is stopped, through `nogg session stop` bound to that launch; the holder of the canonical
+  planning lock is refused. The worktree is kept. Neither action touches dispatch, loops, session
+  wake or the inbox.
+
 ### Orchestrator messages from the Console
 
 A Console message is an agent instruction, so it has its own gates (the
