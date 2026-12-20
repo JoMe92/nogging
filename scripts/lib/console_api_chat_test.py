@@ -142,6 +142,34 @@ class SentOnlyTests(SenderFixture, unittest.TestCase):
         os.chmod(self.sends / f"{self.cs.receipt_issue('a')}.json", 0o644)
         self.assertEqual(self.senders()[1], "input", "a receipt that is not private matches nothing")
 
+    def started(self, text, session="sf-lead-x", state="launched", key="s"):
+        import console_session_start as ss
+        starts = self.store.private_dir(self.base / "started")
+        doc = {"key": key, "agent": "claude", "tier": "standard", "length": len(text),
+               "digest": ss.text_digest(text), "state": state, "at": "2026-12-20T00:00:00Z",
+               "planning_id": "console-0a1b2c3d", **({"session": session} if state == "launched" else {})}
+        self.store.write(starts, ss.receipt_issue(key), doc)
+        return starts
+
+    def start_senders(self, start_dir):
+        data = chat.chat_data([self.session], "sf-lead-x", home=self.home, codex_home=self.home / ".codex",
+                              redact=lambda v: v, scrub_secrets=lambda v: v, sent_dir=self.sends,
+                              start_dir=start_dir)
+        return [m["sender"] for m in data["messages"]]
+
+    def test_the_start_receipts_first_message_is_the_owners_for_that_session_only(self):
+        """TASK-HS3-005 (design Decision 4), medium: a real receipt folder and a transcript fixture."""
+        starts = self.started("old exact", session="sf-lead-other")
+        self.assertEqual(self.start_senders(starts), ["input"] * 3 + ["system", "agent"])
+        self.started("old exact", state="pending", key="p")
+        self.assertEqual(self.start_senders(starts)[2], "input", "a pending start names no session")
+        self.started("old exact", key="t")
+        self.assertEqual(self.start_senders(starts), ["input", "input", "owner", "system", "agent"])
+        self.assertEqual(self.start_senders(None)[2], "input")
+        self.assertEqual(self.start_senders(self.base / "absent")[2], "input")
+        os.chmod(starts / f"{__import__('console_session_start').receipt_issue('t')}.json", 0o644)
+        self.assertEqual(self.start_senders(starts)[2], "input", "an unreadable receipt matches nothing")
+
     def test_the_lookup_reads_at_most_the_newest_receipts(self):
         self.send("mine\nnext", key="a")
         os.utime(self.sends / f"{self.cs.receipt_issue('a')}.json", ns=(1, 1))

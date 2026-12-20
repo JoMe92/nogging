@@ -42,6 +42,7 @@ import console_chat_paging as cp
 # TASK-AKA-001: the snapshot and resume rules live in console_chat_snapshot; _answer/_resume keep the seams.
 import console_chat_snapshot as csnap
 import console_receipts as store
+import console_session_start as ss
 # TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
 from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
 from console_chat_display import safe_text as _safe_text, sanitize_messages as _sanitize_messages
@@ -197,19 +198,25 @@ def _page_before(fd: int, before: int, adapter: Callable, size: int | None = Non
                           lookahead=PAGE_LOOKAHEAD_BYTES)
 
 
-def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict) -> Callable:
+def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict,
+              start_dir: Path | None = None) -> Callable:
     """TASK-CX5-003 (design Decision 3): in a Planner, Lead or specialist conversation, a row the
     sender rule calls the owner's stays the owner's only when its digest matches a receipt of a
     Console send to this session and conversation; any other gets the sender ``input``. The
     receipts are read once, at the first such row, and an unreadable store matches nothing.
 
     TASK-CCA-002: this wrapper is the only step after ``adapter_message`` that changes a sender; it
-    stays outside the adapter because it needs per-read state the unread read must not pay for."""
+    stays outside the adapter because it needs per-read state the unread read must not pay for.
+
+    TASK-HS3-005 (design Decision 4): the exact digest of the first message that the start receipt
+    in ``start_dir`` records for this very session also counts, under the same fail-closed read."""
     found: list = []
 
     def digests() -> tuple:
         if not found:
-            found.append(cs.sent_digests(sent_dir, name, cs.conversation_of(record), read=store.read))
+            normal, exact = cs.sent_digests(sent_dir, name, cs.conversation_of(record), read=store.read)
+            first = ss.started_digest(start_dir, name, store.read)
+            found.append((normal, exact | {first} if first else exact))
         return found[0]
 
     def wrapped(row: Any) -> dict | None:
@@ -231,7 +238,8 @@ def _whole_int(value: Any) -> int:
 
 def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any = None, home: Path,
               codex_home: Path, redact: Callable[[str], str],
-              scrub_secrets: Callable[[str], str], sent_dir: Path | None = None) -> dict:
+              scrub_secrets: Callable[[str], str], sent_dir: Path | None = None,
+              start_dir: Path | None = None) -> dict:
     """The bounded snapshot; with ``cursor``, what follows it; with ``before``, one older page.
 
     A snapshot carries ``older``: the boundary at or below which messages were left out (``None``
@@ -251,7 +259,7 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
         before = _whole_int(before)
     path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
     if record.get("role") != "orchestrator":
-        adapter = sent_only(adapter, sent_dir, name, record)
+        adapter = sent_only(adapter, sent_dir, name, record, start_dir)
     fd, size = _open(path)
     try:
         return _answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets)
