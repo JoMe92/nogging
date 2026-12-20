@@ -16,6 +16,7 @@ and GitHub Releases for that history.
 - Attach a photo or screenshot in the Console chat; metadata is stripped and the image reaches the agent as a file path. (CIM-002)
 - Chat images are retained for 1 hour while unsent and 14 days once sent, capped at 200 MiB or 500 files. (CIM-003)
 - The orchestrator's model can be switched from the ⋯ menu; each switch is audited. (CIM-004)
+- A Planner can be started from the + sheet with Claude, Codex or Pi, and stopped from the chat menu. (CIM-005)
 
 ### Fixed
 
