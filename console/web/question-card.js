@@ -12,6 +12,7 @@ import {
   ANSWER_ACTION, ANSWER_BYTES, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, outcomeText,
 } from './worker-answer.js';
 import { message as t } from './messages.js';
+import { SESSION_NAME } from './session-name.js';
 
 const bytes = (text) => new TextEncoder().encode(text).length;
 const emptyDraft = (observation = null) => ({ observation, text: '', open: false, keys: new Map() });
@@ -154,7 +155,6 @@ export function createQuestionCard({ name, run, reload, randomUUID, drafts = que
   return { node, update, model: () => model, stop };
 }
 
-const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 export const ANSWER_KIND = 'session-blocked';
 export const CARD_LIMIT = 10;
 
