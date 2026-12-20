@@ -943,7 +943,9 @@ chat send's gates and more:
   planning role's normal profile, never `--full-access`, with the usage gate and the host capacity
   admission of any launch; its `--description` is the kebab-case first line, at most 120 characters.
   The runtime must be ready twice: the Console refuses one its capabilities read does not list
-  without an error, and nogg refuses one the routing file does not list for the planning role (or for
+  without an error (`agent_not_ready`) and, with the same routing reader the sheet uses, one the
+  planning routing does not list at that tier, failing closed on an absent, invalid, stale or
+  unreadable routing (`agent_not_listed`), both before any grant; nogg still decides last and refuses one the routing file does not list for the planning role (or for
   that tier), or whose capability answer does not derive, with `agent_not_ready` before any launch.
   There is no fallback to another runtime or provider. A failed launch reaches the browser only as a
   fixed sentence per code, never the launch's output. Any failed launch but a usage-gate refusal keeps
@@ -983,7 +985,12 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   accepts its fields only from a single-use Console grant (an operator uses `nogg session send`),
   checks the recorded target, agent, conversation and running state immediately before delivery,
   and attempts delivery once. `unverified` is reported, never retried; a repeated key returns the
-  first outcome from a text-free receipt.
+  first outcome from a text-free receipt. The only resend is the owner's own tap on **Erneut
+  senden**, offered 90 s after an unverified answer, which posts once with the first attempt's key
+  (page memory only), so the server answers a delivered message from its receipt and never
+  delivers it twice.
+- **Attribution of a started session.** The first message of a Console-started session shows as
+  the owner's only by the SHA-256 in that session's own start receipt; it is display, not authority.
 - **Transport.** The text travels from the Console to `nogg ticket chat-send` only on that one
   call's standard input, bounded to 4096 bytes and checked against the confirmed length and
   SHA-256 in the grant. The grant file holds no text (a grant that does is refused), and the text
