@@ -139,6 +139,7 @@
     "console/web/chat-pending.js",
     "console/web/chat-pace.js",
     "console/web/chat-choices.js",
+    "console/web/chat-pinned.js",
     "scripts/lib/loop_schedule.py",
     "scripts/lib/loop_config.py",
     "scripts/lib/loop_state.py",
