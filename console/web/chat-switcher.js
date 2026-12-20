@@ -60,10 +60,16 @@ export function switcherGroups(choices, { current = '', drafts = null, identity 
  * `sessions` resolves to the session-list `data` (or null on a failed read); `navigate` sets the route.
  * `unread` (TASK-CX3-004) is the shared unread marks: `isUnread(name)` and `subscribe(listener)`.
  * `drafts` resolves to the owner's drafts, or null when this device is not enrolled; it is called once,
- * when the sheet first opens.
+ * when the sheet first opens. The session list is re-read on `show` once older than 15 s (`now` is
+ * injectable); a failed read shows a notice with a retry instead of an empty sheet.
  */
-export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, focus = (node) => node?.focus?.() }) {
+export const SWITCHER_MAX_AGE_MS = 15000;
+
+export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, focus = (node) => node?.focus?.(), now = () => Date.now() }) {
   let choices = [];
+  let readAt = -Infinity;
+  let failed = false;
+  let reading = null;
   let identity = null;
   let ownDrafts = null;
   let draftsRead = null;
@@ -90,6 +96,12 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
 
   function paint() {
     clear(list);
+    if (failed) {
+      // TASK-HS3-006: a failed read is said, with a retry; the last known list stays below it.
+      list.appendChild(el('div', { class: 'chat-switcher-failed', role: 'status' },
+        el('span', {}, message('chat.switcher.failed')),
+        el('button', { type: 'button', class: 'ds-btn ds-btn-quiet chat-switcher-retry', on: { click: () => read() } }, message('chat.switcher.retry'))));
+    }
     for (const group of groups()) {
       list.appendChild(el('section', { class: 'chat-switcher-group', 'data-group': group.key },
         el('h3', { class: 'chat-switcher-group-title' }, group.title),
@@ -103,9 +115,19 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
   node.addEventListener('click', (event) => { if (event?.target === node) hide(); });
   node.addEventListener('keydown', (event) => { if (event?.key === 'Escape') hide(); });
 
-  const ready = Promise.resolve().then(sessions).then((data) => {
-    choices = chatChoices(data?.groups);
-  }).catch(() => { choices = []; }).then(paint);
+  // TASK-HS3-006: the session list is read at creation and again at each opening once it is
+  // older than SWITCHER_MAX_AGE_MS, so a Planner started meanwhile is listed on reopen.
+  function read() {
+    if (reading) return reading;
+    reading = Promise.resolve().then(sessions).then((data) => {
+      if (!data) throw new Error('no session list');
+      choices = chatChoices(data.groups);
+      failed = false;
+      readAt = now();
+    }).catch(() => { failed = true; }).then(() => { reading = null; paint(); });
+    return reading;
+  }
+  const ready = read();
   paint();
   const stopUnread = unread?.subscribe(paint) ?? (() => {});
   return {
@@ -125,8 +147,11 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
         draftsRead = Promise.resolve().then(drafts).then((value) => { ownDrafts = Array.isArray(value) ? value : null; })
           .catch(() => { ownDrafts = null; }).then(paint);
       }
-      return draftsRead ?? Promise.resolve();
+      const fresh = failed || now() - readAt > SWITCHER_MAX_AGE_MS ? read() : Promise.resolve();
+      return Promise.all([draftsRead, fresh]).then(() => {});
     },
+    get failed() { return failed; },
+    retry: () => read(),
     hide,
   };
 }
