@@ -7,17 +7,25 @@
 // and PNG chunks (PNG_KEPT), so metadata such as Exif, XMP, ICC, COM, eXIf, tEXt or tIME is gone, and writes the file to
 // `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file 0600, created
 // exclusively and never through a link. The id is 128 random bits; the store keeps
-// `id -> (session hash, created, sent)` in memory, so only the uploading login session can send it.
+// `id -> (session hash, device hash, created, sent)`, so only the uploading login session can send it.
 //
-// Never served: no route reads a stored image back. The upload answer holds the id, never the path.
+// The index (console-chat-images-for-agents Decision 2, TASK-CAI-002): that map also lives in
+// `chat-images/index.json`, 0600, rewritten atomically on every change, holding per id the extension,
+// the byte count, `created`, `sent_at` and the SHA-256 hashes of the uploading login session and
+// enrolled device, never the ids themselves or a path. A new store loads it, so a sent image keeps
+// its device and its age across a restart. An unreadable or malformed index counts as empty: every
+// file is then an orphan, ages out within the hour and is never readable.
+//
+// Served once: only `GET /api/v1/planner/chat-images/<id>` reads a sent image back, to the device that
+// uploaded it (`readOwn`). The upload answer holds the id, never the path.
 //
 // Retention (TASK-CIM-003): an unsent upload is removed after one hour, a sent image after 14 days, and
 // the store keeps at most 200 MiB and 500 files, the oldest going first. Pruning runs on each upload and
 // when the Console starts. A file the store does not know (left by an earlier Console process) can no
 // longer be sent: it ages as unsent (one hour) from its modification time, clamped to now. A reserved
 // image (its send in flight) is never evicted; unsent and orphan files go before sent ones.
-import { randomBytes } from 'node:crypto';
-import { closeSync, constants, lstatSync, openSync, readdirSync, unlinkSync, writeSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, readdirSync, renameSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { ensurePrivateDir } from './secret.js';
@@ -35,6 +43,63 @@ export const SENT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export const STORE_MAX_FILES = 500;
 export const STORE_MAX_BYTES = 200 * 1024 * 1024;
 const STORED_NAME = /^([0-9a-f]{32})\.(jpg|png)$/;
+export const INDEX_FILE = 'index.json';
+const INDEX_MAX_BYTES = 2 * 1024 * 1024;
+const HASH = /^[0-9a-f]{16,64}$/;
+
+/** The SHA-256 of an enrolled device id, as the index keeps it. */
+export function deviceHash(device) {
+  return createHash('sha256').update(`nogg-console-image-device\0${device}`).digest('hex');
+}
+
+/** Writes all of `data` to `fd`. */
+function writeAll(fd, data) {
+  for (let at = 0; at < data.length;) {
+    const wrote = writeSync(fd, data, at, data.length - at);
+    if (!(wrote > 0)) throw new Error('short write');
+    at += wrote;
+  }
+}
+
+/** Reads a regular, non-link file of this user with mode 0600 and at most `max` bytes; null otherwise. */
+function readPrivateFile(path, max) {
+  let fd;
+  try {
+    // eslint-disable-next-line no-bitwise
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0));
+  } catch { return null; }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (stat.mode & 0o777) !== 0o600 || stat.size > max) return null;
+    if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) return null;
+    const data = Buffer.alloc(stat.size);
+    let at = 0;
+    while (at < data.length) {
+      const got = readSync(fd, data, at, data.length - at, at);
+      if (!(got > 0)) return null;
+      at += got;
+    }
+    return data;
+  } catch { return null; } finally { closeSync(fd); }
+}
+
+/** The index entries, or an empty map when the index is missing, unreadable or malformed in any part. */
+function parseIndex(data) {
+  const entries = new Map();
+  if (!data) return entries;
+  let doc;
+  try { doc = JSON.parse(data.toString('utf8')); } catch { return entries; }
+  if (!doc || typeof doc !== 'object' || doc.version !== 1 || !doc.images || typeof doc.images !== 'object' || Array.isArray(doc.images)) return entries;
+  const number = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  for (const [id, e] of Object.entries(doc.images)) {
+    if (!IMAGE_ID.test(id) || !e || typeof e !== 'object' || !['jpg', 'png'].includes(e.ext) || !number(e.bytes) || !number(e.created)
+      || !(e.sent_at === null || number(e.sent_at)) || typeof e.session !== 'string' || !HASH.test(e.session)
+      || typeof e.device !== 'string' || !HASH.test(e.device)) return new Map();
+    entries.set(id, { sessionHash: e.session, deviceHash: e.device, created: e.created, sent: e.sent_at !== null,
+      ...(e.sent_at !== null ? { sentAt: e.sent_at } : {}), ext: e.ext, bytes: e.bytes });
+  }
+  return entries;
+}
 /** The upload route's body limit: the base64 of the largest image and room for the JSON around it. */
 export const UPLOAD_BODY_MAX_BYTES = Math.ceil(IMAGE_MAX_BYTES / 3) * 4 + 1024;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -247,8 +312,8 @@ export function checkImage(type, data) {
  */
 export function createImageStore({ stateDir, now = Date.now, random = () => randomBytes(16).toString('hex'),
   maxFiles = STORE_MAX_FILES, maxBytes = STORE_MAX_BYTES }) {
-  /** @type {Map<string, {sessionHash: string, created: number, sent: boolean, ext: string, bytes: number}>} */
-  const images = new Map();
+  /** @type {Map<string, {sessionHash: string, deviceHash: string, created: number, sent: boolean, sentAt?: number, ext: string, bytes: number, reserved?: boolean}>} */
+  const images = parseIndex(readPrivateFile(join(imagesDir(stateDir), INDEX_FILE), INDEX_MAX_BYTES));
   /** Orphans whose modification time lay in the future: when this process first saw them. */
   const firstSeen = new Map();
   const unsentOf = (sessionHash) => [...images.values()].filter((e) => e.sessionHash === sessionHash && !e.sent).length;
@@ -265,6 +330,31 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     return true;
   }
 
+  /** Rewrites the index atomically (temporary file, fsync, rename); a failure leaves the old one. */
+  function save() {
+    const dir = imagesDir(stateDir);
+    try { if (!dirReady(dir)) return; } catch { return; }
+    const doc = { version: 1, images: {} };
+    for (const [id, e] of images) {
+      doc.images[id] = { ext: e.ext, bytes: e.bytes, created: e.created, sent_at: e.sent ? (e.sentAt ?? e.created) : null,
+        session: e.sessionHash, device: e.deviceHash };
+    }
+    const temp = join(dir, `.index-${randomBytes(8).toString('hex')}.tmp`);
+    let fd;
+    try {
+      // eslint-disable-next-line no-bitwise
+      fd = openSync(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+      writeAll(fd, Buffer.from(JSON.stringify(doc)));
+      fsyncSync(fd);
+      closeSync(fd);
+      fd = undefined;
+      renameSync(temp, join(dir, INDEX_FILE));
+    } catch {
+      if (fd !== undefined) closeSync(fd);
+      try { unlinkSync(temp); } catch { /* gone */ }
+    }
+  }
+
   /**
    * Remove what has aged out, then evict until the caps hold with room for `incoming` more bytes (and
    * one more file when `incoming` is given). Returns the number removed, or -1 when the caps cannot be
@@ -276,6 +366,7 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
   function prune(incoming = null) {
     const dir = imagesDir(stateDir);
     const at = now();
+    const before = images.size;
     if (!dirReady(dir)) { images.clear(); return incoming !== null && (maxFiles < 1 || incoming > maxBytes) ? -1 : 0; }
     const files = [];
     for (const name of readdirSync(dir)) {
@@ -284,7 +375,8 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       let stat;
       try { stat = lstatSync(join(dir, name)); } catch { continue; }
       if (!stat.isFile()) continue;
-      const entry = images.get(match[1]);
+      // An index entry counts only for the file of its own extension.
+      const entry = images.get(match[1])?.ext === match[2] ? images.get(match[1]) : undefined;
       // An orphan (left by an earlier process) can never be sent: it ages as unsent from its
       // modification time, never later than the moment this process first saw it.
       if (!entry && stat.mtimeMs > at && !firstSeen.has(match[1])) firstSeen.set(match[1], at);
@@ -315,13 +407,17 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     }
     // An entry whose file is gone can no longer be sent.
     const present = new Set(files.map((file) => file.id));
-    for (const id of [...images.keys()]) if (!present.has(id)) images.delete(id);
+    for (const id of [...images.keys()]) {
+      const file = files.find((f) => f.id === id);
+      if (!present.has(id) || file.name !== `${id}.${images.get(id).ext}`) images.delete(id);
+    }
+    if (images.size !== before || removed.size) save();
     return count <= maxFiles && bytes <= maxBytes ? removed.size : -1;
   }
 
   return {
     /** Check and store one image for a login session: `{ok, id}` or a refusal; a refusal stores nothing. */
-    put({ sessionHash, type, data }) {
+    put({ sessionHash, deviceHash: device = '0'.repeat(64), type, data }) {
       try { prune(); } catch { /* the check before the write below refuses */ }
       if (unsentOf(sessionHash) >= UNSENT_MAX) {
         return refusal(429, 'too_many_images', `at most ${UNSENT_MAX} unsent images per login session`);
@@ -343,18 +439,15 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       // eslint-disable-next-line no-bitwise
       const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       try {
-        for (let at = 0; at < checked.data.length;) {
-          const wrote = writeSync(fd, checked.data, at, checked.data.length - at);
-          if (!(wrote > 0)) throw new Error('short write');
-          at += wrote;
-        }
+        writeAll(fd, checked.data);
       } catch (error) {
         closeSync(fd);
         try { unlinkSync(path); } catch { /* gone */ }
         throw error;
       }
       closeSync(fd);
-      images.set(id, { sessionHash, created: now(), sent: false, ext, bytes: checked.data.length });
+      images.set(id, { sessionHash, deviceHash: device, created: now(), sent: false, ext, bytes: checked.data.length });
+      save();
       return { ok: true, id };
     },
 
@@ -372,6 +465,23 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     /** A message carried these ids: they no longer count as unsent. */
     markSent(ids) {
       for (const id of ids) { const entry = images.get(id); if (entry && !entry.sent) { entry.sent = true; entry.sentAt = now(); } }
+      save();
+    },
+
+    /**
+     * The bytes and type of a sent, unexpired image this device uploaded, checked again as delivery
+     * checks it (regular, non-link, 0600, size, magic bytes of its extension); null for anything else,
+     * so a caller cannot tell an unknown id from a refused one. A read never extends an image's life.
+     */
+    readOwn(device, id) {
+      if (typeof id !== 'string' || !IMAGE_ID.test(id) || typeof device !== 'string' || !HASH.test(device)) return null;
+      try { prune(); } catch { return null; }
+      const entry = images.get(id);
+      if (!entry || !entry.sent || /^0+$/.test(entry.deviceHash) || entry.deviceHash !== device) return null;
+      const data = readPrivateFile(join(imagesDir(stateDir), `${id}.${entry.ext}`), IMAGE_MAX_BYTES);
+      const type = data && sniffType(data);
+      if (!type || IMAGE_TYPES[type] !== entry.ext) return null;
+      return { type, data };
     },
 
     /**
