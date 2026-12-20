@@ -28,6 +28,8 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createRecognizerRunner } from './nogg-client.js';
 import { cleanHidden } from '../web/hidden-chars.js';
+import { bad, jsonObject } from './body-doc.js';
+import { CHAT_TEXT_MAX_BYTES, textBytes } from '../web/chat-text-rules.js';
 
 export const VOICE_FILE = 'voice.json';
 /** The documented acceptance gate: representative German phrases, CPU of the delivery host. */
@@ -36,7 +38,7 @@ export const SAMPLE_RATE = 16_000;
 export const MAX_SECONDS = 30;
 export const MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * MAX_SECONDS;
 export const RECOGNIZE_TIMEOUT_MS = 20_000;
-export const TEXT_MAX_BYTES = 4096;
+export const TEXT_MAX_BYTES = CHAT_TEXT_MAX_BYTES;
 export const CONSENT_TTL_MS = 60_000;
 const CONSENT_MAX = 64;
 const NONCE = /^[0-9a-f]{64}$/;
@@ -111,9 +113,9 @@ export function voiceStatus(config) {
  *         | {ok: false, status: number, code: string, message: string}}
  */
 export function parseVoiceBody(body) {
-  let doc;
-  try { doc = JSON.parse(body ? body.toString('utf8') : ''); } catch { return bad('dictation takes a JSON object'); }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('dictation takes a JSON object');
+  const parsed = jsonObject(body, 'dictation');
+  if (!parsed.ok) return parsed;
+  const { doc } = parsed;
   const allowed = ['audio', 'via', 'consent'];
   if (Object.keys(doc).some((key) => !allowed.includes(key))) return bad(`dictation takes only ${allowed.join(', ')}`);
   if (doc.via !== 'local' && doc.via !== 'cloud') return bad('via is local or cloud');
@@ -126,10 +128,6 @@ export function parseVoiceBody(body) {
   if (audio.length % 2 !== 0) return bad('audio is base64 16 kHz mono 16-bit PCM');
   return { ok: true, audio, via: doc.via,
     consent: typeof doc.consent === 'string' ? doc.consent : null };
-}
-
-function bad(message) {
-  return { ok: false, status: 400, code: 'bad_request', message };
 }
 
 /** A 16 kHz mono 16-bit WAV of raw PCM. */
@@ -145,7 +143,7 @@ export function wavOf(pcm) {
 /** Recognized text made safe for a draft: one bounded line set, no control or invisible characters. */
 export function draftText(raw) {
   let text = cleanHidden(raw, { keepNewline: true, replace: ' ' }).replace(/[ ]{2,}/g, ' ').trim();
-  while (Buffer.byteLength(text, 'utf8') > TEXT_MAX_BYTES) text = text.slice(0, -1);
+  while (textBytes(text) > TEXT_MAX_BYTES) text = text.slice(0, -1);
   return text;
 }
 
@@ -224,9 +222,9 @@ export function createConsents({ now = Date.now, ttlMs = CONSENT_TTL_MS } = {}) 
 
 /** The fields of a consent request, or a refusal. */
 export function parseConsentBody(body) {
-  let doc;
-  try { doc = JSON.parse(body ? body.toString('utf8') : ''); } catch { return bad('a consent takes a JSON object'); }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad('a consent takes a JSON object');
+  const parsed = jsonObject(body, 'a consent');
+  if (!parsed.ok) return parsed;
+  const { doc } = parsed;
   if (Object.keys(doc).some((k) => k !== 'provider')) return bad('a consent takes only provider');
   if (typeof doc.provider !== 'string' || !doc.provider) return bad('a consent names the provider');
   return { ok: true, provider: doc.provider };

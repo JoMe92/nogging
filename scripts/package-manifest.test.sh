@@ -74,6 +74,9 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
+                               ['scripts/lib/console_chat_source.py', 'the chat transcript lookup'],
+                               ['scripts/lib/console_chat_paging.py', 'the chat backward reading rules'],
+                               ['scripts/lib/console_chat_snapshot.py', 'the chat snapshot and resume rules'],
                                ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
                                ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
@@ -85,8 +88,8 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
   }
 }
 // The Console ships as one directory; its reader client, the reader lifecycle and the frame decoder must all
-// be in the pack (architecture-improvements-31, -36), the event-line parser (-37), the Mehr view (console-chat-first-stage-1) and the question card (console-chat-first-stage-2).
-for (const module of ['console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js', 'console/web/agent-sheet.js', 'console/web/chat-desk-panel.js']) {
+// be in the pack (architecture-improvements-31, -36), the event-line parser (-37), the Mehr view (console-chat-first-stage-1) the question card (console-chat-first-stage-2) and the pending-send rules (-41) and the chat choice rules (-44) and the pinned cards (-45).
+for (const module of ['console/web/chat-session-stop.js', 'console/server/actions/session-start.js', 'console/server/actions/session-stop.js', 'console/server/routes/session-control.js', 'console/server/nogg-client.js', 'console/server/reader-frames.js', 'console/server/nogg-reader.js', 'console/server/nogg-envelope.js', 'console/server/event-lines.js', 'console/server/capped-run.js', 'console/server/action-body.js', 'console/server/body-doc.js', 'console/server/nogg-planner.js', 'console/web/views/more.js', 'console/web/views/delivery.js', 'console/web/views/order-tabs.js', 'console/web/question-card.js', 'console/web/chat-prefill.js', 'console/web/review-card.js', 'console/web/pending-target.js', 'console/web/quick-capture.js', 'console/web/work-stage.js', 'console/web/agent-sheet.js', 'console/web/chat-desk-panel.js', 'console/web/chat-pending.js', 'console/web/chat-pace.js', 'console/web/chat-choices.js', 'console/web/chat-pinned.js', 'console/web/chat-landing.js', 'console/web/chat-routes.js', 'console/web/chat-text-rules.js', 'console/web/session-name.js', 'console/web/bead-id.js', 'console/server/chat-images.js', 'console/web/chat-image-prepare.js', 'console/web/orchestrator-model.js']) {
   if (!manifest.verbatimDirs.some(item => item.from === 'console') || !packed.has(module)) {
     throw new Error(`${module} (the Console reader client, its lifecycle and its framing) must ship with init and update`);
   }
@@ -174,6 +177,24 @@ answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
                           redact=lambda v: v, scrub_secrets=lambda v: v)
 assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
 assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
+# TASK-AJZ-001: the installed reader resolves the transcript through the shipped console_chat_source.
+import console_chat_source as csrc
+assert csrc.__file__.startswith(sys.argv[1]), csrc.__file__
+assert chat._source(record, home=home, codex_home=home / ".codex")[0] == path
+# TASK-AJW-001: the installed reader pages backwards through console_chat_paging.
+import os
+fd = os.open(path, os.O_RDONLY)
+try:
+    page, older = chat._page_before(fd, len(head), chat.claude_message, len(head) + len(reply))
+finally:
+    os.close(fd)
+assert len(page) == chat.MAX_PAGE_MESSAGES and older is not None and page[-1]["cursor"] <= len(head), (len(page), older)
+# TASK-AKA-001: the installed reader answers a snapshot through the shipped console_chat_snapshot.
+import console_chat_snapshot as csnap
+assert csnap.__file__.startswith(sys.argv[1]), csnap.__file__
+snap = chat.chat_data([record], "sf-lead-1", home=home, codex_home=home / ".codex",
+                      redact=lambda v: v, scrub_secrets=lambda v: v)
+assert snap["messages"][-1]["text"] == "reply" and snap["older"] is not None, snap.get("older")
 PY
 
 # TASK-AJK-001: the installed Console client reads `chat` through a reader, from packed files alone,

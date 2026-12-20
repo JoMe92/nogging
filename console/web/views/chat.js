@@ -8,47 +8,39 @@
 // session page has a composer.
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
-import { errorState, pageHeading } from '../components.js';
-import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
+import { errorState } from '../components.js';
+import { agentName, createWorkingLine, findSession, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
 import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
-import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { leavePrefill, prefillFor } from '../chat-prefill.js';
 import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
+import { blobBase64, browserImageTools } from '../chat-image-prepare.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
-import { sessionState } from '../format.js';
-import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
+import { createChatSwitcher, roleLabel } from '../chat-switcher.js';
+import { renderLanding } from '../chat-landing.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { agentStrip, createAgentSheet } from '../agent-sheet.js';
 import { chatDeskPanel } from '../chat-desk-panel.js';
 import { createLiveClient } from '../live.js';
 import { attentionFeed } from '../attention-feed.js';
-import { buildInbox, emptyStore } from '../workspace-inbox.js';
-import { createApprovalPanel, searchFeed } from '../pi-search-approvals.js';
 import { createQuestionSlots } from '../question-card.js';
 import { readQuestion } from '../worker-answer.js';
 import { browserDeps, runAction } from '../actions.js';
+import { createModelMenu } from '../orchestrator-model.js';
+import { stopSessionButton } from '../chat-session-stop.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
-const POLL_MS = 3000;
-// TASK-AIL-002: a quiet conversation (nothing new for two minutes) is read at most every 15 s; a
-// new message, a finished send or a return to the page reads at once and restores the 3 s pace.
-const QUIET_AFTER_MS = 120000;
-const QUIET_POLL_MS = 15000;
-const now = () => Date.now();
-/** TASK-CERCHAT-001: automatic read retries wait 1 s, doubling, capped at 30 s. */
-const RETRY_BASE_MS = 1000;
-const RETRY_CAP_MS = 30000;
-export function retryDelay(attempt) { return Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** Math.max(0, Math.min(attempt, 10))); }
-/** The timer automatic retries use; tests replace it. */
-export const chatRetryTimer = {
-  set: (fn, ms) => { const handle = setTimeout(fn, ms); handle?.unref?.(); return handle; },
-  clear: (handle) => clearTimeout(handle),
-};
+// TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
+import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace, createRetryLoop, retryDelay } from '../chat-pace.js';
+export { retryDelay, chatRetryTimer };
+// TASK-AJY-001: the pinned cards and the not-running fallback rules live in chat-pinned.js; re-exported.
+import { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
+import { chatEventsPath, chatHistoryPath, chatReadPath } from '../chat-routes.js';
+export { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
 let releaseReload = null;
@@ -123,113 +115,8 @@ function toLogin() {
 }
 
 /** A notice that a non-loopback plain-HTTP page cannot carry phone access; loopback stays as is. */
-/** Add the five-step guide to `slot` when this project and owner have nothing yet. */
-function addGuide(slot, isClosed) {
-  loadGuide({
-    readTickets: async () => { const r = await fetch('/api/v1/tickets', { headers: { Accept: 'application/json' } }); return r.ok ? (await r.json())?.data ?? null : null; },
-    readDrafts: () => plannerClient((url, init) => fetch(url, init)).list(),
-    storage: localStore(),
-  }).then((node) => { if (node && !isClosed()) slot.appendChild(node); }, () => {});
-}
-
 function transportNotice() {
   return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
-}
-
-/** The landing page: finds the newest readable orchestrator conversation, or lists the others. */
-function renderLanding(container) {
-      const status = el('p', { role: 'status' }, message('chat.finding'));
-      container.append(pageHeading(message('chat.heading')), status);
-      let closed = false;
-      const loginRequired = () => {
-        status.textContent = message('chat.loginNeeded');
-        container.append(chatStateNotice('login'));
-        toLogin();
-      };
-      const insecure = transportNotice();
-      if (insecure) container.append(insecure);
-      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => {
-        if (response.status === 401) return 'login';
-        return response.ok ? response.json() : null;
-      })
-        .then(async (answer) => {
-          if (closed) return;
-          if (answer === 'login') { loginRequired(); return; }
-          const candidates = [...(answer?.data?.groups?.orchestrator ?? [])]
-            .filter((session) => typeof session?.name === 'string')
-            .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''));
-          for (const session of candidates) {
-            try {
-              const response = await fetch('/api/v1/chat/' + encodeURIComponent(session.name), { headers: { Accept: 'application/json' } });
-              if (response.ok && !closed) { window.location.hash = '#/chat/' + encodeURIComponent(session.name); return; }
-              if (response.status === 401 && !closed) { loginRequired(); return; }
-            } catch { /* try the next recorded orchestrator session */ }
-          }
-          if (!closed) {
-            const others = chatChoices(answer?.data?.groups).filter((choice) => choice.role !== 'orchestrator');
-            if (others.length) {
-              status.textContent = message('chat.noOrchestrator');
-              container.append(el('ul', { class: 'chat-landing-list' }, others.map((choice) =>
-                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice, chatUnread.isUnread(choice.name)))))));
-              return;
-            }
-            status.textContent = message('chat.none');
-            addGuide(container, () => closed);
-          }
-        }).catch(() => {
-          if (!closed) status.textContent = message('chat.noneError');
-        });
-      leaveChat?.();
-      leaveChat = () => { closed = true; };
-}
-
-/**
- * TASK-CST-001 (Decisions 1 and 2): the cards pinned above the composer of conversation `name`: the
- * Pi search requests this session asked for, and its question card while the Lead's blocked report
- * is answerable (the same card and draft as on Wartet). `onQuestion(pinned)` tells whether the card
- * stands in place of the question line. Returns `{node, stop}`.
- */
-export function pinnedCards(name, { feed = searchFeed, attention = attentionFeed, slots, onQuestion = () => {} }) {
-  const searches = createApprovalPanel({ feed, session: name });
-  const question = el('div', { class: 'chat-pinned-question' });
-  const node = el('div', { class: 'chat-pinned' }, searches.node, question);
-  // The fast read runs only while this conversation has a request waiting.
-  const stopSearch = feed.subscribe(() => { if (searches.count() > 0) searches.start(); else searches.stop(); });
-  let shown = false;
-  const show = (on, card = null) => {
-    if (on === shown && (!on || question.firstChild === card)) return;
-    shown = on;
-    clear(question);
-    if (on) question.appendChild(card);
-    onQuestion(on);
-  };
-  const stopAttention = attention.subscribe((state) => {
-    const row = buildInbox(state.reply, emptyStore(), Date.now()).rows.find((entry) => entry.key === `session-blocked/${name}`) ?? null;
-    if (!row) { show(false); return; }
-    const card = slots.nodeFor(row, (model) => show(Boolean(model.answerable || model.receipt), card));
-    const model = slots.modelOf(name);
-    if (model) show(Boolean(model.answerable || model.receipt), card);
-  });
-  return {
-    node,
-    stop() { stopSearch(); stopAttention(); searches.dispose(); slots.stop(); },
-  };
-}
-
-/**
- * TASK-CFT-003: true when a successful sessions read shows conversation `name`'s session as ended or
- * does not list it; false for a failed read (`data` null), so the server's refusal stays the authority.
- */
-export function notRunning(data, name) {
-  if (!data || typeof data !== 'object' || !data.groups || typeof data.groups !== 'object') return false;
-  const session = findSession(data, name);
-  return !session || sessionState(session) === 'ended';
-}
-
-/** The fallback's prefill: "Zu <Rolle> <Name> (Ticket <bead>): ", never sent by itself. */
-export function askReference(role, session, name) {
-  const bead = [session?.bead_id, session?.planning_id].find((value) => typeof value === 'string' && value);
-  return message('reply.askReference', { role: roleLabel(role), name, ticket: bead ? message('reply.askTicket', { bead }) : '' });
 }
 
 /** The owner's drafts for the switcher, or null on a device that is not enrolled. */
@@ -268,6 +155,8 @@ function renderConversation(container, name) {
     // sentence stays in the live region (`status`), announced but not shown.
     const detailsLink = el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'));
     const jumpSlot = el('div', { class: 'chat-jump-slot' });
+    // TASK-CIM-005: "Sitzung beenden", only for a Console-started Planner session (chat-session-stop.js).
+    const stopSlot = el('div', { class: 'chat-stop-slot' });
     const back = el('a', { class: 'chat-back', href: chatBackHref(), 'aria-label': message('chat.backLabel'), title: message('chat.backLabel') }, '←');
     const agentLabel = el('span', { class: 'chat-agent-name' }, name);
     const titleButton = el('button', { type: 'button', class: 'chat-title', 'aria-haspopup': 'dialog',
@@ -275,9 +164,13 @@ function renderConversation(container, name) {
     titleButton.addEventListener('click', () => { more.open = false; void switcher.show(titleButton); });
     const dot = el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': message('chat.stateLabel', { state: message('chat.state.loading') }) });
     const state = el('span', { class: 'chat-state', 'data-state': 'loading' }, dot);
+    // TASK-CIM-004: the orchestrator conversation's model entry and its choice sheet; hidden elsewhere.
+    const modelMenu = createModelMenu({ fetch: (url, init) => globalThis.fetch(url, init),
+      randomUUID: () => globalThis.crypto.randomUUID() });
     const more = el('details', { class: 'chat-more' },
       el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
-      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink));
+      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink, modelMenu.node, stopSlot));
+    more.addEventListener?.('toggle', () => { if (more.open) void modelMenu.refresh(); });
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
     // TASK-CST-003: the phone hides the shell header here, so the chat header has the "+" as well.
@@ -294,6 +187,7 @@ function renderConversation(container, name) {
         agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
         titleButton.setAttribute('aria-label', message('chat.switcher.open', { label: agentLabel.textContent }));
       }
+      if (role) modelMenu.update(role === 'orchestrator');
     };
     /** TASK-CFT-003: the composer's target, "an <Rolle> · <Titel>", from the heading's identity and the session record. */
     const targetRole = () => switcher.choices.find((item) => item.name === name)?.role ?? identity?.role ?? (identity ? 'orchestrator' : undefined);
@@ -310,7 +204,7 @@ function renderConversation(container, name) {
     // TASK-CFT-006 (Decision 8): from 1024 px a right panel of Wartet and agent rows, links only;
     // the shared attention feed and this view's one sessions read feed it. CSS draws it only there.
     const desk = chatDeskPanel({ attention: attentionFeed });
-    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, desk.node, sheet.node, switcher.node);
+    const view = el('div', { class: 'chat-view' }, header, ...[transportNotice()].filter(Boolean), notices, questions, body, desk.node, sheet.node, switcher.node, modelMenu.sheet);
     container.append(view);
     const stopFullScreen = fullScreen(container, view);
     let closed = false;
@@ -323,8 +217,20 @@ function renderConversation(container, name) {
     // stream); the working line only takes it when the conversation itself refreshes.
     const working = createWorkingLine();
     let sessionSeen = null;
+    let stopShown = null;
     let renameTarget = () => {};
-    const noteSession = (data) => { if (data) sessionSeen = findSession(data, name); };
+    const noteSession = (data) => {
+      if (!data) return;
+      sessionSeen = findSession(data, name);
+      const stopKey = JSON.stringify([sessionSeen?.role, sessionSeen?.planning_id, sessionSeen?.state, sessionSeen?.started_at]);
+      if (stopKey === stopShown) return;
+      stopShown = stopKey;
+      clear(stopSlot);
+      const stop = closed ? null : stopSessionButton({ name, row: sessionSeen,
+        run: (request) => runAction(request, browserDeps()),
+        onOutcome: (text) => { if (!closed) show(el('p', { class: 'chat-stop-outcome', role: 'status' }, text)); } });
+      if (stop) stopSlot.appendChild(stop);
+    };
     const showWorking = () => {
       if (closed) return;
       const choice = switcher.choices.find((item) => item.name === name);
@@ -375,17 +281,10 @@ function renderConversation(container, name) {
     const stopPolling = () => { if (timer !== null) clearInterval(timer); timer = null; };
     // TASK-CERCHAT-001: one pending automatic retry at a time, with capped backoff; a success
     // resets it, leaving or a login refusal cancels it. Only transient states are retried.
-    let retryHandle = null;
-    let retryAttempt = 0;
-    const cancelRetry = () => { if (retryHandle !== null) chatRetryTimer.clear(retryHandle); retryHandle = null; };
-    const settled = () => { cancelRetry(); retryAttempt = 0; };
-    const scheduleRetry = (run) => {
-      if (closed || retryHandle !== null) return;
-      retryHandle = chatRetryTimer.set(() => { retryHandle = null; if (!closed) run(); }, retryDelay(retryAttempt));
-      retryAttempt += 1;
-    };
-    /** A manual Retry runs at once and replaces the pending automatic one. */
-    const manual = (run) => () => { cancelRetry(); run(); };
+    const retry = createRetryLoop({ isClosed: () => closed });
+    const { settled, manual } = retry;
+    const cancelRetry = retry.cancel;
+    const scheduleRetry = retry.schedule;
     const failed = (result, onRetry) => {
       const access = chatAccessState(result);
       if (access === 'login') { settled(); stopPolling(); say(message('chat.loginNeeded'), 'login'); show(chatStateNotice('login')); toLogin(); return access; }
@@ -408,7 +307,7 @@ function renderConversation(container, name) {
     /** Cursor recovery: re-read the bounded snapshot; read state only moves once it arrives. */
     const recover = async () => {
       try {
-        const snapshot = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+        const snapshot = await getJson(chatReadPath(name));
         if (closed) return;
         if (snapshot.error) { failed(snapshot, recover); return; }
         panel.apply({ ...snapshot.data, reset: true });
@@ -419,22 +318,17 @@ function renderConversation(container, name) {
       } catch { if (!closed) failed({ offline: true }, recover); }
     };
 
-    let movedAt = now();
-    let readAt = 0;
+    const pace = createReadPace();
     /** An event that may bring a new message: read at once and return to the fast pace. */
-    const wake = () => { movedAt = now(); void poll(); };
-    const tick = () => {
-      const at = now();
-      if (at - movedAt >= QUIET_AFTER_MS && at - readAt < QUIET_POLL_MS) return;
-      void poll();
-    };
+    const wake = () => { pace.moved(); void poll(); };
+    const tick = () => { if (pace.due()) void poll(); };
     const poll = async () => {
       if (closed || document.hidden || reading || !identity || !panel) return;
       reading = true;
-      readAt = now();
+      pace.read();
       const before = panel.requestCursor;
       try {
-        const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
+        const path = chatEventsPath(name, panel.requestCursor);
         const result = await getJson(path);
         if (closed) return;
         // TASK-AIG-001: a `busy` answer is repaired by the next tick, so it shows no notice.
@@ -451,7 +345,7 @@ function renderConversation(container, name) {
           // cursor may pass it, and an incomplete recovery stays visible with its own Retry.
           panel.apply(result.data);
           void refreshQuestion();
-          if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) movedAt = now();
+          if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) pace.moved();
           if (result.data.gap && !(await panel.recover())) {
             if (closed) return;
             show(chatStateNotice('unavailable', { onRetry: manual(recoverGap), compact: true, detail: message('chat.recoveryIncomplete') }));
@@ -484,14 +378,12 @@ function renderConversation(container, name) {
     const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
     const load = async (busyRetry = true) => {
       try {
-        const result = await getJson('/api/v1/chat/' + encodeURIComponent(name));
+        const result = await getJson(chatReadPath(name));
         if (closed) return;
         // TASK-AIG-001: a first read answered `busy` reads once more after its Retry-After.
         if (result.error && result.code === 'busy' && busyRetry) {
           // TASK-AIP-005: it waits on the view's retry timer, so leaving the chat cancels it.
-          cancelRetry();
-          retryHandle = chatRetryTimer.set(() => { retryHandle = null; if (!closed) void load(false); },
-            Math.min(result.retryAfter, 10) * 1000);
+          retry.after(Math.min(result.retryAfter, 10) * 1000, () => void load(false));
           return;
         }
         if (result.error) {
@@ -518,7 +410,7 @@ function renderConversation(container, name) {
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
           onRead: (cursor) => writeChatCursor(storage, identity, cursor),
           loadPage: async (before) => {
-            const page = await getJson('/api/v1/chat/' + encodeURIComponent(name) + '/history?before=' + encodeURIComponent(String(before)));
+            const page = await getJson(chatHistoryPath(name, before));
             if (page.error) throw new Error(page.error);
             return page.data;
           } });
@@ -547,7 +439,10 @@ function renderConversation(container, name) {
           } }));
         } else {
           const own = panel;
-          const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), deps: {
+          // TASK-CIM-002: only the orchestrator conversation offers the attach control.
+          const tools = targetRole() === 'orchestrator' ? browserImageTools() : null;
+          const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), attach: Boolean(tools), deps: {
+            images: tools ? { tools, base64: blobBase64, thumb: (blob) => URL.createObjectURL(blob), release: (url) => URL.revokeObjectURL(url) } : undefined,
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
             // TASK-CST-002: only the orchestrator's composer takes the one-shot prefill, as text.
@@ -607,7 +502,7 @@ registerView('chat', {
   title: message('chat.title'),
   render(container, params) {
     if (params.name) renderConversation(container, params.name);
-    else renderLanding(container);
+    else { const leave = renderLanding(container, { toLogin, notice: transportNotice() }); leaveChat?.(); leaveChat = leave; }
   },
   leave() {
     leaveChat?.();

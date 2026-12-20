@@ -1,0 +1,15 @@
+## Evidence and scope
+
+`scripts/nogg task-sizing` reports 400-1000 production lines per Bead; this bounded refactor is deliberately smaller. Candidates read: `console_api_tickets.py` (1065 lines) and `console/web/views/ticket.js` (998 lines) have no link to the chat hub beyond one link helper; `console_api_chat.py` was split by architecture-improvements-22 to -43 and `views/chat.js` and `chat.js` by -41 and -42, none moving the conversation-choice rules. In `console/web/chat.js` lines 17-65 form one concern with no DOM: `CHAT_HARNESSES`, `CHAT_ROLES`, `chatEligible`, `SWITCH_ORDER`, `chatChoices`, `chatHref` and `replyAllowed`. Duplication: `views/ticket.js:578` defines its own `chatHref` with the same text as `chat.js`, because importing the real one would load the whole panel. Importers of the rules: `chat-switcher.js`, `agent-sheet.js`, `views/session.js`, `views/chat.js` and `console/test/chat.test.js`.
+
+## Decision
+
+Create `console/web/chat-choices.js` exporting `chatEligible`, `chatChoices`, `chatHref` and `replyAllowed` with their two sets and the order list, moved as they are. It imports nothing from the web tree and uses no DOM global, so it cannot import `chat.js` back. `chat.js` re-exports the four names (`export { ... } from './chat-choices.js'`), so every existing import and `console/test/chat.test.js` keep working. `views/ticket.js` drops its local `chatHref` and imports the shared one; the text it builds is identical. Marked [security] because `chatHref` encodes a session identifier into a route and `replyAllowed` gates the reply composer; both stay byte for byte, and the server still rechecks role and readiness before any delivery. Nothing about sending, receipts, grants or tokens moves.
+
+Behavior stays exact: supported runtimes claude, codex and pi (default claude); roles orchestrator, planning and lead plus any role starting with `specialist` for a link; the selector order not-ended first, then orchestrator, planning, lead, newest first; `#/chat/` plus the percent-encoded name; reply for a Claude or Codex orchestrator and a Claude, Codex or Pi planner or lead with a non-empty conversation.
+
+Ship the module: `bin/lib/manifest.js` ships `console` whole (add only a comment naming the module, like the existing ones), `package.json` lists it explicitly, `console/web/index.html` loads it before `/chat.js`, and `scripts/package-manifest.test.sh` lists it in the Console module check.
+
+## Verification
+
+Keep the existing eligibility, route, reply and selector cases in `console/test/chat.test.js` passing untouched. Add `console/test/chat-choices.test.js`: each runtime and role for `chatEligible` including `specialist:x`, a missing name and an unsupported runtime; `chatChoices` order and the ended-last rule with malformed groups; `chatHref` with `a b/../c`; `replyAllowed` for every role and runtime pair; that `chat.js` re-exports the identical functions; that `views/ticket.js` builds the same href for a name needing encoding; and that the module imports no other file. Verify a packed install loads the module. No weakening tests.

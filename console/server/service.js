@@ -22,6 +22,8 @@ import { userInfo } from 'node:os';
 import { checkBind } from './bind.js';
 import { appendAudit, auditTail } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
+import { loadAssets } from './assets.js';
+import { assetDigest, buildFreshness, pidAlive, readServedBuild, removeServedBuild } from './build-info.js';
 
 export const RECORD_FILE = 'service.json';
 export const RECORD_SCHEMA = 1;
@@ -348,6 +350,7 @@ export async function disable(_options, ctx) {
     recorded = readRecord(ctx.stateDir);
   } catch { /* a refused record still names no address worth recording */ }
   if (existsSync(recordPath)) unlinkSync(recordPath); // first: a restart now refuses (exit 78)
+  removeServedBuild(ctx.stateDir);
   if (loaded) await mustRun(ctx, ['disable', '--now', unit], `the record is gone, so a restart refuses; stop it with \`systemctl --user stop ${unit}\``);
   if (existsSync(unitPath)) unlinkSync(unitPath);
   await ctx.systemctl(['daemon-reload']);
@@ -385,7 +388,30 @@ export async function status(_options, ctx) {
   } else {
     ctx.out('No gated Console act is recorded.');
   }
-  return { ...state, unit };
+  const build = servedBuildState(ctx, unit, state);
+  return { ...state, unit, build };
+}
+
+/** SPEC-0smcb: the served build against the checkout's console/web now; prints one line. */
+function servedBuildState(ctx, unit, state) {
+  // The record counts only while the process that wrote it runs; the digest is of the very
+  // directory that process read, not of this command's own copy.
+  const recorded = state.active === 'active' ? readServedBuild(ctx.stateDir) : null;
+  const served = recorded && (ctx.pidAlive ?? pidAlive)(recorded.pid) ? recorded : null;
+  let diskId = null;
+  try {
+    diskId = served ? assetDigest(loadAssets(served.web_dir)) : null;
+  } catch { /* missing or unreadable files: unknown */ }
+  const verdict = buildFreshness({ served, diskId });
+  if (verdict.state === 'current') {
+    ctx.out(`Web build ${verdict.served}: current`);
+  } else if (verdict.state === 'stale') {
+    ctx.out(`Web build STALE: the service serves ${verdict.served}, the checkout holds ${verdict.disk}; `
+      + `run \`systemctl --user restart ${unit}\`, then reload open Console pages`);
+  } else if (state.active === 'active') {
+    ctx.out(`Web build unknown: served ${verdict.served ?? 'unknown'}, checkout ${verdict.disk ?? 'unknown'}`);
+  }
+  return verdict;
 }
 
 /**

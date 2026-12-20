@@ -38,14 +38,19 @@ from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIX
 # TASK-AJC-001: source-time normalization lives in its own pure module; re-exported here.
 from console_chat_time import source_time
 import console_chat_unread as cu
+import console_chat_paging as cp
+# TASK-AKA-001: the snapshot and resume rules live in console_chat_snapshot; _answer/_resume keep the seams.
+import console_chat_snapshot as csnap
 import console_receipts as store
 # TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
 from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
 from console_chat_display import safe_text as _safe_text, sanitize_messages as _sanitize_messages
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
 from console_chat_send import IDENTITY_FIELD, SESSION_NAME
+# TASK-AJZ-001: the transcript lookup rules live in console_chat_source; these names keep the seams.
+import console_chat_source as csrc
+from console_chat_source import MAX_CODEX_FILES, UUID
 
-UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 MAX_SNAPSHOT_MESSAGES = 100
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024
 MAX_GAP_BYTES = 256 * 1024
@@ -54,7 +59,6 @@ MAX_LINE_BYTES = 256 * 1024
 # to this bound, and its image data is dropped before parsing; the rest must fit MAX_LINE_BYTES.
 MAX_IMAGE_LINE_BYTES = 8 * 1024 * 1024
 LINE_START_CHUNK_BYTES = 64 * 1024
-MAX_CODEX_FILES = 2000
 # History pages toward older messages (``before``): at most this many messages per page, read
 # backwards in bounded chunks with a total scan budget per request; ``older`` names where to resume.
 MAX_PAGE_MESSAGES = 50
@@ -142,38 +146,9 @@ pair_questions = cq.pair_questions
 
 def _pi_path(record: dict, identity: str, working_dir: str, *, home: Path,
              records: list[dict] = ()) -> Path:
-    """The exact recorded Pi transcript, or refusal: no directory is searched.
-
-    The file must resolve inside Pi's sessions root (``~/.pi/agent/sessions``), so a symlinked
-    parent directory cannot lead elsewhere, and no other record may claim the same file or ID."""
-    recorded = record.get("pi_session_file")
-    if not isinstance(recorded, str) or not recorded.startswith("/"):
-        raise ChatUnavailable("pi_identity_unverified")
-    path = Path(recorded)
-    if not path.name.endswith(f"_{identity}.jsonl") or ".." in path.parts:
-        raise ChatUnavailable("pi_identity_unverified")
-    root = os.path.realpath(home / ".pi" / "agent" / "sessions")
-    real = os.path.realpath(path)
-    if os.path.commonpath([root, real]) != root or real == root:
-        raise ChatUnavailable("pi_identity_unverified")
-    for other in records:
-        if other is record or not isinstance(other, dict) or other.get("name") == record.get("name"):
-            continue
-        if (other.get("agent") == "pi" and other.get("pi_session_id") == identity) or \
-                (isinstance(other.get("pi_session_file"), str)
-                 and os.path.realpath(other["pi_session_file"]) == real):
-            raise ChatUnavailable("pi_identity_unverified")
-    first = _read_at(path, 0, 16 * 1024).split(b"\n", 1)[0]
-    try:
-        header = json.loads(first.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise ChatUnavailable("pi_identity_unverified") from None
-    cwd = header.get("cwd") if isinstance(header, dict) else None
-    if (not isinstance(header, dict) or header.get("type") != "session" or header.get("id") != identity
-            or not isinstance(cwd, str) or os.path.realpath(cwd) != os.path.realpath(working_dir)
-            or header.get("parentSession")):
-        raise ChatUnavailable("pi_identity_unverified")
-    return path
+    """The exact recorded Pi transcript, or refusal (``console_chat_source.pi_path``)."""
+    return csrc.pi_path(record, identity, working_dir, home=home, records=records,
+                        unavailable=ChatUnavailable, read_at=_read_at)
 
 
 def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, drop_partial: bool = True,
@@ -186,64 +161,15 @@ def _lines(raw: bytes, start: int, adapter: Callable[[Any], dict | None], *, dro
 
 
 def _codex_path(codex_home: Path, conversation: str, working_dir: str) -> Path | None:
-    root = codex_home / "sessions"
-    visited = 0
-    found: list[Path] = []
-    stack = [(root, 0)]
-    while stack and visited <= MAX_CODEX_FILES and len(found) < 2:
-        if visited >= MAX_CODEX_FILES:
-            return None
-        directory, depth = stack.pop()
-        if depth > 3:
-            continue
-        try:
-            entries = os.scandir(directory)
-        except OSError:
-            continue
-        with entries:
-            for entry in entries:
-                if visited >= MAX_CODEX_FILES:
-                    return None
-                visited += 1
-                try:
-                    if entry.is_dir(follow_symlinks=False) and depth < 3:
-                        stack.append((Path(entry.path), depth + 1))
-                    elif entry.is_file(follow_symlinks=False) and entry.name.endswith(f"-{conversation}.jsonl"):
-                        path = Path(entry.path)
-                        try:
-                            header = json.loads(_read_at(path, 0, 16 * 1024).split(b"\n", 1)[0])
-                        except (ChatUnavailable, json.JSONDecodeError, UnicodeDecodeError):
-                            continue
-                        payload = header.get("payload") if isinstance(header, dict) else None
-                        if (isinstance(header, dict) and header.get("type") == "session_meta" and isinstance(payload, dict)
-                                and payload.get("id") == conversation and payload.get("cwd") == working_dir):
-                            found.append(path)
-                except OSError:
-                    continue
-    if len(found) != 1:
-        return None
-    return found[0]
+    """The one matching Codex transcript, or None (``console_chat_source.codex_path``)."""
+    return csrc.codex_path(codex_home, conversation, working_dir, unavailable=ChatUnavailable,
+                           read_at=_read_at)
 
 
 def _source(record: dict, *, home: Path, codex_home: Path, records: list[dict] = ()) -> tuple[Path, Callable]:
-    agent = record.get("agent") or "claude"
-    identity = record.get(IDENTITY_FIELD.get(agent, ""))
-    working_dir = record.get("working_dir")
-    if agent not in IDENTITY_FIELD or not isinstance(identity, str):
-        raise ChatUnavailable("pi_identity_unverified" if agent == "pi" else "transcript_unavailable")
-    if not (PI_SESSION_ID if agent == "pi" else UUID).fullmatch(identity):
-        raise ChatUnavailable("pi_identity_unverified" if agent == "pi" else "transcript_unavailable")
-    if not isinstance(working_dir, str) or not working_dir.startswith("/"):
-        raise ChatUnavailable("transcript_unavailable")
-    if agent == "pi":
-        return _pi_path(record, identity, working_dir, home=home, records=records), pi_message
-    if agent == "claude":
-        project = re.sub(r"[^A-Za-z0-9]", "-", working_dir)
-        return home / ".claude" / "projects" / project / f"{identity}.jsonl", claude_message
-    path = _codex_path(codex_home, identity, working_dir)
-    if path is None:
-        raise ChatUnavailable("transcript_missing")
-    return path, codex_message
+    """The transcript and row adapter of a record (``console_chat_source.source``)."""
+    return csrc.source(record, home=home, codex_home=codex_home, records=records,
+                       unavailable=ChatUnavailable, read_at=_read_at)
 
 
 PAGE_LOOKAHEAD_BYTES = 64 * 1024
@@ -252,86 +178,23 @@ MAX_QUESTION_LOOKUPS = 8
 
 
 def _asked_before(fd: int, start: int, adapter: Callable) -> Callable[[str], bool]:
-    """Whether a question with a tool id lies in the bounded stretch before ``start``.
-
-    Read once, on the first lookup, and at most ``MAX_QUESTION_LOOKUPS`` ids are looked up.
-    Fail closed by design: a question more than ``QUESTION_LOOKBACK_BYTES`` (1 MiB) before the read,
-    or a ninth and later answer crossing one boundary, counts as not asked, so that answer is left
-    out rather than shown without its question. A read never scans further back for it."""
-    found: dict[str, bool] = {}
-    window: list[dict] | None = None
-
-    def earlier(tool_id: str) -> bool:
-        nonlocal window
-        if tool_id in found:
-            return found[tool_id]
-        if len(found) >= MAX_QUESTION_LOOKUPS or start <= 0:
-            return False
-        if window is None:
-            low = max(0, start - QUESTION_LOOKBACK_BYTES)
-            raw = _pread(fd, low, start - low)
-            if low > 0:
-                raw = raw[raw.find(b"\n") + 1:] if b"\n" in raw else b""
-                low = start - len(raw)
-            window = [m for m in _lines(raw, low, adapter, pair=False) if m.get("question_id")]
-        found[tool_id] = any(m["question_id"] == tool_id for m in window)
-        return found[tool_id]
-    return earlier
+    """The bounded question lookback (``console_chat_paging.asked_before``), fail closed."""
+    return cp.asked_before(fd, start, adapter, pread=_pread, lines=_lines,
+                           lookback=QUESTION_LOOKBACK_BYTES, max_lookups=MAX_QUESTION_LOOKUPS)
 
 
 def _line_start(fd: int, pos: int) -> int | None:
-    """Where the line holding byte ``pos`` starts, searched back at most ``MAX_IMAGE_LINE_BYTES``;
-    ``None`` when that line is longer, so it stays out as before (TASK-CX5-004)."""
-    low = max(0, pos - MAX_IMAGE_LINE_BYTES)
-    end = pos
-    while end > low:
-        start = max(low, end - LINE_START_CHUNK_BYTES)
-        newline = _pread(fd, start, end - start).rfind(b"\n")
-        if newline >= 0:
-            return start + newline + 1
-        end = start
-    return 0 if low == 0 else None
+    """Where the line holding ``pos`` starts (``console_chat_paging.line_start``)."""
+    return cp.line_start(fd, pos, pread=_pread, max_line=MAX_IMAGE_LINE_BYTES, chunk=LINE_START_CHUNK_BYTES)
 
 
 def _page_before(fd: int, before: int, adapter: Callable, size: int | None = None) -> tuple[list[dict], int | None]:
-    """Up to ``MAX_PAGE_MESSAGES`` newest messages whose cursor is at most ``before``, and the
-    boundary ``older`` below which messages remain (``None`` at the start of the transcript).
-
-    Reads backwards in ``PAGE_CHUNK_BYTES`` chunks and stops after ``MAX_PAGE_SCAN_BYTES``; a page
-    that ran out of budget returns what it found and an ``older`` boundary to continue from, so no
-    message is ever skipped, only deferred to the next page."""
-    end, scanned = before, 0
-    collected: list[dict] = []
-    while end > 0 and len(collected) <= MAX_PAGE_MESSAGES and scanned < MAX_PAGE_SCAN_BYTES:
-        start = max(0, end - PAGE_CHUNK_BYTES)
-        whole = _line_start(fd, start) if start > 0 else None
-        if whole is not None and whole < start:
-            # A line cut by the chunk boundary is read from its start, so it is never lost.
-            start = whole
-        raw = _pread(fd, start, end - start)
-        scanned += end - start
-        if start > 0 and whole != start:
-            newline = raw.find(b"\n")
-            if newline < 0:
-                # One line longer than a chunk exceeds MAX_LINE_BYTES and is skipped anyway.
-                end = start
-                continue
-            start += newline + 1
-            raw = raw[newline + 1:]
-        collected = [m for m in _lines(raw, start, adapter, pair=False) if m["cursor"] <= before] + collected
-        end = start
-    # A repeat just past the page boundary was shown by a newer read: read a little beyond it so
-    # its queued row on this page is left out instead of showing twice.
-    ahead = (_lines(_pread(fd, before, min(PAGE_LOOKAHEAD_BYTES, size - before)), before, adapter, pair=False)
-             if size is not None and size > before else [])
-    rows = collected + ahead
-    earlier = _asked_before(fd, end, adapter)
-    collected = [m for m in pair_questions(drop_repeats(rows, before), earlier) if m["cursor"] <= before]
-    if len(collected) > MAX_PAGE_MESSAGES:
-        cut = collected[-MAX_PAGE_MESSAGES - 1]["cursor"]
-        collected = [m for m in pair_questions(drop_repeats(rows, before, cut), earlier) if m["cursor"] <= before]
-        return collected[-MAX_PAGE_MESSAGES:], cut
-    return collected, (end if end > 0 else None)
+    """One older page and its ``older`` boundary (``console_chat_paging.page_before``)."""
+    return cp.page_before(fd, before, adapter, size, pread=_pread, lines=_lines, drop_repeats=drop_repeats,
+                          pair_questions=pair_questions, line_start_at=_line_start,
+                          asked_before_at=_asked_before, page_messages=MAX_PAGE_MESSAGES,
+                          chunk=PAGE_CHUNK_BYTES, scan_budget=MAX_PAGE_SCAN_BYTES,
+                          lookahead=PAGE_LOOKAHEAD_BYTES)
 
 
 def sent_only(adapter: Callable, sent_dir: Path | None, name: str, record: dict) -> Callable:
@@ -398,98 +261,18 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
 
 def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, before: int | None,
             adapter: Callable, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict:
-    agent = record.get("agent") or "claude"
-    identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
-                "conversation": cs.conversation_of(record)}
-    if before is not None and before <= size:
-        page, older = _page_before(fd, before, adapter, size)
-        return {"page": True, "identity": identity, "before": before, "older": older,
-                "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
-    tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
-    whole = _line_start(fd, tail_start) if tail_start else None
-    if whole is not None:
-        # The line cut by the window start is read whole, so it shows here and not on the older page.
-        tail_start = whole
-    tail = _pread(fd, tail_start, size - tail_start)
-    if tail_start and whole is None:
-        newline = tail.find(b"\n")
-        if newline >= 0:
-            tail_start += newline + 1
-            tail = tail[newline + 1:]
-    rows = _lines(tail, tail_start, adapter, pair=False)
-    earlier = _asked_before(fd, tail_start, adapter)
-    parsed = pair_questions(drop_repeats(rows), earlier)
-    tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
-    older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
-             else tail_start if tail_start > 0 else None)
-    if cursor is not None and before is None:
-        resumed = _resume(tail_messages, older, cursor, identity, redact, scrub_secrets)
-        if resumed is not None:
-            return resumed
-    if len(parsed) > MAX_SNAPSHOT_MESSAGES:
-        # A snapshot cut between a queued row and its repeat shows the repeat, and the older page
-        # (which reads past its boundary) leaves the queued row out, so it shows once.
-        parsed = pair_questions(drop_repeats(rows, older), earlier)
-        tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
-    head = _sanitize_messages(
-        _lines(_pread(fd, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
-        redact=redact, scrub_secrets=scrub_secrets,
-    )
-    messages = _sanitize_messages(tail_messages, redact=redact, scrub_secrets=scrub_secrets)
-    first = head[0] if head else None
-    latest = messages[-1] if messages else first
-    current = latest["cursor"] if latest else 0
-    floor = messages[0]["cursor"] if messages else 0
-    snapshot = {"identity": identity, "first": first, "messages": messages, "latest": latest, "cursor": current,
-                "floor": floor, "older": older,
-                "truncated": size > MAX_SNAPSHOT_BYTES or len(messages) >= MAX_SNAPSHOT_MESSAGES}
-    if before is not None:
-        # The transcript shrank below the page boundary: its cursors no longer hold.
-        return {"reset": True, **snapshot}
-    if cursor is None:
-        return snapshot
-    if cursor > current:
-        return {"reset": True, "gap": False, **snapshot}
-    gap = [message for message in messages if message["cursor"] > cursor]
-    if ((older is not None and cursor < older) or len(gap) > MAX_SNAPSHOT_MESSAGES
-            or sum(len(message["text"].encode("utf-8")) for message in gap) > MAX_GAP_BYTES):
-        return {"reset": False, "gap": True, **snapshot}
-    return {"reset": False, "gap": False, "identity": identity, "messages": gap,
-            "cursor": current, "floor": floor}
+    """The one answer of a read (``console_chat_snapshot.answer``)."""
+    return csnap.answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets,
+                        pread=_pread, lines=_lines, line_start=_line_start, asked_before=_asked_before,
+                        page_before=_page_before, snapshot_messages=MAX_SNAPSHOT_MESSAGES,
+                        snapshot_bytes=MAX_SNAPSHOT_BYTES, gap_bytes=MAX_GAP_BYTES)
 
 
 def _resume(window: list[dict], older: int | None, cursor: int, identity: dict,
             redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict | None:
-    """A plain resume answer, redacting from the newest message back only what it needs.
-
-    ``None`` when the answer is a snapshot (gap, reset, or a window with no message left after
-    redaction); the caller then builds it as a full read does (architecture-improvements-17 Decision 2)."""
-    safe: dict[int, dict | None] = {}
-
-    def clean(index: int) -> dict | None:
-        if index not in safe:
-            found = _sanitize_messages([window[index]], redact=redact, scrub_secrets=scrub_secrets)
-            safe[index] = found[0] if found else None
-        return safe[index]
-
-    newest = next((i for i in range(len(window) - 1, -1, -1) if clean(i) is not None), None)
-    if newest is None:
-        return None
-    current = window[newest]["cursor"]
-    if cursor > current or (older is not None and cursor < older):
-        return None
-    gap = []
-    for index in range(newest, -1, -1):
-        if window[index]["cursor"] <= cursor:
-            break
-        if clean(index) is not None:
-            gap.append(safe[index])
-    gap.reverse()
-    if len(gap) > MAX_SNAPSHOT_MESSAGES or sum(len(m["text"].encode("utf-8")) for m in gap) > MAX_GAP_BYTES:
-        return None
-    floor = window[next(i for i in range(newest + 1) if clean(i) is not None)]["cursor"]
-    return {"reset": False, "gap": False, "identity": identity, "messages": gap,
-            "cursor": current, "floor": floor}
+    """A plain resume answer, or None for a snapshot (``console_chat_snapshot.resume``)."""
+    return csnap.resume(window, older, cursor, identity, redact, scrub_secrets,
+                        snapshot_messages=MAX_SNAPSHOT_MESSAGES, gap_bytes=MAX_GAP_BYTES)
 
 
 # TASK-CX3-004 (console-chat-ux-3 Decision 4): the unread marks live in console_chat_unread

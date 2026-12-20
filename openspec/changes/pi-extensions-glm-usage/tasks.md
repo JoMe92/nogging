@@ -142,7 +142,7 @@
 
 ## 8. This repository and host (chore/)
 
-- [ ] TASK-PXG-008 [routine] Enable glm-usage for this repository and the delivery host, replacing the community package.
+- [x] TASK-PXG-008 [routine] Enable glm-usage for this repository and the delivery host, replacing the community package.
   Per design Decision 9 and the Product Owner decisions in design.md: in
   this repository's tracked .nogging/config.json set "pi_extensions":
   ["glm-usage"], and commit only that key. On the delivery host, from the
@@ -157,7 +157,7 @@
 
 ## 9. Live acceptance (test/)
 
-- [ ] TASK-PXG-009 [standard] Bounded live glm-usage and Pi quota acceptance on the delivery host with real Pi and Z.ai.
+- [x] TASK-PXG-009 [standard] Bounded live glm-usage and Pi quota acceptance on the delivery host with real Pi and Z.ai.
   Per design Decisions 4-7: on the delivery host, with the installed pi
   (record its version), use a disposable packed scratch consumer with
   glm-usage enabled and a private tmux socket. Never use the fleet socket,

@@ -4,7 +4,8 @@
 // at most four reads run at once; more are told to try again.
 const PATH = /^\/api\/v1\/diffs\/([^/]+)$/;
 /** A Bead id as the ticket routes take it. */
-export const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID } from '../../web/bead-id.js';
+export { BEAD_ID };
 /** Diff reads running at once; more are told to try again. */
 export const MAX_IN_FLIGHT = 4;
 const NOT_FOUND = Object.freeze({

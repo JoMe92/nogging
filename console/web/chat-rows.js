@@ -2,7 +2,7 @@
 // transcript rows. Pure DOM construction; the chat panel (chat.js) owns all state and callbacks.
 import { el } from './dom.js';
 import { message as msg } from './messages.js';
-import { renderChatMarkdown } from './chat-markdown.js';
+import { imageChips, renderChatMarkdown, splitImageLines } from './chat-markdown.js';
 import { senderOf, sourceTime } from './chat-history.js';
 import { cleanHidden } from './hidden-chars.js';
 import { formatChatTime, formatChatShortTime } from './chat-time.js';
@@ -83,13 +83,16 @@ export const messageClass = (message, unread, grouped) =>
   + (unread ? ' is-unread' : '') + (grouped ? ' is-grouped' : '');
 
 export function messageNode(message, agent, unread, clock, grouped = false) {
+  // TASK-CIM-003: in an owner bubble each image line becomes an "Bild angehängt" chip, its path unshown.
+  const own = message.sender === 'owner' ? splitImageLines(message.text) : { text: message.text, images: 0 };
   return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
   grouped && !message.kind ? null : byline(message, agent, clock),
   // TASK-CX5-002: a runtime error is labelled as the runtime's notice, not passed off as the agent's reply.
   message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,
   message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
-  message.text ? renderChatMarkdown(message.text) : null,
+  own.text ? renderChatMarkdown(own.text) : null,
+  imageChips(own.images),
   // TASK-CX5-004: a cut text ends with a short note; images are only counted, never shown.
   message.cut ? el('p', { class: 'chat-cut-note' }, msg('chat.cut')) : null,
   message.images ? el('p', { class: 'chat-image-note' },

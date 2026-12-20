@@ -403,7 +403,7 @@ test('the server serves the manifest and worker with their types and the policy 
     assert.equal(worker.headers['cache-control'], 'no-cache');
     assert.ok(worker.body.includes(`'${id}'`));
     const sources = worker.headers['content-security-policy'].split('; ');
-    const before = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self'", "font-src 'self'",
+    const before = ["default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' blob:", "font-src 'self'",
       "connect-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "require-trusted-types-for 'script'"];
     assert.deepEqual(sources.filter((part) => !before.includes(part)), ["manifest-src 'self'", "worker-src 'self'"]);
     assert.equal(sources.length, before.length + 2);

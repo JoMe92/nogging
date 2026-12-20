@@ -40,15 +40,16 @@ export function confirmationText(title, lines, ask = undefined, locale = DEFAULT
  * Confirm, send and follow one action.
  * @param {{name: string, ticket?: string | null, planCommit?: string | null, fields?: object,
  *          key?: string | null, confirm?: boolean, title?: string, lines?: string[]}} request
- *   `key` reuses an idempotency key (a retry of the same form); without it each call makes one
+ *   `key` reuses an idempotency key (a retry of the same form); without it each call makes one;
+ *   `path` posts elsewhere than `/api/v1/actions/<name>` (an owner action's planner path); polling is the same
  * @param {ActionDeps} deps
  * @returns {Promise<{state: 'cancelled'} | {state: 'error', code: string, message: string} | object>}
  *   the ended action (`done`, `refused` or `failed`), or why nothing ended
  */
 export async function runAction({ name, ticket = null, planCommit = null, fields = {}, key = null, confirm = true, title = '', lines = [],
-  ask = undefined }, deps) {
+  ask = undefined, path = null }, deps) {
   try {
-    return await follow({ name, ticket, planCommit, fields, key, confirm, title, lines, ask }, deps);
+    return await follow({ name, ticket, planCommit, fields, key, confirm, title, lines, ask, path }, deps);
   } catch {
     return networkError();
   }
@@ -68,7 +69,7 @@ async function request(deps, url, init) {
   }
 }
 
-async function follow({ name, ticket, planCommit, fields, key, confirm, title, lines, ask }, deps) {
+async function follow({ name, ticket, planCommit, fields, key, confirm, title, lines, ask, path }, deps) {
   if (confirm && !deps.confirm(confirmationText(title, lines, ask))) return { state: 'cancelled' };
   const tokenAnswer = await request(deps, '/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
   if (!tokenAnswer) return networkError();
@@ -76,7 +77,7 @@ async function follow({ name, ticket, planCommit, fields, key, confirm, title, l
   const { token } = await tokenAnswer.json();
   const body = { ...fields, ...(ticket ? { ticket } : {}), idempotency_key: (key ?? deps.randomUUID()).toLowerCase(),
     ...(planCommit ? { plan_commit: planCommit } : {}) };
-  const posted = await request(deps, `/api/v1/actions/${encodeURIComponent(name)}`, {
+  const posted = await request(deps, typeof path === 'string' && path ? path : `/api/v1/actions/${encodeURIComponent(name)}`, {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

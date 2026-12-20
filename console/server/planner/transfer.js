@@ -23,7 +23,8 @@ import { cleanHidden } from '../../web/hidden-chars.js';
 export const GRANT_ACTION = 'ticket.transfer';
 export const DIGEST = /^[0-9a-f]{64}$/;
 export const NEW_TARGET = 'new';
-export const TICKET_TARGET = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID as TICKET_TARGET } from '../../web/bead-id.js';
+export { TICKET_TARGET };
 export const BRIEF_MAX_BYTES = 8 * 1024;
 export const LIST_LIMIT = 20;
 /** The states of a receipt. Only the last two are final; the others can be retried. */

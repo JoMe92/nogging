@@ -265,5 +265,75 @@ class StartDecisionTest(unittest.TestCase):
             self.decide(CLAUDE, CLAUDE, o.Liveness("active", "held_verified", False, "unobservable"))
 
 
+class ModelChoiceTest(unittest.TestCase):
+    """console-chat-images-and-model-switch design Decision 2 (TASK-CIM-004)."""
+    ROWS = {
+        "routine": {"model": "claude-sonnet", "effort": "medium", "model_source": "table", "effort_source": "table"},
+        "standard": {"model": "claude-sonnet", "effort": "medium", "model_source": "table", "effort_source": "table"},
+        "complex": {"model": "claude-opus", "effort": "high", "model_source": "table", "effort_source": "project"},
+    }
+
+    def test_choices_are_default_plus_the_resolved_rows_with_duplicates_once(self):
+        choices = o.model_choices(self.ROWS)
+        self.assertEqual([c["choice"] for c in choices], ["default", "standard", "complex"])
+        self.assertEqual(choices[0]["model"], None)
+        # a project tier_overrides effort is reflected with its source
+        self.assertEqual((choices[2]["model"], choices[2]["effort"], choices[2]["effort_source"]),
+                         ("claude-opus", "high", "project"))
+
+    def test_a_tier_without_a_row_is_not_offered(self):
+        choices = o.model_choices({"routine": None, "standard": {"model": "m", "effort": None}})
+        self.assertEqual([c["choice"] for c in choices], ["default", "standard"])
+
+    def test_an_unknown_tier_or_a_model_name_is_refused(self):
+        choices = o.model_choices(self.ROWS)
+        for bad in ("routine", "claude-opus", "", None, "COMPLEX"):
+            with self.assertRaises(o.Refused):
+                o.check_choice(bad, choices)
+        self.assertEqual(o.check_choice("complex", choices), "complex")
+
+    def test_the_same_choice_is_already(self):
+        live = o.SwitchFacts(live=True, turn_active=True, control="happier")
+        self.assertEqual(o.switch_decision(None, "default", live), "already")
+        self.assertEqual(o.switch_decision("complex", "complex", live), "already")
+
+    def test_not_live_records_only(self):
+        self.assertEqual(o.switch_decision(None, "complex", o.SwitchFacts(live=False)), "record")
+
+    def test_live_and_idle_applies(self):
+        self.assertEqual(o.switch_decision("complex", "default", o.SwitchFacts(live=True)), "apply")
+
+    def test_live_refusals(self):
+        for facts, word in ((o.SwitchFacts(live=True, control="happier"), "Happier"),
+                            (o.SwitchFacts(live=True, exact_resume=False), "exact resume"),
+                            (o.SwitchFacts(live=True, unreconciled_stop="x"), "unreconciled"),
+                            (o.SwitchFacts(live=True, turn_active=True), "turn")):
+            with self.assertRaises(o.Refused) as caught:
+                o.switch_decision(None, "complex", facts)
+            self.assertIn(word, str(caught.exception))
+
+    def test_with_tier_records_changed_at_and_via_and_keeps_checkpoints(self):
+        state = o.with_selection(None, CODEX_NATIVE, "t0", "operator")
+        state["checkpoints"]["codex/native"] = {"conversation_id": "c"}
+        new = o.with_tier(state, "complex", "t1", "console")
+        self.assertIsNone(o.validate_state(new))
+        self.assertEqual(o.saved_tier(new), "complex")
+        self.assertEqual((new["selection"]["changed_at"], new["selection"]["via"]), ("t1", "console"))
+        self.assertEqual(new["checkpoints"]["codex/native"], {"conversation_id": "c"})
+        self.assertIsNone(o.saved_tier(state))
+        self.assertIsNone(o.saved_tier(o.with_tier(new, None, "t2", "operator")))
+        self.assertEqual(o.saved_selection(o.with_tier(None, "routine", "t", "operator")), CLAUDE)
+
+    def test_an_invalid_tier_in_the_state_is_refused(self):
+        state = o.with_selection(None, CLAUDE, "t", "operator")
+        state["selection"]["tier"] = "claude-opus"
+        self.assertIn("tier", o.validate_state(state))
+
+    def test_a_new_start_keeps_the_tier_only_for_the_same_agent(self):
+        state = o.with_tier(o.with_selection(None, CLAUDE, "t", "operator"), "complex", "t", "operator")
+        self.assertEqual(o.saved_tier(o.with_selection(state, CLAUDE, "t2", "operator")), "complex")
+        self.assertIsNone(o.saved_tier(o.with_selection(state, CODEX_NATIVE, "t2", "operator")))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

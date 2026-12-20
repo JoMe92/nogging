@@ -214,7 +214,7 @@ width.
 
 A **+** sits in the shell header at every width and in the chat header, because below 768 px a
 conversation is full screen and hides the shell header (console-chat-first-stage-2). Both open one
-sheet: a text field, the existing Dictate control where this Console offers dictation, and five
+sheet: a text field, the existing Dictate control where this Console offers dictation, and six
 outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
 
 | Outcome | What Weiter does |
@@ -224,10 +224,12 @@ outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
 | Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
 | Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
 | Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
+| Neue Sitzung starten | Agent chips (Claude, Codex, Pi; only the runtimes whose capabilities read has no error) and tier chips (routine, standard, complex; standard by default). After **one** confirmation that names agent and tier it posts `session.start`: one Planner session starts next to the orchestrator through `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text is its first message. The conversation `#/chat/<name>` then opens. A repeated tap with unchanged fields launches nothing more. |
 
-The planner outcomes need an enrolled owner device; on another device they are disabled with a link
-to Geräte, and Ticket anlegen stays available. A draft made from unchanged text is made once. The
-sheet starts, wakes, loops or dispatches nothing and adds no route: `#/planner/new`, the Board's
+The planner outcomes and Neue Sitzung starten need an enrolled owner device; on another device they
+are disabled with a link to Geräte, and Ticket anlegen stays available. A draft made from unchanged
+text is made once. Apart from that one confirmed start, the sheet starts, wakes, loops or dispatches
+nothing and adds no route: `#/planner/new`, the Board's
 "Neues Ticket" and the Ideen form stay as they are.
 
 ### Mehr
@@ -547,6 +549,42 @@ is never put in a command argument, an environment variable, a Console log or a 
 hash, a short device hash, the target, the agent, the outcome, the byte length and the SHA-256 of
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
+
+### Attaching images (orchestrator only)
+
+The orchestrator conversation's composer has an attach control (📎); a Planner or Lead conversation
+has none. It opens the phone's picker (camera or library). A message holds at most **four** images.
+The browser decodes each one (a format it cannot decode, such as HEIC on a browser without HEIC, is
+refused in place with a short notice), scales it so the longer side is at most 2048 px and re-encodes
+it as JPEG at quality 0.85, or as PNG when it has transparency; re-encoding drops EXIF and location
+data. Each image shows as a thumbnail with a remove control. Nothing is uploaded before Send.
+
+Send stays one tap. The browser first uploads each image to `POST /api/v1/planner/chat-images`, then
+posts the message once with the returned ids. If an upload fails, nothing is sent, the draft and the
+thumbnails stay, and a compact notice says why. With an image the text may be empty.
+
+The server takes JPEG and PNG only, judged by their magic bytes, at most 6 MiB decoded and 8192 px per
+side, and at most 20 unsent uploads per login session. It strips the remaining metadata and keeps each
+image privately under the Console state (`chat-images/`). No route shows an image back. `nogg ticket
+chat-send` appends one line `[Bild vom Product Owner: <absolute path>]` per image to the text, in order,
+and the orchestrator opens the file with its file tool. Images for any other target
+(`images_not_allowed`) and a message whose image is gone or not a private image file
+(`missing_image`, `bad_image`) are refused whole; nothing is sent.
+
+**Retention.** An unsent upload is removed after one hour, a sent image 14 days after its send, and the store
+keeps at most 500 files and 200 MiB. At the cap unsent images go before sent ones, the oldest first,
+and an image whose send is in flight is never removed; an upload that finds no room is refused
+(`store_full`, 507) before anything is written. Pruning runs on each upload, before a send is checked
+and when the Console starts; a send naming an image that has aged out is refused (`unknown_image`). A
+file left by an earlier Console process can no longer be sent, so it goes after one hour, counted from
+its modification time (never later than when the Console first saw it). `nogg doctor` does not report
+on the store.
+
+**In the transcript.** In your own bubble a line exactly of the form
+`[Bild vom Product Owner: <absolute path>]` whose path lies directly in a `chat-images` directory shows
+as a **Bild angehängt** chip; the path is not shown. Any other text, including a look-alike line
+outside that directory or an agent quoting the line, stays text. While a message is pending, its
+bubble shows the local thumbnails until the transcript holds the message.
 
 
 **A prefill never sends.** A Wartet card's "Orchestrator fragen" leaves a one-shot suggestion for the
@@ -1180,7 +1218,20 @@ first read is open); the full connection sentence, such as "Checking for new
 messages every three seconds", is announced to a screen reader but not shown.
 The title opens the conversation switcher sheet. Everything else is in the overflow menu (**⋯**):
 **Jump to start**, the **Session details** link and, while a Lead or
-a planner runs, the **Running now** list. Notices that need you (login,
+a planner runs, the **Running now** list. In the orchestrator
+conversation the menu also shows **Modell: <name> · <effort>**, read when the menu
+opens. It opens a small sheet with the allowed choices of `nogg orchestrator
+model` (the runtime's default and the tier rows of the orchestrator's agent);
+picking one asks for one confirmation, then switches once from an enrolled device.
+The orchestrator restarts into the same conversation, and the chat shows its usual
+"not running" state until it is back. A refusal (a turn in progress, Happier
+control, an unverified resume) is a compact notice naming the reason. Other
+conversations have no model entry. In the conversation of a Planner the Console started
+("Neue Sitzung starten", planning id `console-<8 hex>`) it also holds **Sitzung beenden**: after one
+confirmation it posts `session.stop` for the launch you saw. `nogg ticket session-stop` refuses a
+session without a start receipt, a session launched again since, and the holder of the planning
+lock (ask it to run `plan-end`, or the operator ends it). The session's worktree is kept. The
+orchestrator's and a released Lead's conversations never offer it. Notices that need you (login,
 offline, HTTPS) still appear below the header while they apply. There is no
 first/latest summary card and no repeated explanation above the messages.
 

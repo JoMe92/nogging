@@ -2,6 +2,7 @@
 // the table there only names it. These are the browser-side bounds; `nogg ticket automation` checks
 // every field again (scripts/lib/console_automation.py) and stays the authority.
 import { hasHidden } from '../web/hidden-chars.js';
+import { BEAD_ID } from '../web/bead-id.js';
 
 export const AUTOMATION_OPS = Object.freeze(['policy', 'pause', 'resume', 'enrol', 'withdraw']);
 export const AUTOMATION_DAYS = Object.freeze(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
@@ -38,6 +39,6 @@ export const automationFields = Object.freeze({
   version: (v) => Number.isInteger(v) && v >= 0 && v <= AUTOMATION_LIMITS.versionMax,
   policy: validPolicy,
   reason: (v) => typeof v === 'string' && v.length <= AUTOMATION_LIMITS.reasonChars && !CONTROL.test(v),
-  target: (v) => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(v),
+  target: (v) => typeof v === 'string' && BEAD_ID.test(v),
   digest: (v) => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v),
 });

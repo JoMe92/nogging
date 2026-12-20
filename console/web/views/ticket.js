@@ -38,6 +38,7 @@ import { planHref } from '../plan-reader.js';
 import { STAGES, workStage } from '../work-stage.js';
 import { sessionState } from '../format.js';
 import { changesHref } from '../diff-reader.js';
+import { chatHref } from '../chat-choices.js';
 import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
@@ -574,8 +575,6 @@ export function ticketAgents(ticket, liveState) {
     .filter((entry) => ROLES.has(entry.role) && sessionState(entry) !== 'ended' && beads.has(entry.bead_id))
     .sort((a, b) => startedAt(b) - startedAt(a));
 }
-
-const chatHref = (name) => `#/chat/${encodeURIComponent(name)}`;
 
 /** "Mit dem Agenten sprechen ›" to the newest matching agent's conversation, the others listed under it. Always a holder, empty when none. */
 export function agentLink(ticket, liveState) {

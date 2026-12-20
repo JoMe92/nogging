@@ -35,17 +35,21 @@ CLOCK_SKEW_SECONDS = 5
 BEAD_ID = console_ids.BEAD_ID
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}\Z")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
-               "answer", "intervene", "transfer", "automation", "chat-send")
+               "answer", "intervene", "transfer", "automation", "chat-send", "orchestrator-model",
+               "session-start", "session-stop")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
            "queue": "ticket.queue", "answer": "ticket.answer", "intervene": "ticket.intervene",
-           "transfer": "ticket.transfer", "automation": "ticket.automation", "chat-send": "chat.send"}
+           "transfer": "ticket.transfer", "automation": "ticket.automation", "chat-send": "chat.send",
+           "orchestrator-model": "ticket.orchestrator-model",
+           "session-start": "session.start", "session-stop": "session.stop"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue", "answer", "intervene", "transfer", "automation", "chat-send")
+                "queue", "answer", "intervene", "transfer", "automation", "chat-send", "orchestrator-model", "session-start",
+                "session-stop")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
 NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "intervene", "transfer", "automation",
-                    "chat-send")
+                    "chat-send", "orchestrator-model", "session-start", "session-stop")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -89,12 +93,22 @@ GRANT_PARAMS = {
     # One confirmed message to the recorded orchestrator (console-chat-send-and-voice Decision 2): the
     # target, the length and SHA-256 of the text, and the Console's idempotency key. The text itself
     # arrives only on standard input (console-chat-ux TASK-CCU-001); a grant that holds it is refused.
-    "chat.send": ("session", "agent", "conversation", "length", "digest", "key"),
+    # TASK-CIM-002: `images`, the ids of up to four images the owner attached (orchestrator only).
+    "chat.send": ("session", "agent", "conversation", "length", "digest", "key", "images"),
+    # The PO's orchestrator model choice: the tier (or `default`) travels only here, with the
+    # owner's confirmation.
+    "ticket.orchestrator-model": ("choice", "confirmed"),
+    # A Planner session started from the Console (console-chat-images-and-model-switch Decision 3): the
+    # agent, the tier, the length and SHA-256 of the first message and the key; the text arrives only on
+    # standard input. Its stop names the session, the launch the owner saw and the confirmation.
+    "session.start": ("agent", "tier", "length", "digest", "key"),
+    "session.stop": ("session", "instance", "confirmed"),
 }
 # Fields an action may hold beside the ones GRANT_PARAMS_REQUIRED demands.
-GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
+GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",), "chat.send": ("images",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
-GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research", "chat.send")
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research", "chat.send",
+                         "ticket.orchestrator-model", "session.start", "session.stop")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
 GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind"),
                        "ticket.automation": ("op", "version"),

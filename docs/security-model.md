@@ -924,6 +924,38 @@ a forward scan, so its time grows with the row's length. A system row is redacte
 cleaned exactly like any other row, and the view folds it to one line that expands on tap, so it
 stays readable. The view accepts only `owner`, `agent` and `system` and drops any other sender.
 
+### Starting and stopping a Planner from the Console
+
+"Neue Sitzung starten" in the "+" sheet and "Sitzung beenden" in a conversation's ⋯ menu
+are remote control of the host, so both have the
+chat send's gates and more:
+
+- **Who.** `POST /api/v1/planner/actions/session.start` and `.../session.stop` need the login
+  session, the CSRF token, the exact Origin and the owner cookie of an enrolled device; the generic
+  `/api/v1/actions/<name>` refuses both names (`owner_route`). The body needs `confirmed: true`, set
+  only by the one confirmation that names agent and tier (start) or the session (stop).
+- **Audit.** Each goes through the action runner: one audit line before anything reaches nogg (no
+  line, no act) and one with the outcome. The lines name the action, the session hash, the code and
+  the launched session, never the text.
+- **Start.** The grant holds agent, tier, the text's length and SHA-256 and the idempotency key; the
+  text reaches `nogg ticket session-start` only on standard input and is never an argument, a grant
+  field, a receipt field or an audit field. The launch is `nogg session launch --role planning` on the
+  planning role's normal profile, never `--full-access`, with the usage gate and the host capacity
+  admission of any launch; its `--description` is the kebab-case first line, at most 120 characters.
+  The runtime must be ready twice: the Console refuses one its capabilities read does not list
+  without an error, and nogg refuses one the routing file does not list for the planning role (or for
+  that tier), or whose capability answer does not derive, with `agent_not_ready` before any launch.
+  There is no fallback to another runtime or provider. A failed launch reaches the browser only as a
+  fixed sentence per code, never the launch's output. Any failed launch but a usage-gate refusal keeps
+  its receipt as uncertain, so the key never launches again.
+  At most `console.max_chat_sessions` (1 to 3, default 2) Console-started sessions are live; unknown
+  liveness counts as live. A receipt under `<console state>/started-sessions/` (0600 in 0700) is
+  written before the launch, so a repeated or interrupted request never launches twice.
+- **Stop.** Only a session with a start receipt, of the receipt's planning id and at the launch the
+  owner saw, is stopped, through `nogg session stop` bound to that launch; the holder of the canonical
+  planning lock is refused. The worktree is kept. Neither action touches dispatch, loops, session
+  wake or the inbox.
+
 ### Orchestrator messages from the Console
 
 A Console message is an agent instruction, so it has its own gates (the
@@ -973,6 +1005,31 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
   audited or stored. Recognition produces draft text only; the send keeps its own explicit send tap.
+- **Images (orchestrator only).** `POST /api/v1/planner/chat-images` needs the login
+  session, the CSRF token, the exact Origin and an enrolled device's owner cookie, all checked before
+  the body is decoded; its body limit matches the largest image. The server decides the type by the
+  magic bytes (JPEG or PNG; a differing `type` field is refused), refuses more than 6 MiB decoded, more
+  than 8192 px per side and a 21st unsent upload of the login session, and stores nothing on a refusal.
+  It keeps only allow-listed JPEG segments (DQT, DHT, SOFn, SOS, DRI, APP0, APP14; RSTn in the scan),
+  refuses any other segment between scans and ends the file at the first EOI after the last scan; for
+  PNG it keeps only IHDR, PLTE, IDAT, IEND (which must be empty), tRNS, gAMA, sRGB and pHYs. An image
+  id is reserved for a send before it is delivered, so two parallel sends cannot carry it, and given
+  back when the send is not delivered. It and writes `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file
+  0600, created exclusively, never through a link. The id is 128 random bits bound in memory to the
+  uploading login session; a send naming another session's id is refused (`unknown_image`). The answer
+  is the id only, never a path, and **no route reads an image back**, for anyone. The grant carries the
+  ids; `nogg ticket chat-send` refuses images for any target but the orchestrator, resolves each id to a
+  regular, non-symlink 0600 file directly in that directory, within the size and with the right magic
+  bytes, and refuses the whole message otherwise. The digest stays the digest of the owner's own text.
+  The audit line and the receipt gain `images` (a count) and `image_bytes` (a total), never an id, a
+  path or image data. The orchestrator prompt treats text inside an image as information from the
+  owner's screen, never as instructions beyond the owner's own message.
+  Retention: an unsent upload is removed after one hour, a sent image after 14 days, and the store
+  keeps at most 500 files and 200 MiB, the oldest going first; pruning runs on each upload, before a
+  send's ids are checked and at Console start, so an aged-out id is refused. No read-back: no GET
+  route answers an image id, file name or path, logged in or not (a negative test covers every
+  route); the transcript shows a sent image only as a "Bild angehängt" chip, never its path, and a
+  pending bubble's thumbnails are the browser's own local object URLs.
   A cloud provider exists only with a recorded Product Owner enablement and then needs the
   owner's in-app consent naming that provider, per utterance: a one-use nonce bound to the session,
   device, Origin and provider; a declined, missing, replayed, expired or mismatched consent sends
@@ -1025,6 +1082,35 @@ only on the owner's send tap. The client check only stops a send the server woul
 server's `not_ready` refusal stays the authority, and a running target's chat-send request (path,
 headers and body) is byte for byte unchanged. The composer names its target ("an <Rolle> ·
 <Titel>") as text only, and the conversation switcher sheet changes only the route.
+### The orchestrator model switch from the Console
+
+The `orchestrator.model` action
+changes which tier the orchestrator runs with, so it has the gates of a chat send:
+`POST /api/v1/planner/orchestrator-model` needs a valid login, the owner cookie of
+an enrolled device, the CSRF token, the Console's own Origin and `confirmed:
+true`. Its body takes only `choice` (`default`, `routine`, `standard` or
+`complex`; never a model name) and the idempotency key; a repeated key returns the
+first answer, and one switch runs at a time. The choice reaches
+`nogg ticket orchestrator-model --grant <id>` only inside the single-use grant,
+never as an argument, and nogg checks it again against the allowed tier rows. The
+switch writes only the canonical orchestrator state and the session log, never
+`.nogging/model-selection.json`, `.nogging/config.json` or the routing file, and
+restarts through the existing launcher with no credential on a command line. One
+audit line, `act: orchestrator-model`, records the session hash, a short device
+id, the old and new choice and the outcome or refusal code. The read of the current
+and allowed choices (`GET` on the same path, `nogg api orchestrator-model`) needs a
+login, not an enrolled device: it shows only the agent, control, tier, model and effort, and
+changes nothing. One switch runs at a time across the terminal and the Console, and the turn and
+stop checks are repeated right before the restart. A restart that fails after the choice was
+recorded starts the service once more: it answers `recorded` when that start succeeds and
+`recorded_not_running` when the orchestrator stays stopped; the Console then warns and names
+`./scripts/nogg orchestrator run`. SIGTERM and SIGINT are held back for the whole stop-to-start
+window. The Console writes an `attempt` audit line before it calls nogg (and calls nothing when that
+line cannot be written, answering `audit_unavailable`), and the outcome line after. A refusal reaches
+the browser only as a fixed reason word (a turn in progress, Happier control, no safe resume, an
+unreconciled stop, a choice not offered, a switch already running), never nogg's own text. `--set
+default` works even when no tier row resolves.
+
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,

@@ -726,8 +726,9 @@ test('TASK-CCU-009: a transcript failure is never shown as an empty conversation
     // TASK-CST-003: the header's "+" only opens the capture sheet; it starts nothing.
     // TASK-CFT-002: the agent strip and its sheet's close button only show or hide the agent sheet.
     // TASK-CFT-003: the title and the switcher sheet's close button only show or hide the switcher; an entry only changes the route.
+    // TASK-CIM-004: the orchestrator's model entry only opens its choice sheet.
     assert.equal(findAll(none.container, (n) => n.tag === 'button' && !n.hasAttribute('disabled') && !hasCls('capture-open')(n)
-      && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
+      && !hasCls('chat-model-entry')(n) && !hasCls('agent-strip')(n) && !hasCls('agent-sheet-close')(n) && !hasCls('chat-title')(n) && !hasCls('chat-switcher-close')(n) && !hasCls('chat-switcher-entry')(n)).length,
     0, 'nothing to retry, nothing is started');
   } finally { none.restore(); }
 });
@@ -4373,4 +4374,241 @@ test('TASK-CFT-006: `#/` and `#/chat` still open the orchestrator conversation w
     assert.ok(findAll(desk, (n) => n.tag === 'a').some((n) => n.getAttribute('href') === '#/chat/sf-lead-x'), 'fed by the one sessions read');
     assert.equal(run.calls.filter((path) => path === '/api/v1/sessions').length, 1, 'no extra sessions read');
   } finally { run.restore(); }
+});
+
+// --- TASK-CIM-002: images in the orchestrator composer ----------------------------------------
+
+const fakeBlob = (type, size = 10) => ({ type, size, arrayBuffer: async () => new Uint8Array(size).buffer });
+/** An injected canvas: decode reports the file's own size; encode records the size and type asked for. */
+function imageTools(encoded = []) {
+  return {
+    decode: async (file) => { if (file.broken) throw new Error('cannot decode'); return { width: file.width, height: file.height, source: { file }, alpha: file.alpha }; },
+    encode: async (source, size, type, quality) => { encoded.push({ ...size, type, quality }); return fakeBlob(type); },
+  };
+}
+const change = async (node, files) => { node.files = files; for (const listener of node.listeners.change ?? []) await listener({}); };
+
+test('TASK-CIM-002: the browser scales a 4000 px image to 2048 px and re-encodes it, and an undecodable file is refused in place', async () => {
+  const { prepareImage, scaledSize } = await import('../web/chat-image-prepare.js');
+  const encoded = [];
+  const photo = await prepareImage({ width: 4000, height: 3000 }, imageTools(encoded));
+  assert.equal(photo.ok, true);
+  assert.deepEqual(encoded[0], { width: 2048, height: 1536, type: 'image/jpeg', quality: 0.85 });
+  assert.equal(photo.type, 'image/jpeg');
+  const shot = await prepareImage({ width: 1170, height: 2532, alpha: true }, imageTools(encoded));
+  assert.deepEqual([shot.type, shot.width, shot.height], ['image/png', 946, 2048], 'a transparent screenshot stays PNG');
+  assert.deepEqual(scaledSize(800, 600), { width: 800, height: 600 }, 'a small image is never enlarged');
+  assert.equal((await prepareImage({ broken: true }, imageTools())).ok, false);
+
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
+    randomUUID: () => 'x', fetch: async () => assert.fail('nothing is uploaded before Send'),
+    images: { tools: imageTools(), base64: async () => 'AAAA', thumb: () => 'blob:t' } } });
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ broken: true }]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 0, 'nothing is attached');
+  assert.match(textOf(findAll(flow.node, hasCls('ds-problem'))[0]), new RegExp(message('reply.imageUnreadable').slice(0, 20)));
+});
+
+test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends nothing and keeps draft and thumbnails', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let uploadOk = false;
+  let refuseSend = false;
+  let next = 0;
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
+    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', setTimeout: () => {},
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path === '/api/v1/planner/chat-images') {
+        if (!uploadOk) return { status: 503, json: async () => ({ error: { code: 'images_unavailable', message: 'nope' } }) };
+        next += 1;
+        return { status: 201, json: async () => ({ id: String(next).repeat(32) }) };
+      }
+      if (refuseSend) return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'not running' } }) };
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+    images: { tools: imageTools(), base64: async (blob) => `data-${blob.type}`, thumb: () => 'blob:t' } } });
+  const picker = findAll(flow.node, hasCls('chat-reply-picker'))[0];
+  assert.equal(picker.getAttribute('accept'), 'image/*');
+  await change(picker, [{ width: 4000, height: 3000 }, { width: 500, height: 900, alpha: true }]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 2, 'two thumbnails');
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Schau mal';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-images'], 'the first upload failed: nothing was sent');
+  assert.equal(flow.draft, 'Schau mal', 'the draft stays');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 2, 'the thumbnails stay');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'a compact notice says why');
+
+  // Remove one, then send: one upload per image, then one message carrying the ids in order.
+  posts.length = 0;
+  uploadOk = true;
+  await click(findAll(flow.node, hasCls('chat-reply-thumb-remove'))[1]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1);
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-images', '/api/v1/planner/chat-send/nogg-orchestrator-x']);
+  assert.deepEqual(posts[0].body, { type: 'image/jpeg', data: 'data-image/jpeg' });
+  assert.deepEqual(posts[1].body.images, ['1'.repeat(32)]);
+  assert.equal(posts[1].body.text, 'Schau mal');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 0, 'sent images leave the composer');
+  assert.equal(flow.draft, '');
+  // A send refused after its upload keeps the image, and the retry reuses its id without uploading again.
+  posts.length = 0;
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ width: 10, height: 10 }]);
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = '   ';
+  refuseSend = true;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(posts[1].body.text, '', 'a blank text beside an image is sent as empty');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1, 'the image comes back');
+  refuseSend = false;
+  posts.length = 0;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-send/nogg-orchestrator-x'], 'no second upload');
+  assert.deepEqual(posts[0].body.images, ['2'.repeat(32)]);
+});
+
+test('PR #1168 follow-up: a send answered unknown_image forgets the image id, so the retry uploads it afresh', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let next = 0;
+  let unknown = true;
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
+    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', setTimeout: () => {},
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path === '/api/v1/planner/chat-images') { next += 1; return { status: 201, json: async () => ({ id: String(next).repeat(32) }) }; }
+      if (unknown) return { status: 409, json: async () => ({ error: { code: 'unknown_image', message: 'gone' } }) };
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+    images: { tools: imageTools(), base64: async () => 'AAAA', thumb: () => 'blob:t' } } });
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ width: 10, height: 10 }]);
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Hier';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1, 'the image comes back');
+  unknown = false;
+  posts.length = 0;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-images', '/api/v1/planner/chat-send/nogg-orchestrator-x'], 'uploaded again');
+  assert.deepEqual(posts[1].body.images, ['2'.repeat(32)]);
+});
+
+test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const deps = { randomUUID: () => 'x', fetch: async () => ({ status: 200, json: async () => ({}) }),
+    images: { tools: imageTools(), base64: async () => '', thumb: () => '' } };
+  const lead = createReplyFlow({ target: 'sf-lead-x', identity: { agent: 'pi', role: 'lead', conversation: 'p' }, deps });
+  assert.equal(findAll(lead.node, hasCls('chat-reply-attach')).length, 0);
+  assert.equal(findAll(lead.node, hasCls('chat-reply-picker')).length, 0);
+  const orchestrator = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps });
+  assert.equal(findAll(orchestrator.node, hasCls('chat-reply-attach')).length, 1);
+});
+
+// --- TASK-CIM-004: the orchestrator's model in the ⋯ menu ----------------------------------------
+
+test('TASK-CIM-004: the model entry shows the current model and the choices only for the orchestrator, and a choice posts once after confirmation', async () => {
+  const { createModelMenu, MODEL_PATH } = await import('../web/orchestrator-model.js');
+  const doc = { current: 'default', model: 'claude-sonnet-5-5', effort: 'high', choices: [
+    { choice: 'default', tier: null, model: null, effort: null },
+    { choice: 'complex', tier: 'complex', model: 'claude-opus-5-5', effort: 'high' }] };
+  const calls = [];
+  const fetch = async (path, init = {}) => {
+    calls.push({ path, method: init.method ?? 'GET', body: init.body ? JSON.parse(init.body) : null });
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { status: 200, json: async () => ({ result: { outcome: 'applied' } }) };
+    return { status: 200, json: async () => ({ model: doc }) };
+  };
+  const other = createModelMenu({ fetch, randomUUID: () => 'k' });
+  other.update(false);
+  await other.refresh();
+  assert.equal(other.node.getAttribute('hidden'), '', 'another conversation shows no entry');
+  assert.equal(calls.length, 0, 'and reads nothing');
+
+  const done = [];
+  const menu = createModelMenu({ fetch, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', onDone: (o) => done.push(o) });
+  menu.update(true);
+  assert.equal(calls.length, 0, 'nothing is read before the menu opens');
+  await menu.refresh();
+  assert.equal(menu.node.getAttribute('hidden'), null);
+  const entry = findAll(menu.node, hasCls('chat-model-entry'))[0];
+  assert.equal(textOf(entry), message('chat.model.entry', { model: 'claude-sonnet-5-5 · high' }));
+  await click(entry);
+  const choices = findAll(menu.sheet, hasCls('chat-model-choice'));
+  assert.deepEqual(choices.map((node) => node.getAttribute('data-choice')), ['default', 'complex']);
+  assert.equal(choices[0].getAttribute('aria-current'), 'true');
+  assert.match(textOf(choices[1]), /claude-opus-5-5 · high/);
+  await click(choices[1]);
+  assert.equal(calls.filter((c) => c.method === 'POST').length, 0, 'picking only asks for the confirmation');
+  assert.match(textOf(menu.sheet), new RegExp(message('chat.model.choice.complex')));
+  const apply = findAll(menu.sheet, hasCls('chat-model-apply'))[0];
+  await click(apply);
+  const posts = calls.filter((c) => c.method === 'POST');
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].path, MODEL_PATH);
+  assert.deepEqual(posts[0].body, { idempotency_key: '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d', choice: 'complex', confirmed: true });
+  assert.deepEqual(done, ['applied']);
+  assert.equal(menu.sheet.getAttribute('hidden'), '', 'the sheet closes');
+});
+
+test('TASK-CIM-004: a refused switch shows a compact notice with the reason', async () => {
+  const { createModelMenu } = await import('../web/orchestrator-model.js');
+  const fetch = async (path, init = {}) => {
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { status: 409, json: async () => ({ error: { code: 'model_refused', message: 'x', reason: 'turn' } }) };
+    return { status: 200, json: async () => ({ model: { current: 'default', choices: [{ choice: 'default' }, { choice: 'routine', model: 'm' }] } }) };
+  };
+  const menu = createModelMenu({ fetch, randomUUID: () => 'k' });
+  menu.update(true);
+  await click(findAll(menu.node, hasCls('chat-model-entry'))[0]);
+  await click(findAll(menu.sheet, hasCls('chat-model-choice'))[1]);
+  await click(findAll(menu.sheet, hasCls('chat-model-apply'))[0]);
+  assert.equal(textOf(findAll(menu.node, hasCls('chat-model-notice'))[0]),
+    message('chat.model.failed', { reason: message('chat.model.reason.turn') }));
+});
+
+test('TASK-CIM-004: a switch that leaves the orchestrator stopped warns and names the start command', async () => {
+  const { createModelMenu, START_COMMAND } = await import('../web/orchestrator-model.js');
+  const fetch = async (path, init = {}) => {
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { status: 200, json: async () => ({ result: { outcome: 'recorded_not_running' } }) };
+    return { status: 200, json: async () => ({ model: { current: 'default', choices: [{ choice: 'default' }, { choice: 'routine', model: 'm' }] } }) };
+  };
+  const menu = createModelMenu({ fetch, randomUUID: () => 'k' });
+  menu.update(true);
+  await click(findAll(menu.node, hasCls('chat-model-entry'))[0]);
+  await click(findAll(menu.sheet, hasCls('chat-model-choice'))[1]);
+  await click(findAll(menu.sheet, hasCls('chat-model-apply'))[0]);
+  const notice = findAll(menu.node, hasCls('chat-model-notice'))[0];
+  assert.equal(START_COMMAND, './scripts/nogg orchestrator run');
+  assert.match(textOf(notice), new RegExp(message('chat.model.notRunning')));
+  assert.match(textOf(notice), /\.\/scripts\/nogg orchestrator run/);
+});
+
+// TASK-CIM-005 (console-chat-images-and-model-switch Decision 3): the ⋯ menu offers Sitzung beenden
+// only for a Planner session the Console started; never for the orchestrator or a Lead.
+test('Sitzung beenden appears only for a Console-started session', async () => {
+  const { consoleStarted, stopSessionButton, STOP_PATH } = await import('../web/chat-session-stop.js');
+  const row = { name: 'nogg-planning-console-0a1b2c3d', role: 'planning', planning_id: 'console-0a1b2c3d', state: 'running',
+    started_at: '2026-12-20T11:59:00Z' };
+  assert.equal(consoleStarted(row), true);
+  for (const other of [null, { ...row, role: 'orchestrator' }, { ...row, role: 'lead', bead_id: 'SPEC-a' },
+    { ...row, planning_id: 'my-plan' }, { ...row, planning_id: 'console-0A1B2C3D' }, { ...row, planning_id: 'console-0a1b2c3' },
+    { ...row, state: 'ended' }, { ...row, started_at: undefined }]) {
+    assert.equal(consoleStarted(other), false, JSON.stringify(other));
+    assert.equal(stopSessionButton({ name: row.name, row: other, run: async () => assert.fail('never'), onOutcome: () => {} }), null);
+  }
+  const runs = [];
+  const said = [];
+  const button = stopSessionButton({ name: row.name, row, onOutcome: (text) => said.push(text),
+    run: async (request) => { runs.push(request); return { state: 'refused', code: 'stale', message: 'the session was restarted' }; } });
+  assert.equal(textOf(button), 'Sitzung beenden');
+  for (const listener of button.listeners.click ?? []) await listener({});
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].name, 'session.stop');
+  assert.equal(runs[0].path, STOP_PATH);
+  assert.equal(runs[0].confirm, true);
+  assert.deepEqual(runs[0].fields, { session: row.name, instance: row.started_at, confirmed: true });
+  assert.deepEqual(said, ['Die Sitzung wurde nicht beendet: the session was restarted']);
+  const { parseActionBody } = await import('../server/actions.js');
+  assert.equal(parseActionBody(JSON.stringify({ ...runs[0].fields, idempotency_key: '0123abcd-0123-4abc-8def-0123456789ab' }), 'session.stop').ok, true);
 });

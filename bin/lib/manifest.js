@@ -56,6 +56,9 @@ module.exports = {
     'scripts/lib/console_chat_adapters.py',
     'scripts/lib/console_chat_time.py',
     'scripts/lib/console_chat_unread.py',
+    'scripts/lib/console_chat_source.py',
+    'scripts/lib/console_chat_paging.py',
+    'scripts/lib/console_chat_snapshot.py',
     'scripts/lib/console_chat_display.py',
     'scripts/lib/console_chat_sender.py',
     'scripts/lib/console_api_insights.py',
@@ -78,6 +81,7 @@ module.exports = {
     'scripts/lib/console_receipts.py',
     'scripts/lib/console_chat_questions.py',
     'scripts/lib/console_chat_send.py',
+    'scripts/lib/console_session_start.py',
     'scripts/lib/console_ticket_board.py',
     'scripts/lib/console_ticket_review.py',
     'scripts/lib/console_ticket_settings.py',
@@ -209,7 +213,20 @@ module.exports = {
     { from: 'schemas', to: 'schemas' },
     // The Nogging Console: a separate Node.js component with no runtime dependency and no
     // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
-    // The whole directory ships, so server modules such as event-lines.js need no own entry.
+    // The whole directory ships, so server modules such as event-lines.js and capped-run.js
+    // (the shared capped runner, TASK-AJR-001) and action-body.js (the action body rules,
+    // TASK-AJS-001) and nogg-planner.js (the planner calls, TASK-AJT-001) and web/chat-pending.js (the pending-send
+    // rules, TASK-AJU-001) and web/chat-pace.js (the retry and read-pace rules, TASK-AJV-001) and web/chat-choices.js (the conversation-choice rules, TASK-AJX-001)
+    // and web/chat-pinned.js (the pinned cards and not-running fallback rules, TASK-AJY-001)
+    // and web/chat-landing.js (the Chat landing rules, TASK-AKC-001)
+    // and web/chat-routes.js (the chat read, events, history, send and page addresses, TASK-AKE-001)
+    // and web/chat-text-rules.js (the shared chat size limit, command prefix and byte count, TASK-AKF-001)
+    // and web/session-name.js (the shared session name rule, TASK-AKG-001)
+    // and web/bead-id.js (the shared Bead id rule, TASK-AKH-001)
+    // and web/orchestrator-model.js (the orchestrator's model entry and sheet, TASK-CIM-004)
+    // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
+    // and chat-images.js with web/chat-image-prepare.js (the orchestrator chat images, TASK-CIM-002)
+    // need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
     // the Codex launch specs (<level>.codex.toml); the whole directory rides

@@ -20,6 +20,8 @@ export const LOGIN_PATH = '/api/v1/login';
 export const ACTION_PATH = /^\/api\/v1\/actions\/[a-z]+(?:\.[a-z]+)+$/;
 /** A private planner change (console-product-workspace TASK-NCW-007): routes/planner.js names each one. */
 export const PLANNER_PATH = /^\/api\/v1\/planner\/[a-z0-9/-]{1,96}$/;
+/** Starting or stopping a Console-started Planner session (TASK-CIM-005), below the owner cookie's path. */
+export const OWNER_ACTION_PATH = /^\/api\/v1\/planner\/actions\/session\.(?:start|stop)$/;
 /** The owner's decision on one Pi public search request (TASK-PLR-001), below the owner cookie's
  * path since TASK-CFS-004 so that only an enrolled device decides. */
 export const PI_SEARCH_PATH = /^\/api\/v1\/planner\/pi-search\/[0-9a-f]{32}\/(?:approve|decline)$/;
@@ -30,7 +32,7 @@ export const CSP = [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self'",
+  "img-src 'self' blob:",
   "font-src 'self'",
   "connect-src 'self'",
   "manifest-src 'self'",
@@ -98,7 +100,7 @@ export function checkHostAndOrigin(headers, host, scheme = 'http:') {
  */
 export function checkMethod(method, pathname, headers) {
   if (method === 'GET' || method === 'HEAD') return { ok: true };
-  const action = ACTION_PATH.test(pathname) || PLANNER_PATH.test(pathname) || PI_SEARCH_PATH.test(pathname)
+  const action = ACTION_PATH.test(pathname) || PLANNER_PATH.test(pathname) || OWNER_ACTION_PATH.test(pathname) || PI_SEARCH_PATH.test(pathname)
     || OLD_PI_SEARCH_PATH.test(pathname);
   if (method === 'POST' && (pathname === LOGIN_PATH || action)) {
     const what = action ? 'an action' : 'a login';

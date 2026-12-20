@@ -3,66 +3,18 @@
 import { el, clear } from './dom.js';
 import { button } from './components.js';
 import { message as msg, DEFAULT_LOCALE } from './messages.js';
-import { renderChatMarkdown } from './chat-markdown.js';
 import { createChatHistory, MAX_RECOVERY_PAGES, senderOf } from './chat-history.js';
 import { createChatAlignment } from './chat-alignment.js';
 import { chatSharesByline, dayKey, todayKeys, dayLabel } from './chat-time.js';
 
+import { createPendingSends, pendingNode, PENDING_MARK_MS } from './chat-pending.js';
 import { safeChatText, agentName, systemNode, firstNode, messageNode, messageClass } from './chat-rows.js';
 
 export { MAX_CHAT_TEXT_BYTES, safeChatText, agentName } from './chat-rows.js';
 export { formatChatTime, formatChatShortTime, chatDayLabel, chatSharesByline } from './chat-time.js';
 export { openQuestion, questionLine, findSession, createWorkingLine } from './chat-status.js';
 
-const CHAT_HARNESSES = new Set(['claude', 'codex', 'pi']);
-const CHAT_ROLES = new Set(['orchestrator', 'planning', 'lead']);
-
-/** Whether a recorded session may offer a conversation link: a supervised Orchestrator, Planning,
- * Lead or specialist session of a supported runtime. The server still decides (a Pi transcript is
- * read only when its identity matches exactly); this only avoids links that cannot work. */
-export function chatEligible(session) {
-  const role = typeof session?.role === 'string' ? session.role : 'lead';
-  return typeof session?.name === 'string' && CHAT_HARNESSES.has(session?.harness ?? 'claude')
-    && (CHAT_ROLES.has(role) || role.startsWith('specialist'));
-}
-
-const SWITCH_ORDER = ['orchestrator', 'planning', 'lead'];
-
-/** The conversations the Chat selector offers (TASK-CCU-003): recorded Orchestrator, Planning and
- * Lead sessions of a supported runtime, read from the session list's `groups`. Specialists and any
- * other role are left out. Conversations that have not ended come first, ended ones after them
- * (TASK-CX4-003); within each part Orchestrators, then Planners, then Leads, newest first within a role. Each entry is `{name, role, agent, ended}`. Building the list reads nothing else. */
-export function chatChoices(groups) {
-  const seen = new Set();
-  const choices = [];
-  for (const key of ['orchestrator', 'planning', 'execution']) {
-    const list = Array.isArray(groups?.[key]) ? groups[key] : [];
-    for (const session of list) {
-      const role = typeof session?.role === 'string' ? session.role : '';
-      if (!SWITCH_ORDER.includes(role) || !chatEligible(session) || seen.has(session.name)) continue;
-      seen.add(session.name);
-      choices.push({ name: session.name, role, agent: session.harness ?? 'claude', ended: session.state === 'ended',
-        started: Date.parse(session.started_at ?? '') || 0 });
-    }
-  }
-  return choices.sort((a, b) => Number(a.ended) - Number(b.ended) || SWITCH_ORDER.indexOf(a.role) - SWITCH_ORDER.indexOf(b.role) || b.started - a.started)
-    .map(({ started, ...choice }) => choice);
-}
-
-export function chatHref(name) {
-  return '#/chat/' + encodeURIComponent(String(name));
-}
-
-/** The confirmed reply flow reaches a Claude or Codex Orchestrator and (TASK-CAG-002) a recorded Claude,
- * Codex or Pi Planner or Lead. Specialists, Researcher and any other role only read. The server and
- * `nogg ticket chat-send` check the recorded role and readiness again before delivery. */
-export function replyAllowed(identity) {
-  const role = identity?.role ?? 'orchestrator';
-  const agent = identity?.agent;
-  const runtime = role === 'orchestrator' ? agent === 'claude' || agent === 'codex'
-    : (role === 'planning' || role === 'lead') && (agent === 'claude' || agent === 'codex' || agent === 'pi');
-  return runtime && typeof identity?.conversation === 'string' && identity.conversation !== '';
-}
+export { chatEligible, chatChoices, chatHref, replyAllowed } from './chat-choices.js';
 
 export { chatCursorKey, onChatRead, readChatCursor, writeChatCursor } from './chat-read-state.js';
 
@@ -80,18 +32,8 @@ function firstOf(data) {
 
 const countsAsUnread = (message, cursor) => senderOf(message.sender)?.unread && message.cursor > (cursor ?? 0);
 
-/** How long an answered entry keeps its mark before it fades (the bubble stays). */
-export const PENDING_MARK_MS = 20000;
-
-/** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
-function pendingNode(sent) {
-  // TASK-COS-001: an ambiguous send carries only a subtle mark, never warning text.
-  // A faded entry keeps its bubble without any mark.
-  return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
-    el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
-      sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
-    renderChatMarkdown(sent.text));
-}
+// TASK-AJU-001: the pending-send rules live in chat-pending.js.
+export { PENDING_MARK_MS };
 
 /**
  * One transcript panel. `loadPage(before)` reads one older page (`/history?before=`) and resolves
@@ -120,7 +62,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.scrollTop = before;
   };
   // TASK-CPX-007: sent texts not yet in the transcript, shown at its end; page memory only, never stored.
-  let pendings = [];
+  const pendings = createPendingSends({ later, onChange: () => {
+    const view = shown();
+    if (view !== painted) { paint(); painted = view; }
+  } });
   // TASK-CX4-002: the snapshot's first message and whether its folded row is open.
   let first = null;
   let firstOpen = false;
@@ -365,9 +310,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       previous = message;
     }
     while (gapIndex < gaps.length) gapNode(gaps[gapIndex++]);
-    pendings.forEach((sent) => add(`pending:${sent.id}:${sent.state}`, () => pendingNode(sent)));
+    pendings.list().forEach((sent) => add(`pending:${sent.id}:${sent.state}`, () => pendingNode(sent)));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
-    if (!messages.length && !pendings.length && history.older === null && !gaps.length) {
+    if (!messages.length && !pendings.size && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
       add('empty', () => el('li', { class: 'chat-empty', role: 'status' }, msg('chat.noMessages'),
         canReply ? el('span', { class: 'chat-empty-hint' }, ' ' + msg('chat.emptyReply')) : null));
@@ -381,24 +326,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let painted = null;
   /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
   const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor, first?.cursor ?? null,
-    pendings.map((p) => [p.id, p.state])]);
-
-  /**
-   * TASK-COS-001: each newly read owner row replaces at most one display-only entry: the oldest one
-   * with the same text whose attempt began before the row was read (its transcript baseline). A row
-   * already known at the tap, or an agent, input or system row, never settles one; sender
-   * classification and receipts are untouched. Known limit: the baseline is the newest row this
-   * panel had read, so an identical owner text sent elsewhere and not yet read can settle an entry
-   * early; that only changes what is shown, never what is sent or attributed.
-   */
-  function settlePending(fresh) {
-    for (const message of fresh) {
-      if (!senderOf(message.sender)?.settlesPending) continue;
-      const text = safeChatText(message.text).trim();
-      const at = pendings.findIndex((p) => p.text === text && message.cursor > p.baseline);
-      if (at >= 0) pendings = pendings.filter((_, i) => i !== at);
-    }
-  }
+    pendings.state()]);
 
   /** TASK-CPX-008: follow the latest message with one smooth scroll; setting the position afterwards would cancel it. */
   function follow(top) {
@@ -406,19 +334,17 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else pane.scrollTop = top;
   }
 
-  const pendingState = (result) => (result === 'unverified' ? 'unconfirmed' : 'pending');
-  let nextPending = 0;
 
   /**
    * TASK-CPX-007, TASK-COS-001: show a sent text at the end as the owner's display-only message and
    * scroll to it. `result` is `sending` at the tap, before any answer. Returns the entry's local id.
    */
-  function showPending({ id, text, result } = {}) {
-    const clean = safeChatText(text).trim();
-    if (disposed || !clean || !['sending', 'started', 'queued', 'unverified'].includes(result)) return null;
-    const key = id ?? `local-${++nextPending}`;
-    if (pendings.some((p) => p.id === key)) return key;
-    pendings.push({ id: key, text: clean, state: pendingState(result), baseline: history.messages.at(-1)?.cursor ?? -1 });
+  function showPending({ id, text, result, thumbs } = {}) {
+    if (disposed) return null;
+    const entry = pendings.add({ id, text, result, thumbs, baseline: history.messages.at(-1)?.cursor ?? -1 });
+    if (!entry) return null;
+    const key = entry.key;
+    if (!entry.added) return key;
     alignment.cancel();
     pinned = true;
     paint();
@@ -435,24 +361,13 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   /** TASK-COS-001: an answer for one attempt; an entry the transcript already replaced stays gone. */
   function settleAttempt(id, result) {
-    const entry = pendings.find((p) => p.id === id);
-    if (disposed || !entry || !['started', 'queued', 'unverified'].includes(result)) return;
-    entry.state = pendingState(result);
-    const view = shown();
-    if (view !== painted) { paint(); painted = view; }
-    // The mark fades after a bounded time even without a transcript row; the bubble stays.
-    later(() => {
-      if (disposed || !pendings.includes(entry)) return;
-      entry.state = 'faded';
-      const faded = shown();
-      if (faded !== painted) { paint(); painted = faded; }
-    }, PENDING_MARK_MS);
+    if (disposed) return;
+    pendings.settle(id, result);
   }
 
   /** TASK-COS-001: a definite failure removes that attempt's display-only entry. */
   function dropAttempt(id) {
-    if (disposed || !pendings.some((p) => p.id === id)) return;
-    pendings = pendings.filter((p) => p.id !== id);
+    if (disposed || !pendings.drop(id)) return;
     paint();
     painted = shown();
   }
@@ -471,7 +386,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     else history.resume(data);
     const messages = history.messages;
     if (messages.length && (!latest || messages.at(-1).cursor > latest.cursor)) latest = messages.at(-1);
-    if (pendings.length) settlePending(messages.filter((message) => message.cursor > lastKnown));
+    if (pendings.size) pendings.settleRows(messages.filter((message) => message.cursor > lastKnown));
     // TASK-AIG-001: a poll that brings nothing new keeps the list, so selection, focus and "Copied" survive.
     const view = shown();
     if (!loaded || data.reset) paint({ rebuild: true });
@@ -585,7 +500,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   function dispose() {
     if (disposed) return;
     disposed = true;
-    pendings = []; // TASK-COS-001: no display-only entry outlives its session's panel
+    pendings.clear(); // TASK-COS-001: no display-only entry outlives its session's panel
     alignment.cancel();
     pane.removeEventListener?.('scroll', onPaneScroll);
     pane.removeEventListener?.('wheel', onScrollIntent);
@@ -595,7 +510,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.list().map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }

@@ -114,6 +114,8 @@ def validate_state(state: object) -> str | None:
         if (not isinstance(selected, dict)
                 or (selected.get("agent"), selected.get("control")) not in SUPPORTED):
             return "has an invalid selection"
+        if selected.get("tier") is not None and selected.get("tier") not in TIERS:
+            return "has an invalid model tier in its selection"
     checkpoints = state.get("checkpoints")
     if not isinstance(checkpoints, dict):
         return "has no checkpoints object"
@@ -167,11 +169,107 @@ def with_selection(state: dict | None, selection: Selection, at: str, by: str) -
     was, and a slot the state lacks is added empty."""
     new = copy.deepcopy(state) if state else empty_state()
     new["version"] = STATE_VERSION
+    old = new.get("selection") or {}
     new["selection"] = {"agent": selection.agent, "control": selection.control,
                         "selected_at": at, "selected_by": by}
+    # The model tier belongs to the agent: it is kept while the agent stays the same.
+    if old.get("agent") == selection.agent and old.get("tier") in TIERS:
+        new["selection"].update({key: old[key] for key in ("tier", "changed_at", "via") if key in old})
     checkpoints = new.setdefault("checkpoints", {})
     for slot in SLOTS:
         checkpoints.setdefault(slot, None)
+    return new
+
+
+# --- the model choice (console-chat-images-and-model-switch, design Decision 2) ---
+
+TIERS = ("routine", "standard", "complex")
+DEFAULT_CHOICE = "default"
+CHOICES = (DEFAULT_CHOICE,) + TIERS
+VIAS = ("operator", "console")
+
+
+def saved_tier(state: dict | None) -> str | None:
+    """The tier the canonical state's selection names, or None for the runtime's default."""
+    tier = ((state or {}).get("selection") or {}).get("tier")
+    return tier if tier in TIERS else None
+
+
+def model_choices(rows: dict) -> list[dict]:
+    """The allowed choices: `default`, then each tier with a resolved model, in tier order.
+    `rows` maps a tier to its resolved `{model, effort, model_source, effort_source}` (or
+    None for a tier without a row). Rows resolving to the same model and effort are shown
+    once, under the higher tier."""
+    kept = {}
+    for tier in reversed(TIERS):
+        row = rows.get(tier)
+        if not isinstance(row, dict) or not row.get("model"):
+            continue
+        key = (row.get("model"), row.get("effort"))
+        if any((r.get("model"), r.get("effort")) == key for r in kept.values()):
+            continue
+        kept[tier] = row
+    choices = [{"choice": DEFAULT_CHOICE, "tier": None, "model": None, "effort": None,
+                "model_source": None, "effort_source": None}]
+    for tier in TIERS:
+        if tier in kept:
+            row = kept[tier]
+            choices.append({"choice": tier, "tier": tier, "model": row.get("model"),
+                            "effort": row.get("effort"), "model_source": row.get("model_source"),
+                            "effort_source": row.get("effort_source")})
+    return choices
+
+
+def check_choice(choice: object, choices: list[dict]) -> str:
+    """`choice` when it is one of the offered choices, else Refused (a model name too)."""
+    offered = [item["choice"] for item in choices]
+    if not isinstance(choice, str) or choice not in offered:
+        raise Refused(f"{choice!r} is not an allowed orchestrator model choice; allowed: "
+                      f"{', '.join(offered)}. A model outside the tier table is a tier_overrides "
+                      f"change through the normal flow. Nothing was changed")
+    return choice
+
+
+@dataclass(frozen=True)
+class SwitchFacts:
+    """What a live switch depends on, observed by scripts/nogg."""
+    live: bool
+    control: str = "native"
+    exact_resume: bool = True
+    unreconciled_stop: str | None = None
+    turn_active: bool = False
+
+
+def switch_decision(current: str | None, choice: str, facts: SwitchFacts) -> str:
+    """`already`, `record` (not live: applies at the next start) or `apply` (restart into
+    the exact conversation); a refusal raises Refused before anything changes."""
+    if (current or DEFAULT_CHOICE) == choice:
+        return "already"
+    if not facts.live:
+        return "record"
+    if facts.control == "happier":
+        raise Refused("the orchestrator runs under Happier control, whose established conversation "
+                      "is never resumed, so a switch would lose it. Nothing was changed")
+    if not facts.exact_resume:
+        raise Refused("exact resume is not verified for the current orchestrator conversation. "
+                      "Nothing was changed")
+    if facts.unreconciled_stop:
+        raise Refused(f"an unreconciled orchestrator stop is on record: {facts.unreconciled_stop}")
+    if facts.turn_active:
+        raise Refused("the orchestrator is in the middle of a turn; try again when it is idle. "
+                      "Nothing was changed")
+    return "apply"
+
+
+def with_tier(state: dict | None, tier: str | None, at: str, via: str) -> dict:
+    """A copy of `state` whose selection names `tier` (None: the runtime's default), with
+    `changed_at` and `via`. A state without a selection records the Claude/native default."""
+    if via not in VIAS:
+        raise ValueError(f"unknown via {via!r}")
+    if tier is not None and tier not in TIERS:
+        raise ValueError(f"unknown tier {tier!r}")
+    new = copy.deepcopy(state) if state and state.get("selection") else with_selection(state, LEGACY, at, via)
+    new["selection"].update(tier=tier, changed_at=at, via=via)
     return new
 
 

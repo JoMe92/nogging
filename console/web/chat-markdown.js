@@ -284,6 +284,33 @@ function renderLines(lines, options) {
   return out;
 }
 
+/**
+ * TASK-CIM-003: the line `nogg ticket chat-send` appends per image (console-chat-images-and-model-switch
+ * Decision 1). Only a line exactly of this form whose absolute path lies directly in a `chat-images`
+ * directory and names a stored image counts; a look-alike line anywhere else stays text.
+ */
+export const IMAGE_LINE = /^\[Bild vom Product Owner: (\/(?:[^\n\]]*\/)?chat-images\/[0-9a-f]{32}\.(?:jpg|png))\]$/;
+
+/** Split an owner text into its own text and the number of image lines it carries. */
+export function splitImageLines(text) {
+  const lines = String(text ?? '').split('\n');
+  let images = 0;
+  const kept = lines.filter((line) => {
+    const match = IMAGE_LINE.exec(line);
+    if (!match || match[1].split('/').some((part) => part === '..' || part === '.')) return true;
+    images += 1;
+    return false;
+  });
+  return { text: images ? kept.join('\n').replace(/\n+$/, '') : String(text ?? ''), images };
+}
+
+/** One "Bild angehängt" chip per image; the path is never shown. */
+export function imageChips(count) {
+  if (!count) return null;
+  return el('ul', { class: 'chat-image-chips' },
+    ...Array.from({ length: count }, () => el('li', { class: 'chat-image-chip' }, msg('chat.imageAttached'))));
+}
+
 /** Render transcript text (already bounded and sanitized) as safe chat DOM. */
 export function renderChatMarkdown(text, options = {}) {
   return el('div', { class: 'chat-message-text' }, ...parseChatMarkdown(text).map((block) => {
