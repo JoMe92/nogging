@@ -7,7 +7,7 @@
 
 ## 2. Image hygiene
 
-- [ ] TASK-CHF-003 [standard] [security] [~80 loc: review follow-up below the range] Reading the PO's own image tidies the store at most once a minute and refuses an expired image at once; `console/test/policy.test.js` keeps only the header-merge assertion. Tests: small (many reads, one scan; expiry between tidies). Check: `console/test/chat-images.test.js`, `console/test/policy.test.js`.
+- [x] TASK-CHF-003 [standard] [security] [~80 loc: review follow-up below the range] Reading the PO's own image tidies the store at most once a minute and refuses an expired image at once; `console/test/policy.test.js` keeps only the header-merge assertion. Tests: small (many reads, one scan; expiry between tidies). Check: `console/test/chat-images.test.js`, `console/test/policy.test.js`.
 - [ ] TASK-CHF-004 [standard] [security] [~90 loc: review follow-up below the range] A tidy removes stale temporary index files and a failed index save is logged without ids or paths. Tests: small (old and fresh temporary file; failed save logs one safe line). Check: `console/test/chat-images.test.js`, `console/test/chat.test.js`.
 - [ ] TASK-CHF-005 [standard] [security] [~110 loc: review follow-up below the range] `nogg session stop` removes the stopped session's image copies from its own worktree and never fails the stop; docs say so. Tests: small (copies removed, ignore file kept, link and foreign folder untouched); medium (a stopped Lead in a temporary repository). Check: `scripts/lib/console_chat_image_copy_test.py`, `scripts/session.test.sh`.
 
