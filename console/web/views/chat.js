@@ -43,7 +43,7 @@ import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace,
 export { retryDelay, chatRetryTimer };
 // TASK-AJY-001: the pinned cards and the not-running fallback rules live in chat-pinned.js; re-exported.
 import { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
-import { chatEventsPath, chatHistoryPath, chatReadPath } from '../chat-routes.js';
+import { chatEventsPath, chatHistoryPath, chatMessagePath, chatReadPath } from '../chat-routes.js';
 export { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
@@ -457,6 +457,11 @@ function renderConversation(container, name) {
             const page = await getJson(chatHistoryPath(name, before));
             if (page.error) throw new Error(page.error);
             return page.data;
+          },
+          loadMessage: async (cursor) => {
+            const one = await getJson(chatMessagePath(name, cursor));
+            if (one.error) throw new Error(one.error);
+            return one.data;
           } });
         above(panel.node);
         above(working.node);

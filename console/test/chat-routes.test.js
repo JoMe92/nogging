@@ -109,3 +109,9 @@ test('the page address and the send path are built only through chat-routes', ()
     assert.doesNotMatch(text, /'#\/chat\/' \+|'\/api\/v1\/planner\/chat-send\/' \+/);
   }
 });
+
+test('TASK-HS4-003: the chat view reads a whole message only through chatMessagePath', () => {
+  const text = readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.js'), 'utf8');
+  assert.match(text, /getJson\(chatMessagePath\(name, cursor\)\)/);
+  assert.doesNotMatch(text, /\/message\?cursor=/);
+});
