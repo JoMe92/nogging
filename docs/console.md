@@ -572,7 +572,11 @@ and the orchestrator opens the file with its file tool. For a Planner or Lead th
 private copy in that session's own worktree, `<worktree>/.nogging/chat-images/<id>.<jpg|png>` (0600,
 ignored by a `.gitignore` of `*` there, so `git status` stays clean and it is never committed). Each
 later image delivery into that worktree first prunes the folder: copies older than 14 days go, then
-the oldest beyond 50. There is no timer; the worktree's cleanup removes the folder with it. A session
+the oldest beyond 50. `nogg session stop` removes the stopped session's copies from its own
+worktree (only stored-image files directly in that folder, never through a link, and only when the
+directory is a worktree of this repository); the folder and its `.gitignore` stay, and a failure never
+fails the stop. A resumed session reads no old copy: send the image again. A session that ends by
+itself keeps its copies until the next delivery or the worktree's cleanup, which removes the folder. A session
 whose directory is not a worktree of this repository, or whose `.nogging` or `chat-images` is a
 link, takes no image. Images for any other target
 (`images_not_allowed`) and a message whose image is gone or not a private image file
