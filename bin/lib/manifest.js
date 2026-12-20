@@ -222,6 +222,7 @@ module.exports = {
     // and web/chat-routes.js (the chat read, events, history, send and page addresses, TASK-AKE-001)
     // and web/chat-text-rules.js (the shared chat size limit, command prefix and byte count, TASK-AKF-001)
     // and web/session-name.js (the shared session name rule, TASK-AKG-001)
+    // and web/bead-id.js (the shared Bead id rule, TASK-AKH-001)
     // and web/orchestrator-model.js (the orchestrator's model entry and sheet, TASK-CIM-004)
     // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
     // and chat-images.js with web/chat-image-prepare.js (the orchestrator chat images, TASK-CIM-002)
