@@ -941,6 +941,21 @@ Every string is plain text, not markup: `<`, `>` and `&` come through unchanged 
 `<img src=x onerror=...>` is returned as exactly that string). **A consumer must escape it or insert
 it as text** (the Console renders with text nodes only); never as HTML.
 
+## Console HTTP: chat images and the send body
+
+These two browser routes are the Console server's, not `nogg api` verbs (TASK-CIM-002). Both live under
+`/api/v1/planner/` so the enrolled device's owner cookie reaches them, and both need the login session,
+the `X-Nogg-Csrf` token, the Console's own Origin and an enrolled device.
+
+`POST /api/v1/planner/chat-images` takes `{"type": "image/jpeg" | "image/png", "data": "<base64>"}`
+and answers `201 {"id": "<32 hex>"}`, never a path. Refusals: `unsupported_type` (415),
+`type_mismatch` (415, the magic bytes differ), `too_large` (413, over 6 MiB), `too_many_pixels` (413,
+over 8192 px per side), `bad_image` (422), `too_many_images` (429, 20 unsent per login session).
+
+`POST /api/v1/planner/chat-send/<session>` takes `{idempotency_key, text, confirmed, agent,
+conversation, images?}`. `images` lists at most four distinct ids this login session uploaded (another
+session's id is `409 unknown_image`); with an image `text` may be empty. The answer is unchanged.
+
 ## Schemas and examples
 
 JSON Schema draft 2020-12 contracts and examples are under
