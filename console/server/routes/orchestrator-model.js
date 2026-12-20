@@ -22,6 +22,8 @@ import { deviceHash } from '../chat-send.js';
 
 const PATH = '/api/v1/planner/orchestrator-model';
 export const SWITCH_KEEP_MS = 10 * 60_000;
+/** At most this many remembered keys; the oldest go first. */
+export const SWITCH_KEEP_MAX = 100;
 const parts = new WeakMap();
 
 function partsOf(deps) {
@@ -82,6 +84,7 @@ export default {
     if (!state.handler) return refuse(503, 'model_unavailable', 'this Console cannot switch the orchestrator model');
     const now = (ctx.deps.now ?? Date.now)();
     for (const [key, entry] of state.keys) if (now - entry.at >= SWITCH_KEEP_MS) state.keys.delete(key);
+    while (state.keys.size >= SWITCH_KEEP_MAX) state.keys.delete(state.keys.keys().next().value);
     const hash = sessionHash(ctx.session.id);
     const scope = `${hash}\0${request.key}`;
     const prior = state.keys.get(scope);
@@ -93,14 +96,10 @@ export default {
     if (state.running) return refuse(429, 'busy', 'a model switch is still running; wait for it to end');
     state.running = true;
     const done = (async () => {
-      let from = null;
-      try {
-        from = (await ctx.deps.nogg.call('orchestrator-model'))?.current ?? null;
-      } catch {
-        from = null;
-      }
       const outcome = await state.handler({ params: request.params, actionId: randomBytes(16).toString('hex'), sessionHash: hash });
       const result = outcome.state === 'done' ? outcome.result : null;
+      // nogg names the choice it compared against; a refusal leaves it unknown here.
+      const from = typeof result?.from === 'string' ? result.from : null;
       try {
         appendModelAudit(ctx.deps.stateDir, { sessionHash: hash, device: deviceHash(identity.device), from,
           to: request.params.choice, outcome: result?.outcome ?? outcome.code }, { now: ctx.deps.now ?? Date.now });

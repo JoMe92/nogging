@@ -16294,7 +16294,12 @@ def _orchestrator_model_log(rec_path, event):
         fh.write(f"# nogg {json.dumps(event, sort_keys=True)}\n")
 def orchestrator_model_set(choice, via="operator"):
     """Record the PO's model choice and, when the orchestrator is live, apply it through
-    the restart and exact-resume path. A refusal changes nothing. Returns the outcome."""
+    the restart and exact-resume path. A refusal changes nothing; one switch runs at a
+    time. Returns the outcome: `already`, `recorded` or `applied` (a restart that fails
+    after the choice was recorded answers `recorded` with its `restart_error`)."""
+    with _orchestrator_start_lock():
+        return _orchestrator_model_set(choice, via)
+def _orchestrator_model_set(choice, via):
     module, recovery = orchestrator_selection_module(), orchestrator_recovery_module()
     doc = orchestrator_model_document()
     try:
@@ -16304,21 +16309,23 @@ def orchestrator_model_set(choice, via="operator"):
     state, _saved = orchestrator_saved_state()
     selection = module.saved_selection(state) or module.LEGACY
     live = orchestrator_live_session()
-    facts = module.SwitchFacts(live=False)
     rec_path = orchestrator_sessions_dir() / f"{orchestrator_session_name()}.json"
+    def facts_now(rec):
+        exact = recovery.exact_resume_verified(selection) and (rec.get("control") or "native") != "happier"
+        if exact:
+            exact = orchestrator_resume_decision(selection).action == "resume"
+        return module.SwitchFacts(
+            live=True, control=rec.get("control") or selection.control, exact_resume=exact,
+            unreconciled_stop=orchestrator_unreconciled_stop(),
+            turn_active=classify_session(rec, tmux_sessions())[0] == "working")
+    facts = module.SwitchFacts(live=False)
     if live:
         rec_path, rec = live
         if is_inside_orchestrator_session():
             raise RuntimeError("refusing a model switch from within the orchestrator's own session: its "
                                "restart would end this turn. Run it from an external shell or the "
                                "Console; nothing was changed")
-        exact = recovery.exact_resume_verified(selection) and (rec.get("control") or "native") != "happier"
-        if exact:
-            exact = orchestrator_resume_decision(selection).action == "resume"
-        facts = module.SwitchFacts(
-            live=True, control=rec.get("control") or selection.control, exact_resume=exact,
-            unreconciled_stop=orchestrator_unreconciled_stop(),
-            turn_active=classify_session(rec, tmux_sessions())[0] == "working")
+        facts = facts_now(rec)
     try:
         decision = module.switch_decision(doc["current"], choice, facts)
     except module.Refused as exc:
@@ -16332,19 +16339,41 @@ def orchestrator_model_set(choice, via="operator"):
         return {**result, "outcome": "already"}
     tier = None if choice == module.DEFAULT_CHOICE else choice
     path = orchestrator_state_path()
+    def log(applied, error=None):
+        _orchestrator_model_log(rec_path, {"event": "model_choice", "at": now(), "via": via, "applied": applied,
+                                           "old": old, "new": row(choice),
+                                           **({"restart_error": error} if error else {})})
+    recorded = []
     def record(_decision=None):
         latest, _ = orchestrator_saved_state()
         if module.saved_tier(latest) != module.saved_tier(state):
             raise RuntimeError("the orchestrator model choice changed during this switch; nothing "
                                "was changed: try again")
+        if decision == "apply":
+            # Checked again right before the stop: a turn may have started meanwhile.
+            current = orchestrator_live_session()
+            if not current:
+                raise RuntimeError("the orchestrator stopped during this switch; nothing was changed: try again")
+            try:
+                module.switch_decision(doc["current"], choice, facts_now(current[1]))
+            except module.Refused as exc:
+                raise RuntimeError(f"orchestrator model: {exc}") from None
         module.write_state(path, module.with_tier(latest, tier, now(), via))
-        _orchestrator_model_log(rec_path, {"event": "model_choice", "at": now(), "via": via,
-                                           "applied": decision == "apply", "old": old,
-                                           "new": row(choice)})
+        recorded.append(True)
     if decision == "record":
         record()
+        log(False)
         return {**result, "outcome": "recorded"}
-    orchestrator_restart(before_stop=record)
+    try:
+        orchestrator_restart(before_stop=record)
+    except RuntimeError as exc:
+        if not recorded:
+            raise
+        # The choice is recorded; it applies at the next start even though this restart failed.
+        message = str(exc)
+        log(False, message[:300])
+        return {**result, "outcome": "recorded", "restart_error": message[:300]}
+    log(True)
     return {**result, "outcome": "applied"}
 def orchestrator_model(as_json=False, choice=None):
     if choice is not None:
@@ -16354,6 +16383,8 @@ def orchestrator_model(as_json=False, choice=None):
             return
         shown = f"{result['to']}" + (f" ({result['model']}" + (f" · {result['effort']}" if result["effort"] else "")
                                        + ")" if result["model"] else "")
+        if result.get("restart_error"):
+            print(f"WARN: the restart failed: {result['restart_error']}", file=sys.stderr)
         print({"already": f"orchestrator model: already {shown}; nothing restarted",
                "recorded": f"orchestrator model: recorded {shown}; it applies at the next start",
                "applied": f"orchestrator model: switched to {shown}; restarted into the same conversation"}

@@ -78,7 +78,7 @@ async function startConsole({ outcome = 'applied', fail = null, current = 'defau
       const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[args.length - 1]}.json`), 'utf8'));
       calls.push({ verb, args, grant });
       if (fail) throw Object.assign(new Error(fail.message), fail);
-      return { outcome, from: current, to: grant.params.choice };
+      return { outcome, from: 'standard', to: grant.params.choice };
     },
   };
   const sessionCheck = {
@@ -130,7 +130,7 @@ test('a confirmed switch from an enrolled device carries the choice only in the 
   assert.equal(readdirSync(join(where.stateDir, GRANTS_DIR)).length, 0, 'the grant is removed');
   const lines = auditOf(where.stateDir);
   assert.equal(lines.length, 1);
-  assert.deepEqual([lines[0].act, lines[0].from, lines[0].to, lines[0].outcome], ['orchestrator-model', 'default', 'complex', 'applied']);
+  assert.deepEqual([lines[0].act, lines[0].from, lines[0].to, lines[0].outcome], ['orchestrator-model', 'standard', 'complex', 'applied']);
   const again = await b.post(PATH, choose());
   assert.equal(again.body.repeat, true);
   assert.equal(tickets(where).length, 1, 'a repeated key switches nothing');
