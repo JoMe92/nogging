@@ -2,7 +2,9 @@
 // Planning, Lead or specialist; Claude, Codex, or Pi with an exactly matched transcript). The versioned
 // nogg API owns session and file access; no request reaches an agent runtime or changes its record.
 
-const PATH = /^\/api\/v1\/chat\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(\/events|\/history)?$/;
+import { SESSION_NAME_SOURCE } from '../../web/session-name.js';
+
+const PATH = new RegExp('^/api/v1/chat/(' + SESSION_NAME_SOURCE + ')(/events|/history)?$');
 const ERROR_TEXT = Object.freeze({
   unknown_session: 'no recorded supervised Claude, Codex or Pi session has that name',
   pi_identity_unverified: 'the Pi conversation cannot be matched exactly to this session',
