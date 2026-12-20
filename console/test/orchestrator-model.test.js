@@ -4,7 +4,8 @@
 // only in the grant, and writes one audit line.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import actionsRoute from '../server/routes/actions.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createConsoleServer } from '../server/server.js';
@@ -66,7 +67,7 @@ test('the route sits before the planner route and matches only its own path', ()
 
 // --- medium: a real server ---------------------------------------------------------------------
 
-async function startConsole({ outcome = 'applied', fail = null, current = 'default' } = {}) {
+async function startConsole({ outcome = 'applied', fail = null, current = 'default', hold = null } = {}) {
   const where = project();
   const calls = [];
   const nogg = {
@@ -77,6 +78,7 @@ async function startConsole({ outcome = 'applied', fail = null, current = 'defau
     ticket: async (verb, args) => {
       const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[args.length - 1]}.json`), 'utf8'));
       calls.push({ verb, args, grant });
+      if (hold) await hold;
       if (fail) throw Object.assign(new Error(fail.message), fail);
       return { outcome, from: 'standard', to: grant.params.choice };
     },
@@ -87,7 +89,7 @@ async function startConsole({ outcome = 'applied', fail = null, current = 'defau
       : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
   };
   const server = createConsoleServer({
-    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [modelRoute, plannerRoute],
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [modelRoute, actionsRoute, plannerRoute],
     deps: { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now: () => NOW },
   });
   const { port } = await server.listen();
@@ -129,8 +131,8 @@ test('a confirmed switch from an enrolled device carries the choice only in the 
   assert.deepEqual(call.grant.params, { choice: 'complex', confirmed: true });
   assert.equal(readdirSync(join(where.stateDir, GRANTS_DIR)).length, 0, 'the grant is removed');
   const lines = auditOf(where.stateDir);
-  assert.equal(lines.length, 1);
-  assert.deepEqual([lines[0].act, lines[0].from, lines[0].to, lines[0].outcome], ['orchestrator-model', 'standard', 'complex', 'applied']);
+  assert.deepEqual(lines.map((l) => l.outcome), ['attempt', 'applied'], 'the attempt before the act, the outcome after');
+  assert.deepEqual([lines[1].act, lines[1].from, lines[1].to], ['orchestrator-model', 'standard', 'complex']);
   const again = await b.post(PATH, choose());
   assert.equal(again.body.repeat, true);
   assert.equal(tickets(where).length, 1, 'a repeated key switches nothing');
@@ -153,14 +155,15 @@ test('login, enrolled device, CSRF, Origin and confirmation are each required be
 });
 
 test('a refusal by nogg is reported with its reason and audited', async () => {
-  const where = await startConsole({ fail: { code: 'model_refused', message: 'the orchestrator is in the middle of a turn' } });
+  const where = await startConsole({ fail: { code: 'model_refused', message: 'orchestrator model: the orchestrator is in the middle of a turn (/home/x/sess-abc.json)' } });
   const b = browser(where.port);
   await enrol(b);
   const refused = await b.post(PATH, choose());
   assert.equal(refused.status, 409);
   assert.equal(refused.body.error.code, 'model_refused');
-  assert.match(refused.body.error.message, /middle of a turn/);
-  assert.equal(auditOf(where.stateDir)[0].outcome, 'model_refused');
+  assert.equal(refused.body.error.reason, 'turn');
+  assert.doesNotMatch(refused.body.error.message, /middle of a turn|\/home\/|sess-/, 'nogg\'s own text never reaches the browser');
+  assert.equal(auditOf(where.stateDir)[1].outcome, 'model_refused');
 });
 
 test('the read returns the current and the allowed choices to a logged-in browser', async () => {
@@ -169,4 +172,45 @@ test('the read returns the current and the allowed choices to a logged-in browse
   assert.equal(read.status, 200);
   assert.equal(read.body.model.current, 'complex');
   assert.equal((await browser(where.port).get(PATH, { 'x-test-session': null })).status, 401);
+});
+
+test('an unwritable audit file answers 503 and nogg is not called', async () => {
+  const where = await startConsole();
+  const b = browser(where.port);
+  await enrol(b);
+  writeFileSync(join(where.stateDir, AUDIT_FILE), '');
+  chmodSync(join(where.stateDir, AUDIT_FILE), 0o644);   // readable by others: refused by the writer
+  const sent = await b.post(PATH, choose());
+  assert.equal(sent.status, 503);
+  assert.equal(sent.body.error.code, 'audit_unavailable');
+  assert.equal(tickets(where).length, 0);
+});
+
+test('a restart that leaves the orchestrator stopped is its own outcome with the start command', async () => {
+  const where = await startConsole({ outcome: 'recorded_not_running' });
+  const b = browser(where.port);
+  await enrol(b);
+  const sent = await b.post(PATH, choose());
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.result.outcome, 'recorded_not_running');
+  assert.match(sent.body.message, /\.\/scripts\/nogg orchestrator run/);
+  assert.equal(auditOf(where.stateDir)[1].outcome, 'recorded_not_running');
+});
+
+test('a second switch while one runs answers 429 busy, and the generic action path has no such action', async () => {
+  let release;
+  const where = await startConsole({ hold: new Promise((resolve) => { release = resolve; }) });
+  const b = browser(where.port);
+  await enrol(b);
+  const first = b.post(PATH, choose());
+  for (let i = 0; i < 50 && tickets(where).length === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
+  const second = await b.post(PATH, choose({ idempotency_key: KEY2 }));
+  assert.equal(second.status, 429);
+  assert.equal(second.body.error.code, 'busy');
+  release();
+  assert.equal((await first).status, 200);
+  const generic = await b.post('/api/v1/actions/orchestrator.model', choose());
+  assert.equal(generic.status, 404);
+  assert.equal(generic.body.error.code, 'unknown_action');
+  assert.equal(tickets(where).length, 1);
 });

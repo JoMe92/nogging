@@ -94,6 +94,13 @@ export default {
       return send(answer.status, answer.status === 200 ? { ...answer.body, repeat: true } : answer.body);
     }
     if (state.running) return refuse(429, 'busy', 'a model switch is still running; wait for it to end');
+    // The attempt is on record before anything runs: without it, nogg is not called.
+    try {
+      appendModelAudit(ctx.deps.stateDir, { sessionHash: hash, device: deviceHash(identity.device), from: null,
+        to: request.params.choice, outcome: 'attempt' }, { now: ctx.deps.now ?? Date.now });
+    } catch {
+      return refuse(503, 'audit_unavailable', 'the audit file cannot be written, so nothing was switched');
+    }
     state.running = true;
     const done = (async () => {
       const outcome = await state.handler({ params: request.params, actionId: randomBytes(16).toString('hex'), sessionHash: hash });
@@ -108,7 +115,7 @@ export default {
         return { status: 500, body: { error: { code: 'audit_unavailable', message: 'the switch ran, but its audit line could not be written' } } };
       }
       if (outcome.state === 'done') return { status: 200, body: { result, message: outcome.message, repeat: false } };
-      return { status: statusOf(outcome), body: { error: { code: outcome.code, message: outcome.message } } };
+      return { status: statusOf(outcome), body: { error: { code: outcome.code, message: outcome.message, reason: outcome.reason ?? 'failed' } } };
     })().finally(() => { state.running = false; });
     state.keys.set(scope, { at: now, choice: request.params.choice, done });
     const answer = await done;

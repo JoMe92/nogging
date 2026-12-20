@@ -8,6 +8,12 @@
 import { clear, el } from './dom.js';
 import { message as msg } from './messages.js';
 
+/** The fixed refusal reasons the route names; nogg's own text never reaches the page. */
+export const REASON_KEYS = Object.freeze(['turn', 'happier', 'resume', 'stop', 'choice', 'busy', 'confirm', 'other', 'failed']);
+
+/** How the PO starts a stopped orchestrator on the host. */
+export const START_COMMAND = './scripts/nogg orchestrator run';
+
 export const MODEL_PATH = '/api/v1/planner/orchestrator-model';
 
 /** "<model> · <effort>", or the runtime default's name. */
@@ -36,7 +42,15 @@ export function createModelMenu(deps) {
   let posting = false;
 
   const close = () => { sheet.setAttribute('hidden', ''); clear(sheet); };
-  const say = (text) => { notice.textContent = text ?? ''; };
+  const say = (text) => { notice.textContent = text ?? ''; notice.removeAttribute('data-warning'); };
+  /** The orchestrator is stopped: a warning with the host command in the collapsed terminal detail. */
+  const warnStopped = () => {
+    clear(notice);
+    notice.setAttribute('data-warning', 'true');
+    notice.append(msg('chat.model.notRunning'), ' ',
+      el('details', { class: 'chat-model-terminal' }, el('summary', null, msg('state.terminal')),
+        el('code', null, START_COMMAND)));
+  };
 
   async function read() {
     try {
@@ -69,12 +83,14 @@ export function createModelMenu(deps) {
       try { body = await answer.json(); } catch { /* not JSON */ }
       if (answer.status === 200 && body?.result?.outcome) {
         result = body.result.outcome;
-        say(msg('chat.model.' + result));
+        if (result === 'recorded_not_running') warnStopped();
+        else say(msg('chat.model.' + result));
       } else {
-        say(msg('chat.model.failed', { reason: body?.error?.message || `HTTP ${answer.status}` }));
+        say(msg('chat.model.failed', { reason: msg('chat.model.reason.' + (REASON_KEYS.includes(body?.error?.reason) ? body.error.reason
+          : answer.status === 429 ? 'busy' : 'failed')) }));
       }
     } catch (error) {
-      say(msg('chat.model.failed', { reason: error?.message || '' }));
+      say(msg('chat.model.failed', { reason: msg('chat.model.reason.failed') }));
     } finally {
       posting = false;
     }

@@ -4528,7 +4528,7 @@ test('TASK-CIM-004: a refused switch shows a compact notice with the reason', as
   const { createModelMenu } = await import('../web/orchestrator-model.js');
   const fetch = async (path, init = {}) => {
     if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
-    if (init.method === 'POST') return { status: 409, json: async () => ({ error: { code: 'model_refused', message: 'the orchestrator is in the middle of a turn' } }) };
+    if (init.method === 'POST') return { status: 409, json: async () => ({ error: { code: 'model_refused', message: 'x', reason: 'turn' } }) };
     return { status: 200, json: async () => ({ model: { current: 'default', choices: [{ choice: 'default' }, { choice: 'routine', model: 'm' }] } }) };
   };
   const menu = createModelMenu({ fetch, randomUUID: () => 'k' });
@@ -4537,5 +4537,23 @@ test('TASK-CIM-004: a refused switch shows a compact notice with the reason', as
   await click(findAll(menu.sheet, hasCls('chat-model-choice'))[1]);
   await click(findAll(menu.sheet, hasCls('chat-model-apply'))[0]);
   assert.equal(textOf(findAll(menu.node, hasCls('chat-model-notice'))[0]),
-    message('chat.model.failed', { reason: 'the orchestrator is in the middle of a turn' }));
+    message('chat.model.failed', { reason: message('chat.model.reason.turn') }));
+});
+
+test('TASK-CIM-004: a switch that leaves the orchestrator stopped warns and names the start command', async () => {
+  const { createModelMenu, START_COMMAND } = await import('../web/orchestrator-model.js');
+  const fetch = async (path, init = {}) => {
+    if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+    if (init.method === 'POST') return { status: 200, json: async () => ({ result: { outcome: 'recorded_not_running' } }) };
+    return { status: 200, json: async () => ({ model: { current: 'default', choices: [{ choice: 'default' }, { choice: 'routine', model: 'm' }] } }) };
+  };
+  const menu = createModelMenu({ fetch, randomUUID: () => 'k' });
+  menu.update(true);
+  await click(findAll(menu.node, hasCls('chat-model-entry'))[0]);
+  await click(findAll(menu.sheet, hasCls('chat-model-choice'))[1]);
+  await click(findAll(menu.sheet, hasCls('chat-model-apply'))[0]);
+  const notice = findAll(menu.node, hasCls('chat-model-notice'))[0];
+  assert.equal(START_COMMAND, './scripts/nogg orchestrator run');
+  assert.match(textOf(notice), new RegExp(message('chat.model.notRunning')));
+  assert.match(textOf(notice), /\.\/scripts\/nogg orchestrator run/);
 });

@@ -1061,8 +1061,14 @@ and allowed choices (`GET` on the same path, `nogg api orchestrator-model`) need
 login, not an enrolled device: it shows only the agent, control, tier, model and effort, and
 changes nothing. One switch runs at a time across the terminal and the Console, and the turn and
 stop checks are repeated right before the restart. A restart that fails after the choice was
-recorded answers `recorded` with the restart error, so the choice applies at the next start and
-the audit line says so.
+recorded starts the service once more: it answers `recorded` when that start succeeds and
+`recorded_not_running` when the orchestrator stays stopped; the Console then warns and names
+`./scripts/nogg orchestrator run`. SIGTERM and SIGINT are held back for the whole stop-to-start
+window. The Console writes an `attempt` audit line before it calls nogg (and calls nothing when that
+line cannot be written, answering `audit_unavailable`), and the outcome line after. A refusal reaches
+the browser only as a fixed reason word (a turn in progress, Happier control, no safe resume, an
+unreconciled stop, a choice not offered, a switch already running), never nogg's own text. `--set
+default` works even when no tier row resolves.
 
 ### Console actions
 

@@ -7,14 +7,45 @@ import { runGranted } from '../actions.js';
 import { appendAuditLine } from '../audit.js';
 import { MODEL_CHOICES } from '../action-body.js';
 
-export const MODEL_OUTCOMES = Object.freeze(['already', 'recorded', 'applied']);
+export const MODEL_OUTCOMES = Object.freeze(['already', 'recorded', 'recorded_not_running', 'applied']);
 export const MODEL_AUDIT_ACT = 'orchestrator-model';
 
 const TEXT = {
   already: 'Das Modell ist bereits gewählt; nichts wurde neu gestartet.',
   recorded: 'Die Wahl ist gespeichert und gilt beim nächsten Start des Orchestrators.',
   applied: 'Der Orchestrator startet mit dem neuen Modell in derselben Unterhaltung neu.',
+  recorded_not_running: 'Gespeichert, aber der Orchestrator ist gestoppt; starte ihn auf dem Host mit ./scripts/nogg orchestrator run.',
 };
+
+/**
+ * The fixed reason word of a refusal or failure: the browser never sees nogg's own text, which can
+ * name host paths or session ids.
+ */
+export const REASONS = Object.freeze({
+  turn: 'Der Orchestrator arbeitet gerade; versuche es, wenn er frei ist.',
+  happier: 'Unter Happier-Steuerung wird nicht umgestellt.',
+  resume: 'Die Unterhaltung lässt sich nicht sicher fortsetzen.',
+  stop: 'Ein Stopp des Orchestrators ist nicht abgeschlossen.',
+  choice: 'Diese Wahl ist nicht erlaubt.',
+  busy: 'Eine andere Umstellung läuft gerade.',
+  confirm: 'Die Umstellung braucht deine Bestätigung.',
+  other: 'Die Umstellung wurde abgelehnt; nichts wurde geändert.',
+  failed: 'Die Umstellung kam zu keinem Ergebnis.',
+});
+
+/** The reason key of a refusal from its code and nogg's text (read, never passed on). */
+export function reasonOf(code, text) {
+  const t = String(text ?? '');
+  if (code === 'not_confirmed') return 'confirm';
+  if (code !== 'model_refused') return 'failed';
+  if (/middle of a turn/.test(t)) return 'turn';
+  if (/Happier/.test(t)) return 'happier';
+  if (/exact resume|stopped during this switch/.test(t)) return 'resume';
+  if (/unreconciled/.test(t)) return 'stop';
+  if (/not an allowed orchestrator model choice/.test(t)) return 'choice';
+  if (/another `orchestrator start`|changed during this switch/.test(t)) return 'busy';
+  return 'other';
+}
 
 /**
  * The handler of `orchestrator.model`: run the granted nogg verb and name its outcome.
@@ -25,7 +56,10 @@ export function orchestratorModelHandler(deps) {
     const outcome = await runGranted(deps, 'orchestrator-model', {
       ticket: null, params: { choice: params.choice, confirmed: params.confirmed === true }, actionId, sessionHash,
     }, []);
-    if (outcome.state !== 'done') return outcome;
+    if (outcome.state !== 'done') {
+      const reason = outcome.state === 'refused' ? reasonOf(outcome.code, outcome.message) : 'failed';
+      return { ...outcome, message: REASONS[reason], reason };
+    }
     const result = outcome.result ?? {};
     if (!MODEL_OUTCOMES.includes(result.outcome)) {
       return { state: 'failed', code: 'bad_output', message: 'nogg named no outcome for the model switch' };
