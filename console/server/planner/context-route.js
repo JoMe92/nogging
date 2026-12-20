@@ -24,7 +24,7 @@ import { namesIn, openPlannerState, readDoc } from './store.js';
 export const GETS = Object.freeze(['context', 'context-choices', 'context-preview']);
 export const POSTS = Object.freeze(['context-reference', 'context-upload', 'context-chunk', 'context-finish', 'context-remove', 'context-refresh']);
 export const CHOICES_MAX = 100;
-const BEAD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+import { BEAD_ID as BEAD } from '../../web/bead-id.js';
 const CHANGE = /^[a-z0-9][a-z0-9-]{0,80}$/;
 const integer = (value) => (typeof value === 'string' && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined);
 
