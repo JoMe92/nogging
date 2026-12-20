@@ -67,21 +67,51 @@ export function routingBody(snapshot) {
 
 const readers = new WeakMap();
 
+/** The one shared reader for these deps: an injected one, else one per nogg client; null without nogg. */
+export function routingReaderOf(deps) {
+  if (deps?.routingReader) return deps.routingReader;
+  const nogg = deps?.nogg;
+  if (!nogg || typeof nogg.call !== 'function') return null;
+  let reader = readers.get(nogg);
+  if (!reader) {
+    reader = createRoutingReader(nogg);
+    readers.set(nogg, reader);
+  }
+  return reader;
+}
+
+/**
+ * Whether the planning routing lists `agent` at `tier` (console-chat-hub-stage-3 Decision 1): the
+ * server's re-check before a `session.start` grant. Fails closed: no reader, a failed or stale
+ * read, an absent or invalid file or no matching entry is not listed. An entry without a `tiers`
+ * list (or an empty one) allows every tier.
+ */
+export async function planningListed(deps, agent, tier) {
+  try {
+    const reader = routingReaderOf(deps);
+    if (!reader) return false;
+    const snap = await reader.current();
+    if (snap?.error || snap?.stale) return false;
+    if (snap?.data?.routing_file?.status !== 'present') return false;
+    const list = snap.data?.roles?.planning;
+    if (!Array.isArray(list)) return false;
+    return list.some((entry) => entry && typeof entry === 'object' && entry.agent === agent
+      && (!Array.isArray(entry.tiers) || entry.tiers.length === 0 || entry.tiers.includes(tier)));
+  } catch {
+    return false;
+  }
+}
+
 export default {
   name: 'routing',
   auth: true,
   methods: ['GET', 'HEAD'],
   match: (pathname) => (pathname === '/api/v1/routing' ? {} : null),
   async handle(ctx) {
-    const nogg = ctx.deps.nogg;
-    if (!nogg) {
+    const reader = routingReaderOf(ctx.deps);
+    if (!reader) {
       ctx.sendJson(503, { error: { code: 'unavailable', message: 'the routing view is not available' } });
       return;
-    }
-    let reader = ctx.deps.routingReader ?? readers.get(nogg);
-    if (!reader) {
-      reader = createRoutingReader(nogg);
-      readers.set(nogg, reader);
     }
     ctx.sendJson(200, routingBody(await reader.current()));
   },

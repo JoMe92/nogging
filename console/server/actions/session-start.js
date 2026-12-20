@@ -15,6 +15,7 @@ export const START_MESSAGES = Object.freeze({
   bad_config: 'console.max_chat_sessions in the project configuration is not an integer from 1 to 3. Nothing was started.',
   usage_denied: 'The usage gate refused the launch for now. Nothing was started.',
   agent_not_ready: 'This runtime is not ready for a planning session here. Nothing was started.',
+  agent_not_listed: 'The planning routing on the host does not list this runtime. Nothing was started.',
   launch_failed: 'The session could not be started. Check the session list before trying again.',
   launch_uncertain: 'The launch did not confirm a session. Check the session list; this request starts nothing more.',
   busy: 'Another session start is running. Nothing was started.',
