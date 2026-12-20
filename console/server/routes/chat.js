@@ -4,13 +4,14 @@
 
 import { SESSION_NAME_SOURCE } from '../../web/session-name.js';
 
-const PATH = new RegExp('^/api/v1/chat/(' + SESSION_NAME_SOURCE + ')(/events|/history)?$');
+const PATH = new RegExp('^/api/v1/chat/(' + SESSION_NAME_SOURCE + ')(/events|/history|/message)?$');
 const ERROR_TEXT = Object.freeze({
   unknown_session: 'no recorded supervised Claude, Codex or Pi session has that name',
   pi_identity_unverified: 'the Pi conversation cannot be matched exactly to this session',
   transcript_missing: 'the recorded conversation is not available on this host',
   transcript_unavailable: 'the recorded conversation cannot be read safely',
   bad_cursor: 'the chat cursor must be a non-negative integer',
+  message_missing: 'no message of that conversation ends at that cursor',
   source_error: 'the recorded conversation is not available',
 });
 let inFlight = 0;
@@ -38,7 +39,8 @@ function cursorFrom(url, key = 'cursor', fallback = 0) {
 export function sendReadError(ctx, error) {
   const code = typeof error?.code === 'string' ? error.code : 'source_error';
   const known = Object.hasOwn(ERROR_TEXT, code);
-  ctx.sendJson(code === 'unknown_session' ? 404 : code === 'bad_cursor' ? 400 : 503, {
+  const status = { unknown_session: 404, message_missing: 404, bad_cursor: 400 }[code] ?? 503;
+  ctx.sendJson(status, {
     error: { code: known ? code : 'source_error', message: known ? ERROR_TEXT[code] : ERROR_TEXT.source_error },
   }, { 'Cache-Control': 'no-store' });
 }
@@ -49,7 +51,9 @@ export default {
   methods: ['GET'],
   match(pathname) {
     const found = PATH.exec(pathname);
-    return found ? { name: found[1], events: found[2] === '/events', ...(found[2] === '/history' ? { history: true } : {}) } : null;
+    if (!found) return null;
+    return { name: found[1], events: found[2] === '/events', ...(found[2] === '/history' ? { history: true } : {}),
+      ...(found[2] === '/message' ? { message: true } : {}) };
   },
   handle(ctx) {
     if (!ctx.deps.nogg) {
@@ -59,14 +63,16 @@ export default {
     let cursor = null;
     try {
       // `/events?cursor=n` resumes after n; `/history?before=n` is one older page (TASK-CCU-004).
-      const paged = ctx.params.events || ctx.params.history;
+      // `/message?cursor=n` is the one message ending at n, read whole (TASK-HS4-002).
+      const paged = ctx.params.events || ctx.params.history || ctx.params.message;
       cursor = ctx.params.events ? cursorFrom(ctx.req.url ?? '')
-        : ctx.params.history ? cursorFrom(ctx.req.url ?? '', 'before', null) : null;
+        : ctx.params.history ? cursorFrom(ctx.req.url ?? '', 'before', null)
+          : ctx.params.message ? cursorFrom(ctx.req.url ?? '', 'cursor', null) : null;
       if (paged && cursor === null) {
         ctx.sendJson(400, { error: { code: 'bad_cursor', message: 'the chat cursor must be a non-negative integer' } });
         return;
       }
-      const flag = ctx.params.history ? '--before' : '--cursor';
+      const flag = ctx.params.history ? '--before' : ctx.params.message ? '--message' : '--cursor';
       const args = [ctx.params.name, ...(cursor === null ? [] : [flag, String(cursor)])];
       const key = JSON.stringify([ctx.params.name, flag, cursor]);
       let read = running.get(key);
