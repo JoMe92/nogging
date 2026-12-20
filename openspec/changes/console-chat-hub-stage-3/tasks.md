@@ -25,7 +25,7 @@
 
 ## 5. Docs and the whole path
 
-- [ ] TASK-HS3-012 [standard] [~90 loc: PO-sized slice below the range] `docs/console.md`, `docs/console-api.md` and `docs/security-model.md` state the new rules, and one test walks sheet request, route, stub nogg and the new session's first reads. Tests: medium (start, `transcript_missing`, then present, with the first message as the owner's). Check: `console/test/session-control.test.js`.
+- [x] TASK-HS3-012 [standard] [~90 loc: PO-sized slice below the range] `docs/console.md`, `docs/console-api.md` and `docs/security-model.md` state the new rules, and one test walks sheet request, route, stub nogg and the new session's first reads. Tests: medium (start, `transcript_missing`, then present, with the first message as the owner's). Check: `console/test/session-control.test.js`.
 
 ## Dependencies
 
