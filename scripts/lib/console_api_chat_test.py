@@ -1949,3 +1949,98 @@ class DisplaySanitizationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TranscriptLookupPinTests(unittest.TestCase):
+    """TASK-AJZ-001 pin: literal transcript lookup results, written before the move to
+    console_chat_source and passing against the original reader."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.codex = self.home / ".codex"
+        self.work = self.home / "work"
+        self.work.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refusal(self, record, records=()):
+        with self.assertRaises(chat.ChatUnavailable) as caught:
+            chat._source(record, home=self.home, codex_home=self.codex, records=list(records))
+        return str(caught.exception.args[0])
+
+    def test_constants(self):
+        self.assertEqual(chat.MAX_CODEX_FILES, 2000)
+        self.assertEqual(chat.UUID.pattern,
+                         r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+    def test_claude_path_literal(self):
+        record = {"agent": "claude", "claude_session_id": CLAUDE_ID, "working_dir": "/tmp/a.b_c d"}
+        path, adapter = chat._source(record, home=self.home, codex_home=self.codex)
+        self.assertEqual(path, self.home / ".claude" / "projects" / "-tmp-a-b-c-d" / f"{CLAUDE_ID}.jsonl")
+        self.assertIs(adapter, chat.claude_message)
+        record_default = {"claude_session_id": CLAUDE_ID, "working_dir": "/tmp/x"}
+        self.assertEqual(chat._source(record_default, home=self.home, codex_home=self.codex)[0].parent.name, "-tmp-x")
+
+    def test_identity_and_working_dir_refusals(self):
+        self.assertEqual(self.refusal({"agent": "claude", "claude_session_id": "x", "working_dir": "/t"}),
+                         "transcript_unavailable")
+        self.assertEqual(self.refusal({"agent": "claude", "claude_session_id": CLAUDE_ID, "working_dir": "t"}),
+                         "transcript_unavailable")
+        self.assertEqual(self.refusal({"agent": "gemini", "working_dir": "/t"}), "transcript_unavailable")
+        self.assertEqual(self.refusal({"agent": "pi", "working_dir": "/t"}), "pi_identity_unverified")
+
+    def pi_file(self, name=None, **header):
+        root = self.home / ".pi" / "agent" / "sessions" / "d"
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / (name or f"t_{PI_ID}.jsonl")
+        head = {"type": "session", "id": PI_ID, "cwd": str(self.work), **header}
+        path.write_bytes(row(head))
+        return path
+
+    def pi(self, path, **extra):
+        return {"name": "sf-lead-pin", "agent": "pi", "pi_session_id": PI_ID, "working_dir": str(self.work),
+                "pi_session_file": str(path), **extra}
+
+    def test_pi_accept_and_refusals(self):
+        good = self.pi_file()
+        self.assertEqual(chat._source(self.pi(good), home=self.home, codex_home=self.codex),
+                         (good, chat.pi_message))
+        outside = self.home / "out" / good.name
+        outside.parent.mkdir()
+        outside.write_bytes(good.read_bytes())
+        link = self.home / ".pi" / "agent" / "sessions" / "link"
+        link.symlink_to(outside.parent)
+        cases = [self.pi(good, pi_session_file=None), self.pi(good, pi_session_file=f"d/t_{PI_ID}.jsonl"),
+                 self.pi(self.pi_file(name="wrong.jsonl")), self.pi(outside), self.pi(link / good.name),
+                 self.pi(self.home / ".pi" / "agent" / "sessions" / ".." / "out" / good.name),
+                 self.pi(self.pi_file(name=f"u_{PI_ID}.jsonl", id=OTHER_PI_ID)),
+                 self.pi(self.pi_file(name=f"v_{PI_ID}.jsonl", cwd="/elsewhere")),
+                 self.pi(self.pi_file(name=f"w_{PI_ID}.jsonl", parentSession="p"))]
+        for record in cases:
+            with self.subTest(record["pi_session_file"]):
+                self.assertEqual(self.refusal(record), "pi_identity_unverified")
+        mine = self.pi(good)
+        for other in ({"name": "o", "agent": "pi", "pi_session_id": PI_ID},
+                      {"name": "o", "agent": "claude", "pi_session_file": str(good)}):
+            self.assertEqual(self.refusal(mine, [mine, other]), "pi_identity_unverified")
+
+    def codex_file(self, folder, cwd="/tmp/project", name=None):
+        path = self.codex / "sessions" / folder / (name or f"rollout-{CODEX_ID}.jsonl")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(row(codex_meta(CODEX_ID, cwd)))
+        return path
+
+    def test_codex_search(self):
+        record = {"agent": "codex", "codex_thread_id": CODEX_ID, "working_dir": "/tmp/project"}
+        self.assertEqual(self.refusal(record), "transcript_missing")
+        self.codex_file("a/b/c/d")  # deeper than the search depth
+        self.codex_file("x", cwd="/other")
+        self.assertEqual(self.refusal(record), "transcript_missing")
+        found = self.codex_file("2026/12/20")
+        self.assertEqual(chat._source(record, home=self.home, codex_home=self.codex), (found, chat.codex_message))
+        (self.codex / "sessions" / "lnk").symlink_to(found.parent)
+        self.assertEqual(chat._source(record, home=self.home, codex_home=self.codex)[0], found)
+        self.codex_file("2026/12/21")
+        self.assertEqual(self.refusal(record), "transcript_missing")
