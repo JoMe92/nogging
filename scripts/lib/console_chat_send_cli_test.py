@@ -363,20 +363,20 @@ n.main()
         linked_tree = self.home / "linked-tree"
         os.symlink(tree, linked_tree)
         cases = []
-        def via(working_dir, setup=None):
-            cases.append((working_dir, setup))
-        via(str(loose))                       # not a worktree of this repository
-        via(str(linked_tree))                 # a link to a worktree
-        via(None)                             # no working directory
+        def via(working_dir, code, setup=None):
+            cases.append((working_dir, code, setup))
+        via(str(loose), "images_not_allowed")        # not a worktree of this repository
+        via(str(linked_tree), "images_not_allowed")  # a link to a worktree
+        via(None, "images_not_allowed")              # no working directory
         def link_nogging():
             os.symlink(outside, tree / ".nogging")
         def link_images():
             os.unlink(tree / ".nogging")
             (tree / ".nogging").mkdir()
             os.symlink(outside, tree / ".nogging" / "chat-images")
-        via(str(tree), link_nogging)
-        via(str(tree), link_images)
-        for index, (working_dir, setup) in enumerate(cases):
+        via(str(tree), "bad_image", link_nogging)
+        via(str(tree), "bad_image", link_images)
+        for index, (working_dir, code, setup) in enumerate(cases):
             if setup:
                 setup()
             self.records["sf-lead-1"]["working_dir"] = working_dir
@@ -384,7 +384,9 @@ n.main()
             key = f"{index}d1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
             with self.subTest(case=index), self.assertRaises(grants.GateRefused) as caught:
                 self.send(self.with_images(self.grant("sf-lead-1", "claude", "conv-l", key=key), [good]))
-            self.assertIn(caught.exception.code, ("images_not_allowed", "bad_image"))
+            self.assertEqual(caught.exception.code, code)
+            for path in (tree, linked_tree, loose, outside, self.home):
+                self.assertNotIn(str(path), caught.exception.message, "a refusal never names a path")
         with self.assertRaises(grants.GateRefused) as caught:
             self.send(self.with_images(self.grant("sf-spec-1", "claude", "conv-s"), [good]))
         self.assertEqual(caught.exception.code, "unsupported_role")

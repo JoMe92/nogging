@@ -4504,7 +4504,7 @@ test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', asyn
   assert.equal(findAll(orchestrator.node, hasCls('chat-reply-attach')).length, 1);
 });
 
-test('TASK-CAI-001: a running Planner\'s or Lead\'s composer has the attach control, an ended one has none', async () => {
+test('TASK-CAI-001: a running Planner\'s or Lead\'s composer has the attach control, an ended one and a specialist\'s have none', async () => {
   globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
   try {
     for (const role of ['lead', 'planning']) {
@@ -4516,6 +4516,14 @@ test('TASK-CAI-001: a running Planner\'s or Lead\'s composer has the attach cont
         assert.equal(findAll(run.container, hasCls('chat-reply-attach')).length, 1, `${role}: attach is offered`);
       } finally { run.restore(); }
     }
+    const specialist = { ...cftRunning, role: 'specialist:test-runner' };
+    const spec = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(specialist))
+      : chatOk({ ...cftSnapshot, identity: { ...cftLead, role: 'specialist:test-runner' } })));
+    try {
+      await spec.settle();
+      assert.equal(findAll(spec.container, hasCls('chat-reply-attach')).length, 0, 'a specialist has no image tool');
+      assert.equal(findAll(spec.container, hasCls('chat-reply-picker')).length, 0);
+    } finally { spec.restore(); }
     const ended = await renderLead(cftSessions({ ...cftRunning, state: 'ended', ended_at: '2026-12-19T00:00:00Z' }));
     try {
       assert.equal(findAll(ended.container, hasCls('chat-reply-attach')).length, 0, 'an ended Lead has none');

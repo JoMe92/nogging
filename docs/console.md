@@ -570,8 +570,9 @@ again (below). `nogg ticket
 chat-send` appends one line `[Bild vom Product Owner: <absolute path>]` per image to the text, in order,
 and the orchestrator opens the file with its file tool. For a Planner or Lead the line names a
 private copy in that session's own worktree, `<worktree>/.nogging/chat-images/<id>.<jpg|png>` (0600,
-ignored by a `.gitignore` of `*` there, so `git status` stays clean and it is never committed). That
-folder keeps copies for 14 days and at most 50 files; the worktree's cleanup removes it. A session
+ignored by a `.gitignore` of `*` there, so `git status` stays clean and it is never committed). Each
+later image delivery into that worktree first prunes the folder: copies older than 14 days go, then
+the oldest beyond 50. There is no timer; the worktree's cleanup removes the folder with it. A session
 whose directory is not a worktree of this repository, or whose `.nogging` or `chat-images` is a
 link, takes no image. Images for any other target
 (`images_not_allowed`) and a message whose image is gone or not a private image file
