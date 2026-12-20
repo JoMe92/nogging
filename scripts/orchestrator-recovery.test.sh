@@ -339,6 +339,75 @@ last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(checkpoint claude/nativ
   || bad "legacy: $(last_launch)"
 end_session legacy
 
+# --- 5. The PO's model choice (console-chat-images-and-model-switch TASK-CIM-004) ---
+cp "$repo_root/.nogging/model-selection.json" "$root/.nogging/model-selection.json"
+printf '{}\n' >"$root/.nogging/state/agent-routing.json"
+protected() { sha256sum "$root/.nogging/model-selection.json" "$root/.nogging/config.json" "$root/.nogging/state/agent-routing.json"; }
+protected_before="$(protected)"
+saved_tier() { python3 -c 'import json,sys; print((json.load(open(sys.argv[1]))["selection"] or {}).get("tier"))' "$state"; }
+stops() { grep -c -- '--user stop' "$SYSTEMCTL_STATE_DIR/calls.log" || true; }
+"$nogg" orchestrator model --set claude-opus-5-5 >"$out" 2>&1 && bad "model name: accepted"
+check "model name: a model outside the allow-list is refused" "is not an allowed orchestrator model choice"
+[[ "$(saved_tier)" == None ]] && ok "model name: the state is unchanged" || bad "model name: tier $(saved_tier)"
+"$nogg" orchestrator model --set complex >"$out" 2>&1 || { bad "model record: errored"; cat "$out"; }
+check "model record: not live, the choice is only recorded" "it applies at the next start"
+python3 - "$state" <<'PY' && ok "model record: the selection holds the tier, changed_at and via" || bad "model record: $(cat "$state")"
+import json, sys
+sel = json.load(open(sys.argv[1]))["selection"]
+assert sel["tier"] == "complex" and sel["via"] == "operator" and sel["changed_at"], sel
+PY
+supervise model-tier
+wait_for 10 running || bad "model record: never running"
+last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(field "$rec" selection_tier)" == complex ]] \
+  && ok "model record: the next run resumes the same conversation with --tier complex" \
+  || bad "model record: $(last_launch) tier $(field "$rec" selection_tier)"
+before="$(launches)"; stops_before="$(stops)"; state_bytes="$(sha256sum <"$state")"
+"$nogg" orchestrator model --set complex >"$out" 2>&1 || { bad "model already: errored"; cat "$out"; }
+check "model already: the same choice answers already" "already complex"
+# refused_switch <label> <text>: a refusal that changes nothing and restarts nothing
+refused_switch() {
+  "$nogg" orchestrator model --set routine >"$out" 2>&1 && bad "$1: switched"
+  check "$1: refused with its reason" "$2"
+  [[ "$(stops)" == "$stops_before" && "$(launches)" == "$before" && "$(sha256sum <"$state")" == "$state_bytes" ]] \
+    && [[ -f "$TMUX_STUB_DIR/sess-$name" ]] && ok "$1: nothing restarted and the state is unchanged" \
+    || bad "$1: side effects"
+}
+[[ "$(stops)" == "$stops_before" && "$(launches)" == "$before" && "$(sha256sum <"$state")" == "$state_bytes" ]] \
+  && ok "model already: nothing restarted and the state is unchanged" || bad "model already: side effects"
+events="$root/.nogging/state/sessions/$name.events.jsonl"
+printf '{"event":"turn_start","session":"%s","timestamp":"%s"}\n' "$name" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$events"
+refused_switch "model turn" "in the middle of a turn"
+printf '{"event":"turn_end","session":"%s","timestamp":"%s"}\n' "$name" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$events"
+printf '{"outcome":"unverified","reasons":["the remote did not answer"]}\n' >"$root/.nogging/state/orchestrator-stop.json"
+refused_switch "model unreconciled" "an unreconciled orchestrator stop is on record"
+rm "$root/.nogging/state/orchestrator-stop.json"
+mv "$transcripts/$legacy_id.jsonl" "$work/transcript.keep"
+refused_switch "model resume" "exact resume is not verified"
+mv "$work/transcript.keep" "$transcripts/$legacy_id.jsonl"
+cp "$rec" "$work/rec.keep"
+python3 - "$rec" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1])); rec["control"] = "happier"; json.dump(rec, open(sys.argv[1], "w"))
+PY
+refused_switch "model happier" "Happier control"
+cp "$work/rec.keep" "$rec"
+"$nogg" orchestrator model --set default >"$out" 2>&1 || { bad "model apply: errored"; cat "$out"; }
+check "model apply: live and idle, the switch restarts" "restarted into the same conversation"
+wait_for 10 ended model-tier || bad "model apply: the old supervisor did not end"
+[[ "$(saved_tier)" == None && "$(stops)" -gt "$stops_before" ]] && grep -qxF -- "--user start $unit" "$SYSTEMCTL_STATE_DIR/calls.log" \
+  && ok "model apply: the default is recorded and the service restarted" || bad "model apply: $(cat "$state")"
+grep -F '"event": "model_choice"' "${rec%.json}.log" | grep -qF '"tier": "complex"' \
+  && ok "model apply: the session log has model_choice with the old and new choice" \
+  || bad "model apply: log $(cat "${rec%.json}.log" 2>/dev/null)"
+supervise model-default
+wait_for 10 running || bad "model apply: never running again"
+last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(field "$rec" selection_tier)" == None ]] \
+  && ok "model apply: the runtime resumes the exact conversation without a tier" || bad "model apply: $(last_launch)"
+end_session model-default
+[[ "$(protected)" == "$protected_before" ]] \
+  && ok "model: model-selection.json, config.json and the routing file are byte-identical" \
+  || bad "model: a protected file changed"
+
 [[ "$(global_hashes)" == "$globals_before" ]] \
   && ok "every user-global configuration hash is unchanged after the whole flow" \
   || { bad "user-global files changed"; diff <(echo "$globals_before") <(global_hashes); }
