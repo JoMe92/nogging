@@ -410,27 +410,53 @@ test('image ids are reserved before the send is awaited and given back when it i
   assert.equal(where.sends.length, 2);
 });
 
+const jfif = () => seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1'));
+const adobe = () => seg(0xee, Buffer.from('Adobe\0\x64\0\0\0\0\x01', 'latin1'));
+const dht = () => seg(0xc4, Buffer.concat([Buffer.from([0x00, 1]), Buffer.alloc(15), Buffer.from([0])]));
+const sofSeg = () => { const p = Buffer.alloc(15); p[0] = 8; p.writeUInt16BE(48, 1); p.writeUInt16BE(64, 3); p[5] = 3; return seg(0xc0, p); };
+const sosSeg = () => seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0]));
+const soi = Buffer.from([0xff, 0xd8]);
+const eoi = Buffer.from([0xff, 0xd9]);
+
 test('JPEG keeps only allow-listed markers and ends at the first EOI after the last scan; PNG IEND must be empty', () => {
-  const sof = Buffer.alloc(15);
-  sof[0] = 8; sof.writeUInt16BE(48, 1); sof.writeUInt16BE(64, 3); sof[5] = 3;
-  const sos = seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0]));
-  const input = Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, Buffer.from('JFIF\0')), seg(0xe2, Buffer.from('ICC-SECRET')),
-    seg(0xee, Buffer.from('Adobe')), seg(0xdb, Buffer.alloc(65)), seg(0xc4, Buffer.alloc(20)), seg(0xdd, Buffer.from([0, 4])),
-    seg(0xf0, Buffer.from('JPGn-SECRET')), seg(0xc0, sof), sos, Buffer.from([1, 0xff, 0x00, 2, 0xff, 0xd0, 3]),
-    seg(0xc4, Buffer.alloc(20)), sos, Buffer.from([4, 5]), Buffer.from([0xff, 0xd9]), Buffer.from('AFTER-EOI'), Buffer.from([0xff, 0xd9])]);
+  const input = Buffer.concat([soi, jfif(), seg(0xe2, Buffer.from('ICC-SECRET')), seg(0xe0, Buffer.from('JFXX\0THUMB-SECRET', 'latin1')),
+    adobe(), seg(0xdb, Buffer.alloc(65)), dht(), seg(0xdd, Buffer.from([0, 4])),
+    seg(0xf0, Buffer.from('JPGn-SECRET')), sofSeg(), sosSeg(), Buffer.from([1, 0xff, 0x00, 2, 0xff, 0xd0, 3]),
+    dht(), sosSeg(), Buffer.from([4, 5]), eoi, Buffer.from('AFTER-EOI'), eoi]);
   const out = stripMetadata(input, 'image/jpeg');
-  for (const secret of ['ICC-SECRET', 'JPGn-SECRET', 'AFTER-EOI']) assert.ok(!out.includes(secret), secret);
+  for (const secret of ['ICC-SECRET', 'JPGn-SECRET', 'AFTER-EOI', 'THUMB-SECRET']) assert.ok(!out.includes(secret), secret);
   for (const kept of ['JFIF', 'Adobe']) assert.ok(out.includes(kept), kept);
   assert.ok(out.subarray(-4).equals(Buffer.from([4, 5, 0xff, 0xd9])), 'cut at the first EOI after the last scan');
   assert.deepEqual(imageSize(out, 'image/jpeg'), { width: 64, height: 48 });
-  // A non-allow-listed segment between scans refuses the image.
-  const between = (marker) => Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xc0, sof), sos, Buffer.from([1, 2]),
-    seg(marker, Buffer.from('X')), sos, Buffer.from([4, 0xff, 0xd9])]);
-  assert.ok(stripMetadata(between(0xc4), 'image/jpeg'), 'a DHT between scans stays');
-  assert.equal(stripMetadata(between(0xe3), 'image/jpeg'), null);
-  // PNG: an IEND with data is malformed.
+  const between = (segment) => Buffer.concat([soi, sofSeg(), sosSeg(), Buffer.from([1, 2]), segment, sosSeg(), Buffer.from([4]), eoi]);
+  assert.ok(stripMetadata(between(dht()), 'image/jpeg'), 'a DHT between scans stays');
+  assert.equal(stripMetadata(between(seg(0xe3, Buffer.from('X'))), 'image/jpeg'), null);
+  assert.equal(stripMetadata(between(sofSeg()), 'image/jpeg'), null, 'a second SOF between scans');
   const ok = png();
   const badEnd = Buffer.concat([ok.subarray(0, ok.length - 12), chunk('IEND', Buffer.from('X'))]);
   assert.equal(stripMetadata(badEnd, 'image/png'), null);
   assert.ok(stripMetadata(ok, 'image/png'));
+});
+
+test('a kept JPEG segment that carries more than its own structure, or a second SOF, refuses the image', () => {
+  const image = (...segments) => Buffer.concat([soi, ...segments, sosSeg(), Buffer.from([1]), eoi]);
+  assert.ok(stripMetadata(image(jfif(), sofSeg()), 'image/jpeg'), 'the plain image is kept');
+  const refused = {
+    'APP0 holding Exif': seg(0xe0, Buffer.from('Exif\0\0GPS-48.1N', 'latin1')),
+    'APP0 holding GPS text': seg(0xe0, Buffer.from('GPS 48.1N 11.5E', 'latin1')),
+    'JFIF with extra bytes': seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0SECRET', 'latin1')),
+    'JFIF with a thumbnail': seg(0xe0, Buffer.concat([Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\x01\x01', 'latin1'), Buffer.alloc(3)])),
+    'APP14 not Adobe': seg(0xee, Buffer.from('Secret\0\0\0\0\0\0', 'latin1')),
+    'APP14 Adobe too long': seg(0xee, Buffer.from('Adobe\0\x64\0\0\0\0\x01SECRET', 'latin1')),
+    'DRI too long': seg(0xdd, Buffer.from([0, 4, 0x53, 0x45])),
+    'DQT with trailing data': seg(0xdb, Buffer.concat([Buffer.alloc(65), Buffer.from('SECRET')])),
+    'DQT with a bad precision': seg(0xdb, Buffer.concat([Buffer.from([0x20]), Buffer.alloc(64)])),
+    'DHT with trailing data': seg(0xc4, Buffer.concat([Buffer.from([0x00, 1]), Buffer.alloc(15), Buffer.from([0]), Buffer.from('SECRET')])),
+    'DHT with a bad class': seg(0xc4, Buffer.concat([Buffer.from([0x20]), Buffer.alloc(16)])),
+  };
+  for (const [name, segment] of Object.entries(refused)) assert.equal(stripMetadata(image(segment, sofSeg()), 'image/jpeg'), null, name);
+  assert.equal(stripMetadata(image(sofSeg(), sofSeg()), 'image/jpeg'), null, 'a second SOF');
+  const huge = Buffer.alloc(15); huge[0] = 8; huge.writeUInt16BE(9000, 1); huge.writeUInt16BE(9000, 3); huge[5] = 3;
+  assert.equal(stripMetadata(image(sofSeg(), seg(0xc2, huge)), 'image/jpeg'), null, 'a second SOF cannot hide a larger frame');
+  assert.equal(stripMetadata(image(jfif()), 'image/jpeg'), null, 'no SOF at all');
 });

@@ -109,8 +109,55 @@ export function imageSize(data, type) {
 }
 
 /** JPEG markers kept: DQT, DHT, SOF0..SOF15 (not DHT C4, JPG C8, DAC CC), SOS, DRI, APP0, APP14. */
+const isSof = (marker) => marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 const JPEG_KEPT = (marker) => marker === 0xdb || marker === 0xc4 || marker === 0xda || marker === 0xdd || marker === 0xe0 || marker === 0xee
-  || (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc8 && marker !== 0xcc);
+  || isSof(marker);
+
+/** DQT: whole tables only (precision 0 or 1, id 0..3, 64 or 128 bytes each), nothing else. */
+function validDqt(p) {
+  let at = 0;
+  while (at < p.length) {
+    const precision = p[at] >> 4;
+    if (precision > 1 || (p[at] & 0x0f) > 3) return false;
+    at += 1 + 64 * (precision + 1);
+  }
+  return at === p.length && p.length > 0;
+}
+
+/** DHT: whole tables only (class 0 or 1, id 0..3, 16 counts, at most 256 values), nothing else. */
+function validDht(p) {
+  let at = 0;
+  while (at < p.length) {
+    if (at + 17 > p.length || (p[at] >> 4) > 1 || (p[at] & 0x0f) > 3) return false;
+    let values = 0;
+    for (let i = 1; i <= 16; i += 1) values += p[at + i];
+    if (values > 256) return false;
+    at += 17 + values;
+  }
+  return at === p.length && p.length > 0;
+}
+
+/**
+ * Whether a kept segment holds exactly its own structure, so it cannot carry other data: APP0 is a
+ * JFIF header without thumbnail, APP14 the 12-byte Adobe segment, DRI 4 bytes, DQT and DHT whole
+ * tables, SOF and SOS sized by their component count.
+ */
+function validSegment(data, marker, start, end) {
+  const p = data.subarray(start + 4, end);
+  if (marker === 0xe0) {
+    if (p.subarray(0, 5).equals(Buffer.from('JFIF\0', 'latin1'))) return p.length === 14 && p[12] === 0 && p[13] === 0;
+    return false;
+  }
+  if (marker === 0xee) return p.length === 12 && p.subarray(0, 5).equals(Buffer.from('Adobe', 'latin1'));
+  if (marker === 0xdd) return p.length === 2;
+  if (marker === 0xdb) return validDqt(p);
+  if (marker === 0xc4) return validDht(p);
+  if (isSof(marker)) return p.length >= 6 && p[5] >= 1 && p[5] <= 4 && p.length === 6 + 3 * p[5];
+  if (marker === 0xda) return p.length >= 1 && p[0] >= 1 && p[0] <= 4 && p.length === 4 + 2 * p[0];
+  return false;
+}
+/** An APP0 JFXX extension only holds a thumbnail: it is dropped, never kept. */
+const isJfxx = (data, start) => data[start + 1] === 0xe0 && data.subarray(start + 4, start + 9).equals(Buffer.from('JFXX\0', 'latin1'));
 
 /**
  * The image without metadata. JPEG: only the allow-listed segments stay; before the first scan any
@@ -123,10 +170,17 @@ export function stripMetadata(data, type) {
     const found = jpegSegments(data);
     if (!found) return null;
     const kept = [data.subarray(0, 2)];
+    let frames = 0;
     for (const { marker, start, end } of found.segments) {
+      if (!JPEG_KEPT(marker) || isJfxx(data, start)) continue;
+      // A kept marker whose segment is not exactly its own structure refuses the image.
+      if (!validSegment(data, marker, start, end)) return null;
+      if (isSof(marker)) frames += 1;
       if (marker === 0xda) break;
-      if (JPEG_KEPT(marker)) kept.push(data.subarray(start, end));
+      kept.push(data.subarray(start, end));
     }
+    // Exactly one frame: a second SOF would escape the pixel limit.
+    if (frames !== 1) return null;
     // From the first SOS: entropy data (stuffed FF00, RSTn, fill bytes) and between scans only kept segments.
     let at = found.segments[found.segments.length - 1].start;
     const from = at;
@@ -140,7 +194,7 @@ export function stripMetadata(data, type) {
       const end = at + 2 + data.readUInt16BE(at + 2);
       if (data.readUInt16BE(at + 2) < 2 || end > data.length) return null;
       if (at === from && next === 0xda) { at = end; continue; } // the scan header we start at
-      if (!JPEG_KEPT(next)) return null;
+      if (!JPEG_KEPT(next) || isSof(next) || !validSegment(data, next, at, end)) return null;
       at = end;
     }
   }
