@@ -4325,6 +4325,41 @@ test('TASK-CFT-003: the fallback sets the orchestrator composer\'s value and pos
   } finally { delete globalThis.sessionStorage; }
 });
 
+// --- TASK-HS3-007: a failed first read keeps an inactive composer with the state's reason ----------
+for (const [state, answer, reason] of [
+  ['none', () => chatError(404, 'unknown_session'), 'chat.noneTitle'],
+  ['unavailable', () => chatError(500, 'internal'), 'chat.unavailable'],
+  ['offline', () => { throw new Error('network'); }, 'chat.offlineTitle'],
+]) {
+  test(`TASK-HS3-007: a ${state} read keeps the composer inactive with its reason; the fallback only prefills`, async () => {
+    const store = new Map();
+    globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) };
+    const run = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(cftRunning)) : answer()));
+    try {
+      await run.settle();
+      const dock = findAll(run.container, hasCls('chat-dock'))[0];
+      assert.equal(findAll(dock, hasCls('chat-reply')).length, 0, 'no live composer');
+      assert.equal(textOf(findAll(dock, hasCls('chat-reply-not-running'))[0]), message(reason));
+      assert.ok(findAll(dock, hasCls('chat-reply-text'))[0].hasAttribute('disabled'), 'the field is inactive');
+      assert.ok(findAll(dock, hasCls('chat-reply-send-inactive'))[0].hasAttribute('disabled'), 'the send icon is inactive');
+      const before = run.calls.length;
+      await click(findAll(dock, hasCls('chat-reply-fallback'))[0]);
+      assert.equal(globalThis.window.location.hash, '#/chat', 'the orchestrator conversation opens');
+      assert.match(JSON.parse(store.get('nogg.chat.prefill')).text, /sf-lead-x/);
+      assert.deepEqual(run.calls.slice(before).filter((path) => path.includes('chat-send') || path === '/api/v1/csrf'), [], 'nothing is sent');
+    } finally { run.restore(); delete globalThis.sessionStorage; }
+  });
+}
+
+test('TASK-HS3-007: the orchestrator\'s own failed read offers no fallback to itself', async () => {
+  const run = await renderChat('nogg-orchestrator-x', () => chatError(500, 'internal'));
+  try {
+    const dock = findAll(run.container, hasCls('chat-dock'))[0];
+    assert.equal(textOf(findAll(dock, hasCls('chat-reply-not-running'))[0]), message('chat.unavailable'));
+    assert.equal(findAll(dock, hasCls('chat-reply-fallback')).length, 0);
+  } finally { run.restore(); }
+});
+
 test('TASK-CFT-003: a running target\'s send request equals the former one byte for byte', async () => {
   const run = await renderLead(cftSessions(cftRunning));
   try {
