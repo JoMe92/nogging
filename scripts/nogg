@@ -16386,8 +16386,11 @@ def _orchestrator_model_set(choice, via):
         log(False)
         return {**result, "outcome": "recorded"}
     # The stop-to-start window is not cut short by SIGTERM or SIGINT: they wait until it ends.
-    held = {signal.SIGTERM, signal.SIGINT}
-    signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    # Deferred by handlers, not a blocked mask: a mask survives exec, handlers reset there,
+    # so every child of the restart starts with normal signal handling.
+    pending = []
+    earlier = {sig: signal.signal(sig, lambda num, _frame: pending.append(num))
+               for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         try:
             orchestrator_restart(before_stop=record)
@@ -16401,7 +16404,10 @@ def _orchestrator_model_set(choice, via):
             return {**result, "outcome": "recorded" if started else "recorded_not_running",
                     "restart_error": message}
     finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
+        for sig, handler in earlier.items():
+            signal.signal(sig, handler)
+        for sig in dict.fromkeys(pending):
+            os.kill(os.getpid(), sig)
     log(True)
     return {**result, "outcome": "applied"}
 def orchestrator_model(as_json=False, choice=None):
