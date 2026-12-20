@@ -4934,3 +4934,30 @@ test('TASK-HS3-008: a session started here is unread from its first reply; other
   assert.equal(kept.includes(mine.session), false, 'the oldest name drops out');
   assert.ok(kept.every((name) => /^s\d+$/.test(name)));
 });
+
+test('TASK-HS3-010: an unverified send hands a resend that posts once with the first attempt\'s key', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let keys = 0;
+  let resend = null;
+  let answer = 'unverified';
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c-1' }, deps: {
+    randomUUID: () => `0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4${++keys}`,
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push(JSON.parse(init.body));
+      return { status: 200, json: async () => ({ result: answer }) };
+    },
+    onPending: () => 'p1',
+    onPendingSettle: (id, result, given) => { resend = given; },
+  } });
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Noch da?';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(posts.length, 1);
+  assert.equal(typeof resend, 'function', 'the unverified entry keeps a resend');
+  answer = 'queued';
+  assert.equal(await resend(), 'queued');
+  assert.equal(posts.length, 2, 'one tap, one post; nothing automatic');
+  assert.deepEqual(posts[1], posts[0], 'the same body, the first attempt\'s idempotency key included');
+  assert.equal(keys, 1, 'no new key is minted');
+});
