@@ -2,7 +2,7 @@
 
 ## 1. Images for Planners and Leads
 
-- [ ] TASK-CAI-001 [complex] [security] [~450 loc] Images in a running Planner's or Lead's chat reach it as a private, git-ignored copy in its own worktree; see design Decision 1. Tests: small (copy, prune, composer, prompts); medium (chat-send delivery and refusals in a temporary repository). Check: `scripts/lib/console_chat_send_test.py`, `scripts/lib/console_chat_send_cli_test.py`, `console/test/chat.test.js`, `scripts/instruction-budget.test.sh`, `scripts/package-manifest.test.sh`.
+- [x] TASK-CAI-001 [complex] [security] [~450 loc] Images in a running Planner's or Lead's chat reach it as a private, git-ignored copy in its own worktree; see design Decision 1. Tests: small (copy, prune, composer, prompts); medium (chat-send delivery and refusals in a temporary repository). Check: `scripts/lib/console_chat_send_test.py`, `scripts/lib/console_chat_send_cli_test.py`, `console/test/chat.test.js`, `scripts/instruction-budget.test.sh`, `scripts/package-manifest.test.sh`.
 
 ## 2. The PO's own images, shown again
 

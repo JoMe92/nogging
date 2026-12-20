@@ -452,8 +452,9 @@ function renderConversation(container, name) {
           } }));
         } else {
           const own = panel;
-          // TASK-CIM-002: only the orchestrator conversation offers the attach control.
-          const tools = targetRole() === 'orchestrator' ? browserImageTools() : null;
+          // TASK-CIM-002, TASK-CAI-001: the orchestrator's and a running Planner's or Lead's composer
+          // offer the attach control; an ended one never reaches here, any other role gets none.
+          const tools = ['orchestrator', 'planning', 'lead'].includes(targetRole()) ? browserImageTools() : null;
           const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), attach: Boolean(tools), deps: {
             images: tools ? { tools, base64: blobBase64, thumb: (blob) => URL.createObjectURL(blob), release: (url) => URL.revokeObjectURL(url) } : undefined,
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
