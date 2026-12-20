@@ -251,3 +251,35 @@ def _copy_images(worktree: str, images: list[tuple[str, int]], now: Callable[[],
         return copies
     finally:
         os.close(dir_fd)
+
+
+def clear_copies(working_dir: Any, worktrees: Iterable[str]) -> int:
+    """`nogg session stop` (console-chat-hub-followups Decision 5, TASK-CHF-005): remove the regular
+    files named like a stored image directly in the stopped session's `<worktree>/.nogging/chat-images`,
+    only when the worktree is one of this repository's, never through a link and never creating
+    anything. The folder and its ignore file stay. Never raises; returns how many copies went."""
+    try:
+        worktree = check_worktree(working_dir, worktrees)
+        fd = _open_dir(worktree, None, create=False)
+    except (CopyRefused, OSError):
+        return 0
+    removed = 0
+    try:
+        for part in DIR_PARTS:
+            child = _open_dir(part, fd, create=False)
+            os.close(fd)
+            fd = child
+        for name in os.listdir(fd):
+            if not COPY_NAME.fullmatch(name):
+                continue
+            try:
+                if stat_module.S_ISREG(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                    os.unlink(name, dir_fd=fd)
+                    removed += 1
+            except OSError:
+                continue
+    except (CopyRefused, OSError):
+        pass
+    finally:
+        os.close(fd)
+    return removed
