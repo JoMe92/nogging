@@ -172,7 +172,14 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
     assert.equal(at('.chat-reply-row .chat-reply-attach', 'min-height'), 'var(--target)', 'the attach control');
     assert.equal(at('.chat-reply-thumb .chat-reply-thumb-remove', 'min-height'), 'var(--target)', 'a thumbnail remove control');
     assert.equal(at('.chat-reply-thumb .chat-reply-thumb-remove', 'min-width'), 'var(--target)');
+    // TASK-CIM-005: Sitzung beenden in the ⋯ menu.
+    assertTarget(at, '.chat-stop-session');
   }
+});
+
+test('TASK-CIM-005: the "+" sheet\'s agent and tier chips are 44 px targets at 320 px', () => {
+  const at = rulesAt(320, ...SHARED, 'css/shell.css');
+  for (const selector of ['.capture-outcome', '.capture-agent', '.capture-tier']) assertTarget(at, selector);
 });
 
 test('the four phone bar entries, the Arbeit segments, the Mehr links and the Neue Idee choices are 44 px targets at 320 px', () => {

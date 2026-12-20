@@ -171,3 +171,17 @@ test('TASK-CFT-004: each ticket action posts the former method, path and body by
   ]);
   assert.equal(confirms.length, 6, 'every action confirms before it posts');
 });
+
+// TASK-CIM-005: an owner action posts on its planner path; the polling stays on /api/v1/actions/<id>.
+test('an action with a path posts there once and is polled as any other', async () => {
+  const browser = fakeBrowser({ answers: [
+    [200, { token: 't'.repeat(43) }],
+    [202, { action: running }],
+    [200, { action: { ...running, state: 'done', result: { session: 's' } } }],
+  ] });
+  const outcome = await runAction({ name: 'session.stop', path: '/api/v1/planner/actions/session.stop',
+    fields: { session: 's', instance: '2026-12-20T11:59:00Z', confirmed: true }, title: 'Stop', lines: [] }, browser.deps);
+  assert.equal(outcome.state, 'done');
+  const urls = browser.requests.filter((r) => r.url).map((r) => `${r.method ?? 'GET'} ${r.url}`);
+  assert.deepEqual(urls, ['GET /api/v1/csrf', 'POST /api/v1/planner/actions/session.stop', `GET /api/v1/actions/${'a'.repeat(32)}`]);
+});
