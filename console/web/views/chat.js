@@ -34,21 +34,9 @@ import { readQuestion } from '../worker-answer.js';
 import { browserDeps, runAction } from '../actions.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
-const POLL_MS = 3000;
-// TASK-AIL-002: a quiet conversation (nothing new for two minutes) is read at most every 15 s; a
-// new message, a finished send or a return to the page reads at once and restores the 3 s pace.
-const QUIET_AFTER_MS = 120000;
-const QUIET_POLL_MS = 15000;
-const now = () => Date.now();
-/** TASK-CERCHAT-001: automatic read retries wait 1 s, doubling, capped at 30 s. */
-const RETRY_BASE_MS = 1000;
-const RETRY_CAP_MS = 30000;
-export function retryDelay(attempt) { return Math.min(RETRY_CAP_MS, RETRY_BASE_MS * 2 ** Math.max(0, Math.min(attempt, 10))); }
-/** The timer automatic retries use; tests replace it. */
-export const chatRetryTimer = {
-  set: (fn, ms) => { const handle = setTimeout(fn, ms); handle?.unref?.(); return handle; },
-  clear: (handle) => clearTimeout(handle),
-};
+// TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
+import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace, createRetryLoop, retryDelay } from '../chat-pace.js';
+export { retryDelay, chatRetryTimer };
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
 let releaseReload = null;
@@ -375,17 +363,10 @@ function renderConversation(container, name) {
     const stopPolling = () => { if (timer !== null) clearInterval(timer); timer = null; };
     // TASK-CERCHAT-001: one pending automatic retry at a time, with capped backoff; a success
     // resets it, leaving or a login refusal cancels it. Only transient states are retried.
-    let retryHandle = null;
-    let retryAttempt = 0;
-    const cancelRetry = () => { if (retryHandle !== null) chatRetryTimer.clear(retryHandle); retryHandle = null; };
-    const settled = () => { cancelRetry(); retryAttempt = 0; };
-    const scheduleRetry = (run) => {
-      if (closed || retryHandle !== null) return;
-      retryHandle = chatRetryTimer.set(() => { retryHandle = null; if (!closed) run(); }, retryDelay(retryAttempt));
-      retryAttempt += 1;
-    };
-    /** A manual Retry runs at once and replaces the pending automatic one. */
-    const manual = (run) => () => { cancelRetry(); run(); };
+    const retry = createRetryLoop({ isClosed: () => closed });
+    const { settled, manual } = retry;
+    const cancelRetry = retry.cancel;
+    const scheduleRetry = retry.schedule;
     const failed = (result, onRetry) => {
       const access = chatAccessState(result);
       if (access === 'login') { settled(); stopPolling(); say(message('chat.loginNeeded'), 'login'); show(chatStateNotice('login')); toLogin(); return access; }
@@ -419,19 +400,14 @@ function renderConversation(container, name) {
       } catch { if (!closed) failed({ offline: true }, recover); }
     };
 
-    let movedAt = now();
-    let readAt = 0;
+    const pace = createReadPace();
     /** An event that may bring a new message: read at once and return to the fast pace. */
-    const wake = () => { movedAt = now(); void poll(); };
-    const tick = () => {
-      const at = now();
-      if (at - movedAt >= QUIET_AFTER_MS && at - readAt < QUIET_POLL_MS) return;
-      void poll();
-    };
+    const wake = () => { pace.moved(); void poll(); };
+    const tick = () => { if (pace.due()) void poll(); };
     const poll = async () => {
       if (closed || document.hidden || reading || !identity || !panel) return;
       reading = true;
-      readAt = now();
+      pace.read();
       const before = panel.requestCursor;
       try {
         const path = '/api/v1/chat/' + encodeURIComponent(name) + '/events?cursor=' + encodeURIComponent(String(panel.requestCursor));
@@ -451,7 +427,7 @@ function renderConversation(container, name) {
           // cursor may pass it, and an incomplete recovery stays visible with its own Retry.
           panel.apply(result.data);
           void refreshQuestion();
-          if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) movedAt = now();
+          if ((result.data.messages?.length ?? 0) > 0 || panel.requestCursor !== before) pace.moved();
           if (result.data.gap && !(await panel.recover())) {
             if (closed) return;
             show(chatStateNotice('unavailable', { onRetry: manual(recoverGap), compact: true, detail: message('chat.recoveryIncomplete') }));
@@ -489,9 +465,7 @@ function renderConversation(container, name) {
         // TASK-AIG-001: a first read answered `busy` reads once more after its Retry-After.
         if (result.error && result.code === 'busy' && busyRetry) {
           // TASK-AIP-005: it waits on the view's retry timer, so leaving the chat cancels it.
-          cancelRetry();
-          retryHandle = chatRetryTimer.set(() => { retryHandle = null; if (!closed) void load(false); },
-            Math.min(result.retryAfter, 10) * 1000);
+          retry.after(Math.min(result.retryAfter, 10) * 1000, () => void load(false));
           return;
         }
         if (result.error) {
