@@ -1021,7 +1021,7 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   ids; `nogg ticket chat-send` refuses images for any target but the orchestrator, a Planner or a Lead, resolves each id to a
   regular, non-symlink 0600 file directly in that directory, within the size and with the right magic
   bytes, and refuses the whole message otherwise. The digest stays the digest of the owner's own text.
-  For a `planning` or `lead` target (TASK-CAI-001) the checked image is then copied into the
+  For a `planning` or `lead` target the checked image is then copied into the
   target's own worktree, because the Console store stays unreadable for agents: the record's
   `working_dir` must be one of the paths `git worktree list --porcelain` reports and its own real path,
   else `images_not_allowed`. `.nogging` and `chat-images` beneath it are opened without following links
