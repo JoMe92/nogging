@@ -238,6 +238,68 @@ n.main()
             self.send(self.grant(ORCH, "pi", "pi-o", key="9b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"))
         self.assertEqual(caught.exception.code, "unsupported_agent")
 
+    # --- TASK-CIM-002: images -----------------------------------------------------------------
+
+    def image(self, ext="jpg", mode=0o600, data=None):
+        import os
+        import secrets
+        directory = self.home / ".nogging" / "state" / "console" / cs.IMAGES_DIR
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        image_id = secrets.token_hex(16)
+        path = directory / f"{image_id}.{ext}"
+        path.write_bytes(data if data is not None else cs.IMAGE_MAGIC[ext] + b"rest-of-image")
+        os.chmod(path, mode)
+        return image_id, str(path.resolve())
+
+    def with_images(self, doc, ids):
+        doc = dict(doc)
+        doc["params"] = {**doc["params"], "images": list(ids)}
+        return doc
+
+    def test_chat_send_delivers_the_text_followed_by_one_path_line_per_image_in_order(self):
+        self.add(ORCH, "orchestrator", "claude", "conv-o")
+        first, first_path = self.image("png")
+        second, second_path = self.image("jpg")
+        result = self.send(self.with_images(self.grant(ORCH, "claude", "conv-o", text="Schau"), [first, second]))
+        self.assertEqual((result["result"], result["images"]), ("started", 2))
+        self.assertEqual(self.delivered, [(ORCH, f"Schau\n[Bild vom Product Owner: {first_path}]\n"
+                                                 f"[Bild vom Product Owner: {second_path}]")])
+        only, only_path = self.image("jpg")
+        key = "9b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d"
+        self.send(self.with_images(self.grant(ORCH, "claude", "conv-o", text="", key=key), [only]))
+        self.assertEqual(self.delivered[-1], (ORCH, f"[Bild vom Product Owner: {only_path}]"), "an empty text sends only the line")
+        receipts = self.home / ".nogging" / "state" / "console" / "chat-sends"
+        stored = "".join(p.read_text() for p in receipts.iterdir())
+        self.assertNotIn(first, stored, "a receipt holds the count, never an id")
+        self.assertNotIn(cs.IMAGES_DIR, stored)
+
+    def test_images_for_a_lead_and_a_missing_or_symlinked_image_are_refused_and_nothing_is_delivered(self):
+        import os
+        self.add(ORCH, "orchestrator", "claude", "conv-o")
+        self.add("sf-lead-1", "lead", "claude", "conv-l")
+        good, _ = self.image("jpg")
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.send(self.with_images(self.grant("sf-lead-1", "claude", "conv-l"), [good]))
+        self.assertEqual(caught.exception.code, "images_not_allowed")
+        missing = "0" * 32
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.send(self.with_images(self.grant(ORCH, "claude", "conv-o"), [good, missing]))
+        self.assertEqual(caught.exception.code, "missing_image")
+        outside = self.home / "elsewhere.jpg"
+        outside.write_bytes(cs.IMAGE_MAGIC["jpg"] + b"x")
+        os.chmod(outside, 0o600)
+        linked = "1" * 32
+        os.symlink(outside, self.home / ".nogging" / "state" / "console" / cs.IMAGES_DIR / f"{linked}.jpg")
+        loose, _ = self.image("jpg", mode=0o644)
+        wrong, _ = self.image("png", data=cs.IMAGE_MAGIC["jpg"] + b"x")
+        for image_id in (linked, loose, wrong):
+            with self.subTest(image=image_id), self.assertRaises(grants.GateRefused) as caught:
+                self.send(self.with_images(self.grant(ORCH, "claude", "conv-o"), [image_id]))
+            self.assertEqual(caught.exception.code, "bad_image")
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.send(self.with_images(self.grant(ORCH, "claude", "conv-o", text=""), []))
+        self.assertEqual(self.delivered, [], "nothing reached the session-send path")
+
 
 if __name__ == "__main__":
     unittest.main()

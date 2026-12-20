@@ -89,10 +89,11 @@ GRANT_PARAMS = {
     # One confirmed message to the recorded orchestrator (console-chat-send-and-voice Decision 2): the
     # target, the length and SHA-256 of the text, and the Console's idempotency key. The text itself
     # arrives only on standard input (console-chat-ux TASK-CCU-001); a grant that holds it is refused.
-    "chat.send": ("session", "agent", "conversation", "length", "digest", "key"),
+    # TASK-CIM-002: `images`, the ids of up to four images the owner attached (orchestrator only).
+    "chat.send": ("session", "agent", "conversation", "length", "digest", "key", "images"),
 }
 # Fields an action may hold beside the ones GRANT_PARAMS_REQUIRED demands.
-GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
+GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",), "chat.send": ("images",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
 GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research", "chat.send")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
