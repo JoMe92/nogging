@@ -230,14 +230,14 @@ test('the upload route sits before the planner route and matches only its own pa
 
 // --- medium: a real server ---------------------------------------------------------------------
 
-async function startConsole({ decode = null, routes = [chatSendRoute, chatImagesRoute, plannerRoute], now = () => NOW } = {}) {
+async function startConsole({ decode = null, routes = [chatSendRoute, chatImagesRoute, plannerRoute], now = () => NOW, deliver = async () => ({ result: 'started' }) } = {}) {
   const where = project();
   const sends = [];
   const nogg = {
     ticket: async (verb, args, options = {}) => {
       const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[1]}.json`), 'utf8'));
       sends.push({ verb, params: grant.params, stdin: options.stdinText });
-      return { result: 'started' };
+      return deliver();
     },
   };
   const sessionCheck = {
@@ -377,4 +377,60 @@ test('no route serves an image by id, by name or by path, logged in or not', asy
       assert.ok(!body.includes(stored.subarray(0, 24)) && !(answer.headers.get('content-type') ?? '').startsWith('image/'), `GET ${p} returns no image`);
     }
   }
+});
+
+// PR #1168 review follow-ups.
+test('image ids are reserved before the send is awaited and given back when it is not delivered', async () => {
+  let open;
+  let gate = new Promise((resolve) => { open = resolve; });
+  let fail = false;
+  const where = await startConsole({ deliver: async () => {
+    await gate;
+    if (fail) throw Object.assign(new Error('the image is gone'), { code: 'missing_image' });
+    return { result: 'started' };
+  } });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const message = (key) => ({ idempotency_key: key, text: 'x', confirmed: true, agent: 'claude', conversation: 'c-1', images: [id] });
+  const K2 = '2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  const K3 = '3b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  // A send that is not delivered gives the id back.
+  fail = true;
+  const first = b.post(`/api/v1/planner/chat-send/${TARGET}`, message(KEY));
+  while (where.sends.length < 1) await new Promise((r) => setTimeout(r, 5));
+  const parallel = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(K2));
+  assert.equal(parallel.body.error.code, 'unknown_image', 'a parallel send cannot use a reserved id');
+  open();
+  assert.equal((await first).status, 409);
+  // Given back: a retry may carry it and is delivered once.
+  fail = false;
+  gate = Promise.resolve();
+  assert.equal((await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(K3))).status, 200);
+  assert.equal(where.sends.length, 2);
+});
+
+test('JPEG keeps only allow-listed markers and ends at the first EOI after the last scan; PNG IEND must be empty', () => {
+  const sof = Buffer.alloc(15);
+  sof[0] = 8; sof.writeUInt16BE(48, 1); sof.writeUInt16BE(64, 3); sof[5] = 3;
+  const sos = seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0]));
+  const input = Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xe0, Buffer.from('JFIF\0')), seg(0xe2, Buffer.from('ICC-SECRET')),
+    seg(0xee, Buffer.from('Adobe')), seg(0xdb, Buffer.alloc(65)), seg(0xc4, Buffer.alloc(20)), seg(0xdd, Buffer.from([0, 4])),
+    seg(0xf0, Buffer.from('JPGn-SECRET')), seg(0xc0, sof), sos, Buffer.from([1, 0xff, 0x00, 2, 0xff, 0xd0, 3]),
+    seg(0xc4, Buffer.alloc(20)), sos, Buffer.from([4, 5]), Buffer.from([0xff, 0xd9]), Buffer.from('AFTER-EOI'), Buffer.from([0xff, 0xd9])]);
+  const out = stripMetadata(input, 'image/jpeg');
+  for (const secret of ['ICC-SECRET', 'JPGn-SECRET', 'AFTER-EOI']) assert.ok(!out.includes(secret), secret);
+  for (const kept of ['JFIF', 'Adobe']) assert.ok(out.includes(kept), kept);
+  assert.ok(out.subarray(-4).equals(Buffer.from([4, 5, 0xff, 0xd9])), 'cut at the first EOI after the last scan');
+  assert.deepEqual(imageSize(out, 'image/jpeg'), { width: 64, height: 48 });
+  // A non-allow-listed segment between scans refuses the image.
+  const between = (marker) => Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xc0, sof), sos, Buffer.from([1, 2]),
+    seg(marker, Buffer.from('X')), sos, Buffer.from([4, 0xff, 0xd9])]);
+  assert.ok(stripMetadata(between(0xc4), 'image/jpeg'), 'a DHT between scans stays');
+  assert.equal(stripMetadata(between(0xe3), 'image/jpeg'), null);
+  // PNG: an IEND with data is malformed.
+  const ok = png();
+  const badEnd = Buffer.concat([ok.subarray(0, ok.length - 12), chunk('IEND', Buffer.from('X'))]);
+  assert.equal(stripMetadata(badEnd, 'image/png'), null);
+  assert.ok(stripMetadata(ok, 'image/png'));
 });

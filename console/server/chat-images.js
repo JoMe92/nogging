@@ -3,8 +3,8 @@
 // The browser scales and re-encodes each photo or screenshot before it leaves the phone. The server
 // trusts none of that: it checks the type by its magic bytes (whatever the `type` field says), the
 // decoded size (6 MiB), the width and height from the header (8192 px per side) and how many unsent
-// uploads the login session holds (20). It removes what metadata is left (JPEG APP1..APP15 and COM
-// segments; PNG eXIf, tEXt, zTXt, iTXt and tIME chunks) and writes the file to
+// uploads the login session holds (20). It keeps only allow-listed JPEG segments (JPEG_KEPT)
+// and PNG chunks (PNG_KEPT), so metadata such as Exif, XMP, ICC, COM, eXIf, tEXt or tIME is gone, and writes the file to
 // `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file 0600, created
 // exclusively and never through a link. The id is 128 random bits; the store keeps
 // `id -> (session hash, created, sent)` in memory, so only the uploading login session can send it.
@@ -81,6 +81,7 @@ function pngChunks(data) {
     const type = data.toString('latin1', at + 4, at + 8);
     const end = at + 12 + length;
     if (end > data.length) return null;
+    if (type === 'IEND' && length !== 0) return null;
     if (crc32(data.subarray(at + 4, end - 4)) !== data.readUInt32BE(end - 4)) return null;
     chunks.push({ type, start: at, end });
     if (type === 'IEND') return chunks;
@@ -107,31 +108,41 @@ export function imageSize(data, type) {
   return null;
 }
 
-/** The image without metadata: JPEG APP1..APP15 and COM segments, PNG eXIf/tEXt/zTXt/iTXt/tIME chunks. */
+/** JPEG markers kept: DQT, DHT, SOF0..SOF15 (not DHT C4, JPG C8, DAC CC), SOS, DRI, APP0, APP14. */
+const JPEG_KEPT = (marker) => marker === 0xdb || marker === 0xc4 || marker === 0xda || marker === 0xdd || marker === 0xe0 || marker === 0xee
+  || (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc8 && marker !== 0xcc);
+
+/**
+ * The image without metadata. JPEG: only the allow-listed segments stay; before the first scan any
+ * other segment is dropped, after it (a progressive JPEG's later tables and scans) any other segment
+ * refuses the image. The image ends at the first EOI after the last scan; nothing after it is kept.
+ * PNG: only the kept chunks (no eXIf, tEXt, zTXt, iTXt, tIME or private chunk).
+ */
 export function stripMetadata(data, type) {
   if (type === 'image/jpeg') {
     const found = jpegSegments(data);
     if (!found) return null;
     const kept = [data.subarray(0, 2)];
     for (const { marker, start, end } of found.segments) {
-      if ((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe) continue;
       if (marker === 0xda) break;
-      kept.push(data.subarray(start, end));
+      if (JPEG_KEPT(marker)) kept.push(data.subarray(start, end));
     }
-    // The scan data up to the last EOI; anything an encoder appended after it is dropped.
-    // After the first scan (a progressive JPEG has several) no APP1..APP15 or COM marker may follow:
-    // such an image is refused rather than passed on with its metadata.
-    const sos = found.segments[found.segments.length - 1];
-    for (let at = sos.end; at + 1 < data.length; at += 1) {
-      if (data[at] !== 0xff) continue;
+    // From the first SOS: entropy data (stuffed FF00, RSTn, fill bytes) and between scans only kept segments.
+    let at = found.segments[found.segments.length - 1].start;
+    const from = at;
+    for (;;) {
+      if (at + 1 >= data.length) return null; // no EOI
+      if (data[at] !== 0xff) { at += 1; continue; }
       const next = data[at + 1];
-      if ((next >= 0xe1 && next <= 0xef) || next === 0xfe) return null;
+      if (next === 0x00 || next === 0xff || (next >= 0xd0 && next <= 0xd7)) { at += next === 0xff ? 1 : 2; continue; }
+      if (next === 0xd9) { kept.push(data.subarray(from, at + 2)); return Buffer.concat(kept); }
+      if (at + 4 > data.length) return null;
+      const end = at + 2 + data.readUInt16BE(at + 2);
+      if (data.readUInt16BE(at + 2) < 2 || end > data.length) return null;
+      if (at === from && next === 0xda) { at = end; continue; } // the scan header we start at
+      if (!JPEG_KEPT(next)) return null;
+      at = end;
     }
-    const scan = data.subarray(found.scan);
-    const eoi = scan.lastIndexOf(Buffer.from([0xff, 0xd9]));
-    if (eoi < 0) return null;
-    kept.push(scan.subarray(0, eoi + 2));
-    return Buffer.concat(kept);
   }
   if (type === 'image/png') {
     const chunks = pngChunks(data);
@@ -206,7 +217,7 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       if (!stat.isFile()) continue;
       const entry = images.get(match[1]);
       // A sent image ages from its send; any other from its upload (or, unknown, its modification time).
-      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? stat.mtimeMs, aged: entry?.sentAt ?? entry?.created ?? stat.mtimeMs, sent: entry ? entry.sent : true });
+      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? stat.mtimeMs, aged: entry?.sentAt ?? entry?.created ?? stat.mtimeMs, sent: entry ? entry.sent || Boolean(entry.reserved) : true });
     }
     const removed = new Set();
     const remove = (file) => {
@@ -269,7 +280,7 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     /** Whether every id is a stored, not yet sent image of this login session. */
     owns(sessionHash, ids) {
       try { prune(); } catch { /* an id whose file is gone still fails at send time */ }
-      return ids.every((id) => images.get(id)?.sessionHash === sessionHash && !images.get(id).sent);
+      return ids.every((id) => images.get(id)?.sessionHash === sessionHash && !images.get(id).sent && !images.get(id).reserved);
     },
 
     /** The total stored bytes of these ids (for the audit). */
@@ -280,6 +291,21 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     /** A message carried these ids: they no longer count as unsent. */
     markSent(ids) {
       for (const id of ids) { const entry = images.get(id); if (entry && !entry.sent) { entry.sent = true; entry.sentAt = now(); } }
+    },
+
+    /**
+     * Reserve these ids for one send, synchronously, before anything is awaited: a second send naming
+     * them is refused while this one runs. Returns false (and reserves nothing) unless all are owned.
+     */
+    reserve(sessionHash, ids) {
+      if (!this.owns(sessionHash, ids)) return false;
+      for (const id of ids) images.get(id).reserved = true;
+      return true;
+    },
+
+    /** A send that was not delivered gives its ids back. */
+    release(ids) {
+      for (const id of ids) { const entry = images.get(id); if (entry) entry.reserved = false; }
     },
 
     unsent: unsentOf,

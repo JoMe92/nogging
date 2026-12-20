@@ -978,8 +978,11 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   the body is decoded; its body limit matches the largest image. The server decides the type by the
   magic bytes (JPEG or PNG; a differing `type` field is refused), refuses more than 6 MiB decoded, more
   than 8192 px per side and a 21st unsent upload of the login session, and stores nothing on a refusal.
-  It removes JPEG APP1 to APP15 and COM segments and PNG `eXIf`, `tEXt`, `zTXt`, `iTXt` and `tIME`
-  chunks, and writes `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file
+  It keeps only allow-listed JPEG segments (DQT, DHT, SOFn, SOS, DRI, APP0, APP14; RSTn in the scan),
+  refuses any other segment between scans and ends the file at the first EOI after the last scan; for
+  PNG it keeps only IHDR, PLTE, IDAT, IEND (which must be empty), tRNS, gAMA, sRGB and pHYs. An image
+  id is reserved for a send before it is delivered, so two parallel sends cannot carry it, and given
+  back when the send is not delivered. It and writes `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file
   0600, created exclusively, never through a link. The id is 128 random bits bound in memory to the
   uploading login session; a send naming another session's id is refused (`unknown_image`). The answer
   is the id only, never a path, and **no route reads an image back**, for anyone. The grant carries the
