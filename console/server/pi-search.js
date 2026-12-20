@@ -18,11 +18,12 @@ import { join } from 'node:path';
 import { validateQuery, ResearchRefused } from './planner/public-research.js';
 import { ensurePrivateDir } from './secret.js';
 import { hasHidden } from '../web/hidden-chars.js';
+import { SESSION_NAME } from '../web/session-name.js';
 
 export const LIMITS = Object.freeze({ requestBytes: 4096, readMs: 5_000, ttlMs: 120_000, pending: 8, perSession: 2 });
 export const SOCKET_NAME = 'pi-search.sock';
 export const PROTOCOL = 1;
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+const SESSION = SESSION_NAME;
 // The model writes this query, so nothing in it may be invisible to the owner who approves it:
 // no control, format (zero-width, bidi), private-use, surrogate or unassigned character, and no
 // whitespace but the plain space: the one Console rule (console/web/hidden-chars.js) and, on top of

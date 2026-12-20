@@ -7,6 +7,7 @@
 // no crypto, no process, and never actions.js.
 import { automationFields } from './automation-rules.js';
 import { hasHidden } from '../web/hidden-chars.js';
+import { SESSION_NAME } from '../web/session-name.js';
 import { bad, jsonObject } from './body-doc.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
@@ -41,7 +42,7 @@ export const ANSWER_SLOT = 'answer';
 /** An answer is one of the question's options or the owner's own text, at most 4 KiB (console_decision.py). */
 export const ANSWER_KINDS = Object.freeze(['option', 'free']);
 export const ANSWER_LIMITS = Object.freeze({ textBytes: 4096, options: 4 });
-export const SESSION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export { SESSION_NAME };
 export const INSTANCE_ID = /^[0-9a-f]{16}$/;
 export const OBSERVATION_ID = /^[0-9a-f]{24}$/;
 /**

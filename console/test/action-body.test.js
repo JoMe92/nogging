@@ -142,6 +142,6 @@ test('the rules live in action-body.js and actions.js re-exports the identical s
 test('action-body.js imports only the automation table, the hidden-character check and the body rule', () => {
   const source = readFileSync(new URL('../server/action-body.js', import.meta.url), 'utf8');
   const imports = [...source.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(imports, ['../web/hidden-chars.js', './automation-rules.js', './body-doc.js']);
+  assert.deepEqual(imports, ['../web/hidden-chars.js', '../web/session-name.js', './automation-rules.js', './body-doc.js']);
   assert.doesNotMatch(source, /actions\.js'|node:|process\./);
 });

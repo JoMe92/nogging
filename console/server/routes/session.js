@@ -2,7 +2,9 @@
 // preview. Writes remain named, CSRF-protected actions. A session name is checked before any process
 // starts, and the first character is never `-`, so a name cannot become a nogg option.
 
-const PATTERN = /^\/api\/v1\/sessions\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(\/output|\/question|\/intervention)?$/;
+import { SESSION_NAME_SOURCE } from '../../web/session-name.js';
+
+const PATTERN = new RegExp('^/api/v1/sessions/(' + SESSION_NAME_SOURCE + ')(/output|/question|/intervention)?$');
 /** Lines the detail view asks for (the API's own default). */
 const OUTPUT_LINES = '200';
 /** Detail reads running at once; more are told to try again, so a browser cannot fan out processes. */

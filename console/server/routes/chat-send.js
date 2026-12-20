@@ -19,7 +19,9 @@ import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { createChatSender, parseSendBody } from '../chat-send.js';
 
-const PATH = /^\/api\/v1\/planner\/chat-send\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/;
+import { SESSION_NAME_SOURCE } from '../../web/session-name.js';
+
+const PATH = new RegExp('^/api/v1/planner/chat-send/(' + SESSION_NAME_SOURCE + ')$');
 const parts = new WeakMap();
 
 /** The sender of one server (tests hand theirs in through deps). */
