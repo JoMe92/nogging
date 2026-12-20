@@ -74,6 +74,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
+                               ['scripts/lib/console_chat_paging.py', 'the chat backward reading rules'],
                                ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
                                ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
@@ -174,6 +175,14 @@ answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
                           redact=lambda v: v, scrub_secrets=lambda v: v)
 assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
 assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
+# TASK-AJW-001: the installed reader pages backwards through console_chat_paging.
+import os
+fd = os.open(path, os.O_RDONLY)
+try:
+    page, older = chat._page_before(fd, len(head), chat.claude_message, len(head) + len(reply))
+finally:
+    os.close(fd)
+assert len(page) == chat.MAX_PAGE_MESSAGES and older is not None and page[-1]["cursor"] <= len(head), (len(page), older)
 PY
 
 # TASK-AJK-001: the installed Console client reads `chat` through a reader, from packed files alone,
