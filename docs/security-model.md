@@ -1043,7 +1043,7 @@ headers and body) is byte for byte unchanged. The composer names its target ("an
 <Titel>") as text only, and the conversation switcher sheet changes only the route.
 ### The orchestrator model switch from the Console
 
-The `orchestrator.model` action (console-chat-images-and-model-switch, Decision 2)
+The `orchestrator.model` action
 changes which tier the orchestrator runs with, so it has the gates of a chat send:
 `POST /api/v1/planner/orchestrator-model` needs a valid login, the owner cookie of
 an enrolled device, the CSRF token, the Console's own Origin and `confirmed:
