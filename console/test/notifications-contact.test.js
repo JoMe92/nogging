@@ -114,6 +114,12 @@ async function signedSubject(contact) {
     const reads = () => made.calls().filter((line) => line === 'api attention').length;
     mock.timers.tick(READ_MS); // the first read only learns what already waits
     await until(() => reads() >= 1, 'the first attention read');
+    // The stub logs its call before it reads stub.json, so a logged read may not have read its
+    // answer yet: scripting the row now could let the baseline read see it, and a row in the
+    // baseline is never new. A look at the attention list waits for that first read to finish.
+    const first = await send({ port, path: '/api/v1/attention', headers: { host, cookie: cookies } });
+    assert.equal(first.status, 200, first.body);
+    assert.deepEqual(JSON.parse(first.body).data.items, [], 'the baseline read saw no row');
     made.script([ROW]);
     for (let minute = 0; minute < 3 && pushes.length === 0; minute += 1) {
       const before = reads();
