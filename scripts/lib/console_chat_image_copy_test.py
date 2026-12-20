@@ -99,6 +99,25 @@ class CopyTests(unittest.TestCase):
         self.assertTrue(other.exists(), "a file not named like an image is never touched")
         self.assertEqual(len([n for n in os.listdir(folder) if copier.COPY_NAME.fullmatch(n)]), 50)
 
+    def test_prune_makes_room_for_new_copies_and_a_failed_write_leaves_no_file(self):
+        folder = self.images_dir()
+        folder.mkdir(parents=True)
+        for index in range(50):
+            path = folder / f"{index + 1:032x}.jpg"
+            path.write_bytes(b"x")
+            os.utime(path, (NOW - DAY + index, NOW - DAY + index))
+        source = self.stored()
+        copier.copy_images(str(self.tree), [source], now=lambda: NOW)
+        self.assertEqual(len([n for n in os.listdir(folder) if copier.COPY_NAME.fullmatch(n)]), 50)
+        from unittest import mock
+        other = self.stored("b" * 32 + ".jpg")
+        with mock.patch.object(copier.os, "fsync", side_effect=OSError(28, "full")), \
+                self.assertRaises(copier.CopyRefused) as caught:
+            copier.copy_images(str(self.tree), [other], now=lambda: NOW)
+        self.assertEqual(caught.exception.code, "bad_image")
+        self.assertFalse((folder / ("b" * 32 + ".jpg")).exists(), "a half-written copy is removed")
+        self.assertEqual(copier.copy_images(str(self.tree), [other], now=lambda: NOW)[0][1], len(JPG))
+
     def test_check_worktree_takes_only_listed_unlinked_absolute_paths(self):
         listed = copier.worktree_paths(f"worktree {self.tree}\nHEAD abc\n\nworktree /else\n")
         self.assertEqual(listed, [str(self.tree), "/else"])

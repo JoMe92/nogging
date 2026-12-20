@@ -142,9 +142,24 @@ def _write_new(name: str, dir_fd: int, data: bytes) -> bool:
         while view:
             view = view[os.write(fd, view):]
         os.fsync(fd)
-    finally:
+    except OSError:
+        # A half-written file would block this name until it is pruned: it goes again.
         os.close(fd)
+        try:
+            os.unlink(name, dir_fd=dir_fd)
+        except OSError:
+            pass
+        raise _bad("an image copy cannot be written into this worktree") from None
+    os.close(fd)
     return True
+
+
+def _exists(name: str, dir_fd: int) -> bool:
+    try:
+        os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        return True
+    except FileNotFoundError:
+        return False
 
 
 def ensure_ignore(dir_fd: int) -> None:
@@ -155,9 +170,9 @@ def ensure_ignore(dir_fd: int) -> None:
         raise _bad("the image folder of this worktree has a foreign ignore file")
 
 
-def prune(dir_fd: int, now: float) -> list[str]:
-    """Remove stored-image copies older than 14 days, then the oldest beyond 50. Nothing else is
-    touched. Returns the names removed."""
+def prune(dir_fd: int, now: float, room: int = 0) -> list[str]:
+    """Remove stored-image copies older than 14 days, then the oldest until at most 50 remain, less
+    `room` for the copies about to be added. Nothing else is touched. Returns the names removed."""
     entries = []
     for name in os.listdir(dir_fd):
         if not COPY_NAME.fullmatch(name):
@@ -171,8 +186,9 @@ def prune(dir_fd: int, now: float) -> list[str]:
     entries.sort()
     keep = [item for item in entries if now - item[0] <= MAX_AGE_SECONDS]
     drop = [item for item in entries if now - item[0] > MAX_AGE_SECONDS]
-    if len(keep) > MAX_FILES:
-        drop += keep[:len(keep) - MAX_FILES]
+    limit = max(MAX_FILES - room, 0)
+    if len(keep) > limit:
+        drop += keep[:len(keep) - limit]
     removed = []
     for _, name in drop:
         try:
@@ -189,10 +205,19 @@ def copy_images(worktree: str, images: list[tuple[str, int]], *, now: Callable[[
     still hold the size checked."""
     if not images:
         return []
+    try:
+        return _copy_images(worktree, images, now)
+    except OSError:
+        # Any other OS failure (a full disk, a vanished folder) refuses too, never with a path.
+        raise _bad("an image copy cannot be written into this worktree") from None
+
+
+def _copy_images(worktree: str, images: list[tuple[str, int]], now: Callable[[], float]) -> list[tuple[str, int]]:
     dir_fd = open_image_dir(worktree)
     try:
         ensure_ignore(dir_fd)
-        prune(dir_fd, now())
+        names = {os.path.basename(source) for source, _ in images}
+        prune(dir_fd, now(), room=sum(1 for name in names if not _exists(name, dir_fd)))
         base = os.path.join(worktree, *DIR_PARTS)
         copies = []
         for source, size in images:
@@ -200,10 +225,13 @@ def copy_images(worktree: str, images: list[tuple[str, int]], *, now: Callable[[
             if not COPY_NAME.fullmatch(name):
                 raise _bad("an image of this message has no stored name")
             try:
-                fd = os.open(source, os.O_RDONLY | NOFOLLOW | CLOEXEC)
+                fd = os.open(source, os.O_RDONLY | NOFOLLOW | CLOEXEC | getattr(os, "O_NONBLOCK", 0))
             except OSError:
                 raise CopyRefused("missing_image", "an image of this message is gone; nothing was sent") from None
             try:
+                info = os.fstat(fd)
+                if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size != size:
+                    raise _bad("an image of this message changed")
                 data = _read_all(fd)
             finally:
                 os.close(fd)

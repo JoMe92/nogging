@@ -274,7 +274,7 @@ n.main()
         self.assertNotIn(first, stored, "a receipt holds the count, never an id")
         self.assertNotIn(cs.IMAGES_DIR, stored)
 
-    def test_images_for_a_lead_without_a_worktree_and_a_missing_or_symlinked_image_are_refused_and_nothing_is_delivered(self):
+    def test_images_for_a_lead_and_a_missing_or_symlinked_image_are_refused_and_nothing_is_delivered(self):
         import os
         self.add(ORCH, "orchestrator", "claude", "conv-o")
         self.add("sf-lead-1", "lead", "claude", "conv-l")
