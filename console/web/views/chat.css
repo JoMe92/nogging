@@ -97,9 +97,12 @@
 .chat-switcher-group-title { margin: var(--space-3) 0 var(--space-1); font-size: var(--type-1); color: var(--text-2); }
 .chat-switcher-entries { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .chat-switcher-entry { display: flex; align-items: center; width: 100%; min-height: var(--target); padding: var(--space-1) var(--space-2);
-  border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer;
-  overflow-wrap: anywhere; }
-.chat-switcher-entry:hover, .chat-switcher-entry[aria-current="true"] { background: var(--hover); }
+  border: 2px solid transparent; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: start;
+  cursor: pointer; overflow-wrap: anywhere; }
+.chat-switcher-entry:hover { background: var(--hover); }
+/* SPEC-muq5t: the chosen conversation is filled and bordered, not only tinted like a hover. */
+.chat-switcher-entry[aria-current="true"] { background: var(--emphasis-bg); border-color: var(--selected-border);
+  color: var(--emphasis-text); font-weight: var(--weight-bold); }
 .chat-switcher-entry:focus-visible, .chat-title:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .chat-switcher-close { min-height: var(--target); min-width: var(--target); }
 
@@ -379,6 +382,10 @@
 .chat-model-choice, .chat-model-apply, .chat-model-cancel { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
   min-height: var(--target); padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius); background: none;
   color: var(--text); font: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
-.chat-model-choice:hover, .chat-model-choice[aria-current="true"] { background: var(--hover); }
+.chat-model-choice { border: 2px solid transparent; }
+.chat-model-choice:hover { background: var(--hover); }
+/* SPEC-muq5t: the chosen model is filled and bordered, not only tinted like a hover. */
+.chat-model-choice[aria-current="true"] { background: var(--emphasis-bg); border-color: var(--selected-border);
+  color: var(--emphasis-text); font-weight: var(--weight-bold); }
 .chat-model-choice-model, .chat-model-choice-current { color: var(--text-2); font-size: var(--type-1); }
 .chat-model-apply { font-weight: 600; }

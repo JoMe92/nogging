@@ -101,3 +101,24 @@ test('Both themes and reduced motion reach every reference stylesheet rule', asy
   assert.match(css, /animation: ds-spin var\(--motion-spin\)/, 'the spinner reads the motion token, which is 0ms under reduced motion');
   assert.doesNotMatch(css, /animation:[^;]*\d+m?s/, 'no animation has a fixed duration');
 });
+
+// SPEC-muq5t: the conversation switcher, the model sheet and the phone map/list toggle show the chosen
+// option filled and bordered, not only tinted like a hover.
+test('A chosen switcher entry, model choice and phone view are filled and bordered', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const read = (file) => readFile(new URL(`../web/views/${file}`, import.meta.url), 'utf8');
+  const [chat, graph] = await Promise.all([read('chat.css'), read('graph.css')]);
+  const rule = (css, selector) => {
+    const at = css.indexOf(`${selector} {`);
+    assert.ok(at >= 0, `a rule for ${selector}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  for (const [css, selector] of [[chat, '.chat-switcher-entry[aria-current="true"]'],
+    [chat, '.chat-model-choice[aria-current="true"]'], [graph, '.graph-phone-view .ds-btn[aria-pressed="true"]']]) {
+    const body = rule(css, selector);
+    assert.match(body, /background: var\(--emphasis-bg\)/, `${selector} is filled`);
+    assert.match(body, /border-color: var\(--selected-border\)/, `${selector} is bordered`);
+  }
+  assert.match(chat, /\.chat-switcher-entry \{[^}]*border: 2px solid transparent/, 'the switcher keeps its size when chosen');
+  assert.match(chat, /\.chat-model-choice \{ border: 2px solid transparent/, 'a model choice keeps its size when chosen');
+});
