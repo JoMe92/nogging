@@ -282,12 +282,12 @@ test('an image line inside chat-images renders as Bild angehängt, a look-alike 
     ` [Bild vom Product Owner: ${inside}]`, // not exactly the line
     `Bild: [Bild vom Product Owner: ${inside}]`,
   ]) {
-    assert.deepEqual(splitImageLines(look), { text: look, images: 0 }, look);
+    assert.deepEqual(splitImageLines(look), { text: look, images: 0, ids: [] }, look);
     const plain = messageNode({ cursor: 2, sender: 'owner', text: look }, 'claude', false, {});
     assert.equal(findAll(plain, (n) => String(n.getAttribute?.('class') ?? '').includes('chat-image-chip')).length, 0, look);
   }
   // Only the owner's bubble turns the line into a chip; an agent quoting it stays text.
   const agent = messageNode({ cursor: 3, sender: 'agent', text }, 'claude', false, {});
   assert.ok(textOf(agent).includes(inside));
-  assert.deepEqual(splitImageLines(`[Bild vom Product Owner: ${inside}]`), { text: '', images: 1 });
+  assert.deepEqual(splitImageLines(`[Bild vom Product Owner: ${inside}]`), { text: '', images: 1, ids: ['0123456789abcdef0123456789abcdef'] });
 });

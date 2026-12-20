@@ -133,7 +133,7 @@ test('the installable Console adds exactly manifest-src and worker-src, both sel
 });
 
 test('an image answer replaces the page policy with the sandbox policy and is never stored (TASK-CAI-002)', async () => {
-  const { IMAGE_HEADERS } = await import('../server/routes/chat-images.js');
+  const { IMAGE_HEADERS } = await import('../server/routes/chat-image-read.js');
   const headers = responseHeaders(`/api/v1/planner/chat-images/${'a'.repeat(32)}`, IMAGE_HEADERS);
   assert.equal(headers['Content-Security-Policy'], "default-src 'none'; sandbox");
   assert.equal(headers['Cache-Control'], 'private, no-store');
