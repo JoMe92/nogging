@@ -27,6 +27,7 @@ import { cleanPrefill, ideaRequests, ideaTitle, ticketPrefill } from './new-idea
 import { DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts } from './ticket-create.js';
 import { leavePrefill } from './chat-prefill.js';
 import { composerKeeper } from './planner-resume.js';
+import { rememberStartedHere } from './chat-read-state.js';
 import { browserMedia, createDictateControl } from './chat-voice.js';
 import { plannerClient } from './planner-client.js';
 import { browserDeps, runAction } from './actions.js';
@@ -306,7 +307,10 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       const open = starting === run_ && !node.hasAttribute('hidden');
       if (ended?.state === 'cancelled') return open ? clear(status) : undefined;
       const session = ended?.state === 'done' && typeof ended.result?.session === 'string' ? ended.result.session : '';
-      if (session) startKeys.done();
+      if (session) {
+        startKeys.done();
+        rememberStartedHere(storage(), session);
+      }
       if (!open) return undefined;
       const href = session ? `#/chat/${encodeURIComponent(session)}` : '';
       if (session && ended.result.first_message === 'failed') return say(t('capture.firstFailed'), href, t('capture.openChat'));

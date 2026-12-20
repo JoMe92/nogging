@@ -119,3 +119,11 @@ export function composerKeeper(storage, draftId) {
     write(text) { try { if (text) storage?.setItem(key, text); else storage?.removeItem(key); } catch { /* full or blocked */ } },
   };
 }
+
+/**
+ * Whether a turn's result lets the composer forget its unsent text (TASK-HS3-011): only a turn the
+ * Console accepted, a repeat included. A refusal (any 4xx or 5xx) or a lost connection keeps it.
+ */
+export function clearsUnsent(result) {
+  return result?.ok === true;
+}

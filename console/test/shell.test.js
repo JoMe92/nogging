@@ -540,6 +540,47 @@ test('going offline later replaces the view; online without an outage does not r
   assert.match(textOf(root), /Keine Verbindung zur Console/);
 });
 
+// console-chat-hub-stage-3 TASK-HS3-009: a connection change never destroys a draft or a send.
+test('a draft survives offline and online: a compact line, no replaced page, no reload', () => {
+  const composer = el('textarea', null);
+  const root = el('div', null, el('p', null, 'Session alpha'), composer);
+  const on = {};
+  let reloaded = 0;
+  let draft = true;
+  const state = bindConnection({ root, env: { online: () => true, on: (type, fn) => { on[type] = fn; }, reload: () => { reloaded += 1; }, blocked: () => draft } });
+  on.offline();
+  assert.equal(state.offline(), true);
+  assert.match(textOf(root), /Session alpha/, 'the page stays');
+  assert.equal(root.children.includes(composer), true, 'the composer stays');
+  assert.equal(root.firstChild.attrs.class, 'offline-line');
+  assert.match(textOf(root.firstChild), /Keine Verbindung/);
+  on.offline();
+  assert.equal(findAll(root, (node) => node.attrs.class === 'offline-line').length, 1, 'one line only');
+  on.online();
+  assert.equal(reloaded, 0, 'the draft is not reloaded away');
+  assert.equal(find(root, (node) => node.attrs.class === 'offline-line'), null, 'the line goes');
+  assert.match(textOf(root), /Session alpha/);
+  // A sent draft leaves nothing to lose: the next outage takes the normal path.
+  draft = false;
+  on.offline();
+  assert.match(textOf(root), /Keine Verbindung zur Console/);
+  assert.doesNotMatch(textOf(root), /Session alpha/);
+  on.online();
+  assert.equal(reloaded, 1);
+});
+
+test('offline with a draft, the draft sent before online: the page then reloads', () => {
+  const root = el('div', null, el('p', null, 'x'));
+  const on = {};
+  let reloaded = 0;
+  let draft = true;
+  bindConnection({ root, env: { online: () => true, on: (type, fn) => { on[type] = fn; }, reload: () => { reloaded += 1; }, blocked: () => draft } });
+  on.offline();
+  draft = false;
+  on.online();
+  assert.equal(reloaded, 1, 'nothing to lose still reloads');
+});
+
 test('the worker is registered through a policy that accepts only /sw.js', async () => {
   const seen = [];
   let rules = null;

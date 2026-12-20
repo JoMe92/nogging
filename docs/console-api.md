@@ -241,6 +241,11 @@ and tabs), so a byte-order mark or zero-width character before `[nogg ` cannot
 make a delivery show as the owner's. The returned text is unchanged by this
 step; a row of only hidden characters yields nothing. Assistant rows are never
 reclassified.
+A session the Console started (`session.start`) also has its first owner row
+matched against the SHA-256 in that session's own start receipt under
+`<console state>/started-sessions/`, under the same fail-closed reading: an
+unreadable store, a failed first message or another session's receipt matches
+nothing, and only the first such row counts.
 Digest replay limit: a digest match is not proof of authorship. A receipt
 counts as sent from the moment the send has `started`, even if delivery is
 never established, and the match binds only session, conversation and text

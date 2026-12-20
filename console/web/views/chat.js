@@ -501,7 +501,7 @@ function renderConversation(container, name) {
             prefill: prefillFor(identity, name),
             // TASK-COS-001: bound to this session's panel, so a late answer never reaches another one.
             onPending: (sent) => own.showPending(sent),
-            onPendingSettle: (id, result) => own.settleAttempt(id, result),
+            onPendingSettle: (id, result, resend) => own.settleAttempt(id, result, resend),
             onPendingDrop: (id) => own.dropAttempt(id),
             media: browserMedia({ mediaDevices: globalThis.navigator?.mediaDevices,
               AudioContext: globalThis.AudioContext ?? globalThis.webkitAudioContext }),

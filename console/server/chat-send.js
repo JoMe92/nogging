@@ -29,11 +29,12 @@ import { IDEMPOTENCY_KEY, SESSION_NAME, sessionHash } from './actions.js';
 import { hasHidden } from '../web/hidden-chars.js';
 import { bad, jsonObject } from './body-doc.js';
 import { IMAGES_PER_MESSAGE, IMAGE_ID } from './chat-images.js';
-import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX as SHARED_COMMAND_PREFIX, textBytes } from '../web/chat-text-rules.js';
+import { CHAT_SEND_IDEMPOTENCY_MS, CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX as SHARED_COMMAND_PREFIX, textBytes } from '../web/chat-text-rules.js';
 
 export const TEXT_MAX_BYTES = CHAT_TEXT_MAX_BYTES;
 export const SEND_KEEP = 200;
-export const SEND_IDEMPOTENCY_MS = 10 * 60_000;
+// Shared with the client: its hand resend (web/chat-pending.js RESEND_UNTIL_MS) stops 2 min before this.
+export const SEND_IDEMPOTENCY_MS = CHAT_SEND_IDEMPOTENCY_MS;
 export const AGENTS = Object.freeze(['claude', 'codex']);
 /**
  * The runtimes a message may name (console-agent-chat Decision 2, TASK-CAG-002): an orchestrator is

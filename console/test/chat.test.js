@@ -4895,3 +4895,69 @@ test('TASK-HS3-003: at 10 minutes the old notice applies', async () => {
     assert.doesNotMatch(textOf(run.container), /Sitzung startet/);
   } finally { run.restore(); retries.restore(); }
 });
+
+test('TASK-HS3-008: a session started here is unread from its first reply; others keep the first-seen rule', async () => {
+  const { unreadConversations } = await import('../web/chat-unread.js');
+  const { chatSeenKey, rememberStartedHere, readStartedHere, STARTED_CAP } = await import('../web/chat-read-state.js');
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
+  const id = (session) => ({ session, agent: 'pi', role: 'planning', conversation: 'conv-' + session });
+  const mine = id('nogg-planning-console-1');
+  const foreign = id('nogg-planning-console-2');
+  assert.equal(rememberStartedHere(storage, mine.session), true);
+
+  // The reply is already there when the unread read first lists the session: it marks.
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 0, unknown: false }], storage)], [],
+    'no agent message yet, nothing to mark');
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 420, unknown: false },
+    { identity: foreign, newest: 700, unknown: false }], storage)], [mine.session]);
+  assert.equal(values.has(chatSeenKey(mine)), false, 'no baseline swallows the first reply');
+  assert.equal(values.get(chatSeenKey(foreign)), '700', 'a foreign session keeps the first-seen baseline');
+  // Once read, the stored cursor rules as for any other conversation.
+  writeChatCursor(storage, mine, 420);
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 420, unknown: false }], storage)], []);
+
+  // Storage off: nothing remembered, nothing thrown, and the first-seen rule is the fallback.
+  const off = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+  assert.equal(rememberStartedHere(off, 'x'), false);
+  assert.equal(rememberStartedHere(null, 'x'), false);
+  assert.deepEqual(readStartedHere(off), []);
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 420, unknown: false }], off)], []);
+
+  // At most 20 names, newest last; a repeat moves to the end; only names are stored.
+  for (let n = 0; n < 25; n += 1) rememberStartedHere(storage, 's' + n);
+  rememberStartedHere(storage, 's10');
+  const kept = readStartedHere(storage);
+  assert.equal(STARTED_CAP, 20);
+  assert.equal(kept.length, 20);
+  assert.equal(kept.at(-1), 's10');
+  assert.equal(kept.includes(mine.session), false, 'the oldest name drops out');
+  assert.ok(kept.every((name) => /^s\d+$/.test(name)));
+});
+
+test('TASK-HS3-010: an unverified send hands a resend that posts once with the first attempt\'s key', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let keys = 0;
+  let resend = null;
+  let answer = 'unverified';
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c-1' }, deps: {
+    randomUUID: () => `0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4${++keys}`,
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push(JSON.parse(init.body));
+      return { status: 200, json: async () => ({ result: answer }) };
+    },
+    onPending: () => 'p1',
+    onPendingSettle: (id, result, given) => { resend = given; },
+  } });
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Noch da?';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(posts.length, 1);
+  assert.equal(typeof resend, 'function', 'the unverified entry keeps a resend');
+  answer = 'queued';
+  assert.equal(await resend(), 'queued');
+  assert.equal(posts.length, 2, 'one tap, one post; nothing automatic');
+  assert.deepEqual(posts[1], posts[0], 'the same body, the first attempt\'s idempotency key included');
+  assert.equal(keys, 1, 'no new key is minted');
+});

@@ -502,3 +502,18 @@ test('only chat-send and session-start take standard input from the Console', as
   await assert.rejects(stub.nogg.ticket('session-stop', ['--grant', 'x'], { stdinText: 'x' }), { code: 'not_allowed' });
   assert.equal(stub.seen().length, 0);
 });
+
+test('TASK-HS3-010: a hand resend with the first key reaches the real route once, however often it is tapped', async () => {
+  const where = await startConsole({ result: 'queued' });
+  const b = browser(where.port);
+  const none = await enrolled(where, b);
+  // The first attempt's answer was lost on the way back; the resend repeats its exact body and key.
+  const first = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(none));
+  assert.equal(first.body.result, 'queued');
+  const resend = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(none));
+  assert.equal(resend.body.result, 'queued');
+  assert.equal(resend.body.repeat, true, 'the server answers with the first result');
+  const again = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(none));
+  assert.equal(again.body.repeat, true);
+  assert.equal(where.sends.length, 1, 'one delivery for the repeated key');
+});

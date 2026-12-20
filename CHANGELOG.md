@@ -9,6 +9,23 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.57.0] - 2026-12-20
+
+### Added
+
+- A session started from this device marks its first reply unread. (HS3-008)
+- An end-to-end test walks the + sheet start through to the new session's first reads, and the docs state the stage-3 chat hub rules. (HS3-012)
+
+### Changed
+
+- A conversation whose read failed keeps an inactive composer with the reason and the orchestrator fallback. (HS3-007)
+- Going offline keeps the page and the draft and shows a compact line. (HS3-009)
+- A refused planner-draft turn keeps the text. (HS3-011)
+
+### Security
+
+- An unconfirmed send offers one resend with the same idempotency key, from 90 s until 8 min. (HS3-010)
+
 ## [3.56.0] - 2026-12-20
 
 ### Added
