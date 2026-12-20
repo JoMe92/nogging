@@ -28,6 +28,7 @@ import diff from './diff.js';
 import build from './build.js';
 import chatSend from './chat-send.js';
 import chatVoice from './chat-voice.js';
+import orchestratorModel from './orchestrator-model.js';
 import notifications from './notifications.js';
 import planner from './planner.js';
 import plannerInterview from './planner-interview.js';
@@ -36,4 +37,4 @@ import plannerTransfer from './planner-transfer.js';
 import piSearch from './pi-search.js';
 import staticFiles from './static.js';
 
-export const ROUTES = Object.freeze([login, sessions, events, session, chat, chatUnread, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, workRecord, plan, diff, evidence, build, chatSend, chatVoice, notifications, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);
+export const ROUTES = Object.freeze([login, sessions, events, session, chat, chatUnread, routing, loops, capabilities, csrf, actions, tickets, roadmap, attention, delivery, insights, discoveries, usage, graph, release, health, ticket, workRecord, plan, diff, evidence, build, chatSend, chatVoice, orchestratorModel, notifications, planner, plannerInterview, plannerArtifacts, plannerTransfer, piSearch, staticFiles]);
