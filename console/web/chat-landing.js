@@ -8,7 +8,7 @@ import { loadGuide, localStore } from './onboarding.js';
 import { plannerClient } from './planner-client.js';
 import { choiceLabel } from './chat-switcher.js';
 import { chatUnread } from './chat-unread.js';
-import { chatStateNotice } from './chat-access.js';
+import { chatStateNotice, sessionStarting } from './chat-access.js';
 import { chatPageHash, chatReadPath } from './chat-routes.js';
 
 /** Add the five-step guide to `slot` when this project and owner have nothing yet. */
@@ -51,6 +51,9 @@ export function renderLanding(container, { toLogin, notice }) {
               const response = await fetch(chatReadPath(session.name), { headers: { Accept: 'application/json' } });
               if (response.ok && !closed) { window.location.hash = chatPageHash(session.name); return; }
               if (response.status === 401 && !closed) { loginRequired(); return; }
+              // TASK-HS3-003: a young open session without its transcript yet opens and waits there.
+              const code = response.ok ? null : (await response.json().catch(() => null))?.error?.code;
+              if (sessionStarting(code, session) && !closed) { window.location.hash = chatPageHash(session.name); return; }
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
