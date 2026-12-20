@@ -74,6 +74,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
+                               ['scripts/lib/console_chat_source.py', 'the chat transcript lookup'],
                                ['scripts/lib/console_chat_paging.py', 'the chat backward reading rules'],
                                ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
@@ -175,6 +176,10 @@ answer = chat.unread_data([record], home=home, codex_home=home / ".codex",
                           redact=lambda v: v, scrub_secrets=lambda v: v)
 assert answer["conversations"][0]["newest"] == len(head) + len(reply) and not answer["conversations"][0]["unknown"], answer
 assert answer["conversations"][0]["identity"]["conversation"] == ident, answer
+# TASK-AJZ-001: the installed reader resolves the transcript through the shipped console_chat_source.
+import console_chat_source as csrc
+assert csrc.__file__.startswith(sys.argv[1]), csrc.__file__
+assert chat._source(record, home=home, codex_home=home / ".codex")[0] == path
 # TASK-AJW-001: the installed reader pages backwards through console_chat_paging.
 import os
 fd = os.open(path, os.O_RDONLY)
