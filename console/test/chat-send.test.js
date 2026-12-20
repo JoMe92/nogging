@@ -496,8 +496,9 @@ test('a delivery that ends without an answer is unverified and is not retried', 
   assert.equal(stub.seen().length, 1, 'one attempt only');
 });
 
-test('only chat-send takes standard input from the Console', async () => {
+test('only chat-send and session-start take standard input from the Console', async () => {
   const stub = commandStub();
   await assert.rejects(stub.nogg.ticket('create', ['--grant', 'x'], { stdinText: 'x' }), { code: 'not_allowed' });
+  await assert.rejects(stub.nogg.ticket('session-stop', ['--grant', 'x'], { stdinText: 'x' }), { code: 'not_allowed' });
   assert.equal(stub.seen().length, 0);
 });

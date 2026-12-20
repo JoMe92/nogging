@@ -214,7 +214,7 @@ width.
 
 A **+** sits in the shell header at every width and in the chat header, because below 768 px a
 conversation is full screen and hides the shell header (console-chat-first-stage-2). Both open one
-sheet: a text field, the existing Dictate control where this Console offers dictation, and five
+sheet: a text field, the existing Dictate control where this Console offers dictation, and six
 outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
 
 | Outcome | What Weiter does |
@@ -224,10 +224,12 @@ outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
 | Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
 | Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
 | Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
+| Neue Sitzung starten | Agent chips (Claude, Codex, Pi; only the runtimes whose capabilities read has no error) and tier chips (routine, standard, complex; standard by default). After **one** confirmation that names agent and tier it posts `session.start`: one Planner session starts next to the orchestrator through `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text is its first message. The conversation `#/chat/<name>` then opens. A repeated tap with unchanged fields launches nothing more. |
 
-The planner outcomes need an enrolled owner device; on another device they are disabled with a link
-to Geräte, and Ticket anlegen stays available. A draft made from unchanged text is made once. The
-sheet starts, wakes, loops or dispatches nothing and adds no route: `#/planner/new`, the Board's
+The planner outcomes and Neue Sitzung starten need an enrolled owner device; on another device they
+are disabled with a link to Geräte, and Ticket anlegen stays available. A draft made from unchanged
+text is made once. Apart from that one confirmed start, the sheet starts, wakes, loops or dispatches
+nothing and adds no route: `#/planner/new`, the Board's
 "Neues Ticket" and the Ideen form stay as they are.
 
 ### Mehr
@@ -1224,7 +1226,12 @@ picking one asks for one confirmation, then switches once from an enrolled devic
 The orchestrator restarts into the same conversation, and the chat shows its usual
 "not running" state until it is back. A refusal (a turn in progress, Happier
 control, an unverified resume) is a compact notice naming the reason. Other
-conversations have no model entry. Notices that need you (login,
+conversations have no model entry. In the conversation of a Planner the Console started
+("Neue Sitzung starten", planning id `console-<8 hex>`) it also holds **Sitzung beenden**: after one
+confirmation it posts `session.stop` for the launch you saw. `nogg ticket session-stop` refuses a
+session without a start receipt, a session launched again since, and the holder of the planning
+lock (ask it to run `plan-end`, or the operator ends it). The session's worktree is kept. The
+orchestrator's and a released Lead's conversations never offer it. Notices that need you (login,
 offline, HTTPS) still appear below the header while they apply. There is no
 first/latest summary card and no repeated explanation above the messages.
 

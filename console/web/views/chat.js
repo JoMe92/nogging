@@ -31,6 +31,7 @@ import { createQuestionSlots } from '../question-card.js';
 import { readQuestion } from '../worker-answer.js';
 import { browserDeps, runAction } from '../actions.js';
 import { createModelMenu } from '../orchestrator-model.js';
+import { stopSessionButton } from '../chat-session-stop.js';
 import { chatAccessState, chatRetryable, chatStateNotice, needsHttps, rememberChatReturn } from '../chat-access.js';
 
 // TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
@@ -154,6 +155,8 @@ function renderConversation(container, name) {
     // sentence stays in the live region (`status`), announced but not shown.
     const detailsLink = el('a', { class: 'chat-details-link', href: '#/session/' + encodeURIComponent(name) }, message('chat.back'));
     const jumpSlot = el('div', { class: 'chat-jump-slot' });
+    // TASK-CIM-005: "Sitzung beenden", only for a Console-started Planner session (chat-session-stop.js).
+    const stopSlot = el('div', { class: 'chat-stop-slot' });
     const back = el('a', { class: 'chat-back', href: chatBackHref(), 'aria-label': message('chat.backLabel'), title: message('chat.backLabel') }, '←');
     const agentLabel = el('span', { class: 'chat-agent-name' }, name);
     const titleButton = el('button', { type: 'button', class: 'chat-title', 'aria-haspopup': 'dialog',
@@ -166,7 +169,7 @@ function renderConversation(container, name) {
       randomUUID: () => globalThis.crypto.randomUUID() });
     const more = el('details', { class: 'chat-more' },
       el('summary', { class: 'chat-more-toggle', 'aria-label': message('chat.more'), title: message('chat.more') }, '⋯'),
-      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink, modelMenu.node));
+      el('div', { class: 'chat-more-menu' }, jumpSlot, detailsLink, modelMenu.node, stopSlot));
     more.addEventListener?.('toggle', () => { if (more.open) void modelMenu.refresh(); });
     // Choosing an entry closes the menu again.
     more.addEventListener?.('click', (event) => { if (event?.target?.closest?.('.chat-more-menu a, .chat-more-menu button')) more.open = false; });
@@ -214,8 +217,20 @@ function renderConversation(container, name) {
     // stream); the working line only takes it when the conversation itself refreshes.
     const working = createWorkingLine();
     let sessionSeen = null;
+    let stopShown = null;
     let renameTarget = () => {};
-    const noteSession = (data) => { if (data) sessionSeen = findSession(data, name); };
+    const noteSession = (data) => {
+      if (!data) return;
+      sessionSeen = findSession(data, name);
+      const stopKey = JSON.stringify([sessionSeen?.role, sessionSeen?.planning_id, sessionSeen?.state, sessionSeen?.started_at]);
+      if (stopKey === stopShown) return;
+      stopShown = stopKey;
+      clear(stopSlot);
+      const stop = closed ? null : stopSessionButton({ name, row: sessionSeen,
+        run: (request) => runAction(request, browserDeps()),
+        onOutcome: (text) => { if (!closed) show(el('p', { class: 'chat-stop-outcome', role: 'status' }, text)); } });
+      if (stop) stopSlot.appendChild(stop);
+    };
     const showWorking = () => {
       if (closed) return;
       const choice = switcher.choices.find((item) => item.name === name);

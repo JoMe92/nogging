@@ -55,6 +55,10 @@ export {
   ANSWER_KINDS,
   ANSWER_LIMITS,
   SESSION_NAME,
+  SESSION_START_SLOT,
+  SESSION_STOP_SLOT,
+  SESSION_START_AGENTS,
+  STARTED_AT,
   INSTANCE_ID,
   ORCHESTRATOR_SLOT,
   MODEL_CHOICES,
@@ -145,8 +149,9 @@ export function launchedSessions(data) {
  * @param {{ticket: string | null, planCommit?: string | null, params?: object | null, actionId: string,
  *          sessionHash: string}} grantFields
  * @param {string[]} args the command-line arguments before `--grant`
+ * @param {{stdinText?: string | null}} [options] text for nogg's standard input, never in the grant
  */
-export async function runGranted({ nogg, stateDir, now = Date.now }, verb, grantFields, args) {
+export async function runGranted({ nogg, stateDir, now = Date.now }, verb, grantFields, args, { stdinText = null } = {}) {
   let grant;
   try {
     grant = writeGrant(stateDir, { action: `ticket.${verb}`, ...grantFields }, { now });
@@ -154,7 +159,8 @@ export async function runGranted({ nogg, stateDir, now = Date.now }, verb, grant
     return { state: 'failed', code: 'grant_unavailable', message: 'the Console could not write a grant' };
   }
   try {
-    const data = await nogg.ticket(verb, [...args, '--grant', grant]);
+    const data = stdinText === null ? await nogg.ticket(verb, [...args, '--grant', grant])
+      : await nogg.ticket(verb, [...args, '--grant', grant], { stdinText });
     return { state: 'done', code: 'ok', message: '', result: data, launched: launchedSessions(data) };
   } catch (error) {
     const code = typeof error?.code === 'string' ? error.code : 'internal';

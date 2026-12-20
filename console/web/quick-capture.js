@@ -1,6 +1,6 @@
 // The "+" sheet (console-chat-first-stage-2 TASK-CST-003, design Decision 4). A "+" in the shell
 // header and in the chat header opens this one sheet: a text field, the existing dictation where it
-// is offered, and five outcomes. Only Weiter acts:
+// is offered, and six outcomes. Only Weiter acts:
 //
 //   Idee merken                 a private draft titled with the first line; the full text waits
 //                               unsent in the draft's composer store (this browser)
@@ -9,9 +9,15 @@
 //   Mit Planer ausarbeiten      the existing new-idea path: a draft, then `#/planner/<id>`
 //   Nur fragen › Orchestrator   a prefill for the orchestrator's composer (chat-prefill.js), then `#/chat`
 //   Nur fragen › Planer         a private Pi draft (the default client) with the same line unsent
+//   Neue Sitzung starten        `session.start` on the owner's planner path (console-chat-images-and-
+//                               model-switch Decision 3, TASK-CIM-005): agent chips (only the runtimes the
+//                               capabilities read shows ready), tier chips (default standard), one
+//                               confirmation naming both; the text is the new Planner's first message.
+//                               On success the sheet opens that session's conversation.
 //
-// Security: nothing here starts, wakes, loops or dispatches an agent, and no outcome sends a chat
-// turn. A prefill only sets a field's value. The planner outcomes need an enrolled owner device; on
+// Security: exactly one outcome starts an agent — Neue Sitzung starten, after its one confirmation, with
+// one idempotency key per unchanged agent, tier and text; nothing here wakes, loops or dispatches, and
+// no other outcome sends a chat turn. A prefill only sets a field's value. The planner outcomes need an enrolled owner device; on
 // any other device they are disabled with a link to Geräte. A draft's request id and a ticket's
 // idempotency key stay the same while the text is unchanged, so a double tap or a retry makes one.
 // Every string goes in as text (dom.js).
@@ -25,6 +31,9 @@ import { browserMedia, createDictateControl } from './chat-voice.js';
 import { plannerClient } from './planner-client.js';
 import { browserDeps, runAction } from './actions.js';
 import { message as t } from './messages.js';
+import { plainText } from './ticket-format.js';
+
+const plain = (text) => (typeof text === 'string' ? plainText(text, 300) : '');
 
 /** The outcomes, in the order the sheet shows them; `planner` marks those needing an enrolled device. */
 export const OUTCOMES = Object.freeze([
@@ -33,9 +42,34 @@ export const OUTCOMES = Object.freeze([
   { id: 'plan', planner: true },
   { id: 'askOrchestrator', planner: false },
   { id: 'askPlanner', planner: true },
+  { id: 'startSession', planner: true },
 ]);
-/** The only action the sheet ever posts. */
-export const SHEET_ACTIONS = Object.freeze(['ticket.create']);
+/** The only actions the sheet ever posts. */
+export const SHEET_ACTIONS = Object.freeze(['ticket.create', 'session.start']);
+/** The runtimes a Console-started Planner may run on, and the tiers it may take. */
+export const START_AGENTS = Object.freeze(['claude', 'codex', 'pi']);
+export const START_TIERS = Object.freeze(['routine', 'standard', 'complex']);
+export const START_PATH = '/api/v1/planner/actions/session.start';
+
+/** The runtimes ready for planning, in START_AGENTS order: the capabilities' agents with no error. */
+export function readyAgents(agents) {
+  const list = Array.isArray(agents) ? agents : [];
+  const ready = new Set(list.filter((entry) => entry && typeof entry === 'object' && !entry.error && START_AGENTS.includes(entry.agent))
+    .map((entry) => entry.agent));
+  return START_AGENTS.filter((agent) => ready.has(agent));
+}
+
+/** The agents of GET /api/v1/capabilities, or none when it cannot be read. */
+export async function readCapabilities(fetcher = (url, init) => globalThis.fetch(url, init)) {
+  try {
+    const answer = await fetcher('/api/v1/capabilities', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+    if (answer.status !== 200) return [];
+    const body = await answer.json();
+    return Array.isArray(body?.data?.agents) ? body.data.agents : [];
+  } catch {
+    return [];
+  }
+}
 
 /** The research line of "Nur fragen": cleaned as a prefill is. */
 export function researchLine(text) {
@@ -79,12 +113,13 @@ export function captureButton(className) {
  */
 export function createQuickCapture({ api, run, randomUUID, storage = () => null, leave = (text) => leavePrefill(text),
   go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.(),
-  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener) }) {
+  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities() }) {
   const text = textarea({ rows: 4, name: 'capture-text' });
   const textField = field({ id: 'capture-text', label: t('capture.textLabel'), control: text });
   const status = el('p', { class: 'capture-status', role: 'status', 'aria-live': 'polite' });
   const outcomeRow = el('div', { class: 'capture-outcomes', role: 'radiogroup', 'aria-label': t('capture.outcomes') });
   const ticketRow = el('div', { class: 'capture-ticket' });
+  const startRow = el('div', { class: 'capture-start' });
   const enrolRow = el('p', { class: 'capture-enrol ds-hint' });
   const weiter = button({ label: t('capture.next'), variant: 'primary', class: 'capture-next' });
   const close = button({ label: t('capture.close'), variant: 'quiet', class: 'capture-close' });
@@ -92,14 +127,16 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const node = el('div', { class: 'capture-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'capture-title', hidden: true },
     el('div', { class: 'capture-panel' },
       el('div', { class: 'capture-head' }, el('h2', { id: 'capture-title' }, t('capture.title')), close),
-      textField, voiceSlot, outcomeRow, ticketRow, enrolRow,
+      textField, voiceSlot, outcomeRow, ticketRow, startRow, enrolRow,
       el('div', { class: 'capture-actions' }, weiter), status));
 
   const value = () => String(text.value ?? '');
   const ideas = ideaRequests(randomUUID);
   const asks = ideaRequests(randomUUID);
   const keys = createKeys(randomUUID);
-  const state = { outcome: 'idea', type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null };
+  const startKeys = createKeys(randomUUID);
+  const state = { outcome: 'idea', type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null,
+    agents: [], agent: null, tier: 'standard' };
 
   const choice = (label, pressed, cls, onClick, disabled = false, extra = {}) => {
     const b = el('button', { type: 'button', class: `ds-btn ds-btn-secondary ${cls}`, role: 'radio', 'aria-checked': String(pressed), ...extra }, label);
@@ -121,6 +158,19 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       ticketRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.priority') },
         ...PRIORITIES.map((p) => choice(p.label, state.priority === p.value, 'capture-priority', () => { state.priority = p.value; paint(); }))));
     }
+    clear(startRow);
+    if (state.outcome === 'startSession') {
+      if (state.agents.length) {
+        startRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.startAgent') },
+          ...state.agents.map((agent) => choice(t(`capture.agent.${agent}`), state.agent === agent, 'capture-agent',
+            () => { state.agent = agent; paint(); }, false, { 'data-agent': agent }))));
+      } else {
+        startRow.append(el('p', { class: 'capture-no-agent ds-hint' }, t('capture.noReadyAgent')));
+      }
+      startRow.append(el('div', { class: 'capture-chips', role: 'radiogroup', 'aria-label': t('capture.startTier') },
+        ...START_TIERS.map((tier) => choice(t(`capture.tier.${tier}`), state.tier === tier, 'capture-tier',
+          () => { state.tier = tier; paint(); }, false, { 'data-tier': tier }))));
+    }
     clear(enrolRow);
     if (state.enrolled === false) {
       enrolRow.append(t('capture.enrolFirst'), ' ', el('a', { class: 'capture-devices', href: '#/devices' }, t('nav.devices')));
@@ -129,6 +179,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const ticketValues = () => ({ ...ticketPrefill(value()), type: state.type, priority: state.priority });
   const ready = () => {
     if (!value().trim() || state.busy || !outcomeAllowed(state.outcome, state.enrolled)) return false;
+    if (state.outcome === 'startSession') return Boolean(state.agent) && state.agents.includes(state.agent);
     return state.outcome === 'ticket' ? formFacts(ticketValues()).ready : Boolean(ideaTitle(value()));
   };
   const paint = () => {
@@ -188,6 +239,22 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       hide();
       go(draftHref(r.body.draft.id));
     },
+    async startSession(value) {
+      const fields = { agent: state.agent, tier: state.tier, text: value, confirmed: true };
+      const agent = t(`capture.agent.${state.agent}`);
+      const tier = t(`capture.tier.${state.tier}`);
+      const ended = await run({ name: 'session.start', path: START_PATH, fields, key: startKeys.keyFor(fields), confirm: true,
+        title: t('capture.startTitle'), lines: [t('capture.startConfirm', { agent, tier })], ask: t('capture.startAsk') });
+      if (ended?.state === 'cancelled') return undefined;
+      const session = ended?.state === 'done' && typeof ended.result?.session === 'string' ? ended.result.session : '';
+      if (session) {
+        startKeys.done();
+        hide();
+        return go(`#/chat/${encodeURIComponent(session)}`);
+      }
+      if (ended?.state === 'done') return say(t('capture.startDone'));
+      return say(t('capture.startRefused', { reason: plain(ended?.message) || ended?.code || t('capture.failed') }));
+    },
   };
   weiter.addEventListener('click', async () => {
     if (!ready()) return;
@@ -225,6 +292,13 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       state.enrolled = false;
     }
     if (!outcomeAllowed(state.outcome, state.enrolled)) state.outcome = 'ticket';
+    paint();
+    if (!state.enrolled) return;
+    // The runtimes ready for planning, read once each time the sheet opens.
+    let agents = [];
+    try { agents = readyAgents(await capabilities()); } catch { agents = []; }
+    state.agents = agents;
+    if (!agents.includes(state.agent)) state.agent = agents[0] ?? null;
     paint();
   }
 

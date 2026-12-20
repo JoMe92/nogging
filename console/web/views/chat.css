@@ -226,6 +226,10 @@
   min-width: 12rem; max-width: min(22rem, calc(100vw - 2 * var(--space-3))); padding: var(--space-2); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--elevation-1); }
 /* SPEC-nvcvi: every header control and the jump controls are --target (44 px) touch targets. */
 .chat-details-link { display: inline-flex; align-items: center; flex: 0 0 auto; min-height: var(--target); min-width: var(--target); font-size: var(--type-1); white-space: nowrap; }
+/* TASK-CIM-005: Sitzung beenden, only for a Console-started Planner session. */
+.chat-stop-slot:empty { display: none; }
+.chat-stop-session { display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); font: inherit;
+  font-size: var(--type-1); color: var(--danger-text); background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
 .chat-view .chat-status { min-width: 0; min-height: 0; margin: 0; font-size: var(--type-1); line-height: 1.2; }
 .chat-reply-row .chat-reply-target { flex: 0 1 auto; min-width: 0; max-width: 40%; align-self: center; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-1); color: var(--text-2); }

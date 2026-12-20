@@ -4583,3 +4583,32 @@ test('TASK-CIM-004: a switch that leaves the orchestrator stopped warns and name
   assert.match(textOf(notice), new RegExp(message('chat.model.notRunning')));
   assert.match(textOf(notice), /\.\/scripts\/nogg orchestrator run/);
 });
+
+// TASK-CIM-005 (console-chat-images-and-model-switch Decision 3): the ⋯ menu offers Sitzung beenden
+// only for a Planner session the Console started; never for the orchestrator or a Lead.
+test('Sitzung beenden appears only for a Console-started session', async () => {
+  const { consoleStarted, stopSessionButton, STOP_PATH } = await import('../web/chat-session-stop.js');
+  const row = { name: 'nogg-planning-console-0a1b2c3d', role: 'planning', planning_id: 'console-0a1b2c3d', state: 'running',
+    started_at: '2026-12-20T11:59:00Z' };
+  assert.equal(consoleStarted(row), true);
+  for (const other of [null, { ...row, role: 'orchestrator' }, { ...row, role: 'lead', bead_id: 'SPEC-a' },
+    { ...row, planning_id: 'my-plan' }, { ...row, planning_id: 'console-0A1B2C3D' }, { ...row, planning_id: 'console-0a1b2c3' },
+    { ...row, state: 'ended' }, { ...row, started_at: undefined }]) {
+    assert.equal(consoleStarted(other), false, JSON.stringify(other));
+    assert.equal(stopSessionButton({ name: row.name, row: other, run: async () => assert.fail('never'), onOutcome: () => {} }), null);
+  }
+  const runs = [];
+  const said = [];
+  const button = stopSessionButton({ name: row.name, row, onOutcome: (text) => said.push(text),
+    run: async (request) => { runs.push(request); return { state: 'refused', code: 'stale', message: 'the session was restarted' }; } });
+  assert.equal(textOf(button), 'Sitzung beenden');
+  for (const listener of button.listeners.click ?? []) await listener({});
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].name, 'session.stop');
+  assert.equal(runs[0].path, STOP_PATH);
+  assert.equal(runs[0].confirm, true);
+  assert.deepEqual(runs[0].fields, { session: row.name, instance: row.started_at, confirmed: true });
+  assert.deepEqual(said, ['Die Sitzung wurde nicht beendet: the session was restarted']);
+  const { parseActionBody } = await import('../server/actions.js');
+  assert.equal(parseActionBody(JSON.stringify({ ...runs[0].fields, idempotency_key: '0123abcd-0123-4abc-8def-0123456789ab' }), 'session.stop').ok, true);
+});

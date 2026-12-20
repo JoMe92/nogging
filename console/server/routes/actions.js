@@ -24,6 +24,11 @@ import { queueHandler } from '../actions/queue.js';
 import { automationHandler } from '../actions/automation.js';
 import { answerHandler } from '../actions/answer.js';
 import { interveneHandler } from '../actions/intervene.js';
+import { sessionStartHandler } from '../actions/session-start.js';
+import { sessionStopHandler } from '../actions/session-stop.js';
+
+/** The actions only an enrolled device posts, on its planner path (routes/session-control.js). */
+export const OWNER_ACTIONS = Object.freeze(['session.start', 'session.stop']);
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
@@ -61,6 +66,8 @@ export function actionsFor(deps) {
     handlers.set('ticket.automation', automationHandler({ nogg: deps.nogg, stateDir: deps.stateDir, refreshRoadmap }));
     handlers.set('ticket.answer', answerHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     handlers.set('session.intervene', interveneHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('session.start', sessionStartHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
+    handlers.set('session.stop', sessionStopHandler({ nogg: deps.nogg, stateDir: deps.stateDir }));
     runners.set(deps, createActions({
       handlers,
       audit: stateAudit(deps.stateDir),
@@ -108,6 +115,10 @@ export default {
     }
     if (!name) {
       ctx.sendJson(405, { error: { code: 'method_not_allowed', message: 'an action is started by its name' } }, { Allow: 'GET, HEAD' });
+      return;
+    }
+    if (OWNER_ACTIONS.includes(name)) {
+      ctx.sendJson(403, { error: { code: 'owner_route', message: 'this action is posted from an enrolled device\'s planner path' } });
       return;
     }
     if (!csrfMatches(secretsFor(ctx.deps)?.current() ?? null, ctx.session?.id, ctx.req.headers[CSRF_HEADER])) {

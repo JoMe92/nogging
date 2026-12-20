@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { OUTCOMES, SHEET_ACTIONS, createQuickCapture, outcomeAllowed, researchLine, restWaits } from '../web/quick-capture.js';
+import { OUTCOMES, SHEET_ACTIONS, createQuickCapture, outcomeAllowed, readyAgents, researchLine, restWaits } from '../web/quick-capture.js';
 import { PREFILL_KEY, takePrefill } from '../web/chat-prefill.js';
 import { parseActionBody } from '../server/actions.js';
 
@@ -13,8 +13,9 @@ const memoryStore = () => {
 };
 
 /** A sheet with recorded effects: draft creates, actions, navigations and the stored text. */
-function sheetOf({ enrolled = true } = {}) {
-  const calls = { creates: [], runs: [], went: [], fetches: [] };
+const READY = [{ agent: 'claude', error: null }, { agent: 'codex', error: null }, { agent: 'pi', error: null }];
+function sheetOf({ enrolled = true, agents = READY, ended = { state: 'done', result: { ticket: 'SPEC-n1' } } } = {}) {
+  const calls = { creates: [], runs: [], went: [], fetches: [], capabilities: 0 };
   const store = memoryStore();
   const drafts = new Map();
   let n = 0;
@@ -28,7 +29,8 @@ function sheetOf({ enrolled = true } = {}) {
         return { ok: true, body: { draft: { id: drafts.get(requestId) } } };
       },
     },
-    run: async (request) => { calls.runs.push(request); return { state: 'done', result: { ticket: 'SPEC-n1' } }; },
+    run: async (request) => { calls.runs.push(request); return typeof ended === 'function' ? ended(request) : ended; },
+    capabilities: async () => { calls.capabilities += 1; return agents; },
     randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
     storage: () => store,
     leave: (text) => { store.setItem(PREFILL_KEY, JSON.stringify({ text, at: Date.now() })); return text; },
@@ -46,12 +48,12 @@ const type = (sheet, value) => {
 const outcome = (sheet, id) => find(sheet.node, (n) => n.getAttribute('data-outcome') === id);
 const weiter = (sheet) => find(sheet.node, (n) => hasClass(n, 'capture-next'));
 
-test('the sheet offers the five outcomes and one Weiter, and research lines are cleaned', async () => {
+test('the sheet offers the six outcomes and one Weiter, and research lines are cleaned', async () => {
   const { sheet } = sheetOf();
   await sheet.open();
   assert.equal(sheet.node.hasAttribute('hidden'), false);
-  assert.deepEqual(OUTCOMES.map((o) => o.id), ['idea', 'ticket', 'plan', 'askOrchestrator', 'askPlanner']);
-  assert.match(textOf(sheet.node), /Idee merken.*Ticket anlegen.*Mit Planer ausarbeiten.*Nur fragen › Orchestrator.*Nur fragen › Planer \(privat\)/);
+  assert.deepEqual(OUTCOMES.map((o) => o.id), ['idea', 'ticket', 'plan', 'askOrchestrator', 'askPlanner', 'startSession']);
+  assert.match(textOf(sheet.node), /Idee merken.*Ticket anlegen.*Mit Planer ausarbeiten.*Nur fragen › Orchestrator.*Nur fragen › Planer \(privat\).*Neue Sitzung starten/);
   assert.equal(researchLine('  Warum ist CI rot?\u200b '), 'Nur recherchieren, nichts ändern: Warum ist CI rot?');
   assert.equal(restWaits('eine Zeile'), false);
   assert.equal(restWaits('Titel\nmehr Text'), true);
@@ -77,7 +79,7 @@ test('a double tap on Ticket anlegen posts ticket.create twice with one idempote
   type(sheet, 'Login bricht ab\nanders');
   await tap(weiter(sheet));
   assert.notEqual(calls.runs[2].key, calls.runs[0].key, 'changed fields take a new key');
-  assert.deepEqual([...new Set(calls.runs.map((r) => r.name))], SHEET_ACTIONS);
+  assert.deepEqual([...new Set(calls.runs.map((r) => r.name))], ['ticket.create']);
 });
 
 test('Nur fragen › Orchestrator sets the composer value and makes no chat-send request', async () => {
@@ -119,7 +121,7 @@ test('Idee merken and Nur fragen › Planer create one draft per unchanged text 
 test('planner outcomes are disabled with a Geräte link on a device that is not enrolled', async () => {
   const { sheet, calls } = sheetOf({ enrolled: false });
   await sheet.open();
-  for (const id of ['idea', 'plan', 'askPlanner']) {
+  for (const id of ['idea', 'plan', 'askPlanner', 'startSession']) {
     assert.equal(outcome(sheet, id).hasAttribute('disabled'), true, id);
     assert.equal(outcomeAllowed(id, false), false);
   }
@@ -134,15 +136,74 @@ test('planner outcomes are disabled with a Geräte link on a device that is not 
   assert.deepEqual(calls.creates, []);
 });
 
-test('the sheet offers no start, wake, loop or dispatch control', async () => {
+// TASK-CIM-005 (Decision 3): exactly one outcome starts an agent, Neue Sitzung starten; nothing wakes,
+// loops or dispatches, and no other control names a start or a session.
+test('the sheet offers one start outcome and no wake, loop or dispatch control', async () => {
   const { sheet } = sheetOf();
   await sheet.open();
   type(sheet, 'x');
   await tap(outcome(sheet, 'ticket'));
-  const controls = findAll(sheet.node, (n) => n.tag === 'button' || n.tag === 'a');
+  const controls = findAll(sheet.node, (n) => (n.tag === 'button' || n.tag === 'a') && n.getAttribute('data-outcome') !== 'startSession');
   const text = controls.map((n) => `${textOf(n)} ${n.getAttribute('data-action') ?? ''} ${n.getAttribute('href') ?? ''}`).join('|');
   assert.doesNotMatch(text, /start|wake|weck|loop|schleife|dispatch|verteil|session/i);
-  assert.deepEqual(SHEET_ACTIONS, ['ticket.create']);
+  assert.doesNotMatch(textOf(sheet.node), /wake|weck|loop|schleife|dispatch|verteil/i);
+  assert.deepEqual(SHEET_ACTIONS, ['ticket.create', 'session.start']);
+});
+
+test('the sheet offers the outcome only on an enrolled device, shows only ready runtimes, and posts once after the confirmation', async () => {
+  assert.deepEqual(readyAgents([{ agent: 'agy', error: null }, { agent: 'pi', error: null }, { agent: 'claude', error: 'no binary' },
+    { agent: 'codex' }, null, 'x']), ['codex', 'pi']);
+  const off = sheetOf({ enrolled: false });
+  await off.sheet.open();
+  assert.equal(outcome(off.sheet, 'startSession').hasAttribute('disabled'), true);
+  assert.equal(off.calls.capabilities, 0, 'no capabilities read on a device that is not enrolled');
+
+  const { sheet, calls } = sheetOf({ agents: [{ agent: 'claude', error: 'not installed' }, { agent: 'codex', error: null },
+    { agent: 'pi', error: null }, { agent: 'agy', error: null }],
+  ended: (request) => ({ state: 'done', result: { session: 'nogg-planning-console-0a1b2c3d', planning_id: 'console-0a1b2c3d' }, request }) });
+  await sheet.open();
+  assert.equal(calls.capabilities, 1, 'one capabilities read per opening');
+  await tap(outcome(sheet, 'startSession'));
+  const agents = findAll(sheet.node, (n) => hasClass(n, 'capture-agent')).map((n) => n.getAttribute('data-agent'));
+  assert.deepEqual(agents, ['codex', 'pi'], 'only ready runtimes');
+  assert.equal(find(sheet.node, (n) => hasClass(n, 'capture-agent') && n.getAttribute('aria-checked') === 'true').getAttribute('data-agent'), 'codex');
+  assert.equal(find(sheet.node, (n) => hasClass(n, 'capture-tier') && n.getAttribute('aria-checked') === 'true').getAttribute('data-tier'), 'standard');
+  assert.equal(weiter(sheet).hasAttribute('disabled'), true, 'no text, no start');
+  type(sheet, 'Wie bauen wir den Export?');
+  await tap(find(sheet.node, (n) => n.getAttribute('data-agent') === 'pi'));
+  await tap(find(sheet.node, (n) => n.getAttribute('data-tier') === 'complex'));
+  assert.equal(weiter(sheet).hasAttribute('disabled'), false);
+  await tap(weiter(sheet));
+  assert.equal(calls.runs.length, 1, 'one post');
+  const [run] = calls.runs;
+  assert.equal(run.name, 'session.start');
+  assert.equal(run.path, '/api/v1/planner/actions/session.start');
+  assert.equal(run.confirm, true, 'exactly one confirmation');
+  assert.deepEqual(run.fields, { agent: 'pi', tier: 'complex', text: 'Wie bauen wir den Export?', confirmed: true });
+  assert.match(run.lines.join(' '), /Planer-Sitzung auf Pi mit Stufe complex starten\?/);
+  assert.equal(parseActionBody(JSON.stringify({ ...run.fields, idempotency_key: run.key }), 'session.start').ok, true);
+  assert.deepEqual(calls.went, ['#/chat/nogg-planning-console-0a1b2c3d'], 'the new conversation opens');
+  assert.equal(sheet.node.hasAttribute('hidden'), true);
+});
+
+test('a refused start says why, keeps the sheet, and a retry of the same text reuses its key', async () => {
+  const { sheet, calls } = sheetOf({ ended: { state: 'refused', code: 'cap_reached', message: 'two Console sessions run already' } });
+  await sheet.open();
+  await tap(outcome(sheet, 'startSession'));
+  type(sheet, 'Eine Frage');
+  await tap(weiter(sheet));
+  await tap(weiter(sheet));
+  assert.equal(calls.runs.length, 2);
+  assert.equal(calls.runs[0].key, calls.runs[1].key, 'one key per unchanged agent, tier and text');
+  assert.match(textOf(sheet.node), /Es wurde keine Sitzung gestartet: two Console sessions run already/);
+  assert.equal(sheet.node.hasAttribute('hidden'), false);
+  assert.deepEqual(calls.went, []);
+  const none = sheetOf({ agents: [] });
+  await none.sheet.open();
+  await tap(outcome(none.sheet, 'startSession'));
+  type(none.sheet, 'x');
+  assert.equal(weiter(none.sheet).hasAttribute('disabled'), true, 'no ready runtime, no start');
+  assert.match(textOf(none.sheet.node), /keine Laufzeit/);
 });
 
 // SPEC-f5dam: an open sheet covered the chat's composer on the phone after "Idee merken", and Back
