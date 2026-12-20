@@ -211,7 +211,7 @@ module.exports = {
     // build step, unused until someone runs `nogg console`. Its fonts and logo are copies.
     // The whole directory ships, so server modules such as event-lines.js and capped-run.js
     // (the shared capped runner, TASK-AJR-001) and action-body.js (the action body rules,
-    // TASK-AJS-001) need no own entry.
+    // TASK-AJS-001) and nogg-planner.js (the planner calls, TASK-AJT-001) need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
     // the Codex launch specs (<level>.codex.toml); the whole directory rides
