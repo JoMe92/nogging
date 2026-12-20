@@ -29,7 +29,9 @@ export { API_VERSION, NoggError, unwrap, versionMismatch };
 export const COMMAND_WORDS = Object.freeze(['api', 'ticket', 'planner']);
 /** Read-only API calls the Console may start; every verb has a matching `scripts/nogg` allow-list. */
 export const API_VERBS = Object.freeze(['version', 'caller', 'sessions', 'watch', 'session', 'output', 'routing', 'capabilities', 'tickets', 'ticket', 'roadmap', 'evidence', 'attention', 'delivery', 'discoveries', 'usage', 'insights', 'work-record', 'intervention', 'loops', 'release', 'graph', 'health', 'question', 'chat', 'chat-unread', 'plan', 'diff', 'orchestrator-model']);
-export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation', 'chat-send', 'orchestrator-model']);
+/** The verbs that take text on standard input: a chat message and a Console-started session's first message. */
+export const STDIN_VERBS = Object.freeze(['chat-send', 'session-start']);
+export const TICKET_VERBS = Object.freeze(['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation', 'chat-send', 'orchestrator-model', 'session-start', 'session-stop']);
 export const PLANNER_VERBS = Object.freeze(['capabilities', 'turn', 'source', 'web-search']);
 
 // The planning chat's limits live in nogg-planner.js (architecture-improvements-40); re-exported here.
@@ -168,8 +170,8 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
    * carries the verb's error code (`not_allowed`, `bad_grant`, ...) or one of the client's own.
    * @param {'plan' | 'release' | 'create' | 'move' | 'order' | 'accept' | 'reject' | 'rework' | 'settings' | 'roadmap' | 'queue' | 'answer' | 'intervene' | 'transfer' | 'automation'} verb
    * @param {string[]} args
-   * @param {{stdinText?: string}} [options] text for the child's standard input; only `chat-send`
-   *   takes one (console-chat-ux TASK-CCU-001), so a message never lands in a file, argument or
+   * @param {{stdinText?: string}} [options] text for the child's standard input; only `chat-send` and
+   *   `session-start` take one (console-chat-ux TASK-CCU-001), so a message never lands in a file, argument or
    *   environment variable.
    * @returns {Promise<unknown>}
    */
@@ -177,7 +179,7 @@ export function createNoggClient({ root, nogg = join(root, 'scripts', 'nogg'), e
     if (!TICKET_VERBS.includes(verb)) {
       return Promise.reject(new NoggError('not_allowed', `the Console does not run nogg ticket ${verb}`));
     }
-    if (stdinText !== null && (verb !== 'chat-send' || typeof stdinText !== 'string')) {
+    if (stdinText !== null && (!STDIN_VERBS.includes(verb) || typeof stdinText !== 'string')) {
       return Promise.reject(new NoggError('not_allowed', `nogg ticket ${verb} takes no standard input from the Console`));
     }
     return run('ticket', verb, args, { anyVersion: false, inheritStdin: false, ...settings, ...TICKET_LIMITS, ...ticketLimits,

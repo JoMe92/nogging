@@ -44,7 +44,7 @@ test('Only three command words are started', async () => {
   // reader (TASK-NCW-010); nothing else.
   assert.deepEqual([...PLANNER_VERBS], ['capabilities', 'turn', 'source', 'web-search']);
   // Each console-board-actions task adds its own verbs; `link` is never among them.
-  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation', 'chat-send', 'orchestrator-model']);
+  assert.deepEqual([...TICKET_VERBS], ['plan', 'release', 'create', 'move', 'order', 'accept', 'reject', 'rework', 'settings', 'roadmap', 'queue', 'answer', 'intervene', 'transfer', 'automation', 'chat-send', 'orchestrator-model', 'session-start', 'session-stop']);
   assert.ok(!TICKET_VERBS.includes('link'));
   // `roadmap` is a ticket verb only, never a command word of its own (`nogg roadmap conflict` stays a terminal act).
   assert.ok(!COMMAND_WORDS.includes('roadmap'));
@@ -170,7 +170,7 @@ test('the local fonts and logo are copies of the docs assets', () => {
 
 test('every route has its own handler file, and unbuilt ones answer 501', async () => {
   const { ROUTES } = await import('../server/routes/index.js');
-  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'chat-unread', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'plan', 'diff', 'evidence', 'build', 'chat-send', 'chat-images', 'chat-voice', 'orchestrator-model', 'notifications', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
+  assert.deepEqual(ROUTES.map((route) => route.name), ['login', 'sessions', 'events', 'session', 'chat', 'chat-unread', 'routing', 'loops', 'capabilities', 'csrf', 'actions', 'tickets', 'roadmap', 'attention', 'delivery', 'insights', 'discoveries', 'usage', 'graph', 'release', 'health', 'ticket', 'work-record', 'plan', 'diff', 'evidence', 'build', 'chat-send', 'session-control', 'chat-images', 'chat-voice', 'orchestrator-model', 'notifications', 'planner', 'planner-interview', 'planner-artifacts', 'planner-transfer', 'pi-search', 'static']);
   for (const route of ROUTES) {
     assert.ok(existsSync(join(CONSOLE_DIR, 'server', 'routes', `${route.name}.js`)), route.name);
     assert.equal(typeof route.match, 'function');

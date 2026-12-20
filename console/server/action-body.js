@@ -9,6 +9,7 @@ import { automationFields } from './automation-rules.js';
 import { hasHidden } from '../web/hidden-chars.js';
 import { SESSION_NAME } from '../web/session-name.js';
 import { bad, jsonObject } from './body-doc.js';
+import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX, textBytes } from '../web/chat-text-rules.js';
 
 export const ACTION_NAME = /^[a-z]+(?:\.[a-z]+)+$/;
 export const ACTION_ID = /^[0-9a-f]{32}$/;
@@ -43,6 +44,13 @@ export const ANSWER_SLOT = 'answer';
 export const ANSWER_KINDS = Object.freeze(['option', 'free']);
 export const ANSWER_LIMITS = Object.freeze({ textBytes: 4096, options: 4 });
 export { SESSION_NAME };
+/** The slots of a Console-started Planner session's start and stop (console-chat-images-and-model-switch Decision 3). */
+export const SESSION_START_SLOT = 'session-start';
+export const SESSION_STOP_SLOT = 'session-stop';
+/** The runtimes a Console-started Planner session may run on. */
+export const SESSION_START_AGENTS = Object.freeze(['claude', 'codex', 'pi']);
+/** A session row's `started_at`, the instance the owner saw. */
+export const STARTED_AT = /^[0-9T:.+\-Z]{1,50}$/;
 export const INSTANCE_ID = /^[0-9a-f]{16}$/;
 /** The per-ticket key of an orchestrator model switch (console-chat-images-and-model-switch Decision 2). */
 export const ORCHESTRATOR_SLOT = 'orchestrator';
@@ -209,6 +217,31 @@ export const BODY_RULES = Object.freeze({
     required: ['choice', 'confirmed'],
     fields: {
       choice: (v) => MODEL_CHOICES.includes(v),
+      confirmed: (v) => v === true,
+    },
+  },
+  // A new Planner session next to the orchestrator: the runtime, the tier and the first message. The
+  // text travels to nogg on standard input only; the grant holds its length and digest.
+  'session.start': {
+    ticket: false,
+    slot: SESSION_START_SLOT,
+    required: ['agent', 'tier', 'text', 'confirmed'],
+    fields: {
+      agent: (v) => SESSION_START_AGENTS.includes(v),
+      tier: (v) => SETTINGS_TIERS.includes(v),
+      text: (v) => typeof v === 'string' && v.trim() !== '' && textBytes(v) <= CHAT_TEXT_MAX_BYTES
+        && !NOTE_HIDDEN(v) && !COMMAND_PREFIX.test(v),
+      confirmed: (v) => v === true,
+    },
+  },
+  // Stop one Console-started session at the launch the owner saw; nogg keeps its worktree.
+  'session.stop': {
+    ticket: false,
+    slot: SESSION_STOP_SLOT,
+    required: ['session', 'instance', 'confirmed'],
+    fields: {
+      session: (v) => typeof v === 'string' && SESSION_NAME.test(v),
+      instance: (v) => typeof v === 'string' && STARTED_AT.test(v),
       confirmed: (v) => v === true,
     },
   },

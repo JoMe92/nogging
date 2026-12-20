@@ -131,9 +131,9 @@ test('parseActionBody keeps every pinned rule, refusal and limit', () => {
 
 test('the rules live in action-body.js and actions.js re-exports the identical surface', () => {
   for (const [name, value] of Object.entries(body)) assert.equal(actions[name], value, name);
-  assert.equal(Object.keys(body).length, 36);
-  assert.equal(Object.keys(actions).length, 44);
-  assert.equal(Object.keys(body.BODY_RULES).length, 15);
+  assert.equal(Object.keys(body).length, 38);
+  assert.equal(Object.keys(actions).length, 46);
+  assert.equal(Object.keys(body.BODY_RULES).length, 17);
   for (const [name, input, expected] of CASES) {
     assert.deepEqual(body.parseActionBody(Buffer.from(expand(input)), name), JSON.parse(expand(JSON.stringify(expected))));
   }
@@ -142,6 +142,33 @@ test('the rules live in action-body.js and actions.js re-exports the identical s
 test('action-body.js imports only the automation table, the hidden-character check and the body rule', () => {
   const source = readFileSync(new URL('../server/action-body.js', import.meta.url), 'utf8');
   const imports = [...source.matchAll(/^import .* from '([^']+)';$/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(imports, ['../web/hidden-chars.js', '../web/session-name.js', './automation-rules.js', './body-doc.js']);
+  assert.deepEqual(imports, ['../web/chat-text-rules.js', '../web/hidden-chars.js', '../web/session-name.js', './automation-rules.js', './body-doc.js']);
   assert.doesNotMatch(source, /actions\.js'|node:|process\./);
+});
+
+// TASK-CIM-005: a Console-started Planner session's start and stop, posted on the owner's planner path.
+test('session.start and session.stop take only their confirmed, bounded fields', () => {
+  const KEY = '0123abcd-0123-4abc-8def-0123456789ab';
+  const start = (over) => parseActionBody(Buffer.from(JSON.stringify({ idempotency_key: KEY, agent: 'pi', tier: 'standard',
+    text: 'Eine Idee', confirmed: true, ...over })), 'session.start');
+  const ok = start({});
+  assert.equal(ok.ok, true);
+  assert.equal(ok.ticket, 'session-start', 'one start at a time');
+  assert.deepEqual(ok.params, { agent: 'pi', tier: 'standard', text: 'Eine Idee', confirmed: true });
+  assert.equal(start({ text: 'a\nb\tc' }).ok, true);
+  assert.equal(start({ text: 'ä'.repeat(2048) }).ok, true);
+  for (const over of [{ agent: 'agy' }, { tier: 'max' }, { confirmed: false }, { confirmed: 'true' }, { text: ' \n ' },
+    { text: 'ä'.repeat(2049) }, { text: 'a\u202eb' }, { text: '/clear' }, { text: ' !ls' }, { full_access: true },
+    { ticket: 'SPEC-abc' }]) {
+    assert.equal(start(over).ok, false, JSON.stringify(over).slice(0, 40));
+  }
+  assert.equal(start({ agent: undefined }).message, 'session.start needs agent');
+  const stop = (over) => parseActionBody(Buffer.from(JSON.stringify({ idempotency_key: KEY,
+    session: 'nogg-planning-console-0a1b2c3d', instance: '2026-12-20T11:59:00.123+00:00', confirmed: true, ...over })), 'session.stop');
+  assert.equal(stop({}).ok, true);
+  assert.equal(stop({}).ticket, 'session-stop');
+  for (const over of [{ session: '../x' }, { instance: '' }, { instance: '1'.repeat(51) }, { instance: 'now; rm' },
+    { confirmed: false }, { text: 'x' }]) {
+    assert.equal(stop(over).ok, false, JSON.stringify(over));
+  }
 });
