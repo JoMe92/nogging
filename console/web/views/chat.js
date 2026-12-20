@@ -8,18 +8,18 @@
 // session page has a composer.
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
-import { errorState, pageHeading } from '../components.js';
-import { agentName, chatChoices, createWorkingLine, findSession, chatHref, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
+import { errorState } from '../components.js';
+import { agentName, createWorkingLine, findSession, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
 import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
-import { loadGuide, localStore } from '../onboarding.js';
 import { plannerClient } from '../planner-client.js';
 import { leavePrefill, prefillFor } from '../chat-prefill.js';
 import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
-import { createChatSwitcher, choiceLabel, roleLabel } from '../chat-switcher.js';
+import { createChatSwitcher, roleLabel } from '../chat-switcher.js';
+import { renderLanding } from '../chat-landing.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { agentStrip, createAgentSheet } from '../agent-sheet.js';
@@ -111,64 +111,8 @@ function toLogin() {
 }
 
 /** A notice that a non-loopback plain-HTTP page cannot carry phone access; loopback stays as is. */
-/** Add the five-step guide to `slot` when this project and owner have nothing yet. */
-function addGuide(slot, isClosed) {
-  loadGuide({
-    readTickets: async () => { const r = await fetch('/api/v1/tickets', { headers: { Accept: 'application/json' } }); return r.ok ? (await r.json())?.data ?? null : null; },
-    readDrafts: () => plannerClient((url, init) => fetch(url, init)).list(),
-    storage: localStore(),
-  }).then((node) => { if (node && !isClosed()) slot.appendChild(node); }, () => {});
-}
-
 function transportNotice() {
   return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
-}
-
-/** The landing page: finds the newest readable orchestrator conversation, or lists the others. */
-function renderLanding(container) {
-      const status = el('p', { role: 'status' }, message('chat.finding'));
-      container.append(pageHeading(message('chat.heading')), status);
-      let closed = false;
-      const loginRequired = () => {
-        status.textContent = message('chat.loginNeeded');
-        container.append(chatStateNotice('login'));
-        toLogin();
-      };
-      const insecure = transportNotice();
-      if (insecure) container.append(insecure);
-      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => {
-        if (response.status === 401) return 'login';
-        return response.ok ? response.json() : null;
-      })
-        .then(async (answer) => {
-          if (closed) return;
-          if (answer === 'login') { loginRequired(); return; }
-          const candidates = [...(answer?.data?.groups?.orchestrator ?? [])]
-            .filter((session) => typeof session?.name === 'string')
-            .sort((a, b) => Date.parse(b.started_at ?? '') - Date.parse(a.started_at ?? ''));
-          for (const session of candidates) {
-            try {
-              const response = await fetch('/api/v1/chat/' + encodeURIComponent(session.name), { headers: { Accept: 'application/json' } });
-              if (response.ok && !closed) { window.location.hash = '#/chat/' + encodeURIComponent(session.name); return; }
-              if (response.status === 401 && !closed) { loginRequired(); return; }
-            } catch { /* try the next recorded orchestrator session */ }
-          }
-          if (!closed) {
-            const others = chatChoices(answer?.data?.groups).filter((choice) => choice.role !== 'orchestrator');
-            if (others.length) {
-              status.textContent = message('chat.noOrchestrator');
-              container.append(el('ul', { class: 'chat-landing-list' }, others.map((choice) =>
-                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice, chatUnread.isUnread(choice.name)))))));
-              return;
-            }
-            status.textContent = message('chat.none');
-            addGuide(container, () => closed);
-          }
-        }).catch(() => {
-          if (!closed) status.textContent = message('chat.noneError');
-        });
-      leaveChat?.();
-      leaveChat = () => { closed = true; };
 }
 
 /** The owner's drafts for the switcher, or null on a device that is not enrolled. */
@@ -532,7 +476,7 @@ registerView('chat', {
   title: message('chat.title'),
   render(container, params) {
     if (params.name) renderConversation(container, params.name);
-    else renderLanding(container);
+    else { const leave = renderLanding(container, { toLogin, notice: transportNotice() }); leaveChat?.(); leaveChat = leave; }
   },
   leave() {
     leaveChat?.();
