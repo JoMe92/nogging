@@ -1,0 +1,15 @@
+## Evidence and scope
+
+`scripts/nogg task-sizing` reports 400-1000 production lines per Bead; this bounded refactor is deliberately smaller. Candidates read: `console_api_tickets.py` (1065 lines) and `console/web/views/ticket.js` (997 lines) have no link to the chat hub beyond the shared route helper already moved by architecture-improvements-44; the chat panel, send, read, pace, pending, choices and server adapter rules were split by -22 to -44, none moving the view's own helpers. In `console/web/views/chat.js`, lines 175-221 hold `pinnedCards`, `notRunning` and `askReference`: exported, with no closure state of the view. `pinnedCards` is imported by `console/test/chat.test.js` through the view, which forces that test to load the whole view; `notRunning` and `askReference` are used once each inside `renderConversation`.
+
+## Decision
+
+Create `console/web/chat-pinned.js` exporting `pinnedCards`, `notRunning` and `askReference`, moved as they are with their doc comments and TASK references. It imports only what they use (`dom.js`, `messages.js`, `format.js`, `chat-status.js`, `chat-switcher.js`, `pi-search-approvals.js`, `attention-feed.js`, `workspace-inbox.js`) and never `views/chat.js`, so no cycle arises. `views/chat.js` imports the three names for its own use and re-exports them (`export { pinnedCards, notRunning, askReference } from './chat-pinned.js'`), so `console/test/chat.test.js` and any importer keep working. Marked [security] because `pinnedCards` hosts the answerable question card (a send to a worker) and `notRunning` decides whether the composer is offered; both stay byte for byte, and the server still rechecks role and readiness before any delivery. Nothing about sending, receipts, grants or tokens moves.
+
+Behavior stays exact: `notRunning` is false for a failed read or malformed groups and true for an unlisted or ended session; `askReference` builds "Zu <Rolle> <Name> (Ticket <bead>): " from the Bead or planning identifier; `pinnedCards` starts the fast search read only while a request waits, shows the question card only for a `session-blocked/<name>` row, reports it through `onQuestion`, and `stop` ends the feed, attention, panel and slot subscriptions.
+
+Ship the module: `bin/lib/manifest.js` ships `console` whole (add only a comment naming the module, like the existing ones), `package.json` lists it explicitly, `console/web/index.html` loads it before `/chat.js`, and `scripts/package-manifest.test.sh` lists it in the Console module check.
+
+## Verification
+
+Keep the existing `pinnedCards`, fallback and reply cases in `console/test/chat.test.js` passing untouched. Add `console/test/chat-pinned.test.js`: `notRunning` for null, malformed groups, an unlisted, an ended and a running session; `askReference` with and without a Bead and with a planning identifier; `pinnedCards` starting and stopping the search read, showing and hiding the question card and its `stop` cleanup; that `views/chat.js` re-exports the identical functions; and that the module imports no view. Verify a packed install loads the module. No weakening tests.
