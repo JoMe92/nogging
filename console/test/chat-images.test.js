@@ -124,12 +124,12 @@ test('a type whose magic bytes differ, an image over 6 MiB or over 8192 px, and 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 /** A store on an injected clock that the test moves forward. */
-function clocked() {
+function clocked(caps = {}) {
   const { stateDir } = project();
   const clock = { t: NOW };
   const ids = [];
   let n = 0;
-  const store = createImageStore({ stateDir, now: () => clock.t, random: () => { n += 1; return n.toString(16).padStart(32, '0'); } });
+  const store = createImageStore({ stateDir, now: () => clock.t, random: () => { n += 1; return n.toString(16).padStart(32, '0'); }, ...caps });
   const dir = join(stateDir, IMAGES_DIR);
   const names = () => { try { return readdirSync(dir).sort(); } catch { return []; } };
   return { stateDir, store, clock, dir, names, ids };
@@ -149,11 +149,15 @@ test('an unsent upload older than one hour is removed and its id is then refused
 test('a sent image older than 14 days is removed', () => {
   const { store, clock, names } = clocked();
   const id = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
-  store.markSent([id]);
+  clock.t += 30 * 60 * 1000;
+  store.markSent([id]); // sent half an hour after its upload: the 14 days count from the send
   clock.t += 2 * HOUR;
   store.prune();
   assert.deepEqual(names(), [`${id}.png`], 'a sent image outlives the one-hour limit');
-  clock.t = NOW + 14 * DAY + 1;
+  clock.t = NOW + 30 * 60 * 1000 + 14 * DAY;
+  store.prune();
+  assert.deepEqual(names(), [`${id}.png`], '14 days after the send it is still kept');
+  clock.t += 1;
   store.prune();
   assert.deepEqual(names(), []);
 });
@@ -175,34 +179,33 @@ test('a file from an earlier Console process ages by its modification time and c
 });
 
 test('with 500 files or 200 MiB the oldest go first', () => {
-  const { store, clock, dir, names } = clocked();
+  assert.equal(STORE_MAX_FILES, 500);
+  assert.equal(STORE_MAX_BYTES, 200 * 1024 * 1024);
+  // The same rule with small caps, so a few small files show it.
+  const { store, clock, dir, names } = clocked({ maxFiles: 3, maxBytes: 1000 });
   const first = [];
-  for (let i = 0; i < STORE_MAX_FILES; i += 1) {
-    const id = store.put({ sessionHash: `s${i % 50}`, type: 'image/png', data: png() }).id;
+  for (let i = 0; i < 3; i += 1) {
+    const id = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
     store.markSent([id]);
     first.push(id);
     clock.t += 1;
   }
-  assert.equal(names().length, STORE_MAX_FILES);
   const next = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
-  assert.equal(names().length, STORE_MAX_FILES, 'the file cap holds');
-  assert.ok(!names().includes(`${first[0]}.png`), 'the oldest went');
-  assert.ok(names().includes(`${first[1]}.png`) && names().includes(`${next}.png`));
-  // The byte cap: a large old file goes first once the total passes 200 MiB.
+  assert.deepEqual(names(), [first[1], first[2], next].map((id) => `${id}.png`).sort(), 'the file cap holds, the oldest went');
+  // The byte cap: old large files go first until the total is within the cap.
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { mode: 0o700 });
-  const big = (name, mb, ageHours) => {
+  const file = (name, bytes, ageHours) => {
     const path = join(dir, name);
-    writeFileSync(path, Buffer.alloc(mb * 1024 * 1024), { mode: 0o600 });
+    writeFileSync(path, Buffer.alloc(bytes), { mode: 0o600 });
     const t = (clock.t - ageHours * HOUR) / 1000;
     utimesSync(path, t, t);
   };
-  big(`${'a'.repeat(32)}.jpg`, 120, 3);
-  big(`${'b'.repeat(32)}.jpg`, 60, 2);
-  big(`${'c'.repeat(32)}.jpg`, 30, 1);
-  store.prune();
+  file(`${'a'.repeat(32)}.jpg`, 600, 3);
+  file(`${'b'.repeat(32)}.jpg`, 300, 2);
+  file(`${'c'.repeat(32)}.jpg`, 150, 1);
+  assert.equal(store.prune(), 1);
   assert.deepEqual(names(), [`${'b'.repeat(32)}.jpg`, `${'c'.repeat(32)}.jpg`]);
-  assert.ok(90 * 1024 * 1024 <= STORE_MAX_BYTES);
 });
 
 test('the audit line holds images and image_bytes but no id, path or data', () => {
@@ -227,7 +230,7 @@ test('the upload route sits before the planner route and matches only its own pa
 
 // --- medium: a real server ---------------------------------------------------------------------
 
-async function startConsole({ decode = null, routes = [chatSendRoute, chatImagesRoute, plannerRoute] } = {}) {
+async function startConsole({ decode = null, routes = [chatSendRoute, chatImagesRoute, plannerRoute], now = () => NOW } = {}) {
   const where = project();
   const sends = [];
   const nogg = {
@@ -242,7 +245,7 @@ async function startConsole({ decode = null, routes = [chatSendRoute, chatImages
       ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
       : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
   };
-  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now: () => NOW };
+  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now };
   if (decode) {
     // A spy store: it records whether the body ever reached the decoding step.
     const real = createImageStore({ stateDir: where.stateDir, now: () => NOW });
@@ -334,6 +337,21 @@ test('a send carries its own images in the grant, and a send naming another sess
   assert.equal(done.images, 1);
   assert.ok(done.image_bytes > 0);
   assert.ok(!JSON.stringify(audit).includes(mine), 'the audit holds no image id');
+});
+
+test('a send carrying an image id older than one hour is refused and nothing is sent', async () => {
+  const clock = { t: NOW };
+  const where = await startConsole({ now: () => clock.t });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  clock.t += 60 * 60 * 1000 + 1;
+  const refused = await b.post(`/api/v1/planner/chat-send/${TARGET}`,
+    { idempotency_key: KEY, text: 'Schau', confirmed: true, agent: 'claude', conversation: 'c-1', images: [id] });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.code, 'unknown_image');
+  assert.equal(where.sends.length, 0);
+  assert.deepEqual(readdirSync(join(where.stateDir, IMAGES_DIR)), [], 'the expired file is gone');
 });
 
 test('no route serves an image by id, by name or by path, logged in or not', async () => {

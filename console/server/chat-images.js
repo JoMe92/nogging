@@ -176,9 +176,11 @@ export function checkImage(type, data) {
 
 /**
  * The image store of one Console process.
- * @param {{stateDir: string, now?: () => number, random?: () => string}} options
+ * @param {{stateDir: string, now?: () => number, random?: () => string, maxFiles?: number, maxBytes?: number}} options
+ * The caps are parameters only so a test can show the rule with a few small files.
  */
-export function createImageStore({ stateDir, now = Date.now, random = () => randomBytes(16).toString('hex') }) {
+export function createImageStore({ stateDir, now = Date.now, random = () => randomBytes(16).toString('hex'),
+  maxFiles = STORE_MAX_FILES, maxBytes = STORE_MAX_BYTES }) {
   /** @type {Map<string, {sessionHash: string, created: number, sent: boolean, ext: string, bytes: number}>} */
   const images = new Map();
   const unsentOf = (sessionHash) => [...images.values()].filter((e) => e.sessionHash === sessionHash && !e.sent).length;
@@ -203,7 +205,8 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       try { stat = lstatSync(join(dir, name)); } catch { continue; }
       if (!stat.isFile()) continue;
       const entry = images.get(match[1]);
-      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? stat.mtimeMs, sent: entry ? entry.sent : true });
+      // A sent image ages from its send; any other from its upload (or, unknown, its modification time).
+      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? stat.mtimeMs, aged: entry?.sentAt ?? entry?.created ?? stat.mtimeMs, sent: entry ? entry.sent : true });
     }
     const removed = new Set();
     const remove = (file) => {
@@ -212,13 +215,13 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       images.delete(file.id);
     };
     for (const file of files) {
-      if (at - file.created > (file.sent ? SENT_MAX_AGE_MS : UNSENT_MAX_AGE_MS)) remove(file);
+      if (at - file.aged > (file.sent ? SENT_MAX_AGE_MS : UNSENT_MAX_AGE_MS)) remove(file);
     }
     const kept = files.filter((file) => !removed.has(file.id)).sort((a, b) => a.created - b.created);
     let count = kept.length;
     let bytes = kept.reduce((sum, file) => sum + file.bytes, 0);
     for (const file of kept) {
-      if (count <= STORE_MAX_FILES && bytes <= STORE_MAX_BYTES) break;
+      if (count <= maxFiles && bytes <= maxBytes) break;
       remove(file);
       if (removed.has(file.id)) { count -= 1; bytes -= file.bytes; }
     }
@@ -276,7 +279,7 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
 
     /** A message carried these ids: they no longer count as unsent. */
     markSent(ids) {
-      for (const id of ids) { const entry = images.get(id); if (entry) entry.sent = true; }
+      for (const id of ids) { const entry = images.get(id); if (entry && !entry.sent) { entry.sent = true; entry.sentAt = now(); } }
     },
 
     unsent: unsentOf,

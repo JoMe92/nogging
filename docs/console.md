@@ -569,7 +569,7 @@ and the orchestrator opens the file with its file tool. Images for any other tar
 (`images_not_allowed`) and a message whose image is gone or not a private image file
 (`missing_image`, `bad_image`) are refused whole; nothing is sent.
 
-**Retention.** An unsent upload is removed after one hour, a sent image after 14 days, and the store
+**Retention.** An unsent upload is removed after one hour, a sent image 14 days after its send, and the store
 keeps at most 500 files and 200 MiB, removing the oldest first. Pruning runs on each upload, before a
 send is checked and when the Console starts; a send naming an image that has aged out is refused
 (`unknown_image`). A file left by an earlier Console process can no longer be sent; it ages by its
