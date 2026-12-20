@@ -3,7 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FakeNode, textOf } from './helpers/fake-dom.js';
-import * as pinned from '../web/views/chat.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
+import * as pinned from '../web/chat-pinned.js';
+import * as view from '../web/views/chat.js';
 
 const { pinnedCards, notRunning, askReference } = pinned;
 
@@ -73,4 +77,22 @@ test('pinnedCards: search read only while a request waits, question card for ses
   assert.equal(feed.subs.size, 0, 'the feed subscription ends');
   assert.equal(attention.subs.size, 0, 'the attention subscription ends');
   assert.equal(stopped, 1, 'the slots stop');
+});
+
+test('views/chat.js re-exports the identical functions', () => {
+  assert.equal(view.pinnedCards, pinnedCards);
+  assert.equal(view.notRunning, notRunning);
+  assert.equal(view.askReference, askReference);
+});
+
+test('chat-pinned.js imports no view and builds no markup from strings', () => {
+  const source = readFileSync(join(CONSOLE_DIR, 'web', 'chat-pinned.js'), 'utf8');
+  assert.doesNotMatch(source, /from '\.\/views\//);
+  assert.doesNotMatch(source, /innerHTML/);
+});
+
+test('the page loads chat-pinned.js before chat.js', () => {
+  const html = readFileSync(join(CONSOLE_DIR, 'web', 'index.html'), 'utf8');
+  const at = html.indexOf('src="/chat-pinned.js"');
+  assert.ok(at > 0 && at < html.indexOf('src="/chat.js"'));
 });
