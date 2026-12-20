@@ -1025,6 +1025,25 @@ only on the owner's send tap. The client check only stops a send the server woul
 server's `not_ready` refusal stays the authority, and a running target's chat-send request (path,
 headers and body) is byte for byte unchanged. The composer names its target ("an <Rolle> ·
 <Titel>") as text only, and the conversation switcher sheet changes only the route.
+### The orchestrator model switch from the Console
+
+The `orchestrator.model` action (console-chat-images-and-model-switch, Decision 2)
+changes which tier the orchestrator runs with, so it has the gates of a chat send:
+`POST /api/v1/planner/orchestrator-model` needs a valid login, the owner cookie of
+an enrolled device, the CSRF token, the Console's own Origin and `confirmed:
+true`. Its body takes only `choice` (`default`, `routine`, `standard` or
+`complex`; never a model name) and the idempotency key; a repeated key returns the
+first answer, and one switch runs at a time. The choice reaches
+`nogg ticket orchestrator-model --grant <id>` only inside the single-use grant,
+never as an argument, and nogg checks it again against the allowed tier rows. The
+switch writes only the canonical orchestrator state and the session log, never
+`.nogging/model-selection.json`, `.nogging/config.json` or the routing file, and
+restarts through the existing launcher with no credential on a command line. One
+audit line, `act: orchestrator-model`, records the session hash, a short device
+id, the old and new choice and the outcome or refusal code. The read of the current
+and allowed choices (`GET` on the same path, `nogg api orchestrator-model`) needs a
+login and changes nothing.
+
 ### Console actions
 
 The Console's state-changing requests are named actions (`ticket.plan`, `ticket.release`,

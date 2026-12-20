@@ -477,6 +477,34 @@ from within the orchestrator session itself (for example, if an operator asks
 the orchestrator via Remote Control to restart itself) and must be run from an
 external shell.
 
+### The orchestrator's model choice
+
+The Product Owner picks the orchestrator's model as a tier, never as a free model
+name. `nogg orchestrator model` lists the current choice and the allowed choices:
+`default` (no tier, the runtime's own default) and each of `routine`, `standard`
+and `complex` with the model and effort `nogg models --agent <agent> --tier <tier>`
+resolves for the selected orchestrator agent, a project `tier_overrides` row
+included. Rows that resolve to the same model and effort are offered once, under
+the higher tier; a tier without a row is not offered. A model outside the table is
+a `tier_overrides` change through the normal flow.
+
+`nogg orchestrator model --set <choice>` stores the tier in the canonical state's
+selection (`.nogging/state/orchestrator.json`) with `changed_at` and `via`
+(`operator`, or `console` for a switch from the Console's ⋯ menu), and every later
+`orchestrator run` launches with `--tier <tier>`; the orchestrator's tier is
+resolved again at every launch, an exact resume included. When the orchestrator
+is live and idle, the switch restarts it through the full restart path into its
+exact conversation (Claude `--resume <id>`, Codex native resume) and appends a
+`model_choice` line with the old and new tier, model and effort to its session
+log. It refuses and changes nothing under Happier control (whose conversation is
+never resumed), when exact resume is not verified for the current conversation,
+while an unreconciled stop is on record, while the orchestrator is in a turn (the
+same fact as the chat's working line; nothing waits or retries for you) and for
+any choice not offered. The current choice answers "already" and restarts
+nothing. When the orchestrator is not live the choice is only recorded and
+applies at the next start. A switch writes no `.nogging/model-selection.json`,
+`.nogging/config.json` or routing file, which the orchestrator never reads.
+
 
 ### Orchestrator prompt reference
 
