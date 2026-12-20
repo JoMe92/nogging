@@ -8,8 +8,8 @@
 // hash have their exact patterns, so the image address the view builds can only ever be this
 // Console's own evidence route.
 import { plainText } from './ticket-format.js';
+import { BEAD_ID } from './bead-id.js';
 
-const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const IMAGE_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp']);
 const PR_STATES = Object.freeze({ open: 'open', merged: 'merged', closed: 'closed', draft: 'draft' });

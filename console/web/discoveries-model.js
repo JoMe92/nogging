@@ -4,6 +4,7 @@
 // this file acknowledges, closes or edits a discovery; that stays with the planning session.
 import { formatAge } from './format.js';
 import { message, relativeAgeText } from './messages.js';
+import { BEAD_ID } from './bead-id.js';
 
 export const GROUP_WORDS = Object.freeze({
   blocked: { text: message('discoveries.group.blocked'), status: 'blocked' },
@@ -31,7 +32,7 @@ const count = (value) => (Number.isInteger(value) && value > 0 ? value : 0);
  * @returns {string | null}
  */
 export function ticketHref(id) {
-  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id) ? `#/ticket/${id}` : null;
+  return typeof id === 'string' && BEAD_ID.test(id) ? `#/ticket/${id}` : null;
 }
 
 /** The counts per group, whatever the answer holds. */

@@ -13,8 +13,8 @@ export const QUOTE_HEADING = 'Comments on the changes:';
 
 import { oneLine } from './diff-reader.js';
 import { cleanHidden } from './hidden-chars.js';
+import { BEAD_ID as ID } from './bead-id.js';
 
-const ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 const defaultStorage = () => {
   try {

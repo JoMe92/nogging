@@ -4,11 +4,11 @@
 // nothing here knows a price. Every string from an answer stays text in the view.
 import { formatAge } from './format.js';
 import { message, relativeAgeText } from './messages.js';
+import { BEAD_ID } from './bead-id.js';
 
 /** How often the page asks the Console, the pace of the shared read (Decision 2). */
 export const USAGE_POLL_MS = 60_000;
 
-const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const asArray = (value) => (Array.isArray(value) ? value : []);
 
 export const HARNESS_STATE_TEXT = Object.freeze({

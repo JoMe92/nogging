@@ -5,6 +5,7 @@
 import { formatAge } from './format.js';
 import { parseRoute } from './router.js';
 import { message, relativeAgeText } from './messages.js';
+import { BEAD_ID } from './bead-id.js';
 
 export const LEVELS = Object.freeze({
   act: { text: message('cockpit.actLabel'), status: 'blocked' },
@@ -126,7 +127,6 @@ export const CI_TEXT = Object.freeze({
   passing: message('delivery.ci.passing'), failing: message('delivery.ci.failing'), pending: message('delivery.ci.pending'), none: message('delivery.ci.none'), unknown: message('delivery.ci.unknown'),
 });
 
-const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const ciOf = (value) => (typeof value === 'string' && Object.hasOwn(CI_TEXT, value) ? value : 'unknown');
 const ago = (iso, nowMs) => {
   const age = formatAge(iso, nowMs);

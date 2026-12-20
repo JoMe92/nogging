@@ -10,6 +10,7 @@ import { attentionRows } from './cockpit-model.js';
 import { message, relativeAgeText } from './messages.js';
 import { reviewCandidates } from './workspace-review.js';
 import { formatAge } from './format.js';
+import { BEAD_ID } from './bead-id.js';
 
 /** The attention groups that ask something of the owner; `watch` items only inform. */
 export const OWNER_GROUPS = Object.freeze(['decision', 'review', 'problem']);
@@ -32,7 +33,6 @@ const PURPOSE = Object.freeze({
 const ACTION_WORDS = Object.freeze({
   'session-needs-input': 'waiting.answerAction', 'session-blocked': 'waiting.blockedAction',
 });
-const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const asArray = (value) => (Array.isArray(value) ? value : []);
 const text = (value) => (typeof value === 'string' ? value : '');
 

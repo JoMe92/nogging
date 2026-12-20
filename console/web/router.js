@@ -27,6 +27,7 @@ import { createMemory, invokerKey, newEntryId, restoreAttempt } from './navigati
 import { cleanPrefill } from './new-idea.js';
 import { CHANGE_NAME, planTab } from './plan-reader.js';
 import { SESSION_NAME } from './session-name.js';
+import { BEAD_ID } from './bead-id.js';
 
 /**
  * The four destinations (console-chat-first-stage-1 Decision 1): the bottom bar below 768 px, the
@@ -137,7 +138,6 @@ export function deliveryHref(page = 'delivery', range = '30d', group = 'day') {
 }
 
 /** The Bead id pattern of `nogg api`: the server checks the same one before any process. */
-const BEAD_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 
 /** A path part decoded, or '' when it is not valid percent-encoding. */
 function decoded(part) {

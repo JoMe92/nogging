@@ -5,6 +5,7 @@
 import { plainText } from './ticket-format.js';
 import { message as t } from './messages.js';
 import { hasControl, hasFormat } from './hidden-chars.js';
+import { BEAD_ID } from './bead-id.js';
 
 export const TITLE_MAX_CHARS = 200;
 export const DESCRIPTION_MAX_BYTES = 8 * 1024;
@@ -88,7 +89,7 @@ export function createKeys(randomUUID) {
 /** The id of the ticket a finished create names, or '' (the view then opens its detail). */
 export function createdTicket(action) {
   const id = action?.state === 'done' ? action?.result?.ticket : null;
-  return typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(id) ? id : '';
+  return typeof id === 'string' && BEAD_ID.test(id) ? id : '';
 }
 
 /** The status line of a running or ended create. */
