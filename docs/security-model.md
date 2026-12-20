@@ -1027,7 +1027,7 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   Retention: an unsent upload is removed after one hour, a sent image after 14 days, and the store
   keeps at most 500 files and 200 MiB, the oldest going first; pruning runs on each upload, before a
   send's ids are checked and at Console start, so an aged-out id is refused.
-  **The index (TASK-CAI-002).** The store keeps `chat-images/index.json`, 0600, rewritten atomically
+  **The index.** The store keeps `chat-images/index.json`, 0600, rewritten atomically
   (temporary file, fsync, rename), holding per id the extension, byte count, `created`, `sent_at` and
   the SHA-256 hashes of the uploading login session and enrolled device, never those ids or a path. A
   restart keeps each image's sent state and age; an unreadable, linked, widened or malformed index

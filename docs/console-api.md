@@ -952,7 +952,7 @@ and answers `201 {"id": "<32 hex>"}`, never a path. Refusals: `unsupported_type`
 `type_mismatch` (415, the magic bytes differ), `too_large` (413, over 6 MiB), `too_many_pixels` (413,
 over 8192 px per side), `bad_image` (422), `too_many_images` (429, 20 unsent per login session).
 
-`GET /api/v1/planner/chat-images/<32 hex>` (TASK-CAI-002) reads a sent image back to the enrolled
+`GET /api/v1/planner/chat-images/<32 hex>` reads a sent image back to the enrolled
 device that uploaded it. It needs the login session (else 401) and the `X-Nogg-Csrf` header (else
 403), but no Origin. An ambiguous or missing enrolled device, an unknown, unsent or expired id, an
 id another device uploaded and a file that fails its re-check all answer the same `404 not_found`.
