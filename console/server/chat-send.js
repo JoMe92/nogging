@@ -23,8 +23,9 @@ import { removeGrant, writeGrant } from './grants.js';
 import { IDEMPOTENCY_KEY, SESSION_NAME, sessionHash } from './actions.js';
 import { hasHidden } from '../web/hidden-chars.js';
 import { bad, jsonObject } from './body-doc.js';
+import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX as SHARED_COMMAND_PREFIX, textBytes } from '../web/chat-text-rules.js';
 
-export const TEXT_MAX_BYTES = 4096;
+export const TEXT_MAX_BYTES = CHAT_TEXT_MAX_BYTES;
 export const SEND_KEEP = 200;
 export const SEND_IDEMPOTENCY_MS = 10 * 60_000;
 export const AGENTS = Object.freeze(['claude', 'codex']);
@@ -37,7 +38,7 @@ export const SEND_AGENTS = Object.freeze(['claude', 'codex', 'pi']);
 export const OUTCOMES = Object.freeze(['started', 'queued', 'unverified']);
 const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 /** The first non-blank character switches Claude Code into shell (`!`) or slash-command (`/`) mode. */
-export const COMMAND_PREFIX = /^\s*[!/]/;
+export const COMMAND_PREFIX = SHARED_COMMAND_PREFIX;
 /** nogg client codes after which the message may have arrived: reported as `unverified`. */
 const MAYBE_SENT = new Set(['timeout', 'bad_output', 'output_too_large', 'exited', 'internal']);
 
@@ -71,7 +72,7 @@ export function parseSendBody(body) {
   if (typeof doc.conversation !== 'string' || !CONVERSATION.test(doc.conversation)) return bad('conversation must name the recorded conversation');
   const text = doc.text;
   if (typeof text !== 'string' || !text.trim()) return bad('the message is empty');
-  if (Buffer.byteLength(text, 'utf8') > TEXT_MAX_BYTES) {
+  if (textBytes(text) > TEXT_MAX_BYTES) {
     return { ok: false, status: 413, code: 'too_long', message: `a message holds at most ${TEXT_MAX_BYTES} bytes` };
   }
   if (hasHidden(text, { keepNewline: true, keepTab: true })) return bad('the message holds hidden or control characters');
@@ -138,7 +139,7 @@ export function createChatSender({ nogg, stateDir, now = Date.now, audit = (entr
     send({ sessionId, device, key, target, agent, conversation, text }) {
       const hash = sessionHash(sessionId);
       const digest = textDigest(text);
-      const length = Buffer.byteLength(text, 'utf8');
+      const length = textBytes(text);
       const record = (outcome) => {
         try {
           audit({ act: 'chat-send', sessionHash: hash, device: deviceHash(device), target, agent, outcome, length, digest });
