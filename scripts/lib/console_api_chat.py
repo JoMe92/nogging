@@ -39,6 +39,8 @@ from console_chat_sender import (_BLANK_LOOKING, _HARNESS_OPEN, _INJECTED_PREFIX
 from console_chat_time import source_time
 import console_chat_unread as cu
 import console_chat_paging as cp
+# TASK-AKA-001: the snapshot and resume rules live in console_chat_snapshot; _answer/_resume keep the seams.
+import console_chat_snapshot as csnap
 import console_receipts as store
 # TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
 from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
@@ -259,98 +261,18 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
 
 def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, before: int | None,
             adapter: Callable, redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict:
-    agent = record.get("agent") or "claude"
-    identity = {"session": name, "agent": agent, "role": record.get("role") or "lead",
-                "conversation": cs.conversation_of(record)}
-    if before is not None and before <= size:
-        page, older = _page_before(fd, before, adapter, size)
-        return {"page": True, "identity": identity, "before": before, "older": older,
-                "messages": _sanitize_messages(page, redact=redact, scrub_secrets=scrub_secrets)}
-    tail_start = max(0, size - MAX_SNAPSHOT_BYTES)
-    whole = _line_start(fd, tail_start) if tail_start else None
-    if whole is not None:
-        # The line cut by the window start is read whole, so it shows here and not on the older page.
-        tail_start = whole
-    tail = _pread(fd, tail_start, size - tail_start)
-    if tail_start and whole is None:
-        newline = tail.find(b"\n")
-        if newline >= 0:
-            tail_start += newline + 1
-            tail = tail[newline + 1:]
-    rows = _lines(tail, tail_start, adapter, pair=False)
-    earlier = _asked_before(fd, tail_start, adapter)
-    parsed = pair_questions(drop_repeats(rows), earlier)
-    tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
-    older = (parsed[-MAX_SNAPSHOT_MESSAGES - 1]["cursor"] if len(parsed) > MAX_SNAPSHOT_MESSAGES
-             else tail_start if tail_start > 0 else None)
-    if cursor is not None and before is None:
-        resumed = _resume(tail_messages, older, cursor, identity, redact, scrub_secrets)
-        if resumed is not None:
-            return resumed
-    if len(parsed) > MAX_SNAPSHOT_MESSAGES:
-        # A snapshot cut between a queued row and its repeat shows the repeat, and the older page
-        # (which reads past its boundary) leaves the queued row out, so it shows once.
-        parsed = pair_questions(drop_repeats(rows, older), earlier)
-        tail_messages = parsed[-MAX_SNAPSHOT_MESSAGES:]
-    head = _sanitize_messages(
-        _lines(_pread(fd, 0, min(size, MAX_GAP_BYTES)), 0, adapter)[:1],
-        redact=redact, scrub_secrets=scrub_secrets,
-    )
-    messages = _sanitize_messages(tail_messages, redact=redact, scrub_secrets=scrub_secrets)
-    first = head[0] if head else None
-    latest = messages[-1] if messages else first
-    current = latest["cursor"] if latest else 0
-    floor = messages[0]["cursor"] if messages else 0
-    snapshot = {"identity": identity, "first": first, "messages": messages, "latest": latest, "cursor": current,
-                "floor": floor, "older": older,
-                "truncated": size > MAX_SNAPSHOT_BYTES or len(messages) >= MAX_SNAPSHOT_MESSAGES}
-    if before is not None:
-        # The transcript shrank below the page boundary: its cursors no longer hold.
-        return {"reset": True, **snapshot}
-    if cursor is None:
-        return snapshot
-    if cursor > current:
-        return {"reset": True, "gap": False, **snapshot}
-    gap = [message for message in messages if message["cursor"] > cursor]
-    if ((older is not None and cursor < older) or len(gap) > MAX_SNAPSHOT_MESSAGES
-            or sum(len(message["text"].encode("utf-8")) for message in gap) > MAX_GAP_BYTES):
-        return {"reset": False, "gap": True, **snapshot}
-    return {"reset": False, "gap": False, "identity": identity, "messages": gap,
-            "cursor": current, "floor": floor}
+    """The one answer of a read (``console_chat_snapshot.answer``)."""
+    return csnap.answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets,
+                        pread=_pread, lines=_lines, line_start=_line_start, asked_before=_asked_before,
+                        page_before=_page_before, snapshot_messages=MAX_SNAPSHOT_MESSAGES,
+                        snapshot_bytes=MAX_SNAPSHOT_BYTES, gap_bytes=MAX_GAP_BYTES)
 
 
 def _resume(window: list[dict], older: int | None, cursor: int, identity: dict,
             redact: Callable[[str], str], scrub_secrets: Callable[[str], str]) -> dict | None:
-    """A plain resume answer, redacting from the newest message back only what it needs.
-
-    ``None`` when the answer is a snapshot (gap, reset, or a window with no message left after
-    redaction); the caller then builds it as a full read does (architecture-improvements-17 Decision 2)."""
-    safe: dict[int, dict | None] = {}
-
-    def clean(index: int) -> dict | None:
-        if index not in safe:
-            found = _sanitize_messages([window[index]], redact=redact, scrub_secrets=scrub_secrets)
-            safe[index] = found[0] if found else None
-        return safe[index]
-
-    newest = next((i for i in range(len(window) - 1, -1, -1) if clean(i) is not None), None)
-    if newest is None:
-        return None
-    current = window[newest]["cursor"]
-    if cursor > current or (older is not None and cursor < older):
-        return None
-    gap = []
-    for index in range(newest, -1, -1):
-        if window[index]["cursor"] <= cursor:
-            break
-        if clean(index) is not None:
-            gap.append(safe[index])
-    gap.reverse()
-    if len(gap) > MAX_SNAPSHOT_MESSAGES or sum(len(m["text"].encode("utf-8")) for m in gap) > MAX_GAP_BYTES:
-        return None
-    floor = window[next(i for i in range(newest + 1) if clean(i) is not None)]["cursor"]
-    return {"reset": False, "gap": False, "identity": identity, "messages": gap,
-            "cursor": current, "floor": floor}
+    """A plain resume answer, or None for a snapshot (``console_chat_snapshot.resume``)."""
+    return csnap.resume(window, older, cursor, identity, redact, scrub_secrets,
+                        snapshot_messages=MAX_SNAPSHOT_MESSAGES, gap_bytes=MAX_GAP_BYTES)
 
 
 # TASK-CX3-004 (console-chat-ux-3 Decision 4): the unread marks live in console_chat_unread
