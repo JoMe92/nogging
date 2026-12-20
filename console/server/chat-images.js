@@ -40,6 +40,8 @@ export const IMAGE_TYPES = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'pn
 export const IMAGE_ID = /^[0-9a-f]{32}$/;
 export const UNSENT_MAX_AGE_MS = 60 * 60 * 1000;
 export const SENT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+/** A read tidies the store at most this often; uploads and sends tidy every time (TASK-CHF-003). */
+export const READ_TIDY_INTERVAL_MS = 60 * 1000;
 export const STORE_MAX_FILES = 500;
 export const STORE_MAX_BYTES = 200 * 1024 * 1024;
 const STORED_NAME = /^([0-9a-f]{32})\.(jpg|png)$/;
@@ -317,6 +319,8 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
   const images = parseIndex(readPrivateFile(join(imagesDir(stateDir), INDEX_FILE), INDEX_MAX_BYTES));
   /** Orphans whose modification time lay in the future: when this process first saw them. */
   const firstSeen = new Map();
+  /** When a read last tidied the store; null until the first read. */
+  let readTidiedAt = null;
   const unsentOf = (sessionHash) => [...images.values()].filter((e) => e.sessionHash === sessionHash && !e.sent).length;
 
   /** Throws unless the image directory is a real directory (not a link) of this user; false when absent. */
@@ -476,9 +480,15 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
      */
     readOwn(device, id) {
       if (typeof id !== 'string' || !IMAGE_ID.test(id) || typeof device !== 'string' || !DEVICE_HASH.test(device)) return null;
-      try { prune(); } catch { return null; }
+      const at = now();
+      if (readTidiedAt === null || at - readTidiedAt >= READ_TIDY_INTERVAL_MS || at < readTidiedAt) {
+        try { prune(); } catch { return null; }
+        readTidiedAt = at;
+      }
       const entry = images.get(id);
       if (!entry || !entry.sent || /^0+$/.test(entry.deviceHash) || entry.deviceHash !== device) return null;
+      // Between tidies an image past its 14 days is refused by its own age: the throttle never extends a life.
+      if (at - (entry.sentAt ?? entry.created) > SENT_MAX_AGE_MS) return null;
       const data = readPrivateFile(join(imagesDir(stateDir), `${id}.${entry.ext}`), IMAGE_MAX_BYTES);
       const type = data && sniffType(data);
       if (!type || IMAGE_TYPES[type] !== entry.ext) return null;
