@@ -522,7 +522,7 @@ composer, and no other page (a session detail, the planner chat) has one.
    All three stay quiet: no notice, and nothing is **ever sent again**
    automatically. When the transcript has still not shown an unverified text 90 s after the
    answer, its bubble gains a small **Erneut senden** (*Send again*) icon button, offered until
-   8 min after the first tap: one tap posts once more with the **first attempt's idempotency
+   8 min after the send tap: one tap posts once more with the **first attempt's idempotency
    key** (kept in page memory only). Inside the server's 10 min in-memory key window a message
    that did arrive is answered from the receipt instead of delivered again; a Console restart
    inside that window forgets the key, so a resend after it can deliver a second copy. An unverified message only carries a subtle mark, which fades after about
