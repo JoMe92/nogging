@@ -17441,6 +17441,9 @@ def main():
     tchat = ticket_sub.add_parser("chat-send", help="deliver one confirmed Console message, read from standard "
                                   "input, to the recorded orchestrator, Planner or Lead (a Console grant only)")
     tchat.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
+    tomodel = ticket_sub.add_parser("orchestrator-model", help="switch the orchestrator's model to the choice a "
+                                    "Console grant holds (a Console grant only)")
+    tomodel.add_argument("--grant", default=None, help="the Console grant id (32 hex characters)")
     ttransfer = ticket_sub.add_parser("transfer", help="hand one confirmed Prepare brief to the formal planner as one "
                                       "human ticket (the operator or a Console grant)")
     ttransfer.add_argument("--receipt", default=None, help="the transfer receipt (32 hex characters)")

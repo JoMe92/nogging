@@ -35,17 +35,18 @@ CLOCK_SKEW_SECONDS = 5
 BEAD_ID = console_ids.BEAD_ID
 PLAN_COMMIT = re.compile(r"^[0-9a-f]{7,64}\Z")
 GRANT_VERBS = ("plan", "release", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap", "queue",
-               "answer", "intervene", "transfer", "automation", "chat-send")
+               "answer", "intervene", "transfer", "automation", "chat-send", "orchestrator-model")
 ACTIONS = {"plan": "ticket.plan", "release": "ticket.release", "create": "ticket.create",
            "move": "ticket.move", "order": "ticket.order", "accept": "ticket.accept", "reject": "ticket.reject",
            "rework": "ticket.rework", "settings": "ticket.settings", "roadmap": "ticket.roadmap",
            "queue": "ticket.queue", "answer": "ticket.answer", "intervene": "ticket.intervene",
-           "transfer": "ticket.transfer", "automation": "ticket.automation", "chat-send": "chat.send"}
+           "transfer": "ticket.transfer", "automation": "ticket.automation", "chat-send": "chat.send",
+           "orchestrator-model": "ticket.orchestrator-model"}
 TICKET_VERBS = ("plan", "release", "link", "create", "move", "order", "accept", "reject", "rework", "settings", "roadmap",
-                "queue", "answer", "intervene", "transfer", "automation", "chat-send")
+                "queue", "answer", "intervene", "transfer", "automation", "chat-send", "orchestrator-model")
 # Verbs that act on no existing ticket: their grant holds `ticket: null`.
 NEW_TICKET_VERBS = ("create", "settings", "roadmap", "queue", "answer", "intervene", "transfer", "automation",
-                    "chat-send")
+                    "chat-send", "orchestrator-model")
 # The fields a grant may carry in `params`, per action (design Decision 2).
 GRANT_PARAMS = {
     "ticket.plan": (),
@@ -90,11 +91,15 @@ GRANT_PARAMS = {
     # target, the length and SHA-256 of the text, and the Console's idempotency key. The text itself
     # arrives only on standard input (console-chat-ux TASK-CCU-001); a grant that holds it is refused.
     "chat.send": ("session", "agent", "conversation", "length", "digest", "key"),
+    # The PO's orchestrator model choice (console-chat-images-and-model-switch Decision 2): the
+    # tier (or `default`) travels only here, with the owner's confirmation.
+    "ticket.orchestrator-model": ("choice", "confirmed"),
 }
 # Fields an action may hold beside the ones GRANT_PARAMS_REQUIRED demands.
 GRANT_PARAMS_OPTIONAL = {"planner.turn": ("runtime",)}
 # Actions whose grant must hold every one of its fields: the grant alone decides the act.
-GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research", "chat.send")
+GRANT_PARAMS_REQUIRED = ("ticket.roadmap", "ticket.transfer", "planner.turn", "planner.research", "chat.send",
+                         "ticket.orchestrator-model")
 # An answer's grant must name its whole target; the answer itself is `option` or `text`.
 GRANT_PARAMS_TARGET = {"ticket.answer": ("session", "instance", "bead", "observation", "kind"),
                        "ticket.automation": ("op", "version"),
