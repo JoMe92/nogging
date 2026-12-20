@@ -58,6 +58,7 @@ module.exports = {
     'scripts/lib/console_chat_unread.py',
     'scripts/lib/console_chat_source.py',
     'scripts/lib/console_chat_paging.py',
+    'scripts/lib/console_chat_snapshot.py',
     'scripts/lib/console_chat_display.py',
     'scripts/lib/console_chat_sender.py',
     'scripts/lib/console_api_insights.py',
