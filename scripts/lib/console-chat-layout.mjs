@@ -208,6 +208,22 @@ try {
     pinned: phone.pinned, cursor: phone.cursor,
     mark: mark ? [Math.round(box(mark).width), Math.round(box(mark).height)] : null,
     latest: [Math.round(box(phoneLatest).width), Math.round(box(phoneLatest).height)] };
+  // SPEC-xzop0: the orchestrator composer (attach control, long target label) fits the pane.
+  const orch = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'o' },
+    targetLabel: 'an Orchestrator · nogg-orchestrator-nogging-mit-langem-namen', attach: true, deps: {
+      fetch: async (url) => { sends.push(String(url)); return { status: 404, json: async () => ({}) }; },
+      confirm: () => false, randomUUID: () => crypto.randomUUID(), images: { tools: {}, thumb: () => '', release: () => {} } } });
+  document.querySelector('.chat-dock').replaceChildren(orch.node);
+  await frame(); await frame();
+  const orow = orch.node.querySelector('.chat-reply-row');
+  const osend = orch.node.querySelector('.chat-reply-send');
+  const otext = orch.node.querySelector('.chat-reply-text');
+  const ob = box(osend);
+  out.orchestrator = { attach: Boolean(orch.node.querySelector('.chat-reply-attach')),
+    rowFits: box(orow).right <= innerWidth + 1 && orow.scrollWidth <= orow.clientWidth + 1,
+    sendInView: ob.left >= 0 && ob.right <= innerWidth && ob.top >= 0 && ob.bottom <= innerHeight,
+    text: Math.round(box(otext).width), row: Math.round(box(orow).width),
+    docScroll: document.documentElement.scrollWidth > innerWidth };
   out.sends = sends.filter((u) => !u.includes('/chat-voice/status'));
   say(JSON.stringify(out));
 } catch (error) { say(JSON.stringify({ error: String(error?.stack ?? error) })); }
@@ -341,6 +357,9 @@ async function main() {
       }
       assert.ok(c.send[0] >= 44 && c.send[1] >= 44 && c.sendInView, `send is a visible 44 px control at ${size}: ${JSON.stringify(c)}`);
       assert.deepEqual(r.sends, [], 'the composer sends nothing on its own');
+      const oc = r.orchestrator;
+      assert.ok(oc.attach && oc.rowFits && oc.sendInView && !oc.docScroll && oc.text >= 0.5 * oc.row,
+        `the orchestrator composer with attach and target label fits the pane at ${size}: ${JSON.stringify(oc)}`);
       if (keyboardHeight) {
         const k = r.keyboard;
         assert.deepEqual(k.viewport, [width, Number(keyboardHeight)], `the keyboard viewport is emulated: ${JSON.stringify(k)}`);
