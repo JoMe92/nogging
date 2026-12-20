@@ -20,6 +20,9 @@ import { GRANTS_DIR } from '../server/grants.js';
 import { sessionStartHandler } from '../server/actions/session-start.js';
 import { sessionStopHandler } from '../server/actions/session-stop.js';
 import { checkMethod } from '../server/policy.js';
+import routingRoute from '../server/routes/routing.js';
+import chatRoute from '../server/routes/chat.js';
+import { readPlanningRouting, routedFor, START_PATH as SHEET_START_PATH } from '../web/quick-capture.js';
 
 const START_PATH = '/api/v1/planner/actions/session.start';
 const STOP_PATH = '/api/v1/planner/actions/session.stop';
@@ -296,3 +299,65 @@ test('route: an agent the planning routing does not list is refused with agent_n
 function readdirSafe(dir) {
   try { return readdirSync(dir); } catch { return []; }
 }
+
+// --- medium: the whole path (TASK-HS3-012) -----------------------------------------------------
+// The sheet's own routing read and chip rule pick the runtime, its request reaches the real
+// session-control route and a stub nogg, and the new session's chat reads go from
+// transcript_missing to present with the first message as the owner's, by the start digest only.
+test('walk: sheet request, route, stub nogg and the new session first reads', async () => {
+  const where = project();
+  const calls = [];
+  const control = {};
+  const ticketNogg = fakeNogg(where.stateDir, calls, null, control);
+  let started = null;
+  const reads = [];
+  const nogg = {
+    ticket: async (verb, args, options) => {
+      const answer = await ticketNogg.ticket(verb, args, options);
+      if (verb === 'session-start') started = { session: answer.session, digest: calls.at(-1).grant.params.digest };
+      return answer;
+    },
+    // The stub chat API: no transcript until the runtime writes it, then a row is the owner's only
+    // when its digest is the start receipt's digest for this very session.
+    call: async (verb, args) => {
+      reads.push([verb, ...args]);
+      if (reads.length === 1) throw Object.assign(new Error('missing'), { code: 'transcript_missing' });
+      const rows = [`Neue Idee ${SENTINEL}`, `Neue Idee ${SENTINEL}`, 'Verstanden, ich plane.'];
+      return { session: args[0], messages: rows.map((text, i) => ({
+        sender: i === 0 && started?.session === args[0] && createHash('sha256').update(text).digest('hex') === started.digest
+          ? 'owner' : i === 2 ? 'agent' : 'user', text })) };
+    },
+  };
+  const sessionCheck = { check: (req) => (req.headers['x-test-session']
+    ? { ok: true, session: { id: String(req.headers['x-test-session']) } } : { ok: false, status: 401, code: 'login_required', message: 'log in' }) };
+  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now: () => NOW,
+    capabilitiesSource: { current: async () => READY, snapshot: () => READY }, routingReader: { current: async () => ROUTED } };
+  const server = createConsoleServer({ address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, deps,
+    routes: [sessionControlRoute, actionsRoute, plannerRoute, routingRoute, chatRoute] });
+  const { port } = await server.listen();
+  cleanups.push(() => server.close());
+  const b = browser(port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+
+  // The sheet: its routing read offers Claude at standard and Codex only at complex.
+  const planning = await readPlanningRouting(async (url) => {
+    const read = await b.get(url);
+    return { status: read.status, json: async () => read.body };
+  });
+  assert.equal(routedFor(planning, 'claude', 'standard'), true);
+  assert.equal(routedFor(planning, 'codex', 'standard'), false);
+  const posted = await b.post(SHEET_START_PATH, startBody());
+  assert.equal(posted.status, 202);
+  const done = await settle(b, posted.body.action.id);
+  assert.deepEqual([done.state, done.result.session, done.result.first_message], ['done', SESSION, 'sent']);
+  assert.equal(calls[0].stdin, `Neue Idee ${SENTINEL}`, 'the text reached nogg on standard input');
+
+  // The new session's first read finds no transcript yet; the next one finds it.
+  const first = await b.get(`/api/v1/chat/${SESSION}`);
+  assert.deepEqual([first.status, first.body.error.code], [503, 'transcript_missing']);
+  const second = await b.get(`/api/v1/chat/${SESSION}`);
+  assert.equal(second.status, 200);
+  assert.deepEqual(second.body.data.messages.map((m) => m.sender), ['owner', 'user', 'agent'],
+    'only the first row with the start digest is the owner\'s');
+  assert.deepEqual(reads, [['chat', SESSION], ['chat', SESSION]]);
+});

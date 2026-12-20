@@ -150,6 +150,10 @@ The worker caches only the static shell files of the running build, under a cach
 build id, and never anything under `/api/` or the login. A new build installs a new cache and
 deletes the earlier ones. Offline, the app opens its shell and shows *Keine Verbindung zur
 Console* in place of every view, with no earlier answer; it reloads when the connection is back.
+A page that holds something to lose (text in a composer, a send or a dictation in flight; the
+same test the build refresh uses) is never replaced: it gains the compact line *Keine Verbindung
+zur Console. Dein Text bleibt hier.* above it, and back online the line goes and the views' own
+retries resume without a reload (console-chat-hub-stage-3).
 The policy line gains only `manifest-src 'self'` and `worker-src 'self'` (see Security).
 
 ## Navigation
@@ -224,7 +228,7 @@ outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
 | Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
 | Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
 | Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
-| Neue Sitzung starten | Agent chips (Claude, Codex, Pi; only the runtimes whose capabilities read has no error) and tier chips (routine, standard, complex; standard by default). After **one** confirmation that names agent and tier it posts `session.start`: one Planner session starts next to the orchestrator through `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text is its first message. The conversation `#/chat/<name>` then opens. A repeated tap with unchanged fields launches nothing more. The server repeats both checks before any grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, and one the host's planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or unreadable) with `409 agent_not_listed`; nothing reaches `nogg`. |
+| Neue Sitzung starten | Agent chips (Claude, Codex, Pi; only the runtimes whose capabilities read has no error **and** that the host's planning routing, `GET /api/v1/routing`, lists at the chosen tier; with none the sheet says *Für die Planung ist auf dem Host noch keine Laufzeit freigegeben*) and tier chips (routine, standard, complex; standard by default). A disabled **Weiter** names what is missing (text, outcome or runtime). While the start runs one line says it can take a minute; a refusal shows a fixed German sentence for its code (or a generic one), never the server's text. The conversation opens only if the sheet is still open when the start ends; otherwise it is in the switcher. When the session started but its first message did not arrive (`first_message: failed`), the sheet stays open with the text, says so and links the conversation. After **one** confirmation that names agent and tier it posts `session.start`: one Planner session starts next to the orchestrator through `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text is its first message. The conversation `#/chat/<name>` then opens. A repeated tap with unchanged fields launches nothing more. The server repeats both checks before any grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, and one the host's planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or unreadable) with `409 agent_not_listed`; nothing reaches `nogg`. |
 
 The planner outcomes and Neue Sitzung starten need an enrolled owner device; on another device they
 are disabled with a link to Geräte, and Ticket anlegen stays available. A draft made from unchanged
@@ -295,6 +299,15 @@ explains that there is no conversation to show and that it will not start a sess
 session list cannot be read, it shows a safe empty state rather than treating the failure as an
 empty transcript. A direct `#/session/<name>` link remains a session detail page and keeps Agents
 current in the desktop navigation and Arbeit current in the phone bar.
+
+**A new chat that is still starting** (console-chat-hub-stage-3). When the first read of a
+conversation fails with `transcript_missing`, `transcript_unavailable` or `pi_identity_unverified`
+and the session list shows it open and started less than 10 minutes ago, the page shows one
+compact line **Sitzung startet …**, retries with the usual capped back-off and opens the composer
+on the first good read. Past 10 minutes the earlier notice applies. Whenever a conversation's read
+fails, its composer stays inactive with that state's reason and offers **Stattdessen den
+Orchestrator fragen**, which only prefills. The first message of a session the "+" sheet started
+shows as yours: it matches the SHA-256 of the start receipt of that very session, never another.
 
 Directly above the composer of every conversation the **agent strip** counts the Planners and Leads
 that run now, from the same one read of the session list: "● 2 arbeiten · 1 braucht dich", or
@@ -395,7 +408,11 @@ that puts conversations that have not ended first, so a running Planner or Lead 
 returns only where each conversation's newest agent message is, read no more often than the
 waiting count and counted again at once when you read a conversation. A conversation this device has
 never opened counts only for messages newer than when it first saw it, and one the read could not
-place is neither marked nor taken as read. Read state stays on the device. Switching never starts, resumes,
+place is neither marked nor taken as read. A session started from this device's "+" sheet
+(its name, at most the 20 newest, in local storage, never text) counts as never read, so its
+first reply is marked. The sheet re-reads the session list each time it opens (a read at most
+15 s old), so a Planner started meanwhile is listed; when that read fails it says **Liste nicht
+lesbar** with a retry rather than an empty list. Read state stays on the device. Switching never starts, resumes,
 sends to or controls a session. If the session list cannot be read, the sheet shows only the
 current conversation.
 
@@ -502,8 +519,11 @@ composer, and no other page (a session detail, the planner chat) has one.
 5. The result is **Delivered** (`started`), **Queued** (`queued`) or **Unverified** (`unverified`:
    the transport could not confirm it, the answer was lost after the request left, or the Console
    answered with a server error such as a gateway 502, 503 or 504, which can come after delivery).
-   All three stay quiet: no notice, no resend offer, and nothing is **ever sent again**
-   automatically; an unverified message only carries a subtle mark, which fades after about
+   All three stay quiet: no notice, and nothing is **ever sent again**
+   automatically. When the transcript has still not shown an unverified text 90 s after the
+   answer, its bubble gains a small **Erneut senden** (*Send again*) icon button: one tap posts
+   once more with the **first attempt's idempotency key** (kept in page memory only), so a
+   message that did arrive is answered from the server's receipt and never delivered twice; an unverified message only carries a subtle mark, which fades after about
    twenty seconds while the message itself stays. The next read that brings a *new* message of yours with the same
    text replaces one waiting message, so it shows once; a row that was already there before the
    tap, or an agent or input row, never does. Leaving the page or switching the conversation drops
@@ -2592,7 +2612,8 @@ the composer, and a row with **Plan** and **Quellen**.
   preview and confirmation, and the retention for archived drafts (also on the list).
 
 The draft's requests are unchanged; the layout only moves controls, and every former control is in
-the chat, a sheet or the ⋯ menu.
+the chat, a sheet or the ⋯ menu. The composer's stored unsent text is cleared only when the Console
+accepts the turn (a started stream or a repeat); a refused turn keeps it for the retry.
 
 Limits: 16 owners with an active device per project (an owner whose last device was revoked holds
 no slot), 8 active devices per owner, 500 drafts per owner, titles of at most 120 characters. One
