@@ -986,9 +986,11 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   checks the recorded target, agent, conversation and running state immediately before delivery,
   and attempts delivery once. `unverified` is reported, never retried; a repeated key returns the
   first outcome from a text-free receipt. The only resend is the owner's own tap on **Erneut
-  senden**, offered 90 s after an unverified answer, which posts once with the first attempt's key
-  (page memory only), so the server answers a delivered message from its receipt and never
-  delivers it twice.
+  senden**, offered from 90 s after an unverified answer until 8 min after the send tap, which
+  posts once with the first attempt's key (page memory only). Inside the server's 10 min
+  in-memory key window a delivered message is answered from its receipt instead of delivered
+  again; a Console restart inside that window forgets the key, so a resend after a restart can
+  deliver a second copy.
 - **Attribution of a started session.** The first message of a Console-started session shows as
   the owner's only by the SHA-256 in that session's own start receipt; it is display, not authority.
 - **Transport.** The text travels from the Console to `nogg ticket chat-send` only on that one
