@@ -8692,7 +8692,7 @@ def api_module_cli():
                            "reinstall Nogging to get the nogg api verbs") from None
     module.h = WORKTREE_HOST
     return module
-def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None):
+def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, before=None, message=None):
     """`nogg api <verb>`: a thin delegate to scripts/lib/api_cli.py. A missing module is still
     one JSON error document naming it, and exit 1."""
     try:
@@ -8701,7 +8701,7 @@ def console_api_command(verb, name=None, lines=None, extra=None, cursor=None, be
         print(json.dumps(console_api_modules().envelope(error={"code": "source_error", "message": str(exc)}),
                          ensure_ascii=False))
         return 1
-    return module.console_api_command(verb, name, lines, extra, cursor, before)
+    return module.console_api_command(verb, name, lines, extra, cursor, before, message)
 def console_command(argv):
     """`nogg console [args]`: exec the Nogging Console, a separate Node.js component, with the
     canonical checkout as working directory; the Console asks that checkout's `nogg api` for
@@ -17335,6 +17335,7 @@ def main():
     api_parser.add_argument("--lines", type=int, default=None, help="output verb: how many lines (default 200, at most 1000)")
     api_parser.add_argument("--cursor", default=None, help="chat verb: resume after this message cursor")
     api_parser.add_argument("--before", default=None, help="chat verb: one page of messages at or before this cursor")
+    api_parser.add_argument("--message", default=None, help="chat verb: the one message ending at this cursor, read whole")
     api_parser.add_argument("extra", nargs="?", help="evidence verb: the screenshot's sha256")
     bead_parser = sub.add_parser("bead", help="what a Lead needs about one Bead, for any runtime")
     bead_sub = bead_parser.add_subparsers(dest="bead_command", required=True)
@@ -17803,7 +17804,7 @@ def main():
         sys.exit(2)
     if args.command == "api" and args.extra is not None and args.verb != "evidence":
         sys.exit(2)
-    if args.command == "api" and (args.cursor is not None or args.before is not None) and args.verb != "chat":
+    if args.command == "api" and (args.cursor is not None or args.before is not None or args.message is not None) and args.verb != "chat":
         sys.exit(2)
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
@@ -17838,7 +17839,7 @@ def main():
     elif args.command == "repo-state":
         print(json.dumps(canonical_repository_state(args.cwd), sort_keys=True))
     elif args.command == "api":
-        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor, args.before)
+        code = console_api_command(args.verb, args.name, args.lines, args.extra, args.cursor, args.before, args.message)
         if code:
             sys.exit(code)
     elif args.command == "ticket":

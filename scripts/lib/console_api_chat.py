@@ -44,7 +44,7 @@ import console_chat_snapshot as csnap
 import console_receipts as store
 import console_session_start as ss
 # TASK-AJI-001: display sanitization lives in console_chat_display; these names keep the seams.
-from console_chat_display import EMAIL, MAX_MESSAGE_BYTES, safe_text_cut
+from console_chat_display import EMAIL, MAX_FULL_MESSAGE_BYTES, MAX_MESSAGE_BYTES, safe_text_cut
 from console_chat_display import safe_text as _safe_text, sanitize_messages as _sanitize_messages
 # TASK-CCA-003 (design Decision 3): the send module owns the identity rules a receipt is matched by.
 from console_chat_send import IDENTITY_FIELD, SESSION_NAME
@@ -294,6 +294,42 @@ def chat_data(records: list[dict], name: Any, *, cursor: Any = None, before: Any
         return _answer(fd, size, record, name, cursor, before, adapter, redact, scrub_secrets)
     finally:
         os.close(fd)
+
+
+def message_data(records: list[dict], name: Any, *, message: Any, home: Path, codex_home: Path,
+                 redact: Callable[[str], str], scrub_secrets: Callable[[str], str],
+                 sent_dir: Path | None = None, start_dir: Path | None = None) -> dict:
+    """TASK-HS4-002 (console-chat-hub-stage-4 Decision 1): the one message whose line ends at the
+    cursor ``message``, read whole through the same adapter, sender rule, redaction and scrub as
+    every chat read, its text bounded at ``MAX_FULL_MESSAGE_BYTES``. A cursor that does not end a
+    message line is ``message_missing``. Nothing is written."""
+    if not isinstance(name, str) or not SESSION_NAME.fullmatch(name):
+        raise ChatUnavailable("unknown_session")
+    record = next((item for item in records if isinstance(item, dict) and item.get("name") == name), None)
+    if not eligible(record):
+        raise ChatUnavailable("unknown_session")
+    cursor = _whole_int(message)
+    path, adapter = _source(record, home=home, codex_home=codex_home, records=records)
+    if record.get("role") != "orchestrator":
+        adapter = sent_only(adapter, sent_dir, name, record, start_dir, path)
+    fd, size = _open(path)
+    try:
+        if cursor < 1 or cursor > size or _pread(fd, cursor - 1, 1) != b"\n":
+            raise ChatUnavailable("message_missing")
+        start = _line_start(fd, cursor - 1)
+        if start is None:
+            raise ChatUnavailable("message_missing")
+        found = [row for row in _lines(_pread(fd, start, cursor - start), start, adapter, pair=False)
+                 if row.get("cursor") == cursor]
+    finally:
+        os.close(fd)
+    safe = _sanitize_messages(found[:1], redact=redact, scrub_secrets=scrub_secrets,
+                              limit=MAX_FULL_MESSAGE_BYTES)
+    if not safe:
+        raise ChatUnavailable("message_missing")
+    identity = {"session": name, "agent": record.get("agent") or "claude",
+                "role": record.get("role") or "lead", "conversation": cs.conversation_of(record)}
+    return {"identity": identity, "message": safe[0]}
 
 
 def _answer(fd: int, size: int, record: dict, name: str, cursor: int | None, before: int | None,

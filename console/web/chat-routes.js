@@ -12,6 +12,9 @@ export function chatEventsPath(name, cursor) { return chatReadPath(name) + '/eve
 /** The older page of conversation `name` before `before`. */
 export function chatHistoryPath(name, before) { return chatReadPath(name) + '/history?before=' + encode(before); }
 
+/** The one message of conversation `name` ending at `cursor`, read whole (TASK-HS4-002). */
+export function chatMessagePath(name, cursor) { return chatReadPath(name) + '/message?cursor=' + encode(cursor); }
+
 /** The reply send path for `target`. */
 export function chatSendPath(target) { return '/api/v1/planner/chat-send/' + encode(target); }
 
