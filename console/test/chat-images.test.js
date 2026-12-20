@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import {
   IMAGE_MAX_BYTES, IMAGES_DIR, UNSENT_MAX, createImageStore, imageSize, parseImageBody, sniffType, stripMetadata,
 } from '../server/chat-images.js';
@@ -52,6 +53,7 @@ export function jpeg({ width = 64, height = 48, exif = 'GPS-SECRET-48.1N' } = {}
 const chunk = (type, data) => {
   const out = Buffer.alloc(12 + data.length);
   out.writeUInt32BE(data.length, 0); out.write(type, 4, 'latin1'); data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
   return out;
 };
 /** A PNG with IHDR, tEXt, eXIf, tIME, IDAT and IEND. */
@@ -75,6 +77,12 @@ test('metadata segments and chunks are removed from JPEG and PNG', () => {
   const trailed = stripMetadata(Buffer.concat([jpeg(), Buffer.from('TRAILER-SECRET')]), 'image/jpeg');
   assert.ok(!trailed.includes('TRAILER-SECRET') && trailed.subarray(-2).equals(Buffer.from([0xff, 0xd9])), 'nothing after EOI is kept');
   assert.ok(!stripMetadata(Buffer.concat([png(), Buffer.from('TRAILER-SECRET')]), 'image/png').includes('TRAILER-SECRET'), 'nothing after IEND is kept');
+  // A progressive JPEG with an APP1 or COM marker after its first scan is refused, not passed on.
+  const base = jpeg();
+  for (const marker of [0xe1, 0xfe]) {
+    const later = Buffer.concat([base.subarray(0, -2), seg(marker, Buffer.from('LATE-SECRET')), seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])), Buffer.from([5, 0xff, 0xd9])]);
+    assert.equal(stripMetadata(later, 'image/jpeg'), null, `marker ${marker.toString(16)} after the first scan`);
+  }
   const p = stripMetadata(png(), 'image/png');
   for (const secret of ['TEXT-SECRET', 'EXIF-SECRET', 'tIME']) assert.ok(!p.includes(secret), secret);
   assert.ok(p.includes('IDAT') && p.includes('IEND'));
@@ -92,6 +100,14 @@ test('a type whose magic bytes differ, an image over 6 MiB or over 8192 px, and 
   assert.equal(store.put({ sessionHash: 'h', type: 'image/jpeg', data: big }).code, 'too_large');
   assert.equal(store.put({ sessionHash: 'h', type: 'image/jpeg', data: jpeg({ width: 8193 }) }).code, 'too_many_pixels');
   assert.equal(store.put({ sessionHash: 'h', type: 'image/png', data: png({ height: 9000 }) }).code, 'too_many_pixels');
+  // Malformed PNGs: a bad chunk CRC and an IHDR whose length is not 13.
+  const badCrc = png();
+  badCrc[badCrc.length - 20] ^= 0xff;
+  assert.equal(store.put({ sessionHash: 'h', type: 'image/png', data: badCrc }).code, 'bad_image');
+  const ihdr = Buffer.alloc(14);
+  ihdr.writeUInt32BE(64, 0); ihdr.writeUInt32BE(48, 4);
+  const longIhdr = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', Buffer.from([1])), chunk('IEND', Buffer.alloc(0))]);
+  assert.equal(store.put({ sessionHash: 'h', type: 'image/png', data: longIhdr }).code, 'bad_image');
   assert.equal(files(), 0, 'nothing is stored');
   for (let i = 0; i < UNSENT_MAX; i += 1) assert.equal(store.put({ sessionHash: 'h', type: 'image/png', data: png() }).ok, true);
   assert.equal(store.put({ sessionHash: 'h', type: 'image/png', data: png() }).code, 'too_many_images');
@@ -224,6 +240,9 @@ test('a send carries its own images in the grant, and a send naming another sess
   assert.equal(sent.status, 200, 'with an image the text may be empty');
   assert.deepEqual(where.sends[0].params.images, [mine]);
   assert.equal(where.sends[0].stdin, '');
+  const resend = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message([mine], { idempotency_key: '1b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d' }));
+  assert.equal(resend.body.error.code, 'unknown_image', 'an image already sent is refused');
+  assert.equal(where.sends.length, 1);
   const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   const done = audit.find((l) => l.act === 'chat-send' && l.outcome === 'started');
   assert.equal(done.images, 1);

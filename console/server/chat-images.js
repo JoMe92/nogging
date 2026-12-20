@@ -13,6 +13,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, openSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { ensurePrivateDir } from './secret.js';
 import { bad, jsonObject } from './body-doc.js';
 
@@ -27,7 +28,8 @@ export const IMAGE_ID = /^[0-9a-f]{32}$/;
 export const UPLOAD_BODY_MAX_BYTES = Math.ceil(IMAGE_MAX_BYTES / 3) * 4 + 1024;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const PNG_DROPPED = new Set(['eXIf', 'tEXt', 'zTXt', 'iTXt', 'tIME']);
+// Only these chunks are kept; every other one (eXIf, tEXt, zTXt, iTXt, tIME, private chunks) is dropped.
+const PNG_KEPT = new Set(['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS', 'gAMA', 'sRGB', 'pHYs']);
 
 /** The image directory under the Console state directory. */
 export function imagesDir(stateDir) {
@@ -69,6 +71,7 @@ function pngChunks(data) {
     const type = data.toString('latin1', at + 4, at + 8);
     const end = at + 12 + length;
     if (end > data.length) return null;
+    if (crc32(data.subarray(at + 4, end - 4)) !== data.readUInt32BE(end - 4)) return null;
     chunks.push({ type, start: at, end });
     if (type === 'IEND') return chunks;
     at = end;
@@ -80,7 +83,7 @@ function pngChunks(data) {
 export function imageSize(data, type) {
   if (type === 'image/png') {
     const chunks = pngChunks(data);
-    if (!chunks || chunks[0]?.type !== 'IHDR' || chunks[0].end - chunks[0].start < 12 + 8) return null;
+    if (!chunks || chunks[0]?.type !== 'IHDR' || chunks[0].end - chunks[0].start !== 12 + 13) return null;
     return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) };
   }
   if (type === 'image/jpeg') {
@@ -106,6 +109,14 @@ export function stripMetadata(data, type) {
       kept.push(data.subarray(start, end));
     }
     // The scan data up to the last EOI; anything an encoder appended after it is dropped.
+    // After the first scan (a progressive JPEG has several) no APP1..APP15 or COM marker may follow:
+    // such an image is refused rather than passed on with its metadata.
+    const sos = found.segments[found.segments.length - 1];
+    for (let at = sos.end; at + 1 < data.length; at += 1) {
+      if (data[at] !== 0xff) continue;
+      const next = data[at + 1];
+      if ((next >= 0xe1 && next <= 0xef) || next === 0xfe) return null;
+    }
     const scan = data.subarray(found.scan);
     const eoi = scan.lastIndexOf(Buffer.from([0xff, 0xd9]));
     if (eoi < 0) return null;
@@ -115,7 +126,7 @@ export function stripMetadata(data, type) {
   if (type === 'image/png') {
     const chunks = pngChunks(data);
     if (!chunks) return null;
-    return Buffer.concat([PNG_SIGNATURE, ...chunks.filter(({ type: t }) => !PNG_DROPPED.has(t)).map(({ start, end }) => data.subarray(start, end))]);
+    return Buffer.concat([PNG_SIGNATURE, ...chunks.filter(({ type: t }) => PNG_KEPT.has(t)).map(({ start, end }) => data.subarray(start, end))]);
   }
   return null;
 }
@@ -179,7 +190,11 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       // eslint-disable-next-line no-bitwise
       const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       try {
-        writeSync(fd, checked.data);
+        for (let at = 0; at < checked.data.length;) {
+          const wrote = writeSync(fd, checked.data, at, checked.data.length - at);
+          if (!(wrote > 0)) throw new Error('short write');
+          at += wrote;
+        }
       } catch (error) {
         closeSync(fd);
         try { unlinkSync(path); } catch { /* gone */ }
@@ -190,9 +205,9 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       return { ok: true, id };
     },
 
-    /** Whether every id is a stored image of this login session. */
+    /** Whether every id is a stored, not yet sent image of this login session. */
     owns(sessionHash, ids) {
-      return ids.every((id) => images.get(id)?.sessionHash === sessionHash);
+      return ids.every((id) => images.get(id)?.sessionHash === sessionHash && !images.get(id).sent);
     },
 
     /** The total stored bytes of these ids (for the audit). */
