@@ -46,6 +46,7 @@ const STORED_NAME = /^([0-9a-f]{32})\.(jpg|png)$/;
 export const INDEX_FILE = 'index.json';
 const INDEX_MAX_BYTES = 2 * 1024 * 1024;
 const HASH = /^[0-9a-f]{16,64}$/;
+const DEVICE_HASH = /^[0-9a-f]{64}$/;
 
 /** The SHA-256 of an enrolled device id, as the index keeps it. */
 export function deviceHash(device) {
@@ -94,7 +95,7 @@ function parseIndex(data) {
   for (const [id, e] of Object.entries(doc.images)) {
     if (!IMAGE_ID.test(id) || !e || typeof e !== 'object' || !['jpg', 'png'].includes(e.ext) || !number(e.bytes) || !number(e.created)
       || !(e.sent_at === null || number(e.sent_at)) || typeof e.session !== 'string' || !HASH.test(e.session)
-      || typeof e.device !== 'string' || !HASH.test(e.device)) return new Map();
+      || typeof e.device !== 'string' || !DEVICE_HASH.test(e.device)) return new Map();
     entries.set(id, { sessionHash: e.session, deviceHash: e.device, created: e.created, sent: e.sent_at !== null,
       ...(e.sent_at !== null ? { sentAt: e.sent_at } : {}), ext: e.ext, bytes: e.bytes });
   }
@@ -474,7 +475,7 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
      * so a caller cannot tell an unknown id from a refused one. A read never extends an image's life.
      */
     readOwn(device, id) {
-      if (typeof id !== 'string' || !IMAGE_ID.test(id) || typeof device !== 'string' || !HASH.test(device)) return null;
+      if (typeof id !== 'string' || !IMAGE_ID.test(id) || typeof device !== 'string' || !DEVICE_HASH.test(device)) return null;
       try { prune(); } catch { return null; }
       const entry = images.get(id);
       if (!entry || !entry.sent || /^0+$/.test(entry.deviceHash) || entry.deviceHash !== device) return null;

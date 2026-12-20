@@ -54,19 +54,25 @@ export function createChatImageView({ fetch, enrolled, createObjectURL, revokeOb
     while (!closed && running < limit && queue.length) {
       const job = queue.shift();
       running += 1;
-      job().finally(() => { running -= 1; pump(); });
+      job.run().finally(() => { running -= 1; pump(); });
     }
   };
   /** Runs `work` when one of the `limit` slots is free. */
-  const slot = (work) => new Promise((resolve) => { queue.push(() => work().then(resolve, () => resolve(null))); pump(); });
+  const slot = (work) => new Promise((resolve) => { queue.push({ resolve, run: () => work().then(resolve, () => resolve(null)) }); pump(); });
 
   const readImage = (id) => {
     if (!reads.has(id)) {
       reads.set(id, slot(async () => {
         if (closed) return null;
-        const csrfToken = await csrf();
-        if (!csrfToken || closed) return null;
-        const answer = await fetch(imageReadPath(id), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Nogg-Csrf': csrfToken } });
+        const get = async () => {
+          const csrfToken = await csrf();
+          if (!csrfToken || closed) return null;
+          return fetch(imageReadPath(id), { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Nogg-Csrf': csrfToken } });
+        };
+        let answer = await get();
+        // A token that changed since it was fetched: fetch a fresh one and try once more.
+        if (answer?.status === 403) { token = null; answer = await get(); }
+        if (!answer) return null;
         const type = answer.headers?.get?.('content-type') ?? '';
         if (answer.status !== 200 || !/^image\/(jpeg|png)$/.test(type)) return null;
         const blob = await answer.blob();
@@ -110,7 +116,7 @@ export function createChatImageView({ fetch, enrolled, createObjectURL, revokeOb
     /** The conversation closed: no more reads, every object URL revoked. */
     dispose() {
       closed = true;
-      queue.length = 0;
+      for (const job of queue.splice(0)) job.resolve(null);
       for (const url of urls) revokeObjectURL(url);
       urls.clear();
     },

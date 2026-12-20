@@ -429,6 +429,7 @@ function renderConversation(container, name) {
         void images.scan(panel.node);
         if (typeof globalThis.MutationObserver === 'function') {
           const watched = panel.node;
+          imageWatch?.disconnect();
           imageWatch = new globalThis.MutationObserver(() => void images.scan(watched));
           imageWatch.observe(watched, { childList: true, subtree: true });
         }

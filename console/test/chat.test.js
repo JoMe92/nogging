@@ -4693,3 +4693,20 @@ test('a refusal keeps the chip, a device that is not enrolled reads nothing, and
   assert.equal(many.calls.length, 7);
   assert.equal(many.most(), 4);
 });
+
+test('a read refused for a stale CSRF token retries once with a fresh one', async () => {
+  const { createChatImageView } = await import('../web/chat-image-view.js');
+  let tokens = 0;
+  const seen = [];
+  const fetch = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') { tokens += 1; return { status: 200, json: async () => ({ token: `t${tokens}` }) }; }
+    seen.push(init.headers['X-Nogg-Csrf']);
+    return init.headers['X-Nogg-Csrf'] === 't1' ? { status: 403, headers: { get: () => 'application/json' } }
+      : { status: 200, headers: { get: () => 'image/png' }, blob: async () => ({}) };
+  };
+  const view = createChatImageView({ fetch, enrolled: async () => true, createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
+  const root = await chipList(['e'.repeat(32)]);
+  await view.scan(root);
+  assert.deepEqual(seen, ['t1', 't2']);
+  assert.equal(findAll(root, (n) => n.tag === 'img').length, 1);
+});
