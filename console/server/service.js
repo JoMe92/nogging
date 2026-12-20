@@ -22,6 +22,8 @@ import { userInfo } from 'node:os';
 import { checkBind } from './bind.js';
 import { appendAudit, auditTail } from './audit.js';
 import { ensurePrivateDir } from './secret.js';
+import { loadAssets } from './assets.js';
+import { assetDigest, buildFreshness, readServedBuild } from './build-info.js';
 
 export const RECORD_FILE = 'service.json';
 export const RECORD_SCHEMA = 1;
@@ -385,7 +387,27 @@ export async function status(_options, ctx) {
   } else {
     ctx.out('No gated Console act is recorded.');
   }
-  return { ...state, unit };
+  const build = servedBuildState(ctx, unit, state);
+  return { ...state, unit, build };
+}
+
+/** SPEC-0smcb: the served build against the checkout's console/web now; prints one line. */
+function servedBuildState(ctx, unit, state) {
+  let diskId = null;
+  try {
+    diskId = ctx.webDir ? assetDigest(loadAssets(ctx.webDir)) : null;
+  } catch { /* unreadable files: unknown */ }
+  const served = state.active === 'active' ? readServedBuild(ctx.stateDir) : null;
+  const verdict = buildFreshness({ served, diskId });
+  if (verdict.state === 'current') {
+    ctx.out(`Web build ${verdict.served}: current`);
+  } else if (verdict.state === 'stale') {
+    ctx.out(`Web build STALE: the service serves ${verdict.served}, the checkout holds ${verdict.disk}; `
+      + `run \`systemctl --user restart ${unit}\`, then reload open Console pages`);
+  } else if (state.active === 'active') {
+    ctx.out(`Web build unknown: served ${verdict.served ?? 'unknown'}, checkout ${verdict.disk ?? 'unknown'}`);
+  }
+  return verdict;
 }
 
 /**
