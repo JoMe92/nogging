@@ -403,7 +403,10 @@ as the current entry. Choosing an entry changes only the route to
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
 agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
-and the bottom bar shows how many conversations do. The marks come from a bounded read
+and the bottom bar shows how many conversations do. While a conversation is open, its title in the header shows a
+dot and the number of the *other* conversations that hold such messages (the open one never counts
+itself; at zero nothing shows), on every width and also full screen on a phone where the rail and the
+bottom bar are hidden; the button's accessible name says it (*…, 2 weitere ungelesen*). The marks come from a bounded read
 that puts conversations that have not ended first, so a running Planner or Lead is marked, and
 returns only where each conversation's newest agent message is, read no more often than the
 waiting count and counted again at once when you read a conversation. A conversation this device has
