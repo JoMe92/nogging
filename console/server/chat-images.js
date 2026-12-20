@@ -10,8 +10,13 @@
 // `id -> (session hash, created, sent)` in memory, so only the uploading login session can send it.
 //
 // Never served: no route reads a stored image back. The upload answer holds the id, never the path.
+//
+// Retention (TASK-CIM-003): an unsent upload is removed after one hour, a sent image after 14 days, and
+// the store keeps at most 200 MiB and 500 files, the oldest going first. Pruning runs on each upload and
+// when the Console starts. A file the store does not know (left by an earlier Console process) can no
+// longer be sent, so only the 14-day age and the caps apply to it, measured from its modification time.
 import { randomBytes } from 'node:crypto';
-import { closeSync, constants, openSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readdirSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import { ensurePrivateDir } from './secret.js';
@@ -24,6 +29,11 @@ export const UNSENT_MAX = 20;
 export const IMAGES_PER_MESSAGE = 4;
 export const IMAGE_TYPES = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png' });
 export const IMAGE_ID = /^[0-9a-f]{32}$/;
+export const UNSENT_MAX_AGE_MS = 60 * 60 * 1000;
+export const SENT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+export const STORE_MAX_FILES = 500;
+export const STORE_MAX_BYTES = 200 * 1024 * 1024;
+const STORED_NAME = /^([0-9a-f]{32})\.(jpg|png)$/;
 /** The upload route's body limit: the base64 of the largest image and room for the JSON around it. */
 export const UPLOAD_BODY_MAX_BYTES = Math.ceil(IMAGE_MAX_BYTES / 3) * 4 + 1024;
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -173,9 +183,55 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
   const images = new Map();
   const unsentOf = (sessionHash) => [...images.values()].filter((e) => e.sessionHash === sessionHash && !e.sent).length;
 
+  /**
+   * Remove what has aged out, then the oldest until the caps hold. Returns the number removed.
+   * Only regular files named like a stored image, directly in the directory, are touched.
+   */
+  function prune() {
+    const dir = imagesDir(stateDir);
+    const at = now();
+    let names;
+    try { names = readdirSync(dir); } catch (error) {
+      if (error.code === 'ENOENT') { images.clear(); return 0; }
+      throw error;
+    }
+    const files = [];
+    for (const name of names) {
+      const match = STORED_NAME.exec(name);
+      if (!match) continue;
+      let stat;
+      try { stat = lstatSync(join(dir, name)); } catch { continue; }
+      if (!stat.isFile()) continue;
+      const entry = images.get(match[1]);
+      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? stat.mtimeMs, sent: entry ? entry.sent : true });
+    }
+    const removed = new Set();
+    const remove = (file) => {
+      try { unlinkSync(join(dir, file.name)); } catch (error) { if (error.code !== 'ENOENT') return; }
+      removed.add(file.id);
+      images.delete(file.id);
+    };
+    for (const file of files) {
+      if (at - file.created > (file.sent ? SENT_MAX_AGE_MS : UNSENT_MAX_AGE_MS)) remove(file);
+    }
+    const kept = files.filter((file) => !removed.has(file.id)).sort((a, b) => a.created - b.created);
+    let count = kept.length;
+    let bytes = kept.reduce((sum, file) => sum + file.bytes, 0);
+    for (const file of kept) {
+      if (count <= STORE_MAX_FILES && bytes <= STORE_MAX_BYTES) break;
+      remove(file);
+      if (removed.has(file.id)) { count -= 1; bytes -= file.bytes; }
+    }
+    // An entry whose file is gone can no longer be sent.
+    const present = new Set(files.map((file) => file.id));
+    for (const id of [...images.keys()]) if (!present.has(id)) images.delete(id);
+    return removed.size;
+  }
+
   return {
     /** Check and store one image for a login session: `{ok, id}` or a refusal; a refusal stores nothing. */
     put({ sessionHash, type, data }) {
+      try { prune(); } catch { /* a failed prune never blocks an upload; the next one tries again */ }
       if (unsentOf(sessionHash) >= UNSENT_MAX) {
         return refusal(429, 'too_many_images', `at most ${UNSENT_MAX} unsent images per login session`);
       }
@@ -202,11 +258,14 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       }
       closeSync(fd);
       images.set(id, { sessionHash, created: now(), sent: false, ext, bytes: checked.data.length });
+      try { prune(); } catch { /* as above */ }
+      if (!images.has(id)) return refusal(507, 'store_full', 'the image store has no room for this image');
       return { ok: true, id };
     },
 
     /** Whether every id is a stored, not yet sent image of this login session. */
     owns(sessionHash, ids) {
+      try { prune(); } catch { /* an id whose file is gone still fails at send time */ }
       return ids.every((id) => images.get(id)?.sessionHash === sessionHash && !images.get(id).sent);
     },
 
@@ -221,5 +280,6 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     },
 
     unsent: unsentOf,
+    prune,
   };
 }
