@@ -135,6 +135,7 @@
     "console/server/capped-run.js",
     "console/server/action-body.js",
     "console/server/nogg-planner.js",
+    "console/web/chat-pending.js",
     "scripts/lib/loop_schedule.py",
     "scripts/lib/loop_config.py",
     "scripts/lib/loop_state.py",
