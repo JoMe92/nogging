@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { OUTCOMES, SHEET_ACTIONS, createQuickCapture, outcomeAllowed, readPlanningRouting, readyAgents, researchLine, restWaits, routedFor } from '../web/quick-capture.js';
+import { OUTCOMES, SHEET_ACTIONS, START_CODES, startRefusal, createQuickCapture, outcomeAllowed, readPlanningRouting, readyAgents, researchLine, restWaits, routedFor } from '../web/quick-capture.js';
 import { PREFILL_KEY, takePrefill } from '../web/chat-prefill.js';
 import { parseActionBody } from '../server/actions.js';
 
@@ -198,7 +198,8 @@ test('a refused start says why, keeps the sheet, and a retry of the same text re
   await tap(weiter(sheet));
   assert.equal(calls.runs.length, 2);
   assert.equal(calls.runs[0].key, calls.runs[1].key, 'one key per unchanged agent, tier and text');
-  assert.match(textOf(sheet.node), /Es wurde keine Sitzung gestartet: two Console sessions run already/);
+  assert.match(textOf(sheet.node), /es laufen schon genug Console-Sitzungen/);
+  assert.doesNotMatch(textOf(sheet.node), /two Console sessions/, 'never the server text');
   assert.equal(sheet.node.hasAttribute('hidden'), false);
   assert.deepEqual(calls.went, []);
   const none = sheetOf({ agents: [] });
@@ -376,4 +377,75 @@ test('readPlanningRouting fails closed', async () => {
   assert.equal(await readPlanningRouting(answer(200, { data: { routing_file: { status: 'present' }, roles: { planning: 'x' } } })), null);
   assert.equal(await readPlanningRouting(answer(500, ok)), null);
   assert.equal(await readPlanningRouting(async () => { throw new Error('net'); }), null);
+});
+
+// TASK-HS3-004 (stage-3 Decision 3): the start reports in the owner's words.
+const startWith = async (ended) => {
+  const s = sheetOf({ ended });
+  await s.sheet.open();
+  await tap(outcome(s.sheet, 'startSession'));
+  type(s.sheet, 'Ein Thema');
+  return s;
+};
+
+test('TASK-HS3-004: each refusal code has its own German sentence, an unknown one the generic', async () => {
+  const sentences = new Set();
+  for (const code of START_CODES) {
+    const { sheet } = await startWith({ state: 'refused', code, message: 'SERVER TEXT /home/x' });
+    await tap(weiter(sheet));
+    const shown = textOf(find(sheet.node, (n) => hasClass(n, 'capture-status')));
+    assert.equal(shown, startRefusal(code), code);
+    assert.doesNotMatch(shown, /SERVER TEXT/);
+    sentences.add(shown);
+  }
+  assert.equal(sentences.size, START_CODES.length, 'one sentence per code');
+  const { sheet } = await startWith({ state: 'refused', code: 'something_new', message: 'SERVER TEXT' });
+  await tap(weiter(sheet));
+  assert.match(textOf(sheet.node), /Versuch es später noch einmal/);
+  assert.doesNotMatch(textOf(sheet.node), /SERVER TEXT|something_new/);
+});
+
+test('TASK-HS3-004: while the start runs the sheet says it can take a minute', async () => {
+  let seen = '';
+  const box = {};
+  box.s = await startWith(() => { seen = textOf(box.s.sheet.node); return { state: 'refused', code: 'cap_reached' }; });
+  await tap(weiter(box.s.sheet));
+  assert.match(seen, /kann eine Minute dauern/);
+});
+
+test('TASK-HS3-004: an undelivered first message keeps the sheet, the text and links the chat', async () => {
+  const { sheet, calls } = await startWith({ state: 'done', result: { session: 'nogg-planning-console-1', first_message: 'failed' } });
+  await tap(weiter(sheet));
+  assert.equal(sheet.node.hasAttribute('hidden'), false);
+  assert.deepEqual(calls.went, []);
+  assert.match(textOf(sheet.node), /Sitzung gestartet, aber die erste Nachricht kam nicht an/);
+  const link = find(sheet.node, (n) => hasClass(n, 'capture-link'));
+  assert.equal(link.getAttribute('href'), '#/chat/nogg-planning-console-1');
+  assert.equal(find(sheet.node, (n) => n.tag === 'textarea').value, 'Ein Thema');
+  assert.equal(calls.runs.length, 1, 'nothing is sent again');
+});
+
+test('TASK-HS3-004: a sheet closed while the start runs leaves the page alone', async () => {
+  const box = {};
+  box.s = await startWith(() => { box.s.sheet.close(); return { state: 'done', result: { session: 'nogg-planning-console-2', first_message: 'sent' } }; });
+  await tap(weiter(box.s.sheet));
+  assert.deepEqual(box.s.calls.went, []);
+  assert.equal(box.s.sheet.node.hasAttribute('hidden'), true);
+});
+
+test('TASK-HS3-004: a disabled Weiter names its gap', async () => {
+  const { sheet } = sheetOf({ agents: [] });
+  await sheet.open();
+  const hint = () => find(sheet.node, (n) => hasClass(n, 'capture-pick'));
+  assert.match(textOf(hint()), /Wähle, was passieren soll/);
+  await tap(outcome(sheet, 'startSession'));
+  assert.match(textOf(hint()), /Gib zuerst einen Text ein/);
+  type(sheet, 'x');
+  assert.match(textOf(hint()), /Wähle zuerst eine Laufzeit/);
+  assert.equal(weiter(sheet).hasAttribute('disabled'), true);
+  const ok = sheetOf();
+  await ok.sheet.open();
+  await tap(outcome(ok.sheet, 'idea'));
+  type(ok.sheet, 'y');
+  assert.equal(find(ok.sheet.node, (n) => hasClass(n, 'capture-pick')).hasAttribute('hidden'), true);
 });
