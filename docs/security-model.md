@@ -927,7 +927,7 @@ stays readable. The view accepts only `owner`, `agent` and `system` and drops an
 ### Starting and stopping a Planner from the Console
 
 "Neue Sitzung starten" in the "+" sheet and "Sitzung beenden" in a conversation's ⋯ menu
-(console-chat-images-and-model-switch Decision 3) are remote control of the host, so both have the
+are remote control of the host, so both have the
 chat send's gates and more:
 
 - **Who.** `POST /api/v1/planner/actions/session.start` and `.../session.stop` need the login
