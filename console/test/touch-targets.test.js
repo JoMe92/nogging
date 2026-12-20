@@ -168,6 +168,10 @@ test('the Console chat header and jump controls are 44 px targets and Zum Anfang
     assert.equal(at('.chat-more-toggle', 'min-height'), 'var(--target)', 'the overflow control is 44 px');
     assert.equal(at('.chat-more-toggle', 'min-width'), 'var(--target)');
     assert.equal(at('.chat-pane-wrap', '--chat-jump-size'), 'var(--target)', 'the latest control is 44 px');
+    // TASK-CIM-002: the attach control and each thumbnail's remove control.
+    assert.equal(at('.chat-reply-row .chat-reply-attach', 'min-height'), 'var(--target)', 'the attach control');
+    assert.equal(at('.chat-reply-thumb .chat-reply-thumb-remove', 'min-height'), 'var(--target)', 'a thumbnail remove control');
+    assert.equal(at('.chat-reply-thumb .chat-reply-thumb-remove', 'min-width'), 'var(--target)');
   }
 });
 

@@ -17,6 +17,12 @@
 //            removes the display-only message and shows a compact notice that clears itself; the
 //            text goes back into an empty field, or behind one tap when the owner typed on meanwhile
 //
+//   images   TASK-CIM-002: only the orchestrator's composer has an attach control. Up to four photos or
+//            screenshots are prepared in the browser (chat-image-prepare.js) and shown as thumbnails
+//            with a remove control; nothing is uploaded before Send. On Send each is uploaded, then
+//            the message posts once with the returned ids; a failed upload sends nothing and keeps
+//            the draft and the thumbnails. With an image the text may be empty.
+//
 // TASK-CCU-006: the flow lives in the chat dock, which stays at the edge of the chat view while the
 // transcript scrolls. `data-reply-state` names the step: `ready` (the composer row, also
 // after a send, with its result above the row). Focus follows the step, and the composer stays above an open phone keyboard.
@@ -32,6 +38,10 @@ import { message as msg } from './messages.js';
 import { createDictateControl } from './chat-voice.js';
 import { chatSendPath } from './chat-routes.js';
 import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX, textBytes } from './chat-text-rules.js';
+import { IMAGES_PER_MESSAGE, prepareImage } from './chat-image-prepare.js';
+
+/** The upload route of one image (TASK-CIM-002). */
+export const CHAT_IMAGES_PATH = '/api/v1/planner/chat-images';
 
 export const REPLY_MAX_BYTES = CHAT_TEXT_MAX_BYTES;
 /** The byte counter shows only from this many bytes on (TASK-CPX-001). */
@@ -82,11 +92,13 @@ export function resultText(answer) {
 }
 
 /**
- * @param {{target: string, identity: {agent: string, conversation: string},
- *   deps: {fetch: Function, confirm: (text: string) => boolean, randomUUID: () => string, media?: object}}} options
+ * @param {{target: string, identity: {agent: string, conversation: string}, attach?: boolean,
+ *   deps: {fetch: Function, confirm: (text: string) => boolean, randomUUID: () => string, media?: object,
+ *          images?: {tools: object, base64: (blob: Blob) => Promise<string>, thumb: (blob: Blob) => string, release?: (url: string) => void}}}} options
  * `deps.confirm` is used only by dictation's one-time cloud consent; a send is confirmed by its tap.
+ * `attach` (the orchestrator conversation only) with `deps.images` offers the attach control.
  */
-export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
+export function createReplyFlow({ target, identity, deps, targetLabel = '', attach = false }) {
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
   // TASK-CFT-003: "an <Rolle> · <Titel>" beside the send icon, always as text; it never enters a request.
   const named = el('span', { class: 'chat-reply-target' }, String(targetLabel ?? ''));
@@ -98,6 +110,10 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
   let attempts = 0; // TASK-COS-001: a local identity per send attempt, never sent anywhere
   let shownNote = null; // the notice above the row, cleared by its timer or the next redraw
   let suggestion = ''; // TASK-CST-002: a prefill that met typed text, offered behind one tap
+  const canAttach = Boolean(attach && deps.images);
+  let attached = []; // TASK-CIM-002: prepared images {type, blob, thumb}; page memory only
+  let imageProblem = ''; // why a picked file was refused, shown in place
+  const dropImage = (item) => { attached = attached.filter((x) => x !== item); try { deps.images?.release?.(item.thumb); } catch { /* best effort */ } };
   const later = deps.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
   const hand = (name, ...args) => { try { return deps[name]?.(...args); } catch { return undefined; } };
 
@@ -181,7 +197,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
       if (bytes >= REPLY_COUNTER_FROM) counter.removeAttribute('hidden'); else counter.setAttribute('hidden', '');
       if (draft) clearButton.removeAttribute('hidden'); else clearButton.setAttribute('hidden', '');
       // TASK-CPY-001: a courtesy only; the checks below still run on tap.
-      if (draft.trim()) sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
+      if (draft.trim() || attached.length) sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
       grow();
     };
     text.addEventListener('input', count);
@@ -200,15 +216,53 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
       clear(voiceSlot);
       voiceSlot.append(dictate.node);
     };
+    // TASK-CIM-002: the attach control, its picker and the thumbnails, orchestrator only.
+    let attachNodes = [];
+    let thumbs = null;
+    if (canAttach) {
+      const picker = el('input', { type: 'file', accept: 'image/*', multiple: '', class: 'chat-reply-picker', hidden: '', 'aria-hidden': 'true', tabindex: '-1' });
+      const attachButton = button({ label: '\u{1F4CE}', variant: 'quiet', class: 'chat-reply-attach', 'aria-label': msg('reply.attach'), title: msg('reply.attach'),
+        on: { click: () => { if (attached.length >= IMAGES_PER_MESSAGE) { problem.textContent = msg('reply.imagesFull', { max: IMAGES_PER_MESSAGE }); return; } picker.click?.(); } } });
+      if (attached.length >= IMAGES_PER_MESSAGE) attachButton.setAttribute('aria-disabled', 'true');
+      picker.addEventListener('change', async () => {
+        const files = [...(picker.files ?? [])];
+        picker.value = '';
+        imageProblem = '';
+        for (const file of files) {
+          if (attached.length >= IMAGES_PER_MESSAGE) { imageProblem = msg('reply.imagesFull', { max: IMAGES_PER_MESSAGE }); break; }
+          const prepared = await prepareImage(file, deps.images.tools);
+          if (!prepared.ok) { imageProblem = msg('reply.imageUnreadable'); continue; }
+          attached.push({ type: prepared.type, blob: prepared.blob, thumb: deps.images.thumb(prepared.blob) });
+        }
+        draft = text.value ?? '';
+        showComposer(known, null, { refocus: false });
+      });
+      thumbs = attached.length ? el('ul', { class: 'chat-reply-thumbs', 'aria-label': msg('reply.attached', { count: attached.length }) },
+        ...attached.map((item, index) => el('li', { class: 'chat-reply-thumb' },
+          el('img', { src: item.thumb, alt: msg('reply.imageAlt', { n: index + 1 }) }),
+          button({ label: '\u00D7', variant: 'quiet', class: 'chat-reply-thumb-remove', 'aria-label': msg('reply.imageRemove', { n: index + 1 }),
+            on: { click: () => { draft = text.value ?? ''; dropImage(item); showComposer(known, null, { refocus: false }); } } })))) : null;
+      attachNodes = [picker, attachButton];
+      if (imageProblem) problem.textContent = imageProblem;
+    }
+    count();
     sendButton.addEventListener('click', async () => {
       count();
-      if (!draft.trim()) { problem.textContent = msg('reply.empty'); return; }
+      if (!draft.trim() && !attached.length) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
       if (COMMAND_PREFIX.test(draft)) { problem.textContent = msg('reply.commandPrefix'); return; }
       if (sending) return; // one send at a time: a second tap while one is in flight posts nothing
       sending = true;
       try {
         dictate?.capture.cancel();
+        // TASK-CIM-002: every image is uploaded first; a failed upload sends nothing and keeps draft and thumbnails.
+        const images = attached.slice();
+        let ids = [];
+        if (images.length) {
+          const uploaded = await uploadAll(images);
+          if (!uploaded.ok) { uploadFailed(uploaded.answer); return; }
+          ids = uploaded.ids;
+        }
         const shown = draft;
         // TASK-COS-001: the message is in the transcript at once, before any request or answer.
         const local = `attempt-${++attempts}`;
@@ -217,8 +271,9 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
         // Only the sent text leaves the field; the field stays editable and lets go of the focus.
         draft = '';
         kept = '';
+        attached = [];
         showComposer(known, null, { refocus: false, blur: true });
-        await sendNow(known, shown, id);
+        await sendNow(known, shown, id, ids, images);
       } finally { sending = false; } // a throw at the tap never leaves the send icon stuck
     });
     // The recipient and the gated reason are the send icon's accessible description.
@@ -230,8 +285,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
       on: { click: () => { draft = draft.trim() ? `${draft}\n${suggestion}` : suggestion; suggestion = ''; openComposer(); } } }) : null;
     const restore = kept ? button({ label: msg('reply.restore'), variant: 'quiet', class: 'chat-reply-restore',
       on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
-    node.append(...(note ? [note] : []), ...(restore ? [restore] : []), ...(insert ? [insert] : []), problem, counter, reason,
-      el('div', { class: 'chat-reply-row' }, text, clearButton, ...(voice ? [voiceSlot] : []), named, sendButton));
+    node.append(...(note ? [note] : []), ...(restore ? [restore] : []), ...(insert ? [insert] : []), problem, counter, reason, ...(thumbs ? [thumbs] : []),
+      el('div', { class: 'chat-reply-row' }, ...attachNodes, text, clearButton, ...(voice ? [voiceSlot] : []), named, sendButton));
     // Enter adds a new line on every width: no key handler sends, so a phone's return key never does.
     if (refocus) focus(text);
     // After a send the field lets go of the focus, so a phone keyboard closes (TASK-CPY-001).
@@ -246,9 +301,10 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
    * TASK-COS-001: a definite failure. The display-only message goes, the text comes back into an
    * empty field or behind one tap (a later edit is never overwritten), and the notice clears itself.
    */
-  function failed(voice, id, shown, note) {
+  function failed(voice, id, shown, note, images = []) {
     hand('onPendingDrop', id);
     if (draft.trim() === '') { draft = shown; kept = ''; } else kept = shown;
+    if (images.length && !attached.length) attached = images;
     showComposer(voice, note, { refocus: false });
     later(() => {
       if (shownNote !== note) return;
@@ -257,8 +313,38 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
     }, NOTICE_CLEAR_MS);
   }
 
+  /** TASK-CIM-002: upload each image in order; the first failure stops and nothing is sent. */
+  async function uploadAll(images) {
+    const got = await formToken();
+    if (got.failed !== undefined) return { ok: false, answer: got.failed === 401 ? { error: { code: 'login_required' } } : null };
+    const ids = [];
+    for (const item of images) {
+      let reply;
+      try {
+        reply = await post(CHAT_IMAGES_PATH, { type: item.type, data: await deps.images.base64(item.blob) }, got);
+      } catch {
+        return { ok: false, answer: null };
+      }
+      if (reply.status !== 201 || typeof reply.body?.id !== 'string') return { ok: false, answer: reply.body?.error ? reply.body : null };
+      ids.push(reply.body.id);
+    }
+    return { ok: true, ids };
+  }
+
+  /** A failed upload: the draft and the thumbnails stay, and a compact notice says why and clears itself. */
+  function uploadFailed(answer) {
+    const result = answer ? resultText(answer) : { text: msg('reply.uploadFailed') };
+    const note = notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, result.text));
+    showComposer(deps.media ? voiceStatus() : null, note, { refocus: false });
+    later(() => {
+      if (shownNote !== note) return;
+      shownNote = null;
+      try { node.removeChild(note); } catch { /* already gone */ }
+    }, NOTICE_CLEAR_MS);
+  }
+
   /** One confirmed send of `shown`: the tap that called this is the owner's confirmation. */
-  async function sendNow(voice, shown, id) {
+  async function sendNow(voice, shown, id, ids = [], images = []) {
     sending = true;
     try {
       // A fresh key per confirmed attempt: a refused attempt is not cached, so a retry sends anew.
@@ -269,13 +355,14 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
         const login = got.failed === 401 ? resultText({ error: { code: 'login_required' } }) : null;
         const text = login ? login.text : msg('reply.nothingSent');
         const link = login ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: login.action.href }, login.action.label) : null;
-        failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])));
+        failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, text), ...(link ? [link] : [])), images);
         return;
       }
       let answer;
       try {
         const reply = await post(chatSendPath(target), {
           idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
+          ...(ids.length ? { images: ids } : {}),
         }, got);
         answer = reply.body;
         // Only a 4xx refusal with an error code is definite. A 5xx (a gateway 502/503/504 may come
@@ -289,10 +376,11 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
       if (['started', 'queued', 'unverified'].includes(answer?.result)) {
         // Quiet: the display-only message stays until the transcript replaces it; no notice, no resend.
         hand('onPendingSettle', id, answer.result);
+        for (const item of images) { try { deps.images?.release?.(item.thumb); } catch { /* best effort */ } }
       } else {
         const result = resultText(answer);
         const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
-        failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : [])));
+        failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : [])), images);
       }
       hand('onSent');
     } finally {
@@ -313,7 +401,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '' }) {
   if (typeof deps.prefill === 'string' && deps.prefill.trim()) draft = deps.prefill;
   openComposer(null, { refocus: false });
   // TASK-CERCHAT-002: a reload waits while text is unsent or a send or dictation is in flight.
-  const busy = () => sending || draft.trim() !== '' || (capture !== null && capture.state !== 'idle');
+  const busy = () => sending || draft.trim() !== '' || attached.length > 0 || (capture !== null && capture.state !== 'idle');
   const setTarget = (value) => { named.textContent = String(value ?? ''); };
   return { node, offer, setTarget, get target() { return named.textContent; }, get busy() { return busy(); }, get draft() { return draft; }, get kept() { return kept; }, get state() { return node.getAttribute('data-reply-state'); } };
 }
