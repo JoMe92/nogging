@@ -16,7 +16,7 @@ import { ROUTES } from '../server/routes/index.js';
 import { AUDIT_FILE } from '../server/audit.js';
 import { GRANTS_DIR } from '../server/grants.js';
 import { parseActionBody, MODEL_CHOICES } from '../server/actions.js';
-import { appendModelAudit } from '../server/actions/orchestrator-model.js';
+import { appendModelAudit, reasonOf, REASONS, RESTART_FAILED_TEXT, orchestratorModelHandler } from '../server/actions/orchestrator-model.js';
 
 const NOW = Date.parse('2026-12-20T12:00:00Z');
 const KEY = '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
@@ -65,22 +65,51 @@ test('the route sits before the planner route and matches only its own path', ()
   assert.equal(modelRoute.match('/api/v1/planner/orchestrator-model/x'), null);
 });
 
+// TASK-CHF-002: every refusal nogg writes maps to its fixed word; anything else to the generic one.
+const LEAK = '/home/op/.config/user-units/nogg-orchestrator-x.service';
+test('every refusal reason is pinned against a sample of nogg\'s text, and none passes nogg\'s text on', async () => {
+  const samples = {
+    turn: 'orchestrator model: the orchestrator is in the middle of a turn; try again when it is idle.',
+    happier: 'orchestrator model: the orchestrator runs under Happier control, whose established conversation',
+    resume: 'orchestrator model: exact resume is not verified for the current orchestrator conversation.',
+    stop: `orchestrator model: an unreconciled orchestrator stop is on record: ${LEAK}`,
+    choice: "'opus' is not an allowed orchestrator model choice; allowed: default",
+    busy: 'another `orchestrator start` is running for this repository; wait',
+    self: "refusing a model switch from within the orchestrator's own session: its restart would end this turn",
+    other: `something nogg never said before at ${LEAK}`,
+  };
+  assert.equal(reasonOf('model_refused', 'the orchestrator stopped during this switch; nothing was changed'), 'resume');
+  assert.equal(reasonOf('model_refused', 'the orchestrator model choice changed during this switch'), 'busy');
+  assert.equal(reasonOf('not_confirmed', LEAK), 'confirm');
+  assert.equal(reasonOf('nogg_failed', LEAK), 'failed');
+  const { stateDir } = project();
+  for (const [reason, text] of Object.entries(samples)) {
+    assert.equal(reasonOf('model_refused', text), reason, text);
+    const nogg = { ticket: async () => { throw Object.assign(new Error(text), { code: 'model_refused' }); } };
+    const answer = await orchestratorModelHandler({ nogg, stateDir, now: () => NOW })({
+      params: { choice: 'complex', confirmed: true }, actionId: 'a'.repeat(32), sessionHash: 'h'.repeat(20) });
+    assert.equal(answer.state, 'refused', JSON.stringify(answer));
+    assert.deepEqual([answer.reason, answer.message], [reason, REASONS[reason]]);
+    assert.ok(!JSON.stringify(answer).includes('/home/op'), JSON.stringify(answer));
+  }
+});
+
 // --- medium: a real server ---------------------------------------------------------------------
 
-async function startConsole({ outcome = 'applied', fail = null, current = 'default', hold = null } = {}) {
+async function startConsole({ outcome = 'applied', fail = null, current = 'default', hold = null, extra = {}, doc = {} } = {}) {
   const where = project();
   const calls = [];
   const nogg = {
     call: async (verb) => {
       calls.push({ verb });
-      return { current, model: null, effort: null, choices: [{ choice: 'default' }, { choice: 'complex' }] };
+      return { current, model: null, effort: null, choices: [{ choice: 'default' }, { choice: 'complex' }], ...doc };
     },
     ticket: async (verb, args) => {
       const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[args.length - 1]}.json`), 'utf8'));
       calls.push({ verb, args, grant });
       if (hold) await hold;
       if (fail) throw Object.assign(new Error(fail.message), fail);
-      return { outcome, from: 'standard', to: grant.params.choice };
+      return { outcome, from: 'standard', to: grant.params.choice, ...extra };
     },
   };
   const sessionCheck = {
@@ -213,4 +242,38 @@ test('a second switch while one runs answers 429 busy, and the generic action pa
   assert.equal(generic.status, 404);
   assert.equal(generic.body.error.code, 'unknown_action');
   assert.equal(tickets(where).length, 1);
+});
+
+test('a restart that failed after the choice was recorded gets the fixed notice and no nogg text (TASK-CHF-002)', async () => {
+  const where = await startConsole({ outcome: 'recorded', extra: { restart_error: `the unit failed: ${LEAK}` } });
+  const b = browser(where.port);
+  await enrol(b);
+  const sent = await b.post(PATH, choose());
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.message, RESTART_FAILED_TEXT);
+  assert.equal(sent.body.result.restart_failed, true);
+  assert.ok(!JSON.stringify(sent.body).includes(LEAK) && !('restart_error' in sent.body.result));
+  const stopped = await startConsole({ outcome: 'recorded_not_running', extra: { restart_error: LEAK } });
+  const c = browser(stopped.port);
+  await enrol(c);
+  const other = await c.post(PATH, choose());
+  assert.match(other.body.message, /orchestrator run/);
+  assert.ok(!JSON.stringify(other.body).includes(LEAK));
+  const plain = await startConsole({ outcome: 'recorded' });
+  const d = browser(plain.port);
+  await enrol(d);
+  const ok = await d.post(PATH, choose());
+  assert.equal(ok.body.result.restart_failed, false);
+  assert.notEqual(ok.body.message, RESTART_FAILED_TEXT);
+});
+
+test('the choices read keeps default choosable and drops the table error text (TASK-CHF-002)', async () => {
+  const where = await startConsole({ doc: { rows_error: `cannot read ${LEAK}`, choices: [{ choice: 'default' }] } });
+  const read = await browser(where.port).get(PATH);
+  assert.equal(read.status, 200);
+  assert.equal(read.body.model.rows_failed, true);
+  assert.deepEqual(read.body.model.choices, [{ choice: 'default' }]);
+  assert.ok(!JSON.stringify(read.body).includes(LEAK) && !('rows_error' in read.body.model));
+  const fine = await startConsole({ doc: { rows_error: null } });
+  assert.equal((await browser(fine.port).get(PATH)).body.model.rows_failed, false);
 });

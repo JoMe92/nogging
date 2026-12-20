@@ -17,6 +17,12 @@ const TEXT = {
   recorded_not_running: 'Gespeichert, aber der Orchestrator ist gestoppt; starte ihn auf dem Host mit ./scripts/nogg orchestrator run.',
 };
 
+/** The fixed notice of a restart that failed after the choice was recorded; nogg's own text never passes. */
+export const RESTART_FAILED_TEXT = 'Der Neustart ist fehlgeschlagen; die Wahl ist gespeichert und gilt beim nächsten Start des Orchestrators.';
+
+/** The result fields that reach the browser; `restart_error` (free text) becomes `restart_failed`. */
+const RESULT_FIELDS = ['schema_version', 'from', 'to', 'agent', 'model', 'effort', 'outcome'];
+
 /**
  * The fixed reason word of a refusal or failure: the browser never sees nogg's own text, which can
  * name host paths or session ids.
@@ -29,6 +35,7 @@ export const REASONS = Object.freeze({
   choice: 'Diese Wahl ist nicht erlaubt.',
   busy: 'Eine andere Umstellung läuft gerade.',
   confirm: 'Die Umstellung braucht deine Bestätigung.',
+  self: 'Aus der eigenen Sitzung des Orchestrators wird nicht umgestellt.',
   other: 'Die Umstellung wurde abgelehnt; nichts wurde geändert.',
   failed: 'Die Umstellung kam zu keinem Ergebnis.',
 });
@@ -38,6 +45,7 @@ export function reasonOf(code, text) {
   const t = String(text ?? '');
   if (code === 'not_confirmed') return 'confirm';
   if (code !== 'model_refused') return 'failed';
+  if (/from within the orchestrator's own session/.test(t)) return 'self';
   if (/middle of a turn/.test(t)) return 'turn';
   if (/Happier/.test(t)) return 'happier';
   if (/exact resume|stopped during this switch/.test(t)) return 'resume';
@@ -64,7 +72,10 @@ export function orchestratorModelHandler(deps) {
     if (!MODEL_OUTCOMES.includes(result.outcome)) {
       return { state: 'failed', code: 'bad_output', message: 'nogg named no outcome for the model switch' };
     }
-    return { ...outcome, message: TEXT[result.outcome] };
+    const safe = Object.fromEntries(RESULT_FIELDS.filter((k) => k in result).map((k) => [k, result[k]]));
+    safe.restart_failed = typeof result.restart_error === 'string' && result.restart_error !== '';
+    const message = safe.restart_failed && result.outcome === 'recorded' ? RESTART_FAILED_TEXT : TEXT[result.outcome];
+    return { ...outcome, result: safe, message };
   };
 }
 
