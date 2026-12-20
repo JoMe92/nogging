@@ -1015,9 +1015,9 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   PNG it keeps only IHDR, PLTE, IDAT, IEND (which must be empty), tRNS, gAMA, sRGB and pHYs. An image
   id is reserved for a send before it is delivered, so two parallel sends cannot carry it, and given
   back when the send is not delivered. It and writes `<console state>/chat-images/<32 hex>.<jpg|png>`: the directory 0700, the file
-  0600, created exclusively, never through a link. The id is 128 random bits bound in memory to the
+  0600, created exclusively, never through a link. The id is 128 random bits bound to the
   uploading login session; a send naming another session's id is refused (`unknown_image`). The answer
-  is the id only, never a path, and **no route reads an image back**, for anyone. The grant carries the
+  is the id only, never a path. The grant carries the
   ids; `nogg ticket chat-send` refuses images for any target but the orchestrator, resolves each id to a
   regular, non-symlink 0600 file directly in that directory, within the size and with the right magic
   bytes, and refuses the whole message otherwise. The digest stays the digest of the owner's own text.
@@ -1026,10 +1026,28 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   owner's screen, never as instructions beyond the owner's own message.
   Retention: an unsent upload is removed after one hour, a sent image after 14 days, and the store
   keeps at most 500 files and 200 MiB, the oldest going first; pruning runs on each upload, before a
-  send's ids are checked and at Console start, so an aged-out id is refused. No read-back: no GET
-  route answers an image id, file name or path, logged in or not (a negative test covers every
-  route); the transcript shows a sent image only as a "Bild angehängt" chip, never its path, and a
-  pending bubble's thumbnails are the browser's own local object URLs.
+  send's ids are checked and at Console start, so an aged-out id is refused.
+  **The index (TASK-CAI-002).** The store keeps `chat-images/index.json`, 0600, rewritten atomically
+  (temporary file, fsync, rename), holding per id the extension, byte count, `created`, `sent_at` and
+  the SHA-256 hashes of the uploading login session and enrolled device, never those ids or a path. A
+  restart keeps each image's sent state and age; an unreadable, linked, widened or malformed index
+  counts as empty, so every file is an orphan that ages out within the hour and is never readable.
+  **One read-back, to the uploading device.** `GET /api/v1/planner/chat-images/<32 hex>` needs, in
+  order, a live login (401), this session's `X-Nogg-Csrf` header (403; a plain `<img src>` or a
+  cross-site link gets nothing), an unambiguous enrolled device from the owner cookie, and an id that
+  is sent, not expired and uploaded by that device, its file checked again (regular, non-link, 0600,
+  size, magic bytes). The last three all answer the same `404 not_found`, so the answer never tells
+  whether an id exists. The device, not the login session, is the durable binding: a binding to the
+  login session alone would hide every image after the next login, and a live login is still
+  required on top. The answer carries `nosniff`, `Cache-Control: private, no-store`,
+  `Content-Security-Policy: default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`
+  and `Content-Disposition: inline`; a read writes no audit line, logs no id and never extends an
+  image's life. No other route answers an image id, file name or path, logged in or not, and this one
+  serves nothing without any one of its conditions (a negative test covers every route). The
+  transcript chip carries the id from the file name, never the path; on an enrolled device the
+  browser fetches it with the CSRF header into a `blob:` object URL (revoked when the conversation
+  closes, at most four reads at once), and a pending bubble's thumbnails are the browser's own local
+  object URLs.
   A cloud provider exists only with a recorded Product Owner enablement and then needs the
   owner's in-app consent naming that provider, per utterance: a one-use nonce bound to the session,
   device, Origin and provider; a declined, missing, replayed, expired or mismatched consent sends

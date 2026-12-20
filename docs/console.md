@@ -565,7 +565,8 @@ thumbnails stay, and a compact notice says why. With an image the text may be em
 
 The server takes JPEG and PNG only, judged by their magic bytes, at most 6 MiB decoded and 8192 px per
 side, and at most 20 unsent uploads per login session. It strips the remaining metadata and keeps each
-image privately under the Console state (`chat-images/`). No route shows an image back. `nogg ticket
+image privately under the Console state (`chat-images/`). Only the device that sent an image sees it
+again (below). `nogg ticket
 chat-send` appends one line `[Bild vom Product Owner: <absolute path>]` per image to the text, in order,
 and the orchestrator opens the file with its file tool. Images for any other target
 (`images_not_allowed`) and a message whose image is gone or not a private image file
@@ -582,7 +583,11 @@ on the store.
 
 **In the transcript.** In your own bubble a line exactly of the form
 `[Bild vom Product Owner: <absolute path>]` whose path lies directly in a `chat-images` directory shows
-as a **Bild angehängt** chip; the path is not shown. Any other text, including a look-alike line
+as a **Bild angehängt** chip; the path is not shown. On the enrolled device that uploaded the image,
+the chip turns into a thumbnail at most 160 px wide once the Console has read it back; tap it to see
+the image at the pane's width and tap again to close it. Another device, an unsent or expired image,
+or any refusal keeps the plain chip without a notice, and a device that is not enrolled reads
+nothing. A sent image stays readable for its 14 days across a Console restart. Any other text, including a look-alike line
 outside that directory or an agent quoting the line, stays text. While a message is pending, its
 bubble shows the local thumbnails until the transcript holds the message.
 
