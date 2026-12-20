@@ -266,3 +266,21 @@ test('the chat composer is busy with a draft or a send in flight, and idle when 
   assert.equal(flow.draft, '');
   assert.equal(flow.busy, false, 'after the send the update may reload');
 });
+
+// console-chat-hub-stage-3 TASK-HS3-009: the offline watch uses the same hold as the build refresh.
+test('a held send keeps the page through offline and online', async () => {
+  const { bindConnection } = await import('../web/offline.js');
+  const { el } = await import('../web/dom.js');
+  const root = el('div', null, el('p', null, 'Antwort läuft'));
+  const on = {};
+  let reloads = 0;
+  let sending = true;
+  const release = holdReload(() => sending);
+  try {
+    bindConnection({ root, env: { online: () => true, on: (type, fn) => { on[type] = fn; }, reload: () => { reloads += 1; } } });
+    on.offline();
+    assert.match(root.textContent, /Antwort läuft/);
+    on.online();
+    assert.equal(reloads, 0, 'a send in flight is never reloaded away');
+  } finally { release(); }
+});
