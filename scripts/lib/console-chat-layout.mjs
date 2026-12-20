@@ -36,6 +36,17 @@ try {
   messages[0].text = ['## Offene Reviews', '', '~~~sh', './scripts/nogg session launch --agent claude --role lead --bead SPEC-abc '.repeat(4), '~~~', '',
     '| ' + Array.from({ length: 8 }, (_, k) => 'Spalte-mit-langem-Namen-' + k).join(' | ') + ' |', '|' + '---|'.repeat(8),
     '| ' + Array.from({ length: 8 }, (_, k) => 'Wert ' + k).join(' | ') + ' |'].join(NL);
+  // TASK-CIM-001: the PO screenshot case, in an owner bubble and in an agent message: a long
+  // unbroken word, a long URL, a wide code block, a wide table and a long command.
+  const BT = String.fromCharCode(96);
+  const wide = ['Unterbrechungsfreies' + 'Wortungetuem'.repeat(12),
+    'https://github.com/JoMe92/nogging/pull/1165/files?diff=split&w=1#diff-' + 'a1b2c3d4e5f6'.repeat(8),
+    '', '~~~', 'const wide = ' + 'longIdentifierName_'.repeat(12) + ';', '~~~', '',
+    '| ' + Array.from({ length: 8 }, (_, k) => 'Breite-Spalte-' + k).join(' | ') + ' |', '|' + '---|'.repeat(8),
+    '| ' + Array.from({ length: 8 }, (_, k) => 'Zelle ' + k).join(' | ') + ' |', '',
+    BT + './scripts/nogg worktree implement SPEC-hgq41 fix/console-chat-images-and-model-switch --from origin/develop' + BT].join(NL);
+  messages[1].text = wide;
+  messages[2].text = wide;
   await Promise.all([400, 700].map((weight) => document.fonts.load(weight + ' 16px Poppins')));
   await document.fonts.ready;
   const panel = createChatPanel({ identity, readCursor: 40, isPhone: () => false });
@@ -65,7 +76,9 @@ try {
   document.body.prepend(shellNode);
   const { followVisualViewport } = await import('/chat-viewport.js');
   if (shellNode.hasAttribute('data-chat-full')) followVisualViewport(view, window);
-  panel.apply({ identity, first: messages[0], latest: messages.at(-1), messages, cursor: 40, floor: 1 });
+  // TASK-CIM-001: older pages unread, so the conversation's folded first message (the wide text) shows too.
+  panel.apply({ identity, first: { cursor: 0, sender: 'owner', text: wide, time: '2026-12-14T20:00:00Z' }, older: 0,
+    latest: messages.at(-1), messages, cursor: 40, floor: 1 });
   // Layout reads are synchronous; a short timer lets scroll handlers run (frames can pause headless).
   const frame = () => new Promise((resolve) => setTimeout(resolve, 50));
   await frame(); await frame(); await frame();
@@ -93,6 +106,16 @@ try {
     tableScrolls: tableBox.scrollWidth > tableBox.clientWidth + 1 && getComputedStyle(tableBox).overflowX === 'auto',
     tableInside: tableBox.getBoundingClientRect().right <= md.getBoundingClientRect().right + 0.5,
     heading: md.querySelectorAll('[role=heading]').length };
+  // TASK-CIM-001: no message, and nothing in one, reaches past the pane's right edge.
+  const inner = p.right - parseFloat(getComputedStyle(pane).paddingRight) + 0.5;
+  const over = [...pane.querySelectorAll('.chat-messages > *, .chat-messages > * *')].filter((n) => {
+    if (n.closest('.chat-code, .chat-table-box') && !n.matches('.chat-code, .chat-table-box')) return false;
+    const r = n.getBoundingClientRect(); return r.width > 0 && r.right > inner; });
+  const boxes = [...pane.querySelectorAll('.chat-message')].filter((m) => m.textContent.includes('Wortungetuem')).flatMap((m) => [...m.querySelectorAll('.chat-code, .chat-table-box')]);
+  out.bounded = { over: over.slice(0, 5).map((n) => n.className || n.tagName), count: over.length,
+    docScroll: document.documentElement.scrollWidth > innerWidth || document.body.scrollWidth > innerWidth,
+    paneScroll: pane.scrollWidth > pane.clientWidth + 1,
+    boxes: boxes.length, boxesScroll: boxes.every((n) => n.scrollWidth > n.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(n).overflowX)) };
   more.open = false;
   await frame();
   const shown2 = (n) => getComputedStyle(n).display !== 'none' && n.getBoundingClientRect().height > 0;
@@ -267,6 +290,9 @@ async function main() {
       await until("/^[{]/.test(document.getElementById('result')?.textContent ?? '')", 'the fixture result');
       const r = JSON.parse(await evaluate("document.getElementById('result').textContent"));
       assert.equal(r.error, undefined, r.error);
+      const bd = r.bounded;
+      assert.ok(bd.count === 0 && !bd.docScroll && !bd.paneScroll, `every message lies within the pane at ${size}: ${JSON.stringify(bd)}`);
+      assert.ok(bd.boxes >= 2 && (bd.boxesScroll || width > 767), `wide code and table scroll in their own box at ${size}: ${JSON.stringify(bd)}`);
       assert.equal(r.rowInPanel, 0, 'no jump row above the transcript');
       const o = r.open;
       assert.ok(o.divider && o.atEnd && o.pinned && o.cursor < 40, `a phone open lands at the newest message, keeps the divider and reads nothing unseen at ${size}: ${JSON.stringify(o)}`);

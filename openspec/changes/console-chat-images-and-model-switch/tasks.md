@@ -2,7 +2,7 @@
 
 ## 1. Bubbles stay on screen
 
-- [ ] TASK-CIM-001 [standard] [~60 loc: bug fix with a red-first layout check] At phone widths no chat message, owner bubble, agent text, code block, table, link or command reaches past the conversation pane's right edge; only code and table boxes scroll sideways inside themselves.
+- [x] TASK-CIM-001 [standard] [~60 loc: bug fix with a red-first layout check] At phone widths no chat message, owner bubble, agent text, code block, table, link or command reaches past the conversation pane's right edge; only code and table boxes scroll sideways inside themselves.
   Scope: design Decision 4. First extend the headless layout fixture in `scripts/lib/console-chat-layout.mjs` with the PO screenshot case: a long unbroken word, a long URL, a wide code block, a wide table and a long command, in an owner bubble and in an agent message. Run it at 360×780 and 390×844 and watch it fail. Then fix the chat styles (`console/web/views/chat.css`, and `console/web/css/*` only if the cause lies there) so the message column is bounded to the pane. No server change, no script change.
   Docs: none beyond the commit (behaviour restores the existing layout rule).
   Tests: "at 360 and 390 px every message's right edge lies within the pane and the document does not scroll sideways" (medium, headless Chromium in `scripts/console-chat.test.sh`, red first); "a wide code block and a wide table scroll inside their own box" (medium, same harness).
