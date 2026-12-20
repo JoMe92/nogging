@@ -445,7 +445,7 @@ def console_ticket_session_start(h, grant, now_fn, stdin=None):
             issue = ss.receipt_issue(fields["key"])
             prior = store.read(directory, issue)
             if prior is not None:
-                return ss.repeat_result(prior, fields)
+                return ss.repeat_result(prior, fields, owner=grant.get("session_hash"))
             records = {rec.get("name"): rec for _, rec in h.session_records(h.canonical_sessions_dir())
                        if isinstance(rec, dict)}
             named = [records[doc["session"]] for doc in receipts
@@ -455,8 +455,16 @@ def console_ticket_session_start(h, grant, now_fn, stdin=None):
             # Unknown liveness counts as live: the cap is never overrun on a failed backend query.
             live = lambda name: (name in records and records[name].get("state") in ss.LIVE_STATES
                                  and (name in alive or name in unknown))
+            # An interrupted or uncertain start whose planning id names a live record counts too.
+            by_planning = {rec.get("planning_id"): name for name, rec in records.items()
+                           if rec.get("role") == "planning" and isinstance(rec.get("planning_id"), str)}
+            unconfirmed = [records[by_planning[doc["planning_id"]]] for doc in receipts
+                           if doc.get("state") in ("pending", "uncertain") and doc.get("planning_id") in by_planning]
+            if unconfirmed:
+                more_alive, more_unknown = h.session_liveness(unconfirmed)
+                alive, unknown = alive | more_alive, unknown | more_unknown
             console = h.CFG.get("console")
-            facts = ss.StartFacts(receipts=receipts, live=live,
+            facts = ss.StartFacts(receipts=receipts, live=live, session_of=by_planning.get,
                                   console_config=console if isinstance(console, dict) else {}, now=now_fn())
             def launch(argv):
                 result = _ticket_nogg_call(h, argv, SESSION_START_LAUNCH_TIMEOUT)
@@ -467,13 +475,33 @@ def console_ticket_session_start(h, grant, now_fn, stdin=None):
                 write=lambda doc: store.write(directory, issue, doc),
                 remove=lambda: store.remove(directory, issue),
                 token=lambda: secrets.token_hex(4))
-            return ss.start_session(fields, facts, effects, redact=_scrubber(h, signals))
+            return ss.start_session(fields, facts, effects, redact=_scrubber(h, signals), owner=grant.get("session_hash"))
     except store.StoreError as exc:
         raise grants.GateRefused("source_error", str(exc)) from None
     except cs.Refused as refused:
         raise grants.GateRefused(refused.code, refused.message) from None
     except ss.Refused as refused:
         raise grants.GateRefused(refused.code, refused.message, **refused.extra) from None
+
+
+def _stop_planning_lock(h):
+    """The canonical planning lock for a stop, failing closed: only a missing lock file is free; an
+    unreadable or malformed one counts as held by an unknown session, which the stop refuses."""
+    try:
+        path = Path(h.canonical_repository_state(h.ROOT)["locks_dir"]) / "planning.lock"
+        record = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {"held": False, "session": None}
+    except Exception:
+        return {"held": True, "session": None}
+    if not isinstance(record, dict):
+        return {"held": True, "session": None}
+    try:
+        live = h.planning_lock_live(record)
+    except Exception:
+        live = True
+    holder = record.get("session_name")
+    return {"held": bool(live), "session": holder if isinstance(holder, str) and holder else None}
 
 
 def console_ticket_session_stop(h, api, grant, now_fn):
@@ -496,8 +524,7 @@ def console_ticket_session_stop(h, api, grant, now_fn):
         receipt = ss.receipt_of_session(receipts, name)
         records = [rec for _, rec in h.session_records(h.canonical_sessions_dir())]
         record = next((rec for rec in records if isinstance(rec, dict) and rec.get("name") == name), None)
-        lock = h.console_ticket_sources(api, records, signals, now_fn).planning_lock()
-        ss.check_stop(fields, receipt, record, lock)
+        ss.check_stop(fields, receipt, record, _stop_planning_lock(h))
         import console_intervention as intervention
         try:
             with contextlib.redirect_stdout(io.StringIO()):

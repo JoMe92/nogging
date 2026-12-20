@@ -114,10 +114,7 @@ class CliTests(unittest.TestCase):
         self.delivered: list[tuple[str, str]] = []
         self.stopped: list[tuple[str, str]] = []
         self.launch_answer = None
-        self.lock = {"held": False, "session": None}
         self.cfg = {"console": {}}
-        sources = mock.Mock()
-        sources.planning_lock = lambda: self.lock
         patches = [
             mock.patch.object(NOGG, "ORCHESTRATOR_HOME", self.home),
             mock.patch.object(NOGG, "CFG", self.cfg),
@@ -126,7 +123,8 @@ class CliTests(unittest.TestCase):
             mock.patch.object(NOGG, "session_liveness", lambda recs: ({r["name"] for r in recs}, set())),
             mock.patch.object(NOGG, "session_kickoff", self.fake_kickoff),
             mock.patch.object(NOGG, "session_stop", self.fake_stop),
-            mock.patch.object(NOGG, "console_ticket_sources", lambda *a, **k: sources),
+            mock.patch.object(NOGG, "canonical_repository_state", lambda root: {"locks_dir": str(self.locks)}),
+            mock.patch.object(NOGG, "planning_lock_live", lambda record: record.get("live", True)),
             mock.patch.object(CLI, "_ticket_nogg_call", self.fake_launch),
         ]
         for patch in patches:
@@ -158,8 +156,12 @@ class CliTests(unittest.TestCase):
         (self.sessions / f"{name}.json").write_text(json.dumps(rec))
         return rec
 
-    def start(self, text=f"Neues Thema {SENTINEL}\nmehr", key=KEY, **kw):
-        grant = {"params": params_for(text, key=key, **kw)}
+    def set_lock(self, content):
+        self.locks.mkdir(parents=True, exist_ok=True)
+        (self.locks / "planning.lock").write_text(content)
+
+    def start(self, text=f"Neues Thema {SENTINEL}\nmehr", key=KEY, owner=None, **kw):
+        grant = {"params": params_for(text, key=key, **kw), **({"session_hash": owner} if owner else {})}
         return CLI.console_ticket_session_start(NOGG.WORKTREE_HOST, grant, lambda: NOW,
                                                 stdin=io.BytesIO(text.encode("utf-8")))
 
@@ -221,6 +223,27 @@ class CliTests(unittest.TestCase):
         self.launch_answer = None
         self.assertEqual(self.start(key="00000000-0000-4000-8000-000000000005")["outcome"], "launched")
 
+    def test_a_key_of_another_login_session_conflicts(self):
+        self.start(owner="0123456789abcdef")
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.start(owner="fedcba9876543210")
+        self.assertEqual(caught.exception.code, "idempotency_conflict")
+        self.assertEqual(self.start(owner="0123456789abcdef")["outcome"], "repeat")
+        self.assertEqual(len(self.launches), 1)
+
+    def test_an_uncertain_start_with_a_live_session_counts_toward_the_cap(self):
+        self.cfg["console"]["max_chat_sessions"] = 1
+        def uncertain(h, argv, timeout):
+            self.launches.append(list(argv))
+            self.record("sf-planning-x", argv[argv.index("--planning-id") + 1])
+            return ct.LaunchResult(124, "timed out")
+        with mock.patch.object(CLI, "_ticket_nogg_call", uncertain), self.assertRaises(grants.GateRefused):
+            self.start(key="00000000-0000-4000-8000-00000000000a")
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.start(key="00000000-0000-4000-8000-00000000000b")
+        self.assertEqual(caught.exception.code, "cap_reached")
+        self.assertEqual(len(self.launches), 1)
+
     def test_an_uncertain_launch_is_never_repeated(self):
         self.launch_answer = (124, "nogg session launch did not finish in 120 s")
         with self.assertRaises(grants.GateRefused) as caught:
@@ -239,12 +262,13 @@ class CliTests(unittest.TestCase):
         with self.assertRaises(grants.GateRefused) as caught:
             self.stop(name, instance="2026-12-20T10:00:00Z")
         self.assertEqual(caught.exception.code, "stale")
-        self.lock = {"held": True, "session": name}
-        with self.assertRaises(grants.GateRefused) as caught:
-            self.stop(name)
-        self.assertEqual(caught.exception.code, "planning_lock_held")
+        for content in (json.dumps({"session_name": name}), "{half-writ", json.dumps({"session_name": None})):
+            self.set_lock(content)
+            with self.subTest(lock=content), self.assertRaises(grants.GateRefused) as caught:
+                self.stop(name)
+            self.assertEqual(caught.exception.code, "planning_lock_held", "an unreadable lock fails closed")
         self.assertEqual(self.stopped, [])
-        self.lock = {"held": False, "session": None}
+        self.set_lock(json.dumps({"session_name": name, "live": False}))
         self.assertEqual(self.stop(name), {"session": name, "result": "stopped", "worktree": "kept"})
         self.assertEqual(len(self.stopped), 1)
         self.assertRegex(self.stopped[0][1], r"^[0-9a-f]{16}$", "the stop is bound to the checked launch")

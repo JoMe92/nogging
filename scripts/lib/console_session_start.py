@@ -188,14 +188,24 @@ def _when(now: datetime) -> str:
 
 def _receipt(fields: dict[str, Any], state: str, at: str, **more: Any) -> dict[str, Any]:
     """A receipt: the target and the outcome, the length and digest. There is no field for the text."""
-    return {"v": 1, "agent": fields["agent"], "tier": fields["tier"], "length": fields["length"],
-            "digest": fields["digest"], "state": state, "at": at, **more}
+    doc = {"v": 1, "agent": fields["agent"], "tier": fields["tier"], "length": fields["length"],
+           "digest": fields["digest"], "state": state, "at": at, **more}
+    if fields.get("owner"):
+        doc["owner"] = fields["owner"]
+    return doc
 
 
-def repeat_result(prior: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+def owner_of(owner: Any) -> str | None:
+    """The login session a start belongs to: the grant's 16-hex session hash, or None."""
+    return owner if isinstance(owner, str) and re.fullmatch(r"[0-9a-f]{16}", owner) else None
+
+
+def repeat_result(prior: dict[str, Any], fields: dict[str, Any], *, owner: Any = None) -> dict[str, Any]:
     """The answer of a repeated key: the first result, and nothing launched. A pending or uncertain
-    receipt (an interrupted call) is `unverified`, never launched again."""
-    if any(prior.get(name) != fields[name] for name in ("agent", "tier", "digest")):
+    receipt (an interrupted call) is `unverified`, never launched again. A key of another login session
+    (`owner`, the grant's session hash) conflicts."""
+    if any(prior.get(name) != fields[name] for name in ("agent", "tier", "digest")) \
+            or prior.get("owner") != owner_of(owner):
         raise Refused("idempotency_conflict", "this idempotency key was used for another start")
     state = prior.get("state")
     session = prior.get("session") if isinstance(prior.get("session"), str) else None
@@ -210,6 +220,8 @@ class StartFacts:
     # Whether a recorded session of this name is live; unknown liveness counts as live.
     live: Callable[[str], bool] = lambda name: True
     console_config: dict[str, Any] = field(default_factory=dict)
+    # The recorded session of a planning id, for a pending or uncertain receipt that names none.
+    session_of: Callable[[str], str | None] = lambda planning_id: None
     now: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -226,21 +238,30 @@ def _excerpt(output: str, redact: Callable[[str], str]) -> str:
     return " ".join(redact(output or "").split())[-EXCERPT_LIMIT:]
 
 
-def live_started(receipts: list[dict[str, Any]], live: Callable[[str], bool]) -> list[str]:
+def live_started(receipts: list[dict[str, Any]], live: Callable[[str], bool],
+                 session_of: Callable[[str], str | None] = lambda planning_id: None) -> list[str]:
+    """The live sessions the Console started: a launched receipt's session, and the recorded session of
+    a pending or uncertain receipt's planning id (a start that may have launched one)."""
     names = []
     for doc in receipts:
-        name = doc.get("session")
-        if doc.get("state") == "launched" and isinstance(name, str) and name not in names and live(name):
+        state = doc.get("state")
+        if state == "launched":
+            name = doc.get("session")
+        elif state in ("pending", "uncertain") and isinstance(doc.get("planning_id"), str):
+            name = session_of(doc["planning_id"])
+        else:
+            continue
+        if isinstance(name, str) and name not in names and live(name):
             names.append(name)
     return names
 
 
 def start_session(fields: dict[str, Any], facts: StartFacts, effects: StartEffects, *,
-                  redact: Callable[[str], str] = lambda s: s) -> dict[str, Any]:
+                  redact: Callable[[str], str] = lambda s: s, owner: Any = None) -> dict[str, Any]:
     """Start one Planner session and deliver its first message; returns the `data` document or raises
     Refused. The caller holds the start lock and has found no receipt for the key."""
     cap = max_chat_sessions_of(facts.console_config)
-    running = live_started(facts.receipts, facts.live)
+    running = live_started(facts.receipts, facts.live, facts.session_of)
     if len(running) >= cap:
         raise Refused("cap_reached", f"{len(running)} sessions started from the Console are live "
                       f"(console.max_chat_sessions is {cap}); stop one first. Nothing was started",
@@ -248,6 +269,8 @@ def start_session(fields: dict[str, Any], facts: StartFacts, effects: StartEffec
     planning_id = planning_id_of(effects.token())
     description = description_of(fields["text"])
     at = _when(facts.now)
+    if owner_of(owner):
+        fields = {**fields, "owner": owner_of(owner)}
     # On record before the launch: an interrupted call is never launched twice.
     effects.write(_receipt(fields, "pending", at, planning_id=planning_id))
     launched = effects.launch(launch_arguments(planning_id, description, fields["agent"], fields["tier"]))
