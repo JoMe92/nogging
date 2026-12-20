@@ -47,3 +47,24 @@ export function writeChatCursor(storage, identity, cursor) {
   for (const listener of [...readListeners]) { try { listener(identity); } catch { /* a mark is never worth a failed read */ } }
   return true;
 }
+
+// TASK-HS3-008 (console-chat-hub-stage-3 Decision 6): the names of the sessions this device's "+" sheet
+// started, newest last, at most 20 and never text. Such a session with no cursor and no baseline counts
+// as never read, so its first agent message marks it.
+export const STARTED_KEY = 'nogging-console-chat-started:v1';
+export const STARTED_CAP = 20;
+
+export function readStartedHere(storage) {
+  try {
+    const list = JSON.parse(storage?.getItem(STARTED_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((name) => typeof name === 'string' && name !== '').slice(-STARTED_CAP) : [];
+  } catch { return []; }
+}
+
+export function rememberStartedHere(storage, session) {
+  if (typeof session !== 'string' || session === '') return false;
+  const list = readStartedHere(storage).filter((name) => name !== session);
+  list.push(session);
+  try { storage?.setItem(STARTED_KEY, JSON.stringify(list.slice(-STARTED_CAP))); return Boolean(storage); }
+  catch { return false; }
+}

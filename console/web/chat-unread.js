@@ -5,19 +5,21 @@
 import { readJson } from './ticket-read.js';
 import { createFeed } from './attention-feed.js';
 import { COUNT_POLL_MS } from './cockpit-model.js';
-import { chatSeenKey, onChatRead, readChatCursor, readChatSeen } from './chat-read-state.js';
+import { chatSeenKey, onChatRead, readChatCursor, readChatSeen, readStartedHere } from './chat-read-state.js';
 
 export { chatSeenKey };
 
 /**
  * The names of the conversations with unread agent messages. An unknown conversation is neither
  * marked nor taken as read; one never opened here first stores its newest cursor as a baseline and
- * marks nothing, so only later messages count.
+ * marks nothing, so only later messages count. A session this device started (TASK-HS3-008) takes
+ * baseline 0 instead, so its first agent message marks it.
  * @param {Array<{identity?: object, newest?: number|null, unknown?: boolean}>} conversations
  * @param {Storage|null} storage
  */
 export function unreadConversations(conversations, storage) {
   const marked = new Set();
+  const startedHere = new Set(readStartedHere(storage));
   for (const item of Array.isArray(conversations) ? conversations : []) {
     const identity = item?.identity;
     if (typeof identity?.session !== 'string' || typeof identity.agent !== 'string'
@@ -25,6 +27,10 @@ export function unreadConversations(conversations, storage) {
     if (item.unknown !== false || !Number.isSafeInteger(item.newest) || item.newest < 0) continue;
     const read = readChatCursor(storage, identity);
     const seen = readChatSeen(storage, identity);
+    if (read === null && seen === null && startedHere.has(identity.session)) {
+      if (item.newest > 0) marked.add(identity.session);
+      continue;
+    }
     if (read === null && seen === null) {
       try { storage?.setItem(chatSeenKey(identity), String(item.newest)); } catch { /* no baseline: still nothing marked */ }
       continue;
