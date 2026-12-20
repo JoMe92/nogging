@@ -498,29 +498,88 @@ test('a send carrying an image id older than one hour is refused and nothing is 
   assert.deepEqual(readdirSync(join(where.stateDir, IMAGES_DIR)).filter((n) => n !== INDEX_FILE), [], 'the expired file is gone');
 });
 
-test('no route serves an image by id, by name or by path, logged in or not', async () => {
+/** Uploads and sends one JPEG from an enrolled browser; returns its id and stored bytes. */
+async function sentImage(where, b) {
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`,
+    { idempotency_key: KEY, text: 'x', confirmed: true, agent: 'claude', conversation: 'c-1', images: [id] });
+  assert.equal(sent.status, 200);
+  return { id, stored: readFileSync(join(where.stateDir, IMAGES_DIR, `${id}.jpg`)) };
+}
+const read = (where, path, { session = 'sess-1', cookie = null, csrf = true } = {}) => fetch(`http://127.0.0.1:${where.port}${path}`, {
+  headers: { ...(session ? { 'x-test-session': session } : {}), ...(cookie ? { cookie } : {}), ...(csrf ? { 'x-nogg-csrf': csrfToken(SECRET, session ?? 'none') } : {}) },
+});
+
+// TASK-CAI-002 rewrites the TASK-CIM-003 negative test: exactly one read serves an image, and only with all its conditions.
+test('no route but the one read serves an image, by id, by name or by path, logged in or not', async () => {
   const where = await startConsole({ routes: ROUTES }); // every route the Console has
   const b = browser(where.port);
   assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
-  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const { id, stored } = await sentImage(where, b);
   const name = `${id}.jpg`;
   const path = join(where.stateDir, IMAGES_DIR, name);
-  const stored = readFileSync(path);
-  const origin = `http://127.0.0.1:${where.port}`;
   const paths = [
-    `/api/v1/planner/chat-images/${id}`, `/api/v1/planner/chat-images/${name}`, `/api/v1/planner/chat-images?id=${id}`,
-    '/api/v1/planner/chat-images', `/chat-images/${name}`, `/${name}`, `/api/v1/chat-images/${id}`,
-    `/api/v1/planner/chat-images/..%2f..%2f${name}`, encodeURI(path), `/api/v1/planner/file?path=${encodeURIComponent(path)}`,
+    `/api/v1/planner/chat-images/${name}`, `/api/v1/planner/chat-images?id=${id}`, `/api/v1/planner/chat-images/${id}/`,
+    `/api/v1/planner/chat-images/${id.toUpperCase()}`, '/api/v1/planner/chat-images', `/chat-images/${name}`, `/${name}`,
+    `/api/v1/chat-images/${id}`, `/api/v1/planner/chat-images/..%2f..%2f${name}`, encodeURI(path),
+    `/api/v1/planner/file?path=${encodeURIComponent(path)}`, `/api/v1/planner/chat-images/${IMAGES_DIR}/${INDEX_FILE}`,
   ];
+  const noImage = async (answer, what) => {
+    const body = Buffer.from(await answer.arrayBuffer());
+    assert.notEqual(answer.status, 200, what);
+    assert.ok(!body.includes(stored.subarray(0, 24)) && !(answer.headers.get('content-type') ?? '').startsWith('image/'), `${what} returns no image`);
+  };
   for (const logged of [true, false]) {
-    for (const p of paths) {
-      const headers = logged ? { 'x-test-session': 'sess-1', cookie: b.cookie } : {};
-      const answer = await fetch(`${origin}${p}`, { headers });
-      const body = Buffer.from(await answer.arrayBuffer());
-      assert.notEqual(answer.status, 200, `${logged ? 'logged in' : 'logged out'} GET ${p}`);
-      assert.ok(!body.includes(stored.subarray(0, 24)) && !(answer.headers.get('content-type') ?? '').startsWith('image/'), `GET ${p} returns no image`);
-    }
+    for (const p of paths) await noImage(await read(where, p, logged ? { cookie: b.cookie } : { session: null, csrf: false }), `${logged} GET ${p}`);
   }
+  const own = `/api/v1/planner/chat-images/${id}`;
+  await noImage(await read(where, own, { session: null, cookie: b.cookie, csrf: false }), 'without a login');
+  await noImage(await read(where, own, { cookie: b.cookie, csrf: false }), 'without the CSRF token');
+  await noImage(await read(where, own, {}), 'without the device cookie');
+  const ok = await read(where, own, { cookie: b.cookie });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), stored);
+});
+
+test('the uploading device reads its sent image with nosniff, private no-store, the sandbox policy and same-origin', async () => {
+  const where = await startConsole({ routes: ROUTES });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { id, stored } = await sentImage(where, b);
+  // Another login session on the same enrolled device reads it too: the device is the binding.
+  const answer = await read(where, `/api/v1/planner/chat-images/${id}`, { session: 'sess-later', cookie: b.cookie });
+  assert.equal(answer.status, 200);
+  assert.deepEqual(Buffer.from(await answer.arrayBuffer()), stored);
+  const h = (k) => answer.headers.get(k);
+  assert.equal(h('content-type'), 'image/jpeg');
+  assert.equal(h('x-content-type-options'), 'nosniff');
+  assert.equal(h('cache-control'), 'private, no-store');
+  assert.equal(h('content-security-policy'), "default-src 'none'; sandbox");
+  assert.equal(h('cross-origin-resource-policy'), 'same-origin');
+  assert.equal(h('content-disposition'), 'inline');
+  const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8');
+  assert.ok(!audit.includes(id), 'a read writes no id anywhere');
+});
+
+test('another device, an unknown, an unsent and an expired id answer the same 404', async () => {
+  const clock = { t: NOW };
+  const where = await startConsole({ routes: ROUTES, now: () => clock.t });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { id } = await sentImage(where, b);
+  const unsent = (await b.post('/api/v1/planner/chat-images', upload(png(), 'image/png'))).body.id;
+  const laptop = browser(where.port, 'sess-9');
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' })).status, 201);
+  const answers = [
+    await read(where, `/api/v1/planner/chat-images/${id}`, { session: 'sess-9', cookie: laptop.cookie }),
+    await read(where, `/api/v1/planner/chat-images/${'f'.repeat(32)}`, { cookie: b.cookie }),
+    await read(where, `/api/v1/planner/chat-images/${unsent}`, { cookie: b.cookie }),
+  ];
+  clock.t += 14 * 24 * 60 * 60 * 1000 + 1;
+  answers.push(await read(where, `/api/v1/planner/chat-images/${id}`, { cookie: b.cookie }));
+  const bodies = [];
+  for (const answer of answers) { assert.equal(answer.status, 404); bodies.push(await answer.text()); }
+  assert.equal(new Set(bodies).size, 1, 'every refusal is the same answer');
 });
 
 // PR #1168 review follow-ups.
