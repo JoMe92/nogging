@@ -405,11 +405,17 @@ wait_for 10 running || bad "model apply: never running again"
 last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(field "$rec" selection_tier)" == None ]] \
   && ok "model apply: the runtime resumes the exact conversation without a tier" || bad "model apply: $(last_launch)"
 SYSTEMCTL_FAIL=start "$nogg" orchestrator model --set routine >"$out" 2>&1 || { bad "model restart failure: errored"; cat "$out"; }
-check "model restart failure: the choice is reported recorded, not refused" "it applies at the next start"
+check "model restart failure: the choice is recorded and the stopped orchestrator named" "but the orchestrator is stopped"
 check "model restart failure: the restart error is named" "WARN: the restart failed"
 wait_for 10 ended model-default || bad "model restart failure: the supervisor did not end"
 [[ "$(saved_tier)" == routine ]] && tail -1 "${rec%.json}.log" | grep -qF '"applied": false' \
   && ok "model restart failure: the state and the log say recorded, not applied" || bad "model restart failure: $(tail -1 "${rec%.json}.log")"
+mv "$root/.nogging/model-selection.json" "$work/table.keep"
+"$nogg" orchestrator model --set default >"$out" 2>&1 || { bad "model default without rows: errored"; cat "$out"; }
+[[ "$(saved_tier)" == None ]] && ok "model default without rows: default is chosen although no tier row resolves" \
+  || bad "model default without rows: $(cat "$out")"
+"$nogg" orchestrator model --set complex >"$out" 2>&1 && bad "model without rows: a tier was accepted"
+mv "$work/table.keep" "$root/.nogging/model-selection.json"
 [[ "$(protected)" == "$protected_before" ]] \
   && ok "model: model-selection.json, config.json and the routing file are byte-identical" \
   || bad "model: a protected file changed"

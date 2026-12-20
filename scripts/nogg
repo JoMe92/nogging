@@ -16275,7 +16275,12 @@ def orchestrator_model_document():
     state, _saved = orchestrator_saved_state()
     selection = module.saved_selection(state) or module.LEGACY
     current = module.saved_tier(state) or module.DEFAULT_CHOICE
-    choices = module.model_choices(orchestrator_model_rows(selection.agent))
+    try:
+        rows, rows_error = orchestrator_model_rows(selection.agent), None
+    except RuntimeError as exc:
+        # The table or the overrides do not resolve: `default` stays choosable.
+        rows, rows_error = {}, str(exc).splitlines()[0][:300]
+    choices = module.model_choices(rows)
     chosen = next((item for item in choices if item["choice"] == current), None)
     live = orchestrator_live_session()
     rec = live[1] if live else {}
@@ -16284,7 +16289,8 @@ def orchestrator_model_document():
     saved = (state or {}).get("selection") or {}
     return {"schema_version": 1, "agent": selection.agent, "control": selection.control,
             "current": current, "model": model, "effort": effort, "live": bool(live),
-            "changed_at": saved.get("changed_at"), "via": saved.get("via"), "choices": choices}
+            "changed_at": saved.get("changed_at"), "via": saved.get("via"), "choices": choices,
+            "rows_error": rows_error}
 def _orchestrator_model_log(rec_path, event):
     """Append one `model_choice` line to the orchestrator's session log."""
     log = log_path_of(rec_path)
@@ -16364,15 +16370,23 @@ def _orchestrator_model_set(choice, via):
         record()
         log(False)
         return {**result, "outcome": "recorded"}
+    # The stop-to-start window is not cut short by SIGTERM or SIGINT: they wait until it ends.
+    held = {signal.SIGTERM, signal.SIGINT}
+    signal.pthread_sigmask(signal.SIG_BLOCK, held)
     try:
-        orchestrator_restart(before_stop=record)
-    except RuntimeError as exc:
-        if not recorded:
-            raise
-        # The choice is recorded; it applies at the next start even though this restart failed.
-        message = str(exc)
-        log(False, message[:300])
-        return {**result, "outcome": "recorded", "restart_error": message[:300]}
+        try:
+            orchestrator_restart(before_stop=record)
+        except RuntimeError as exc:
+            if not recorded:
+                raise
+            # The choice is recorded; the restart failed after the stop: start the service once more.
+            message = str(exc)[:300]
+            started = _systemctl("start", orchestrator_unit()).returncode == 0
+            log(False, message)
+            return {**result, "outcome": "recorded" if started else "recorded_not_running",
+                    "restart_error": message}
+    finally:
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
     log(True)
     return {**result, "outcome": "applied"}
 def orchestrator_model(as_json=False, choice=None):
@@ -16387,6 +16401,8 @@ def orchestrator_model(as_json=False, choice=None):
             print(f"WARN: the restart failed: {result['restart_error']}", file=sys.stderr)
         print({"already": f"orchestrator model: already {shown}; nothing restarted",
                "recorded": f"orchestrator model: recorded {shown}; it applies at the next start",
+               "recorded_not_running": f"orchestrator model: recorded {shown}, but the orchestrator is stopped; "
+                                       f"start it with ./scripts/nogg orchestrator run (or orchestrator start)",
                "applied": f"orchestrator model: switched to {shown}; restarted into the same conversation"}
               [result["outcome"]])
         return
