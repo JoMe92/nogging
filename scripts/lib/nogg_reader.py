@@ -31,7 +31,8 @@ import json, os, select, signal, sys, time, traceback
 READ_VERBS = frozenset(["version", "sessions", "session", "output", "routing", "capabilities",
                         "tickets", "ticket", "roadmap", "evidence", "attention", "delivery",
                         "discoveries", "usage", "insights", "work-record", "intervention", "loops",
-                        "release", "graph", "health", "question", "chat", "chat-unread", "plan", "diff"])
+                        "release", "graph", "health", "question", "chat", "chat-unread", "plan", "diff",
+                        "orchestrator-model"])
 MAX_CHILDREN = 4
 MAX_LINE = 64 * 1024
 MAX_ARGS = 64
