@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.54.0] - 2026-12-20
+
+### Added
+
+- Chat images reach a running Planner or Lead as a git-ignored copy in its worktree. (CAI-001)
+- The uploading device sees its own sent images as thumbnails through an authenticated read. (CAI-002)
+
+### Fixed
+
+- The + sheet shows the chosen option clearly, preselects nothing and shows the Weiter result. (SPEC-bsfp2)
+- The page uses the shared Bead id rule. (AKH-002)
+
 ## [3.53.0] - 2026-12-20
 
 ### Added
