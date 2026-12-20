@@ -17,6 +17,7 @@ import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { parseActionBody, sessionHash } from '../actions.js';
 import { sourcesOf } from '../tickets-source.js';
+import { planningListed } from './routing.js';
 
 /**
  * Whether the capabilities read lists this runtime without an error: the server's own re-check of
@@ -73,6 +74,9 @@ export default {
     if (!request.ok) return refuse(request.status ?? 400, request.code, request.message);
     if (name === 'session.start' && !(await agentReady(ctx.deps, request.params.agent))) {
       return refuse(409, 'agent_not_ready', 'this runtime is not ready for a planning session here; nothing was started');
+    }
+    if (name === 'session.start' && !(await planningListed(ctx.deps, request.params.agent, request.params.tier))) {
+      return refuse(409, 'agent_not_listed', 'the planning routing does not list this runtime; nothing was started');
     }
     const outcome = runner.submit({
       name, ticket: request.ticket, key: request.key, planCommit: null, params: request.params,

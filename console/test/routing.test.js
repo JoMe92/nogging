@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultsRows, entryRow, fileSummary, modelTable, overrideSummary, roleRows } from '../web/settings-model.js';
-import { createRoutingReader, routingBody } from '../server/routes/routing.js';
+import { createRoutingReader, planningListed, routingBody } from '../server/routes/routing.js';
 import { createConsoleServer } from '../server/server.js';
 import { createNoggClient } from '../server/nogg-client.js';
 import { loadAssets } from '../server/assets.js';
@@ -110,6 +110,21 @@ test('the reader keeps the last good answer and marks it stale when a read fails
   assert.equal(stale.stale, true);
   assert.equal(stale.error.message, 'nogg did not answer in time');
   assert.equal(stale.data.default_harness, 'claude');
+});
+
+test('planningListed: listed, unlisted, absent file and unreadable routing, failing closed', async () => {
+  const snap = (data, extra = {}) => ({ routingReader: { current: async () => ({ at: 1, data, error: null, stale: false, ...extra }) } });
+  const present = { routing_file: { status: 'present' }, roles: { planning: [{ agent: 'claude' }, { agent: 'codex', tiers: ['complex'] }] } };
+  assert.equal(await planningListed(snap(present), 'claude', 'routine'), true);
+  assert.equal(await planningListed(snap(present), 'codex', 'complex'), true);
+  assert.equal(await planningListed(snap(present), 'codex', 'standard'), false, 'tier not listed');
+  assert.equal(await planningListed(snap(present), 'pi', 'standard'), false, 'agent not listed');
+  assert.equal(await planningListed(snap({ routing_file: { status: 'absent' }, roles: {} }), 'claude', 'standard'), false);
+  assert.equal(await planningListed(snap({ ...present, routing_file: { status: 'invalid' } }), 'claude', 'standard'), false);
+  assert.equal(await planningListed(snap({ routing_file: { status: 'present' }, roles: {} }), 'claude', 'standard'), false);
+  assert.equal(await planningListed(snap(present, { error: { code: 'timeout' }, stale: true }), 'claude', 'standard'), false);
+  assert.equal(await planningListed({ routingReader: { current: async () => { throw new Error('x'); } } }, 'claude', 'standard'), false);
+  assert.equal(await planningListed({}, 'claude', 'standard'), false, 'no reader');
 });
 
 // Medium: the real server, a fixed login, a stub scripts/nogg that counts its calls.
