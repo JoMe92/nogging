@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { FakeNode, textOf } from './helpers/fake-dom.js';
 import { getView } from '../web/router.js';
 import '../web/views/chat.js';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { CONSOLE_DIR } from './helpers/root.js';
+import { renderLanding } from '../web/chat-landing.js';
 
 const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r)); };
 const json = (status, data) => ({ ok: status >= 200 && status < 300, status, json: async () => ({ data }) });
@@ -97,4 +101,35 @@ test('landing: leaving the page closes it, so no late answer reads, routes or wr
   assert.deepEqual(r.calls, ['/api/v1/sessions']);
   assert.equal(r.hash, '#/chat');
   assert.doesNotMatch(r.text, /Kein aufgezeichnetes/);
+});
+
+test('renderLanding: the returned close function stops every later write and login', async () => {
+  const oldFetch = globalThis.fetch;
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' } };
+  const calls = [];
+  let logins = 0;
+  globalThis.fetch = async (path) => { calls.push(path); return path === '/api/v1/sessions' ? json(200, orchestrators) : json(401, null); };
+  try {
+    const close = renderLanding(new FakeNode('main'), { toLogin: () => { logins += 1; }, notice: null });
+    assert.equal(typeof close, 'function');
+    close();
+    await settle();
+    assert.deepEqual(calls, ['/api/v1/sessions']);
+    assert.equal(logins, 0);
+    assert.equal(globalThis.window.location.hash, '#/chat');
+  } finally {
+    globalThis.fetch = oldFetch;
+    globalThis.window = oldWindow;
+  }
+});
+
+test('chat-landing.js imports no view, builds no markup from strings, and the page loads it before chat.js', () => {
+  const source = readFileSync(join(CONSOLE_DIR, 'web', 'chat-landing.js'), 'utf8');
+  assert.doesNotMatch(source, /from '\.\.?\/views\//);
+  assert.doesNotMatch(source, /innerHTML/);
+  const html = readFileSync(join(CONSOLE_DIR, 'web', 'index.html'), 'utf8');
+  const at = html.indexOf('src="/chat-landing.js"');
+  assert.ok(at > 0 && at < html.indexOf('src="/chat.js"'));
+  assert.match(readFileSync(join(CONSOLE_DIR, 'web', 'views', 'chat.js'), 'utf8'), /from '\.\.\/chat-landing\.js'/);
 });
