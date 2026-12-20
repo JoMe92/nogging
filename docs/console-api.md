@@ -944,7 +944,7 @@ it as text** (the Console renders with text nodes only); never as HTML.
 ## Console HTTP: chat images and the send body
 
 These browser routes are the Console server's, not `nogg api` verbs. All live under
-`/api/v1/planner/` so the enrolled device's owner cookie reaches them, and both need the login session,
+`/api/v1/planner/` so the enrolled device's owner cookie reaches them, and all need the login session,
 the `X-Nogg-Csrf` token and an enrolled device; the two POST routes also the Console's own Origin.
 
 `POST /api/v1/planner/chat-images` takes `{"type": "image/jpeg" | "image/png", "data": "<base64>"}`
