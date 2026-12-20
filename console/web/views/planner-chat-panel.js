@@ -22,7 +22,7 @@ import { el, clear } from '../dom.js';
 import { message } from '../messages.js';
 import { button, field, notice, panel, select, setField, textarea } from '../components.js';
 import { MESSAGE_MAX_BYTES, announce, canRetry, interrupted, messageBytes, newTurn, quotaText, reduceTurn } from '../planner-chat.js';
-import { applyConversation, canFork, composerKeeper, fromRecorded, newUuid, requestFor, seenTurns } from '../planner-resume.js';
+import { applyConversation, canFork, clearsUnsent, composerKeeper, fromRecorded, newUuid, requestFor, seenTurns } from '../planner-resume.js';
 
 /** How often the panel rereads a chat whose answer runs in another tab. */
 export const FOLLOW_MS = 2000;
@@ -287,7 +287,8 @@ export function mountChat(container, { api, draftId, readUsage = async () => nul
     if (result.ok && result.repeat) state.turns.splice(index, 1); // recorded already: the record shows it
     else if (!result.ok) update(index, (t) => (t.status === 'sending' ? { ...t, status: 'failed', code: result.code, error: result.text } : interrupted(t, result.text)));
     else update(index, (t) => interrupted(t));
-    if (result.ok || result.status) keeper.write('');
+    if (clearsUnsent(result)) keeper.write('');
+    else if (!view.message.value) view.message.value = text; // refused: the text stays the owner's
     state.active = null;
     state.abort = null;
     paintTurns();
