@@ -100,9 +100,11 @@ test('the CSP allows only this origin and requires Trusted Types', () => {
     return [name, values.join(' ')];
   }));
   assert.equal(directives.get('default-src'), "'none'");
-  for (const name of ['script-src', 'style-src', 'img-src', 'font-src', 'connect-src']) {
+  for (const name of ['script-src', 'style-src', 'font-src', 'connect-src']) {
     assert.equal(directives.get(name), "'self'", name);
   }
+  // SPEC-xzop0: attached-image thumbnails are blob: URLs; img-src allows exactly self and blob:.
+  assert.equal(directives.get('img-src'), "'self' blob:");
   assert.equal(directives.get('base-uri'), "'none'");
   assert.equal(directives.get('form-action'), "'none'");
   assert.equal(directives.get('frame-ancestors'), "'none'");

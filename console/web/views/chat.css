@@ -342,3 +342,11 @@
 .chat-reply-thumb .chat-reply-thumb-remove { position: absolute; top: -0.75rem; right: -0.75rem; min-width: var(--target);
   min-height: var(--target); padding: 0; border-radius: 50%; }
 .chat-reply-row .chat-reply-attach { min-width: var(--target); min-height: var(--target); }
+/* SPEC-xzop0: with the attach control the row held five 44 px controls plus the target label and
+   overflowed a phone pane. The label takes its own line above the row, and no composer child may
+   widen the pane (grid items default to min-width: auto). */
+.chat-reply { grid-template-columns: minmax(0, 1fr); }
+.chat-reply > * { min-width: 0; }
+.chat-reply .chat-reply-row { flex-wrap: wrap; max-width: 100%; }
+.chat-reply .chat-reply-row .chat-reply-text { flex: 1 1 0; }
+.chat-reply-row .chat-reply-target { order: -1; flex: 1 0 100%; max-width: 100%; align-self: auto; }
