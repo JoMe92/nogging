@@ -550,10 +550,10 @@ hash, a short device hash, the target, the agent, the outcome, the byte length a
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
-### Attaching images (orchestrator only)
+### Attaching images
 
-The orchestrator conversation's composer has an attach control (📎); a Planner or Lead conversation
-has none. It opens the phone's picker (camera or library). A message holds at most **four** images.
+The orchestrator conversation's composer has an attach control (📎), and so has the conversation of a
+running Planner or Lead. An ended Planner or Lead, a specialist and any other role have none. It opens the phone's picker (camera or library). A message holds at most **four** images.
 The browser decodes each one (a format it cannot decode, such as HEIC on a browser without HEIC, is
 refused in place with a short notice), scales it so the longer side is at most 2048 px and re-encodes
 it as JPEG at quality 0.85, or as PNG when it has transparency; re-encoding drops EXIF and location
@@ -565,9 +565,16 @@ thumbnails stay, and a compact notice says why. With an image the text may be em
 
 The server takes JPEG and PNG only, judged by their magic bytes, at most 6 MiB decoded and 8192 px per
 side, and at most 20 unsent uploads per login session. It strips the remaining metadata and keeps each
-image privately under the Console state (`chat-images/`). No route shows an image back. `nogg ticket
+image privately under the Console state (`chat-images/`). Only the device that sent an image sees it
+again (below). `nogg ticket
 chat-send` appends one line `[Bild vom Product Owner: <absolute path>]` per image to the text, in order,
-and the orchestrator opens the file with its file tool. Images for any other target
+and the orchestrator opens the file with its file tool. For a Planner or Lead the line names a
+private copy in that session's own worktree, `<worktree>/.nogging/chat-images/<id>.<jpg|png>` (0600,
+ignored by a `.gitignore` of `*` there, so `git status` stays clean and it is never committed). Each
+later image delivery into that worktree first prunes the folder: copies older than 14 days go, then
+the oldest beyond 50. There is no timer; the worktree's cleanup removes the folder with it. A session
+whose directory is not a worktree of this repository, or whose `.nogging` or `chat-images` is a
+link, takes no image. Images for any other target
 (`images_not_allowed`) and a message whose image is gone or not a private image file
 (`missing_image`, `bad_image`) are refused whole; nothing is sent.
 
@@ -582,7 +589,11 @@ on the store.
 
 **In the transcript.** In your own bubble a line exactly of the form
 `[Bild vom Product Owner: <absolute path>]` whose path lies directly in a `chat-images` directory shows
-as a **Bild angehängt** chip; the path is not shown. Any other text, including a look-alike line
+as a **Bild angehängt** chip; the path is not shown. On the enrolled device that uploaded the image,
+the chip turns into a thumbnail at most 160 px wide once the Console has read it back; tap it to see
+the image at the pane's width and tap again to close it. Another device, an unsent or expired image,
+or any refusal keeps the plain chip without a notice, and a device that is not enrolled reads
+nothing. A sent image stays readable for its 14 days across a Console restart. Any other text, including a look-alike line
 outside that directory or an agent quoting the line, stays text. While a message is pending, its
 bubble shows the local thumbnails until the transcript holds the message.
 

@@ -101,12 +101,13 @@ test('Idee merken and Nur fragen › Planer create one draft per unchanged text 
   type(sheet, 'Dunkles Thema\nfür die Ticketseite, mit Kontrast');
   await tap(outcome(sheet, 'idea'));
   await tap(weiter(sheet));
+  assert.match(textOf(sheet.node), /der restliche Text wartet im Entwurf auf diesem Gerät/);
   await tap(weiter(sheet));
   assert.equal(calls.creates.length, 2);
+  assert.match(textOf(sheet.node), /Schon gemerkt/, 'a repeat press says so');
   assert.equal(calls.creates[0].title, 'Dunkles Thema');
   assert.equal(calls.creates[0].requestId, calls.creates[1].requestId, 'one draft per unchanged text');
   assert.equal(store.getItem('nogg-planner-unsent-d1'), 'Dunkles Thema\nfür die Ticketseite, mit Kontrast', 'the full text waits unsent');
-  assert.match(textOf(sheet.node), /der restliche Text wartet im Entwurf auf diesem Gerät/);
   assert.equal(find(sheet.node, (n) => hasClass(n, 'capture-link')).getAttribute('href'), '#/planner/d1');
 
   await tap(outcome(sheet, 'askPlanner'));
@@ -126,13 +127,13 @@ test('planner outcomes are disabled with a Geräte link on a device that is not 
     assert.equal(outcomeAllowed(id, false), false);
   }
   for (const id of ['ticket', 'askOrchestrator']) assert.equal(outcome(sheet, id).hasAttribute('disabled'), false, id);
-  assert.equal(sheet.state.outcome, 'ticket', 'Ticket anlegen stays available');
+  assert.equal(sheet.state.outcome, null, 'nothing is preselected');
   const link = find(sheet.node, (n) => hasClass(n, 'capture-devices'));
   assert.equal(link.getAttribute('href'), '#/devices');
   assert.equal(textOf(link), 'Geräte');
   await tap(outcome(sheet, 'idea'));
   type(sheet, 'eine Idee');
-  assert.equal(sheet.state.outcome, 'ticket', 'a disabled outcome cannot be chosen');
+  assert.equal(sheet.state.outcome, null, 'a disabled outcome cannot be chosen');
   assert.deepEqual(calls.creates, []);
 });
 
@@ -212,6 +213,7 @@ test('SPEC-f5dam: a scrim tap and any route change close the sheet and keep its 
   const { sheet, calls } = sheetOf();
   await sheet.open();
   type(sheet, 'Eine Idee');
+  await tap(outcome(sheet, 'idea'));
   await tap(weiter(sheet));
   assert.equal(calls.creates.length, 1, 'Idee merken made its draft');
   assert.equal(sheet.node.hasAttribute('hidden'), false, 'the sheet stays to show the draft link');
@@ -291,4 +293,40 @@ test('SPEC-f5dam: after the ⋯ menu and every sheet outcome the orchestrator co
     document.addEventListener = old.add;
     document.removeEventListener = old.remove;
   }
+});
+
+// SPEC-bsfp2: the PO pressed Weiter on a phone and saw nothing happen.
+test('SPEC-bsfp2: no outcome is preselected and Weiter waits with a hint until one is chosen', async () => {
+  const { sheet, calls } = sheetOf();
+  await sheet.open();
+  type(sheet, 'Eine Idee');
+  const hint = find(sheet.node, (n) => hasClass(n, 'capture-pick'));
+  assert.equal(sheet.state.outcome, null);
+  assert.equal(findAll(sheet.node, (n) => n.getAttribute('data-outcome') && n.getAttribute('aria-checked') === 'true').length, 0);
+  assert.equal(weiter(sheet).hasAttribute('disabled'), true, 'Weiter waits for a choice');
+  assert.equal(hint.hasAttribute('hidden'), false);
+  assert.match(textOf(hint), /Wähle, was passieren soll/);
+  await tap(weiter(sheet));
+  assert.equal(calls.creates.length, 0, 'a press without a choice does nothing silently');
+  await tap(outcome(sheet, 'idea'));
+  assert.equal(outcome(sheet, 'idea').getAttribute('aria-checked'), 'true');
+  assert.equal(weiter(sheet).hasAttribute('disabled'), false);
+  assert.equal(hint.hasAttribute('hidden'), true);
+});
+
+test('SPEC-bsfp2: Idee merken shows a prominent result, and a repeat press says schon gemerkt with the link', async () => {
+  const { sheet } = sheetOf();
+  await sheet.open();
+  type(sheet, 'Eine Idee');
+  await tap(outcome(sheet, 'idea'));
+  await tap(weiter(sheet));
+  const status = find(sheet.node, (n) => hasClass(n, 'capture-status'));
+  assert.equal(hasClass(status, 'capture-status-done'), true, 'the result is shown prominently');
+  assert.match(textOf(status), /Als privater Entwurf gemerkt/);
+  await tap(weiter(sheet));
+  assert.match(textOf(status), /Schon gemerkt/);
+  assert.equal(find(status, (n) => hasClass(n, 'capture-link')).getAttribute('href'), '#/planner/d1');
+  type(sheet, 'Eine andere Idee');
+  await tap(weiter(sheet));
+  assert.doesNotMatch(textOf(status), /Schon gemerkt/, 'new text is a new draft');
 });

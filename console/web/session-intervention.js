@@ -4,6 +4,7 @@ import { el, clear } from './dom.js';
 import { button, field, notice, setBusy, setField, textarea } from './components.js';
 import { hasHidden } from './hidden-chars.js';
 import { message as t } from './messages.js';
+import { BEAD_ID as BEAD } from './bead-id.js';
 
 export const GUIDANCE_BYTES = 2048;
 export const ACTION = 'session.intervene';
@@ -18,7 +19,6 @@ export const REASONS = Object.freeze({
   unsupported_transport: t('intervene.reason.unsupported_transport'),
   worktree_unknown: t('intervene.reason.worktree_unknown'),
 });
-const BEAD = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const TASK = /^TASK-[A-Z0-9-]{1,40}$/;
 
 export function interventionModel(data) {

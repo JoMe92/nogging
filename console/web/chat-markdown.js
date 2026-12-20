@@ -291,24 +291,24 @@ function renderLines(lines, options) {
  */
 export const IMAGE_LINE = /^\[Bild vom Product Owner: (\/(?:[^\n\]]*\/)?chat-images\/[0-9a-f]{32}\.(?:jpg|png))\]$/;
 
-/** Split an owner text into its own text and the number of image lines it carries. */
+/** Split an owner text into its own text, the number of image lines and their image ids (TASK-CAI-002). */
 export function splitImageLines(text) {
   const lines = String(text ?? '').split('\n');
-  let images = 0;
+  const ids = [];
   const kept = lines.filter((line) => {
     const match = IMAGE_LINE.exec(line);
     if (!match || match[1].split('/').some((part) => part === '..' || part === '.')) return true;
-    images += 1;
+    ids.push(/([0-9a-f]{32})\.(?:jpg|png)$/.exec(match[1])[1]);
     return false;
   });
-  return { text: images ? kept.join('\n').replace(/\n+$/, '') : String(text ?? ''), images };
+  return { text: ids.length ? kept.join('\n').replace(/\n+$/, '') : String(text ?? ''), images: ids.length, ids };
 }
 
-/** One "Bild angehängt" chip per image; the path is never shown. */
-export function imageChips(count) {
+/** One "Bild angehängt" chip per image, carrying its id for chat-image-view.js; the path is never shown. */
+export function imageChips(count, ids = []) {
   if (!count) return null;
   return el('ul', { class: 'chat-image-chips' },
-    ...Array.from({ length: count }, () => el('li', { class: 'chat-image-chip' }, msg('chat.imageAttached'))));
+    ...Array.from({ length: count }, (_, i) => el('li', { class: 'chat-image-chip', 'data-image-id': ids[i] ?? null }, msg('chat.imageAttached'))));
 }
 
 /** Render transcript text (already bounded and sanitized) as safe chat DOM. */

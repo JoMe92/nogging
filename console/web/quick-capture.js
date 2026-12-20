@@ -121,6 +121,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   const ticketRow = el('div', { class: 'capture-ticket' });
   const startRow = el('div', { class: 'capture-start' });
   const enrolRow = el('p', { class: 'capture-enrol ds-hint' });
+  const pickHint = el('p', { class: 'capture-pick ds-hint' }, t('capture.pick'));
   const weiter = button({ label: t('capture.next'), variant: 'primary', class: 'capture-next' });
   const close = button({ label: t('capture.close'), variant: 'quiet', class: 'capture-close' });
   const voiceSlot = el('div', { class: 'capture-voice' });
@@ -128,14 +129,15 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     el('div', { class: 'capture-panel' },
       el('div', { class: 'capture-head' }, el('h2', { id: 'capture-title' }, t('capture.title')), close),
       textField, voiceSlot, outcomeRow, ticketRow, startRow, enrolRow,
-      el('div', { class: 'capture-actions' }, weiter), status));
+      pickHint, el('div', { class: 'capture-actions' }, weiter), status));
 
   const value = () => String(text.value ?? '');
   const ideas = ideaRequests(randomUUID);
   const asks = ideaRequests(randomUUID);
   const keys = createKeys(randomUUID);
   const startKeys = createKeys(randomUUID);
-  const state = { outcome: 'idea', type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null,
+  // SPEC-bsfp2: no outcome is preselected; Weiter waits until one is chosen.
+  const state = { outcome: null, type: DEFAULTS.type, priority: DEFAULTS.priority, enrolled: null, busy: false, returnTo: null,
     agents: [], agent: null, tier: 'standard' };
 
   const choice = (label, pressed, cls, onClick, disabled = false, extra = {}) => {
@@ -178,7 +180,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   };
   const ticketValues = () => ({ ...ticketPrefill(value()), type: state.type, priority: state.priority });
   const ready = () => {
-    if (!value().trim() || state.busy || !outcomeAllowed(state.outcome, state.enrolled)) return false;
+    if (!state.outcome || !value().trim() || state.busy || !outcomeAllowed(state.outcome, state.enrolled)) return false;
     if (state.outcome === 'startSession') return Boolean(state.agent) && state.agents.includes(state.agent);
     return state.outcome === 'ticket' ? formFacts(ticketValues()).ready : Boolean(ideaTitle(value()));
   };
@@ -186,6 +188,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     paintOutcomes();
     if (ready()) weiter.removeAttribute('disabled'); else weiter.setAttribute('disabled', '');
     weiter.disabled = !ready();
+    if (state.outcome) pickHint.setAttribute('hidden', ''); else pickHint.removeAttribute('hidden');
   };
   text.addEventListener('input', () => {
     if (state.outcome === 'ticket') {
@@ -195,20 +198,27 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     paint();
   });
 
-  const say = (line, href = '', linkText = '') => {
+  const say = (line, href = '', linkText = '', done = false) => {
     clear(status);
+    status.setAttribute('class', done ? 'capture-status capture-status-done' : 'capture-status');
     status.append(line);
     if (href) status.append(' ', el('a', { class: 'capture-link', href }, linkText));
   };
   const keep = (id, value) => composerKeeper(storage(), id).write(value);
+  const kept = new Map();
   const draftHref = (id) => `#/planner/${encodeURIComponent(id)}`;
 
   const act = {
     async idea(value) {
       const r = await api.create(ideaTitle(value), ideas.idFor(value));
       if (!r.ok) return say(r.text ?? t('capture.failed'));
-      keep(r.body.draft.id, value.trim());
-      say(restWaits(value) ? t('capture.ideaKeptRest') : t('capture.ideaKept'), draftHref(r.body.draft.id), t('capture.openDraft'));
+      const id = r.body.draft.id;
+      // SPEC-bsfp2: a repeat press with the same text says so instead of looking like nothing happened.
+      const again = kept.get(value.trim()) === id;
+      kept.set(value.trim(), id);
+      keep(id, value.trim());
+      const line = again ? t('capture.ideaAgain') : (restWaits(value) ? t('capture.ideaKeptRest') : t('capture.ideaKept'));
+      say(line, draftHref(id), t('capture.openDraft'), true);
     },
     async ticket() {
       const values = ticketValues();
@@ -291,7 +301,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     } catch {
       state.enrolled = false;
     }
-    if (!outcomeAllowed(state.outcome, state.enrolled)) state.outcome = 'ticket';
+    if (state.outcome && !outcomeAllowed(state.outcome, state.enrolled)) state.outcome = null;
     paint();
     if (!state.enrolled) return;
     // The runtimes ready for planning, read once each time the sheet opens.

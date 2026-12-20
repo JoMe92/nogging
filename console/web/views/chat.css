@@ -343,6 +343,11 @@
 /* TASK-CIM-003: a sent image is a chip in the owner bubble; a pending one shows its local thumbnail. */
 .chat-image-chips, .chat-pending-thumbs { display: flex; flex-wrap: wrap; gap: var(--space-1, 0.25rem); margin: var(--space-1, 0.25rem) 0 0; padding: 0; list-style: none; justify-content: flex-end; }
 .chat-image-chip { padding: var(--space-1) var(--space-2); border: 1px solid currentColor; border-radius: var(--radius-pill); font-size: var(--type-1); }
+.chat-image-chip[data-image-state="shown"] { padding: 0; border: 0; }
+.chat-image-open { display: block; padding: 0; border: 0; background: none; cursor: pointer; }
+.chat-image-thumb { display: block; max-width: 160px; height: auto; border-radius: var(--radius-pill, 0.5rem); }
+.chat-image-thumb.chat-image-full { max-width: 100%; }
+.chat-image-chip:has(.chat-image-full) { flex-basis: 100%; }
 .chat-pending-thumb { width: 3rem; height: 3rem; }
 .chat-pending-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: var(--radius-1, 4px); }
 .chat-reply-thumbs { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }

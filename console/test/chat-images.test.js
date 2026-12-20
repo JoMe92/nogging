@@ -3,12 +3,12 @@
 // allow-list. Medium: the upload and send routes on a real server on 127.0.0.1 port 0 with a fake nogg.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import {
-  IMAGE_MAX_BYTES, IMAGES_DIR, STORE_MAX_BYTES, STORE_MAX_FILES, UNSENT_MAX, createImageStore, imageSize, parseImageBody, sniffType, stripMetadata,
+  IMAGE_MAX_BYTES, IMAGES_DIR, INDEX_FILE, STORE_MAX_BYTES, STORE_MAX_FILES, UNSENT_MAX, createImageStore, deviceHash, imageSize, parseImageBody, sniffType, stripMetadata,
 } from '../server/chat-images.js';
 import { appendChatAudit, textDigest } from '../server/chat-send.js';
 import { createConsoleServer } from '../server/server.js';
@@ -93,7 +93,7 @@ test('a type whose magic bytes differ, an image over 6 MiB or over 8192 px, and 
   const { stateDir } = project();
   const store = createImageStore({ stateDir, now: () => NOW });
   const dir = join(stateDir, IMAGES_DIR);
-  const files = () => { try { return readdirSync(dir).length; } catch { return 0; } };
+  const files = () => { try { return readdirSync(dir).filter((n) => n !== INDEX_FILE).length; } catch { return 0; } };
   assert.equal(store.put({ sessionHash: 'h', type: 'image/png', data: jpeg() }).code, 'type_mismatch');
   assert.equal(store.put({ sessionHash: 'h', type: 'image/jpeg', data: Buffer.from('GIF89a....') }).code, 'type_mismatch');
   const big = Buffer.concat([jpeg(), Buffer.alloc(IMAGE_MAX_BYTES)]);
@@ -131,7 +131,8 @@ function clocked(caps = {}) {
   let n = 0;
   const store = createImageStore({ stateDir, now: () => clock.t, random: () => { n += 1; return n.toString(16).padStart(32, '0'); }, ...caps });
   const dir = join(stateDir, IMAGES_DIR);
-  const names = () => { try { return readdirSync(dir).sort(); } catch { return []; } };
+  // The index file is the store's own bookkeeping, not an image.
+  const names = () => { try { return readdirSync(dir).filter((n) => n !== INDEX_FILE).sort(); } catch { return []; } };
   return { stateDir, store, clock, dir, names, ids };
 }
 
@@ -297,6 +298,80 @@ test('the upload route sits before the planner route and matches only its own pa
   assert.equal(chatImagesRoute.match('/api/v1/planner/chat-images/x'), null);
 });
 
+// --- TASK-CAI-002: the index ------------------------------------------------------------------
+
+const PHONE = deviceHash('device-phone');
+const LAPTOP = deviceHash('device-laptop');
+
+test('after a restart a sent image keeps its device and ages from its send; an unsent one still goes after one hour', () => {
+  const { stateDir, store, clock, names } = clocked();
+  const sent = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() }).id;
+  const unsent = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/jpeg', data: jpeg() }).id;
+  clock.t += 30 * 60 * 1000;
+  store.markSent([sent]);
+  // A new Console process on the same state directory.
+  const again = createImageStore({ stateDir, now: () => clock.t });
+  assert.equal(again.readOwn(PHONE, sent)?.type, 'image/png', 'the uploading device reads it after the restart');
+  assert.equal(again.readOwn(LAPTOP, sent), null, 'another device does not');
+  assert.equal(again.readOwn(PHONE, unsent), null, 'an unsent image is never read');
+  clock.t = NOW + HOUR + 1;
+  again.prune();
+  assert.deepEqual(names(), [`${sent}.png`], 'the unsent upload went after one hour across the restart');
+  clock.t = NOW + 30 * 60 * 1000 + 14 * DAY + 1;
+  const third = createImageStore({ stateDir, now: () => clock.t });
+  assert.equal(third.readOwn(PHONE, sent), null);
+  assert.deepEqual(names(), [], 'the sent image went 14 days after its send');
+});
+
+test('a broken index makes every file an orphan that is never read and goes within the hour', () => {
+  for (const broken of ['{not json', JSON.stringify({ version: 1, images: { ['a'.repeat(32)]: { ext: 'gif' } } }), '[]']) {
+    const { stateDir, store, clock, dir, names } = clocked();
+    const id = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() }).id;
+    store.markSent([id]);
+    writeFileSync(join(dir, INDEX_FILE), broken, { mode: 0o600 });
+    const again = createImageStore({ stateDir, now: () => clock.t });
+    assert.equal(again.readOwn(PHONE, id), null, `no read with index ${broken}`);
+    clock.t += HOUR + 1;
+    again.prune();
+    assert.deepEqual(names(), []);
+  }
+  // A linked or group-readable index counts as empty too.
+  const { stateDir, store, dir } = clocked();
+  const id = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() }).id;
+  store.markSent([id]);
+  chmodSync(join(dir, INDEX_FILE), 0o644);
+  assert.equal(createImageStore({ stateDir, now: () => NOW }).readOwn(PHONE, id), null);
+});
+
+test('the index is 0600 and holds hashes only, never a login session id, a device id or a path', () => {
+  const { stateDir, store, dir } = clocked();
+  const id = store.put({ sessionHash: 'a'.repeat(16), deviceHash: deviceHash('device-secret-id'), type: 'image/png', data: png() }).id;
+  store.markSent([id]);
+  assert.equal(statSync(join(dir, INDEX_FILE)).mode & 0o777, 0o600);
+  const text = readFileSync(join(dir, INDEX_FILE), 'utf8');
+  assert.ok(!text.includes('device-secret-id') && !text.includes(stateDir) && !text.includes('/'), text);
+  const entry = JSON.parse(text).images[id];
+  assert.deepEqual(Object.keys(entry).sort(), ['bytes', 'created', 'device', 'ext', 'sent_at', 'session']);
+  assert.match(entry.device, /^[0-9a-f]{64}$/);
+  assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith('.tmp')), [], 'no temporary file is left');
+});
+
+test('a read refuses a replaced, linked or widened file the same way as an unknown id', async () => {
+  const { symlinkSync } = await import('node:fs');
+  const { store, dir } = clocked();
+  const put = () => { const id = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() }).id; store.markSent([id]); return id; };
+  const widened = put();
+  chmodSync(join(dir, `${widened}.png`), 0o644);
+  const swapped = put();
+  writeFileSync(join(dir, `${swapped}.png`), jpeg(), { mode: 0o600 });
+  const linked = put();
+  rmSync(join(dir, `${linked}.png`));
+  writeFileSync(join(dir, 'x.png'), png(), { mode: 0o600 });
+  symlinkSync(join(dir, 'x.png'), join(dir, `${linked}.png`));
+  for (const id of [widened, swapped, linked, 'f'.repeat(32), '../x']) assert.equal(store.readOwn(PHONE, id), null, id);
+  assert.equal(store.readOwn(PHONE, put())?.data.subarray(0, 4).toString('latin1'), '\x89PNG');
+});
+
 // --- medium: a real server ---------------------------------------------------------------------
 
 async function startConsole({ decode = null, routes = [chatSendRoute, chatImagesRoute, plannerRoute], now = () => NOW, deliver = async () => ({ result: 'started' }) } = {}) {
@@ -357,7 +432,7 @@ test('a JPEG and a PNG upload are stored 0600 under chat-images and answer only 
   }
   const dir = join(where.stateDir, IMAGES_DIR);
   assert.equal(statSync(dir).mode & 0o777, 0o700);
-  assert.deepEqual(readdirSync(dir).sort(), [`${one.body.id}.jpg`, `${two.body.id}.png`].sort());
+  assert.deepEqual(readdirSync(dir).sort(), [`${one.body.id}.jpg`, `${two.body.id}.png`, INDEX_FILE].sort());
   for (const name of readdirSync(dir)) assert.equal(statSync(join(dir, name)).mode & 0o777, 0o600);
   assert.ok(!readFileSync(join(dir, `${one.body.id}.jpg`)).includes('GPS-SECRET'), 'stored without metadata');
 });
@@ -420,32 +495,117 @@ test('a send carrying an image id older than one hour is refused and nothing is 
   assert.equal(refused.status, 409);
   assert.equal(refused.body.error.code, 'unknown_image');
   assert.equal(where.sends.length, 0);
-  assert.deepEqual(readdirSync(join(where.stateDir, IMAGES_DIR)), [], 'the expired file is gone');
+  assert.deepEqual(readdirSync(join(where.stateDir, IMAGES_DIR)).filter((n) => n !== INDEX_FILE), [], 'the expired file is gone');
 });
 
-test('no route serves an image by id, by name or by path, logged in or not', async () => {
+/** Uploads and sends one JPEG from an enrolled browser; returns its id and stored bytes. */
+async function sentImage(where, b) {
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const sent = await b.post(`/api/v1/planner/chat-send/${TARGET}`,
+    { idempotency_key: KEY, text: 'x', confirmed: true, agent: 'claude', conversation: 'c-1', images: [id] });
+  assert.equal(sent.status, 200);
+  return { id, stored: readFileSync(join(where.stateDir, IMAGES_DIR, `${id}.jpg`)) };
+}
+const read = (where, path, { session = 'sess-1', cookie = null, csrf = true } = {}) => fetch(`http://127.0.0.1:${where.port}${path}`, {
+  headers: { ...(session ? { 'x-test-session': session } : {}), ...(cookie ? { cookie } : {}), ...(csrf ? { 'x-nogg-csrf': csrfToken(SECRET, session ?? 'none') } : {}) },
+});
+
+// TASK-CAI-002 rewrites the TASK-CIM-003 negative test: exactly one read serves an image, and only with all its conditions.
+test('no route but the one read serves an image, by id, by name or by path, logged in or not', async () => {
   const where = await startConsole({ routes: ROUTES }); // every route the Console has
   const b = browser(where.port);
   assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
-  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const { id, stored } = await sentImage(where, b);
   const name = `${id}.jpg`;
   const path = join(where.stateDir, IMAGES_DIR, name);
-  const stored = readFileSync(path);
-  const origin = `http://127.0.0.1:${where.port}`;
   const paths = [
-    `/api/v1/planner/chat-images/${id}`, `/api/v1/planner/chat-images/${name}`, `/api/v1/planner/chat-images?id=${id}`,
-    '/api/v1/planner/chat-images', `/chat-images/${name}`, `/${name}`, `/api/v1/chat-images/${id}`,
-    `/api/v1/planner/chat-images/..%2f..%2f${name}`, encodeURI(path), `/api/v1/planner/file?path=${encodeURIComponent(path)}`,
+    `/api/v1/planner/chat-images/${name}`, `/api/v1/planner/chat-images?id=${id}`, `/api/v1/planner/chat-images/${id}/`,
+    `/api/v1/planner/chat-images/${id.toUpperCase()}`, '/api/v1/planner/chat-images', `/chat-images/${name}`, `/${name}`,
+    `/api/v1/chat-images/${id}`, `/api/v1/planner/chat-images/..%2f..%2f${name}`, encodeURI(path),
+    `/api/v1/planner/file?path=${encodeURIComponent(path)}`, `/api/v1/planner/chat-images/${IMAGES_DIR}/${INDEX_FILE}`,
   ];
+  const noImage = async (answer, what) => {
+    const body = Buffer.from(await answer.arrayBuffer());
+    assert.notEqual(answer.status, 200, what);
+    assert.ok(!body.includes(stored.subarray(0, 24)) && !(answer.headers.get('content-type') ?? '').startsWith('image/'), `${what} returns no image`);
+  };
   for (const logged of [true, false]) {
-    for (const p of paths) {
-      const headers = logged ? { 'x-test-session': 'sess-1', cookie: b.cookie } : {};
-      const answer = await fetch(`${origin}${p}`, { headers });
-      const body = Buffer.from(await answer.arrayBuffer());
-      assert.notEqual(answer.status, 200, `${logged ? 'logged in' : 'logged out'} GET ${p}`);
-      assert.ok(!body.includes(stored.subarray(0, 24)) && !(answer.headers.get('content-type') ?? '').startsWith('image/'), `GET ${p} returns no image`);
-    }
+    for (const p of paths) await noImage(await read(where, p, logged ? { cookie: b.cookie } : { session: null, csrf: false }), `${logged} GET ${p}`);
   }
+  const own = `/api/v1/planner/chat-images/${id}`;
+  await noImage(await read(where, own, { session: null, cookie: b.cookie, csrf: false }), 'without a login');
+  await noImage(await read(where, own, { cookie: b.cookie, csrf: false }), 'without the CSRF token');
+  await noImage(await read(where, own, {}), 'without the device cookie');
+  const ok = await read(where, own, { cookie: b.cookie });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(Buffer.from(await ok.arrayBuffer()), stored);
+});
+
+test('the uploading device reads its sent image with nosniff, private no-store, the sandbox policy and same-origin', async () => {
+  const where = await startConsole({ routes: ROUTES });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { id, stored } = await sentImage(where, b);
+  // Another login session on the same enrolled device reads it too: the device is the binding.
+  const answer = await read(where, `/api/v1/planner/chat-images/${id}`, { session: 'sess-later', cookie: b.cookie });
+  assert.equal(answer.status, 200);
+  assert.deepEqual(Buffer.from(await answer.arrayBuffer()), stored);
+  const h = (k) => answer.headers.get(k);
+  assert.equal(h('content-type'), 'image/jpeg');
+  assert.equal(h('x-content-type-options'), 'nosniff');
+  assert.equal(h('cache-control'), 'private, no-store');
+  assert.equal(h('content-security-policy'), "default-src 'none'; sandbox");
+  assert.equal(h('cross-origin-resource-policy'), 'same-origin');
+  assert.equal(h('content-disposition'), 'inline');
+  const audit = readFileSync(join(where.stateDir, AUDIT_FILE), 'utf8');
+  assert.ok(!audit.includes(id), 'a read writes no id anywhere');
+});
+
+test('another device, an unknown, an unsent and an expired id answer the same 404', async () => {
+  const clock = { t: NOW };
+  const where = await startConsole({ routes: ROUTES, now: () => clock.t });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { id } = await sentImage(where, b);
+  const unsent = (await b.post('/api/v1/planner/chat-images', upload(png(), 'image/png'))).body.id;
+  const laptop = browser(where.port, 'sess-9');
+  assert.equal((await laptop.post('/api/v1/planner/owner/enrol', { label: 'Laptop' })).status, 201);
+  const answers = [
+    await read(where, `/api/v1/planner/chat-images/${id}`, { session: 'sess-9', cookie: laptop.cookie }),
+    await read(where, `/api/v1/planner/chat-images/${'f'.repeat(32)}`, { cookie: b.cookie }),
+    await read(where, `/api/v1/planner/chat-images/${unsent}`, { cookie: b.cookie }),
+  ];
+  clock.t += 14 * 24 * 60 * 60 * 1000 + 1;
+  answers.push(await read(where, `/api/v1/planner/chat-images/${id}`, { cookie: b.cookie }));
+  const bodies = [];
+  for (const answer of answers) { assert.equal(answer.status, 404); bodies.push(await answer.text()); }
+  assert.equal(new Set(bodies).size, 1, 'every refusal is the same answer');
+});
+
+test('an ambiguous device identity (two owners\' cookies) and a revoked device answer the same 404', async () => {
+  const where = await startConsole({ routes: ROUTES });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const { id } = await sentImage(where, b);
+  const path = `/api/v1/planner/chat-images/${id}`;
+  assert.equal((await read(where, path, { cookie: b.cookie })).status, 200);
+  const notFound = await (await read(where, `/api/v1/planner/chat-images/${'f'.repeat(32)}`, { cookie: b.cookie })).text();
+  // Another owner's cookie next to this device's: ambiguous, so no image.
+  const other = browser(where.port, 'sess-3');
+  assert.equal((await other.post('/api/v1/planner/owner/enrol', { label: 'Other' })).status, 201);
+  assert.notEqual(other.cookie, b.cookie);
+  const both = await read(where, path, { cookie: `${b.cookie}; ${other.cookie}` });
+  assert.equal(both.status, 404);
+  assert.equal(await both.text(), notFound);
+  // The device revokes itself: its old cookie reads nothing any more.
+  const cookie = b.cookie;
+  const devices = await (await fetch(`http://127.0.0.1:${where.port}/api/v1/planner/owner/devices`,
+    { headers: { 'x-test-session': 'sess-1', cookie } })).json();
+  const mine = devices.devices.find((d) => d.current) ?? devices.devices[0];
+  assert.equal((await b.post(`/api/v1/planner/owner/devices/${mine.id}/revoke`, {})).status, 200);
+  const revoked = await read(where, path, { cookie });
+  assert.equal(revoked.status, 404);
+  assert.equal(await revoked.text(), notFound);
 });
 
 // PR #1168 review follow-ups.

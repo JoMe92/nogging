@@ -4504,6 +4504,33 @@ test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', asyn
   assert.equal(findAll(orchestrator.node, hasCls('chat-reply-attach')).length, 1);
 });
 
+test('TASK-CAI-001: a running Planner\'s or Lead\'s composer has the attach control, an ended one and a specialist\'s have none', async () => {
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
+  try {
+    for (const role of ['lead', 'planning']) {
+      const running = { ...cftRunning, role };
+      const run = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(running))
+        : chatOk({ ...cftSnapshot, identity: { ...cftLead, role } })));
+      try {
+        await run.settle();
+        assert.equal(findAll(run.container, hasCls('chat-reply-attach')).length, 1, `${role}: attach is offered`);
+      } finally { run.restore(); }
+    }
+    const specialist = { ...cftRunning, role: 'specialist:test-runner' };
+    const spec = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(specialist))
+      : chatOk({ ...cftSnapshot, identity: { ...cftLead, role: 'specialist:test-runner' } })));
+    try {
+      await spec.settle();
+      assert.equal(findAll(spec.container, hasCls('chat-reply-attach')).length, 0, 'a specialist has no image tool');
+      assert.equal(findAll(spec.container, hasCls('chat-reply-picker')).length, 0);
+    } finally { spec.restore(); }
+    const ended = await renderLead(cftSessions({ ...cftRunning, state: 'ended', ended_at: '2026-12-19T00:00:00Z' }));
+    try {
+      assert.equal(findAll(ended.container, hasCls('chat-reply-attach')).length, 0, 'an ended Lead has none');
+    } finally { ended.restore(); }
+  } finally { delete globalThis.createImageBitmap; }
+});
+
 // --- TASK-CIM-004: the orchestrator's model in the ⋯ menu ----------------------------------------
 
 test('TASK-CIM-004: the model entry shows the current model and the choices only for the orchestrator, and a choice posts once after confirmation', async () => {
@@ -4611,4 +4638,102 @@ test('Sitzung beenden appears only for a Console-started session', async () => {
   assert.deepEqual(said, ['Die Sitzung wurde nicht beendet: the session was restarted']);
   const { parseActionBody } = await import('../server/actions.js');
   assert.equal(parseActionBody(JSON.stringify({ ...runs[0].fields, idempotency_key: '0123abcd-0123-4abc-8def-0123456789ab' }), 'session.stop').ok, true);
+});
+
+// --- TASK-CAI-002: the PO's own sent images, shown again ---------------------------------------
+
+test('an owner image line becomes a chip carrying its id, never its path', async () => {
+  const { splitImageLines, imageChips } = await import('../web/chat-markdown.js');
+  const id = 'a'.repeat(32);
+  const own = splitImageLines(`Schau\n[Bild vom Product Owner: /x/wt/chat-images/${id}.png]`);
+  assert.deepEqual([own.text, own.images, own.ids], ['Schau', 1, [id]]);
+  const chips = imageChips(own.images, own.ids);
+  const chip = findAll(chips, (n) => n.getAttribute('class') === 'chat-image-chip')[0];
+  assert.equal(chip.getAttribute('data-image-id'), id);
+  assert.ok(!JSON.stringify(chips, (k, v) => (k === 'listeners' ? undefined : v)).includes('/x/'));
+});
+
+function imageViewRig({ enrolled = true, answer = () => ({ status: 200, type: 'image/png' }) } = {}) {
+  const calls = [];
+  const gates = [];
+  const made = [];
+  const revoked = [];
+  let inFlight = 0;
+  let most = 0;
+  const fetch = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 'tok' }) };
+    calls.push({ url, csrf: init.headers?.['X-Nogg-Csrf'] });
+    inFlight += 1; most = Math.max(most, inFlight);
+    await new Promise((resolve) => gates.push(resolve));
+    inFlight -= 1;
+    const a = answer(url);
+    return { status: a.status, headers: { get: () => a.type }, blob: async () => ({ size: 3 }) };
+  };
+  const open = async () => { while (gates.length) { gates.shift()(); await new Promise((r) => setTimeout(r, 0)); } };
+  return { calls, made, revoked, open, most: () => most,
+    deps: { fetch, enrolled: async () => enrolled, createObjectURL: () => { made.push(`blob:${made.length}`); return made.at(-1); }, revokeObjectURL: (u) => revoked.push(u) } };
+}
+const chipList = async (ids) => (await import('../web/chat-markdown.js')).imageChips(ids.length, ids);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('on an enrolled device each chip becomes a thumbnail that opens larger and closes again', async () => {
+  const { createChatImageView } = await import('../web/chat-image-view.js');
+  const rig = imageViewRig();
+  const view = createChatImageView(rig.deps);
+  const id = 'b'.repeat(32);
+  const root = await chipList([id]);
+  const done = view.scan(root);
+  await settle(); await rig.open(); await done;
+  assert.deepEqual(rig.calls, [{ url: `/api/v1/planner/chat-images/${id}`, csrf: 'tok' }]);
+  const img = findAll(root, (n) => n.tag === 'img')[0];
+  assert.equal(img.getAttribute('src'), 'blob:0');
+  const button = findAll(root, (n) => n.tag === 'button')[0];
+  button.listeners.click[0]();
+  assert.match(img.className, /chat-image-full/);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  button.listeners.click[0]();
+  assert.doesNotMatch(img.className, /chat-image-full/);
+  // A second scan of the same chips reads nothing again.
+  await view.scan(root);
+  assert.equal(rig.calls.length, 1);
+  view.dispose();
+  assert.deepEqual(rig.revoked, ['blob:0'], 'object URLs are revoked when the conversation closes');
+});
+
+test('a refusal keeps the chip, a device that is not enrolled reads nothing, and at most four reads run at once', async () => {
+  const { createChatImageView } = await import('../web/chat-image-view.js');
+  const refused = imageViewRig({ answer: () => ({ status: 404, type: 'application/json' }) });
+  const root = await chipList(['c'.repeat(32)]);
+  const done = createChatImageView(refused.deps).scan(root);
+  await settle(); await refused.open(); await done;
+  assert.equal(findAll(root, (n) => n.tag === 'img').length, 0);
+  assert.equal(textOf(root), message('chat.imageAttached'));
+  const stranger = imageViewRig({ enrolled: false });
+  await createChatImageView(stranger.deps).scan(await chipList(['d'.repeat(32)]));
+  assert.equal(stranger.calls.length, 0);
+  const many = imageViewRig();
+  const ids = Array.from({ length: 7 }, (_, i) => String(i).repeat(32));
+  const scanned = createChatImageView(many.deps).scan(await chipList(ids));
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.equal(many.calls.length, 4, 'four reads start, the rest wait');
+  await many.open(); await scanned;
+  assert.equal(many.calls.length, 7);
+  assert.equal(many.most(), 4);
+});
+
+test('a read refused for a stale CSRF token retries once with a fresh one', async () => {
+  const { createChatImageView } = await import('../web/chat-image-view.js');
+  let tokens = 0;
+  const seen = [];
+  const fetch = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') { tokens += 1; return { status: 200, json: async () => ({ token: `t${tokens}` }) }; }
+    seen.push(init.headers['X-Nogg-Csrf']);
+    return init.headers['X-Nogg-Csrf'] === 't1' ? { status: 403, headers: { get: () => 'application/json' } }
+      : { status: 200, headers: { get: () => 'image/png' }, blob: async () => ({}) };
+  };
+  const view = createChatImageView({ fetch, enrolled: async () => true, createObjectURL: () => 'blob:x', revokeObjectURL: () => {} });
+  const root = await chipList(['e'.repeat(32)]);
+  await view.scan(root);
+  assert.deepEqual(seen, ['t1', 't2']);
+  assert.equal(findAll(root, (n) => n.tag === 'img').length, 1);
 });
