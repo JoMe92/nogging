@@ -2,7 +2,7 @@
 
 ## 1. The resend sentence says what the code does
 
-- [ ] TASK-HS4-001 [routine] [~30 loc: PO-sized docs slice below the range] `docs/security-model.md` and `docs/console.md` say the resend is offered 90 s after the unconfirmed answer until 8 min after the tap, inside the server's 10 min in-memory window, and that a Console restart inside it forgets the key; neither says "never twice". Tests: none (documentation). Check: `scripts/security-docs.test.sh`, `scripts/docs-site.test.sh`.
+- [x] TASK-HS4-001 [routine] [~30 loc: PO-sized docs slice below the range] `docs/security-model.md` and `docs/console.md` say the resend is offered 90 s after the unconfirmed answer until 8 min after the tap, inside the server's 10 min in-memory window, and that a Console restart inside it forgets the key; neither says "never twice". Tests: none (documentation). Check: `scripts/security-docs.test.sh`, `scripts/docs-site.test.sh`.
 
 ## 2. A shortened message can be read in full
 
