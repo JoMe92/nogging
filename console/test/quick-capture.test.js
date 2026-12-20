@@ -6,6 +6,7 @@ import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
 import { OUTCOMES, SHEET_ACTIONS, START_CODES, startRefusal, createQuickCapture, outcomeAllowed, readPlanningRouting, readyAgents, researchLine, restWaits, routedFor } from '../web/quick-capture.js';
 import { PREFILL_KEY, takePrefill } from '../web/chat-prefill.js';
 import { parseActionBody } from '../server/actions.js';
+import { STARTED_KEY, readStartedHere } from '../web/chat-read-state.js';
 
 const memoryStore = () => {
   const map = new Map();
@@ -161,7 +162,7 @@ test('the sheet offers the outcome only on an enrolled device, shows only ready 
   assert.equal(outcome(off.sheet, 'startSession').hasAttribute('disabled'), true);
   assert.equal(off.calls.capabilities, 0, 'no capabilities read on a device that is not enrolled');
 
-  const { sheet, calls } = sheetOf({ agents: [{ agent: 'claude', error: 'not installed' }, { agent: 'codex', error: null },
+  const { sheet, calls, store } = sheetOf({ agents: [{ agent: 'claude', error: 'not installed' }, { agent: 'codex', error: null },
     { agent: 'pi', error: null }, { agent: 'agy', error: null }],
   ended: (request) => ({ state: 'done', result: { session: 'nogg-planning-console-0a1b2c3d', planning_id: 'console-0a1b2c3d' }, request }) });
   await sheet.open();
@@ -187,10 +188,13 @@ test('the sheet offers the outcome only on an enrolled device, shows only ready 
   assert.equal(parseActionBody(JSON.stringify({ ...run.fields, idempotency_key: run.key }), 'session.start').ok, true);
   assert.deepEqual(calls.went, ['#/chat/nogg-planning-console-0a1b2c3d'], 'the new conversation opens');
   assert.equal(sheet.node.hasAttribute('hidden'), true);
+  // TASK-HS3-008: the device remembers the name only, so the first reply is marked unread.
+  assert.deepEqual(readStartedHere(store), ['nogg-planning-console-0a1b2c3d']);
+  assert.doesNotMatch(store.getItem(STARTED_KEY), /Export/, 'never the text');
 });
 
 test('a refused start says why, keeps the sheet, and a retry of the same text reuses its key', async () => {
-  const { sheet, calls } = sheetOf({ ended: { state: 'refused', code: 'cap_reached', message: 'two Console sessions run already' } });
+  const { sheet, calls, store } = sheetOf({ ended: { state: 'refused', code: 'cap_reached', message: 'two Console sessions run already' } });
   await sheet.open();
   await tap(outcome(sheet, 'startSession'));
   type(sheet, 'Eine Frage');
@@ -202,6 +206,7 @@ test('a refused start says why, keeps the sheet, and a retry of the same text re
   assert.doesNotMatch(textOf(sheet.node), /two Console sessions/, 'never the server text');
   assert.equal(sheet.node.hasAttribute('hidden'), false);
   assert.deepEqual(calls.went, []);
+  assert.deepEqual(readStartedHere(store), [], 'a refused start remembers no name');
   const none = sheetOf({ agents: [] });
   await none.sheet.open();
   await tap(outcome(none.sheet, 'startSession'));
