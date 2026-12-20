@@ -943,7 +943,7 @@ it as text** (the Console renders with text nodes only); never as HTML.
 
 ## Console HTTP: chat images and the send body
 
-These two browser routes are the Console server's, not `nogg api` verbs (TASK-CIM-002). Both live under
+These two browser routes are the Console server's, not `nogg api` verbs. Both live under
 `/api/v1/planner/` so the enrolled device's owner cookie reaches them, and both need the login session,
 the `X-Nogg-Csrf` token, the Console's own Origin and an enrolled device.
 

@@ -36,7 +36,7 @@ for (const [label, body] of [
 
 test('send: an object goes on into the same checks', () => {
   assert.deepEqual(parseSendBody(buf({})), refusal('confirm this message before it is sent', 'confirmation_required'));
-  assert.deepEqual(parseSendBody(buf({ x: 1 })), refusal('a message takes only idempotency_key, text, confirmed, agent, conversation'));
+  assert.deepEqual(parseSendBody(buf({ x: 1 })), refusal('a message takes only idempotency_key, text, confirmed, agent, conversation, images'));
   assert.deepEqual(parseSendBody(buf({ confirmed: true })), refusal('idempotency_key must be a lower-case UUID'));
   assert.equal(parseSendBody(buf({ confirmed: true, idempotency_key: KEY, agent: 'nobody' })).code, 'unsupported_agent');
 });

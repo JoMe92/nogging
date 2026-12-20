@@ -973,7 +973,7 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
   audited or stored. Recognition produces draft text only; the send keeps its own explicit send tap.
-- **Images (orchestrator only, TASK-CIM-002).** `POST /api/v1/planner/chat-images` needs the login
+- **Images (orchestrator only).** `POST /api/v1/planner/chat-images` needs the login
   session, the CSRF token, the exact Origin and an enrolled device's owner cookie, all checked before
   the body is decoded; its body limit matches the largest image. The server decides the type by the
   magic bytes (JPEG or PNG; a differing `type` field is refused), refuses more than 6 MiB decoded, more
