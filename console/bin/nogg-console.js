@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createNoggClient, createSystemctl, createTailscale, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
-import { createBuildDiagnosis, stampBuild } from '../server/build-info.js';
+import { createBuildDiagnosis, stampBuild, recordServedBuild } from '../server/build-info.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { appendAudit, AuditRefused } from '../server/audit.js';
@@ -285,6 +285,10 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
       err(`nogg console: refusing --bind ${allowed.address}: the act cannot be recorded: ${error.message}`);
       return 1;
     }
+  }
+  if (fromService) {
+    // SPEC-0smcb: `service status` compares this with the checkout to report a stale build.
+    recordServedBuild(stateDir, identity, { webDir: WEB_DIR, now, err });
   }
   live.start();
   // The signal handlers come before anything else is awaited, so a stop is never missed.
