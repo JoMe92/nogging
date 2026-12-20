@@ -87,14 +87,22 @@ export default {
     let imageBytes = 0;
     if (request.images.length) {
       const store = imageStoreFor(ctx.deps);
-      if (!store || !store.owns(sessionHash(sessionId), request.images)) {
+      // Reserved synchronously, before the send is awaited, so a parallel send cannot use them too.
+      if (!store || !store.reserve(sessionHash(sessionId), request.images)) {
         return refuse(409, 'unknown_image', 'an image of this message is not one this login session uploaded; nothing was sent');
       }
       imageBytes = store.bytesOf(request.images);
     }
-    const sent = await sender.send({ sessionId, device: identity.device, key: request.key, target, agent: request.agent,
-      conversation: request.conversation, text: request.text, images: request.images, imageBytes });
-    if (sent.status === 200 && request.images.length) imageStoreFor(ctx.deps)?.markSent(request.images);
+    let sent;
+    try {
+      sent = await sender.send({ sessionId, device: identity.device, key: request.key, target, agent: request.agent,
+        conversation: request.conversation, text: request.text, images: request.images, imageBytes });
+    } finally {
+      if (request.images.length) {
+        const store = imageStoreFor(ctx.deps);
+        if (sent?.status === 200) store?.markSent(request.images); else store?.release(request.images);
+      }
+    }
     return ctx.sendJson(sent.status, sent.body, { 'Cache-Control': 'no-store' });
   },
 };

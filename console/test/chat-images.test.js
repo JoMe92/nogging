@@ -3,12 +3,12 @@
 // allow-list. Medium: the upload and send routes on a real server on 127.0.0.1 port 0 with a fake nogg.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import {
-  IMAGE_MAX_BYTES, IMAGES_DIR, UNSENT_MAX, createImageStore, imageSize, parseImageBody, sniffType, stripMetadata,
+  IMAGE_MAX_BYTES, IMAGES_DIR, STORE_MAX_BYTES, STORE_MAX_FILES, UNSENT_MAX, createImageStore, imageSize, parseImageBody, sniffType, stripMetadata,
 } from '../server/chat-images.js';
 import { appendChatAudit, textDigest } from '../server/chat-send.js';
 import { createConsoleServer } from '../server/server.js';
@@ -119,6 +119,164 @@ test('a type whose magic bytes differ, an image over 6 MiB or over 8192 px, and 
   assert.equal(parseImageBody(body({ type: 'image/png', data: 'AAAA', path: '/x' })).code, 'bad_request');
 });
 
+// --- TASK-CIM-003: retention -------------------------------------------------------------------
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+/** A store on an injected clock that the test moves forward. */
+function clocked(caps = {}) {
+  const { stateDir } = project();
+  const clock = { t: NOW };
+  const ids = [];
+  let n = 0;
+  const store = createImageStore({ stateDir, now: () => clock.t, random: () => { n += 1; return n.toString(16).padStart(32, '0'); }, ...caps });
+  const dir = join(stateDir, IMAGES_DIR);
+  const names = () => { try { return readdirSync(dir).sort(); } catch { return []; } };
+  return { stateDir, store, clock, dir, names, ids };
+}
+
+test('an unsent upload older than one hour is removed and its id is then refused', () => {
+  const { store, clock, names } = clocked();
+  const id = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
+  clock.t += HOUR;
+  assert.equal(store.owns('h', [id]), true, 'one hour is still within the limit');
+  clock.t += 1;
+  assert.equal(store.owns('h', [id]), false, 'an expired id is refused');
+  assert.deepEqual(names(), [], 'its file is removed');
+  assert.equal(store.unsent('h'), 0);
+});
+
+test('a sent image older than 14 days is removed', () => {
+  const { store, clock, names } = clocked();
+  const id = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
+  clock.t += 30 * 60 * 1000;
+  store.markSent([id]); // sent half an hour after its upload: the 14 days count from the send
+  clock.t += 2 * HOUR;
+  store.prune();
+  assert.deepEqual(names(), [`${id}.png`], 'a sent image outlives the one-hour limit');
+  clock.t = NOW + 30 * 60 * 1000 + 14 * DAY;
+  store.prune();
+  assert.deepEqual(names(), [`${id}.png`], '14 days after the send it is still kept');
+  clock.t += 1;
+  store.prune();
+  assert.deepEqual(names(), []);
+});
+
+test('a file from an earlier Console process ages as unsent from its modification time, clamped to now, and can never be sent', () => {
+  const { stateDir, dir, names } = clocked();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const old = `${'e'.repeat(32)}.jpg`;
+  const young = `${'f'.repeat(32)}.png`;
+  const future = `${'d'.repeat(32)}.png`;
+  for (const name of [old, young, future]) writeFileSync(join(dir, name), png(), { mode: 0o600 });
+  writeFileSync(join(dir, 'notes.txt'), 'kept: not an image name');
+  const at = (name, t) => utimesSync(join(dir, name), t / 1000, t / 1000);
+  at(old, NOW - 2 * HOUR);
+  at(young, NOW - 30 * 60 * 1000);
+  at(future, NOW + 30 * DAY);
+  const clock = { t: NOW };
+  const fresh = createImageStore({ stateDir, now: () => clock.t });
+  assert.equal(fresh.prune(), 1, 'an orphan older than one hour goes, not after 14 days');
+  assert.deepEqual(names(), ['notes.txt', young, future].sort());
+  assert.equal(fresh.owns('h', ['f'.repeat(32)]), false);
+  clock.t = NOW + HOUR + 1;
+  fresh.prune();
+  assert.deepEqual(names(), ['notes.txt'], 'a modification time in the future counts as now');
+});
+
+test('a link or a directory named like an image is never touched, and a linked image directory is not pruned', async () => {
+  const { symlinkSync, lstatSync } = await import('node:fs');
+  const { stateDir, dir, names } = clocked();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const outside = join(stateDir, 'outside.png');
+  writeFileSync(outside, png());
+  const old = (NOW - 30 * DAY) / 1000;
+  utimesSync(outside, old, old);
+  symlinkSync(outside, join(dir, `${'a'.repeat(32)}.png`));
+  mkdirSync(join(dir, `${'b'.repeat(32)}.jpg`));
+  utimesSync(join(dir, `${'b'.repeat(32)}.jpg`), old, old);
+  const store = createImageStore({ stateDir, now: () => NOW, maxFiles: 0 });
+  assert.equal(store.prune(), 0, 'nothing it may remove');
+  assert.deepEqual(names(), [`${'a'.repeat(32)}.png`, `${'b'.repeat(32)}.jpg`]);
+  assert.ok(lstatSync(outside).isFile(), 'the link target stays');
+  // The image directory itself a link: prune refuses and removes nothing.
+  const { stateDir: other } = clocked();
+  const real = join(other, 'real');
+  mkdirSync(real, { mode: 0o700 });
+  writeFileSync(join(real, `${'c'.repeat(32)}.png`), png());
+  utimesSync(join(real, `${'c'.repeat(32)}.png`), old, old);
+  symlinkSync(real, join(other, IMAGES_DIR));
+  assert.throws(() => createImageStore({ stateDir: other, now: () => NOW }).prune());
+  assert.deepEqual(readdirSync(real), [`${'c'.repeat(32)}.png`]);
+  assert.equal(chatImagesRoute.start({ stateDir: other, now: () => NOW }), null, 'the start hook skips it quietly');
+  assert.deepEqual(readdirSync(real), [`${'c'.repeat(32)}.png`]);
+});
+
+test('the Console start prunes the store', () => {
+  const { stateDir, dir, names } = clocked();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, `${'a'.repeat(32)}.png`), png(), { mode: 0o600 });
+  const old = (NOW - 2 * HOUR) / 1000;
+  utimesSync(join(dir, `${'a'.repeat(32)}.png`), old, old);
+  chatImagesRoute.start({ stateDir, now: () => NOW });
+  assert.deepEqual(names(), []);
+});
+
+test('a reserved image is never evicted, unsent go before sent, and a full store answers 507 store_full', () => {
+  const { store, clock, names } = clocked({ maxFiles: 3, maxBytes: 1e9 });
+  const put = (hash) => { const r = store.put({ sessionHash: hash, type: 'image/png', data: png() }); clock.t += 1; return r; };
+  const sentOld = put('s').id;
+  store.markSent([sentOld]);
+  const inFlight = put('a').id;
+  assert.equal(store.reserve('a', [inFlight]), true);
+  const unsent = put('b').id;
+  const next = put('c').id;
+  assert.deepEqual(names(), [inFlight, sentOld, next].map((id) => `${id}.png`).sort(), 'the unsent one went before the older sent one');
+  const later = put('d').id;
+  assert.deepEqual(names(), [inFlight, sentOld, later].map((id) => `${id}.png`).sort(), 'the unsent one goes again; the reserved image stays');
+  store.markSent([inFlight, later]);
+  const last = put('e').id;
+  assert.deepEqual(names(), [inFlight, later, last].map((id) => `${id}.png`).sort(), 'with no unsent one left the oldest sent one goes');
+  assert.ok(unsent && later);
+  // Only reserved images left: nothing may go, the upload is refused and nothing is written.
+  const tight = clocked({ maxFiles: 1, maxBytes: 1e9 });
+  const held = tight.store.put({ sessionHash: 'a', type: 'image/png', data: png() }).id;
+  tight.store.reserve('a', [held]);
+  const full = tight.store.put({ sessionHash: 'b', type: 'image/png', data: png() });
+  assert.deepEqual([full.status, full.code], [507, 'store_full']);
+  assert.deepEqual(tight.names(), [`${held}.png`]);
+});
+
+test('with 500 files or 200 MiB the oldest go first', () => {
+  assert.equal(STORE_MAX_FILES, 500);
+  assert.equal(STORE_MAX_BYTES, 200 * 1024 * 1024);
+  // The same rule with small caps, so a few small files show it.
+  const { store, clock, dir, names } = clocked({ maxFiles: 3, maxBytes: 1000 });
+  const first = [];
+  for (let i = 0; i < 3; i += 1) {
+    const id = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
+    store.markSent([id]);
+    first.push(id);
+    clock.t += 1;
+  }
+  const next = store.put({ sessionHash: 'h', type: 'image/png', data: png() }).id;
+  assert.deepEqual(names(), [first[1], first[2], next].map((id) => `${id}.png`).sort(), 'the file cap holds, the oldest went');
+  // The byte cap: old large files go first until the total is within the cap.
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { mode: 0o700 });
+  const file = (name, bytes, ageHours) => {
+    const path = join(dir, name);
+    writeFileSync(path, Buffer.alloc(bytes), { mode: 0o600 });
+    const t = (clock.t - ageHours * 10 * 60 * 1000) / 1000; // ten-minute steps: orphans live one hour
+    utimesSync(path, t, t);
+  };
+  file(`${'a'.repeat(32)}.jpg`, 600, 3);
+  file(`${'b'.repeat(32)}.jpg`, 300, 2);
+  file(`${'c'.repeat(32)}.jpg`, 150, 1);
+  assert.equal(store.prune(), 1);
+  assert.deepEqual(names(), [`${'b'.repeat(32)}.jpg`, `${'c'.repeat(32)}.jpg`]);
+});
+
 test('the audit line holds images and image_bytes but no id, path or data', () => {
   const { stateDir } = project();
   const id = 'a'.repeat(32);
@@ -141,14 +299,14 @@ test('the upload route sits before the planner route and matches only its own pa
 
 // --- medium: a real server ---------------------------------------------------------------------
 
-async function startConsole({ decode = null } = {}) {
+async function startConsole({ decode = null, routes = [chatSendRoute, chatImagesRoute, plannerRoute], now = () => NOW, deliver = async () => ({ result: 'started' }) } = {}) {
   const where = project();
   const sends = [];
   const nogg = {
     ticket: async (verb, args, options = {}) => {
       const grant = JSON.parse(readFileSync(join(where.stateDir, GRANTS_DIR, `${args[1]}.json`), 'utf8'));
       sends.push({ verb, params: grant.params, stdin: options.stdinText });
-      return { result: 'started' };
+      return deliver();
     },
   };
   const sessionCheck = {
@@ -156,14 +314,14 @@ async function startConsole({ decode = null } = {}) {
       ? { ok: true, session: { id: String(req.headers['x-test-session']) } }
       : { ok: false, status: 401, code: 'login_required', message: 'log in' }),
   };
-  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now: () => NOW };
+  const deps = { stateDir: where.stateDir, root: where.root, secrets: { current: () => SECRET }, nogg, now };
   if (decode) {
     // A spy store: it records whether the body ever reached the decoding step.
     const real = createImageStore({ stateDir: where.stateDir, now: () => NOW });
     deps.imageStore = { ...real, put: (...a) => { decode.push(1); return real.put(...a); } };
   }
   const server = createConsoleServer({
-    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes: [chatSendRoute, chatImagesRoute, plannerRoute], deps,
+    address: '127.0.0.1', port: 0, assets: new Map(), sessionCheck, routes, deps,
   });
   const { port } = await server.listen();
   cleanups.push(() => server.close());
@@ -248,4 +406,126 @@ test('a send carries its own images in the grant, and a send naming another sess
   assert.equal(done.images, 1);
   assert.ok(done.image_bytes > 0);
   assert.ok(!JSON.stringify(audit).includes(mine), 'the audit holds no image id');
+});
+
+test('a send carrying an image id older than one hour is refused and nothing is sent', async () => {
+  const clock = { t: NOW };
+  const where = await startConsole({ now: () => clock.t });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  clock.t += 60 * 60 * 1000 + 1;
+  const refused = await b.post(`/api/v1/planner/chat-send/${TARGET}`,
+    { idempotency_key: KEY, text: 'Schau', confirmed: true, agent: 'claude', conversation: 'c-1', images: [id] });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.code, 'unknown_image');
+  assert.equal(where.sends.length, 0);
+  assert.deepEqual(readdirSync(join(where.stateDir, IMAGES_DIR)), [], 'the expired file is gone');
+});
+
+test('no route serves an image by id, by name or by path, logged in or not', async () => {
+  const where = await startConsole({ routes: ROUTES }); // every route the Console has
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const name = `${id}.jpg`;
+  const path = join(where.stateDir, IMAGES_DIR, name);
+  const stored = readFileSync(path);
+  const origin = `http://127.0.0.1:${where.port}`;
+  const paths = [
+    `/api/v1/planner/chat-images/${id}`, `/api/v1/planner/chat-images/${name}`, `/api/v1/planner/chat-images?id=${id}`,
+    '/api/v1/planner/chat-images', `/chat-images/${name}`, `/${name}`, `/api/v1/chat-images/${id}`,
+    `/api/v1/planner/chat-images/..%2f..%2f${name}`, encodeURI(path), `/api/v1/planner/file?path=${encodeURIComponent(path)}`,
+  ];
+  for (const logged of [true, false]) {
+    for (const p of paths) {
+      const headers = logged ? { 'x-test-session': 'sess-1', cookie: b.cookie } : {};
+      const answer = await fetch(`${origin}${p}`, { headers });
+      const body = Buffer.from(await answer.arrayBuffer());
+      assert.notEqual(answer.status, 200, `${logged ? 'logged in' : 'logged out'} GET ${p}`);
+      assert.ok(!body.includes(stored.subarray(0, 24)) && !(answer.headers.get('content-type') ?? '').startsWith('image/'), `GET ${p} returns no image`);
+    }
+  }
+});
+
+// PR #1168 review follow-ups.
+test('image ids are reserved before the send is awaited and given back when it is not delivered', async () => {
+  let open;
+  let gate = new Promise((resolve) => { open = resolve; });
+  let fail = false;
+  const where = await startConsole({ deliver: async () => {
+    await gate;
+    if (fail) throw Object.assign(new Error('the image is gone'), { code: 'missing_image' });
+    return { result: 'started' };
+  } });
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const id = (await b.post('/api/v1/planner/chat-images', upload(jpeg(), 'image/jpeg'))).body.id;
+  const message = (key) => ({ idempotency_key: key, text: 'x', confirmed: true, agent: 'claude', conversation: 'c-1', images: [id] });
+  const K2 = '2b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  const K3 = '3b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
+  // A send that is not delivered gives the id back.
+  fail = true;
+  const first = b.post(`/api/v1/planner/chat-send/${TARGET}`, message(KEY));
+  while (where.sends.length < 1) await new Promise((r) => setTimeout(r, 5));
+  const parallel = await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(K2));
+  assert.equal(parallel.body.error.code, 'unknown_image', 'a parallel send cannot use a reserved id');
+  open();
+  assert.equal((await first).status, 409);
+  // Given back: a retry may carry it and is delivered once.
+  fail = false;
+  gate = Promise.resolve();
+  assert.equal((await b.post(`/api/v1/planner/chat-send/${TARGET}`, message(K3))).status, 200);
+  assert.equal(where.sends.length, 2);
+});
+
+const jfif = () => seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1'));
+const adobe = () => seg(0xee, Buffer.from('Adobe\0\x64\0\0\0\0\x01', 'latin1'));
+const dht = () => seg(0xc4, Buffer.concat([Buffer.from([0x00, 1]), Buffer.alloc(15), Buffer.from([0])]));
+const sofSeg = () => { const p = Buffer.alloc(15); p[0] = 8; p.writeUInt16BE(48, 1); p.writeUInt16BE(64, 3); p[5] = 3; return seg(0xc0, p); };
+const sosSeg = () => seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0]));
+const soi = Buffer.from([0xff, 0xd8]);
+const eoi = Buffer.from([0xff, 0xd9]);
+
+test('JPEG keeps only allow-listed markers and ends at the first EOI after the last scan; PNG IEND must be empty', () => {
+  const input = Buffer.concat([soi, jfif(), seg(0xe2, Buffer.from('ICC-SECRET')), seg(0xe0, Buffer.from('JFXX\0THUMB-SECRET', 'latin1')),
+    adobe(), seg(0xdb, Buffer.alloc(65)), dht(), seg(0xdd, Buffer.from([0, 4])),
+    seg(0xf0, Buffer.from('JPGn-SECRET')), sofSeg(), sosSeg(), Buffer.from([1, 0xff, 0x00, 2, 0xff, 0xd0, 3]),
+    dht(), sosSeg(), Buffer.from([4, 5]), eoi, Buffer.from('AFTER-EOI'), eoi]);
+  const out = stripMetadata(input, 'image/jpeg');
+  for (const secret of ['ICC-SECRET', 'JPGn-SECRET', 'AFTER-EOI', 'THUMB-SECRET']) assert.ok(!out.includes(secret), secret);
+  for (const kept of ['JFIF', 'Adobe']) assert.ok(out.includes(kept), kept);
+  assert.ok(out.subarray(-4).equals(Buffer.from([4, 5, 0xff, 0xd9])), 'cut at the first EOI after the last scan');
+  assert.deepEqual(imageSize(out, 'image/jpeg'), { width: 64, height: 48 });
+  const between = (segment) => Buffer.concat([soi, sofSeg(), sosSeg(), Buffer.from([1, 2]), segment, sosSeg(), Buffer.from([4]), eoi]);
+  assert.ok(stripMetadata(between(dht()), 'image/jpeg'), 'a DHT between scans stays');
+  assert.equal(stripMetadata(between(seg(0xe3, Buffer.from('X'))), 'image/jpeg'), null);
+  assert.equal(stripMetadata(between(sofSeg()), 'image/jpeg'), null, 'a second SOF between scans');
+  const ok = png();
+  const badEnd = Buffer.concat([ok.subarray(0, ok.length - 12), chunk('IEND', Buffer.from('X'))]);
+  assert.equal(stripMetadata(badEnd, 'image/png'), null);
+  assert.ok(stripMetadata(ok, 'image/png'));
+});
+
+test('a kept JPEG segment that carries more than its own structure, or a second SOF, refuses the image', () => {
+  const image = (...segments) => Buffer.concat([soi, ...segments, sosSeg(), Buffer.from([1]), eoi]);
+  assert.ok(stripMetadata(image(jfif(), sofSeg()), 'image/jpeg'), 'the plain image is kept');
+  const refused = {
+    'APP0 holding Exif': seg(0xe0, Buffer.from('Exif\0\0GPS-48.1N', 'latin1')),
+    'APP0 holding GPS text': seg(0xe0, Buffer.from('GPS 48.1N 11.5E', 'latin1')),
+    'JFIF with extra bytes': seg(0xe0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0SECRET', 'latin1')),
+    'JFIF with a thumbnail': seg(0xe0, Buffer.concat([Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\x01\x01', 'latin1'), Buffer.alloc(3)])),
+    'APP14 not Adobe': seg(0xee, Buffer.from('Secret\0\0\0\0\0\0', 'latin1')),
+    'APP14 Adobe too long': seg(0xee, Buffer.from('Adobe\0\x64\0\0\0\0\x01SECRET', 'latin1')),
+    'DRI too long': seg(0xdd, Buffer.from([0, 4, 0x53, 0x45])),
+    'DQT with trailing data': seg(0xdb, Buffer.concat([Buffer.alloc(65), Buffer.from('SECRET')])),
+    'DQT with a bad precision': seg(0xdb, Buffer.concat([Buffer.from([0x20]), Buffer.alloc(64)])),
+    'DHT with trailing data': seg(0xc4, Buffer.concat([Buffer.from([0x00, 1]), Buffer.alloc(15), Buffer.from([0]), Buffer.from('SECRET')])),
+    'DHT with a bad class': seg(0xc4, Buffer.concat([Buffer.from([0x20]), Buffer.alloc(16)])),
+  };
+  for (const [name, segment] of Object.entries(refused)) assert.equal(stripMetadata(image(segment, sofSeg()), 'image/jpeg'), null, name);
+  assert.equal(stripMetadata(image(sofSeg(), sofSeg()), 'image/jpeg'), null, 'a second SOF');
+  const huge = Buffer.alloc(15); huge[0] = 8; huge.writeUInt16BE(9000, 1); huge.writeUInt16BE(9000, 3); huge[5] = 3;
+  assert.equal(stripMetadata(image(sofSeg(), seg(0xc2, huge)), 'image/jpeg'), null, 'a second SOF cannot hide a larger frame');
+  assert.equal(stripMetadata(image(jfif()), 'image/jpeg'), null, 'no SOF at all');
 });

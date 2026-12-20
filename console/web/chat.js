@@ -339,9 +339,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
    * TASK-CPX-007, TASK-COS-001: show a sent text at the end as the owner's display-only message and
    * scroll to it. `result` is `sending` at the tap, before any answer. Returns the entry's local id.
    */
-  function showPending({ id, text, result } = {}) {
+  function showPending({ id, text, result, thumbs } = {}) {
     if (disposed) return null;
-    const entry = pendings.add({ id, text, result, baseline: history.messages.at(-1)?.cursor ?? -1 });
+    const entry = pendings.add({ id, text, result, thumbs, baseline: history.messages.at(-1)?.cursor ?? -1 });
     if (!entry) return null;
     const key = entry.key;
     if (!entry.added) return key;

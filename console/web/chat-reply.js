@@ -267,7 +267,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
         const shown = images.length && !draft.trim() ? '' : draft;
         // TASK-COS-001: the message is in the transcript at once, before any request or answer.
         const local = `attempt-${++attempts}`;
-        const given = hand('onPending', { id: local, text: shown, result: 'sending' });
+        // TASK-CIM-003: the pending bubble shows the local thumbnails until the transcript has the message.
+        const given = hand('onPending', { id: local, text: shown, result: 'sending', ...(images.length ? { thumbs: images.map((item) => item.thumb) } : {}) });
         const id = typeof given === 'string' ? given : local;
         // Only the sent text leaves the field; the field stays editable and lets go of the focus.
         draft = '';
@@ -382,6 +383,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
         hand('onPendingSettle', id, answer.result);
         for (const item of images) { try { deps.images?.release?.(item.thumb); } catch { /* best effort */ } }
       } else {
+        // An image the server no longer knows (aged out, or already used) is uploaded afresh on retry.
+        if (answer?.error?.code === 'unknown_image') for (const item of images) delete item.id;
         const result = resultText(answer);
         const action = result.action ? el('a', { class: 'ds-btn ds-btn-secondary chat-reply-result-action', href: result.action.href }, result.action.label) : null;
         failed(voice, id, shown, notice({ kind: 'danger', class: 'chat-reply-result' }, el('p', null, result.text), ...(action ? [action] : [])), images);

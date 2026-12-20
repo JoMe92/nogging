@@ -258,3 +258,36 @@ test('a pathological quote or pipe line stays bounded', () => {
   assert.ok(pipes.length >= 1);
   assert.ok(Date.now() - started < 2000, 'parsing stays linear');
 });
+
+// TASK-CIM-003: a sent image shows as a chip in the owner bubble, never as its path.
+test('an image line inside chat-images renders as Bild angehängt, a look-alike line outside it renders as text', async () => {
+  const { messageNode } = await import('../web/chat-rows.js');
+  const { splitImageLines } = await import('../web/chat-markdown.js');
+  const id = '0123456789abcdef0123456789abcdef';
+  const inside = `/home/po/repo/state/chat-images/${id}.jpg`;
+  const text = `Schau mal\n[Bild vom Product Owner: ${inside}]\n[Bild vom Product Owner: ${inside.replace('.jpg', '.png')}]`;
+  const node = messageNode({ cursor: 1, sender: 'owner', text }, 'claude', false, {});
+  const chips = findAll(node, (n) => String(n.getAttribute?.('class') ?? '').split(' ').includes('chat-image-chip'));
+  assert.equal(chips.length, 2);
+  assert.ok(chips.every((chip) => textOf(chip) === 'Bild angehängt'));
+  assert.ok(!textOf(node).includes(inside) && !textOf(node).includes('chat-images'), 'the path is never shown');
+  assert.ok(textOf(node).includes('Schau mal'));
+  for (const look of [
+    `[Bild vom Product Owner: /tmp/${id}.jpg]`, // not in chat-images
+    `[Bild vom Product Owner: /x/chat-images/../secret/${id}.jpg]`,
+    `[Bild vom Product Owner: /x/chat-images/sub/${id}.jpg]`,
+    `[Bild vom Product Owner: /x/my-chat-images/${id}.jpg]`,
+    `[Bild vom Product Owner: relative/chat-images/${id}.jpg]`,
+    `[Bild vom Product Owner: /x/chat-images/${id}.gif]`,
+    ` [Bild vom Product Owner: ${inside}]`, // not exactly the line
+    `Bild: [Bild vom Product Owner: ${inside}]`,
+  ]) {
+    assert.deepEqual(splitImageLines(look), { text: look, images: 0 }, look);
+    const plain = messageNode({ cursor: 2, sender: 'owner', text: look }, 'claude', false, {});
+    assert.equal(findAll(plain, (n) => String(n.getAttribute?.('class') ?? '').includes('chat-image-chip')).length, 0, look);
+  }
+  // Only the owner's bubble turns the line into a chip; an agent quoting it stays text.
+  const agent = messageNode({ cursor: 3, sender: 'agent', text }, 'claude', false, {});
+  assert.ok(textOf(agent).includes(inside));
+  assert.deepEqual(splitImageLines(`[Bild vom Product Owner: ${inside}]`), { text: '', images: 1 });
+});

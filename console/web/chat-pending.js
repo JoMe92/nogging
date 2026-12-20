@@ -3,7 +3,7 @@
 // It never imports chat.js and touches the DOM only in pendingNode.
 import { el } from './dom.js';
 import { message as msg } from './messages.js';
-import { renderChatMarkdown } from './chat-markdown.js';
+import { renderChatMarkdown, splitImageLines } from './chat-markdown.js';
 import { senderOf } from './chat-history.js';
 import { safeChatText } from './chat-rows.js';
 
@@ -17,8 +17,14 @@ export function pendingNode(sent) {
   return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
     el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
       sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
-    renderChatMarkdown(sent.text));
+    sent.text ? renderChatMarkdown(sent.text) : null,
+    // TASK-CIM-003: the local thumbnails of the attached images, until the transcript has the message.
+    sent.thumbs?.length ? el('ul', { class: 'chat-pending-thumbs' },
+      ...sent.thumbs.map((src, index) => el('li', { class: 'chat-pending-thumb' }, el('img', { src, alt: msg('reply.imageAlt', { n: index + 1 }) })))) : null);
 }
+
+/** Only local object or data URLs of the browser's own thumbnails, never a server path. */
+const localThumb = (src) => typeof src === 'string' && /^(?:blob:|data:image\/)/.test(src);
 
 const SHOWN_RESULTS = ['sending', 'started', 'queued', 'unverified'];
 const ANSWER_RESULTS = ['started', 'queued', 'unverified'];
@@ -36,12 +42,13 @@ export function createPendingSends({ later = (fn, ms) => globalThis.setTimeout(f
    * Add a sent text. Returns `{ key, added }`, or null for an empty text or a result that is not shown.
    * A known id is kept once (`added` false). `baseline` is the newest transcript cursor read at the tap.
    */
-  function add({ id, text, result, baseline = -1 } = {}) {
+  function add({ id, text, result, baseline = -1, thumbs = [] } = {}) {
     const clean = safeChatText(text).trim();
-    if (!clean || !SHOWN_RESULTS.includes(result)) return null;
+    const pictures = Array.isArray(thumbs) ? thumbs.filter(localThumb) : [];
+    if ((!clean && !pictures.length) || !SHOWN_RESULTS.includes(result)) return null;
     const key = id ?? `local-${++next}`;
     if (entries.some((p) => p.id === key)) return { key, added: false };
-    entries.push({ id: key, text: clean, state: pendingState(result), baseline });
+    entries.push({ id: key, text: clean, state: pendingState(result), baseline, ...(pictures.length ? { thumbs: pictures } : {}) });
     return { key, added: true };
   }
 
@@ -76,7 +83,8 @@ export function createPendingSends({ later = (fn, ms) => globalThis.setTimeout(f
   function settleRows(fresh) {
     for (const message of fresh) {
       if (!senderOf(message.sender)?.settlesPending) continue;
-      const text = safeChatText(message.text).trim();
+      // TASK-CIM-003: the transcript row carries the image lines after the owner's own text.
+      const text = splitImageLines(safeChatText(message.text)).text.trim();
       const at = entries.findIndex((p) => p.text === text && message.cursor > p.baseline);
       if (at >= 0) entries = entries.filter((_, i) => i !== at);
     }

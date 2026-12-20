@@ -60,6 +60,11 @@ export default {
   auth: true,
   methods: ['POST'],
   maxBodyBytes: UPLOAD_BODY_MAX_BYTES,
+  /** TASK-CIM-003: the store is pruned when the Console starts (and on each upload). */
+  start(deps) {
+    try { imageStoreFor(deps)?.prune(); } catch { /* the next upload prunes again */ }
+    return null;
+  },
   match(pathname) {
     return pathname === '/api/v1/planner/chat-images' ? { kind: 'upload' } : null;
   },

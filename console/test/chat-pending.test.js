@@ -188,3 +188,33 @@ test('the module never imports chat.js', () => {
   const imports = [...source.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
   assert.deepEqual(imports.sort(), ['./chat-history.js', './chat-markdown.js', './chat-rows.js', './dom.js', './messages.js']);
 });
+
+// TASK-CIM-003: a pending owner bubble shows the local thumbnails until the transcript holds the message.
+test('the pending bubble shows the thumbnails and drops them when the transcript has the message', async () => {
+  const { pendingNode } = await import('../web/chat-pending.js');
+  const { findAll } = await import('./helpers/fake-dom.js');
+  const imgs = (node) => findAll(node, (n) => n.tag === 'img').map((n) => n.getAttribute('src'));
+  const pending = createPendingSends({ later: () => {} });
+  const thumbs = ['blob:https://console/1', 'blob:https://console/2'];
+  assert.deepEqual(pending.add({ id: 'a', text: 'Schau', result: 'sending', baseline: 3, thumbs }), { key: 'a', added: true });
+  assert.deepEqual(pending.add({ id: 'b', text: '', result: 'sending', baseline: 3, thumbs: ['blob:https://console/3'] }), { key: 'b', added: true },
+    'an image-only message shows too');
+  assert.equal(pending.add({ id: 'c', text: '', result: 'sending', thumbs: ['/api/v1/x.jpg', 'https://evil/x.png'] }), null,
+    'only local thumbnails, never a server path');
+  assert.deepEqual(imgs(pendingNode(pending.list()[0])), thumbs);
+  assert.deepEqual(imgs(pendingNode(pending.list()[1])), ['blob:https://console/3']);
+  const line = (n) => `[Bild vom Product Owner: /srv/state/chat-images/${String(n).repeat(32)}.jpg]`;
+  pending.settleRows([{ cursor: 4, sender: 'owner', text: `Schau\n${line(1)}\n${line(2)}` }]);
+  assert.deepEqual(pending.list().map((p) => p.id), ['b'], 'the row with its image lines replaces the pending bubble');
+  pending.settleRows([{ cursor: 5, sender: 'owner', text: line(3) }]);
+  assert.equal(pending.size, 0);
+  // Through the panel: the shown bubble holds the thumbnails, then the transcript row replaces it.
+  const panel = createChatPanel({ identity, readCursor: 3, later: () => {} });
+  panel.apply({ identity, messages: rows(1, 3), cursor: 3 });
+  panel.showPending({ id: 'p', text: 'Hallo', result: 'sending', thumbs: [thumbs[0]] });
+  assert.ok(findAll(panel.node, (n) => n.tag === 'img' && n.getAttribute('src') === thumbs[0]).length >= 1);
+  panel.apply({ identity, messages: [...rows(1, 3), { cursor: 4, sender: 'owner', text: `Hallo\n${line(4)}` }], cursor: 4 });
+  assert.equal(panel.pending.length, 0);
+  assert.equal(findAll(panel.node, (n) => n.tag === 'img' && n.getAttribute('src') === thumbs[0]).length, 0, 'the thumbnails are gone');
+  assert.equal(findAll(panel.node, (n) => String(n.getAttribute?.('class') ?? '').split(' ').includes('chat-image-chip')).length, 1);
+});

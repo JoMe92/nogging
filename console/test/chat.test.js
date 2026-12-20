@@ -4467,6 +4467,32 @@ test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends noth
   assert.deepEqual(posts[0].body.images, ['2'.repeat(32)]);
 });
 
+test('PR #1168 follow-up: a send answered unknown_image forgets the image id, so the retry uploads it afresh', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const posts = [];
+  let next = 0;
+  let unknown = true;
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
+    randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', setTimeout: () => {},
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ path, body: JSON.parse(init.body) });
+      if (path === '/api/v1/planner/chat-images') { next += 1; return { status: 201, json: async () => ({ id: String(next).repeat(32) }) }; }
+      if (unknown) return { status: 409, json: async () => ({ error: { code: 'unknown_image', message: 'gone' } }) };
+      return { status: 200, json: async () => ({ result: 'started' }) };
+    },
+    images: { tools: imageTools(), base64: async () => 'AAAA', thumb: () => 'blob:t' } } });
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ width: 10, height: 10 }]);
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Hier';
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1, 'the image comes back');
+  unknown = false;
+  posts.length = 0;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-images', '/api/v1/planner/chat-send/nogg-orchestrator-x'], 'uploaded again');
+  assert.deepEqual(posts[1].body.images, ['2'.repeat(32)]);
+});
+
 test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', async () => {
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const deps = { randomUUID: () => 'x', fetch: async () => ({ status: 200, json: async () => ({}) }),
