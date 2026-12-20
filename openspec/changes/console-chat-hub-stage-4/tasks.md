@@ -11,7 +11,7 @@
 
 ## 3. Unread elsewhere is visible in the open conversation
 
-- [ ] TASK-HS4-004 [standard] [~100 loc: PO-sized slice below the range] The open conversation's title shows a dot and the number of other conversations with unread agent messages (not itself; none at zero; in its accessible name), also full screen on a phone; `docs/console.md` says so. Tests: small (excludes the open one; a Lead's message raises it, reading clears it; zero). Check: `console/test/chat.test.js`, `console/test/touch-targets.test.js`.
+- [x] TASK-HS4-004 [standard] [~100 loc: PO-sized slice below the range] The open conversation's title shows a dot and the number of other conversations with unread agent messages (not itself; none at zero; in its accessible name), also full screen on a phone; `docs/console.md` says so. Tests: small (excludes the open one; a Lead's message raises it, reading clears it; zero). Check: `console/test/chat.test.js`, `console/test/touch-targets.test.js`.
 
 ## Dependencies
 
