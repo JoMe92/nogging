@@ -1042,7 +1042,11 @@ restarts through the existing launcher with no credential on a command line. One
 audit line, `act: orchestrator-model`, records the session hash, a short device
 id, the old and new choice and the outcome or refusal code. The read of the current
 and allowed choices (`GET` on the same path, `nogg api orchestrator-model`) needs a
-login and changes nothing.
+login, not an enrolled device: it shows only the agent, control, tier, model and effort, and
+changes nothing. One switch runs at a time across the terminal and the Console, and the turn and
+stop checks are repeated right before the restart. A restart that fails after the choice was
+recorded answers `recorded` with the restart error, so the choice applies at the next start and
+the audit line says so.
 
 ### Console actions
 

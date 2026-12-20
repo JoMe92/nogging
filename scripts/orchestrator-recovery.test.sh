@@ -89,6 +89,7 @@ set -euo pipefail
 d="${SYSTEMCTL_STATE_DIR:?}"; mkdir -p "$d"
 printf '%s\n' "$*" >>"$d/calls.log"
 [[ "${1:-}" == "--user" ]] && shift
+[[ -n "${SYSTEMCTL_FAIL:-}" && "${1:-}" == "$SYSTEMCTL_FAIL" ]] && { echo "Job failed" >&2; exit 1; }
 case "${1:-}" in
   is-enabled) cat "$d/enabled" 2>/dev/null || { echo "not-found"; exit 1; } ;;
   is-active)  cat "$d/active" 2>/dev/null || { echo "inactive"; exit 3; } ;;
@@ -403,7 +404,12 @@ supervise model-default
 wait_for 10 running || bad "model apply: never running again"
 last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(field "$rec" selection_tier)" == None ]] \
   && ok "model apply: the runtime resumes the exact conversation without a tier" || bad "model apply: $(last_launch)"
-end_session model-default
+SYSTEMCTL_FAIL=start "$nogg" orchestrator model --set routine >"$out" 2>&1 || { bad "model restart failure: errored"; cat "$out"; }
+check "model restart failure: the choice is reported recorded, not refused" "it applies at the next start"
+check "model restart failure: the restart error is named" "WARN: the restart failed"
+wait_for 10 ended model-default || bad "model restart failure: the supervisor did not end"
+[[ "$(saved_tier)" == routine ]] && tail -1 "${rec%.json}.log" | grep -qF '"applied": false' \
+  && ok "model restart failure: the state and the log say recorded, not applied" || bad "model restart failure: $(tail -1 "${rec%.json}.log")"
 [[ "$(protected)" == "$protected_before" ]] \
   && ok "model: model-selection.json, config.json and the routing file are byte-identical" \
   || bad "model: a protected file changed"
