@@ -145,6 +145,7 @@
     "console/web/chat-pinned.js",
     "console/web/chat-landing.js",
     "console/web/chat-routes.js",
+    "console/web/chat-text-rules.js",
     "scripts/lib/loop_schedule.py",
     "scripts/lib/loop_config.py",
     "scripts/lib/loop_state.py",

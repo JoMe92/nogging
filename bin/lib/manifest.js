@@ -219,6 +219,7 @@ module.exports = {
     // and web/chat-pinned.js (the pinned cards and not-running fallback rules, TASK-AJY-001)
     // and web/chat-landing.js (the Chat landing rules, TASK-AKC-001)
     // and web/chat-routes.js (the chat read, events, history, send and page addresses, TASK-AKE-001)
+    // and web/chat-text-rules.js (the shared chat size limit, command prefix and byte count, TASK-AKF-001)
     // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
     // need no own entry.
     { from: 'console', to: 'console' },
