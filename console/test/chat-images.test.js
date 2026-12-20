@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32 } from 'node:zlib';
 import {
-  IMAGE_MAX_BYTES, IMAGES_DIR, READ_TIDY_INTERVAL_MS, INDEX_FILE, STORE_MAX_BYTES, STORE_MAX_FILES, UNSENT_MAX, createImageStore, deviceHash, imageSize, parseImageBody, sniffType, stripMetadata,
+  IMAGE_MAX_BYTES, IMAGES_DIR, READ_TIDY_INTERVAL_MS, INDEX_FILE, INDEX_SAVE_FAILED, INDEX_TEMP_MAX_AGE_MS, STORE_MAX_BYTES, STORE_MAX_FILES, UNSENT_MAX, createImageStore, deviceHash, imageSize, parseImageBody, sniffType, stripMetadata,
 } from '../server/chat-images.js';
 import { appendChatAudit, textDigest } from '../server/chat-send.js';
 import { createConsoleServer } from '../server/server.js';
@@ -357,6 +357,47 @@ test('an image that expires between tidies is refused at once', () => {
   assert.equal(store.readOwn(PHONE, id)?.type, 'image/png', 'read (and tidied) just before expiry');
   clock.t = NOW + 14 * DAY + 1;
   assert.equal(store.readOwn(PHONE, id), null, 'refused within the minute, without a tidy');
+});
+
+test('a tidy removes an old temporary index file and keeps a fresh one (TASK-CHF-004)', () => {
+  const { store, clock, dir } = clocked();
+  store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() });
+  const oldTemp = join(dir, `.index-${'1'.repeat(16)}.tmp`);
+  const freshTemp = join(dir, `.index-${'2'.repeat(16)}.tmp`);
+  writeFileSync(oldTemp, '{}', { mode: 0o600 });
+  writeFileSync(freshTemp, '{}', { mode: 0o600 });
+  const old = (NOW - INDEX_TEMP_MAX_AGE_MS - 1000) / 1000;
+  utimesSync(oldTemp, old, old);
+  utimesSync(freshTemp, NOW / 1000, NOW / 1000);
+  clock.t = NOW;
+  store.prune();
+  const left = readdirSync(dir);
+  assert.equal(left.includes(`.index-${'1'.repeat(16)}.tmp`), false, 'the old temporary file goes');
+  assert.equal(left.includes(`.index-${'2'.repeat(16)}.tmp`), true, 'the fresh one stays');
+});
+
+test('a failed index save logs one safe line per failure streak (TASK-CHF-004)', () => {
+  const { stateDir } = project();
+  const lines = [];
+  const store = createImageStore({ stateDir, now: () => NOW, logError: (line) => lines.push(line) });
+  const first = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() }).id;
+  const index = join(stateDir, IMAGES_DIR, INDEX_FILE);
+  rmSync(index, { force: true });
+  mkdirSync(index);
+  writeFileSync(join(index, 'keep'), 'x');
+  const second = store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() }).id;
+  store.markSent([first]);
+  assert.deepEqual(lines, [INDEX_SAVE_FAILED], 'one line for the whole streak');
+  for (const secret of [first, second, stateDir, IMAGES_DIR]) assert.equal(lines[0].includes(secret), false);
+  assert.equal(store.readOwn(PHONE, first)?.type, 'image/png', 'the in-memory state stays');
+  rmSync(index, { recursive: true });
+  store.markSent([second]);
+  assert.equal(lines.length, 1, 'a successful save ends the streak quietly');
+  rmSync(index);
+  mkdirSync(index);
+  writeFileSync(join(index, 'keep'), 'x');
+  store.put({ sessionHash: 'a'.repeat(16), deviceHash: PHONE, type: 'image/png', data: png() });
+  assert.deepEqual(lines, [INDEX_SAVE_FAILED, INDEX_SAVE_FAILED], 'a new streak logs again');
 });
 
 test('a broken index makes every file an orphan that is never read and goes within the hour', () => {
