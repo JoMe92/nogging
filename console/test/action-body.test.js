@@ -131,9 +131,9 @@ test('parseActionBody keeps every pinned rule, refusal and limit', () => {
 
 test('the rules live in action-body.js and actions.js re-exports the identical surface', () => {
   for (const [name, value] of Object.entries(body)) assert.equal(actions[name], value, name);
-  assert.equal(Object.keys(body).length, 34);
-  assert.equal(Object.keys(actions).length, 42);
-  assert.equal(Object.keys(body.BODY_RULES).length, 14);
+  assert.equal(Object.keys(body).length, 36);
+  assert.equal(Object.keys(actions).length, 44);
+  assert.equal(Object.keys(body.BODY_RULES).length, 15);
   for (const [name, input, expected] of CASES) {
     assert.deepEqual(body.parseActionBody(Buffer.from(expand(input)), name), JSON.parse(expand(JSON.stringify(expected))));
   }
