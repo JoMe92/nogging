@@ -45,6 +45,11 @@ export const READ_TIDY_INTERVAL_MS = 60 * 1000;
 export const STORE_MAX_FILES = 500;
 export const STORE_MAX_BYTES = 200 * 1024 * 1024;
 const STORED_NAME = /^([0-9a-f]{32})\.(jpg|png)$/;
+/** A temporary index file a crash left between create and rename; a tidy removes it once this old (TASK-CHF-004). */
+const INDEX_TEMP = /^\.index-[0-9a-f]{16}\.tmp$/;
+export const INDEX_TEMP_MAX_AGE_MS = 60 * 1000;
+/** The one line a failed index save logs: no id, path or image data. */
+export const INDEX_SAVE_FAILED = 'nogg console: the chat image index could not be saved';
 export const INDEX_FILE = 'index.json';
 const INDEX_MAX_BYTES = 2 * 1024 * 1024;
 const HASH = /^[0-9a-f]{16,64}$/;
@@ -310,17 +315,19 @@ export function checkImage(type, data) {
 
 /**
  * The image store of one Console process.
- * @param {{stateDir: string, now?: () => number, random?: () => string, maxFiles?: number, maxBytes?: number}} options
+ * @param {{stateDir: string, now?: () => number, random?: () => string, maxFiles?: number, maxBytes?: number, logError?: (message: string) => void}} options
  * The caps are parameters only so a test can show the rule with a few small files.
  */
 export function createImageStore({ stateDir, now = Date.now, random = () => randomBytes(16).toString('hex'),
-  maxFiles = STORE_MAX_FILES, maxBytes = STORE_MAX_BYTES }) {
+  maxFiles = STORE_MAX_FILES, maxBytes = STORE_MAX_BYTES, logError = console.error }) {
   /** @type {Map<string, {sessionHash: string, deviceHash: string, created: number, sent: boolean, sentAt?: number, ext: string, bytes: number, reserved?: boolean}>} */
   const images = parseIndex(readPrivateFile(join(imagesDir(stateDir), INDEX_FILE), INDEX_MAX_BYTES));
   /** Orphans whose modification time lay in the future: when this process first saw them. */
   const firstSeen = new Map();
   /** When a read last tidied the store; null until the first read. */
   let readTidiedAt = null;
+  /** Whether the last index save failed: a failure streak logs once. */
+  let saveFailing = false;
   const unsentOf = (sessionHash) => [...images.values()].filter((e) => e.sessionHash === sessionHash && !e.sent).length;
 
   /** Throws unless the image directory is a real directory (not a link) of this user; false when absent. */
@@ -354,9 +361,14 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       closeSync(fd);
       fd = undefined;
       renameSync(temp, join(dir, INDEX_FILE));
+      saveFailing = false;
     } catch {
-      if (fd !== undefined) closeSync(fd);
+      if (fd !== undefined) try { closeSync(fd); } catch { /* closed */ }
       try { unlinkSync(temp); } catch { /* gone */ }
+      if (!saveFailing) {
+        saveFailing = true;
+        try { logError(INDEX_SAVE_FAILED); } catch { /* logging never breaks a store */ }
+      }
     }
   }
 
@@ -375,6 +387,13 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     if (!dirReady(dir)) { images.clear(); return incoming !== null && (maxFiles < 1 || incoming > maxBytes) ? -1 : 0; }
     const files = [];
     for (const name of readdirSync(dir)) {
+      if (INDEX_TEMP.test(name)) {
+        try {
+          const temp = lstatSync(join(dir, name));
+          if (temp.isFile() && at - temp.mtimeMs > INDEX_TEMP_MAX_AGE_MS) unlinkSync(join(dir, name));
+        } catch { /* gone or kept for the next tidy */ }
+        continue;
+      }
       const match = STORED_NAME.exec(name);
       if (!match) continue;
       let stat;

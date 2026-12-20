@@ -22,7 +22,8 @@ const stores = new WeakMap();
 export function imageStoreFor(deps) {
   if (!stores.has(deps)) {
     stores.set(deps, deps.imageStore ?? (typeof deps.stateDir === 'string' && deps.stateDir
-      ? createImageStore({ stateDir: deps.stateDir, now: deps.now ?? Date.now }) : null));
+      ? createImageStore({ stateDir: deps.stateDir, now: deps.now ?? Date.now,
+        logError: deps.logError ?? console.error }) : null));
   }
   return stores.get(deps);
 }
