@@ -90,6 +90,11 @@ d="${SYSTEMCTL_STATE_DIR:?}"; mkdir -p "$d"
 printf '%s\n' "$*" >>"$d/calls.log"
 [[ "${1:-}" == "--user" ]] && shift
 [[ -n "${SYSTEMCTL_FAIL:-}" && "${1:-}" == "$SYSTEMCTL_FAIL" ]] && { echo "Job failed" >&2; exit 1; }
+# The restart window: record this program's blocked signal set, and signal the caller on demand.
+if [[ "${1:-}" == stop ]]; then
+  awk '/^SigBlk:/ {print $2}' /proc/self/status >>"$d/sigblk"
+  [[ -n "${SYSTEMCTL_TERM_CALLER:-}" ]] && kill -TERM "$PPID"
+fi
 case "${1:-}" in
   is-enabled) cat "$d/enabled" 2>/dev/null || { echo "not-found"; exit 1; } ;;
   is-active)  cat "$d/active" 2>/dev/null || { echo "inactive"; exit 3; } ;;
@@ -404,10 +409,22 @@ supervise model-default
 wait_for 10 running || bad "model apply: never running again"
 last_launch | grep -qF -- "--resume $legacy_id" && [[ "$(field "$rec" selection_tier)" == None ]] \
   && ok "model apply: the runtime resumes the exact conversation without a tier" || bad "model apply: $(last_launch)"
+[[ -s "$SYSTEMCTL_STATE_DIR/sigblk" ]] && ! grep -qv '^0*$' "$SYSTEMCTL_STATE_DIR/sigblk" \
+  && ok "model window: a program started in the restart window has an empty blocked signal set" \
+  || bad "model window: blocked set $(cat "$SYSTEMCTL_STATE_DIR/sigblk" 2>/dev/null)"
+starts_before="$(grep -cxF -- "--user start $unit" "$SYSTEMCTL_STATE_DIR/calls.log")"
+rc=0; SYSTEMCTL_TERM_CALLER=1 "$nogg" orchestrator model --set complex >"$out" 2>&1 || rc=$?
+[[ "$rc" == 143 && "$(saved_tier)" == complex \
+   && "$(grep -cxF -- "--user start $unit" "$SYSTEMCTL_STATE_DIR/calls.log")" -gt "$starts_before" ]] \
+  && ok "model window: a SIGTERM in the window ends the run only after the restart" \
+  || bad "model window: rc=$rc tier=$(saved_tier) $(cat "$out")"
+wait_for 10 ended model-default || bad "model window: the old supervisor did not end"
+supervise model-window
+wait_for 10 running || bad "model window: never running again"
 SYSTEMCTL_FAIL=start "$nogg" orchestrator model --set routine >"$out" 2>&1 || { bad "model restart failure: errored"; cat "$out"; }
 check "model restart failure: the choice is recorded and the stopped orchestrator named" "but the orchestrator is stopped"
 check "model restart failure: the restart error is named" "WARN: the restart failed"
-wait_for 10 ended model-default || bad "model restart failure: the supervisor did not end"
+wait_for 10 ended model-window || bad "model restart failure: the supervisor did not end"
 [[ "$(saved_tier)" == routine ]] && tail -1 "${rec%.json}.log" | grep -qF '"applied": false' \
   && ok "model restart failure: the state and the log say recorded, not applied" || bad "model restart failure: $(tail -1 "${rec%.json}.log")"
 mv "$root/.nogging/model-selection.json" "$work/table.keep"

@@ -212,5 +212,38 @@ class CopyTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "images_not_allowed")
 
 
+    def test_clear_copies_removes_only_copies_and_keeps_the_ignore_file(self):
+        copier.copy_images(str(self.tree), [self.stored(), self.stored("b" * 32 + ".png")], now=lambda: NOW)
+        folder = self.images_dir()
+        (folder / "notes.txt").write_text("keep")
+        (folder / ("c" * 32 + ".jpg")).mkdir()
+        outside = self.root / "outside.jpg"
+        outside.write_bytes(JPG)
+        os.symlink(outside, folder / ("d" * 32 + ".jpg"))
+        self.assertEqual(copier.clear_copies(str(self.tree), [str(self.tree)]), 2)
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         sorted([".gitignore", "notes.txt", "c" * 32 + ".jpg", "d" * 32 + ".jpg"]))
+        self.assertEqual(outside.read_bytes(), JPG)
+        self.assertEqual(copier.clear_copies(str(self.tree), [str(self.tree)]), 0)
+
+    def test_clear_copies_touches_nothing_through_a_link_or_outside_a_worktree(self):
+        copier.copy_images(str(self.tree), [self.stored()], now=lambda: NOW)
+        copy = self.images_dir() / ("a" * 32 + ".jpg")
+        self.assertEqual(copier.clear_copies(str(self.tree), []), 0)
+        link = self.root / "link"
+        os.symlink(self.tree, link)
+        self.assertEqual(copier.clear_copies(str(link), [str(link)]), 0)
+        foreign = self.root / "foreign"
+        (foreign / ".nogging").mkdir(parents=True)
+        os.symlink(self.images_dir(), foreign / ".nogging" / "chat-images")
+        self.assertEqual(copier.clear_copies(str(foreign), [str(foreign)]), 0)
+        for bad in (None, "", "relative", str(self.root / "missing")):
+            self.assertEqual(copier.clear_copies(bad, [str(self.tree)]), 0)
+        self.assertTrue(copy.exists())
+        other = self.root / "other"
+        other.mkdir()
+        self.assertEqual(copier.clear_copies(str(other), [str(other)]), 0)
+        self.assertFalse((other / ".nogging").exists())
+
 if __name__ == "__main__":
     unittest.main()

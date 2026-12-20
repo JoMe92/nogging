@@ -8205,6 +8205,20 @@ def console_agent_image_copies(record, images, cs):
         raise cs.Refused(refused.code, refused.message) from None
 
 
+def session_stop_clear_image_copies(rec):
+    """TASK-CHF-005: a stopped Planner's or Lead's image copies leave its own worktree (Decision 5).
+    Any failure is ignored; the stop never fails or waits on it."""
+    if not rec.get("working_dir"):
+        return
+    try:
+        copier = _lib_import("console_chat_image_copy")
+        listed = run("git", "worktree", "list", "--porcelain", check=False, timeout=5)
+        if listed.returncode == 0:
+            copier.clear_copies(rec.get("working_dir"), copier.worktree_paths(listed.stdout))
+    except Exception:
+        pass
+
+
 def console_usage_data(now_fn):
     """`nogg api usage` (TASK-CKP-003): quota windows and tokens from local observations only. The
     observation is `nogg usage --agent <a> --json`'s, asked with `probe=False` so neither Pi's
@@ -11296,6 +11310,7 @@ def session_stop(name, reason, expected_instance=None):
     transition(path, rec, "stopped", exit_reason=(reason or "stopped by operator"),
                usage_monotonic_end_ms=monotonic_ms(), usage_end_boot_id=boot_id())
     print(f"stopped {name} (reason: {rec['exit_reason']})")
+    session_stop_clear_image_copies(rec)                  # never fails the stop
     collect_session_usage([rec], budget=0)                # spool-only final flush; never fails the stop
 def session_attach(name, read_only):
     """Attach the operator's terminal to a managed tmux session. This is the
@@ -16386,8 +16401,11 @@ def _orchestrator_model_set(choice, via):
         log(False)
         return {**result, "outcome": "recorded"}
     # The stop-to-start window is not cut short by SIGTERM or SIGINT: they wait until it ends.
-    held = {signal.SIGTERM, signal.SIGINT}
-    signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    # Deferred by handlers, not a blocked mask: a mask survives exec, handlers reset there,
+    # so every child of the restart starts with normal signal handling.
+    pending = []
+    earlier = {sig: signal.signal(sig, lambda num, _frame: pending.append(num))
+               for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         try:
             orchestrator_restart(before_stop=record)
@@ -16401,7 +16419,10 @@ def _orchestrator_model_set(choice, via):
             return {**result, "outcome": "recorded" if started else "recorded_not_running",
                     "restart_error": message}
     finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
+        for sig, handler in earlier.items():
+            signal.signal(sig, handler)
+        for sig in dict.fromkeys(pending):
+            os.kill(os.getpid(), sig)
     log(True)
     return {**result, "outcome": "applied"}
 def orchestrator_model(as_json=False, choice=None):

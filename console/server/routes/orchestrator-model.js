@@ -54,7 +54,13 @@ export default {
     if (ctx.req.method !== 'POST') {
       if (!ctx.deps.nogg) return refuse(503, 'model_unavailable', 'this Console cannot read the orchestrator model');
       try {
-        return send(200, { model: await ctx.deps.nogg.call('orchestrator-model') });
+        const model = await ctx.deps.nogg.call('orchestrator-model');
+        // nogg's table error is free text that can name host paths: only whether it failed passes on.
+        if (model && typeof model === 'object' && !Array.isArray(model) && 'rows_error' in model) {
+          const { rows_error: rowsError, ...rest } = model;
+          return send(200, { model: { ...rest, rows_failed: typeof rowsError === 'string' && rowsError !== '' } });
+        }
+        return send(200, { model });
       } catch (error) {
         return refuse(502, typeof error?.code === 'string' ? error.code : 'source_error', 'the orchestrator model cannot be read');
       }
