@@ -5,7 +5,9 @@
 // digest of the files on disk now, so a stale tab, a stale service and an unknown fact are told
 // apart. Nothing here makes a request outside this host, reads Git, starts a process of its own
 // beyond the one `nogg api version` the CLI client already runs, or puts a path into the answer.
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { scopePage, stampWorker } from './offline-shell.js';
 
 /** The meta element of the loaded page that names its build. */
@@ -106,3 +108,40 @@ export function createBuildDiagnosis({ identity, startedVersion, readVersion, re
 }
 
 export const isBuildId = (value) => typeof value === 'string' && ID.test(value);
+
+// SPEC-0smcb: the service reads console/web once at start, so after a merge it can serve an old
+// build. At start it records which build it serves; `service status` compares that with the
+// checkout's files now and says STALE. No request reads a path: only the status command looks.
+export const SERVED_BUILD_FILE = 'served-build.json';
+
+/**
+ * Record the build this process serves, through a private temporary file renamed into place.
+ * @param {string} stateDir @param {{id: string, files: number}} identity
+ */
+export function writeServedBuild(stateDir, identity, { now = Date.now, pid = process.pid } = {}) {
+  const temporary = join(stateDir, `.${SERVED_BUILD_FILE}.${randomBytes(8).toString('hex')}.tmp`);
+  writeFileSync(temporary, `${JSON.stringify({ build_id: identity.id, files: identity.files, started_at: new Date(now()).toISOString(), pid })}\n`,
+    { mode: 0o600, flag: 'wx' });
+  renameSync(temporary, join(stateDir, SERVED_BUILD_FILE));
+}
+
+/** The recorded served build, or null when none is recorded or the record is unreadable. */
+export function readServedBuild(stateDir) {
+  try {
+    const data = JSON.parse(readFileSync(join(stateDir, SERVED_BUILD_FILE), 'utf8'));
+    return isBuildId(data?.build_id) ? { build_id: data.build_id, started_at: typeof data.started_at === 'string' ? data.started_at : null } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The verdict: 'current', 'stale' or 'unknown'. Unknown is never read as current.
+ * @param {{served: {build_id: string} | null, diskId: string | null}} input
+ */
+export function buildFreshness({ served, diskId }) {
+  const servedId = isBuildId(served?.build_id) ? served.build_id : null;
+  const disk = isBuildId(diskId) ? diskId : null;
+  if (!servedId || !disk) return { state: 'unknown', served: servedId, disk };
+  return { state: servedId === disk ? 'current' : 'stale', served: servedId, disk };
+}
