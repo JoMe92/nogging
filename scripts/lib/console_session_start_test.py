@@ -120,6 +120,9 @@ class SmallTests(unittest.TestCase):
             def broken(directory, issue):
                 raise OSError("unreadable")
             self.assertIsNone(ss.started_digest(temp, "sf-planning-a", broken))
+            docs["a" * 32] = dict(docs["a" * 32], first_message="failed")
+            self.assertIsNone(ss.started_digest(temp, "sf-planning-a", read), "an undelivered first message")
+            docs["a" * 32]["first_message"] = "sent"
             docs["a" * 32] = dict(docs["a" * 32], digest="not-a-digest")
             self.assertIsNone(ss.started_digest(temp, "sf-planning-a", read))
 

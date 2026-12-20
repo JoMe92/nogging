@@ -193,7 +193,9 @@ def started_digest(directory: Any, session: str, read: Callable[[Any, str], Any]
         doc = receipt_of_session(read_receipts(directory, read), session)
     except Exception:
         return None
-    digest = doc.get("digest") if doc else None
+    if not doc or doc.get("first_message") == "failed":
+        return None   # an undelivered first message is nobody's row
+    digest = doc.get("digest")
     return digest if isinstance(digest, str) and DIGEST.fullmatch(digest) else None
 
 
