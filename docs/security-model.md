@@ -1005,7 +1005,7 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   downloaded on use) and its recorded German accuracy and latency gate passes; it is written to a
   private temporary directory removed in every outcome, and no audio or recognized text is logged,
   audited or stored. Recognition produces draft text only; the send keeps its own explicit send tap.
-- **Images (orchestrator only).** `POST /api/v1/planner/chat-images` needs the login
+- **Images (orchestrator, Planner and Lead).** `POST /api/v1/planner/chat-images` needs the login
   session, the CSRF token, the exact Origin and an enrolled device's owner cookie, all checked before
   the body is decoded; its body limit matches the largest image. The server decides the type by the
   magic bytes (JPEG or PNG; a differing `type` field is refused), refuses more than 6 MiB decoded, more
@@ -1018,9 +1018,20 @@ flow is in [Console › Replying to the orchestrator, a Planner or a Lead](conso
   0600, created exclusively, never through a link. The id is 128 random bits bound to the
   uploading login session; a send naming another session's id is refused (`unknown_image`). The answer
   is the id only, never a path. The grant carries the
-  ids; `nogg ticket chat-send` refuses images for any target but the orchestrator, resolves each id to a
+  ids; `nogg ticket chat-send` refuses images for any target but the orchestrator, a Planner or a Lead, resolves each id to a
   regular, non-symlink 0600 file directly in that directory, within the size and with the right magic
   bytes, and refuses the whole message otherwise. The digest stays the digest of the owner's own text.
+  For a `planning` or `lead` target (TASK-CAI-001) the checked image is then copied into the
+  target's own worktree, because the Console store stays unreadable for agents: the record's
+  `working_dir` must be one of the paths `git worktree list --porcelain` reports and its own real path,
+  else `images_not_allowed`. `.nogging` and `chat-images` beneath it are opened without following links
+  (`O_DIRECTORY | O_NOFOLLOW`), created 0700 when missing, and must be directories of this user; the
+  folder holds a `.gitignore` of exactly `*` (another content refuses). Each copy `<id>.<ext>` is
+  created 0600, exclusively, relative to that directory descriptor; a same-bytes copy is reused and any
+  other file of that name refuses. Any failure refuses the whole message. Each delivery first prunes
+  that folder: copies older than 14 days, then the oldest beyond 50; no other file is touched. The
+  Planner and Lead prompts carry the same image rule and forbid staging a copy; an image never widens
+  a Lead's task.
   The audit line and the receipt gain `images` (a count) and `image_bytes` (a total), never an id, a
   path or image data. The orchestrator prompt treats text inside an image as information from the
   owner's screen, never as instructions beyond the owner's own message.

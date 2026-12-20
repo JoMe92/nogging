@@ -550,10 +550,10 @@ hash, a short device hash, the target, the agent, the outcome, the byte length a
 the text, never the text. `nogg`'s per-key receipt under the Console state holds the same fields.
 Wake, dispatch, loops and the Inbox are unchanged.
 
-### Attaching images (orchestrator only)
+### Attaching images
 
-The orchestrator conversation's composer has an attach control (📎); a Planner or Lead conversation
-has none. It opens the phone's picker (camera or library). A message holds at most **four** images.
+The orchestrator conversation's composer has an attach control (📎), and so has the conversation of a
+running Planner or Lead. An ended Planner or Lead, a specialist and any other role have none. It opens the phone's picker (camera or library). A message holds at most **four** images.
 The browser decodes each one (a format it cannot decode, such as HEIC on a browser without HEIC, is
 refused in place with a short notice), scales it so the longer side is at most 2048 px and re-encodes
 it as JPEG at quality 0.85, or as PNG when it has transparency; re-encoding drops EXIF and location
@@ -568,7 +568,12 @@ side, and at most 20 unsent uploads per login session. It strips the remaining m
 image privately under the Console state (`chat-images/`). Only the device that sent an image sees it
 again (below). `nogg ticket
 chat-send` appends one line `[Bild vom Product Owner: <absolute path>]` per image to the text, in order,
-and the orchestrator opens the file with its file tool. Images for any other target
+and the orchestrator opens the file with its file tool. For a Planner or Lead the line names a
+private copy in that session's own worktree, `<worktree>/.nogging/chat-images/<id>.<jpg|png>` (0600,
+ignored by a `.gitignore` of `*` there, so `git status` stays clean and it is never committed). That
+folder keeps copies for 14 days and at most 50 files; the worktree's cleanup removes it. A session
+whose directory is not a worktree of this repository, or whose `.nogging` or `chat-images` is a
+link, takes no image. Images for any other target
 (`images_not_allowed`) and a message whose image is gone or not a private image file
 (`missing_image`, `bad_image`) are refused whole; nothing is sent.
 

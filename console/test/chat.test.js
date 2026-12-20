@@ -4504,6 +4504,25 @@ test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', asyn
   assert.equal(findAll(orchestrator.node, hasCls('chat-reply-attach')).length, 1);
 });
 
+test('TASK-CAI-001: a running Planner\'s or Lead\'s composer has the attach control, an ended one has none', async () => {
+  globalThis.createImageBitmap = async () => ({ width: 1, height: 1 });
+  try {
+    for (const role of ['lead', 'planning']) {
+      const running = { ...cftRunning, role };
+      const run = await renderChat('sf-lead-x', (path) => (path === '/api/v1/sessions' ? chatOk(cftSessions(running))
+        : chatOk({ ...cftSnapshot, identity: { ...cftLead, role } })));
+      try {
+        await run.settle();
+        assert.equal(findAll(run.container, hasCls('chat-reply-attach')).length, 1, `${role}: attach is offered`);
+      } finally { run.restore(); }
+    }
+    const ended = await renderLead(cftSessions({ ...cftRunning, state: 'ended', ended_at: '2026-12-19T00:00:00Z' }));
+    try {
+      assert.equal(findAll(ended.container, hasCls('chat-reply-attach')).length, 0, 'an ended Lead has none');
+    } finally { ended.restore(); }
+  } finally { delete globalThis.createImageBitmap; }
+});
+
 // --- TASK-CIM-004: the orchestrator's model in the ⋯ menu ----------------------------------------
 
 test('TASK-CIM-004: the model entry shows the current model and the choices only for the orchestrator, and a choice posts once after confirmation', async () => {
