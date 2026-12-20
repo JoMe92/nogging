@@ -4895,3 +4895,42 @@ test('TASK-HS3-003: at 10 minutes the old notice applies', async () => {
     assert.doesNotMatch(textOf(run.container), /Sitzung startet/);
   } finally { run.restore(); retries.restore(); }
 });
+
+test('TASK-HS3-008: a session started here is unread from its first reply; others keep the first-seen rule', async () => {
+  const { unreadConversations } = await import('../web/chat-unread.js');
+  const { chatSeenKey, rememberStartedHere, readStartedHere, STARTED_CAP } = await import('../web/chat-read-state.js');
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
+  const id = (session) => ({ session, agent: 'pi', role: 'planning', conversation: 'conv-' + session });
+  const mine = id('nogg-planning-console-1');
+  const foreign = id('nogg-planning-console-2');
+  assert.equal(rememberStartedHere(storage, mine.session), true);
+
+  // The reply is already there when the unread read first lists the session: it marks.
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 0, unknown: false }], storage)], [],
+    'no agent message yet, nothing to mark');
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 420, unknown: false },
+    { identity: foreign, newest: 700, unknown: false }], storage)], [mine.session]);
+  assert.equal(values.has(chatSeenKey(mine)), false, 'no baseline swallows the first reply');
+  assert.equal(values.get(chatSeenKey(foreign)), '700', 'a foreign session keeps the first-seen baseline');
+  // Once read, the stored cursor rules as for any other conversation.
+  writeChatCursor(storage, mine, 420);
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 420, unknown: false }], storage)], []);
+
+  // Storage off: nothing remembered, nothing thrown, and the first-seen rule is the fallback.
+  const off = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
+  assert.equal(rememberStartedHere(off, 'x'), false);
+  assert.equal(rememberStartedHere(null, 'x'), false);
+  assert.deepEqual(readStartedHere(off), []);
+  assert.deepEqual([...unreadConversations([{ identity: mine, newest: 420, unknown: false }], off)], []);
+
+  // At most 20 names, newest last; a repeat moves to the end; only names are stored.
+  for (let n = 0; n < 25; n += 1) rememberStartedHere(storage, 's' + n);
+  rememberStartedHere(storage, 's10');
+  const kept = readStartedHere(storage);
+  assert.equal(STARTED_CAP, 20);
+  assert.equal(kept.length, 20);
+  assert.equal(kept.at(-1), 's10');
+  assert.equal(kept.includes(mine.session), false, 'the oldest name drops out');
+  assert.ok(kept.every((name) => /^s\d+$/.test(name)));
+});
