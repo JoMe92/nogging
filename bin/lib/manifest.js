@@ -218,6 +218,7 @@ module.exports = {
     // rules, TASK-AJU-001) and web/chat-pace.js (the retry and read-pace rules, TASK-AJV-001) and web/chat-choices.js (the conversation-choice rules, TASK-AJX-001)
     // and web/chat-pinned.js (the pinned cards and not-running fallback rules, TASK-AJY-001)
     // and web/chat-landing.js (the Chat landing rules, TASK-AKC-001)
+    // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
     // need no own entry.
     { from: 'console', to: 'console' },
     // launch-profiles ships both the Claude settings files (<level>.json) and
