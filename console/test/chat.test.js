@@ -4412,6 +4412,7 @@ test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends noth
   const { createReplyFlow } = await import('../web/chat-reply.js');
   const posts = [];
   let uploadOk = false;
+  let refuseSend = false;
   let next = 0;
   const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, attach: true, deps: {
     randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D', setTimeout: () => {},
@@ -4423,6 +4424,7 @@ test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends noth
         next += 1;
         return { status: 201, json: async () => ({ id: String(next).repeat(32) }) };
       }
+      if (refuseSend) return { status: 409, json: async () => ({ error: { code: 'not_ready', message: 'not running' } }) };
       return { status: 200, json: async () => ({ result: 'started' }) };
     },
     images: { tools: imageTools(), base64: async (blob) => `data-${blob.type}`, thumb: () => 'blob:t' } } });
@@ -4436,6 +4438,7 @@ test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends noth
   assert.equal(flow.draft, 'Schau mal', 'the draft stays');
   assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 2, 'the thumbnails stay');
   assert.equal(findAll(flow.node, hasCls('chat-reply-result')).length, 1, 'a compact notice says why');
+
   // Remove one, then send: one upload per image, then one message carrying the ids in order.
   posts.length = 0;
   uploadOk = true;
@@ -4448,6 +4451,19 @@ test('TASK-CIM-002: Send uploads then sends once, and a failed upload sends noth
   assert.equal(posts[1].body.text, 'Schau mal');
   assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 0, 'sent images leave the composer');
   assert.equal(flow.draft, '');
+  // A send refused after its upload keeps the image, and the retry reuses its id without uploading again.
+  posts.length = 0;
+  await change(findAll(flow.node, hasCls('chat-reply-picker'))[0], [{ width: 10, height: 10 }]);
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = '   ';
+  refuseSend = true;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.equal(posts[1].body.text, '', 'a blank text beside an image is sent as empty');
+  assert.equal(findAll(flow.node, hasCls('chat-reply-thumb')).length, 1, 'the image comes back');
+  refuseSend = false;
+  posts.length = 0;
+  await click(findAll(flow.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(posts.map((p) => p.path), ['/api/v1/planner/chat-send/nogg-orchestrator-x'], 'no second upload');
+  assert.deepEqual(posts[0].body.images, ['2'.repeat(32)]);
 });
 
 test('TASK-CIM-002: a Lead conversation\'s composer has no attach control', async () => {

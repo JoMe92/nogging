@@ -176,7 +176,8 @@ def resolve_images(directory: Any, ids: list[str]) -> list[tuple[str, int]]:
         info = os.lstat(base)
     except OSError:
         raise Refused("missing_image", "an image of this message is gone; nothing was sent") from None
-    if not stat_module.S_ISDIR(info.st_mode) or os.path.realpath(base) != base:
+    if not stat_module.S_ISDIR(info.st_mode) or os.path.realpath(base) != base \
+            or stat_module.S_IMODE(info.st_mode) != 0o700 or info.st_uid != os.getuid():
         raise Refused("bad_image", "the image directory is not a private directory; nothing was sent")
     found = []
     for image in ids:
@@ -195,6 +196,7 @@ def resolve_images(directory: Any, ids: list[str]) -> list[tuple[str, int]]:
                           else "an image of this message is ambiguous; nothing was sent")
         path, ext, info = candidates[0]
         if not stat_module.S_ISREG(info.st_mode) or stat_module.S_IMODE(info.st_mode) != 0o600 \
+                or info.st_uid != os.getuid() \
                 or info.st_size > IMAGE_MAX_BYTES or info.st_size < len(IMAGE_MAGIC[ext]):
             raise Refused("bad_image", "an image of this message is not a private image file; nothing was sent")
         try:
@@ -202,7 +204,10 @@ def resolve_images(directory: Any, ids: list[str]) -> list[tuple[str, int]]:
         except OSError:
             raise Refused("bad_image", "an image of this message cannot be read; nothing was sent") from None
         try:
-            head = os.read(fd, len(IMAGE_MAGIC[ext]))
+            opened = os.fstat(fd)
+            # The file opened is the one checked: no swap between lstat and open.
+            same = (opened.st_ino, opened.st_dev) == (info.st_ino, info.st_dev)
+            head = os.read(fd, len(IMAGE_MAGIC[ext])) if same else b""
         finally:
             os.close(fd)
         if head != IMAGE_MAGIC[ext]:

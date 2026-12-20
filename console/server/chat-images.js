@@ -60,7 +60,7 @@ function jpegSegments(data) {
   return null;
 }
 
-/** PNG chunks: `{type, start, end}` per chunk up to IEND, or null when malformed. */
+/** PNG chunks: `{type, start, end}` per chunk up to IEND (nothing after it is kept), or null when malformed. */
 function pngChunks(data) {
   const chunks = [];
   let at = 8;
@@ -105,7 +105,11 @@ export function stripMetadata(data, type) {
       if (marker === 0xda) break;
       kept.push(data.subarray(start, end));
     }
-    kept.push(data.subarray(found.scan));
+    // The scan data up to the last EOI; anything an encoder appended after it is dropped.
+    const scan = data.subarray(found.scan);
+    const eoi = scan.lastIndexOf(Buffer.from([0xff, 0xd9]));
+    if (eoi < 0) return null;
+    kept.push(scan.subarray(0, eoi + 2));
     return Buffer.concat(kept);
   }
   if (type === 'image/png') {

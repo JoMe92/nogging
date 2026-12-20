@@ -263,7 +263,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
           if (!uploaded.ok) { uploadFailed(uploaded.answer); return; }
           ids = uploaded.ids;
         }
-        const shown = draft;
+        // With images a blank text is sent as empty: the server takes exactly '' then.
+        const shown = images.length && !draft.trim() ? '' : draft;
         // TASK-COS-001: the message is in the transcript at once, before any request or answer.
         const local = `attempt-${++attempts}`;
         const given = hand('onPending', { id: local, text: shown, result: 'sending' });
@@ -319,6 +320,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
     if (got.failed !== undefined) return { ok: false, answer: got.failed === 401 ? { error: { code: 'login_required' } } : null };
     const ids = [];
     for (const item of images) {
+      // An image uploaded for an earlier, failed send keeps its id: a retry never uploads it twice.
+      if (item.id) { ids.push(item.id); continue; }
       let reply;
       try {
         reply = await post(CHAT_IMAGES_PATH, { type: item.type, data: await deps.images.base64(item.blob) }, got);
@@ -326,6 +329,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
         return { ok: false, answer: null };
       }
       if (reply.status !== 201 || typeof reply.body?.id !== 'string') return { ok: false, answer: reply.body?.error ? reply.body : null };
+      item.id = reply.body.id;
       ids.push(reply.body.id);
     }
     return { ok: true, ids };

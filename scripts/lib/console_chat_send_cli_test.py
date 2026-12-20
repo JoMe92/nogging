@@ -245,6 +245,7 @@ n.main()
         import secrets
         directory = self.home / ".nogging" / "state" / "console" / cs.IMAGES_DIR
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
         image_id = secrets.token_hex(16)
         path = directory / f"{image_id}.{ext}"
         path.write_bytes(data if data is not None else cs.IMAGE_MAGIC[ext] + b"rest-of-image")
@@ -298,6 +299,10 @@ n.main()
             self.assertEqual(caught.exception.code, "bad_image")
         with self.assertRaises(grants.GateRefused) as caught:
             self.send(self.with_images(self.grant(ORCH, "claude", "conv-o", text=""), []))
+        os.chmod(self.home / ".nogging" / "state" / "console" / cs.IMAGES_DIR, 0o755)
+        with self.assertRaises(grants.GateRefused) as caught:
+            self.send(self.with_images(self.grant(ORCH, "claude", "conv-o"), [good]))
+        self.assertEqual(caught.exception.code, "bad_image", "a directory others can read is refused")
         self.assertEqual(self.delivered, [], "nothing reached the session-send path")
 
 

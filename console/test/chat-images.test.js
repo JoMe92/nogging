@@ -72,6 +72,9 @@ test('metadata segments and chunks are removed from JPEG and PNG', () => {
   assert.ok(j.includes('JFIF'), 'APP0 stays');
   assert.deepEqual(imageSize(j, 'image/jpeg'), { width: 64, height: 48 });
   assert.ok(j.subarray(-6).equals(Buffer.from([1, 2, 3, 4, 0xff, 0xd9])), 'the scan data is kept');
+  const trailed = stripMetadata(Buffer.concat([jpeg(), Buffer.from('TRAILER-SECRET')]), 'image/jpeg');
+  assert.ok(!trailed.includes('TRAILER-SECRET') && trailed.subarray(-2).equals(Buffer.from([0xff, 0xd9])), 'nothing after EOI is kept');
+  assert.ok(!stripMetadata(Buffer.concat([png(), Buffer.from('TRAILER-SECRET')]), 'image/png').includes('TRAILER-SECRET'), 'nothing after IEND is kept');
   const p = stripMetadata(png(), 'image/png');
   for (const secret of ['TEXT-SECRET', 'EXIF-SECRET', 'tIME']) assert.ok(!p.includes(secret), secret);
   assert.ok(p.includes('IDAT') && p.includes('IEND'));
