@@ -29,6 +29,7 @@ import { isAbsolute, join } from 'node:path';
 import { createRecognizerRunner } from './nogg-client.js';
 import { cleanHidden } from '../web/hidden-chars.js';
 import { bad, jsonObject } from './body-doc.js';
+import { CHAT_TEXT_MAX_BYTES, textBytes } from '../web/chat-text-rules.js';
 
 export const VOICE_FILE = 'voice.json';
 /** The documented acceptance gate: representative German phrases, CPU of the delivery host. */
@@ -37,7 +38,7 @@ export const SAMPLE_RATE = 16_000;
 export const MAX_SECONDS = 30;
 export const MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * MAX_SECONDS;
 export const RECOGNIZE_TIMEOUT_MS = 20_000;
-export const TEXT_MAX_BYTES = 4096;
+export const TEXT_MAX_BYTES = CHAT_TEXT_MAX_BYTES;
 export const CONSENT_TTL_MS = 60_000;
 const CONSENT_MAX = 64;
 const NONCE = /^[0-9a-f]{64}$/;
@@ -142,7 +143,7 @@ export function wavOf(pcm) {
 /** Recognized text made safe for a draft: one bounded line set, no control or invisible characters. */
 export function draftText(raw) {
   let text = cleanHidden(raw, { keepNewline: true, replace: ' ' }).replace(/[ ]{2,}/g, ' ').trim();
-  while (Buffer.byteLength(text, 'utf8') > TEXT_MAX_BYTES) text = text.slice(0, -1);
+  while (textBytes(text) > TEXT_MAX_BYTES) text = text.slice(0, -1);
   return text;
 }
 
