@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.55.0] - 2026-12-20
+
+### Fixed
+
+- Console restart signals are handled without an inherited signal mask. (CHF-001)
+- The model switch shows only fixed words, never nogg error text. (CHF-002)
+- Chat image reads tidy old copies at most once a minute. (CHF-003)
+- Stale temporary index files are removed, and a failed save is logged safely. (CHF-004)
+- Session stop removes the session's chat image copies. (CHF-005)
+- Chosen options are clearly filled in the other menus. (CHF-006)
+- Under reduced motion the chat follows a new message at once. (CHF-007)
+
 ## [3.54.0] - 2026-12-20
 
 ### Added
