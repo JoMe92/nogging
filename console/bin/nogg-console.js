@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { createNoggClient, createSystemctl, createTailscale, NoggError } from '../server/nogg-client.js';
 import { createConsoleServer } from '../server/server.js';
 import { loadAssets } from '../server/assets.js';
-import { createBuildDiagnosis, stampBuild, writeServedBuild } from '../server/build-info.js';
+import { createBuildDiagnosis, stampBuild, recordServedBuild } from '../server/build-info.js';
 import { createAuth } from '../server/auth.js';
 import { createLoginCode } from '../server/login-codes.js';
 import { appendAudit, AuditRefused } from '../server/audit.js';
@@ -187,7 +187,7 @@ async function serviceCommand({ action, bind, port, servePort }, { root, out, er
   const nogg = createNoggClient({ root, env, ...readerFor('service') });
   const stateDir = stateDirOf(await nogg.checkVersion());
   const ctx = {
-    root, stateDir, env, out, isTTY, now, readCgroup, webDir: WEB_DIR,
+    root, stateDir, env, out, isTTY, now, readCgroup,
     gate: () => callerGate(nogg),
     caller: () => nogg.call('caller'),
     systemctl: createSystemctl({ env }),
@@ -288,7 +288,7 @@ async function serve({ bind, port, fromService = false, expectedHost = null, sec
   }
   if (fromService) {
     // SPEC-0smcb: `service status` compares this with the checkout to report a stale build.
-    try { writeServedBuild(stateDir, identity, { now }); } catch (error) { err(`nogg console: cannot record the served build: ${error.message}`); }
+    recordServedBuild(stateDir, identity, { webDir: WEB_DIR, now, err });
   }
   live.start();
   // The signal handlers come before anything else is awaited, so a stop is never missed.
