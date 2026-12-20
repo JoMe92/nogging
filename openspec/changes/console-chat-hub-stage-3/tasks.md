@@ -14,7 +14,7 @@
 ## 3. Chat list, composer and unread
 
 - [x] TASK-HS3-006 [standard] [~120 loc: PO-sized slice below the range] The conversation switcher re-reads the session list at each open (at most 15 s old) and says when the list cannot be read. Tests: small (new Planner listed on reopen; failed read shows retry, not empty). Check: `console/test/chat.test.js`.
-- [ ] TASK-HS3-007 [standard] [~100 loc: PO-sized slice below the range] A conversation whose read failed keeps an inactive composer with the state's reason and the prefill-only fallback to the orchestrator. Tests: small (none, unavailable, offline; the fallback prefills and sends nothing). Check: `console/test/chat.test.js`.
+- [x] TASK-HS3-007 [standard] [~100 loc: PO-sized slice below the range] A conversation whose read failed keeps an inactive composer with the state's reason and the prefill-only fallback to the orchestrator. Tests: small (none, unavailable, offline; the fallback prefills and sends nothing). Check: `console/test/chat.test.js`.
 - [ ] TASK-HS3-008 [standard] [~90 loc: PO-sized slice below the range] A session started from this device counts as never read, so its first reply is marked unread. Tests: small (reply before first poll; foreign session unchanged; storage off; cap of 20 names). Check: `console/test/chat.test.js`, `console/test/quick-capture.test.js`.
 
 ## 4. No message lost
