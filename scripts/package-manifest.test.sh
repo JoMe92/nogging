@@ -76,6 +76,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
                                ['scripts/lib/console_chat_source.py', 'the chat transcript lookup'],
                                ['scripts/lib/console_chat_paging.py', 'the chat backward reading rules'],
+                               ['scripts/lib/console_chat_snapshot.py', 'the chat snapshot and resume rules'],
                                ['scripts/lib/console_chat_display.py', 'the chat display sanitization'],
                                ['scripts/lib/console_chat_sender.py', 'the chat sender and paste rule'],
                                ['scripts/lib/console_chat_images.py', 'the chat inline-image removal'],
@@ -188,6 +189,12 @@ try:
 finally:
     os.close(fd)
 assert len(page) == chat.MAX_PAGE_MESSAGES and older is not None and page[-1]["cursor"] <= len(head), (len(page), older)
+# TASK-AKA-001: the installed reader answers a snapshot through the shipped console_chat_snapshot.
+import console_chat_snapshot as csnap
+assert csnap.__file__.startswith(sys.argv[1]), csnap.__file__
+snap = chat.chat_data([record], "sf-lead-1", home=home, codex_home=home / ".codex",
+                      redact=lambda v: v, scrub_secrets=lambda v: v)
+assert snap["messages"][-1]["text"] == "reply" and snap["older"] is not None, snap.get("older")
 PY
 
 # TASK-AJK-001: the installed Console client reads `chat` through a reader, from packed files alone,
