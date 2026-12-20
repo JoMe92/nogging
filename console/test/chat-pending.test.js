@@ -186,7 +186,7 @@ test('an entry a transcript row replaced stays gone when its answer arrives', ()
 test('the module never imports chat.js', () => {
   const source = readFileSync(join(CONSOLE_DIR, 'web', 'chat-pending.js'), 'utf8');
   const imports = [...source.matchAll(/from\s+'([^']+)'/g)].map((m) => m[1]);
-  assert.deepEqual(imports.sort(), ['./chat-history.js', './chat-markdown.js', './chat-rows.js', './dom.js', './messages.js']);
+  assert.deepEqual(imports.sort(), ['./chat-history.js', './chat-markdown.js', './chat-rows.js', './chat-text-rules.js', './dom.js', './messages.js']);
 });
 
 // TASK-CIM-003: a pending owner bubble shows the local thumbnails until the transcript holds the message.
@@ -217,4 +217,132 @@ test('the pending bubble shows the thumbnails and drops them when the transcript
   assert.equal(panel.pending.length, 0);
   assert.equal(findAll(panel.node, (n) => n.tag === 'img' && n.getAttribute('src') === thumbs[0]).length, 0, 'the thumbnails are gone');
   assert.equal(findAll(panel.node, (n) => String(n.getAttribute?.('class') ?? '').split(' ').includes('chat-image-chip')).length, 1);
+});
+
+// --- TASK-HS3-010: an unverified entry offers a hand resend after 90 s with its first key -----------
+import { RESEND_AFTER_MS, RESEND_UNTIL_MS, pendingNode } from '../web/chat-pending.js';
+import { SEND_IDEMPOTENCY_MS } from '../server/chat-send.js';
+
+test('TASK-HS3-010: no resend button before 90 s; one appears after, and nothing posts by itself', async () => {
+  const timers = [];
+  const calls = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }) });
+  pendings.add({ id: 'a', text: 'hi', result: 'sending' });
+  pendings.settle('a', 'unverified', async () => { calls.push('post'); return 'queued'; });
+  assert.equal(hasResend(pendingNode(pendings.list()[0])), false);
+  assert.equal(RESEND_AFTER_MS, 90000);
+  assert.deepEqual(timers.map((t) => t.ms).sort((x, y) => x - y), [PENDING_MARK_MS, RESEND_AFTER_MS, RESEND_UNTIL_MS]);
+  assert.equal(pendings.list()[0].resendable, undefined, 'younger than 90 s: no button');
+  assert.equal(await pendings.resend('a'), null, 'a tap before 90 s posts nothing');
+  timers.filter((t) => t.ms === RESEND_AFTER_MS).forEach((t) => t.fn());
+  assert.equal(pendings.list()[0].resendable, true);
+  assert.deepEqual(calls, [], 'no automatic post');
+  const node = pendingNode(pendings.list()[0]);
+  assert.equal(hasResend(node), true, 'the faded bubble carries the icon button');
+  assert.equal(await pendings.resend('a'), 'queued');
+  assert.equal(await pendings.resend('a'), null, 'a second tap posts nothing');
+  assert.deepEqual(calls, ['post'], 'one tap, one post');
+});
+
+function hasResend(node) {
+  if (String(node.className ?? '').split(/\s+/).includes('chat-message-resend')) return true;
+  return (node.children ?? []).some(hasResend);
+}
+
+test('TASK-HS3-010: started or queued answers and an attempt without a resend offer no button; a gone entry neither', () => {
+  const timers = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }) });
+  pendings.add({ id: 'q', text: 'q', result: 'sending' });
+  pendings.settle('q', 'queued', async () => 'queued');
+  pendings.add({ id: 'u', text: 'u', result: 'sending' });
+  pendings.settle('u', 'unverified');
+  pendings.add({ id: 'g', text: 'g', result: 'sending' });
+  pendings.settle('g', 'unverified', async () => 'queued');
+  pendings.drop('g');
+  for (const t of timers) t.fn();
+  assert.deepEqual(pendings.list().map((p) => [p.id, Boolean(p.resendable)]), [['q', false], ['u', false]]);
+});
+
+test('TASK-HS3-010: an answer that is ambiguous again offers the button anew after another 90 s', async () => {
+  const timers = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }) });
+  pendings.add({ id: 'a', text: 'hi', result: 'sending' });
+  pendings.settle('a', 'unverified', async () => 'unverified');
+  timers.splice(0).filter((t) => t.ms === RESEND_AFTER_MS).forEach((t) => t.fn());
+  assert.equal(await pendings.resend('a'), 'unverified');
+  assert.equal(pendings.list()[0].resendable, false);
+  assert.deepEqual(timers.map((t) => t.ms), [RESEND_AFTER_MS]);
+});
+
+test('TASK-HS3-010: the offer ends 2 min inside the server repeat window, one shared constant', () => {
+  assert.equal(RESEND_UNTIL_MS, SEND_IDEMPOTENCY_MS - 120000);
+  assert.ok(RESEND_UNTIL_MS >= RESEND_AFTER_MS);
+});
+
+test('TASK-HS3-010: after the bound no button exists and resend posts nothing', async () => {
+  let clock = 1000;
+  const timers = [];
+  const calls = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }), now: () => clock });
+  pendings.add({ id: 'a', text: 'hi', result: 'sending' });
+  pendings.settle('a', 'unverified', async () => { calls.push(1); return 'unverified'; });
+  clock += RESEND_UNTIL_MS;
+  // A late 90 s timer (a sleeping phone) fires after the bound: still no button.
+  timers.filter((t) => t.ms === RESEND_AFTER_MS).forEach((t) => t.fn());
+  assert.equal(pendings.list()[0].resendable, false);
+  assert.equal(hasResend(pendingNode(pendings.list()[0])), false);
+  assert.equal(pendings.list()[0].resend, undefined, 'the resend is dropped');
+  assert.equal(await pendings.resend('a'), null);
+  assert.deepEqual(calls, []);
+});
+
+test('TASK-HS3-010: a shown button expires at the bound; an ambiguous resend near it is not offered again', async () => {
+  let clock = 0;
+  const timers = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }), now: () => clock });
+  pendings.add({ id: 'a', text: 'hi', result: 'sending' });
+  pendings.settle('a', 'unverified', async () => 'unverified');
+  timers.filter((t) => t.ms === RESEND_AFTER_MS).forEach((t) => t.fn());
+  assert.equal(pendings.list()[0].resendable, true);
+  clock = RESEND_UNTIL_MS - 1000;
+  timers.length = 0;
+  assert.equal(await pendings.resend('a'), 'unverified');
+  timers.forEach((t) => { clock += t.ms; t.fn(); });
+  assert.equal(pendings.list()[0].resendable, false);
+  const expiry = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }), now: () => 0 });
+  timers.length = 0;
+  expiry.add({ id: 'b', text: 'b', result: 'sending' });
+  expiry.settle('b', 'unverified', async () => 'queued');
+  timers.forEach((t) => t.fn());
+  assert.equal(expiry.list()[0].resendable, false, 'the expiry timer removes a shown button');
+  assert.equal(await expiry.resend('b'), null);
+});
+
+test('TASK-HS3-010: a refused resend shows a quiet note and is not offered again', async () => {
+  const timers = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }) });
+  pendings.add({ id: 'a', text: 'hi', result: 'sending' });
+  pendings.settle('a', 'unverified', async () => 'refused');
+  timers.filter((t) => t.ms === RESEND_AFTER_MS).forEach((t) => t.fn());
+  assert.equal(await pendings.resend('a'), 'refused');
+  const entry = pendings.list()[0];
+  assert.equal(entry.resendRefused, true);
+  assert.equal(hasResend(pendingNode(entry)), false);
+  assert.equal(await pendings.resend('a'), null);
+  timers.forEach((t) => t.fn());
+  assert.equal(pendings.list()[0].resendable, false);
+});
+
+test('TASK-HS3-010: a transcript confirmation before 90 s leaves no button and resend posts nothing', async () => {
+  const timers = [];
+  const calls = [];
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }) });
+  pendings.add({ id: 'a', text: 'hi', result: 'sending', baseline: 3 });
+  pendings.settle('a', 'unverified', async () => { calls.push(1); return 'queued'; });
+  pendings.settleRows([{ cursor: 4, sender: 'owner', text: 'hi' }]);
+  assert.equal(pendings.size, 0, 'the transcript replaced the entry');
+  timers.forEach((t) => t.fn());
+  assert.equal(pendings.size, 0);
+  assert.equal(await pendings.resend('a'), null);
+  assert.deepEqual(calls, []);
 });

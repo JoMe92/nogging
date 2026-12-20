@@ -348,6 +348,22 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
     }, NOTICE_CLEAR_MS);
   }
 
+  /**
+   * TASK-HS3-010: one hand resend of an unverified attempt's exact body (its first key). Returns the
+   * result, `unverified` when the answer is ambiguous again; it never throws and never retries.
+   */
+  async function resendOnce(body) {
+    try {
+      const reply = await post(chatSendPath(target), body);
+      const result = reply.body?.result;
+      return typeof result === 'string' ? result : (reply.status >= 400 && reply.status < 500 ? 'refused' : 'unverified');
+    } catch {
+      return 'unverified';
+    } finally {
+      hand('onSent');
+    }
+  }
+
   /** One confirmed send of `shown`: the tap that called this is the owner's confirmation. */
   async function sendNow(voice, shown, id, ids = [], images = []) {
     sending = true;
@@ -380,7 +396,13 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       }
       if (['started', 'queued', 'unverified'].includes(answer?.result)) {
         // Quiet: the display-only message stays until the transcript replaces it; no notice, no resend.
-        hand('onPendingSettle', id, answer.result);
+        // TASK-HS3-010: an unverified attempt may be sent again by hand, once per tap, with the same
+        // key, so the server answers a delivered one with its first result. Page memory only.
+        const resend = answer.result === 'unverified' ? () => resendOnce({
+          idempotency_key: key, text: shown, confirmed: true, agent: identity.agent, conversation: identity.conversation,
+          ...(ids.length ? { images: ids } : {}),
+        }) : null;
+        hand('onPendingSettle', id, answer.result, resend);
         for (const item of images) { try { deps.images?.release?.(item.thumb); } catch { /* best effort */ } }
       } else {
         // An image the server no longer knows (aged out, or already used) is uploaded afresh on retry.

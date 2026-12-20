@@ -315,7 +315,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       previous = message;
     }
     while (gapIndex < gaps.length) gapNode(gaps[gapIndex++]);
-    pendings.list().forEach((sent) => add(`pending:${sent.id}:${sent.state}`, () => pendingNode(sent)));
+    pendings.list().forEach((sent) => add(`pending:${sent.id}:${sent.state}:${Boolean(sent.resendable)}:${Boolean(sent.resendRefused)}`, () => pendingNode(sent, resendAttempt)));
     // An empty conversation says so inside the transcript instead of leaving a blank pane.
     if (!messages.length && !pendings.size && history.older === null && !gaps.length) {
       // TASK-CPX-004: it points to the composer when the conversation can be answered.
@@ -331,7 +331,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   let painted = null;
   /** What a repaint shows: the kept messages, the older boundary, the gaps, the read cursor and unread state. */
   const shown = () => JSON.stringify([history.messages.map((m) => m.cursor), history.older, history.gaps, cursor, first?.cursor ?? null,
-    pendings.state()]);
+    pendings.state(), pendings.resendable()]);
 
   /**
    * TASK-CPX-008: follow the latest message with one smooth scroll; setting the position afterwards would cancel it.
@@ -368,9 +368,15 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   }
 
   /** TASK-COS-001: an answer for one attempt; an entry the transcript already replaced stays gone. */
-  function settleAttempt(id, result) {
+  function settleAttempt(id, result, resend = null) {
     if (disposed) return;
-    pendings.settle(id, result);
+    pendings.settle(id, result, resend);
+  }
+
+  /** TASK-HS3-010: the owner's tap on an entry's resend button: one post with the first key. */
+  function resendAttempt(id) {
+    if (disposed) return Promise.resolve(null);
+    return pendings.resend(id);
   }
 
   /** TASK-COS-001: a definite failure removes that attempt's display-only entry. */
@@ -518,7 +524,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.list().map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, resendAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.list().map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }
