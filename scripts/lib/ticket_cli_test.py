@@ -114,5 +114,53 @@ class Host(unittest.TestCase):
         self.assertEqual(seen, [("list",)])
 
 
+class OrchestratorModel(unittest.TestCase):
+    """`nogg ticket orchestrator-model` (console-chat-images-and-model-switch TASK-CIM-004)."""
+    def setUp(self):
+        sys.path.insert(0, str(LIB))
+        import ticket_cli
+        import console_ticket_grants as grants
+        from types import SimpleNamespace
+        self.ticket_cli, self.grants = ticket_cli, grants
+        self.calls = []
+        def switch(choice, via):
+            self.calls.append((choice, via))
+            print("orchestrator: restarted")      # the restart's own line must not reach stdout
+            if choice == "routine":
+                raise RuntimeError("orchestrator model: the orchestrator is in the middle of a turn")
+            return {"outcome": "applied", "to": choice}
+        self.host = SimpleNamespace(orchestrator_model_set=switch, redact=lambda text: text)
+
+    def run_with(self, grant):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return self.ticket_cli.console_ticket_orchestrator_model(self.host, grant), out.getvalue()
+            except self.grants.GateRefused as refused:
+                return refused.code, out.getvalue()
+
+    def test_the_confirmed_choice_is_applied_via_the_console_and_stdout_stays_clean(self):
+        data, out = self.run_with({"params": {"choice": "complex", "confirmed": True}})
+        self.assertEqual(data, {"outcome": "applied", "to": "complex"})
+        self.assertEqual(self.calls, [("complex", "console")])
+        self.assertEqual(out, "")
+
+    def test_no_grant_or_no_confirmation_changes_nothing(self):
+        self.assertEqual(self.run_with(None)[0], "not_allowed")
+        self.assertEqual(self.run_with({"params": {"choice": "complex", "confirmed": False}})[0], "not_confirmed")
+        self.assertEqual(self.calls, [])
+
+    def test_a_refusal_is_an_error_code_with_the_reason(self):
+        self.assertEqual(self.run_with({"params": {"choice": "routine", "confirmed": True}})[0], "model_refused")
+
+    def test_the_grant_carries_exactly_the_choice_and_the_confirmation(self):
+        action = self.grants.ACTIONS["orchestrator-model"]
+        self.assertEqual(self.grants.GRANT_PARAMS[action], ("choice", "confirmed"))
+        self.assertIn(action, self.grants.GRANT_PARAMS_REQUIRED)
+        self.assertEqual(self.grants.check_gate("orchestrator-model", "unknown", ticket=None, grant_id="a" * 32,
+                                                claim=lambda: {}), "grant")
+
+
 if __name__ == "__main__":
     unittest.main()
