@@ -1,5 +1,7 @@
 // TASK-AJX-001: the conversation-choice rules of the chat hub (which sessions offer a conversation, the
-// selector order, the chat route and who may reply). Pure: imports nothing and touches no DOM.
+// selector order, the chat route and who may reply). Pure: imports only chat-routes.js and touches no DOM.
+
+import { chatPageHash } from './chat-routes.js';
 
 const CHAT_HARNESSES = new Set(['claude', 'codex', 'pi']);
 const CHAT_ROLES = new Set(['orchestrator', 'planning', 'lead']);
@@ -37,7 +39,7 @@ export function chatChoices(groups) {
 }
 
 export function chatHref(name) {
-  return '#/chat/' + encodeURIComponent(String(name));
+  return chatPageHash(name);
 }
 
 /** The confirmed reply flow reaches a Claude or Codex Orchestrator and (TASK-CAG-002) a recorded Claude,
