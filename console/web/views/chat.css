@@ -134,6 +134,7 @@
 .chat-message-pending .chat-message-state { font-size: inherit; font-style: italic; }
 .chat-message-pending.is-unconfirmed { opacity: 1; border-color: var(--warning-border); }
 .chat-message-pending.is-unconfirmed .chat-message-state { color: var(--warning-text); }
+.chat-message-resend { margin-inline-start: 0.5em; min-width: 2.75rem; min-height: 2.75rem; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 /* TASK-CPX-006: a quiet centred day label, and a grouped follow-up sits close under its byline. */
 .chat-day { justify-self: center; padding: var(--space-1) var(--space-2); font-size: var(--type-1); color: var(--text-2); }
 .chat-message.is-grouped { margin-block-start: calc(var(--space-2) * -1); }

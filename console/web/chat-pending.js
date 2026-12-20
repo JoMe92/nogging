@@ -9,14 +9,19 @@ import { safeChatText } from './chat-rows.js';
 
 /** How long an answered entry keeps its mark before it fades (the bubble stays). */
 export const PENDING_MARK_MS = 20000;
+/** TASK-HS3-010: how long after an unverified answer the entry offers a hand resend. */
+export const RESEND_AFTER_MS = 90000;
 
 /** TASK-CPX-007: a sent text the transcript has not recorded yet, marked pending or unconfirmed. */
-export function pendingNode(sent) {
+export function pendingNode(sent, onResend = () => {}) {
   // TASK-COS-001: an ambiguous send carries only a subtle mark, never warning text.
   // A faded entry keeps its bubble without any mark.
   return el('li', { class: 'chat-message chat-message-owner chat-message-pending' + (sent.state === 'unconfirmed' ? ' is-unconfirmed' : '') },
     el('p', { class: 'chat-message-meta' }, el('span', { class: 'chat-message-sender' }, msg('chat.you')),
-      sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending'))),
+      sent.state === 'faded' ? null : el('span', { class: 'chat-message-state' }, msg('chat.pending')),
+      // TASK-HS3-010: a small icon button, never warning text; one tap posts once with the first key.
+      sent.resendable ? el('button', { type: 'button', class: 'chat-message-resend', 'aria-label': msg('chat.resend'), title: msg('chat.resend'),
+        on: { click: () => onResend(sent.id) } }, '↻') : null),
     sent.text ? renderChatMarkdown(sent.text) : null,
     // TASK-CIM-003: the local thumbnails of the attached images, until the transcript has the message.
     sent.thumbs?.length ? el('ul', { class: 'chat-pending-thumbs' },
@@ -53,11 +58,17 @@ export function createPendingSends({ later = (fn, ms) => globalThis.setTimeout(f
   }
 
   /** TASK-COS-001: an answer for one attempt; an entry the transcript already replaced stays gone. */
-  function settle(id, result) {
+  function settle(id, result, resend = null) {
     const entry = entries.find((p) => p.id === id);
     if (!entry || !ANSWER_RESULTS.includes(result)) return false;
     entry.state = pendingState(result);
     onChange();
+    // TASK-HS3-010: an unverified attempt keeps its resend (its first key) in page memory and offers it
+    // by hand once the transcript has not shown the text for 90 s. Nothing is ever sent automatically.
+    if (result === 'unverified' && typeof resend === 'function') {
+      entry.resend = resend;
+      offerResend(entry);
+    }
     // The mark fades after a bounded time even without a transcript row; the bubble stays.
     later(() => {
       if (!entries.includes(entry)) return;
@@ -65,6 +76,29 @@ export function createPendingSends({ later = (fn, ms) => globalThis.setTimeout(f
       onChange();
     }, PENDING_MARK_MS);
     return true;
+  }
+
+  function offerResend(entry) {
+    later(() => {
+      if (!entries.includes(entry)) return;
+      entry.resendable = true;
+      onChange();
+    }, RESEND_AFTER_MS);
+  }
+
+  /**
+   * TASK-HS3-010: one hand resend. The button goes at the tap, so a second tap cannot post twice; an
+   * answer that is ambiguous again offers it anew after another 90 s. Returns the result, or null.
+   */
+  async function resendEntry(id) {
+    const entry = entries.find((p) => p.id === id);
+    if (!entry?.resendable || typeof entry.resend !== 'function') return null;
+    entry.resendable = false;
+    onChange();
+    let result;
+    try { result = await entry.resend(); } catch { result = 'unverified'; }
+    if (result === 'unverified' && entries.includes(entry)) offerResend(entry);
+    return result;
   }
 
   /** TASK-COS-001: a definite failure removes that attempt's entry. True when one was removed. */
@@ -91,10 +125,12 @@ export function createPendingSends({ later = (fn, ms) => globalThis.setTimeout(f
   }
 
   return {
-    add, settle, drop, settleRows,
+    add, settle, drop, settleRows, resend: resendEntry,
     clear() { entries = []; },
     list() { return entries; },
     state() { return entries.map((p) => [p.id, p.state]); },
+    /** TASK-HS3-010: the ids whose resend button shows, for the repaint check. */
+    resendable() { return entries.filter((p) => p.resendable).map((p) => p.id); },
     get size() { return entries.length; },
   };
 }
