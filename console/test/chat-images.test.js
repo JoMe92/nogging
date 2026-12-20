@@ -162,20 +162,89 @@ test('a sent image older than 14 days is removed', () => {
   assert.deepEqual(names(), []);
 });
 
-test('a file from an earlier Console process ages by its modification time and can never be sent', () => {
+test('a file from an earlier Console process ages as unsent from its modification time, clamped to now, and can never be sent', () => {
   const { stateDir, dir, names } = clocked();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const old = `${'e'.repeat(32)}.jpg`;
   const young = `${'f'.repeat(32)}.png`;
-  writeFileSync(join(dir, old), jpeg(), { mode: 0o600 });
-  writeFileSync(join(dir, young), png(), { mode: 0o600 });
+  const future = `${'d'.repeat(32)}.png`;
+  for (const name of [old, young, future]) writeFileSync(join(dir, name), png(), { mode: 0o600 });
   writeFileSync(join(dir, 'notes.txt'), 'kept: not an image name');
-  utimesSync(join(dir, old), (NOW - 15 * DAY) / 1000, (NOW - 15 * DAY) / 1000);
-  utimesSync(join(dir, young), (NOW - 2 * HOUR) / 1000, (NOW - 2 * HOUR) / 1000);
-  const fresh = createImageStore({ stateDir, now: () => NOW });
-  assert.equal(fresh.prune(), 1);
-  assert.deepEqual(names(), ['notes.txt', young].sort());
+  const at = (name, t) => utimesSync(join(dir, name), t / 1000, t / 1000);
+  at(old, NOW - 2 * HOUR);
+  at(young, NOW - 30 * 60 * 1000);
+  at(future, NOW + 30 * DAY);
+  const clock = { t: NOW };
+  const fresh = createImageStore({ stateDir, now: () => clock.t });
+  assert.equal(fresh.prune(), 1, 'an orphan older than one hour goes, not after 14 days');
+  assert.deepEqual(names(), ['notes.txt', young, future].sort());
   assert.equal(fresh.owns('h', ['f'.repeat(32)]), false);
+  clock.t = NOW + HOUR + 1;
+  fresh.prune();
+  assert.deepEqual(names(), ['notes.txt'], 'a modification time in the future counts as now');
+});
+
+test('a link or a directory named like an image is never touched, and a linked image directory is not pruned', async () => {
+  const { symlinkSync, lstatSync } = await import('node:fs');
+  const { stateDir, dir, names } = clocked();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const outside = join(stateDir, 'outside.png');
+  writeFileSync(outside, png());
+  const old = (NOW - 30 * DAY) / 1000;
+  utimesSync(outside, old, old);
+  symlinkSync(outside, join(dir, `${'a'.repeat(32)}.png`));
+  mkdirSync(join(dir, `${'b'.repeat(32)}.jpg`));
+  utimesSync(join(dir, `${'b'.repeat(32)}.jpg`), old, old);
+  const store = createImageStore({ stateDir, now: () => NOW, maxFiles: 0 });
+  assert.equal(store.prune(), 0, 'nothing it may remove');
+  assert.deepEqual(names(), [`${'a'.repeat(32)}.png`, `${'b'.repeat(32)}.jpg`]);
+  assert.ok(lstatSync(outside).isFile(), 'the link target stays');
+  // The image directory itself a link: prune refuses and removes nothing.
+  const { stateDir: other } = clocked();
+  const real = join(other, 'real');
+  mkdirSync(real, { mode: 0o700 });
+  writeFileSync(join(real, `${'c'.repeat(32)}.png`), png());
+  utimesSync(join(real, `${'c'.repeat(32)}.png`), old, old);
+  symlinkSync(real, join(other, IMAGES_DIR));
+  assert.throws(() => createImageStore({ stateDir: other, now: () => NOW }).prune());
+  assert.deepEqual(readdirSync(real), [`${'c'.repeat(32)}.png`]);
+  assert.equal(chatImagesRoute.start({ stateDir: other, now: () => NOW }), null, 'the start hook skips it quietly');
+  assert.deepEqual(readdirSync(real), [`${'c'.repeat(32)}.png`]);
+});
+
+test('the Console start prunes the store', () => {
+  const { stateDir, dir, names } = clocked();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, `${'a'.repeat(32)}.png`), png(), { mode: 0o600 });
+  const old = (NOW - 2 * HOUR) / 1000;
+  utimesSync(join(dir, `${'a'.repeat(32)}.png`), old, old);
+  chatImagesRoute.start({ stateDir, now: () => NOW });
+  assert.deepEqual(names(), []);
+});
+
+test('a reserved image is never evicted, unsent go before sent, and a full store answers 507 store_full', () => {
+  const { store, clock, names } = clocked({ maxFiles: 3, maxBytes: 1e9 });
+  const put = (hash) => { const r = store.put({ sessionHash: hash, type: 'image/png', data: png() }); clock.t += 1; return r; };
+  const sentOld = put('s').id;
+  store.markSent([sentOld]);
+  const inFlight = put('a').id;
+  assert.equal(store.reserve('a', [inFlight]), true);
+  const unsent = put('b').id;
+  const next = put('c').id;
+  assert.deepEqual(names(), [inFlight, sentOld, next].map((id) => `${id}.png`).sort(), 'the unsent one went before the older sent one');
+  const later = put('d').id;
+  assert.deepEqual(names(), [inFlight, sentOld, later].map((id) => `${id}.png`).sort(), 'the unsent one goes again; the reserved image stays');
+  store.markSent([inFlight, later]);
+  const last = put('e').id;
+  assert.deepEqual(names(), [inFlight, later, last].map((id) => `${id}.png`).sort(), 'with no unsent one left the oldest sent one goes');
+  assert.ok(unsent && later);
+  // Only reserved images left: nothing may go, the upload is refused and nothing is written.
+  const tight = clocked({ maxFiles: 1, maxBytes: 1e9 });
+  const held = tight.store.put({ sessionHash: 'a', type: 'image/png', data: png() }).id;
+  tight.store.reserve('a', [held]);
+  const full = tight.store.put({ sessionHash: 'b', type: 'image/png', data: png() });
+  assert.deepEqual([full.status, full.code], [507, 'store_full']);
+  assert.deepEqual(tight.names(), [`${held}.png`]);
 });
 
 test('with 500 files or 200 MiB the oldest go first', () => {
@@ -198,7 +267,7 @@ test('with 500 files or 200 MiB the oldest go first', () => {
   const file = (name, bytes, ageHours) => {
     const path = join(dir, name);
     writeFileSync(path, Buffer.alloc(bytes), { mode: 0o600 });
-    const t = (clock.t - ageHours * HOUR) / 1000;
+    const t = (clock.t - ageHours * 10 * 60 * 1000) / 1000; // ten-minute steps: orphans live one hour
     utimesSync(path, t, t);
   };
   file(`${'a'.repeat(32)}.jpg`, 600, 3);

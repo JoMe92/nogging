@@ -14,7 +14,8 @@
 // Retention (TASK-CIM-003): an unsent upload is removed after one hour, a sent image after 14 days, and
 // the store keeps at most 200 MiB and 500 files, the oldest going first. Pruning runs on each upload and
 // when the Console starts. A file the store does not know (left by an earlier Console process) can no
-// longer be sent, so only the 14-day age and the caps apply to it, measured from its modification time.
+// longer be sent: it ages as unsent (one hour) from its modification time, clamped to now. A reserved
+// image (its send in flight) is never evicted; unsent and orphan files go before sent ones.
 import { randomBytes } from 'node:crypto';
 import { closeSync, constants, lstatSync, openSync, readdirSync, unlinkSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
@@ -248,44 +249,66 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
   maxFiles = STORE_MAX_FILES, maxBytes = STORE_MAX_BYTES }) {
   /** @type {Map<string, {sessionHash: string, created: number, sent: boolean, ext: string, bytes: number}>} */
   const images = new Map();
+  /** Orphans whose modification time lay in the future: when this process first saw them. */
+  const firstSeen = new Map();
   const unsentOf = (sessionHash) => [...images.values()].filter((e) => e.sessionHash === sessionHash && !e.sent).length;
 
-  /**
-   * Remove what has aged out, then the oldest until the caps hold. Returns the number removed.
-   * Only regular files named like a stored image, directly in the directory, are touched.
-   */
-  function prune() {
-    const dir = imagesDir(stateDir);
-    const at = now();
-    let names;
-    try { names = readdirSync(dir); } catch (error) {
-      if (error.code === 'ENOENT') { images.clear(); return 0; }
+  /** Throws unless the image directory is a real directory (not a link) of this user; false when absent. */
+  function dirReady(dir) {
+    let stat;
+    try { stat = lstatSync(dir); } catch (error) {
+      if (error.code === 'ENOENT') return false;
       throw error;
     }
+    if (!stat.isDirectory()) throw new Error(`${dir} is not a directory`);
+    if (typeof process.getuid === 'function' && stat.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`);
+    return true;
+  }
+
+  /**
+   * Remove what has aged out, then evict until the caps hold with room for `incoming` more bytes (and
+   * one more file when `incoming` is given). Returns the number removed, or -1 when the caps cannot be
+   * met. A reserved image (a send in flight) is never evicted; unsent and orphan files go before sent
+   * ones, the oldest first. Only regular files named like a stored image, directly in the directory,
+   * are touched; a link or a directory with such a name is left alone. Throws when the directory is
+   * not a private directory of this user.
+   */
+  function prune(incoming = null) {
+    const dir = imagesDir(stateDir);
+    const at = now();
+    if (!dirReady(dir)) { images.clear(); return incoming !== null && (maxFiles < 1 || incoming > maxBytes) ? -1 : 0; }
     const files = [];
-    for (const name of names) {
+    for (const name of readdirSync(dir)) {
       const match = STORED_NAME.exec(name);
       if (!match) continue;
       let stat;
       try { stat = lstatSync(join(dir, name)); } catch { continue; }
       if (!stat.isFile()) continue;
       const entry = images.get(match[1]);
-      // A sent image ages from its send; any other from its upload (or, unknown, its modification time).
-      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? stat.mtimeMs, aged: entry?.sentAt ?? entry?.created ?? stat.mtimeMs, sent: entry ? entry.sent || Boolean(entry.reserved) : true });
+      // An orphan (left by an earlier process) can never be sent: it ages as unsent from its
+      // modification time, never later than the moment this process first saw it.
+      if (!entry && stat.mtimeMs > at && !firstSeen.has(match[1])) firstSeen.set(match[1], at);
+      const mtime = Math.min(stat.mtimeMs, firstSeen.get(match[1]) ?? at);
+      files.push({ id: match[1], name, bytes: stat.size, created: entry?.created ?? mtime,
+        aged: entry?.sentAt ?? entry?.created ?? mtime, sent: Boolean(entry?.sent), reserved: Boolean(entry?.reserved && !entry.sent) });
     }
     const removed = new Set();
     const remove = (file) => {
       try { unlinkSync(join(dir, file.name)); } catch (error) { if (error.code !== 'ENOENT') return; }
       removed.add(file.id);
       images.delete(file.id);
+      firstSeen.delete(file.id);
     };
     for (const file of files) {
+      if (file.reserved) continue;
       if (at - file.aged > (file.sent ? SENT_MAX_AGE_MS : UNSENT_MAX_AGE_MS)) remove(file);
     }
-    const kept = files.filter((file) => !removed.has(file.id)).sort((a, b) => a.created - b.created);
-    let count = kept.length;
-    let bytes = kept.reduce((sum, file) => sum + file.bytes, 0);
-    for (const file of kept) {
+    const kept = files.filter((file) => !removed.has(file.id));
+    let count = kept.length + (incoming === null ? 0 : 1);
+    let bytes = kept.reduce((sum, file) => sum + file.bytes, 0) + (incoming ?? 0);
+    const order = kept.filter((file) => !file.reserved)
+      .sort((x, y) => (Number(x.sent) - Number(y.sent)) || (x.created - y.created));
+    for (const file of order) {
       if (count <= maxFiles && bytes <= maxBytes) break;
       remove(file);
       if (removed.has(file.id)) { count -= 1; bytes -= file.bytes; }
@@ -293,13 +316,13 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
     // An entry whose file is gone can no longer be sent.
     const present = new Set(files.map((file) => file.id));
     for (const id of [...images.keys()]) if (!present.has(id)) images.delete(id);
-    return removed.size;
+    return count <= maxFiles && bytes <= maxBytes ? removed.size : -1;
   }
 
   return {
     /** Check and store one image for a login session: `{ok, id}` or a refusal; a refusal stores nothing. */
     put({ sessionHash, type, data }) {
-      try { prune(); } catch { /* a failed prune never blocks an upload; the next one tries again */ }
+      try { prune(); } catch { /* the check before the write below refuses */ }
       if (unsentOf(sessionHash) >= UNSENT_MAX) {
         return refusal(429, 'too_many_images', `at most ${UNSENT_MAX} unsent images per login session`);
       }
@@ -307,6 +330,12 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       if (!checked.ok) return checked;
       const dir = imagesDir(stateDir);
       ensurePrivateDir(dir);
+      // The caps are checked before the write: no room, or a prune that fails, stores nothing.
+      let room;
+      try { room = prune(checked.data.length); } catch {
+        return refusal(507, 'store_unavailable', 'the image store cannot be tidied; nothing was stored');
+      }
+      if (room < 0) return refusal(507, 'store_full', 'the image store has no room for this image');
       const id = random();
       if (!IMAGE_ID.test(id) || images.has(id)) throw new Error('bad image id');
       const ext = IMAGE_TYPES[type];
@@ -326,8 +355,6 @@ export function createImageStore({ stateDir, now = Date.now, random = () => rand
       }
       closeSync(fd);
       images.set(id, { sessionHash, created: now(), sent: false, ext, bytes: checked.data.length });
-      try { prune(); } catch { /* as above */ }
-      if (!images.has(id)) return refusal(507, 'store_full', 'the image store has no room for this image');
       return { ok: true, id };
     },
 
