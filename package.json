@@ -151,6 +151,7 @@
     "console/web/chat-routes.js",
     "console/web/chat-text-rules.js",
     "console/web/chat-image-prepare.js",
+    "console/web/chat-image-view.js",
     "console/server/chat-images.js",
     "scripts/lib/loop_schedule.py",
     "scripts/lib/loop_config.py",

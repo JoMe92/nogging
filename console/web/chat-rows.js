@@ -92,7 +92,7 @@ export function messageNode(message, agent, unread, clock, grouped = false) {
   message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,
   message.kind === 'question' ? el('p', { class: 'chat-question-mark' }, msg('chat.question')) : null,
   own.text ? renderChatMarkdown(own.text) : null,
-  imageChips(own.images),
+  imageChips(own.images, own.ids),
   // TASK-CX5-004: a cut text ends with a short note; images are only counted, never shown.
   message.cut ? el('p', { class: 'chat-cut-note' }, msg('chat.cut')) : null,
   message.images ? el('p', { class: 'chat-image-note' },

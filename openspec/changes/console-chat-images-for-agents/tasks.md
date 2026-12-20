@@ -6,7 +6,7 @@
 
 ## 2. The PO's own images, shown again
 
-- [ ] TASK-CAI-002 [complex] [security] [~550 loc] The uploading device sees its own sent images again through an authenticated read; all else gets "not found"; see design Decision 2. Tests: small (index, restart ageing, thumbnail view); medium (read route refusals, no other route serves images). Check: `console/test/chat-images.test.js`, `console/test/server.test.js`, `console/test/policy.test.js`, `console/test/chat.test.js`, `scripts/package-manifest.test.sh`.
+- [x] TASK-CAI-002 [complex] [security] [~550 loc] The uploading device sees its own sent images again through an authenticated read; all else gets "not found"; see design Decision 2. Tests: small (index, restart ageing, thumbnail view); medium (read route refusals, no other route serves images). Check: `console/test/chat-images.test.js`, `console/test/server.test.js`, `console/test/policy.test.js`, `console/test/chat.test.js`, `scripts/package-manifest.test.sh`.
 
 ## Dependencies
 

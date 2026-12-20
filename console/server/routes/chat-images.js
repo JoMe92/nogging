@@ -6,14 +6,15 @@
 // checked the Host, the Origin header's presence, the JSON content type, the body size (the route's
 // own limit, set to the largest image) and the login session. Here, in this order and before the body
 // is decoded: the CSRF token, this Console's own Origin and the enrolled device. Then the store checks
-// the image and keeps it privately. The answer is the id only, never a path; no route reads an image back.
+// the image and keeps it privately. The answer is the id only, never a path.
+// The one read back is routes/chat-image-read.js.
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { sessionHash } from '../actions.js';
 import { identityOf } from './planner.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
-import { UPLOAD_BODY_MAX_BYTES, createImageStore, parseImageBody } from '../chat-images.js';
+import { UPLOAD_BODY_MAX_BYTES, createImageStore, deviceHash, parseImageBody } from '../chat-images.js';
 
 const stores = new WeakMap();
 
@@ -74,14 +75,15 @@ export default {
     if (typeof ctx.deps.stateDir !== 'string' || !ctx.deps.stateDir) {
       return refuse(503, 'images_unavailable', 'this Console was started without its state directory');
     }
-    if (!ownerOf(ctx, refuse, 'an image')) return undefined;
+    const identity = ownerOf(ctx, refuse, 'an image');
+    if (!identity) return undefined;
     const store = imageStoreFor(ctx.deps);
     if (!store) return refuse(503, 'images_unavailable', 'this Console cannot keep images');
     const request = parseImageBody(ctx.body);
     if (!request.ok) return refuse(request.status, request.code, request.message);
     let stored;
     try {
-      stored = store.put({ sessionHash: sessionHash(ctx.session.id), type: request.type, data: request.data });
+      stored = store.put({ sessionHash: sessionHash(ctx.session.id), deviceHash: deviceHash(identity.device), type: request.type, data: request.data });
     } catch {
       return refuse(503, 'images_unavailable', 'the image could not be stored');
     } finally {

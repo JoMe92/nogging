@@ -943,14 +943,23 @@ it as text** (the Console renders with text nodes only); never as HTML.
 
 ## Console HTTP: chat images and the send body
 
-These two browser routes are the Console server's, not `nogg api` verbs. Both live under
-`/api/v1/planner/` so the enrolled device's owner cookie reaches them, and both need the login session,
-the `X-Nogg-Csrf` token, the Console's own Origin and an enrolled device.
+These browser routes are the Console server's, not `nogg api` verbs. All live under
+`/api/v1/planner/` so the enrolled device's owner cookie reaches them, and all need the login session,
+the `X-Nogg-Csrf` token and an enrolled device; the two POST routes also the Console's own Origin.
 
 `POST /api/v1/planner/chat-images` takes `{"type": "image/jpeg" | "image/png", "data": "<base64>"}`
 and answers `201 {"id": "<32 hex>"}`, never a path. Refusals: `unsupported_type` (415),
 `type_mismatch` (415, the magic bytes differ), `too_large` (413, over 6 MiB), `too_many_pixels` (413,
 over 8192 px per side), `bad_image` (422), `too_many_images` (429, 20 unsent per login session).
+
+`GET /api/v1/planner/chat-images/<32 hex>` reads a sent image back to the enrolled
+device that uploaded it. It needs the login session (else 401) and the `X-Nogg-Csrf` header (else
+403), but no Origin. An ambiguous or missing enrolled device, an unknown, unsent or expired id, an
+id another device uploaded and a file that fails its re-check all answer the same `404 not_found`.
+The answer is the bytes with `Content-Type` from their magic bytes, `X-Content-Type-Options: nosniff`,
+`Cache-Control: private, no-store`, `Content-Security-Policy: default-src 'none'; sandbox`,
+`Cross-Origin-Resource-Policy: same-origin` and `Content-Disposition: inline`. No other route serves
+an image.
 
 `POST /api/v1/planner/chat-send/<session>` takes `{idempotency_key, text, confirmed, agent,
 conversation, images?}`. `images` lists at most four distinct ids this login session uploaded (another
