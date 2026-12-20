@@ -13,6 +13,7 @@ import { agentName, createWorkingLine, findSession, createChatPanel, openQuestio
 import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { plannerClient } from '../planner-client.js';
+import { createChatImageView } from '../chat-image-view.js';
 import { leavePrefill, prefillFor } from '../chat-prefill.js';
 import { captureButton, openQuickCapture } from '../quick-capture.js';
 import { createReplyFlow, inactiveComposer, noReplyLine } from '../chat-reply.js';
@@ -211,6 +212,11 @@ function renderConversation(container, name) {
     let timer = null;
     let onVisibilityChange = null;
     let panel = null;
+    // TASK-CAI-002: the PO's own sent images, shown again as thumbnails on the device that sent them.
+    const images = createChatImageView({ fetch: (url, init) => globalThis.fetch(url, init),
+      enrolled: async () => (await plannerClient((url, init) => globalThis.fetch(url, init)).owner())?.body?.enrolled === true,
+      createObjectURL: (blob) => URL.createObjectURL(blob), revokeObjectURL: (url) => URL.revokeObjectURL(url) });
+    let imageWatch = null;
     let identity = null;
     let reading = false;
     // TASK-CX4-004: the newest known session record (from the view's session reads or the live
@@ -420,6 +426,12 @@ function renderConversation(container, name) {
         showWorking();
         jumpSlot.appendChild(panel.jumps);
         panel.apply(result.data);
+        void images.scan(panel.node);
+        if (typeof globalThis.MutationObserver === 'function') {
+          const watched = panel.node;
+          imageWatch = new globalThis.MutationObserver(() => void images.scan(watched));
+          imageWatch.observe(watched, { childList: true, subtree: true });
+        }
         void refreshQuestion();
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void recoverGap();
@@ -486,6 +498,8 @@ function renderConversation(container, name) {
       if (timer !== null) clearInterval(timer);
       if (onVisibilityChange) document.removeEventListener('visibilitychange', onVisibilityChange);
       panel?.dispose();
+      imageWatch?.disconnect();
+      images.dispose();
       releaseReload?.();
       releaseReload = null;
       stopFullScreen();

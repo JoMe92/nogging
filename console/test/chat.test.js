@@ -4612,3 +4612,84 @@ test('Sitzung beenden appears only for a Console-started session', async () => {
   const { parseActionBody } = await import('../server/actions.js');
   assert.equal(parseActionBody(JSON.stringify({ ...runs[0].fields, idempotency_key: '0123abcd-0123-4abc-8def-0123456789ab' }), 'session.stop').ok, true);
 });
+
+// --- TASK-CAI-002: the PO's own sent images, shown again ---------------------------------------
+
+test('an owner image line becomes a chip carrying its id, never its path', async () => {
+  const { splitImageLines, imageChips } = await import('../web/chat-markdown.js');
+  const id = 'a'.repeat(32);
+  const own = splitImageLines(`Schau\n[Bild vom Product Owner: /x/wt/chat-images/${id}.png]`);
+  assert.deepEqual([own.text, own.images, own.ids], ['Schau', 1, [id]]);
+  const chips = imageChips(own.images, own.ids);
+  const chip = findAll(chips, (n) => n.getAttribute('class') === 'chat-image-chip')[0];
+  assert.equal(chip.getAttribute('data-image-id'), id);
+  assert.ok(!JSON.stringify(chips, (k, v) => (k === 'listeners' ? undefined : v)).includes('/x/'));
+});
+
+function imageViewRig({ enrolled = true, answer = () => ({ status: 200, type: 'image/png' }) } = {}) {
+  const calls = [];
+  const gates = [];
+  const made = [];
+  const revoked = [];
+  let inFlight = 0;
+  let most = 0;
+  const fetch = async (url, init = {}) => {
+    if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 'tok' }) };
+    calls.push({ url, csrf: init.headers?.['X-Nogg-Csrf'] });
+    inFlight += 1; most = Math.max(most, inFlight);
+    await new Promise((resolve) => gates.push(resolve));
+    inFlight -= 1;
+    const a = answer(url);
+    return { status: a.status, headers: { get: () => a.type }, blob: async () => ({ size: 3 }) };
+  };
+  const open = async () => { while (gates.length) { gates.shift()(); await new Promise((r) => setTimeout(r, 0)); } };
+  return { calls, made, revoked, open, most: () => most,
+    deps: { fetch, enrolled: async () => enrolled, createObjectURL: () => { made.push(`blob:${made.length}`); return made.at(-1); }, revokeObjectURL: (u) => revoked.push(u) } };
+}
+const chipList = async (ids) => (await import('../web/chat-markdown.js')).imageChips(ids.length, ids);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test('on an enrolled device each chip becomes a thumbnail that opens larger and closes again', async () => {
+  const { createChatImageView } = await import('../web/chat-image-view.js');
+  const rig = imageViewRig();
+  const view = createChatImageView(rig.deps);
+  const id = 'b'.repeat(32);
+  const root = await chipList([id]);
+  const done = view.scan(root);
+  await settle(); await rig.open(); await done;
+  assert.deepEqual(rig.calls, [{ url: `/api/v1/planner/chat-images/${id}`, csrf: 'tok' }]);
+  const img = findAll(root, (n) => n.tag === 'img')[0];
+  assert.equal(img.getAttribute('src'), 'blob:0');
+  const button = findAll(root, (n) => n.tag === 'button')[0];
+  button.listeners.click[0]();
+  assert.match(img.className, /chat-image-full/);
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  button.listeners.click[0]();
+  assert.doesNotMatch(img.className, /chat-image-full/);
+  // A second scan of the same chips reads nothing again.
+  await view.scan(root);
+  assert.equal(rig.calls.length, 1);
+  view.dispose();
+  assert.deepEqual(rig.revoked, ['blob:0'], 'object URLs are revoked when the conversation closes');
+});
+
+test('a refusal keeps the chip, a device that is not enrolled reads nothing, and at most four reads run at once', async () => {
+  const { createChatImageView } = await import('../web/chat-image-view.js');
+  const refused = imageViewRig({ answer: () => ({ status: 404, type: 'application/json' }) });
+  const root = await chipList(['c'.repeat(32)]);
+  const done = createChatImageView(refused.deps).scan(root);
+  await settle(); await refused.open(); await done;
+  assert.equal(findAll(root, (n) => n.tag === 'img').length, 0);
+  assert.equal(textOf(root), message('chat.imageAttached'));
+  const stranger = imageViewRig({ enrolled: false });
+  await createChatImageView(stranger.deps).scan(await chipList(['d'.repeat(32)]));
+  assert.equal(stranger.calls.length, 0);
+  const many = imageViewRig();
+  const ids = Array.from({ length: 7 }, (_, i) => String(i).repeat(32));
+  const scanned = createChatImageView(many.deps).scan(await chipList(ids));
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.equal(many.calls.length, 4, 'four reads start, the rest wait');
+  await many.open(); await scanned;
+  assert.equal(many.calls.length, 7);
+  assert.equal(many.most(), 4);
+});
