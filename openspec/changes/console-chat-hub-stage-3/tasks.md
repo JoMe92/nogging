@@ -7,7 +7,7 @@
 
 ## 2. The new chat lands and reports
 
-- [ ] TASK-HS3-003 [standard] [~150 loc: PO-sized slice below the range] A session open and under 10 minutes old whose first read finds no transcript or identity shows "Sitzung startet", retries by itself and opens its composer on the first good read. Tests: small (Claude missing then present; Pi unfinished header; at 10 minutes the old notice). Check: `console/test/chat.test.js`, `console/test/chat-landing.test.js`.
+- [x] TASK-HS3-003 [standard] [~150 loc: PO-sized slice below the range] A session open and under 10 minutes old whose first read finds no transcript or identity shows "Sitzung startet", retries by itself and opens its composer on the first good read. Tests: small (Claude missing then present; Pi unfinished header; at 10 minutes the old notice). Check: `console/test/chat.test.js`, `console/test/chat-landing.test.js`.
 - [ ] TASK-HS3-004 [standard] [~140 loc: PO-sized slice below the range] The sheet's start shows progress, a German sentence per refusal code, an undelivered first message with a link, and opens the chat only while still open. Tests: small (each code and the generic one; first_message failed; sheet closed mid-start; disabled Weiter names its gap). Check: `console/test/quick-capture.test.js`.
 - [ ] TASK-HS3-005 [standard] [security] [~110 loc: PO-sized slice below the range] The first message of a Console-started session shows as the owner's, by the start receipt's digest for that session only. Tests: small (match, other session, unreadable store); medium (temporary receipt folder and a transcript fixture). Check: `scripts/lib/console_api_chat_test.py`, `scripts/lib/console_session_start_test.py`.
 

@@ -5,6 +5,7 @@ import { parseRoute } from './router.js';
 import { el } from './dom.js';
 import { button, notice } from './components.js';
 import { message as msg } from './messages.js';
+import { sessionState } from './format.js';
 
 export const RETURN_KEY = 'nogging-console-return:v1';
 
@@ -35,6 +36,24 @@ export function chatAccessState({ status, code, offline } = {}) {
   if (code === 'unknown_session' || code === 'transcript_missing' || status === 404) return 'none';
   if (code === 'bad_cursor') return 'stale';
   return 'unavailable';
+}
+
+// TASK-HS3-003 (stage-3 Decision 2): the read failures of a runtime that has not written its
+// transcript or identity yet. A session open and started under 10 minutes ago waits instead.
+export const STARTING_CODES = Object.freeze(['transcript_missing', 'transcript_unavailable', 'pi_identity_unverified']);
+export const STARTING_WINDOW_MS = 10 * 60 * 1000;
+
+/** Whether a failed read with `code` belongs to a session that is still starting (open, under 10 minutes old). */
+export function sessionStarting(code, session, now = Date.now()) {
+  if (!STARTING_CODES.includes(code) || !session || sessionState(session) === 'ended') return false;
+  const age = now - Date.parse(session.started_at ?? '');
+  return Number.isFinite(age) && age >= 0 && age < STARTING_WINDOW_MS;
+}
+
+/** The one compact line of a starting session; it clears itself with the first good read. */
+export function chatStartingLine() {
+  return el('div', { class: 'chat-state chat-state-compact chat-state-starting', 'data-chat-state': 'starting', role: 'status' },
+    el('span', { class: 'chat-state-line' }, msg('chat.starting')));
 }
 
 /** Whether a state offers Retry (a plain re-read) or cursor recovery; the others need the owner elsewhere. */
