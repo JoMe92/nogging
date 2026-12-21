@@ -23,7 +23,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 3. The chat appears at once
 
-- [ ] TASK-SNC-004 [standard] [security] [~190 loc: PO-sized slice below the range] A start is a pending object that outlives the sheet and resumes with the same key.
+- [x] TASK-SNC-004 [standard] [security] [~190 loc: PO-sized slice below the range] A start is a pending object that outlives the sheet and resumes with the same key.
   A start is a pending object that outlives the sheet: at most three per tab with agent, tier, text and idempotency key in the tab's session storage only, running the one `session.start` request, reporting starting, started (session name) or failed (refusal code); a reload or a second Senden resumes with the same key and starts no second session; it is dropped when its session is listed, when discarded or after 30 minutes; its text is never written to local storage, a log or the audit; success records the session as started here with a title of at most 60 characters from the text's first line (the unread rule keeps working).
   Tests: small (red-first: same key after reload; fourth start refused locally; 30-minute drop; no write to local storage; success records name and title; refusal keeps text); medium (two tabs' stores stay apart in a fake storage pair).
   Check: `console/test/chat-starts.test.js` (new), `console/test/quick-capture.test.js`, `console/test/chat.test.js`.
