@@ -6,7 +6,7 @@
 
 ## 2. One set of id rules
 
-- [ ] TASK-AOC-002 [standard] [security] [~70 loc: below the range, security refactor] Change-name, task-id and commit-id rules live in `scripts/lib/spec_ids.py`; CLI, planning and release readers bind them and keep the shape each accepts; a table test pins which plan-commit reader takes a 7-, 40-, 41- and 64-digit commit; see design Decision 2. Tests: small (edge lengths, reader table); medium (planner, release suites). Check: `spec_ids_test.py`, `planner_integration_test.py`, `release_scope_test.py`.
+- [ ] TASK-AOC-002 [standard] [security] [~70 loc: below the range, security refactor] Change-name, task-id and commit-id rules live in `scripts/lib/spec_ids.py`; CLI, planning and release readers bind them, shapes unchanged; a table test pins which plan-commit reader takes a 7-, 41- or 64-digit commit; see design Decision 2. Tests: small (edge lengths, reader table); medium (planner, release suites). Check: `spec_ids_test.py`, `planner_integration_test.py`, `release_scope_test.py`.
 - [ ] TASK-AOC-003 [standard] [security] [~50 loc: below the range, security refactor] The Console readers bind the same rules, each accepting exactly what it accepts today; see design Decision 2. Tests: small (the reader table passes untouched; one refusal per reader); medium (ticket, release and API suites untouched). Check: `spec_ids_test.py`, `console_ticket_grants_test.py`, `console_ticket_compare_test.py`, `console_automation_test.py`, `console_api_plan_test.py`, `console-api.test.sh`.
 
 ## 3. The token-usage verb has a module of its own
