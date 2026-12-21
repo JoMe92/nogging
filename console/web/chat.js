@@ -49,7 +49,7 @@ export { PENDING_MARK_MS };
 const READER_SCROLL_MS = 1000;
 
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null, loadMessage = null, clock = {}, canReply = false, later = (fn, ms) => globalThis.setTimeout(fn, ms) }) {
+  loadPage = null, loadLatest = null, loadMessage = null, clock = {}, canReply = false, later = (fn, ms) => globalThis.setTimeout(fn, ms) }) {
   let cursor = readCursor;
   let latest = null;
   let loaded = false;
@@ -130,7 +130,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   const latestText = el('span', { class: 'chat-jump-text', 'aria-hidden': 'true' }, '\u2193');
   const jumpLatest = button({ label: latestText, variant: 'quiet', disabled: true,
     class: 'chat-jump-latest', 'aria-label': msg('chat.jumpLatest'), title: msg('chat.jumpLatest'), hidden: true,
-    on: { click: () => jump('latest') } });
+    on: { click: () => { void jumpLatestRead(); } } });
   const jumps = el('nav', { class: 'chat-jumps', 'aria-label': msg('chat.jumpLabel') }, jumpStart, jumpStatus);
   pane.appendChild(list);
   const paneWrap = el('div', { class: 'chat-pane-wrap' }, pane, jumpLatest);
@@ -222,6 +222,35 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (where === 'latest') pinned = true;
     if (where === 'latest' && reached) readSeen();
     syncLatest();
+  }
+
+  /** TASK-HS5-001: with the newest message outside the loaded ones, re-read the bounded latest
+   * snapshot first; the read cursor never moves for it. A failed read keeps what is loaded. */
+  function jumpLatestRead() {
+    const newest = Math.max(latest?.cursor ?? 0, history.cursor ?? 0);
+    const last = history.messages.at(-1)?.cursor ?? 0;
+    if (!loadLatest || newest <= last) { jump('latest'); return Promise.resolve(true); }
+    if (paging) return Promise.resolve(false);
+    paging = true;
+    historyStatus.textContent = msg('chat.loadingOlder');
+    return (async () => {
+      try {
+        const data = await loadLatest();
+        if (!data || !Array.isArray(data.messages)) throw new Error('unexpected answer');
+        history.latest(data);
+        if (data.latest) latest = data.latest;
+        historyStatus.textContent = '';
+        return true;
+      } catch (error) {
+        historyStatus.textContent = msg('chat.historyError', { error: error?.message ?? String(error) });
+        return false;
+      } finally {
+        paging = false;
+        paint({ rebuild: true });
+        painted = shown();
+        if (historyStatus.textContent === '') jump('latest'); else syncLatest();
+      }
+    })();
   }
 
   /** TASK-CPY-002: the open position is the newest message on every width. */
@@ -548,7 +577,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     pane.removeEventListener?.('keydown', onPaneKeyDown);
     pane.removeEventListener?.('pointerdown', onPanePointerDown);
   }
-  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, resendAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.list().map((p) => ({ ...p })); }, recover, loadOlder, fillGap, markRead: advanceRead, dispose, get cursor() { return cursor; },
+  return { node, pane, jumps, readStatus, apply, showPending, settleAttempt, dropAttempt, resendAttempt, foreground, get pinned() { return pinned; }, get pending() { return pendings.list().map((p) => ({ ...p })); }, recover, loadOlder, fillGap, jumpLatest: jumpLatestRead, markRead: advanceRead, dispose, get cursor() { return cursor; },
     get requestCursor() { return history.cursor ?? cursor ?? 0; }, get messages() { return history.messages; },
     get older() { return history.older; }, get gaps() { return history.gaps; } };
 }

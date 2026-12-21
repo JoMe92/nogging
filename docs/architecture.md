@@ -100,8 +100,9 @@ only when its command runs, so every other command compiles less:
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
 the host diagnostics only the doctor runs) and `scripts/lib/ticket_cli.py`
 (`ticket`: its board, plan and release verbs, with the one live-Lead rule and
-the Lead launch and kickoff that release, rework and settings share; `answer`,
-`intervene` and `chat-send` stay in `scripts/nogg`) and `scripts/lib/api_cli.py`
+the Lead launch and kickoff that release, rework and settings share),
+`scripts/lib/console_send_cli.py` (`ticket chat-send`, `answer` and `intervene`,
+and the Planner and Lead image copies) and `scripts/lib/api_cli.py`
 (`api`: its verb dispatcher and the reads only it reaches; the caller facts,
 evidence, roadmap, ticket and planner set-up, the version data and the one
 session classifier of the ticket, attention and health reads stay in

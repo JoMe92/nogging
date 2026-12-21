@@ -1,0 +1,21 @@
+# Console delivery verbs: one pinned contract, no dead cache, a module of their own
+
+## Why
+
+The fifty-fourth architecture review looked for provable weaknesses in the Console chat read and send paths and in the files they live in. It found three, each backed by code read on 2026-12-21 from develop `d145a2fc`. Earlier rounds (`architecture-improvements-19` to `-53`) split the chat hub's page code and unified single rules inside the JavaScript side; none looked across the two languages, and none touched the three verbs that deliver an owner's words to an agent.
+
+- **The chat-send contract is written twice and nothing compares the two.** The limits and shapes a message must meet are declared in Python (`scripts/lib/console_chat_send.py:36-47`: `TEXT_MAX_BYTES = 4096`, `IMAGE_MAX_BYTES`, `IMAGES_PER_MESSAGE`, `CONVERSATION`, `KEY`, `IMAGE_ID`, `IMAGE_LINE`, and the command-prefix rule at `:158`) and again in JavaScript (`console/web/chat-text-rules.js:12-14`, `console/server/chat-images.js:35-40`, `console/server/chat-send.js:46`, `console/server/action-body.js:16`, `console/web/chat-markdown.js:292`). The server checks first and `nogg ticket chat-send` checks again, so a drift between the two never shows as an error: the page offers a message that the second check refuses, or the second check accepts a shape the first would never pass. The two spellings of the command prefix already differ: JavaScript `\s` also matches U+FEFF, Python `str.lstrip` also strips U+001C to U+001F and U+0085. Today both sides refuse hidden characters first, so the difference cannot reach an agent, but nothing says so. The hidden-character rule has a shared fixture test (`console/test/hidden-chars.test.js:24`); the send contract has none (`console/test/chat-text-rules.test.js` compares only JavaScript with JavaScript).
+- **`scripts/lib/dashboard_cache.py` is 190 lines of code nothing runs.** The retired dashboard's refresher (`Cell`, `Published`, `Refresher`, `digest_of`, `iso`, the interval table) has no caller anywhere and no test. Of the module only `SourceError` and `Absent` are used (`scripts/lib/console_api_insights.py:254`, `console_api_insights_sources.py:95,110,112`, `console_api_work_record.py:222-224` through `scripts/lib/api_cli.py:303`). The module ships in the package (`package.json:134`, `bin/lib/manifest.js:102`) and a reader looking for how the Console caches data reads a refresher that does not run.
+- **The three delivery verbs sit inside an 18,044-line file.** `scripts/nogg` was touched by 391 commits since 2026-12-01. `console_ticket_answer` (`:7922`), `console_ticket_intervene` (`:7998`) and `console_ticket_chat_send` (`:8112`) with the two image-copy helpers (`:8199`, `:8211`) are about 290 lines that decide whether and how an owner's text reaches an agent. `console_ticket_intervene` and `console_ticket_chat_send` each carry their own local `Attempt` class (`:8043`, `:8156`) and the same refuse-or-record-unknown handling around `_send_serialized`. `scripts/lib/ticket_cli.py:7-9` names them as the verbs that "stay in `scripts/nogg`". The architecture already moves such verbs behind a host object (`worktree_cli`, `ticket_cli`, `api_cli`), which keeps every test's replacement working.
+
+## What changes
+
+1. A shared fixture of the send contract that one Python test and one JavaScript test both read, so a limit or a shape that differs between the languages fails a test.
+2. `dashboard_cache.py` keeps only what is used and gains a small test of it.
+3. The chat-send verb and the image-copy helpers, then the answer and intervene verbs, move into `scripts/lib/console_send_cli.py` behind the existing host object. `scripts/nogg` keeps thin delegates under the same names.
+
+Every refusal code, status, message, receipt, audit line and exit code stays exactly as it is.
+
+## Non-goals
+
+No change to a limit, a rule or a message of the send contract (the fixture records today's values). No merging of the two `Attempt` classes: they write different receipts, and unifying them would change behaviour. No new feature, no change to dispatch, loops or session wake, to the Researcher role, to voice, to routing, to authorization or to grants. The 32-hex opaque id copies on the server and the Python chat read modules stay as they are.

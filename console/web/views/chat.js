@@ -480,6 +480,12 @@ function renderConversation(container, name) {
             if (page.error) throw new Error(page.error);
             return page.data;
           },
+          // TASK-HS5-001: "Zur neuesten Nachricht" re-reads the bounded latest snapshot after deep paging.
+          loadLatest: async () => {
+            const latest = await getJson(chatReadPath(name));
+            if (latest.error) throw new Error(latest.error);
+            return latest.data;
+          },
           loadMessage: async (cursor) => {
             const one = await getJson(chatMessagePath(name, cursor));
             if (one.error) throw new Error(one.error);
