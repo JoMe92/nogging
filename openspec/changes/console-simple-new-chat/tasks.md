@@ -67,7 +67,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
   Drop on a Board card is one inline step, a required reason field and one button, replacing the prompt and the confirmation; the reason is still written with the move to closed.
   Tests: small (red-first: reason then one `ticket.move` to closed, no prompt or confirm call; empty reason disables and posts nothing).
   Check: `console/test/ticket-board.test.js`, `console/test/ds-board-ticket.test.js`.
-- [ ] TASK-SNC-012 [routine] [~90 loc: PO-sized slice below the range] Rejecting a ticket asks no destination.
+- [x] TASK-SNC-012 [routine] [~90 loc: PO-sized slice below the range] Rejecting a ticket asks no destination.
   The ticket's reject form holds the note and one button with no destination choice; after the reject the page offers "Zurück an den Planer" and "Zurück an die Leads", each keeping its own confirmation.
   Tests: small (reject posts first and alone; the two send-backs appear and still ask; the old radio is gone).
   Check: `console/test/ticket-rework.test.js`, `console/test/ds-board-ticket.test.js`.
