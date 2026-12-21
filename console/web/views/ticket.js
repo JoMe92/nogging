@@ -505,9 +505,14 @@ export function nextStepCard(ticket, { onHandToPlanner = null, onRelease = null,
   // At plan review the plan is what the owner decides on, so the card links to the reader.
   const planned = ticket.stage === 'plan-review' ? planPanel(ticket) : null;
   const readPlan = planned?.change && planned.onDevelop ? planHref(planned.change) : null;
+  // In review the result is what the owner decides on: the card links to the first Bead with a pull request.
+  const withPr = ticket.stage === 'review' ? resultsPanel(ticket).rows.find((row) => row.pr) : null;
+  const readChanges = withPr ? changesHref(ticket.id, withPr.beadId) : null;
   if (step.primary && controls[step.primary.id]) {
     box.append(el('p', { class: 'ds-actions next-card-actions' }, controls[step.primary.id](),
       readPlan ? [' ', el('a', { class: 'next-card-link plan-read-link', href: readPlan }, message('plan.read'))] : null,
+      readChanges ? [' ', el('a', { class: 'next-card-link changes-read-link', href: readChanges, 'data-changes-link': '' },
+        message('changes.read'))] : null,
       step.primary.id === 'accept' && reviewPanel(ticket).reject
         ? [' ', sectionLink('ticket-review', message('next.rejectBelow'))] : null));
   } else if (agents) {
