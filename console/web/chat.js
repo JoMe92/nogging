@@ -532,6 +532,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       const open = history.gaps.filter((gap) => gap.before > (cursor ?? 0));
       if (!open.length) return true;
       if (!(await readPage(open[0]))) return false;
+      // TASK-HS6-006: at the retention bound the rest stays a gap ("Load missing messages").
+      if (history.messages.length >= history.max) break;
     }
     return !history.gaps.some((gap) => gap.before > (cursor ?? 0));
   }
