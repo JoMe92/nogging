@@ -5212,3 +5212,83 @@ test('TASK-HS6-006: the bound drops the oldest messages into a gap that holds th
   assert.equal(history.older, 40);
   assert.equal(history.readLimit(45), Infinity, 'a reader past the dropped range is not held');
 });
+
+// --- TASK-HS6-007: a read keeps the top visible message at its offset ------------------------------
+
+/** The first message the fake layout shows in the pane and its offset from the pane's top. */
+function topVisible(panel) {
+  for (const item of panel.pane.children[0].children) {
+    if (item.getAttribute('data-message-cursor') === null) continue;
+    const r = item.getBoundingClientRect();
+    if (r.bottom > 1) return { at: Number(item.getAttribute('data-message-cursor')), offset: r.top };
+  }
+  return null;
+}
+
+test('TASK-HS6-007: an older read with a live message arriving meanwhile keeps the top visible message at its offset', async () => {
+  const source = fakeTranscript(300);
+  let release;
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: (before) => new Promise((resolve) => { release = () => resolve(source.page(before)); }) });
+  panel.apply(source.snapshot());
+  const restore = cpxLayout(panel);
+  try {
+    readerScroll(panel.pane, 1530);
+    const anchor = topVisible(panel);
+    const older = panel.loadOlder();
+    source.add(1);
+    panel.apply(source.events(panel.requestCursor));
+    release();
+    await older;
+    assert.equal(panel.pinned, false);
+    assert.deepEqual(topVisible(panel), anchor);
+  } finally { restore(); }
+});
+
+test('TASK-HS6-007: a gap read above the reader keeps the top visible message at its offset', async () => {
+  const source = fakeTranscript(3000);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 20; i += 1) await panel.loadOlder();
+  source.add(3);
+  panel.apply(source.events(panel.requestCursor));
+  const restore = cpxLayout(panel);
+  try {
+    readerScroll(panel.pane, panel.pane.scrollHeight - 400 - 230);
+    const anchor = topVisible(panel);
+    assert.equal(await panel.fillGap(panel.gaps[0]), true);
+    assert.deepEqual(topVisible(panel), anchor);
+  } finally { restore(); }
+});
+
+test('TASK-HS6-007: past 1000 held messages an older read keeps the top visible message at its offset', async () => {
+  const source = fakeTranscript(3000);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 18; i += 1) await panel.loadOlder();
+  const restore = cpxLayout(panel);
+  try {
+    readerScroll(panel.pane, 5050);
+    const anchor = topVisible(panel);
+    assert.equal(await panel.loadOlder(), true);
+    assert.equal(await panel.loadOlder(), true);
+    assert.ok(panel.messages.length <= 1000);
+    assert.deepEqual(topVisible(panel), anchor);
+  } finally { restore(); }
+});
+
+test('TASK-HS6-007: a pinned reader stays pinned at the end through an older read', async () => {
+  const source = fakeTranscript(300);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const restore = cpxLayout(panel);
+  try {
+    panel.pane.scrollTop = panel.pane.scrollHeight - 400;
+    assert.equal(await panel.loadOlder(), true);
+    assert.equal(panel.pinned, true);
+    assert.equal(panel.pane.scrollTop, panel.pane.scrollHeight - 400);
+  } finally { restore(); }
+});

@@ -26,7 +26,7 @@
 
 ## 7. The reading position holds
 
-- [ ] TASK-HS6-007 [standard] [~100 loc: PO-sized slice below the range] A gap, older or latest read keeps the top visible message at its offset (not the distance from the bottom), also past 1000 held messages and with a live message arriving meanwhile; pinned stays pinned; `docs/console.md` says so. Tests: small (three red-first cases with the fake DOM; pinned reader). Check: `console/test/chat.test.js`, `console/test/chat-pinned.test.js`.
+- [x] TASK-HS6-007 [standard] [~100 loc: PO-sized slice below the range] A gap, older or latest read keeps the top visible message at its offset (not the distance from the bottom), also past 1000 held messages and with a live message arriving meanwhile; pinned stays pinned; `docs/console.md` says so. Tests: small (three red-first cases with the fake DOM; pinned reader). Check: `console/test/chat.test.js`, `console/test/chat-pinned.test.js`.
 
 ## 8. "neu" and the open conversation agree
 
