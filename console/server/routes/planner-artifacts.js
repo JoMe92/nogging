@@ -1,5 +1,6 @@
 // Owner-authenticated versioned plan artifacts (console-product-workspace TASK-NCW-017).
 // Every write is CSRF protected and names the current plan version.
+import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
@@ -16,14 +17,6 @@ export const artifactRoute = (pathname) => {
   return match ? { id: match[1], action: match[2] ?? null } : null;
 };
 
-function bodyOf(ctx) {
-  if (!ctx.body || ctx.body.length === 0) return {};
-  try {
-    const body = JSON.parse(ctx.body.toString('utf8'));
-    return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
-  } catch { return null; }
-}
-
 const METHODS = Object.freeze({ read: ['GET', 'HEAD'], write: ['POST'] });
 export default {
   name: 'planner-artifacts', auth: true, methods: ['GET', 'HEAD', 'POST'],
@@ -36,7 +29,7 @@ export default {
     if (post && !csrfMatches(secretsFor(ctx.deps)?.current() ?? null, ctx.session?.id, ctx.req.headers[CSRF_HEADER])) {
       return ctx.sendJson(403, { error: { code: 'csrf_required', message: 'a planner change needs this session\'s X-Nogg-Csrf token' } });
     }
-    const body = post ? bodyOf(ctx) : {};
+    const body = post ? optionalJsonObject(ctx.body) : {};
     if (body === null) return ctx.sendJson(400, { error: { code: 'bad_request', message: 'the body is not a JSON object' } });
     const now = ctx.deps.now ?? Date.now;
     try {

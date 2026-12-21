@@ -1,6 +1,5 @@
-// The JSON body rule shared by the Console's request parsers (chat send, dictation, consent,
-// action): a body is one JSON object, or the request is refused with the 400 `bad_request`
-// refusal. Every later check stays in its own parser. This module imports nothing.
+// Required and optional bodies share the same JSON object check. Each route owns
+// its later checks and the refusal it sends for an invalid optional body.
 
 /**
  * The 400 `bad_request` refusal.
@@ -18,12 +17,24 @@ export function bad(message) {
  * @param {string} noun e.g. "a message"
  */
 export function jsonObject(body, noun) {
-  let doc;
+  const doc = body && parseObject(body);
+  return doc ? { ok: true, doc } : bad(`${noun} takes a JSON object`);
+}
+
+/**
+ * Only a missing or zero-byte body defaults to an empty object. Whitespace
+ * is a supplied body and, like any invalid JSON, must not select defaults.
+ * @param {Buffer | null | undefined} body
+ */
+export function optionalJsonObject(body) {
+  return !body || body.length === 0 ? {} : parseObject(body);
+}
+
+function parseObject(body) {
   try {
-    doc = JSON.parse(body ? body.toString('utf8') : '');
+    const doc = JSON.parse(body.toString('utf8'));
+    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
   } catch {
-    return bad(`${noun} takes a JSON object`);
+    return null;
   }
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return bad(`${noun} takes a JSON object`);
-  return { ok: true, doc };
 }

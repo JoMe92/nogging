@@ -9,6 +9,7 @@
 // the old /api/v1/pi-search/<id>/<verb> address answers 403 owner_required and decides nothing. The requests themselves arrive on the private socket that
 // start() opens (server/pi-search.js) and live only in this process's memory.
 import { createApprovals, listenApprovals, livePiPlanner, ApprovalRefused } from '../pi-search.js';
+import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { identityOf } from './planner.js';
@@ -24,16 +25,6 @@ export function approvalsFor(deps) {
   if (typeof deps.stateDir !== 'string' || !deps.stateDir) return null;
   if (!stores.has(deps)) stores.set(deps, createApprovals());
   return stores.get(deps);
-}
-
-function bodyOf(ctx) {
-  if (!ctx.body || ctx.body.length === 0) return {};
-  try {
-    const doc = JSON.parse(ctx.body.toString('utf8'));
-    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
-  } catch {
-    return null;
-  }
 }
 
 export default {
@@ -88,7 +79,7 @@ export default {
       return refuse(503, 'pi_search_unavailable', 'the enrolled devices cannot be read');
     }
     if (found.ambiguous || !found.identity) return refuse(403, 'owner_required', 'only an enrolled device decides a search; enrol or pair this device first');
-    const body = bodyOf(ctx);
+    const body = optionalJsonObject(ctx.body);
     const allowed = verb === 'approve' ? ['query', 'session'] : [];
     if (!body || Object.keys(body).some((key) => !allowed.includes(key))) {
       return refuse(400, 'bad_request', 'this decision received an unexpected field');

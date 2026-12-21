@@ -2,6 +2,7 @@
 // The id is checked against the Bead id pattern before any process starts, and the pattern's
 // first character is never `-`, so an id can only ever be an id, never an option of `nogg api`.
 // Detail reads are capped in flight, so a browser cannot fan out processes.
+import { beadIdOfPath } from '../path-id.js';
 import { ERROR_TEXT } from '../tickets-source.js';
 
 /** The Bead id pattern of `nogg api` (scripts/lib/console_api_tickets.py BEAD_ID). */
@@ -15,15 +16,7 @@ let inFlight = 0;
 
 /** The id a path names when it is a well-formed Bead id, else null. */
 export function ticketIdOf(pathname) {
-  const found = PATH.exec(pathname);
-  if (!found) return null;
-  let id;
-  try {
-    id = decodeURIComponent(found[1]);
-  } catch {
-    return null;
-  }
-  return BEAD_ID.test(id) ? id : null;
+  return beadIdOfPath(pathname, PATH);
 }
 
 export default {

@@ -235,6 +235,7 @@ module.exports = {
     // and web/bead-id.js (the shared Bead id rule, TASK-AKH-001)
     // and web/orchestrator-model.js (the orchestrator's model entry and sheet, TASK-CIM-004)
     // and body-doc.js (the shared JSON body rule, TASK-AKD-001)
+    // and path-id.js (the shared Bead path reader, TASK-AIQ-001)
     // and chat-images.js with web/chat-image-prepare.js (the orchestrator chat images, TASK-CIM-002)
     // and web/chat-image-view.js (the PO's own sent images shown again, TASK-CAI-002)
     // need no own entry.

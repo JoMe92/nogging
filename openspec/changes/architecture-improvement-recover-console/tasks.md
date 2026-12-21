@@ -2,7 +2,7 @@
 
 ## 1. One body rule and one path-id rule in the Console
 
-- [ ] TASK-AIQ-001 [standard] [security] [~85 loc: below the range, security refactor] The six Console routes that read an optional JSON body share one rule in `console/server/body-doc.js`, and the three that read a Bead id from the path share one reader in `console/server/path-id.js`; each shape answers as today; see design Decision 1. Tests: small (a row per shape); medium (route suites). Check: `console/test/body-doc.test.js`, `console/test/tickets.test.js`, `console/test/pi-search.test.js`.
+- [x] TASK-AIQ-001 [standard] [security] [~85 loc: below the range, security refactor] The six Console routes that read an optional JSON body share one rule in `console/server/body-doc.js`, and the three that read a Bead id from the path share one reader in `console/server/path-id.js`; each shape answers as today; see design Decision 1. Tests: small (a row per shape); medium (route suites). Check: `console/test/body-doc.test.js`, `console/test/tickets.test.js`, `console/test/pi-search.test.js`.
 
 ## 2. The caller-authority decisions have small tests
 
