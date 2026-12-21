@@ -1,5 +1,7 @@
 """Check token usage delegates against the extracted CLI and the live launcher."""
 import argparse
+import contextlib
+import io
 import importlib.machinery
 import importlib.util
 from pathlib import Path
@@ -47,6 +49,59 @@ class RenderingTests(unittest.TestCase):
             with self.assertRaises(ModuleNotFoundError) as caught:
                 nogg.render_usage_report({})
             self.assertIs(caught.exception, error)
+
+
+class CommandTests(unittest.TestCase):
+    def compare(self, **options):
+        args = argparse.Namespace(**options)
+        results = []
+        for call in (nogg.token_usage_command, lambda a: cli.token_usage_command(nogg.WORKTREE_HOST, a)):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                try:
+                    result = call(args)
+                except (RuntimeError, SystemExit) as exc:
+                    result = (type(exc), str(exc))
+                results.append((result, out.getvalue()))
+        self.assertEqual(*results)
+        return results[0]
+
+    def test_read_timeouts_name_command_and_remedy(self):
+        rep = nogg.usage_report_module()
+        store = mock.Mock(database='usage-db')
+        error = rep.StoreTimeout('timed out', 7)
+        with mock.patch.object(nogg, 'collect_store', return_value=store), \
+             mock.patch.object(nogg, 'usage_query_timeout', return_value=7), \
+             mock.patch.object(rep, 'load_counts', side_effect=error) as counts, \
+             mock.patch.object(rep, 'load_facts', side_effect=error):
+            for verb in ('report', 'session', 'export', 'status'):
+                with self.subTest(verb=verb):
+                    (kind, message), output = self.compare(usage_command=verb, from_=None, to=None)
+                    self.assertIs(kind, RuntimeError)
+                    self.assertIn(f'token-usage {verb}: local Dolt query timed out after 7s reading usage-db', message)
+                    self.assertIn('raise token_usage_query_timeout_seconds in .nogging/config.json', message)
+                    self.assertEqual(output, '')
+            counts.assert_called_with(store, timeout=7)
+
+    def test_collection_missing_session(self):
+        with mock.patch.object(nogg, 'session_records', return_value=[]):
+            (kind, message), _ = self.compare(usage_command='collect', drain=False, session='missing')
+            self.assertIs(kind, RuntimeError)
+            self.assertIn('see `nogg session list`', message)
+
+    def test_sync_and_import_refused(self):
+        record = dict(name='lead', role='lead', profile='restricted')
+        with mock.patch.object(nogg, 'collect_store'), mock.patch.object(nogg, 'calling_session_record', return_value=record):
+            for verb in ('sync', 'import'):
+                (kind, message), _ = self.compare(usage_command=verb)
+                self.assertIs(kind, RuntimeError)
+                self.assertIn('remote sync is refused', message)
+
+    def test_failed_compaction_prints_json_and_exits_one(self):
+        with mock.patch.object(nogg, 'collect_store') as store:
+            store.return_value.compact.return_value = dict(state='failed', error='busy')
+            result, output = self.compare(usage_command='compact', json=True)
+            self.assertEqual(result, (SystemExit, '1'))
+            self.assertIn('nogg.token-usage.compact/v1', output)
 
 
 class AuthorityTests(unittest.TestCase):
