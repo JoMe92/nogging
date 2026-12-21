@@ -78,7 +78,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
   Mehr is one flat list with no title over a group of one link, the five-step guide behind a "Hilfe" row (still shown in the empty states), and the theme switch as a visible row; every destination Mehr links today stays linked.
   Tests: small (every earlier href present; guide closed by default and opened by Hilfe; theme row visible and switches).
   Check: `console/test/moved-views.test.js`, `console/test/shell.test.js`.
-- [ ] TASK-SNC-014 [routine] [~70 loc: PO-sized slice below the range] A live page has no manual Refresh.
+- [x] TASK-SNC-014 [routine] [~70 loc: PO-sized slice below the range] A live page has no manual Refresh.
   Agenten, Sitzung and Einstellungen show no manual Refresh beside a live or polled read; a failed read keeps "Erneut versuchen"; Pause on the session page stays.
   Tests: small (no Refresh control on the three pages; failed read offers retry and retries; Pause unchanged).
   Check: `console/test/session.test.js`, `console/test/settings-request.test.js`, `console/test/moved-views.test.js`.
