@@ -409,3 +409,8 @@
 .chat-start-refused { display: flex; flex-direction: column; gap: var(--space-2); }
 .chat-start-refused .chat-reply-row { justify-content: flex-end; gap: var(--space-2); }
 .chat-start-notice { margin: 0; }
+
+/* TASK-CS2-009: from 768 px the shell has the "+" and the way back; the chat header does not repeat them. */
+@media (min-width: 768px) {
+  .chat-view .chat-header > .chat-back, .chat-view .chat-header > .chat-capture { display: none; }
+}

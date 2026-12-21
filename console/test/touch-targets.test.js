@@ -281,3 +281,14 @@ test('TASK-HS6-009: inline code and table cells wrap, and the unread mark sits o
   assert.equal(at('.chat-message.is-unread > .chat-unread-dot', 'display'), 'block', 'every unread row, grouped too');
   assert.equal(at('.chat-message.is-unread .chat-message-meta::before', 'content'), undefined, 'no byline-only mark is left');
 });
+
+test('TASK-CS2-009: at 768 px and wider the chat header hides its "+" and back control; a phone keeps them', () => {
+  for (const width of [768, 1280]) {
+    const at = rulesAt(width, ...SHARED, 'css/shell.css', 'views/chat.css');
+    assert.equal(at('.chat-view .chat-header > .chat-back', 'display'), 'none', `no back control at ${width}`);
+    assert.equal(at('.chat-view .chat-header > .chat-capture', 'display'), 'none', `no "+" at ${width}`);
+  }
+  const phone = rulesAt(767, ...SHARED, 'css/shell.css', 'views/chat.css');
+  assert.equal(phone('.chat-view .chat-header > .chat-back', 'display'), undefined, 'the phone keeps the back control');
+  assert.equal(phone('.chat-view .chat-header > .chat-capture', 'display'), undefined, 'the phone keeps the "+"');
+});

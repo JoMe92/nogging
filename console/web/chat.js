@@ -110,6 +110,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   // TASK-CPY-002: the reader's own state. True after an open, a return, a jump to the latest and a
   // scroll by the reader that ends at the newest message; false after the reader's scroll ends above.
   let pinned = true;
+  // A failed automatic read waits for the reader's button; it is never retried by scrolling.
+  let olderFailed = false;
   let readerAt = -Infinity;
   const readerScrolling = () => Date.now() - readerAt < READER_SCROLL_MS;
   const history = createChatHistory({ safeText: safeChatText });
@@ -171,10 +173,10 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     return reached;
   }
 
-  /** Phone: advance the cursor to what has been seen (advanceRead also stops at an open gap). */
+  /** Advance the cursor to what has been seen at every width (TASK-CS2-009; advanceRead also stops at an open gap). */
   function readSeen() {
     markSeen();
-    if (isPhone()) advanceRead(seenThrough());
+    advanceRead(seenThrough());
   }
 
   /** Unread messages not yet seen that lie below the visible area. */
@@ -328,8 +330,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     };
     const top = firstShown();
     if (top) add(`first:${top.cursor}:${firstOpen}`, () => firstNode(top, identity.agent, clock, firstOpen, toggleFirst));
+    // TASK-CS2-009: older pages load by scrolling; the button shows only after a failed automatic load.
     if (history.older !== null) {
-      add('older:' + paging, () => el('li', { class: 'chat-history-older' }, pageButton(msg('chat.loadOlder'), () => loadOlder())));
+      if (olderFailed) add('older:' + paging, () => el('li', { class: 'chat-history-older' }, pageButton(msg('chat.loadOlder'), () => loadOlder())));
     } else if (messages.length) {
       add('start', () => el('li', { class: 'chat-history-start' }, msg('chat.historyStart')));
     }
@@ -550,8 +553,6 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
 
   /** The button (pointer or keyboard) reads the next older page, also after a failed read. */
   const loadOlder = () => { olderFailed = false; return readPage(null); };
-  // A failed automatic read waits for the reader's button; it is never retried by scrolling.
-  let olderFailed = false;
   let lastTop = pane.scrollTop ?? 0;
   /** The reader's own upward scroll within one pane height of the top reads one older page. */
   const olderOnScroll = () => {
