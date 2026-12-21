@@ -375,6 +375,8 @@ test('walk: a double tap on Senden reaches the route with one key and starts one
   assert.equal(where.calls.length, 0);
   const posts = [];
   let n = 0;
+  const kept = new Map();
+  const memory = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
   const sheet = createQuickCapture({
     api: { owner: async () => ({ ok: true, body: { enrolled: true } }) },
     run: async ({ path, fields, key, confirm }) => {
@@ -386,7 +388,7 @@ test('walk: a double tap on Senden reaches the route with one key and starts one
     capabilities: async () => [{ agent: 'claude', error: null }],
     routing: async () => [{ agent: 'claude' }],
     randomUUID: () => `7b1c2d3e-4f50-4a6b-8c7d-${String(++n).padStart(12, '0')}`,
-    go: () => {}, focus: () => {}, onRoute: () => {},
+    go: () => {}, focus: () => {}, onRoute: () => {}, storage: () => memory,
   });
   await sheet.open();
   const area = find(sheet.node, (node) => node.tag === 'textarea');
@@ -395,6 +397,7 @@ test('walk: a double tap on Senden reaches the route with one key and starts one
   const send = find(sheet.node, (node) => hasClass(node, 'capture-send'));
   const tap = async () => { for (const listener of send.listeners.click ?? []) await listener({ target: send }); };
   await Promise.all([tap(), tap()]);
+  await Promise.all(sheet.starts.list().map((e) => sheet.starts.wait(e.key)));
   assert.equal(posts.length, 1);
   assert.equal(posts[0].status, 202);
   assert.equal(where.calls.length, 1, 'one session starts');
@@ -403,4 +406,46 @@ test('walk: a double tap on Senden reaches the route with one key and starts one
   const again = await b.post(START, startBody({ idempotency_key: '7b1c2d3e-4f50-4a6b-8c7d-000000000001' }));
   if (again.body.action?.id) await settle(b, again.body.action.id);
   assert.equal(where.calls.length, 1, 'the repeated key starts no second session');
+});
+
+// TASK-SNC-006 (console-simple-new-chat Decision 4): a start that takes seconds through the real route
+// and a stub nogg. The starting conversation shows the owner's bubble at once, then replaces its address
+// by the real conversation when the start returns.
+test('walk: a slow start shows the starting conversation, then replaces it by the real one', async () => {
+  const { createChatStarts } = await import('../web/chat-starts.js');
+  const { renderStartingConversation } = await import('../web/chat-start-view.js');
+  const { FakeNode, textOf } = await import('./helpers/fake-dom.js');
+  const where = await startConsole();
+  let release;
+  where.control.hold = new Promise((resolve) => { release = resolve; });
+  const timer = setTimeout(() => release(), 1500);
+  cleanups.push(() => clearTimeout(timer));
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const kept = new Map();
+  const memory = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, String(v)), removeItem: (k) => kept.delete(k) };
+  const starts = createChatStarts({ storage: () => memory, randomUUID: () => KEY2,
+    run: async ({ path, fields, key }) => {
+      const posted = await b.post(path, { ...fields, idempotency_key: key });
+      for (let i = 0; i < 400; i += 1) {
+        const polled = await b.get(`/api/v1/actions/${posted.body.action.id}`);
+        if (polled.body.action.state !== 'running') return polled.body.action;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error('the action did not settle');
+    } });
+  const began = Date.now();
+  const pending = starts.submit({ agent: 'claude', tier: 'standard', text: `Neue Idee ${SENTINEL}` });
+  const container = new FakeNode('main');
+  const went = [];
+  renderStartingConversation(container, pending.key, { starts, replace: (hash) => went.push(hash) });
+  assert.match(textOf(container), /Wird gesendet/);
+  assert.match(textOf(container), /Der Chat wird gestartet/);
+  const ended = await pending;
+  assert.ok(Date.now() - began >= 1000, 'the start took seconds');
+  assert.deepEqual([ended.state, ended.result.session], ['done', SESSION]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(went, [`#/chat/${SESSION}`]);
+  assert.equal(where.calls.length, 1, 'one session started');
+  assert.equal(JSON.parse(kept.get('nogging-console-chat-starts:v1'))[0].text, '', 'the text is dropped from the start once delivered');
 });
