@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small tests for the shared operator-terminal proof and secret mode check."""
+"""Small tests for the shared operator-terminal proof."""
 from __future__ import annotations
 
 import tempfile
@@ -88,17 +88,6 @@ class OperatorTerminal(unittest.TestCase):
             proc.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.scope\n")
             self.assertIsNotNone(terminal.read_login_cgroup(proc, systemd))
 
-    def test_the_secret_mode_check_accepts_0600_and_names_0644(self):
-        with tempfile.TemporaryDirectory() as temp:
-            secret = Path(temp) / "secret"
-            secret.write_text("secret")
-            secret.chmod(0o600)
-            self.assertIsNone(terminal.mode_problem(secret))
-            secret.chmod(0o644)
-            problem = terminal.mode_problem(secret)
-            self.assertIn("0644", problem)
-            self.assertIn("0600", problem)
-
     def test_a_cgroup_v1_host_reads_the_systemd_line(self):
         v1 = "12:cpu,cpuacct:/user.slice\n1:name=systemd:/user.slice/user-1000.slice/session-c2.scope\n0::/\n"
         self.assertIsNone(self.refusal(cgroup=lambda: v1))
@@ -108,22 +97,6 @@ class OperatorTerminal(unittest.TestCase):
         self.assertFalse(terminal.login_scope("/user.slice/session-3.scope/app.slice/x.scope"))
         self.assertFalse(terminal.login_scope("/user.slice/xsession-3.scope"))
         self.assertTrue(terminal.login_scope("/user.slice/user-1000.slice/session-3.scope/"))
-
-    def test_the_message_names_the_way_forward(self):
-        message = terminal.terminal_refusal_message("10.0.0.5", "stdin is not a terminal")
-        for part in ("refusing --bind 10.0.0.5 outside an operator terminal", "stdin is not a terminal",
-                     "nogg dashboard service enable", "ssh -t"):
-            self.assertIn(part, message)
-
-    def test_mode_problem_is_silent_when_unused_or_safe(self):
-        with tempfile.TemporaryDirectory() as temp:
-            secret = Path(temp) / "secret"
-            self.assertIsNone(terminal.mode_problem(secret))
-            secret.write_text("secret")
-            secret.chmod(0o600)
-            self.assertIsNone(terminal.mode_problem(secret))
-            secret.chmod(0o640)
-            self.assertIn("0640", terminal.mode_problem(secret))
 
 
 class HostFacts(unittest.TestCase):

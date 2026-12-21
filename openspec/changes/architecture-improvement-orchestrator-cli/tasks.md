@@ -2,7 +2,7 @@
 
 ## 1. Dead code is gone
 
-- [ ] TASK-AOC-001 [routine] [~25 loc: deleted dead code, below the range] The unused operator-terminal refusal text and secret mode check, with their three tests, and the unused Console route file are removed; every command and route behaves as before; see design Decision 1. Tests: small (the operator-terminal proof, login scope and cgroup reader keep their tests); medium (Console server suite untouched). Check: `operator_terminal_test.py`, `dashboard.test.sh`, `server.test.js`, `web.test.js`.
+- [x] TASK-AOC-001 [routine] [~25 loc: deleted dead code, below the range] The unused operator-terminal refusal text and secret mode check, with their three tests, and the unused Console route file are removed; every command and route behaves as before; see design Decision 1. Tests: small (the operator-terminal proof, login scope and cgroup reader keep their tests); medium (Console server suite untouched). Check: `operator_terminal_test.py`, `dashboard.test.sh`, `server.test.js`, `web.test.js`.
 
 ## 2. One set of id rules
 
