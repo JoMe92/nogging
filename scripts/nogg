@@ -2260,15 +2260,17 @@ def _bead_cli():
 
 def bead_context_cmd(args):
     """`nogg bead context <id>` and `--hook claude|codex|pi` (bead_cli). The hook prints one line
-    and exits zero even when bead_cli.py is missing."""
+    and exits zero even when bead_cli.py is missing or present but fails to import."""
     try:
         module = _bead_cli()
-    except RuntimeError:
+    except Exception as exc:
         if not args.hook:
             raise
         if not os.environ.get("NOGG_SESSION_NAME"):
             return
-        line = ("Nogging task brief unavailable: scripts/lib/bead_cli.py is not installed beside scripts/nogg; "
+        reason = ("is not installed beside scripts/nogg" if isinstance(exc, RuntimeError)
+                  else f"failed to load ({type(exc).__name__})")
+        line = (f"Nogging task brief unavailable: scripts/lib/bead_cli.py {reason}; "
                 "the session goes on without it")
         print(line if args.hook == "pi" else json.dumps(
             {**({"continue": True} if args.hook == "codex" else {}),

@@ -147,6 +147,19 @@ class BeadCliDelegateTest(unittest.TestCase):
                 self.assertEqual(payload["hookSpecificOutput"]["hookEventName"], "SessionStart")
                 self.assertEqual(payload.get("continue"), True if runtime == "codex" else None)
 
+    def test_broken_module_hook_stays_fail_open_but_verbs_raise(self):
+        for error in (SyntaxError("bad"), ImportError("x", name="other"),
+                      ModuleNotFoundError(name="other")):
+            with mock.patch.object(self.nogg, "_lib_import", side_effect=error):
+                out = io.StringIO()
+                with mock.patch.dict(os.environ, {"NOGG_SESSION_NAME": "sf-lead-x"}), \
+                     mock.patch.object(sys, "stdout", out):
+                    self.assertIsNone(self.nogg.bead_context_cmd(self.context_args(hook="pi")))
+                self.assertEqual(out.getvalue().count("\n"), 1)
+                self.assertIn("failed to load", out.getvalue())
+                with self.assertRaises(type(error)):
+                    self.nogg.bead_context_cmd(self.context_args(bead_id="SPEC-abc"))
+
     def test_missing_module_hook_outside_a_session_prints_nothing(self):
         out = io.StringIO()
         with self.missing(), mock.patch.dict(os.environ, {"NOGG_SESSION_NAME": ""}), \
