@@ -66,13 +66,39 @@ class BeadCliDelegateTest(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first[:2], ("exit", 2))
 
+    def checks_args(self, bead_id, json_out=False):
+        return argparse.Namespace(bead_command="checks", bead_id=bead_id, json=json_out)
+
+    def test_checks_bad_id_is_refused_alike(self):
+        args = self.checks_args("not a bead!")
+        first, second = self.both(lambda: self.nogg.bead_checks_cmd(args),
+                                  lambda: cli.bead_checks_cmd(self.nogg.WORKTREE_HOST, args))
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], "error")
+
+    def test_checks_delegates_reach_the_module(self):
+        self.assertIs(self.nogg.bead_checks_module(), cli.bead_checks_module(self.nogg.WORKTREE_HOST))
+        self.assertEqual(self.nogg.bead_checks_acceptance(None), (None, None))
+        self.assertEqual(self.nogg.bead_checks_holders("SPEC-abc", [("p", {"bead_id": "SPEC-abc", "name": "s"})]),
+                         cli.bead_checks_holders(self.nogg.WORKTREE_HOST, "SPEC-abc", [("p", {"bead_id": "SPEC-abc", "name": "s"})]))
+
+    def test_checks_beads_unreachable_exits_3_alike(self):
+        args = self.checks_args("SPEC-abc", json_out=True)
+        with mock.patch.object(self.nogg, "bead_context_show", return_value=(None, "bd down")), \
+             mock.patch.object(cli, "bead_checks_tokens", return_value=(None, "not read")):
+            first, second = self.both(lambda: self.nogg.bead_checks_cmd(args),
+                                      lambda: cli.bead_checks_cmd(self.nogg.WORKTREE_HOST, args))
+        self.assertEqual(first[:2], ("exit", 3))
+        self.assertEqual(second[:2], ("exit", 3))
+
     def missing(self):
         return mock.patch.object(self.nogg, "_lib_import", side_effect=ModuleNotFoundError(name="bead_cli"))
 
     def test_missing_module_fails_context_and_writes_naming_it(self):
         with self.missing():
             for call in (lambda: self.nogg.bead_context_cmd(self.context_args(bead_id="SPEC-abc")),
-                         lambda: self.nogg.bead_write_cmd(self.write_args("SPEC-abc"))):
+                         lambda: self.nogg.bead_write_cmd(self.write_args("SPEC-abc")),
+                         lambda: self.nogg.bead_checks_cmd(self.checks_args("SPEC-abc"))):
                 with self.assertRaises(RuntimeError) as caught:
                     call()
                 self.assertIn("scripts/lib/bead_cli.py is not installed", str(caught.exception))
