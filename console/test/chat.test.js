@@ -56,7 +56,7 @@ test('root Chat shows a safe empty selection when no recorded orchestrator conve
     view.render(container, { default: '1' });
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(textOf(container), /Kein aufgezeichnetes Gespräch verfügbar/);
-    assert.match(textOf(container), /startet keine Sitzung/);
+    assert.doesNotMatch(textOf(container), /startet keine Sitzung/, 'TASK-CS2-008: the landing no longer says so');
     assert.equal(calls[0], '/api/v1/sessions');
     assert.deepEqual(calls.slice(1).sort(), ['/api/v1/planner/drafts', '/api/v1/tickets'],
       'empty selection only reads what the guide needs: it does not call chat or start an agent');
@@ -104,7 +104,7 @@ test('root Chat reports a session-list failure without probing guessed conversat
     view.render(container, { default: '1' });
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(textOf(container), /Sitzungsliste konnte nicht gelesen werden/);
-    assert.match(textOf(container), /startet keine Sitzung/);
+    assert.doesNotMatch(textOf(container), /startet keine Sitzung/, 'TASK-CS2-008: the landing no longer says so');
     assert.deepEqual(calls, ['/api/v1/sessions']);
   } finally {
     view.leave();
@@ -633,7 +633,7 @@ test('TASK-CCU-009: access and read states stay distinct, each with its own safe
     assert.equal(buttons.length, chatRetryable(state) ? 1 : 0, `${state}: Retry only where safe`);
     if (buttons.length) { buttons[0].listeners.click[0](); assert.equal(retried, 1); }
     const links = findAll(node, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
-    assert.deepEqual(links, state === 'login' ? ['#/login'] : state === 'enroll' ? ['#/devices'] : []);
+    assert.deepEqual(links, state === 'login' ? ['#/login'] : state === 'enroll' ? ['#/devices'] : state === 'none' ? ['#/chat'] : []);
   }
 });
 
@@ -2195,7 +2195,8 @@ test('TASK-AIG-001: a poll with nothing new keeps the list; new messages and a m
 });
 
 test('TASK-AIG-001: Retry clears the failed read card, failures show one card, busy waits quietly', async () => {
-  const cards = (run) => findAll(run.container, hasCls('ds-state-error')).length;
+  // TASK-CS2-008: the one card of a failed first read is its state notice.
+  const cards = (run) => run.states().length;
   const statusText = (run) => textOf(findAll(run.container, hasCls('chat-status'))[0]);
   let n = 0;
   const run = await renderChat('nogg-orchestrator-x', (path) => {
@@ -5441,4 +5442,24 @@ test('TASK-SNC-005: a start of another tab is not shown', async () => {
   await switcher.ready;
   assert.ok(!sheetEntries(switcher.node).chats.some(([href]) => href === ''));
   assert.doesNotMatch(textOf(switcher.node), /Nur hier/);
+});
+
+// --- TASK-CS2-008: a failed first read shows one notice; a missing transcript links back to the list --
+test('TASK-CS2-008: a failed first read shows one notice, and a missing transcript offers the way back', async () => {
+  const broken = await renderChat('nogg-orchestrator-x', () => chatError(500, 'internal'));
+  try {
+    await broken.settle();
+    assert.deepEqual(broken.states(), ['unavailable']);
+    assert.equal(textOf(broken.container).split(message('chat.unavailable')).length - 1, 2, 'the notice title and the composer reason, no second card');
+    assert.equal(findAll(broken.container, (n) => n.attributes?.href === '#/chat' && hasCls('chat-state-list')(n)).length, 0);
+  } finally { broken.restore(); }
+  const missing = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
+  try {
+    await missing.settle();
+    assert.deepEqual(missing.states(), ['none']);
+    const back = findAll(missing.container, hasCls('chat-state-list'));
+    assert.equal(back.length, 1, 'one way back to the list');
+    assert.equal(back[0].getAttribute?.('href') ?? back[0].attributes?.href, '#/chat');
+    assert.doesNotMatch(textOf(missing.container), /startet keine Sitzung/);
+  } finally { missing.restore(); }
 });
