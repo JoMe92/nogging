@@ -145,3 +145,39 @@ def console_automation_inputs(h, api, signals, now_fn):
     quota = {entry.get("harness"): entry for entry in (usage.get("quota") or {}).get("harnesses") or []
              if isinstance(entry, dict)}
     return {"loops": loops, "tokens_today": today, "quota": quota}
+
+
+def console_session_classifier(h):
+    """The one session classifier of the ticket, attention and health reads: one backend query
+    per answer, not one per record, as `nogg api sessions` does; a failing query or record falls
+    back to the stored state, so one bad record never fails the read."""
+    live_names = []
+    def classify_api(rec):
+        try:
+            if not live_names:
+                live_names.append(h.tmux_sessions())
+            return h.classify_session_detail(rec, live_names[0])
+        except Exception:
+            return {"state": rec.get("state", "unknown"), "source": "record"}
+    return classify_api
+
+
+def console_ticket_plan_commit(h, change):
+    """The latest local `develop` commit that touched `openspec/changes/<change>`, or None."""
+    import console_api_tickets as tickets
+    if not isinstance(change, str) or not tickets.CHANGE_NAME.fullmatch(change):
+        return None
+    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+    try:
+        present = subprocess.run(["git", "-C", str(h.ORCHESTRATOR_HOME), "cat-file", "-t",
+                                  f"develop:openspec/changes/{change}/tasks.md"], env=env, capture_output=True,
+                                 timeout=30, stdin=subprocess.DEVNULL)
+        if present.returncode:
+            return None
+        done = subprocess.run(["git", "-C", str(h.ORCHESTRATOR_HOME), "log", "-1", "--format=%H", "develop", "--",
+                               f"openspec/changes/{change}"], env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    sha = (done.stdout or "").strip()
+    return sha if done.returncode == 0 and h._spec_ids().COMMIT_RANGE.fullmatch(sha) else None
