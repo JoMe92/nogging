@@ -69,7 +69,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   For a session that has a conversation the Sitzung page offers "Im Chat antworten" in place of its steer field and its confirmation; a session without a conversation keeps the steer field and its confirmation; Stop keeps its confirmation; "Planer-Entwurf anlegen" asks no dialog and its German fallbacks ("Wird gelesen …") come from the message table; Pause is unchanged.
   Tests: small (red-first: a chat-eligible session has the link and no field and no steer post; a session without a chat keeps field and confirmation; Stop still asks; draft button posts with no confirm call).
   Check: `console/test/session-intervention.test.js`, `console/test/session.test.js`, `console/test/moved-views.test.js`.
-- [ ] TASK-CS2-013 [standard] [security] [~80 loc: PO-sized slice below the range] A settings request asks confirmation only when a Lead starts.
+- [x] TASK-CS2-013 [standard] [security] [~80 loc: PO-sized slice below the range] A settings request asks confirmation only when a Lead starts.
   An Einstellungen request posts one `ticket.settings` with no browser dialog unless "Lead jetzt starten" is ticked, in which case the confirmation naming the cost is asked first; the checkbox label and the "alle Stufen" and profile words are German; the diagnostics row no longer repeats the reload button of the update banner.
   Tests: small (red-first: no confirm call with the box unticked and one post; ticked asks first and posts nothing before the answer; German labels; no reload button in diagnostics).
   Check: `console/test/settings-request.test.js`, `console/test/web-actions.test.js`, `console/test/messages.test.js`.

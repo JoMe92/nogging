@@ -143,7 +143,7 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
     modelField, otherField, effortField,
     el('fieldset', { class: 'ds-field ds-choices' },
       el('legend', { class: 'ds-label' }, message('settings.leadForm')),
-      el('label', { class: 'ds-choice' }, startLead, ' Start a Lead now (within the Lead cap)')),
+      el('label', { class: 'ds-choice' }, startLead, ' ', message('settings.startLead'))),
     preview,
     toolbar(message('settings.requestAria'), submit),
     status);
@@ -163,7 +163,7 @@ export function requestForm({ models, board, isClosed = () => false, onEnded = (
     let ended = networkError();
     try {
       ended = await runAction({ name: 'ticket.settings', fields: request.fields, key: keys.keyFor(request.fields),
-        title: confirmation.title, lines: confirmation.lines }, deps((action) => {
+        confirm: request.fields.start_lead === true, title: confirmation.title, lines: confirmation.lines }, deps((action) => {
         if (!isClosed() && action.state === 'running') say('info', message('settings.requestingKey', { key: confirmation.key }));
       }));
     } catch {
@@ -244,7 +244,7 @@ function capabilityCard(line) {
   return cardBox({ class: 'session-card capability-card' },
     el('div', { class: 'card-head' },
       chip({ kind: 'agent', value: harness.key, text: line.label }),
-      line.profile ? el('span', { class: 'card-facts' }, `${line.profile} profile`) : null),
+      line.profile ? el('span', { class: 'card-facts' }, message('settings.profileLabel', { profile: line.profile })) : null),
     line.error ? el('p', { class: 'card-facts' }, message('agents.answerFailed', { error: line.error })) : null,
     line.isolation ? el('p', { class: 'capability-isolation' }, line.isolation) : null,
     line.gaps.length
