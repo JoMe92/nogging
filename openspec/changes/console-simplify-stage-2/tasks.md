@@ -88,7 +88,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   After an enrolment or a pairing Geräte offers "Zurück" to the page the owner came from; enrolling is called "registrieren" everywhere and "Anmelden" means only the login, and the pairing hint names the page that has the button; with notifications off one "Benachrichtigungen einschalten" button subscribes to the owner's needs and the choice of topics shows only once on; on a device that is not enrolled the notifications row links Geräte; "Dieses Gerät" on Mehr is shown, not collapsed; the enrolment and pairing routes, codes and rate limits are untouched.
   Tests: small (red-first: back link after enrol and after pairing; one wording in the table; one subscribe request from the button; the unenrolled row links Geräte; Mehr shows the device rows with no disclosure).
   Check: `console/test/planner-owner.test.js`, `console/test/notifications.test.js`, `console/test/moved-views.test.js`, `console/test/messages.test.js`.
-- [ ] TASK-CS2-017 [standard] [~60 loc: PO-sized slice below the range] A new build loads itself when nothing can be lost.
+- [x] TASK-CS2-017 [standard] [~60 loc: PO-sized slice below the range] A new build loads itself when nothing can be lost.
   When a newer Console build is known, the tab is hidden and no draft, send or action is open, the page reloads by itself; otherwise the banner and its hold rule stay as they are.
   Tests: small (red-first: hidden and clean reloads once; a draft, a running send or a visible tab never reloads; the banner still works).
   Check: `console/test/build-refresh.test.js`.
