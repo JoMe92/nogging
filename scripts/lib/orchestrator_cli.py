@@ -564,7 +564,7 @@ def _orchestrator_model_set(host, choice, via):
     def facts_now(rec):
         exact = recovery.exact_resume_verified(selection) and (rec.get("control") or "native") != "happier"
         if exact:
-            exact = host.orchestrator_resume_decision(selection).action == "resume"
+            exact = orchestrator_resume_decision(host, selection).action == "resume"
         return module.SwitchFacts(
             live=True, control=rec.get("control") or selection.control, exact_resume=exact,
             unreconciled_stop=orchestrator_unreconciled_stop(host),
@@ -734,3 +734,104 @@ def orchestrator_record_conversation(host, selection, rec):
             return rec.get("codex_thread_id")
         return host.resolve_codex_thread_id(rec, merge=True)
     return rec.get("claude_session_id")
+
+
+def orchestrator_note_checkpoint(host, selection, rec):
+    """Record `rec`'s conversation in `selection`'s checkpoint, established once the
+    runtime has stored it. Every other checkpoint and the saved selection are kept; an
+    unusable state is left untouched. Returns the checkpoint now in the state."""
+    selection_mod, module = host.orchestrator_selection_module(), host.orchestrator_recovery_module()
+    path = host.orchestrator_state_path()
+    state, problem = selection_mod.read_state(path)
+    if problem:
+        print(f"WARN: {selection_mod.state_refusal(path, problem)}", file=sys.stderr)
+        return None
+    previous = module.checkpoint_of(state, selection)
+    usable = previous if not module.checkpoint_problem(previous, selection) else None
+    conversation = orchestrator_record_conversation(host, selection, rec)
+    if selection.control == "happier" and rec.get("name"):
+        try:                           # the attribution may just have written the remote ID
+            rec = json.loads((host.orchestrator_sessions_dir() / f"{rec['name']}.json").read_text())
+        except (OSError, ValueError):
+            pass
+    if not conversation and usable and usable.get("conversation_id"):
+        return previous               # nothing new: a resume keeps its recorded ID
+    workdir = rec.get("working_dir") or str(host.ORCHESTRATOR_HOME)
+    established = bool(conversation) and (
+        bool(usable and usable.get("established") and usable.get("conversation_id") == conversation)
+        or orchestrator_conversation(host, selection.agent, conversation, workdir).status == "present")
+    checkpoint = module.make_checkpoint(selection, conversation, established,
+                                        rec.get("name") or host.orchestrator_session_name(), workdir,
+                                        host.now(), usable, rec.get("happier_session_id"))
+    if usable and {k: v for k, v in usable.items() if k != "recorded_at"} == {
+            k: v for k, v in checkpoint.items() if k != "recorded_at"}:
+        return previous
+    if previous is not None and usable is None:
+        return previous               # a corrupt or foreign checkpoint is never overwritten
+    selection_mod.write_state(path, module.with_checkpoint(state, selection, checkpoint))
+    return checkpoint
+
+
+def orchestrator_migrate_checkpoint(host, selection, state):
+    """A state with no checkpoint for `selection` takes it from the singleton's prior
+    record when that record verifiably ran `selection` (the legacy Claude record
+    included); otherwise nothing is migrated. Returns the state to decide with."""
+    module = host.orchestrator_recovery_module()
+    if module.checkpoint_of(state, selection) is not None:
+        return state
+    rec_path = host.sessions_dir() / f"{host.orchestrator_session_name()}.json"
+    try:
+        rec = json.loads(rec_path.read_text())
+    except (OSError, ValueError):
+        return state
+    if (not isinstance(rec, dict) or rec.get("role") != "orchestrator"
+            or rec.get("working_dir") != str(host.ORCHESTRATOR_HOME)
+            or module.record_selection(rec, orchestrator_claude_verified(host, rec)) != selection
+            or not rec.get(module.CONVERSATION_KEY[selection.agent])):
+        return state
+    orchestrator_note_checkpoint(host, selection, rec)
+    return host.orchestrator_selection_module().read_state(host.orchestrator_state_path())[0]
+
+
+def orchestrator_resume_decision(host, selection):
+    """The cold start, exact resume or refusal of `selection`, from its own checkpoint."""
+    selection_mod, module = host.orchestrator_selection_module(), host.orchestrator_recovery_module()
+    path = host.orchestrator_state_path()
+    state, problem = selection_mod.read_state(path)
+    if problem:
+        raise RuntimeError(selection_mod.state_refusal(path, problem))
+    state = orchestrator_migrate_checkpoint(host, selection, state)
+    workdir = str(host.ORCHESTRATOR_HOME)
+    return module.resume_decision(
+        selection, module.checkpoint_of(state, selection),
+        lambda conversation: orchestrator_conversation(host, selection.agent, conversation, workdir), str(path))
+
+
+def orchestrator_adoption(host, selection):
+    """`(record path, record, verdict)` for the live singleton session and `selection`."""
+    module = host.orchestrator_recovery_module()
+    name = host.orchestrator_session_name()
+    rec_path = host.orchestrator_sessions_dir() / f"{name}.json"
+    try:
+        rec = json.loads(rec_path.read_text())
+    except (OSError, ValueError):
+        rec = None
+    state, _problem = host.orchestrator_selection_module().read_state(host.orchestrator_state_path())
+    pid = rec.get("session_pid") if isinstance(rec, dict) else None
+    observed = module.Observed(name, str(host.ORCHESTRATOR_HOME),
+                               host.process_start(pid) if type(pid) is int else None)
+    verdict = module.adoption(rec, selection, module.checkpoint_of(state, selection), observed,
+                              orchestrator_claude_verified(host, rec))
+    return rec_path, rec, verdict
+
+
+def _orchestrator_checkpoint_from(host, selection, rec_path):
+    """Keep `selection`'s checkpoint in step with its record; True once established.
+    A failure to read is no reason to stop supervising."""
+    try:
+        rec = json.loads(Path(rec_path).read_text())
+        checkpoint = orchestrator_note_checkpoint(host, selection, rec)
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
+        return False
+    return bool(checkpoint and checkpoint.get("established"))

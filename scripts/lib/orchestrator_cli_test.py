@@ -35,6 +35,41 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(nogg.orchestrator_claude_verified(rec),
                              cli.orchestrator_claude_verified(nogg.WORKTREE_HOST, rec))
 
+    def test_foreign_transcript_and_different_live_conversation_are_refused(self):
+        selection = sel.Selection('claude', 'native')
+        expected = '10000000-0000-4000-8000-000000000001'
+        other = '20000000-0000-4000-8000-000000000002'
+        host = nogg.WORKTREE_HOST
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(Path, 'home', return_value=Path(home)), \
+                mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home) / 'main'):
+            name = nogg.orchestrator_session_name()
+            rec = dict(role='orchestrator', name=name, agent='claude', control='native',
+                       working_dir=str(nogg.ORCHESTRATOR_HOME), claude_session_id=expected)
+            path = nogg.orchestrator_sessions_dir() / f'{name}.json'
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(rec))
+            transcript = cli.claude_transcript_path(rec['working_dir'], expected)
+            transcript.parent.mkdir(parents=True)
+            transcript.write_text('{}\n')
+            with mock.patch.object(nogg, 'sessions_dir', return_value=path.parent):
+                self.assertEqual(nogg.orchestrator_resume_decision(selection).action, 'resume')
+            self.assertTrue(nogg.orchestrator_adoption(selection)[2].ok)
+            saved = nogg.orchestrator_state_path().read_bytes()
+            foreign = cli.claude_transcript_path('/other', expected)
+            foreign.parent.mkdir(parents=True)
+            transcript.rename(foreign)
+            decision = cli.orchestrator_resume_decision(host, selection)
+            self.assertEqual(decision, nogg.orchestrator_resume_decision(selection))
+            self.assertEqual(decision.action, 'refuse')
+            self.assertIn('foreign', decision.reason)
+            path.write_text(json.dumps(dict(rec, claude_session_id=other)))
+            result = cli.orchestrator_adoption(host, selection)
+            self.assertEqual(result, nogg.orchestrator_adoption(selection))
+            self.assertFalse(result[2].ok)
+            self.assertIn(f'checkpoint names {expected}', ' '.join(result[2].reasons))
+            self.assertEqual(saved, nogg.orchestrator_state_path().read_bytes())
+
     def test_missing_conversation_module_names_file(self):
         with mock.patch.dict(sys.modules, orchestrator_cli=None):
             with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):
