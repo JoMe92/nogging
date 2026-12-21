@@ -223,7 +223,7 @@ them; a leading paste tag that does not parse makes the row system. Codex and
 Pi rows are read unchanged.
 Outside the Orchestrator conversation (a Planner, Lead or specialist), a
 user-role text the sender rule calls the owner's keeps the sender `owner` only
-when it matches a receipt of a `started`, `queued` or `unverified` Console send
+when it matches a receipt of a `pending`, `started`, `queued` or `unverified` Console send
 to that session and conversation; any other such text, such as
 a kickoff, an Orchestrator brief or a dispatcher note, gets the sender `input`.
 A receipt holds the SHA-256 of the sent text and, in newer receipts, the
