@@ -1,6 +1,8 @@
 """Read-only interrupted-run diagnostics for scripts/nogg."""
 import json
+import os
 import subprocess
+import sys
 
 
 def recover_base_branch(host):
@@ -97,3 +99,43 @@ def materialized_change_state(host, names):
                     break
         walk.stdout.close()
     return dirty, logged
+
+
+def launch_scope(host):
+    """What this supervised Lead may work, as prose, or None for any other caller:
+    its launch Bead, or the change a kickoff authorized."""
+    name = os.environ.get("NOGG_SESSION_NAME")
+    if not name or not host._lib_import("session_signals").is_session_name(name):
+        return None  # unset or malformed: never joined into a path
+    try:
+        rec = json.loads((host.session_store(name) / f"{name}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rec, dict) or not rec.get("bead_id") or (rec.get("role") or "lead") != "lead":
+        return None
+    change = rec.get("authorized_change")
+    return f"change {change}" if change else f"Bead {rec['bead_id']}"
+
+
+def recover(host):
+    """The interrupted-run diagnostic. Prints every non-empty section and exits
+    non-zero when any committed-but-open Bead, stale lock, orphan Bead,
+    materialized-but-uncommitted change, or crashed session record is present.
+    A Lead launched for a Bead is told to stay on it: `bd ready` is not its next
+    step, and what it sees about other work is for the operator."""
+    with host.startup_progress("recover"), host.call_reads():
+        sections, attention = host.recover_scan()
+    scope = launch_scope(host)
+    for title, lines in sections:
+        print(f"== {title} ==")
+        for ln in lines:
+            print(f"  {ln}")
+        print()
+    if attention:
+        print(f"recover: {len(attention)} item(s) need attention: {', '.join(attention)}")
+        if scope:
+            print(f"recover: this session works only {scope}: report anything else above "
+                  "to the operator instead of resolving it")
+        sys.exit(1)
+    print(f"recover: nothing in flight — this session works only {scope}" if scope
+          else "recover: nothing in flight — clear to select work with bd ready")
