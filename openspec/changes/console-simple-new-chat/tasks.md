@@ -59,7 +59,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 7. Giving a review back, dropping a card and rejecting a ticket
 
-- [ ] TASK-SNC-010 [standard] [security] [~110 loc: PO-sized slice below the range] Giving a review back takes one step after the note.
+- [x] TASK-SNC-010 [standard] [security] [~110 loc: PO-sized slice below the range] Giving a review back takes one step after the note.
   On the review card "Zurückgeben" shows its required note inline with one button and no native confirmation follows; accepting keeps its one confirmation that says it signs nothing.
   Tests: small (red-first: note then one `ticket.reject` post, no confirm call; empty note disables; accept still asks its confirmation and posts `ticket.accept` only after it).
   Check: `console/test/ticket-review.test.js`, `console/test/workspace-review.test.js`.
