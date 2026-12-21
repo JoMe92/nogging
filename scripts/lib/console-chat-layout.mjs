@@ -138,7 +138,10 @@ try {
   // clear of its neighbours, at every size.
   const start = header.querySelector('.chat-jump-start');
   const box = (n) => n.getBoundingClientRect();
-  const targets = ['.chat-back', '.chat-title', '.chat-jump-start', '.chat-details-link'].map((s) => [s, header.querySelector(s)]);
+  // TASK-CS2-009: from 768 px the back control is not drawn (the shell has it), so it is no target there.
+  const backShown = getComputedStyle(header.querySelector('.chat-back')).display !== 'none';
+  out.backShown = backShown;
+  const targets = ['.chat-back', '.chat-title', '.chat-jump-start', '.chat-details-link'].filter((s) => s !== '.chat-back' || backShown).map((s) => [s, header.querySelector(s)]);
   const sr = box(start);
   const lineHeight = parseFloat(getComputedStyle(start).lineHeight) || parseFloat(getComputedStyle(start).fontSize) * 1.6;
   const range = document.createRange(); range.selectNodeContents(start);
@@ -333,6 +336,7 @@ async function main() {
       const transcript = r.paneHeight;
       if (size === '390x844') assert.ok(transcript >= 650, `the transcript is at least 650 px at 390x844: ${transcript}`);
       if (size === '1366x860') assert.ok(transcript >= 520, `the desktop transcript is not shorter than 520 px: ${transcript}`);
+      assert.equal(r.backShown, width <= 767, `the chat back control shows only below 768 px at ${size}`);
       for (const [selector, w, h] of r.targets) assert.ok(w >= 44 && h >= 44, `${selector} is a 44 px target at ${size}: ${w}x${h}`);
       assert.ok(r.latestSize >= 44, `the latest control is 44 px at ${size}: ${r.latestSize}`);
       assert.ok(r.startLines === 1 && !r.startOverflow, `Zum Anfang stays on one line at ${size}: ${JSON.stringify(r)}`);
