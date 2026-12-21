@@ -12,6 +12,7 @@
 import { el, clear } from './dom.js';
 import { button, field, setBusy, textarea } from './components.js';
 import { createKeys } from './ticket-create.js';
+import { leaveForTicket } from './new-idea.js';
 import { rememberStartedHere } from './chat-read-state.js';
 import { browserMedia, createDictateControl } from './chat-voice.js';
 import { plannerClient } from './planner-client.js';
@@ -132,12 +133,15 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   let starting = null;
   const send = button({ label: t('capture.send'), variant: 'primary', class: 'capture-next capture-send' });
   const close = button({ label: t('capture.close'), variant: 'quiet', class: 'capture-close' });
+  // TASK-SNC-003: one quiet link hands the text to the Board's New ticket form (the existing hand-over);
+  // the sheet itself posts nothing for it.
+  const asTicket = el('a', { class: 'capture-as-ticket ds-hint', href: '#/board' }, t('capture.asTicket'));
   const voiceSlot = el('div', { class: 'capture-voice' });
   const node = el('div', { class: 'capture-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'capture-title', hidden: true },
     el('div', { class: 'capture-panel' },
       el('div', { class: 'capture-head' }, el('h2', { id: 'capture-title' }, t('capture.title')), close),
       textField, voiceSlot, targetRow, enrolRow,
-      gapHint, el('div', { class: 'capture-actions' }, send), status));
+      gapHint, el('div', { class: 'capture-actions' }, send), asTicket, status));
 
   const value = () => String(text.value ?? '');
   const startKeys = createKeys(randomUUID);
@@ -192,6 +196,13 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     if (gap) gapHint.removeAttribute('hidden'); else gapHint.setAttribute('hidden', '');
   };
   text.addEventListener('input', () => paint());
+  asTicket.addEventListener('click', (event) => {
+    event?.preventDefault?.();
+    const idea = value().trim();
+    if (idea) leaveForTicket(storage(), idea);
+    hide();
+    go('#/board');
+  });
 
   const say = (line, href = '', linkText = '') => {
     clear(status);

@@ -136,7 +136,7 @@
   border-color: var(--accent);
   color: var(--bg);
 }
-.capture-devices, .capture-link { display: inline-flex; align-items: center; min-height: var(--target); }
+.capture-devices, .capture-link, .capture-as-ticket { display: inline-flex; align-items: center; min-height: var(--target); }
 .capture-actions { display: flex; justify-content: flex-end; margin-top: var(--space-3); }
 .capture-status { overflow-wrap: anywhere; }
 .capture-status-done { padding: var(--space-2) var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius); font-weight: var(--weight-bold); }
