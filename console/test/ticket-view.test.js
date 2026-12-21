@@ -666,3 +666,36 @@ test('TASK-CFT-006: Überblick and Plan carry the side-by-side mark while either
   assert.deepEqual(pairOf(), ['false', 'false', null, null], 'Änderungen chosen: the pair is not drawn');
   assert.deepEqual(rest.slice(0, 4).map((panel) => panel.hidden), [true, true, false, true], 'the tabs still choose one panel');
 });
+
+test('TASK-CS2-004: the ticket page has no refresh control, offers retry after a failed read and stops polling when closed', async () => {
+  const { getView } = await import('../web/router.js');
+  const { message } = await import('../web/messages.js');
+  const saved = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+  const intervals = new Set();
+  let fetches = 0;
+  globalThis.fetch = async () => { fetches += 1; throw new Error('offline'); };
+  globalThis.setInterval = (fn) => { intervals.add(fn); return fn; };
+  globalThis.clearInterval = (fn) => intervals.delete(fn);
+  try {
+    const container = new FakeNode('main');
+    const view = getView('ticket');
+    view.render(container, { id: 'SPEC-ab12' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const buttons = [];
+    const visit = (n) => {
+      if (n?.tag === 'button') buttons.push(texts([n]).join(''));
+      for (const child of n?.children ?? []) visit(child);
+    };
+    visit(container);
+    assert.ok(!buttons.some((label) => /Aktualisieren|Refresh/.test(label)), `no refresh control: ${buttons}`);
+    assert.ok(buttons.includes(message('common.retry')), 'a failed read offers retry');
+    assert.equal(intervals.size, 1, 'the page polls');
+    view.leave();
+    assert.equal(intervals.size, 0, 'no poll after close');
+    const before = fetches;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(fetches, before);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
+});
