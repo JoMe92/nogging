@@ -18,7 +18,7 @@
 
 ## 5. A stalled read ends instead of freezing the chat
 
-- [ ] TASK-HS6-005 [standard] [security] [~90 loc: PO-sized slice below the range] A chat read, form-token read and send POST end after 25 s and release their lock, so polling and resend carry on (an aborted send is the unconfirmed one, same key); a Planner or Lead chat polls and sends without waiting for the sessions list. Tests: small (hung read, hung POST then resend, Lead with a hung sessions read). Check: `console/test/chat.test.js`, `console/test/chat-send.test.js`.
+- [x] TASK-HS6-005 [standard] [security] [~90 loc: PO-sized slice below the range] A chat read, form-token read and send POST end after 25 s and release their lock, so polling and resend carry on (an aborted send is the unconfirmed one, same key); a Planner or Lead chat polls and sends without waiting for the sessions list. Tests: small (hung read, hung POST then resend, Lead with a hung sessions read). Check: `console/test/chat.test.js`, `console/test/chat-send.test.js`.
 
 ## 6. A very long recovery keeps its missing range
 

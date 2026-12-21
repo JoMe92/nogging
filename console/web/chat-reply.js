@@ -37,6 +37,7 @@ import { button, notice, textarea } from './components.js';
 import { message as msg } from './messages.js';
 import { createDictateControl } from './chat-voice.js';
 import { chatSendPath } from './chat-routes.js';
+import { withReadTimeout } from './ticket-read.js';
 import { CHAT_TEXT_MAX_BYTES, COMMAND_PREFIX, textBytes } from './chat-text-rules.js';
 import { IMAGES_PER_MESSAGE, prepareImage } from './chat-image-prepare.js';
 
@@ -115,12 +116,19 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
   let imageProblem = ''; // why a picked file was refused, shown in place
   const dropImage = (item) => { attached = attached.filter((x) => x !== item); try { deps.images?.release?.(item.thumb); } catch { /* best effort */ } };
   const later = deps.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  // TASK-HS6-005: the token read and each POST end after 25 s; a hung one throws, which the
+  // callers already treat as "nothing sent" (token) or "unverified" (send), so `sending` clears.
+  const bounded = (path, init = {}) => withReadTimeout(async (signal) => {
+    const answer = await deps.fetch(path, { ...init, signal });
+    const body = await answer.json().catch(() => null);
+    return { status: answer.status, json: async () => { if (body === null) throw new Error('not JSON'); return body; } };
+  }, { timeoutMs: deps.timeoutMs, timers: deps.timers });
   const hand = (name, ...args) => { try { return deps[name]?.(...args); } catch { return undefined; } };
 
   /** The form token, or `{failed}` with the status (0 when the request never answered). */
   async function formToken() {
     try {
-      const tokenAnswer = await deps.fetch('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
+      const tokenAnswer = await bounded('/api/v1/csrf', { credentials: 'same-origin', cache: 'no-store' });
       if (tokenAnswer.status !== 200) return { failed: tokenAnswer.status };
       const { token } = await tokenAnswer.json();
       return typeof token === 'string' ? { token } : { failed: 0 };
@@ -133,7 +141,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
     const got = given ?? await formToken();
     if (got.failed !== undefined) return { status: got.failed, body: { error: { code: 'no_token', message: msg('reply.noToken') } } };
     const { token } = got;
-    const answer = await deps.fetch(path, {
+    const answer = await bounded(path, {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-Nogg-Csrf': token }, body: JSON.stringify(body),
     });
