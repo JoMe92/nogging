@@ -238,7 +238,8 @@
 .more-link:hover { background: var(--hover); }
 .more-theme-row .more-theme { width: 100%; justify-content: flex-start; min-height: var(--target); }
 .more-help, .more-device { margin: var(--space-4) 0 0; }
-.more-help > summary, .more-device > summary { display: flex; align-items: center; min-height: var(--target); cursor: pointer; font-weight: var(--weight-medium); }
+.more-help > summary { display: flex; align-items: center; min-height: var(--target); cursor: pointer; font-weight: var(--weight-medium); }
+.more-device-title { margin: 0; font-size: inherit; font-weight: var(--weight-medium); }
 .more-help > * + *, .more-device > * + * { margin-top: var(--space-2); }
 .more-install { color: var(--text-2); font-size: var(--type-2); }
 

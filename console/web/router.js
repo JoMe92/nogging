@@ -276,6 +276,19 @@ export function getView(name) {
 /** How long a view may take to fill in before Back stops trying to restore its position. */
 const RESTORE_WAIT_MS = 4000;
 
+// The address shown before the current one, so a page reached on the way (Geräte after an
+// enrolment) can offer the way back (TASK-CS2-016).
+let shownHash = null;
+let previousHash = null;
+/** Records that `hash` is now shown; the router calls it on every route. */
+export function noteRoute(hash) {
+  if (hash === shownHash) return;
+  previousHash = shownHash;
+  shownHash = hash;
+}
+/** The address shown before the current one, or null. */
+export const cameFrom = () => previousHash;
+
 /**
  * Render the view of the current location into `container`, and again on every change. The
  * router also keeps what Back needs (navigation.js): each history entry is stamped once, the
@@ -334,6 +347,7 @@ export function startRouter(container, onRoute = () => {}) {
 
   const show = () => {
     const route = parseRoute(window.location.hash);
+    if (route.view !== 'redirect') noteRoute(window.location.hash);
     // An old address is replaced in place: no history entry, so Back skips it.
     if (route.view === 'redirect') {
       window.location.replace(route.params.to);

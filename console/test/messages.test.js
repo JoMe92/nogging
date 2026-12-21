@@ -372,3 +372,18 @@ test('The error way-out and the fallbacks are German and name no command (TASK-C
     assert.doesNotMatch(message(key), /nogg|erneut/i, key);
   }
 });
+
+test('TASK-CS2-016: enrolling a device is "registrieren" everywhere and "Anmelden" means only the login', async () => {
+  const { CATALOGS } = await import('../web/messages.js');
+  // Ticket enrolment for automatic starts (automation.*, tkrel.*) is a different act and keeps its own word.
+  const device = Object.keys(CATALOGS.en).filter((key) => /enrol/i.test(CATALOGS.en[key]) && !/^(automation|tkrel)\./.test(key));
+  assert.ok(device.length > 10);
+  for (const key of device) {
+    if (!/log(ged)?[- ]in/i.test(CATALOGS.en[key])) assert.doesNotMatch(CATALOGS.de[key], /anmeld|angemeldet|Anmeldung/i, key);
+    assert.match(CATALOGS.de[key], /registr/i, key);
+  }
+  for (const table of ['en', 'de']) {
+    assert.match(CATALOGS[table]['planner.pairHint'], table === 'de' ? /Geräte/ : /Devices/, 'the hint names the page with the button');
+    assert.doesNotMatch(CATALOGS[table]['planner.pairHint'], /Plan/);
+  }
+});
