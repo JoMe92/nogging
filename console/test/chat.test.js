@@ -5006,3 +5006,45 @@ test('TASK-HS3-010: an unverified send hands a resend that posts once with the f
   assert.deepEqual(posts[1], posts[0], 'the same body, the first attempt\'s idempotency key included');
   assert.equal(keys, 1, 'no new key is minted');
 });
+
+test('TASK-HS4-004: the open conversation title shows how many others hold unread agent messages', async () => {
+  const { createChatUnread } = await import('../web/chat-unread.js');
+  const { attachOthersUnread } = await import('../web/views/chat.js');
+  const { el } = await import('../web/dom.js');
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)) };
+  const id = (session, role) => ({ session, agent: 'claude', role, conversation: 'conv-' + session });
+  const orch = id('nogg-orchestrator-x', 'orchestrator');
+  const lead = id('lead-a', 'lead');
+  writeChatCursor(storage, orch, 10);
+  writeChatCursor(storage, lead, 20);
+  let conversations = [{ identity: orch, newest: 12, unknown: false }, { identity: lead, newest: 20, unknown: false }];
+  const marks = createChatUnread({ read: async () => ({ body: { data: { conversations } } }),
+    storage: () => storage, isVisible: () => true, timers: { setTimeout: () => 1, clearTimeout: () => {} } });
+  await marks.refresh();
+  const button = el('button', { type: 'button', class: 'chat-title', 'aria-label': 'Gespräch wechseln: Orchestrator' },
+    el('span', { class: 'chat-agent-name' }, 'Orchestrator'));
+  const mark = attachOthersUnread(button, marks, 'nogg-orchestrator-x');
+  const badge = () => findAll(button, (n) => String(n.className) === 'chat-title-others')[0];
+  // Only the open conversation is unread: it never counts itself, and nothing shows.
+  assert.equal(marks.count(), 1);
+  assert.equal(mark.count(), 0);
+  assert.equal(badge().getAttribute('hidden'), '');
+  assert.equal(button.getAttribute('aria-label'), 'Gespräch wechseln: Orchestrator');
+  // A Lead writes: the mark shows 1 and the accessible name says it.
+  conversations = [{ identity: orch, newest: 12, unknown: false }, { identity: lead, newest: 25, unknown: false }];
+  await marks.refresh();
+  assert.equal(mark.count(), 1);
+  assert.equal(badge().getAttribute('hidden'), null);
+  assert.equal(textOf(badge()), '1');
+  assert.equal(button.getAttribute('aria-label'), 'Gespräch wechseln: Orchestrator, 1 weitere ungelesen');
+  mark.setLabel('Gespräch wechseln: Orchestrator · Claude');
+  assert.equal(button.getAttribute('aria-label'), 'Gespräch wechseln: Orchestrator · Claude, 1 weitere ungelesen');
+  // Reading the Lead conversation to its end clears it at once.
+  writeChatCursor(storage, lead, 25);
+  assert.equal(mark.count(), 0);
+  assert.equal(badge().getAttribute('hidden'), '');
+  assert.equal(button.getAttribute('aria-label'), 'Gespräch wechseln: Orchestrator · Claude');
+  mark.stop();
+  marks.stop();
+});

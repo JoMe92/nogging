@@ -65,6 +65,8 @@ export function createChatUnread({ read = () => readJson('/api/v1/chat-unread'),
     refresh: () => feed.refresh(),
     isUnread: (name) => marked.has(name),
     count: () => marked.size,
+    /** TASK-HS4-004: how many conversations other than `name` hold unread agent messages. */
+    countOthers: (name) => marked.size - (marked.has(name) ? 1 : 0),
     /** Listen to every change; the listener is called once now. */
     subscribe(listener) {
       listeners.add(listener);
