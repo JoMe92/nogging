@@ -9,6 +9,7 @@
 //   POST /api/v1/planner/owner/notifications/unsubscribe  {}                this device opts out
 //   GET  /api/v1/planner/owner/notifications/summary      {needs_you, info, replies}: this owner's visible waiting rows
 //        and the Orchestrator replies this device's last push announced, counts only
+import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { identityOf } from './planner.js';
@@ -74,16 +75,6 @@ export function notifierFor(deps) {
   return notifier;
 }
 
-function bodyOf(body) {
-  if (!body || body.length === 0) return {};
-  try {
-    const doc = JSON.parse(body.toString('utf8'));
-    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
-  } catch {
-    return null;
-  }
-}
-
 export default {
   name: 'notifications',
   auth: true,
@@ -116,7 +107,7 @@ export default {
     if (post && !csrfMatches(secretsFor(ctx.deps)?.current() ?? null, ctx.session?.id, ctx.req.headers[CSRF_HEADER])) {
       return refuse(403, 'csrf_required', 'a notification change needs this session\'s X-Nogg-Csrf token');
     }
-    const body = post ? bodyOf(ctx.body) : {};
+    const body = post ? optionalJsonObject(ctx.body) : {};
     if (body === null) return refuse(400, 'bad_request', 'the body is not a JSON object');
     const now = ctx.deps.now ?? Date.now;
     try {

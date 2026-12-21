@@ -7,6 +7,7 @@
 //   GET  /api/v1/planner/drafts/<id>/transfer?target=new|<ticket>   the preview, project and receipts
 //   POST /api/v1/planner/drafts/<id>/transfer   {request, digest, project, target, consent: true}
 //   POST /api/v1/planner/drafts/<id>/transfer/<receipt>/retry   {}   retry that receipt
+import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { secretsFor } from './actions.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
@@ -24,16 +25,6 @@ const ROUTE = /^\/api\/v1\/planner\/drafts\/([0-9a-f]{32})\/transfer(?:\/([0-9a-
 export function transferRoute(pathname) {
   const m = ROUTE.exec(pathname);
   return m ? { id: m[1], receipt: m[2] ?? null } : null;
-}
-
-function bodyOf(ctx) {
-  if (!ctx.body || ctx.body.length === 0) return {};
-  try {
-    const doc = JSON.parse(ctx.body.toString('utf8'));
-    return doc && typeof doc === 'object' && !Array.isArray(doc) ? doc : null;
-  } catch {
-    return null;
-  }
 }
 
 /** The preview of one draft for one target, from the server's own records. */
@@ -68,7 +59,7 @@ export default {
     if (post && !csrfMatches(secretsFor(ctx.deps)?.current() ?? null, ctx.session?.id, ctx.req.headers[CSRF_HEADER])) {
       return refuse(403, 'csrf_required', 'a planner change needs this session\'s X-Nogg-Csrf token');
     }
-    const body = post ? bodyOf(ctx) : {};
+    const body = post ? optionalJsonObject(ctx.body) : {};
     if (body === null) return refuse(400, 'bad_request', 'the body is not a JSON object');
     if (post && !ctx.deps.nogg?.ticket) return refuse(503, 'planner_unavailable', 'the planner hand-over is not wired on this Console');
     const now = ctx.deps.now ?? Date.now;
