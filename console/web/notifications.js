@@ -2,7 +2,8 @@
 // "Aus", "Braucht dich" or "Braucht dich und Info"; the browser's push subscription is made with
 // the host's public VAPID key and only its endpoint goes to the Console. Off on the host
 // (`console.notifications`), the control says so and offers nothing; on a device that is not
-// enrolled it asks for the enrolment first. With a choice on, the device may also choose "Neue
+// enrolled it asks for the enrolment first and links Geräte. Off on the device, one button turns
+// on "Braucht dich"; the choice of topics shows only once on (console-simplify-stage-2 TASK-CS2-016). With a choice on, the device may also choose "Neue
 // Antworten des Orchestrators" (console-chat-ux-3 Decision 5), off until the owner turns it on.
 // The browser objects come in through `env`, so the control is tested without a browser.
 import { el, clear } from './dom.js';
@@ -86,21 +87,26 @@ export function buildNotificationControl({ api, env }) {
     if (!env.supported) return say('notify.unsupported');
     const found = stateOf(await api.status());
     if (found.state === 'off') return say('notify.off');
-    if (found.state === 'enrol') return say('notify.enrol');
+    if (found.state === 'enrol') {
+      return show(el('p', { class: 'nav-notifications-note' }, message('notify.enrol'), ' ', el('a', { href: '#/devices' }, message('nav.devices'))));
+    }
     if (found.state === 'error') return say('notify.failed');
+    // Off: one tap subscribes to what needs the owner; the choice of topics shows only once on.
+    if (found.choice === 'off') {
+      const on = el('button', { type: 'button', class: 'ds-btn ds-btn-primary nav-notifications-on' }, message('notify.turnOn'));
+      on.addEventListener('click', () => change([on], 'needs_you', false, found.key));
+      return show(on, el('p', { class: 'nav-notifications-note' }, note ?? message('notify.hint')));
+    }
     const select = el('select', { class: 'nav-notifications-choice', 'aria-label': message('notify.title') },
       ...CHOICES.map((choice) => el('option', { value: choice }, message(choice === 'off' ? 'notify.off.choice' : `notify.${choice}`))));
     select.value = found.choice;
     const nodes = [select];
     const controls = [select];
-    let replyBox = null;
-    if (found.choice !== 'off') {
-      replyBox = el('input', { type: 'checkbox', class: 'nav-notifications-replies' });
-      replyBox.checked = found.replies;
-      controls.push(replyBox);
-      nodes.push(el('label', { class: 'nav-notifications-replies-label' }, replyBox, ' ', message('notify.replies')));
-      replyBox.addEventListener('change', () => change(controls, found.choice, replyBox.checked === true, found.key));
-    }
+    const replyBox = el('input', { type: 'checkbox', class: 'nav-notifications-replies' });
+    replyBox.checked = found.replies;
+    controls.push(replyBox);
+    nodes.push(el('label', { class: 'nav-notifications-replies-label' }, replyBox, ' ', message('notify.replies')));
+    replyBox.addEventListener('change', () => change(controls, found.choice, replyBox.checked === true, found.key));
     select.addEventListener('change', () => change(controls, select.value, select.value !== 'off' && found.replies, found.key));
     return show(...nodes, el('p', { class: 'nav-notifications-note' }, note ?? message('notify.hint')));
   }
