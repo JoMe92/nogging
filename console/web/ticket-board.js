@@ -5,6 +5,7 @@
 // be refused there (`transition_not_allowed`, `bad_position`, `unchanged`).
 import { runAction } from './actions.js';
 import { message } from './messages.js';
+import { outcomeLine } from './ticket-plan.js';
 import { hasHidden } from './hidden-chars.js';
 
 /** The stages at which "Later" and "Drop" show, as the allow-list of Decision 1 has them. */
@@ -76,7 +77,7 @@ export function reasonProblem(reason) {
 export async function runControl(ticket, control, deps) {
   if (control.drop) {
     const problem = reasonProblem(control.fields?.reason);
-    if (problem) return { state: 'error', code: 'bad_field', message: problem };
+    if (problem) return { state: 'error', code: 'bad_field', message: problem, local: true };
   }
   return runAction({ name: control.name, ticket: ticket.id, fields: control.fields, confirm: false }, deps);
 }
@@ -85,8 +86,9 @@ export async function runControl(ticket, control, deps) {
 export function controlProgress(action) {
   if (!action || action.state === 'cancelled') return '';
   if (action.state === 'running') return message('board.working');
-  if (action.state === 'done') return action.message || message('board.done');
+  if (action.state === 'done') return message('board.done');
   if (action.code === 'unchanged') return message('board.unchanged');
-  const actionMessage = typeof action.message === 'string' && action.message ? action.message : `refused (${action.code ?? 'unknown'})`;
-  return action.state === 'failed' ? `${message('board.actionFailed')}: ${actionMessage}` : actionMessage;
+  // The Console's own reason check is German already; a server sentence is never shown.
+  if (action.local === true && typeof action.message === 'string') return action.message;
+  return outcomeLine('move', action);
 }

@@ -341,3 +341,26 @@ test('the not-found link reads Zum Chat', async () => {
   const app = readFileSync(join(CONSOLE_DIR, 'web', 'app.js'), 'utf8');
   assert.match(app, /el\('a', \{ href: '#\/' \}, message\('error\.backChat'\)\)/, 'the not-found page links to #/ with that text');
 });
+
+test('TASK-CS2-005: every action outcome line and the ticket page fallbacks exist in German and English', async () => {
+  const { CATALOGS } = await import('../web/messages.js');
+  const keys = ['ticket.noTitle', 'ticket.leadHolds', 'outcome.accept.done', 'outcome.reject.done', 'outcome.move.refused',
+    'outcome.move.failed', 'outcome.move.error'];
+  for (const kind of ['review', 'sendBack', 'release', 'plan', 'create']) {
+    for (const state of ['done', 'refused', 'failed', 'error']) keys.push(`outcome.${kind}.${state}`);
+  }
+  for (const key of keys) {
+    assert.ok(Object.hasOwn(CATALOGS.en, key), `English fallback ${key}`);
+    assert.ok(Object.hasOwn(CATALOGS.de, key), `German ${key}`);
+  }
+  assert.equal(message('ticket.noTitle'), '(ohne Titel)');
+  const de = Object.values(CATALOGS.de).join('\n');
+  assert.doesNotMatch(de, /--full-access|Beads ohne Lead|„accepted“/);
+});
+
+test('TASK-CS2-005: the ticket page and the Board hold no hardcoded English fallback', () => {
+  for (const file of ['views/ticket.js', 'views/board.js']) {
+    const source = readFileSync(join(CONSOLE_DIR, 'web', file), 'utf8');
+    assert.doesNotMatch(source, /'\(no title\)'|', a Lead holds it'/, file);
+  }
+});

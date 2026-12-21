@@ -144,7 +144,7 @@ export function card(ticket, { column = [], onAct = null, progress = null } = {}
       chip(facts.priority, 'priority'),
       chip(facts.type, 'type'),
       facts.ready ? chip(message('board.ready'), 'ready') : null),
-    el('p', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)),
+    el('p', { class: 'ticket-title' }, plainText(ticket.title ?? message('ticket.noTitle'), 300)),
     stage.label || facts.change
       ? el('p', { class: 'ticket-meta' }, chip(stage.label, 'stage'), isRoutine(ticket) ? chip(message('board.routine'), 'routine') : null,
         facts.change ? chip(`change ${facts.change}`, 'change') : null)
