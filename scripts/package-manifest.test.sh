@@ -76,6 +76,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/bead_id.py', 'the CLI Bead id rule'],
                                ['scripts/lib/discoveries_cli.py', 'the discoveries command and the acknowledgement ledger'],
                                ['scripts/lib/console_planner_cli.py', 'the Planner host builders and login probes'],
+                               ['scripts/lib/bead_cli.py', 'the bead context, progress and discovery wiring'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
                                ['scripts/lib/console_chat_source.py', 'the chat transcript lookup'],

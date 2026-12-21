@@ -109,11 +109,14 @@ evidence, roadmap and ticket set-up, the version data and the one
 session classifier of the ticket, attention and health reads stay in
 `scripts/nogg`) and `scripts/lib/console_planner_cli.py` (`planner`:
 `capabilities`, `turn`, `source` and `web-search`, with the Planner host
-builders and login probes). A module reaches `scripts/nogg`'s
+builders and login probes) and `scripts/lib/bead_cli.py` (`bead context`
+with its start hook, `progress` and `discovery`, with the caller proof of a
+Bead write). A module reaches `scripts/nogg`'s
 helpers through a host object that looks each name up when it is used, so the
 configuration, `ROOT` and a test's replacement apply. Diagnostics another
 command also uses stay in `scripts/nogg`. Without its module a command is
-absent or, for `doctor`, `ticket`, `api`, `discoveries` and `planner`, fails naming the module; every other command still
+absent or, for `doctor`, `ticket`, `api`, `discoveries`, `planner` and the `bead` verbs, fails naming the module (the
+`bead context --hook` start hook still prints its one line and exits zero); every other command still
 runs.
 
 The Console's reader is the one long-lived use of the launcher
