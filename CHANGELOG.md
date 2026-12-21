@@ -9,6 +9,20 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.60.0] - 2026-12-21
+
+### Changed
+
+- Five unreferenced functions, the unused Bead detail view and the retired dashboard Bead and change list views are removed. (AVG-001, AVG-002)
+- One Bead id rule is shared in `scripts/lib/bead_id.py`. (AVG-003)
+- `nogg discoveries` and its acknowledgement ledger move to `scripts/lib/discoveries_cli.py`. (AVG-004)
+- The `nogg planner` verbs, host builders and login probes move to `scripts/lib/console_planner_cli.py`. (AVG-005, AVG-006)
+- `nogg bead context`, `progress`, `discovery`, `checks` and `handoff` run from `scripts/lib/bead_cli.py`; behaviour is unchanged. (AVG-007, AVG-008, AVG-009)
+
+### Fixed
+
+- The bead context start hook stays fail-open when `bead_cli.py` fails to import.
+
 ## [3.59.0] - 2026-12-21
 
 ### Changed
