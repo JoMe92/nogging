@@ -11,6 +11,7 @@ import { FakeNode, find, findAll, hasClass, textOf } from './helpers/fake-dom.js
 import { REPO_DIR } from './helpers/root.js';
 import { modelAvailability } from '../web/activity-model.js';
 import { modelTable } from '../web/settings-model.js';
+import { message } from '../web/messages.js';
 import { grantsDir } from '../server/grants.js';
 import { createActions, parseActionBody, stateAudit } from '../server/actions.js';
 import { settingsHandler, settingsMessage } from '../server/actions/settings.js';
@@ -159,8 +160,27 @@ function formWith({ confirm, fetch }) {
 
 const answer = (status, doc) => ({ status, json: async () => doc });
 
-test('A request is confirmed first', async () => {
+test('A request without a Lead posts one ticket.settings and asks nothing', async () => {
+  const { asked, fetched, submit } = formWith({ confirm: false, fetch: async (url) => (url === '/api/v1/csrf'
+    ? answer(200, { token: 't' })
+    : answer(202, { action: { id: 'a'.repeat(32), state: 'done', data: {} } })) });
+  await submit();
+  assert.deepEqual(asked, [], 'no browser dialog with the Lead box unticked');
+  assert.deepEqual(fetched, ['/api/v1/csrf', '/api/v1/actions/ticket.settings']);
+});
+
+test('the Lead checkbox, "alle Stufen" and the profile word are German', () => {
+  const { form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
+  const text = textOf(form.form);
+  assert.ok(text.includes('Lead jetzt starten (innerhalb der Lead-Grenze)'), text);
+  assert.ok(!text.includes('Start a Lead now'));
+  assert.equal(message('settings.allTiers'), 'alle Stufen');
+  assert.equal(message('settings.profileLabel', { profile: 'restricted' }), 'Profil restricted');
+});
+
+test('A request that starts a Lead is confirmed first', async () => {
   const { asked, fetched, submit, form } = formWith({ confirm: false, fetch: () => assert.fail('nothing is sent') });
+  form.controls.startLead.checked = true;
   await submit();
   assert.equal(asked.length, 1);
   assert.match(asked[0], /^Änderung an tier_overrides\.complex\.codex anfragen\?/);
@@ -232,11 +252,8 @@ test('a tab that outlived a deployment is stale and offers a reload with the dra
   assert.equal(verdict.reload, true);
   assert.ok(verdict.guidance.some((line) => /Lade neu/.test(line)));
   assert.ok(verdict.guidance.some((line) => /verwirft, was du .*nichts wird für dich gespeichert/.test(line)), 'drafts are not silently dropped');
-  const node = buildNodes(verdict, { reload: () => { reloaded += 1; } });
-  let reloaded = 0;
-  const reload = find(node, (n) => n.tag === 'button');
-  assert.equal(textOf(reload), 'Diese Seite neu laden');
-  assert.equal(reloaded, 0, 'nothing reloads by itself');
+  const node = buildNodes(verdict);
+  assert.equal(find(node, (n) => n.tag === 'button'), null, 'the update banner owns the reload button; the diagnostics row does not repeat it');
 });
 
 test('the same version with different files is a stale service, not current', () => {

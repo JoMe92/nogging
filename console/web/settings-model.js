@@ -46,7 +46,7 @@ export function entryRow(entry, position) {
     position,
     agent: e.agent ?? null,
     backend: e.backend ?? 'default',
-    tiers: asArray(e.tiers).length ? e.tiers.join(', ') : 'all tiers',
+    tiers: asArray(e.tiers).length ? e.tiers.join(', ') : message('settings.allTiers'),
     models: selections.join('; '),
     allow: allow.join('; '),
     onUnknown: e.on_unknown ?? '',
