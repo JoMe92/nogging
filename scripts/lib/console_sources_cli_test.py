@@ -63,6 +63,18 @@ class ConsoleSourcesTest(unittest.TestCase):
                 self.cli.console_gh_pr_view(1, 2)
             run.assert_not_called()
 
+    def test_signing_read_leaves_no_state_or_process(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(self.cli, 'ORCHESTRATOR_HOME', Path(home)):
+            with patch.object(subprocess, 'Popen', side_effect=AssertionError('unexpected process')):
+                read = sources.console_automation_signing(self.host, create=False)
+                self.assertEqual(read, self.cli.console_automation_signing(create=False))
+                self.assertIsNone(read['key'])
+                self.assertEqual(list(Path(home).iterdir()), [])
+            (Path(home) / '.nogging/state').mkdir(parents=True)
+            written = self.cli.console_automation_signing(create=True)
+            self.assertIsNotNone(written['key'])
+            self.assertTrue(sources.console_automation_signing(self.host, create=False) == written)
+
     def test_missing_reader_named(self):
         with patch.object(self.cli, '_lib_import', side_effect=ImportError):
             with self.assertRaisesRegex(RuntimeError, 'scripts/lib/console_sources_cli.py'):
