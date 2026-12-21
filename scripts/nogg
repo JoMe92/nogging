@@ -6679,24 +6679,24 @@ def console_ticket_sources(api, records, signals, now_fn):
 def console_evidence_root():
     """Where `nogg evidence add` stores a Bead's evidence: the canonical checkout's state."""
     return ORCHESTRATOR_HOME / ".nogging/state/evidence"
+
+
+def console_sources_module():
+    try:
+        return _lib_import("console_sources_cli")
+    except ImportError as exc:
+        raise RuntimeError("scripts/lib/console_sources_cli.py is not installed beside scripts/nogg; "
+                           "reinstall Nogging to get the Console readers") from exc
+
+
 def console_pr_cache(results, now_fn, host):
-    """The private pull request cache in `nogg`'s own cache directory, keyed by the canonical
-    checkout's real path so two checkouts never share answers: one folder for the ticket page's
-    pull request entries and the Delivery page's list."""
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    key = hashlib.sha256(os.path.realpath(ORCHESTRATOR_HOME).encode("utf-8", "surrogateescape")).hexdigest()[:24]
-    return results.PrCache(Path(base) / "nogging" / "console-pr" / key, now=now_fn, host=host)
+    return console_sources_module().console_pr_cache(WORKTREE_HOST, results, now_fn, host)
+
+
 def console_gh_pr_view(number, timeout):
-    """`gh pr view <n> --json url,state,isDraft,statusCheckRollup`'s document; raises on any failure."""
-    if not tool_on_path("gh"):
-        raise RuntimeError("gh is not installed")
-    done = subprocess.run(["gh", "pr", "view", str(int(number)), "--json", "url,state,isDraft,statusCheckRollup"],
-                          cwd=ORCHESTRATOR_HOME, capture_output=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, stdin=subprocess.DEVNULL,
-                          env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-    if done.returncode:
-        raise RuntimeError("gh pr view failed")
-    return json.loads(done.stdout[:1 << 20] or "null")
+    return console_sources_module().console_gh_pr_view(WORKTREE_HOST, number, timeout)
+
+
 def console_ticket_results(now_fn):
     """The `results` reader of `nogg api ticket` (TASK-TKT-006): the evidence store, one
     `gh pr view --json` per PR with a 10 s timeout, and a 120 s cache in `nogg`'s own cache

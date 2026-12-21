@@ -100,6 +100,7 @@ only when its command runs, so every other command compiles less:
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
 the host diagnostics only the doctor runs), `scripts/lib/recover_cli.py`
 (`recover` and the read-only interrupted-run scan shared with `doctor --recover`),
+`scripts/lib/console_sources_cli.py` (Console pull request, ticket result and automation readers),
 `scripts/lib/ticket_cli.py`
 (`ticket`: its board, plan and release verbs, with the one live-Lead rule and
 the Lead launch and kickoff that release, rework and settings share),
