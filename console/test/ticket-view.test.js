@@ -509,6 +509,22 @@ test('a stage without an owner action renders no control and names who works', (
   assert.equal(nextStepCard({ ...unplanned('task'), kind: 'execution' }), null);
 });
 
+// TASK-CS2-003: a ticket in review links its card to the changes of its first Bead with a pull request.
+test('a ticket in review offers "Änderungen lesen" on its card for the first Bead with a pull request, and none without one', () => {
+  const results = (beads) => ({ results: { beads } });
+  const shown = atReview('review', results([{ bead_id: 'SPEC-t0' }, { bead_id: 'SPEC-t1', pr: { number: 7, state: 'open' } },
+    { bead_id: 'SPEC-t2', pr: { number: 8 } }]));
+  const box = nextStepCard(shown, { onAccept: () => {} });
+  const link = findNode([box], (n) => n.tag === 'a' && n.attrs && 'data-changes-link' in n.attrs);
+  assert.ok(link, 'the card holds the changes link');
+  assert.equal(link.attrs.href, `#/ticket/${shown.id}/changes/SPEC-t1`);
+  assert.match(texts([link]).join(''), /Änderungen lesen/);
+  const none = nextStepCard(atReview('review', results([{ bead_id: 'SPEC-t0' }])), { onAccept: () => {} });
+  assert.equal(findNode([none], (n) => n.tag === 'a' && n.attrs && 'data-changes-link' in n.attrs), null);
+  const early = nextStepCard(atReview('plan-review', results([{ bead_id: 'SPEC-t1', pr: { number: 7 } }])), { onRelease: () => {} });
+  assert.equal(findNode([early], (n) => n.tag === 'a' && n.attrs && 'data-changes-link' in n.attrs), null, 'only in review');
+});
+
 test('a phone ticket at plan review shows the card above the fold at 360 × 800 and the release confirmation is unchanged', async () => {
   const { readFileSync } = await import('node:fs');
   const shown = atReview('plan-review');

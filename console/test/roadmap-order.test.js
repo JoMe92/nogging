@@ -428,6 +428,25 @@ test('A change row is compact and carries its order facts as words', () => {
   assert.ok(find(more, (n) => hasClass(n, 'roadmap-tasks')) || find(more, (n) => hasClass(n, 'group-empty')));
 });
 
+// TASK-CS2-003: "Plan lesen" sits in the facts line, and a row has one graph control, not a toggle beside it.
+test('A change row shows "Plan lesen" with Details closed and one graph control', () => {
+  const change = example.data.changes[0];
+  const row = changeSection(change, 0, { selected: null, onSelect: () => {}, facts: () => null });
+  const facts = find(row, (n) => hasClass(n, 'roadmap-row-facts'));
+  const read = find(facts, (n) => hasClass(n, 'plan-read-link'));
+  assert.ok(read, 'the plan link is in the facts line');
+  assert.equal(textOf(read), 'Plan lesen');
+  assert.match(read.getAttribute('href'), /^#\/plan\//);
+  const more = find(row, (n) => n.tag === 'details' && hasClass(n, 'roadmap-more'));
+  assert.equal(find(more, (n) => hasClass(n, 'plan-read-link')), null, 'not hidden in Details');
+  const graph = findAll(row, (n) => hasClass(n, 'roadmap-graph-link') || hasClass(n, 'select-change'));
+  assert.equal(graph.length, 1, 'one graph control per row');
+  assert.ok(hasClass(graph[0], 'roadmap-graph-link'));
+  assert.equal(textOf(graph[0]), 'Im Graph zeigen');
+  const bare = changeSection(change, 0);
+  assert.ok(find(find(bare, (n) => hasClass(n, 'roadmap-row-facts')), (n) => hasClass(n, 'plan-read-link')), 'without a selection too');
+});
+
 test('Selecting a change marks it in the row and in the chart, with words, and a second press clears it', () => {
   resetSelection();
   const seen = [];

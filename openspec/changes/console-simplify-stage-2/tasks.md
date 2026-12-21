@@ -14,7 +14,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   The release section of a ticket shows the release button, its plan-commit pin, scope and cost lines and no "Im Rückstand behalten" button, which only set a status line and wrote nothing.
   Tests: small (red-first: no keep control in the section; release still posts only after its confirmation with the pin; the status line of a withheld release is gone).
   Check: `console/test/ticket-release.test.js`, `console/test/ticket-view.test.js`.
-- [ ] TASK-CS2-003 [standard] [~100 loc: PO-sized slice below the range] A result's changes and a plan are one tap from where they are seen.
+- [x] TASK-CS2-003 [standard] [~100 loc: PO-sized slice below the range] A result's changes and a plan are one tap from where they are seen.
   A ticket in review shows "Änderungen lesen" on its next-step card, which opens the changes of its first Bead with a pull request; a Roadmap row shows "Plan lesen" among its facts without opening Details; the Roadmap shows one control that reveals a change in the Graph ("Im Graph zeigen") and not the second Auswählen toggle; every address that worked before still opens.
   Tests: small (red-first: the card link has the changes address; no link when no Bead has a pull request; "Plan lesen" visible with Details closed; one graph control per row).
   Check: `console/test/ticket-view.test.js`, `console/test/roadmap-order.test.js`.
