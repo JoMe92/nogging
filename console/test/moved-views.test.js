@@ -281,9 +281,9 @@ test('Mehr is one flat list: titles only over groups of several links, Hilfe clo
       globalThis.document.documentElement = oldRoot;
     }
     const device = find(container, (n) => hasClass(n, 'more-device'));
-    assert.equal(device.tag, 'details');
-    assert.equal(device.getAttribute('open'), null, 'Dieses Gerät starts collapsed');
-    assert.equal(textOf(find(device, (n) => n.tag === 'summary')), 'Dieses Gerät');
+    assert.equal(device.tag, 'section', 'Dieses Gerät is shown, not collapsed (TASK-CS2-016)');
+    assert.equal(find(device, (n) => n.tag === 'details' || n.tag === 'summary'), null, 'no disclosure');
+    assert.equal(textOf(find(device, (n) => n.tag === 'h2')), 'Dieses Gerät');
     assert.ok(find(device, (n) => hasClass(n, 'nav-notifications')), 'the notification opt-in');
     assert.match(textOf(find(device, (n) => hasClass(n, 'more-install'))), /Startbildschirm/);
     assert.deepEqual(calls, [], 'Mehr reads and sends nothing');

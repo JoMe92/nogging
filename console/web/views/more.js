@@ -58,8 +58,9 @@ export function moreNodes() {
     el('li', { class: 'more-theme-row' }, themeControl()));
   const help = el('details', { class: 'more-help', 'data-group': 'help' },
     el('summary', null, message('more.help')), guideNodes({ hidable: false }));
-  const device = el('details', { class: 'more-device', 'data-group': 'device' },
-    el('summary', null, message('more.device')),
+  // Dieses Gerät is shown, not collapsed: its rows are what a phone owner looks for (TASK-CS2-016).
+  const device = el('section', { class: 'more-device', 'data-group': 'device' },
+    el('h2', { class: 'more-device-title' }, message('more.device')),
     ...deviceExtras(), el('p', { class: 'more-install' }, message('nav.install')));
   return [pageHeading(message('nav.more')), list, help, device];
 }
