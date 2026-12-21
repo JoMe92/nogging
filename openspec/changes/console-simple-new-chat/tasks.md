@@ -74,7 +74,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 8. Mehr and the live pages
 
-- [ ] TASK-SNC-013 [routine] [~90 loc: PO-sized slice below the range] Mehr is one flat list.
+- [x] TASK-SNC-013 [routine] [~90 loc: PO-sized slice below the range] Mehr is one flat list.
   Mehr is one flat list with no title over a group of one link, the five-step guide behind a "Hilfe" row (still shown in the empty states), and the theme switch as a visible row; every destination Mehr links today stays linked.
   Tests: small (every earlier href present; guide closed by default and opened by Hilfe; theme row visible and switches).
   Check: `console/test/moved-views.test.js`, `console/test/shell.test.js`.
