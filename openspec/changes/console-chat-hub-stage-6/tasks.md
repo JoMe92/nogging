@@ -10,7 +10,7 @@
 
 ## 3. A quiet stretch never moves the cursor backwards
 
-- [ ] TASK-HS6-003 [standard] [~80 loc: PO-sized slice below the range] When the bounded tail holds no message, snapshot and resume take the newest messages from the older-page reader, so a cursor inside the file gets no reset, no messages and a cursor not lower; a cursor past the file still resets. Tests: small (red-first: 2.4 MB of tool rows after 3 messages; new message after; shrunk file). Check: `scripts/lib/console_chat_snapshot_test.py`, `scripts/lib/console_api_chat_test.py`.
+- [x] TASK-HS6-003 [standard] [~80 loc: PO-sized slice below the range] When the bounded tail holds no message, snapshot and resume take the newest messages from the older-page reader, so a cursor inside the file gets no reset, no messages and a cursor not lower; a cursor past the file still resets. Tests: small (red-first: 2.4 MB of tool rows after 3 messages; new message after; shrunk file). Check: `scripts/lib/console_chat_snapshot_test.py`, `scripts/lib/console_api_chat_test.py`.
 
 ## 4. A Console send settles however its row arrives
 

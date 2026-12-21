@@ -48,12 +48,18 @@ def answer(fd: int, size: int, record: dict, name: str, cursor: int | None, befo
     tail_messages = parsed[-snapshot_messages:]
     older = (parsed[-snapshot_messages - 1]["cursor"] if len(parsed) > snapshot_messages
              else tail_start if tail_start > 0 else None)
+    quiet = not parsed and tail_start > 0
+    if quiet:
+        # A tail of only tool rows is no reset: the newest messages come from the older-page
+        # reader at the file end, so the cursor is never lower than one inside the file.
+        parsed, older = page_before(fd, size, adapter, size)
+        tail_messages = parsed[-snapshot_messages:]
     if cursor is not None and before is None:
         resumed = resume(tail_messages, older, cursor, identity, redact, scrub_secrets,
                          snapshot_messages=snapshot_messages, gap_bytes=gap_bytes)
         if resumed is not None:
             return resumed
-    if len(parsed) > snapshot_messages:
+    if len(parsed) > snapshot_messages and not quiet:
         # A snapshot cut between a queued row and its repeat shows the repeat, and the older page
         # (which reads past its boundary) leaves the queued row out, so it shows once.
         parsed = cq.pair_questions(drop_repeats(rows, older), earlier)

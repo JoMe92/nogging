@@ -89,6 +89,45 @@ class PinnedAnswersTest(unittest.TestCase):
         self.assertEqual(read(cursor=365)["identity"]["conversation"], "c1")
 
 
+TOOL_ROW = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [
+    {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "x" * 200}}]}}) + "\n"
+QUIET = TEXT[:219] + TOOL_ROW * (2_400_000 // len(TOOL_ROW))  # m0..m2, then 2.4 MB of tool rows
+
+
+def read_text(text: str, cursor=None) -> dict:
+    t = Transcript(text)
+    try:
+        return chat._answer(t.fd, t.size, RECORD, "sf-lead-1", cursor, None, chat.claude_message, SAME, SAME)
+    finally:
+        t.close()
+
+
+class QuietTailTest(unittest.TestCase):
+    """A tail of only tool rows is not a reset (TASK-HS6-003, Decision 3)."""
+
+    def test_snapshot_shows_the_newest_messages(self):
+        answer = read_text(QUIET)
+        self.assertEqual([m["text"] for m in answer["messages"]], ["m0", "m1", "m2"])
+        self.assertEqual(answer["cursor"], 219)
+
+    def test_a_cursor_inside_the_file_is_no_reset(self):
+        answer = read_text(QUIET, cursor=219)
+        self.assertFalse(answer["reset"])
+        self.assertFalse(answer["gap"])
+        self.assertEqual(answer["messages"], [])
+        self.assertGreaterEqual(answer["cursor"], 219)
+
+    def test_a_new_message_after_the_quiet_stretch(self):
+        newest = json.dumps({"type": "assistant", "message": {"role": "assistant", "content": "m9"}}) + "\n"
+        answer = read_text(QUIET + newest, cursor=219)
+        self.assertFalse(answer["reset"])
+        self.assertEqual([m["text"] for m in answer["messages"]], ["m9"])
+
+    def test_a_cursor_past_a_shrunk_file_still_resets(self):
+        answer = read_text(QUIET, cursor=10 ** 8)
+        self.assertTrue(answer["reset"])
+
+
 class ModuleTest(unittest.TestCase):
     """The moved rules answer as the reader's wrappers and stay apart from it."""
 
