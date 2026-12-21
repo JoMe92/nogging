@@ -1,4 +1,6 @@
 """Orchestrator CLI helpers, with live launcher state supplied by the host."""
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import re
@@ -546,7 +548,7 @@ def orchestrator_model_set(host, choice, via="operator"):
     the restart and exact-resume path. A refusal changes nothing; one switch runs at a
     time. Returns the outcome: `already`, `recorded` or `applied` (a restart that fails
     after the choice was recorded answers `recorded` with its `restart_error`)."""
-    with host._orchestrator_start_lock():
+    with _orchestrator_start_lock(host):
         return _orchestrator_model_set(host, choice, via)
 
 
@@ -835,3 +837,48 @@ def _orchestrator_checkpoint_from(host, selection, rec_path):
         print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
         return False
     return bool(checkpoint and checkpoint.get("established"))
+
+
+@contextmanager
+def _orchestrator_start_lock(host):
+    """One `orchestrator start` at a time; a second one refuses instead of waiting."""
+    with (host.data_dir(host.ORCHESTRATOR_LOCKS) / "orchestrator-start.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError("another `orchestrator start` is running for this repository; "
+                               "nothing was changed: wait for it, then check "
+                               "`scripts/nogg orchestrator status`") from None
+        yield
+
+
+def orchestrator_unit_install_step(host):
+    """The systemctl step that installs or re-enables the rendered unit, or None
+    when it is enabled; refuses, before any change, when it cannot be enabled."""
+    unit = host.orchestrator_unit()
+    res = host._systemctl("is-enabled", unit)
+    enabled = res.stdout.strip()
+    if not enabled and res.returncode and res.stderr.strip():
+        raise RuntimeError(f"systemctl --user cannot answer for {unit} ({res.stderr.strip()}); nothing "
+                           f"was changed. The orchestrator needs a reachable systemd user manager")
+    if enabled in ("enabled", "enabled-runtime"):
+        return None
+    if enabled in ("masked", "masked-runtime"):
+        raise RuntimeError(f"the orchestrator unit {unit} is masked; nothing was changed. Unmask it "
+                           f"yourself (`systemctl --user unmask {unit}`) if you mean to run it, then retry")
+    if enabled in ("", "not-found"):
+        rendered = host.ORCHESTRATOR_HOME / "systemd" / unit
+        if not rendered.is_file():
+            raise RuntimeError(
+                f"the orchestrator unit {unit} is neither installed nor rendered at {rendered}; "
+                f"nothing was changed. Render it with `npx github:JoMe92/nogging#<tag> update` "
+                f"(an installation without --no-systemd), then retry")
+        return ["enable", str(rendered)]
+    return ["enable", unit]
+
+
+def orchestrator_selection(host):
+    """The selection `run`, a full restart and service recovery use: the saved one, or
+    Claude/native when there is none."""
+    _state, saved = host.orchestrator_saved_state()
+    return saved or host.orchestrator_selection_module().LEGACY

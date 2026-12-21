@@ -13985,40 +13985,6 @@ def orchestrator_preflight(selection):
     return _orchestrator_cli().orchestrator_preflight(WORKTREE_HOST, selection)
 def orchestrator_liveness():
     return _orchestrator_cli().orchestrator_liveness(WORKTREE_HOST)
-@contextmanager
-def _orchestrator_start_lock():
-    """One `orchestrator start` at a time; a second one refuses instead of waiting."""
-    with (data_dir(ORCHESTRATOR_LOCKS) / "orchestrator-start.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise RuntimeError("another `orchestrator start` is running for this repository; "
-                               "nothing was changed: wait for it, then check "
-                               "`scripts/nogg orchestrator status`") from None
-        yield
-def orchestrator_unit_install_step():
-    """The systemctl step that installs or re-enables the rendered unit, or None
-    when it is enabled; refuses, before any change, when it cannot be enabled."""
-    unit = orchestrator_unit()
-    res = _systemctl("is-enabled", unit)
-    enabled = res.stdout.strip()
-    if not enabled and res.returncode and res.stderr.strip():
-        raise RuntimeError(f"systemctl --user cannot answer for {unit} ({res.stderr.strip()}); nothing "
-                           f"was changed. The orchestrator needs a reachable systemd user manager")
-    if enabled in ("enabled", "enabled-runtime"):
-        return None
-    if enabled in ("masked", "masked-runtime"):
-        raise RuntimeError(f"the orchestrator unit {unit} is masked; nothing was changed. Unmask it "
-                           f"yourself (`systemctl --user unmask {unit}`) if you mean to run it, then retry")
-    if enabled in ("", "not-found"):
-        rendered = ORCHESTRATOR_HOME / "systemd" / unit
-        if not rendered.is_file():
-            raise RuntimeError(
-                f"the orchestrator unit {unit} is neither installed nor rendered at {rendered}; "
-                f"nothing was changed. Render it with `npx github:JoMe92/nogging#<tag> update` "
-                f"(an installation without --no-systemd), then retry")
-        return ["enable", str(rendered)]
-    return ["enable", unit]
 # --- the Happier adapter of the Codex orchestrator --------------------------
 # dual-runtime-orchestrator design Decision 5. The pure decisions live in
 # scripts/lib/orchestrator_happier.py; this side asks the Happier CLI through
@@ -14105,10 +14071,10 @@ def orchestrator_start(agent=None, control=None):
         decision = orchestrator_resume_decision(selection)
         if decision.action == "refuse":
             raise RuntimeError(f"refusing to start {selection}: {decision.reason}")
-    orchestrator_unit_install_step()   # refuses an unusable unit before the lock
+    _orchestrator_cli().orchestrator_unit_install_step(WORKTREE_HOST)   # refuses an unusable unit before the lock
     unit, name = orchestrator_unit(), orchestrator_session_name()
-    with _orchestrator_start_lock():
-        install = orchestrator_unit_install_step()
+    with _orchestrator_cli()._orchestrator_start_lock(WORKTREE_HOST):
+        install = _orchestrator_cli().orchestrator_unit_install_step(WORKTREE_HOST)
         state, saved_now = orchestrator_saved_state()
         if saved_now != saved:
             raise RuntimeError("the saved orchestrator selection changed during this start; nothing "
@@ -14151,10 +14117,7 @@ def orchestrator_start(agent=None, control=None):
         print(f"NOTE: user lingering is off, so the service will not start at boot without a login; "
               f"enable it yourself if you want that: `loginctl enable-linger {getpass.getuser()}`")
 def orchestrator_selection():
-    """The selection `run`, a full restart and service recovery use: the saved one, or
-    Claude/native when there is none."""
-    _state, saved = orchestrator_saved_state()
-    return saved or orchestrator_selection_module().LEGACY
+    return _orchestrator_cli().orchestrator_selection(WORKTREE_HOST)
 # --- orchestrator recovery: adoption and exact resume per selection ---------
 # dual-runtime-orchestrator design Decision 4. The pure decisions live in
 # scripts/lib/orchestrator_recovery.py; this side observes the records, the
