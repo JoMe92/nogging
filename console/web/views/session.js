@@ -127,8 +127,6 @@ registerView('session', {
       randomUUID: () => globalThis.crypto.randomUUID(),
       reload: () => read(),
       createDraft: (title, requestId) => planner.create(title, requestId),
-      confirmScope: ({ bead, task, title }) => window.confirm(
-        `Create a new private Planner draft?\n\nBead: ${bead}\nTask: ${task}\n\nOnly these IDs will be added to the draft title: ${title}. No worker text will be copied.`),
       navigate: (id) => { window.location.hash = `#/planner/${encodeURIComponent(id)}`; },
     });
     const pageTitle = pageHeading(message('session.title'));
@@ -235,7 +233,7 @@ registerView('session', {
 
     const read = async () => {
       if (closed) return;
-      setStatus(['Reading…']);
+      setStatus([message('session.reading')]);
       try {
         const [detail, text, controls] = await Promise.all([
           fetchJson(`/api/v1/sessions/${encodeURIComponent(name)}`),
@@ -250,7 +248,8 @@ registerView('session', {
           last = detail;
           paintDetail(detail);
           paintOutput(text);
-          intervention.update(controls.data ?? { reason: controls.failure === 'the session detail is not available' ? 'unknown_session' : 'unknown_ownership' });
+          intervention.update(controls.data ?? { reason: controls.failure === 'the session detail is not available' ? 'unknown_session' : 'unknown_ownership' },
+            { chat: chatEligible({ ...detail.data.session, name }) ? chatHref(name) : null });
         }
         setStatus(note());
       } catch {

@@ -98,7 +98,7 @@ export function resultText(action) {
   return t('intervene.failed', { reason: action?.message || action?.code || t('answer.noReply') });
 }
 
-export function createInterventionPanel({ name, run, randomUUID, reload, createDraft, confirmScope, navigate }) {
+export function createInterventionPanel({ name, run, randomUUID, reload, createDraft, navigate }) {
   const node = el('section', { class: 'session-intervention', 'aria-labelledby': 'intervention-title' });
   const input = textarea({ rows: 3, maxlength: GUIDANCE_BYTES, 'aria-label': t('intervene.inputLabel') });
   const inputField = field({ id: 'intervention-guidance', label: t('intervene.fieldLabel'), control: input,
@@ -158,10 +158,6 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
       handoffTarget = `${decision.bead}\0${decision.task}`;
       handoffRequest = randomUUID().toLowerCase();
     }
-    if (typeof confirmScope !== 'function' || !confirmScope(decision)) {
-      status.textContent = t('intervene.noDraft');
-      return;
-    }
     setBusy(handoff, true, t('intervene.creating'));
     try {
       const made = await createDraft(decision.title, handoffRequest);
@@ -178,7 +174,10 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
     }
   });
 
-  function update(data) {
+  // `options.chat` is the chat link of a session that has a conversation: the reply goes there,
+  // so the panel drops its own steer field and keeps only Stop and the Planner draft.
+  function update(data, options = {}) {
+    const chat = typeof options.chat === 'string' && options.chat ? options.chat : null;
     model = interventionModel(data);
     node.hidden = !model.active;
     clear(node);
@@ -190,8 +189,13 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
         el('p', { class: 'ds-hint' }, t('intervene.aboutScope'),
           el('a', { href: '#/planner' }, t('intervene.openPlanner'))));
       node.append(explanation);
-      node.append(inputField, controls);
-      controls.append(guide, stop);
+      if (chat) {
+        node.append(el('p', { class: 'session-intervention-chat' }, el('a', { href: chat, class: 'ds-btn ds-btn-primary' }, t('intervene.replyInChat'))), controls);
+        controls.append(stop);
+      } else {
+        node.append(inputField, controls);
+        controls.append(guide, stop);
+      }
       node.append(handoff);
       if (model.worktree.state === 'dirty') {
         node.append(notice({ kind: 'warning', title: t('intervene.dirty') }, model.worktree.paths.join(', ') || t('intervene.changedFiles')));
@@ -199,7 +203,7 @@ export function createInterventionPanel({ name, run, randomUUID, reload, createD
         node.append(el('p', { class: 'ds-hint' }, t('intervene.clean')));
       }
       node.append(status);
-      sync();
+      if (!chat) sync();
     }
   }
 
