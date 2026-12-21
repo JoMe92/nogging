@@ -1,8 +1,10 @@
 """Console read sources, with checkout and tool lookups supplied by scripts/nogg."""
+import datetime as dt
 import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import time
 from functools import partial
@@ -181,3 +183,102 @@ def console_ticket_plan_commit(h, change):
         return None
     sha = (done.stdout or "").strip()
     return sha if done.returncode == 0 and h._spec_ids().COMMIT_RANGE.fullmatch(sha) else None
+
+
+def console_ticket_sources(h, api, records, signals, now_fn):
+    """`nogg api tickets|ticket|roadmap` (TASK-TKT-001): this checkout's readers for the read-only
+    ticket module. Beads are read only through `bd --readonly --sandbox` with Dolt auto-start off
+    (a failing call is `beads_unavailable`, never a started server); OpenSpec and `develop` are read
+    from the canonical checkout; nothing here writes."""
+    import console_api_tickets as tickets
+    import planner_integration as integration
+    home = h.ORCHESTRATOR_HOME
+    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
+    def bd_json(*args):
+        command = h.CFG["beads_command"]
+        command = shlex.split(command) if isinstance(command, str) else list(command)
+        argv = [*command, "--readonly", "--sandbox", *args]
+        try:
+            done = subprocess.run(argv, cwd=home, env=env, encoding="utf-8", errors="replace",
+                                  capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+            if done.returncode:
+                raise tickets.BeadsUnavailable("bd failed")
+            return json.loads(done.stdout or "null")
+        except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+            raise tickets.BeadsUnavailable("bd did not answer") from exc
+    def git_text(*args):
+        done = subprocess.run(["git", "-C", str(home), *args], env=env, encoding="utf-8", errors="replace",
+                              capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        return done.stdout if done.returncode == 0 else None
+    changes_dir = home / "openspec/changes"
+    def read(path):
+        try:
+            return path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+    def changes():
+        try:
+            return [{"name": path.name, "proposal": read(path / "proposal.md"), "tasks": read(path / "tasks.md")}
+                    for path in sorted(changes_dir.iterdir()) if path.is_dir() and path.name != "archive"]
+        except OSError:
+            return []
+    def archived():
+        folder = changes_dir / "archive"
+        try:
+            return sorted(path.name for path in folder.iterdir() if path.is_dir())
+        except OSError:
+            return []
+    def planned_at(name):
+        out = git_text("log", "-1", "--format=%cI", "--", f"openspec/changes/{name}")
+        return out.strip() or None if out is not None else None
+    def on_develop(name):
+        return git_text("cat-file", "-t", f"develop:openspec/changes/{name}/tasks.md") is not None
+    def planned_times():
+        # One history pass for every change (architecture-improvements-2 Decision 5), with the
+        # answer `planned_at` gives per change.
+        import change_history
+        out = git_text(*change_history.ARGS)
+        if out is None:
+            raise RuntimeError("git log failed")
+        return change_history.planned_times(out, [item["name"] for item in changes()])
+    def planning_lock():
+        try:
+            path = Path(h.canonical_repository_state(h.ROOT)["locks_dir"]) / "planning.lock"
+            record = json.loads(path.read_text())
+            ttl = float(h.CFG.get("planning_lock_ttl_seconds", 7200))
+            created = dt.datetime.fromisoformat(str(record["created_at"]).replace("Z", "+00:00"))
+            age = (now_fn() - created).total_seconds()
+            held = isinstance(record, dict) and 0 <= age < ttl and h.planning_lock_live(record)
+            return {"held": bool(held), "session": record.get("session_name") if held else None}
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+            return {"held": False, "session": None}
+    classify_api = console_session_classifier(h)
+    def signal_api(rec):
+        try:
+            return signals.current_signal(signals.read_events(h.session_events_path(rec["name"])))
+        except Exception:
+            return None
+    # The secret values are read once per answer; the environment does not change within it.
+    secrets = h.secret_values()
+    def redact_once(text):
+        for value in secrets:
+            text = text.replace(value, "***REDACTED***")
+        return h.redact_assignments(text, "***REDACTED***")
+    console = h.CFG.get("console")
+    import console_ticket_compare as compare
+    # One comparer per answer: each pair of change trees is read once (Decision 2 of
+    # workspace-delivery-trust), with bounded files, bytes and time.
+    comparer = compare.Comparer(compare.GitTrees(str(home), env=env))
+    return tickets.Sources(
+        beads=lambda: bd_json("list", "--status", "all", "--limit", "0", "--json"),
+        ready=lambda: bd_json("ready", "--limit", "0", "--json"),
+        records=records if callable(records) else (lambda: records), classify=classify_api, latest_signal=signal_api,
+        planning_lock=planning_lock, console_config=lambda: console if isinstance(console, dict) else {},
+        changes=changes, planned_at=planned_at, planned_times=planned_times, on_develop=on_develop, archived=archived,
+        redact=redact_once, scrub_secrets=signals.scrub_secrets, now=now_fn, session_entry=api.session_entry,
+        plan_commit=partial(console_ticket_plan_commit, h), plan_compare=comparer.compare,
+        worker_base=lambda change, commit: integration.release_evidence(home, change, commit),
+        ticket_comments=lambda identifier: bd_json("comments", identifier, "--json"),
+        results=console_ticket_results(h, now_fn),
+        automation_inputs=lambda: console_automation_inputs(h, api, signals, now_fn),
+        automation_key=lambda: console_automation_signing(h, create=False))

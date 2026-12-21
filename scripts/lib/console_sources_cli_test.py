@@ -57,6 +57,29 @@ class ConsoleSourcesTest(unittest.TestCase):
                 run.return_value.stdout = 'invalid'
                 self.assertIsNone(lookup('some-change'))
 
+    def test_ticket_sources_read_only_and_silent_bd_is_unavailable(self):
+        import console_api_tickets as tickets
+        from types import SimpleNamespace
+        args = SimpleNamespace(session_entry=str), [], SimpleNamespace(scrub_secrets=str), object()
+        with patch.dict(self.cli.CFG, beads_command='bd --quiet'), patch.object(self.cli, 'secret_values', return_value=[]):
+            for src in (self.cli.console_ticket_sources(*args), sources.console_ticket_sources(self.host, *args)):
+                with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '[]')) as run:
+                    self.assertEqual(src.beads(), [])
+                    self.assertEqual(src.ready(), [])
+                    self.assertEqual(src.ticket_comments('SPEC-abc'), [])
+                    for call in run.call_args_list:
+                        self.assertEqual(call.args[0][:4], ['bd', '--quiet', '--readonly', '--sandbox'])
+                        self.assertEqual(call.kwargs['cwd'], self.host.ORCHESTRATOR_HOME)
+                        self.assertEqual(call.kwargs['env']['BEADS_DOLT_AUTO_START'], '0')
+                        self.assertEqual(call.kwargs['env']['DOLT_DISABLE_EVENT_FLUSH'], '1')
+                        self.assertEqual(call.kwargs['stdin'], subprocess.DEVNULL)
+                    run.return_value.stdout = ''
+                    with self.assertRaises(tickets.BeadsUnavailable):
+                        tickets.build_graph(src.beads(), src.ready())
+                    run.return_value.returncode = 1
+                    with self.assertRaises(tickets.BeadsUnavailable):
+                        src.beads()
+
     def test_cache_delegate_tracks_checkout(self):
         args = evidence, object(), 'github.com'
         with patch.dict(os.environ, XDG_CACHE_HOME=str(self.root)):
