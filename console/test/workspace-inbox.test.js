@@ -334,7 +334,6 @@ test('a repaint of the Inbox keeps the same answer panel and its unsent text', a
   const first = inboxNodes({ loaded: true }, model, NOW, handlers);
   await settle();
   const panel = find(first, (n) => n.attrs.class === 'question-card');
-  find(panel, (n) => n.tag === 'button' && textOf(n) === 'Antworten…').listeners.click[0]();
   const area = find(panel, (n) => n.tag === 'textarea');
   area.value = 'ship it on Monday';
   area.listeners.input[0]();
