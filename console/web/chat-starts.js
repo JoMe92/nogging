@@ -15,6 +15,11 @@ export const TITLE_MAX = 60;
 export const TOO_MANY_STARTS = 'too_many_starts';
 const START_PATH = '/api/v1/planner/actions/session.start';
 const STATES = new Set(['starting', 'started', 'failed']);
+// The runtimes and tiers the sheet offers (quick-capture.js START_AGENTS / START_TIERS); a stored entry
+// outside them, or with a key that is not a UUID, is dropped before anything is sent again.
+const AGENTS = new Set(['claude', 'codex', 'pi']);
+const TIERS = new Set(['routine', 'standard', 'complex']);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The title of a chat started from `text`: its first non-empty line, at most 60 characters. */
 export function startTitle(text) {
@@ -43,8 +48,8 @@ export function rememberStartedTitle(storage, session, title) {
   catch { return false; }
 }
 
-const valid = (e) => e && typeof e.key === 'string' && e.key !== '' && typeof e.agent === 'string'
-  && typeof e.tier === 'string' && typeof e.text === 'string' && Number.isFinite(e.startedAt) && STATES.has(e.state);
+const valid = (e) => e && typeof e.key === 'string' && UUID.test(e.key) && AGENTS.has(e.agent)
+  && TIERS.has(e.tier) && typeof e.text === 'string' && Number.isFinite(e.startedAt) && STATES.has(e.state);
 
 /**
  * The tab's pending starts.
@@ -80,7 +85,7 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
         const s = storage();
         rememberStartedHere(s, session);
         rememberStartedTitle(s, session, startTitle(entry.text));
-        update(entry.key, { state: 'started', session });
+        update(entry.key, { state: 'started', session, text: '' });
       } else {
         update(entry.key, { state: 'failed', code: typeof ended?.code === 'string' ? ended.code : 'unknown' });
       }
@@ -107,9 +112,12 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
         if (same.state === 'failed') update(same.key, { state: 'starting', code: undefined });
         return perform({ ...same, state: 'starting' });
       }
-      if (list.length >= STARTS_CAP) return Promise.resolve({ state: 'failed', code: TOO_MANY_STARTS });
+      // Only starts still running count toward the cap; a finished one makes room (oldest first).
+      if (list.filter((e) => e.state === 'starting').length >= STARTS_CAP) return Promise.resolve({ state: 'failed', code: TOO_MANY_STARTS });
+      const kept = [...list];
+      while (kept.length >= STARTS_CAP) kept.splice(kept.findIndex((e) => e.state !== 'starting'), 1);
       const entry = { key: randomUUID().toLowerCase(), agent, tier, text, startedAt: now(), state: 'starting' };
-      save([...list, entry]);
+      save([...kept, entry]);
       return perform(entry);
     },
     /** After a reload: ask the server again, with the same key, for every start still starting. */

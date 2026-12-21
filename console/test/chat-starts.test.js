@@ -84,11 +84,55 @@ test('a start is dropped after 30 minutes, when listed and when discarded', asyn
   assert.equal(gone.starts.list().length, 0);
 });
 
-test('the text is written to the tab session storage only, never local storage', async () => {
-  const { starts, session, local } = storeOf();
-  starts.submit(A);
-  assert.match(session.getItem(STARTS_KEY), /Plan the login page/);
-  assert.equal(local.map.size, 0);
+test('the text is written to the tab session storage only, never local storage', async (t) => {
+  const touch = () => { throw new Error('localStorage touched'); };
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: touch });
+  t.after(() => { if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete globalThis.localStorage; });
+  const writes = [];
+  const session = memoryStore();
+  const spy = { ...session, setItem: (k, v) => { writes.push(k); session.setItem(k, v); } };
+  const { starts } = storeOf({ session: spy });
+  await starts.submit(A);
+  assert.match(session.getItem(STARTS_KEY), /nogg-planning-a/);
+  assert.ok(writes.includes(STARTS_KEY));
+});
+
+test('only starts still running count toward the cap of three', async () => {
+  let pending = true;
+  const { starts, runs } = storeOf({ ended: (r) => (pending ? new Promise(() => {}) : (r.fields.text.startsWith('bad') ? { state: 'failed', code: 'cap_reached' } : done(`s-${r.fields.text}`))) });
+  pending = false;
+  await starts.submit({ ...A, text: 'ok 1' });
+  await starts.submit({ ...A, text: 'bad 2' });
+  await starts.submit({ ...A, text: 'ok 3' });
+  const fourth = await starts.submit({ ...A, text: 'ok 4' });
+  assert.equal(fourth.state, 'done', 'started and failed entries do not block');
+  pending = true;
+  starts.submit({ ...A, text: 'p1' }); starts.submit({ ...A, text: 'p2' }); starts.submit({ ...A, text: 'p3' });
+  const refused = await starts.submit({ ...A, text: 'p4' });
+  assert.equal(refused.code, TOO_MANY_STARTS);
+  assert.equal(runs.length, 7);
+  assert.equal(starts.list().filter((e) => e.state === 'starting').length, 3);
+});
+
+test('a started entry no longer keeps its text', async () => {
+  const { starts } = storeOf();
+  await starts.submit(A);
+  assert.equal(starts.list()[0].text, '');
+});
+
+test('a stored entry with an unknown agent, tier or a non-UUID key is dropped before resume', async () => {
+  const session = memoryStore();
+  const base = { agent: 'claude', tier: 'standard', text: 'x', startedAt: 1_000, state: 'starting' };
+  session.setItem(STARTS_KEY, JSON.stringify([
+    { ...base, key: '00000000-0000-4000-8000-000000000009' },
+    { ...base, key: '00000000-0000-4000-8000-00000000000a', agent: 'evil' },
+    { ...base, key: '00000000-0000-4000-8000-00000000000b', tier: 'root' },
+    { ...base, key: 'not-a-uuid' },
+  ]));
+  const { starts, runs } = storeOf({ session });
+  await starts.resume();
+  assert.deepEqual(runs.map((r) => r.key), ['00000000-0000-4000-8000-000000000009']);
 });
 
 test('success records the session as started here with a title of at most 60 characters', async () => {
@@ -96,6 +140,7 @@ test('success records the session as started here with a title of at most 60 cha
   await starts.submit({ ...A, text: `\n  ${'x'.repeat(80)}  \nsecond line` });
   const [entry] = starts.list();
   assert.equal(entry.state, 'started');
+  assert.equal(entry.text, '');
   assert.equal(entry.session, 'nogg-planning-a');
   assert.deepEqual(readStartedHere(session), ['nogg-planning-a']);
   assert.equal(startedTitle(session, 'nogg-planning-a'), 'x'.repeat(60));
