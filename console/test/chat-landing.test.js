@@ -141,3 +141,27 @@ test('TASK-HS3-003: a young orchestrator session without its transcript yet open
     : { ok: false, status: 503, json: async () => ({ error: { code: 'transcript_missing' } }) }));
   assert.equal(r.hash, '#/chat/fresh');
 });
+
+// TASK-SNC-005: this tab's pending start leads the landing's list until its session is listed.
+test('landing: a pending start of this tab is the first entry, marked; a listed one is replaced', async () => {
+  const { createChatStarts, setTabChatStarts } = await import('../web/chat-starts.js');
+  const map = new Map();
+  const store = { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+  let n = 0;
+  const answers = [{ state: 'refused', code: 'cap_reached' }, { state: 'done', result: { session: 'lead-b' } }];
+  const starts = createChatStarts({ storage: () => store, run: async () => answers.shift(),
+    randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}` });
+  setTabChatStarts(starts);
+  try {
+    await starts.submit({ agent: 'claude', tier: 'standard', text: 'Abgelehnt' });
+    await starts.submit({ agent: 'claude', tier: 'standard', text: 'Gestartet' });
+    const sessions = (execution) => () => json(200, { groups: { orchestrator: [], execution } });
+    const before = await land(sessions([{ name: 'lead-a', role: 'lead', harness: 'pi', state: 'running' }]));
+    assert.match(before.text, /Gestartet · wird gestartet.*Abgelehnt · nicht gestartet.*lead-a/);
+    const after = await land(sessions([{ name: 'lead-b', role: 'lead', harness: 'pi', state: 'running' }]));
+    assert.doesNotMatch(after.text, /Gestartet ·/, 'the listed session replaces it');
+    assert.match(after.text, /Abgelehnt · nicht gestartet.*lead-b/);
+    const empty = await land(sessions([]));
+    assert.match(empty.text, /Abgelehnt · nicht gestartet/, 'listed even with no other conversation');
+  } finally { setTabChatStarts(null); }
+});

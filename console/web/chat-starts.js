@@ -84,8 +84,9 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
       if (session) {
         const s = storage();
         rememberStartedHere(s, session);
-        rememberStartedTitle(s, session, startTitle(entry.text));
-        update(entry.key, { state: 'started', session, text: '' });
+        const title = startTitle(entry.text);
+        rememberStartedTitle(s, session, title);
+        update(entry.key, { state: 'started', session, text: '', title });
       } else {
         update(entry.key, { state: 'failed', code: typeof ended?.code === 'string' ? ended.code : 'unknown' });
       }
@@ -135,4 +136,21 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
     discard(key) { save(load().filter((e) => e.key !== key)); },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
   };
+}
+
+// TASK-SNC-005 (Decision 4): the tab's one store, shared by the sheet, the switcher and the chat landing.
+let tabStarts = null;
+export function setTabChatStarts(starts) { tabStarts = starts ?? null; }
+export function tabChatStarts() { return tabStarts; }
+
+/**
+ * The pending starts as chat-list entries, newest first: `{key, title, failed, session}`. A start whose
+ * session `listed` already names is left out (the listed session replaces it). Only this tab's store is read.
+ */
+export function pendingEntries(starts, listed = []) {
+  const names = new Set(listed);
+  const list = starts?.list?.() ?? [];
+  return list.filter((e) => !(e.session && names.has(e.session))).reverse().map((e) => ({
+    key: e.key, session: e.session ?? '', failed: e.state === 'failed',
+    title: startTitle(e.text) || (typeof e.title === 'string' ? e.title.slice(0, TITLE_MAX) : '') || e.session || '' }));
 }
