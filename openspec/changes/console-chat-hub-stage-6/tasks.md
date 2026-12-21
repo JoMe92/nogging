@@ -22,7 +22,7 @@
 
 ## 6. A very long recovery keeps its missing range
 
-- [ ] TASK-HS6-006 [standard] [~70 loc: PO-sized slice below the range] A recovery holding more than 1000 messages keeps the dropped oldest range as a marked gap and the read cursor never passes its start. Tests: small (red-first: 22000-unit gap, recovery rounds, no unseen message marked read; recovery under the bound unchanged). Check: `console/test/chat.test.js`.
+- [x] TASK-HS6-006 [standard] [~70 loc: PO-sized slice below the range] A recovery holding more than 1000 messages keeps the dropped oldest range as a marked gap and the read cursor never passes its start. Tests: small (red-first: 22000-unit gap, recovery rounds, no unseen message marked read; recovery under the bound unchanged). Check: `console/test/chat.test.js`.
 
 ## 7. The reading position holds
 
