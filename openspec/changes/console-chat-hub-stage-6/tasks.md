@@ -38,7 +38,7 @@
 
 ## 10. Agent markdown renders as written
 
-- [ ] TASK-HS6-010 [standard] [~110 loc: PO-sized slice below the range] A table right after a paragraph line, a one-level nested list, a fence indented in a list item and an underscore inside a word (`my_var`) render as written; nothing else changes. Tests: small (each input red-first; old cases; 128 KiB hostile input stays fast). Check: `console/test/chat-markdown.test.js`.
+- [x] TASK-HS6-010 [standard] [~110 loc: PO-sized slice below the range] A table right after a paragraph line, a one-level nested list, a fence indented in a list item and an underscore inside a word (`my_var`) render as written; nothing else changes. Tests: small (each input red-first; old cases; 128 KiB hostile input stays fast). Check: `console/test/chat-markdown.test.js`.
 
 ## Dependencies
 
