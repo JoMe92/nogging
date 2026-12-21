@@ -367,6 +367,19 @@ class ChatApiTests(unittest.TestCase):
                            redact=lambda value: value, scrub_secrets=lambda value: value)
         self.assertEqual(caught.exception.code, "transcript_missing")
 
+    def test_codex_chat_opens_with_a_large_header_and_a_start_date(self):
+        record = {"name": "nogg-orchestrator-codex", "role": "orchestrator", "agent": "codex",
+                  "working_dir": "/tmp/project", "codex_thread_id": CODEX_ID, "started_at": "2026-12-14T08:00:00Z"}
+        self.records = [record]
+        rollout = self.codex / "sessions" / "2026" / "12" / "14" / f"rollout-2026-12-14-{CODEX_ID}.jsonl"
+        rollout.parent.mkdir(parents=True)
+        meta = codex_meta(CODEX_ID)
+        meta["payload"]["instructions"] = "x" * 19 * 1024
+        rollout.write_bytes(row(meta) + row(codex_user("question")) + row(codex_assistant("answer")))
+        data = chat.chat_data(self.records, record["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=lambda value: value)
+        self.assertEqual([m["text"] for m in data["messages"]], ["question", "answer"])
+
     def test_codex_directory_scan_stops_at_its_entry_bound(self):
         checked = 0
 
