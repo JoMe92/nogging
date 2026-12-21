@@ -15,7 +15,9 @@ import hidden_chars
 # TASK-CPX-003 (design Decision 3): a user-role row is shown as the owner unless it has one of these
 # exact machine-made shapes. The shown sender is a trust signal: an assistant row is never
 # reclassified, and only the shapes below move a user row to ``system``.
-_HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|command-[a-z-]+|local-command-[a-z-]+)>")
+# TASK-HS6-002 (design Decision 2): a tag may carry attributes, and a cross-session message counts.
+_HARNESS_OPEN = re.compile(r"<(system-reminder|task-notification|cross-session-message|command-[a-z-]+"
+                           r"|local-command-[a-z-]+)(?:\s[^<>]{0,512})?>")
 _INJECTED_PREFIXES = ("[nogg ", "# AGENTS.md instructions", "<environment_context>", "<user_instructions>")
 
 
@@ -32,6 +34,16 @@ def _shown(text: str) -> str:
     the display does, so a character the reader cannot see cannot move a row to the owner."""
     text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
     return _BLANK_LOOKING.sub("", text)
+
+
+# TASK-HS6-002 (design Decision 2): a Codex user row starting with one of these is machine-made.
+_CODEX_MACHINE_PREFIXES = ("<recommended_plugins>", "<codex_internal_context>", "<hook_prompt>",
+                           "<send_user_message_queue>")
+
+
+def codex_machine(text: str) -> bool:
+    """True when a Codex user text, as shown, starts with a known machine tag."""
+    return _shown(text).lstrip().startswith(_CODEX_MACHINE_PREFIXES)
 
 
 def user_sender(text: str, *, machine_flag: bool = False) -> str:
