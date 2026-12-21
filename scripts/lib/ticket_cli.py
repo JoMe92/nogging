@@ -6,7 +6,7 @@ use. Only `nogg ticket` loads this module, so no other command compiles it.
 `nogg`'s helpers arrive through a host object, as in `worktree_cli`: the host looks every name up
 in `nogg` when it is used, so the configuration, `ORCHESTRATOR_HOME` and a test's replacement are
 never copied at import. What `api`, `evidence` or `roadmap` also use stays in scripts/nogg, and so
-do the `answer`, `intervene` and `chat-send` verbs, which `console_ticket_command` reaches through
+do the `answer` and `intervene` verbs, and `chat-send` lives in console_send_cli; all three `console_ticket_command` reaches through
 the host. scripts/nogg keeps `console_ticket_command` and `console_ticket_create` as thin delegates.
 """
 from __future__ import annotations
