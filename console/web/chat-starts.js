@@ -1,0 +1,130 @@
+// TASK-SNC-004 (console-simple-new-chat Decision 3): a start is a pending object that outlives the sheet.
+// At most three per browser tab, each {key, agent, tier, text, startedAt, state, session?, code?}, kept
+// only in this tab's sessionStorage, so a reload or a second Senden resumes with the same idempotency key
+// and the server answers with the already started session (or its refusal) instead of a second one.
+// Security: the text lives only here and only in sessionStorage; it is never written to localStorage,
+// a log or the audit. The one request is `session.start` with `confirmed: true`.
+import { rememberStartedHere } from './chat-read-state.js';
+
+export const STARTS_KEY = 'nogging-console-chat-starts:v1';
+export const STARTS_CAP = 3;
+export const STARTS_TTL_MS = 30 * 60 * 1000;
+export const TITLES_KEY = 'nogging-console-chat-titles:v1';
+export const TITLES_CAP = 20;
+export const TITLE_MAX = 60;
+export const TOO_MANY_STARTS = 'too_many_starts';
+const START_PATH = '/api/v1/planner/actions/session.start';
+const STATES = new Set(['starting', 'started', 'failed']);
+
+/** The title of a chat started from `text`: its first non-empty line, at most 60 characters. */
+export function startTitle(text) {
+  const line = String(text ?? '').split(/\r?\n/).map((part) => part.trim()).find(Boolean) ?? '';
+  return [...line].slice(0, TITLE_MAX).join('');
+}
+
+function readTitles(storage) {
+  try {
+    const list = JSON.parse(storage?.getItem(TITLES_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((e) => Array.isArray(e) && typeof e[0] === 'string' && typeof e[1] === 'string') : [];
+  } catch { return []; }
+}
+
+/** The title this tab keeps for a session it started, or ''. */
+export function startedTitle(storage, session) {
+  return readTitles(storage).find(([name]) => name === session)?.[1] ?? '';
+}
+
+/** Keep `title` beside the started-here names (same tab storage, at most 20). */
+export function rememberStartedTitle(storage, session, title) {
+  if (typeof session !== 'string' || session === '' || !title) return false;
+  const list = readTitles(storage).filter(([name]) => name !== session);
+  list.push([session, title]);
+  try { storage?.setItem(TITLES_KEY, JSON.stringify(list.slice(-TITLES_CAP))); return Boolean(storage); }
+  catch { return false; }
+}
+
+const valid = (e) => e && typeof e.key === 'string' && e.key !== '' && typeof e.agent === 'string'
+  && typeof e.tier === 'string' && typeof e.text === 'string' && Number.isFinite(e.startedAt) && STATES.has(e.state);
+
+/**
+ * The tab's pending starts.
+ * @param {{storage: () => Storage|null, run: (request: object) => Promise<object>, randomUUID: () => string, now?: () => number}} deps
+ */
+export function createChatStarts({ storage, run, randomUUID, now = () => Date.now() }) {
+  const listeners = new Set();
+  const inflight = new Map();
+  const load = () => {
+    let list = [];
+    try { list = JSON.parse(storage()?.getItem(STARTS_KEY) ?? '[]'); } catch { list = []; }
+    const fresh = (Array.isArray(list) ? list : []).filter((e) => valid(e) && now() - e.startedAt < STARTS_TTL_MS);
+    return fresh.slice(-STARTS_CAP);
+  };
+  const save = (list) => {
+    try {
+      const s = storage();
+      if (list.length) s?.setItem(STARTS_KEY, JSON.stringify(list)); else s?.removeItem(STARTS_KEY);
+    } catch { /* the start still runs; only the resume after a reload is lost */ }
+    for (const listener of [...listeners]) listener();
+  };
+  const update = (key, change) => save(load().map((e) => (e.key === key ? { ...e, ...change } : e)));
+
+  function perform(entry) {
+    if (inflight.has(entry.key)) return inflight.get(entry.key);
+    const fields = { agent: entry.agent, tier: entry.tier, text: entry.text, confirmed: true };
+    const job = (async () => {
+      let ended;
+      try { ended = await run({ name: 'session.start', path: START_PATH, fields, key: entry.key, confirm: false }); }
+      catch { ended = { state: 'failed', code: 'network' }; }
+      const session = ended?.state === 'done' && typeof ended.result?.session === 'string' ? ended.result.session : '';
+      if (session) {
+        const s = storage();
+        rememberStartedHere(s, session);
+        rememberStartedTitle(s, session, startTitle(entry.text));
+        update(entry.key, { state: 'started', session });
+      } else {
+        update(entry.key, { state: 'failed', code: typeof ended?.code === 'string' ? ended.code : 'unknown' });
+      }
+      return ended;
+    })().finally(() => inflight.delete(entry.key));
+    inflight.set(entry.key, job);
+    return job;
+  }
+
+  return {
+    /** The live entries, oldest first (expired ones are dropped). */
+    list() {
+      const list = load();
+      return list;
+    },
+    /**
+     * Senden: resume the pending start with this agent, tier and text under its key, or begin a new one.
+     * A fourth one is refused here, without a request.
+     */
+    submit({ agent, tier, text }) {
+      const list = load();
+      const same = list.find((e) => e.state !== 'started' && e.agent === agent && e.tier === tier && e.text === text);
+      if (same) {
+        if (same.state === 'failed') update(same.key, { state: 'starting', code: undefined });
+        return perform({ ...same, state: 'starting' });
+      }
+      if (list.length >= STARTS_CAP) return Promise.resolve({ state: 'failed', code: TOO_MANY_STARTS });
+      const entry = { key: randomUUID().toLowerCase(), agent, tier, text, startedAt: now(), state: 'starting' };
+      save([...list, entry]);
+      return perform(entry);
+    },
+    /** After a reload: ask the server again, with the same key, for every start still starting. */
+    resume() {
+      return Promise.all(load().filter((e) => e.state === 'starting').map(perform));
+    },
+    /** The chat list now shows these sessions: their starts are done. */
+    seen(names) {
+      const set = new Set(names);
+      const list = load();
+      const kept = list.filter((e) => !(e.session && set.has(e.session)));
+      if (kept.length !== list.length) save(kept);
+    },
+    /** The owner discards a start. */
+    discard(key) { save(load().filter((e) => e.key !== key)); },
+    subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+}
