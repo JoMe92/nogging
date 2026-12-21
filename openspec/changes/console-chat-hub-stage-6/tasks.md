@@ -30,7 +30,7 @@
 
 ## 8. "neu" and the open conversation agree
 
-- [ ] TASK-HS6-008 [standard] [~60 loc: PO-sized slice below the range] A never-opened conversation starts from its first-seen baseline (0 if started here), so the switcher's "neu" matches the unread divider; the switcher re-reads the sessions list when older than 15 s and on "Erneut versuchen". Tests: small (baseline 30, newest 80; no baseline; started here; re-read after 16 s and on retry). Check: `console/test/chat.test.js`.
+- [x] TASK-HS6-008 [standard] [~60 loc: PO-sized slice below the range] A never-opened conversation starts from its first-seen baseline (0 if started here), so the switcher's "neu" matches the unread divider; the switcher re-reads the sessions list when older than 15 s and on "Erneut versuchen". Tests: small (baseline 30, newest 80; no baseline; started here; re-read after 16 s and on retry). Check: `console/test/chat.test.js`.
 
 ## 9. Code, tables and unread marks fit a phone
 

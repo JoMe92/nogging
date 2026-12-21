@@ -65,6 +65,19 @@ export function switcherGroups(choices, { current = '', drafts = null, identity 
  */
 export const SWITCHER_MAX_AGE_MS = 15000;
 
+/**
+ * TASK-HS6-008 (Decision 8): the switcher's own session-list reader. Its first read may share the page's
+ * one read (`shared`); every later read (older than 15 s, or "Erneut versuchen") asks again (`fresh`).
+ */
+export function switcherSessions(shared, fresh) {
+  let first = true;
+  return () => {
+    if (!first) return fresh();
+    first = false;
+    return shared();
+  };
+}
+
 export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, focus = (node) => node?.focus?.(), now = () => Date.now() }) {
   let choices = [];
   let readAt = -Infinity;
