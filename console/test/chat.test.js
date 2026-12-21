@@ -1128,7 +1128,8 @@ test('TASK-CCU-004: Load older pages back through a multi-page transcript to its
     loadPage: async (before) => { requested.push(before); return source.page(before); } });
   panel.apply(source.snapshot());
   assert.equal(panel.messages.length, 100);
-  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 1);
+  // TASK-CS2-009: the button shows only after a failed automatic load; loadOlder still reads a page.
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0);
   while (panel.older !== null) assert.equal(await panel.loadOlder(), true);
   assert.deepEqual(panel.messages.map((m) => m.text), source.all.map((m) => m.text));
   assert.equal(requested.length, 3);
@@ -2545,7 +2546,8 @@ test('TASK-CPY-002: a programmatic scroll above the end never unpins; the next m
     const scrolls = [];
     panel.pane.scrollTo = (value) => { scrolls.push(value); panel.pane.scrollTop = value.top; };
     panel.apply({ messages: cpxMessages(11, 11), cursor: 11 });
-    assert.deepEqual(scrolls, [{ top: panel.pane.scrollHeight - 400, behavior: 'smooth' }]);
+    // TASK-CS2-009: a wide pane reads the seen message at once, so its unread marker row goes after the follow.
+    assert.deepEqual(scrolls.map((s) => s.behavior), ['smooth']);
     assert.ok(chatAtBottom(panel.pane));
   } finally { restore(); }
 });
@@ -2922,7 +2924,7 @@ test('TASK-CPY-001: the icon is disabled while blank, Enter sends nothing, and t
   assert.ok(send().hasAttribute('disabled'), 'blank: disabled');
   type('Zeile 1');
   assert.ok(!send().hasAttribute('disabled'), 'text: enabled');
-  assert.equal((field().listeners.keydown ?? []).length, 0, 'no key handler: Enter adds a new line');
+  for (const l of field().listeners.keydown ?? []) l({ key: 'Enter', preventDefault() { throw new Error('Enter is a new line'); } });
   type('Zeile 1\nZeile 2');
   assert.equal(posts.length, 0, 'typing sends nothing');
   assert.equal(send().getAttribute('aria-describedby'), 'chat-reply-reason', 'recipient and reason describe the icon');
@@ -3465,7 +3467,8 @@ test('TASK-CX4-002: the first message shows folded above Load older while older 
   panel.apply(source.snapshot());
   const items = panel.pane.children[0].children;
   assert.ok(items[0].className.includes('chat-first-message'), 'the first row comes first');
-  assert.ok(items[1].className.includes('chat-history-older'), 'then the load-older control');
+  // TASK-CS2-009: no load-older control before a failed automatic load.
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'no load-older control yet');
   const row = items[0];
   assert.equal(row.getAttribute('data-message-cursor'), null, 'no message cursor: never unread, never seen');
   assert.equal(textOf(findAll(row, hasCls('chat-message-sender'))[0]), 'Claude');
@@ -5462,4 +5465,78 @@ test('TASK-CS2-008: a failed first read shows one notice, and a missing transcri
     assert.equal(back[0].getAttribute?.('href') ?? back[0].attributes?.href, '#/chat');
     assert.doesNotMatch(textOf(missing.container), /startet keine Sitzung/);
   } finally { missing.restore(); }
+});
+
+test('TASK-CS2-009: a wide pane marks the newest seen message read with no tap', () => {
+  const reads = [];
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 2, isPhone: () => false, onRead: (c) => reads.push(c) });
+  const restore = cpxLayout(panel);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(3, 'm3'), messages: cpxMessages(1, 3), cursor: 3, floor: 1, truncated: false });
+    cpxScroll(panel, panel.pane.scrollTop);
+    assert.equal(panel.cursor, 3, 'the newest message is read once seen');
+    assert.equal(reads.at(-1), 3, 'reported read without a tap');
+  } finally { restore(); }
+});
+
+test('TASK-CS2-009: Ctrl or Cmd plus Enter sends once with the Senden body and key; Enter alone sends nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const press = (flow, event) => {
+    const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+    for (const l of field.listeners.keydown ?? []) l({ preventDefault() {}, ...event });
+  };
+  const typed = (flow, value) => {
+    const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+    field.value = value;
+    for (const l of field.listeners.input ?? []) l({});
+  };
+  const viaKey = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...viaKey.deps, hoverPointer: () => true } });
+  typed(flow, 'Hallo');
+  press(flow, { key: 'Enter' });
+  press(flow, { key: 'Enter', shiftKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(viaKey.posts.length, 0, 'Enter is a new line');
+  press(flow, { key: 'Enter', ctrlKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(viaKey.posts.length, 1, 'one send');
+  const viaTap = ccu6Deps();
+  const tap = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...viaTap.deps, hoverPointer: () => true } });
+  typed(tap, 'Hallo');
+  await click(findAll(tap.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(viaKey.posts, viaTap.posts, 'same body and key as Senden');
+  const mac = ccu6Deps();
+  const cmd = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...mac.deps, hoverPointer: () => true } });
+  typed(cmd, 'Hallo');
+  press(cmd, { key: 'Enter', metaKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(mac.posts.length, 1, 'Cmd+Enter sends too');
+});
+
+test('TASK-CS2-009: without a hover pointer Ctrl+Enter sends nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const { posts, deps } = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...deps, hoverPointer: () => false } });
+  const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  field.value = 'Hallo';
+  for (const l of field.listeners.input ?? []) l({});
+  for (const l of field.listeners.keydown ?? []) l({ key: 'Enter', ctrlKey: true, preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(posts.length, 0);
+});
+
+test('TASK-CS2-009: "Ältere Nachrichten laden" shows only after a failed automatic load', async () => {
+  const source = fakeTranscript(150);
+  let fail = true;
+  const panel = createChatPanel({ identity: source.identity, readCursor: null,
+    loadPage: async (before) => { if (fail) throw new Error('offline'); return source.page(before); } });
+  panel.apply(source.snapshot());
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'none before a failure');
+  readerScroll(panel.pane, 500);
+  readerScroll(panel.pane, 0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 1, 'the button after a failed automatic load');
+  fail = false;
+  assert.equal(await panel.loadOlder(), true);
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'gone again after a good read');
 });
