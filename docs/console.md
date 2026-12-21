@@ -363,8 +363,8 @@ above, because the owner also types there at the terminal.
 
 **Du is not proof of authorship.** In a Planner, Lead or specialist chat a user row shows as
 **Du** when its text matches the digest of a Console send receipt for that session and
-conversation. A receipt counts once the send has *started*, even if delivery was never
-established, and the match compares only the text's digest. So a later identical short text in the
+conversation. A receipt counts from the moment it is written as `pending` just before the send (a
+row can only exist once the text was delivered), even if delivery was never established, and the match compares only the text's digest. So a later identical short text in the
 same session and conversation (for example "ok" typed by someone else, or a replayed message) can
 also show as **Du**. Treat the label as a display hint; see `docs/console-api.md` for the rule.
 
@@ -528,6 +528,8 @@ composer, and no other page (a session detail, the planner chat) has one.
    editable, lets go of the focus so the phone keyboard closes, and keeps whatever you type
    meanwhile. There is no "sent" notice. The marker is display only: it does not say the message
    arrived, it writes no receipt and it never changes who a transcript row is attributed to.
+   It is replaced by its transcript row once, whichever read brings that row: a new poll, a
+   filled gap, an older page or the jump to the latest messages.
 5. The result is **Delivered** (`started`), **Queued** (`queued`) or **Unverified** (`unverified`:
    the transport could not confirm it, the answer was lost after the request left, or the Console
    answered with a server error such as a gateway 502, 503 or 504, which can come after delivery).
