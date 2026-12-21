@@ -6,7 +6,7 @@
 
 ## 2. The caller-authority decisions have small tests
 
-- [ ] TASK-AIQ-002 [standard] [security] [~0 loc: tests only, no production code] Which session record may vouch for a caller, which record file is trusted, when a nested-namespace orchestrator record is refused and when an unproven caller is the operator each get a small test without `unshare`; see design Decision 2. Tests: small (the design's cases). Check: `scripts/lib/caller_authority_test.py`, `scripts/lib/token_usage_cli_test.py`, `scripts/lib/bead_cli_test.py`.
+- [x] TASK-AIQ-002 [standard] [security] [~0 loc: tests only, no production code] Which session record may vouch for a caller, which record file is trusted, when a nested-namespace orchestrator record is refused and when an unproven caller is the operator each get a small test without `unshare`; see design Decision 2. Tests: small (the design's cases). Check: `scripts/lib/caller_authority_test.py`, `scripts/lib/token_usage_cli_test.py`, `scripts/lib/bead_cli_test.py`.
 
 ## 3. The recover verb has a module of its own
 
