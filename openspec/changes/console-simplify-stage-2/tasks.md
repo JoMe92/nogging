@@ -6,7 +6,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
 
 ## 1. The ticket page
 
-- [ ] TASK-CS2-001 [standard] [security] [~60 loc: PO-sized slice below the range] Rejecting a ticket on its page asks no native confirmation.
+- [x] TASK-CS2-001 [standard] [security] [~60 loc: PO-sized slice below the range] Rejecting a ticket on its page asks no native confirmation.
   On the ticket page "Ablehnen" holds the required note and one button and posts one `ticket.reject` with the note and the one idempotency key of an unchanged note, with no browser confirmation; "Zurück an den Planer" and "Zurück an die Leads" keep their own confirmation, accepting keeps its one confirmation, and a reject whose post fails keeps the note.
   Tests: small (red-first: note then one `ticket.reject` post and no confirm call; empty note disables and posts nothing; the same note again reuses the key; the two send-backs still ask and post nothing before the answer; accept still asks).
   Check: `console/test/ticket-rework.test.js`, `console/test/ticket-review.test.js`, `console/test/web-actions.test.js`.
