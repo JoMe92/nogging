@@ -22,6 +22,27 @@ sys.modules[loader.name] = nogg
 loader.exec_module(nogg)
 
 
+class SupervisorTests(unittest.TestCase):
+    def test_run_names_main_checkout_before_any_side_effect(self):
+        main = Path('/project/main')
+        args = mock.Mock(orchestrator_command='run', force=True)
+        with mock.patch.object(nogg, 'ROOT', Path('/project/linked')), \
+                mock.patch.object(nogg, 'ORCHESTRATOR_HOME', main), \
+                mock.patch.object(nogg, 'acquire_orchestrator_lock') as lock, \
+                mock.patch.object(nogg, 'set_persona_identity') as identity, \
+                mock.patch.object(nogg, 'session_launch') as launch:
+            with self.assertRaises(RuntimeError) as delegated:
+                nogg.orchestrator_cmd(args)
+            with self.assertRaises(RuntimeError) as direct:
+                cli.orchestrator_run(nogg.WORKTREE_HOST, force=True)
+            self.assertEqual(str(delegated.exception), str(direct.exception))
+            self.assertEqual(str(direct.exception),
+                             f'orchestrator run must be invoked from the main checkout: {main}')
+            lock.assert_not_called()
+            identity.assert_not_called()
+            launch.assert_not_called()
+
+
 class StartTests(unittest.TestCase):
     def test_start_delegate_and_module_refuse_contention_without_writes(self):
         host = nogg.WORKTREE_HOST

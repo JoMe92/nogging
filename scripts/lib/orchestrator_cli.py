@@ -952,3 +952,98 @@ def orchestrator_start(host, agent=None, control=None):
     if host.tool_on_path("loginctl") and not host._linger_on():
         print(f"NOTE: user lingering is off, so the service will not start at boot without a login; "
               f"enable it yourself if you want that: `loginctl enable-linger {getpass.getuser()}`")
+
+
+def orchestrator_run(host, force=False):
+    """Acquire the lock; adopt the live singleton session when its record verifiably
+    belongs to this orchestrator, selection and main checkout, or start the selected
+    runtime: a cold start with the persona prompt, or the exact resume of this
+    selection's own checkpointed conversation by its recorded ID (design Decision 4).
+    An unknown or mismatched singleton, and a conversation that cannot be resumed
+    exactly, refuse before the lock and any spawn. Keep the checkpoint current; block
+    until the tmux session exits; release the lock; exit non-zero so `Restart=always`
+    brings it back unless `orchestrator stop` disabled the unit."""
+    import uuid
+    if host.ROOT != host.ORCHESTRATOR_HOME:
+        raise RuntimeError(f"orchestrator run must be invoked from the main checkout: {host.ORCHESTRATOR_HOME}")
+    selection = orchestrator_selection(host)
+    refusal = host.orchestrator_selection_module().launch_refusal(selection)
+    if refusal:
+        raise RuntimeError(f"orchestrator run: {refusal}")
+    module = host.orchestrator_recovery_module()
+    name = host.orchestrator_session_name()
+    # Adoption verifies the owner and recreates no trust; a cold start (and cold
+    # service recovery) is preflighted, and its resume decided, before the lock, the
+    # identity change and any spawn.
+    adopt = host.tmux_has_session(name, "tmux")
+    decision = None
+    if adopt:
+        _rec_path, _rec, verdict = orchestrator_adoption(host, selection)
+        if not verdict.ok:
+            raise RuntimeError(f"orchestrator run: {module.adoption_refusal(name, verdict, host.scfg('session_tmux_socket', 'nogging'))}")
+    else:
+        orchestrator_preflight(host, selection)
+        unreconciled = orchestrator_unreconciled_stop(host)
+        if unreconciled:
+            raise RuntimeError(f"orchestrator run: {unreconciled}")
+        decision = orchestrator_resume_decision(host, selection)
+        if decision.action == "refuse":
+            raise RuntimeError(f"orchestrator run: {decision.reason}")
+        if selection.control == "happier":
+            orchestrator_happier_preflight(host)
+    def _term(_signum, _frame): raise SystemExit(1)
+    signal.signal(signal.SIGTERM, _term)
+    workdir = str(host.ROOT)
+    host.set_persona_identity(host.ROOT, "orchestrator")
+    host.acquire_orchestrator_lock(force)
+    rec_path = host.sessions_dir() / f"{name}.json"
+    try:
+        if adopt:
+            # Re-verified under the lock: the session may have changed meanwhile.
+            rec_path, rec, verdict = orchestrator_adoption(host, selection)
+            if not host.tmux_has_session(name, "tmux") or not verdict.ok:
+                raise RuntimeError("orchestrator run: the live session changed before adoption; "
+                                   "nothing was adopted or started. Run it again")
+            print(f"orchestrator: adopting the live session {name} ({selection})")
+            if rec.get("state") in host.SESSION_TERMINAL_STATES:
+                # The old segment's exit is final; the adopted run is a new
+                # usage segment, so restart downtime is never counted.
+                rec.update(usage_segment_id=str(uuid.uuid4()), usage_started_at=host.usage_now(),
+                           usage_boot_id=host.boot_id(), usage_monotonic_start_ms=host.monotonic_ms())
+                for key in ("usage_end_boot_id", "usage_monotonic_end_ms"):
+                    rec.pop(key, None)
+                if rec.get("usage_attribution"):
+                    rec["usage_attribution"] = [dict(rec["usage_attribution"][-1], at=rec["usage_started_at"])]
+            # A verified legacy record is migrated to the selection it was read as.
+            rec.setdefault("agent", selection.agent)
+            rec.setdefault("control", selection.control)
+            rec["ended_at"] = None; rec["exit_reason"] = None
+            host.transition(rec_path, rec, "running", adopted_at=host.now())
+            host.session_action(name, "wire_log", host.session_log_capture(host.log_path_of(rec_path)), check=False)
+        else:
+            host.session_reap()
+            print(f"orchestrator: {decision.reason}")
+            tier = host.orchestrator_selection_module().saved_tier(host.orchestrator_saved_state()[0])
+            host.session_launch("orchestrator", None, workdir, False, None,
+                           profile="orchestrator", prompt="orchestrator", agent=selection.agent,
+                           resume=decision.conversation_id if decision.action == "resume" else None,
+                           control=selection.control, tier=tier)
+        warning = host.tmux_sandboxed_warning()
+        if warning:
+            print(f"WARN: {warning}")
+        poll = float(host.scfg("orchestrator_poll_seconds", 5))
+        established = False
+        while host.tmux_has_session(name, "tmux"):
+            if not established:
+                established = _orchestrator_checkpoint_from(host, selection, rec_path)
+            time.sleep(poll)
+        _orchestrator_checkpoint_from(host, selection, rec_path)
+        if rec_path.exists():
+            rec = json.loads(rec_path.read_text())
+            if rec.get("state") in host.SESSION_ACTIVE_STATES:
+                host.transition(rec_path, rec, "stopped",
+                           exit_reason="orchestrator tmux session exited")
+        print("orchestrator: session exited")
+    finally:
+        host.release_orchestrator_lock()
+    sys.exit(1)
