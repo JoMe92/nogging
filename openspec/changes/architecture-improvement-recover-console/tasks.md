@@ -10,7 +10,7 @@
 
 ## 3. The recover verb has a module of its own
 
-- [ ] TASK-AIQ-003 [standard] [security] [~125 loc: moved code] `nogg recover`, its Lead scope line and the helpers only it uses run from `scripts/lib/recover_cli.py` via the host object; report, exit code and read-only guarantee unchanged; packed install ships it; see design Decision 3. Tests: small (delegate equals module; missing module named); medium (recover scenarios untouched). Check: `scripts/lib/recover_cli_test.py`, `scripts/startup-progress.test.sh`, `scripts/package-manifest.test.sh`.
+- [x] TASK-AIQ-003 [standard] [security] [~125 loc: moved code] `nogg recover`, its Lead scope line and the helpers only it uses run from `scripts/lib/recover_cli.py` via the host object; report, exit code and read-only guarantee unchanged; packed install ships it; see design Decision 3. Tests: small (delegate equals module; missing module named); medium (recover scenarios untouched). Check: `scripts/lib/recover_cli_test.py`, `scripts/startup-progress.test.sh`, `scripts/package-manifest.test.sh`.
 - [ ] TASK-AIQ-004 [standard] [security] [~250 loc: moved code, one function moved whole] The interrupted-run scan runs from the same module, the delegate left for `doctor`; every section, line and attention reason unchanged; docs list the module; see design Decision 3. Tests: small (one report per section); medium (`doctor` and recover suites); docs. Check: `scripts/lib/recover_cli_test.py`, `scripts/lib/doctor_cli_test.py`, `scripts/doctor-golden.test.sh`, `scripts/docs-site.test.sh`.
 
 ## 4. The Console ticket readers and two verbs have modules of their own
