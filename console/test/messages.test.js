@@ -364,3 +364,11 @@ test('TASK-CS2-005: the ticket page and the Board hold no hardcoded English fall
     assert.doesNotMatch(source, /'\(no title\)'|', a Lead holds it'/, file);
   }
 });
+
+test('The error way-out and the fallbacks are German and name no command (TASK-CS2-014)', () => {
+  assert.equal(message('agents.unknownDirectory'), '(Verzeichnis unbekannt)');
+  assert.equal(message('delivery.noTicket'), 'keins');
+  for (const key of ['state.loginTitle', 'state.loginText']) {
+    assert.doesNotMatch(message(key), /nogg|erneut/i, key);
+  }
+});
