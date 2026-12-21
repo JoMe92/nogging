@@ -1,6 +1,6 @@
 // The question card (console-chat-first-stage-2 TASK-CST-001, design Decision 2). It replaces the
 // worker-answer form: a blocked Lead's question stands open on its Wartet row and is pinned above that
-// Lead's composer in its conversation. The pure model, the confirmation, the action fields and the
+// Lead's composer in its conversation. The pure model, the action fields and the
 // per-answer idempotency keys stay in worker-answer.js, so the `ticket.answer` request is the one the
 // form sent. TASK-SNC-008: a chip is labelled with the exact option text and one tap posts it; the
 // text field stands open with its byte counter and one "Senden" posts it; no native confirmation. A receipt replaces the controls, a new question clears an unsent draft,

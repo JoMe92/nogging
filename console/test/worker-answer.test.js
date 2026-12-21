@@ -1,6 +1,6 @@
 // TASK-NCW-024: answering one current worker question. Small: the action's body rule (target,
 // option and text limits), the read route, the panel's model (role restrictions, read-only targets,
-// receipt states, the quoted confirmation) and the panel itself. Medium: the handler with a stub
+// receipt states) and the panel itself. Medium: the handler with a stub
 // nogg (the grant carries the answer, the command line does not), a refusal, and a retry that reuses
 // its idempotency key. nogg's own decisions are in scripts/console-decision.test.sh.
 import { test } from 'node:test';
@@ -15,7 +15,7 @@ import { grantsDir } from '../server/grants.js';
 import { TICKET_VERBS } from '../server/nogg-client.js';
 import sessionRoute from '../server/routes/session.js';
 import {
-  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, outcomeText,
+  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, outcomeText,
 } from '../web/worker-answer.js';
 import { CARD_LIMIT, createDraftStore, createQuestionCard, createQuestionSlots } from '../web/question-card.js';
 
@@ -89,7 +89,7 @@ test('each receipt state has its own words, and an answered question shows no co
   assert.match(answerModel(reading({ receipt: { state: 'unknown', observation: TARGET.observation } })).receipt.text, /nie erneut gesendet/);
 });
 
-test('a draft is checked, confirmed with the target and the quoted answer, and becomes the action fields', () => {
+test('a draft is checked and becomes the action fields', () => {
   const model = answerModel(reading());
   assert.deepEqual(checkDraft(model, { kind: 'option', option: 2 }), { ok: true, answer: 'Option 2: JSON files' });
   assert.equal(checkDraft(model, { kind: 'option', option: 3 }).ok, false);
@@ -97,11 +97,6 @@ test('a draft is checked, confirmed with the target and the quoted answer, and b
   assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4097) }).ok, false);
   assert.equal(checkDraft(model, { kind: 'free', text: 'zero​width' }).ok, false);
   assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4096) }).ok, true);
-  const { title, lines } = confirmation(model, 'use SQLite');
-  assert.match(title, /beantworten/);
-  assert.deepEqual(lines.slice(0, 4), [
-    'Worker: sf-lead-a (Start 0123456789abcdef)', 'Aufgabe: TASK-NCW-024 auf SPEC-ab12',
-    'Frage (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', 'Deine Antwort: „use SQLite“']);
   assert.deepEqual(actionFields(model, { kind: 'free', text: ' use SQLite ' }), { ...TARGET, kind: 'free', text: 'use SQLite' });
   assert.deepEqual(actionFields(model, { kind: 'option', option: '1' }), { ...TARGET, kind: 'option', option: 1 });
   assert.equal(outcomeText({ state: 'refused', code: 'stale' }), 'Nichts wurde gesendet: die Frage oder der Worker hat sich geändert. Lies sie noch einmal, bevor du antwortest.');

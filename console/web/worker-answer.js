@@ -1,8 +1,8 @@
 // Answering one current worker question from the Inbox (console-product-workspace TASK-NCW-024, design 7).
 // A Lead that signalled blocked gets typed controls: one of the options its question lists, or the
-// owner's own answer. Deferring stays the report's own control. Before anything is sent the owner
-// confirms the target (session and launch), the task, the question and the quoted answer; nogg checks
-// all of them again at send and refuses a stale one, so a replacement worker never receives it. The
+// owner's own answer. Deferring stays the report's own control. The answer is sent without a native
+// confirmation (TASK-SNC-008) but carries the target (session, launch, observation); nogg checks
+// all of them at send and refuses a stale one, so a replacement worker never receives it. The
 // receipt shows queued, received (started), unknown and resolved as separate states; an unknown one
 // is never sent again. Planners, specialists, dialogs and agents without a verified transport are
 // read-only. "Discuss in a new private draft" opens a new Planner chat and copies nothing into it.
@@ -64,21 +64,6 @@ export function checkDraft(model, draft) {
   if (bytes(text) > ANSWER_BYTES) return { ok: false, problem: t('answer.tooLong', { max: ANSWER_BYTES, bytes: bytes(text) }) };
   if (hasHidden(text, { keepNewline: true, keepTab: true })) return { ok: false, problem: t('answer.hidden') };
   return { ok: true, answer: text.trim() };
-}
-
-/** The lines the confirmation shows: target, launch, task, question and the quoted answer. */
-export function confirmation(model, answer) {
-  return {
-    title: t('answer.confirmTitle'),
-    lines: [
-      t('answer.confirmWorker', { session: model.session, instance: model.instance }),
-      t('answer.confirmTask', { task: model.task ?? t('answer.notKnown'), bead: model.bead }),
-      t('answer.confirmQuestion', { at: model.question?.asked_at ?? t('answer.timeUnknown'), text: model.question?.text || t('answer.noText') }),
-      t('answer.confirmAnswer', { answer }),
-      t('answer.confirmOnce'),
-    ],
-    ask: t('answer.confirmAsk'),
-  };
 }
 
 /** The action's fields: the target as read and the answer as chosen. */
