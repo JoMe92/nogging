@@ -150,7 +150,7 @@ test('TASK-CST-002: the evidence at a glance: PR, CI and test proof without open
   assert.match(text, /Zusammenführen: PR #77 auf GitHub, oder den Orchestrator fragen/);
 });
 
-test('TASK-CST-002: reject is disabled without a valid note and posts only {note} in one step', async () => {
+test('TASK-CST-002: reject is disabled without a valid note and posts only {note} once confirmed', async () => {
   const { requests, run } = recorder();
   const card = createReviewCard({ id: 'SPEC-a1', run, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D' });
   card.update(reviewRead());
