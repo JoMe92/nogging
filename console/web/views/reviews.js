@@ -21,8 +21,9 @@ function evidenceAge(seconds) {
 }
 
 /** One ticket's review evidence; without `onDefer` it offers no defer button (the waiting list
- * links to the ticket, whose confirmed move defers it). */
-export function evidenceCard(ticket, evidence, onDefer, busy) {
+ * links to the ticket, whose confirmed move defers it). `linked: false` (a Wartet row, TASK-CS2-006)
+ * shows the title as text and no "open" button, since the row's title already links the ticket. */
+export function evidenceCard(ticket, evidence, onDefer, busy, { linked = true } = {}) {
   const beads = evidence.beads.map((bead) => {
     const prUrl = safePrUrl(bead.pr?.url, ticket.results?.pr_host, bead.pr?.number) ?? null;
     const screenshots = bead.screenshots.map((shot) => {
@@ -50,10 +51,10 @@ export function evidenceCard(ticket, evidence, onDefer, busy) {
   });
   return card({ tag: 'article', class: 'review-card', 'data-review-ticket': ticket.id },
     el('header', { class: 'review-card-head' },
-      el('div', null, el('h3', null, el('a', { href: `#/ticket/${encodeURIComponent(ticket.id)}` }, ticket.title || ticket.id)),
+      el('div', null, el('h3', null, linked ? el('a', { href: `#/ticket/${encodeURIComponent(ticket.id)}` }, ticket.title || ticket.id) : ticket.title || ticket.id),
         el('p', { class: 'detail-none' }, `${ticket.id}${evidence.change ? ` · ${evidence.change}` : ''}`)),
       el('div', { class: 'review-card-actions' },
-        button({ label: message('review.openActions'), variant: 'primary', class: 'review-open', on: { click: () => { globalThis.location.hash = `#/ticket/${encodeURIComponent(ticket.id)}`; } } }),
+        !linked ? null : button({ label: message('review.openActions'), variant: 'primary', class: 'review-open', on: { click: () => { globalThis.location.hash = `#/ticket/${encodeURIComponent(ticket.id)}`; } } }),
         onDefer ? button({ label: busy ? message('review.deferring') : message('review.defer'), disabled: busy, class: 'review-defer', on: { click: () => onDefer(ticket) } }) : null)),
     panel({ title: message('review.evidence'), id: `review-evidence-${ticket.id}` },
       beads.length ? el('ul', { class: 'task-list review-evidence-list' }, beads) : el('p', { class: 'review-gap' }, message('review.noScopedEvidence'))),

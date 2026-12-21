@@ -1,6 +1,8 @@
 // The review card of a Wartet row (console-chat-first-stage-2 TASK-CST-002, design Decisions 3 and 5).
 // A ticket at stage `review` is judged on its row: each Bead's PR, state, CI and test proof (no line
-// counts, the ticket read has none), Prüfen (the ticket's changes), Annehmen and Zurückgeben….
+// counts, the ticket read has none), Prüfen (the ticket's changes), Annehmen, and the required note with
+// its one Zurückgeben button shown at once (console-simplify-stage-2 TASK-CS2-006, Decision D6: no
+// opener, and no second link to the ticket, which the row's title already links).
 //
 // Security: the card posts only `ticket.accept` and `ticket.reject`, with the ticket page's
 // accept confirmation (acceptConfirmation) and bodies (acceptFields, rejectFields), so
@@ -36,10 +38,10 @@ export function beadLine(bead) {
   return `${bead.id}: ${pr} · ${tests}`;
 }
 
-/** Where Prüfen goes: the first Bead's changes, or the ticket when no Bead is reported. */
+/** Where Prüfen goes: the first Bead's changes, or null (no Prüfen) when no Bead is reported. */
 export function checkHref(id, evidence) {
   const first = evidence?.beads?.[0]?.id;
-  return (first && changesHref(id, first)) || `#/ticket/${encodeURIComponent(id)}`;
+  return (first && changesHref(id, first)) || null;
 }
 
 /**
@@ -57,11 +59,10 @@ export function createReviewCard({ id, run, randomUUID, reload = () => {}, leave
   const status = el('p', { class: 'inbox-note', role: 'status' });
   const keys = createKeys(randomUUID);
   let read = { state: 'loading' };
-  let open = false;
   let busy = false;
   let rejected = false;
 
-  const reject = button({ label: t('ticket.reject'), variant: 'danger', class: 'review-card-reject', 'data-action': 'ticket.reject' });
+  const reject = button({ label: t('reviewCard.giveBack'), variant: 'danger', class: 'review-card-reject', 'data-action': 'ticket.reject' });
   const check = () => {
     const facts = noteFacts(note.value);
     counter.textContent = facts.count;
@@ -105,13 +106,10 @@ export function createReviewCard({ id, run, randomUUID, reload = () => {}, leave
       keys.done();
       rejected = true;
       note.value = '';
-      open = false;
       paint();
     } else check();
     if (ended && ended.state !== 'cancelled') reload();
   });
-  const opener = button({ label: t('reviewCard.giveBack'), variant: 'secondary', class: 'review-card-open',
-    on: { click: () => { open = !open; paint(); if (open) note.focus?.(); } } });
 
   function paint() {
     clear(node);
@@ -125,15 +123,16 @@ export function createReviewCard({ id, run, randomUUID, reload = () => {}, leave
     node.append(beads.length
       ? el('ul', { class: 'review-wait-beads' }, ...beads.map((bead) => el('li', { 'data-bead': bead.id }, beadLine(bead))))
       : el('p', { class: 'review-gap' }, t('review.noScopedEvidence')));
+    const href = checkHref(id, read.evidence);
     node.append(el('div', { class: 'review-wait-actions' },
-      el('a', { class: 'ds-btn ds-btn-secondary review-card-check', href: checkHref(id, read.evidence) }, t('reviewCard.check')),
-      rejected ? null : accept, rejected ? null : opener));
-    if (open && !rejected) {
+      href ? el('a', { class: 'ds-btn ds-btn-secondary review-card-check', href }, t('reviewCard.check')) : null,
+      rejected ? null : accept));
+    if (!rejected) {
       node.append(noteField, el('p', { class: 'plan-offer' }, reject));
       check();
     }
     node.append(status);
-    if (rejected) node.append(el('p', null, el('a', { class: 'review-card-ticket', href: `#/ticket/${encodeURIComponent(id)}` }, t('reviewCard.onTicket'))));
+    if (rejected) node.append(el('p', { class: 'ds-hint review-card-next' }, t('reviewCard.onTicket')));
     const withPr = beads.find((bead) => bead.pr);
     if (withPr && !rejected) {
       const number = withPr.pr.number;

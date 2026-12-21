@@ -6,8 +6,8 @@
 // requesting session and the exact query that would leave the host, and sends back exactly the
 // displayed session and query with this session's CSRF token. One shared read of GET /api/v1/pi-search
 // (searchFeed) runs at the attention feed's pace while the Console is open, and every few seconds while
-// Wartet or a requesting planner's conversation holds it. Ablehnen… asks one confirmation that names
-// the query, then posts {}. Nothing decides on a timer; a request expires on the host only. Every string from an
+// Wartet or a requesting planner's conversation holds it. Ablehnen posts {} at once, with no browser
+// dialog (console-simplify-stage-2 TASK-CS2-006, Decision D1: a decline is the safe direction). Nothing decides on a timer; a request expires on the host only. Every string from an
 // answer goes in as text (dom.js).
 import { el, clear } from './dom.js';
 import { button, notice } from './components.js';
@@ -125,9 +125,6 @@ export function createSearchFeed({ fetch: fetchFn, setInterval: every = globalTh
   };
 }
 
-/** The confirmation Ablehnen… asks: it names the query. */
-export const declineQuestion = (row) => t('pisearch.declineConfirm', { query: row.query, session: row.session });
-
 function requestCard(row, onDecide) {
   return el('li', { class: 'waiting-row pi-search-row' }, el('article', { class: 'ds-card inbox-report', 'aria-label': t('pisearch.cardLabel', { session: row.session }), 'data-pi-search': row.id },
     el('h3', { class: 'inbox-report-title' }, t('pisearch.requestedBy'), el('a', { href: `#/chat/${encodeURIComponent(row.session)}` }, row.session)),
@@ -155,7 +152,7 @@ export function approvalNodes(rows, message, onDecide) {
  * over it, so a card cannot move under the owner's click. `start` holds the feed at the fast pace,
  * `stop` releases it. Without a `feed` it reads through its own (tests, one panel alone).
  */
-export function createApprovalPanel({ feed = null, session = null, confirm = (text) => globalThis.confirm(text), ...options } = {}) {
+export function createApprovalPanel({ feed = null, session = null, ...options } = {}) {
   const source = feed ?? createSearchFeed(options);
   const node = el('div', { class: 'pi-search-approvals' });
   let shown = null;
@@ -175,7 +172,6 @@ export function createApprovalPanel({ feed = null, session = null, confirm = (te
     node.append(...approvalNodes(own, said, onDecide));
   };
   async function onDecide(row, verb) {
-    if (verb === 'decline' && !confirm(declineQuestion(row))) return;
     await source.decide(row, verb);
     paint(true);
   }
