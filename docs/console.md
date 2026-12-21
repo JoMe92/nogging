@@ -346,9 +346,12 @@ dialog, which could only be answered at the terminal (see the Orchestration sect
 Each row names its sender: **Du** (the owner), the agent, or **System**. A user-role row the
 runtime or Nogging made rather than the owner is a system row: a Nogging delivery (text starting
 `[nogg `, labelled **Nogging**), a row Claude marks as meta or as a compaction summary, a row that
-holds only harness tags (`<system-reminder>`, `<task-notification>`, `<command-…>`,
-`<local-command-…>`), or an injected instruction block (`# AGENTS.md instructions`,
-`<environment_context>`, `<user_instructions>`). A system row shows as one folded line, its label
+holds only harness tags (`<system-reminder>`, `<task-notification>`, `<cross-session-message>`,
+`<command-…>`, `<local-command-…>`, each also with attributes), or an injected instruction block
+(`# AGENTS.md instructions`, `<environment_context>`, `<user_instructions>`). A Codex user row is a
+system row too when it starts with `<recommended_plugins>`, `<codex_internal_context>`,
+`<hook_prompt>` or `<send_user_message_queue>`, or Codex marks it `client_authored: false`; the same
+tag quoted inside a typed text stays **Du**. A system row shows as one folded line, its label
 and first line; a tap expands the full text, so nothing is hidden for good. It is never drawn as
 the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
 own row is never reclassified.
