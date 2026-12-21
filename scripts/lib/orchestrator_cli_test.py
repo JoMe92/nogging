@@ -36,6 +36,26 @@ class ModelTests(unittest.TestCase):
                 nogg.orchestrator_model(as_json=True)
             self.assertEqual(json.loads(out.getvalue()), doc)
 
+    def test_unknown_model_refused_before_state_log_or_restart(self):
+        host = nogg.WORKTREE_HOST
+        with mock.patch.object(nogg, '_orchestrator_start_lock'), \
+                mock.patch.object(nogg, 'orchestrator_saved_state', return_value=(None, None)), \
+                mock.patch.object(nogg, 'orchestrator_live_session', return_value=None), \
+                mock.patch.object(nogg.orchestrator_selection_module(), 'write_state') as write, \
+                mock.patch.object(nogg, 'log_path_of') as log, \
+                mock.patch.object(nogg, 'orchestrator_restart') as restart:
+            with self.assertRaisesRegex(RuntimeError, 'not an allowed orchestrator model choice') as direct:
+                cli.orchestrator_model(host, choice='unknown-model')
+            with self.assertRaises(RuntimeError) as delegated:
+                nogg.orchestrator_model(choice='unknown-model')
+            with self.assertRaises(RuntimeError) as console:
+                nogg.orchestrator_model_set('unknown-model', via='console')
+            self.assertEqual(str(direct.exception), str(delegated.exception))
+            self.assertEqual(str(direct.exception), str(console.exception))
+            write.assert_not_called()
+            log.assert_not_called()
+            restart.assert_not_called()
+
     def test_missing_model_module_names_file(self):
         with mock.patch.dict(sys.modules, orchestrator_cli=None):
             with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):
