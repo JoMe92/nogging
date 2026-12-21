@@ -679,3 +679,41 @@ test('TASK-CX5-005: the phone reply field dominates and voice notices stay one c
   assert.match(css, /\.chat-voice-status \{[^}]*white-space: nowrap[^}]*text-overflow: ellipsis/, 'one short line');
   assert.match(css, /\.chat-reply-row \.chat-voice-status \{ position: absolute/, 'never takes a row from the field');
 });
+
+test('TASK-CS2-010: a recording that reaches its limit stops itself and is recognised; consent stays per utterance', async () => {
+  let onLimit = null;
+  const media = { async start(options) { onLimit = options.onLimit; return { async stop() { return new Int16Array([5, 6]); }, cancel() {} }; } };
+  const states = [];
+  const capture = createCapture({ media, recognize: async (s) => ({ ok: true, text: `n=${s.length}` }), onChange: (s, d) => states.push([s, d]) });
+  await capture.start();
+  assert.equal(typeof onLimit, 'function', 'the media is told how to stop at its limit');
+  onLimit();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(states.map(([s]) => s), ['requesting', 'recording', 'recognizing', 'idle']);
+  assert.equal(states.at(-1)[1].text, 'n=2', 'the bounded recording is recognised, not dropped');
+  onLimit();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(states.length, 4, 'a late limit signal after the stop does nothing');
+});
+
+test('TASK-CS2-010: the browser media signals its length limit once the bound is reached', async () => {
+  const { browserMedia, MAX_SECONDS, SAMPLE_RATE } = await import('../web/chat-voice.js');
+  let node = null;
+  class Context {
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createScriptProcessor() { node = { connect() {}, disconnect() {} }; return node; }
+    get destination() { return {}; }
+    async close() {}
+  }
+  const mediaDevices = { async getUserMedia() { return { getTracks: () => [] }; } };
+  let limited = 0;
+  const open = await browserMedia({ mediaDevices, AudioContext: Context }).start({ onLimit: () => { limited += 1; } });
+  const chunk = new Float32Array(SAMPLE_RATE);
+  for (let i = 0; i < MAX_SECONDS - 1; i += 1) node.onaudioprocess({ inputBuffer: { getChannelData: () => chunk } });
+  assert.equal(limited, 0, 'below the limit nothing stops');
+  node.onaudioprocess({ inputBuffer: { getChannelData: () => chunk } });
+  assert.equal(limited, 1, 'the limit is signalled');
+  node.onaudioprocess({ inputBuffer: { getChannelData: () => chunk } });
+  assert.equal(limited, 1, 'past the limit nothing more is taken or signalled');
+  assert.equal((await open.stop()).length, SAMPLE_RATE * MAX_SECONDS);
+});
