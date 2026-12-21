@@ -27,7 +27,7 @@ import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
-import { BACKLOG_TEXT, COMPARISON_LIMIT, liveIndex, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
+import { COMPARISON_LIMIT, liveIndex, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
   from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, acceptFields, rejectFields, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
@@ -292,10 +292,9 @@ function scopeFieldset(ticket, liveState, selected, onSelect) {
 
 /**
  * The release section of a human ticket with a linked change: the release control when it is
- * offered (`onRelease` is what pressing it does), the reviewed scope with "Keep in backlog"
- * (`onKeep`), and the progress panel, joined with `liveState`.
+ * offered (`onRelease` is what pressing it does), the reviewed scope, and the progress panel, joined with `liveState`.
  */
-export function releaseSection(ticket, { onRelease = null, onKeep = null, liveState = null, selected = null, onSelect = null } = {}) {
+export function releaseSection(ticket, { onRelease = null, liveState = null, selected = null, onSelect = null } = {}) {
   const section = el('section', { class: 'detail-section ticket-release', 'aria-labelledby': 'ticket-release', 'data-release': '' },
     el('h2', { id: 'ticket-release' }, message('ticket.release')));
   if (ticket?.kind !== 'ticket' || !ticket.plan?.change) {
@@ -310,9 +309,7 @@ export function releaseSection(ticket, { onRelease = null, onKeep = null, liveSt
     if (scope) section.append(scope);
     section.append(el('p', { class: 'plan-offer' },
       button({ label: message(offer.first ? 'ticket.releasePlan' : 'ticket.startReady', { count: offer.ready }), variant: 'primary', class: 'release-start', 'data-action': 'ticket.release',
-        on: onRelease ? { click: onRelease } : null }),
-      ' ',
-      button({ label: message('ticket.keepBacklog'), class: 'release-keep', 'data-keep': '', on: onKeep ? { click: onKeep } : null })));
+        on: onRelease ? { click: onRelease } : null })));
   }
   const release = ticket.plan.release;
   section.append(el('p', { class: 'detail-none' }, release
@@ -760,7 +757,7 @@ registerView('ticket', {
       body.querySelector?.('[data-agent-link]')?.replaceWith(agentLink(shown, liveState));
       const current = body.querySelector?.('[data-release]');
       if (!current) return;
-      const section = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
+      const section = releaseSection(shown, { onRelease: release, liveState, selected: scopeSelected, onSelect: selectTask });
       if (!section) return;
       // Keep the disclosure: same summary, id and link target, and its open or closed state.
       const disclosed = current.tagName?.toLowerCase?.() === 'details' || current.tag === 'details';
@@ -811,11 +808,6 @@ registerView('ticket', {
       }
       if (checked) scopeSelected.add(task);
       else scopeSelected.delete(task);
-    }
-    // "Keep in backlog": a choice of its own that writes nothing and starts nothing.
-    function keep() {
-      if (acting || closed) return;
-      actionStatus.textContent = BACKLOG_TEXT;
     }
     // "Release plan" / "Start next ready tasks": read the board (cap, live Leads, access level)
     // and the routing view, confirm the plan commit and the reviewed scope shown, run the action
@@ -957,7 +949,7 @@ registerView('ticket', {
         status.textContent = message('ticket.retryRefresh');
       } else {
         shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onKeep: keep, onAccept: accept,
+        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept,
           onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
           segment, onSegment: (name) => { segment = name; } }));
         follow();
