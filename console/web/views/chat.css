@@ -104,6 +104,11 @@
 .chat-switcher-entry { display: flex; align-items: center; width: 100%; min-height: var(--target); padding: var(--space-1) var(--space-2);
   border: 2px solid transparent; border-radius: var(--radius); background: none; color: var(--text); font: inherit; text-align: start;
   cursor: pointer; overflow-wrap: anywhere; }
+.chat-switcher-ended-toggle { display: flex; align-items: center; width: 100%; min-height: var(--target); margin-top: var(--space-2);
+  padding: var(--space-1) var(--space-2); border: 0; background: none; color: var(--text-2); font: inherit; text-align: left; cursor: pointer; }
+.chat-switcher-ended-toggle::before { content: '▸'; margin-right: var(--space-1); }
+.chat-switcher-ended-toggle[aria-expanded="true"]::before { content: '▾'; }
+.chat-switcher-ended-toggle:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 .chat-switcher-entry:hover { background: var(--hover); }
 /* SPEC-muq5t: the chosen conversation is filled and bordered, not only tinted like a hover. */
 .chat-switcher-entry[aria-current="true"] { background: var(--emphasis-bg); border-color: var(--selected-border);
@@ -399,3 +404,8 @@
   color: var(--emphasis-text); font-weight: var(--weight-bold); }
 .chat-model-choice-model, .chat-model-choice-current { color: var(--text-2); font-size: var(--type-1); }
 .chat-model-apply { font-weight: 600; }
+
+/* TASK-SNC-006: the starting conversation's refused state: the text back in a field, Verwerfen and Senden. */
+.chat-start-refused { display: flex; flex-direction: column; gap: var(--space-2); }
+.chat-start-refused .chat-reply-row { justify-content: flex-end; gap: var(--space-2); }
+.chat-start-notice { margin: 0; }

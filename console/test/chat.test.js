@@ -822,7 +822,7 @@ test('TASK-CCU-003, TASK-CX4-003: the selector offers supported sessions, runnin
 const sheetEntries = (node) => Object.fromEntries(findAll(node, hasCls('chat-switcher-group')).map((group) => [group.getAttribute('data-group'),
   findAll(group, hasCls('chat-switcher-entry')).map((entry) => [entry.getAttribute('data-href'), textOf(entry)])]));
 
-test('TASK-CFT-003: the sheet groups a fixture under its five groups and every former selector choice is present', async () => {
+test('TASK-SNC-007: one flat list without role headings, Beendet (n) collapsed, drafts below; every choice present', async () => {
   const { createChatSwitcher } = await import('../web/chat-switcher.js');
   const { chatChoices } = await import('../web/chat.js');
   const drafts = Array.from({ length: 12 }, (_, i) => ({ id: 'd' + i, title: 'Idee ' + i, updated_at: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00Z` }));
@@ -830,24 +830,64 @@ test('TASK-CFT-003: the sheet groups a fixture under its five groups and every f
   await switcher.ready;
   await switcher.show();
   const entries = sheetEntries(switcher.node);
-  assert.deepEqual(Object.keys(entries), ['orchestrator', 'planning', 'lead', 'drafts', 'ended']);
-  assert.deepEqual(findAll(switcher.node, hasCls('chat-switcher-group-title')).map(textOf), ['Orchestrator', 'Planer', 'Leads', 'Meine Planer-Chats', 'Beendet']);
-  assert.deepEqual(entries.orchestrator, [['#/chat/nogg-orchestrator-new', 'Orchestrator · Codex · nogg-orchestrator-new']]);
-  assert.deepEqual(entries.planning, [['#/chat/plan-a', 'Planer · Pi · plan-a']]);
-  assert.deepEqual(entries.lead, [['#/chat/lead-a', 'Lead · Claude · lead-a']]);
-  assert.deepEqual(entries.ended, [['#/chat/nogg-orchestrator-old', 'Orchestrator · Claude · nogg-orchestrator-old (beendet)']]);
-  assert.equal(entries.drafts.length, 10, 'at most ten drafts');
-  assert.deepEqual(entries.drafts[0], ['#/planner/d11', 'Idee 11'], 'newest draft first');
-  // Every choice the former <select> offered is in the sheet.
-  const hrefs = Object.values(entries).flat().map(([href]) => href);
+  assert.deepEqual(Object.keys(entries), ['chats', 'ended', 'drafts']);
+  assert.deepEqual(findAll(switcher.node, hasCls('chat-switcher-group-title')).map(textOf), ['Meine Planer-Chats'], 'no role headings');
+  // The orchestrator first, then the others by newest start.
+  assert.deepEqual(entries.chats, [['#/chat/nogg-orchestrator-new', 'nogg-orchestrator-new · Orchestrator · Codex'],
+    ['#/chat/lead-a', 'lead-a · Lead · Claude'], ['#/chat/plan-a', 'plan-a · Planer · Pi']]);
+  const toggle = findAll(switcher.node, hasCls('chat-switcher-ended-toggle'))[0];
+  assert.equal(textOf(toggle), 'Beendet (1)');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.deepEqual(entries.ended, [], 'collapsed');
+  await click(toggle);
+  assert.equal(switcher.open, true, 'expanding keeps the sheet open');
+  const open = sheetEntries(switcher.node);
+  assert.deepEqual(open.ended, [['#/chat/nogg-orchestrator-old', 'nogg-orchestrator-old · Orchestrator · Claude (beendet)']], 'expands in place');
+  assert.equal(findAll(switcher.node, hasCls('chat-switcher-ended-toggle'))[0].getAttribute('aria-expanded'), 'true');
+  assert.equal(open.drafts.length, 10, 'at most ten drafts');
+  assert.deepEqual(open.drafts[0], ['#/planner/d11', 'Idee 11'], 'newest draft first');
+  const hrefs = Object.values(open).flat().map(([href]) => href);
   for (const choice of chatChoices(ccuGroups)) assert.ok(hrefs.includes('#/chat/' + choice.name), choice.name);
   assert.equal(findAll(switcher.node, (n) => n.tag === 'select').length, 0, 'the <select> is gone');
   assert.deepEqual(findAll(switcher.node, (n) => n.getAttribute?.('aria-current') === 'true').map((n) => n.getAttribute('data-href')), ['#/chat/plan-a']);
-  // A device that is not enrolled has no draft group.
   const plain = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), drafts: async () => null, navigate: () => {} });
   await plain.ready;
   await plain.show();
-  assert.deepEqual(Object.keys(sheetEntries(plain.node)), ['orchestrator', 'planning', 'lead', 'ended']);
+  assert.deepEqual(Object.keys(sheetEntries(plain.node)), ['chats', 'ended'], 'no drafts on a device that is not enrolled');
+});
+
+test('TASK-SNC-007: several roles in one list; the title from this tab\'s text, the Bead, the planning id or the name; unread mark', async () => {
+  const { createChatSwitcher, chatTitle } = await import('../web/chat-switcher.js');
+  const groups = {
+    orchestrator: [ccuSession('nogg-orchestrator-x', 'orchestrator', 'claude', '2026-12-01T00:00:00Z')],
+    planning: [{ ...ccuSession('plan-1', 'planning', 'pi', '2026-12-03T00:00:00Z'), planning_id: 'plan-export' },
+      ccuSession('plan-2', 'planning', 'claude', '2026-12-05T00:00:00Z')],
+    execution: [{ ...ccuSession('lead-1', 'lead', 'codex', '2026-12-04T00:00:00Z'), bead_id: 'SPEC-a1' }],
+  };
+  const titles = (name) => (name === 'plan-2' ? 'Wie bauen wir den Export?' : '');
+  const switcher = createChatSwitcher({ current: 'x', sessions: async () => ({ groups }), navigate: () => {}, titles,
+    unread: { isUnread: (name) => name === 'lead-1', subscribe: () => () => {} } });
+  await switcher.ready;
+  const entries = sheetEntries(switcher.node);
+  assert.deepEqual(Object.keys(entries), ['chats']);
+  assert.deepEqual(entries.chats.map(([, label]) => label), ['x · Sitzung · Claude',
+    'nogg-orchestrator-x · Orchestrator · Claude', 'Wie bauen wir den Export? · Planer · Claude',
+    'SPEC-a1 · Lead · Codex ● neu', 'plan-export · Planer · Pi']);
+  assert.equal(chatTitle('a', new Map(), () => 'x'.repeat(80)).length, 60, 'at most 60 characters');
+});
+
+test('TASK-SNC-007: the Neuer Chat row closes the switcher and opens the sheet', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const opened = [];
+  const switcher = createChatSwitcher({ current: 'x', sessions: async () => ({ groups: ccuGroups }), navigate: () => assert.fail('no navigation'),
+    onNew: (from) => opened.push(from) });
+  await switcher.ready;
+  await switcher.show('title');
+  const row = findAll(switcher.node, hasCls('chat-switcher-new'))[0];
+  assert.equal(textOf(row), 'Neuer Chat');
+  await click(row);
+  assert.equal(switcher.open, false);
+  assert.deepEqual(opened, ['title']);
 });
 
 test('TASK-CFT-003: choosing an entry changes only the route and posts nothing', async () => {
@@ -880,10 +920,11 @@ test('TASK-CX4-003: a direct link to an unlisted conversation leads the sheet as
   await switcher.ready;
   switcher.setIdentity({ session: 'spec-a', agent: 'claude', conversation: 'c', role: 'specialist:architect' });
   const entries = sheetEntries(switcher.node);
-  assert.deepEqual(entries.current, [['#/chat/spec-a', 'Sitzung · Claude · spec-a']]);
+  assert.deepEqual(entries.chats[0], ['#/chat/spec-a', 'spec-a · Sitzung · Claude']);
   const ended = createChatSwitcher({ current: 'nogg-orchestrator-old', sessions: async () => ({ groups: ccuGroups }), navigate: () => {} });
   await ended.ready;
-  assert.equal(sheetEntries(ended.node).current, undefined, 'a listed ended conversation stays in Beendet');
+  assert.ok(!sheetEntries(ended.node).chats.some(([href]) => href === '#/chat/nogg-orchestrator-old'), 'a listed ended conversation stays in Beendet');
+  await click(findAll(ended.node, hasCls('chat-switcher-ended-toggle'))[0]);
   assert.deepEqual(findAll(ended.node, (n) => n.getAttribute?.('aria-current') === 'true').map((n) => n.getAttribute('data-href')), ['#/chat/nogg-orchestrator-old']);
 });
 
@@ -892,7 +933,7 @@ test('TASK-CCU-003: a failed or empty session list keeps the current conversatio
   const failed = createChatSwitcher({ current: 'spec-a', sessions: async () => { throw new Error('offline'); }, navigate: () => assert.fail('no navigation') });
   await failed.ready;
   failed.setIdentity({ session: 'spec-a', agent: 'claude', conversation: 'c', role: 'specialist:architect' });
-  assert.deepEqual(sheetEntries(failed.node), { current: [['#/chat/spec-a', 'Sitzung · Claude · spec-a']] });
+  assert.deepEqual(sheetEntries(failed.node), { chats: [['#/chat/spec-a', 'spec-a · Sitzung · Claude']] });
   const empty = createChatSwitcher({ current: 'x', sessions: async () => null, navigate: () => assert.fail('no navigation') });
   await empty.ready;
   assert.deepEqual(empty.choices, []);
@@ -914,7 +955,7 @@ test('TASK-HS3-006: reopening the switcher re-reads a list older than 15 s and l
   clock = 16000;
   await switcher.show();
   assert.equal(reads, 2);
-  assert.deepEqual(sheetEntries(switcher.node).planning, [['#/chat/plan-a', 'Planer · Pi · plan-a']]);
+  assert.ok(sheetEntries(switcher.node).chats.some(([href, label]) => href === '#/chat/plan-a' && label === 'plan-a · Planer · Pi'));
 });
 
 test('TASK-HS3-006: a failed list read says so with a retry, not an empty sheet', async () => {
@@ -933,7 +974,7 @@ test('TASK-HS3-006: a failed list read says so with a retry, not an empty sheet'
   await switcher.retry();
   assert.equal(switcher.failed, false);
   assert.equal(findAll(switcher.node, hasCls('chat-switcher-failed')).length, 0, 'the notice clears on recovery');
-  assert.ok(sheetEntries(switcher.node).planning);
+  assert.ok(sheetEntries(switcher.node).chats, 'the list is back below no notice');
 });
 
 test('TASK-CCU-003: each conversation keeps its own unread cursor', () => {
@@ -996,7 +1037,7 @@ test('TASK-CCU-003: authenticated switching among Orchestrator, Planner and Lead
       const sheet = findAll(container, (n) => n.tag === 'div' && hasCls('chat-switcher')(n))[0];
       await click(findAll(container, hasCls('chat-title'))[0]);
       assert.deepEqual(Object.values(sheetEntries(sheet)).flat().map(([href]) => href).filter((href) => href.startsWith('#/chat/')),
-        ['#/chat/nogg-orchestrator-new', '#/chat/plan-a', '#/chat/lead-a', '#/chat/nogg-orchestrator-old']);
+        ['#/chat/nogg-orchestrator-new', '#/chat/lead-a', '#/chat/plan-a']);
       await click(findAll(sheet, (n) => n.getAttribute?.('data-href') === '#/chat/' + next)[0]);
       assert.equal(globalThis.window.location.hash, '#/chat/' + next);
       view.leave();
@@ -5367,11 +5408,10 @@ test('TASK-SNC-005: a pending start is the first entry at once, marked "wird ges
   await switcher.ready;
   const started = box.starts.submit({ agent: 'claude', tier: 'standard', text: 'Wie bauen wir den Export?\nmit CSV' });
   const entries = sheetEntries(switcher.node);
-  assert.equal(Object.keys(entries)[0], 'pending', 'the new chat leads, before the start returns');
-  assert.deepEqual(entries.pending, [['', 'Wie bauen wir den Export? · wird gestartet']]);
+  assert.deepEqual(entries.chats[0], ['', 'Wie bauen wir den Export? · wird gestartet'], 'the new chat leads, before the start returns');
   box.release({ state: 'refused', code: 'cap_reached' });
   await started;
-  assert.deepEqual(sheetEntries(switcher.node).pending, [['', 'Wie bauen wir den Export? · nicht gestartet']], 'the refusal mark');
+  assert.deepEqual(sheetEntries(switcher.node).chats[0], ['', 'Wie bauen wir den Export? · nicht gestartet'], 'the refusal mark');
 });
 
 test('TASK-SNC-005: the listed session replaces the pending entry, matched by the returned name', async () => {
@@ -5383,11 +5423,11 @@ test('TASK-SNC-005: the listed session replaces the pending entry, matched by th
   const started = box.starts.submit({ agent: 'pi', tier: 'standard', text: 'Ein Thema' });
   box.release({ state: 'done', result: { session: 'plan-a' } });
   await started;
-  assert.deepEqual(sheetEntries(switcher.node).pending, [['#/chat/plan-a', 'Ein Thema · wird gestartet']], 'started, not listed yet');
+  assert.deepEqual(sheetEntries(switcher.node).chats, [['#/chat/plan-a', 'Ein Thema · wird gestartet'], ['#/chat/x', 'x · Sitzung · Claude']], 'started, not listed yet');
   groups = ccuGroups;
   await switcher.retry();
   const entries = sheetEntries(switcher.node);
-  assert.equal(entries.pending, undefined, 'the pending entry is gone');
+  assert.ok(!entries.chats.some(([, label]) => label.endsWith('wird gestartet')), 'the pending entry is gone');
   assert.deepEqual(Object.values(entries).flat().filter(([href]) => href === '#/chat/plan-a').length, 1, 'one entry shows it');
   assert.deepEqual(box.starts.list(), [], 'the start is done once listed');
 });
@@ -5399,6 +5439,6 @@ test('TASK-SNC-005: a start of another tab is not shown', async () => {
   one.starts.submit({ agent: 'claude', tier: 'standard', text: 'Nur hier' });
   const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: () => {}, pending: other.starts });
   await switcher.ready;
-  assert.equal(sheetEntries(switcher.node).pending, undefined);
+  assert.ok(!sheetEntries(switcher.node).chats.some(([href]) => href === ''));
   assert.doesNotMatch(textOf(switcher.node), /Nur hier/);
 });

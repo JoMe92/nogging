@@ -31,14 +31,14 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
   Senden closes the sheet at once and a pending start is the first entry of the conversation list and of the chat landing's list, named by the first line of its text and marked "wird gestartet" (or "nicht gestartet" after a refusal); when the real session is listed it replaces the entry, matched by the session name the start returned.
   Tests: small (entry first at once; replaced when listed; refusal mark; an entry for a start of another tab is not shown).
   Check: `console/test/chat.test.js`, `console/test/chat-landing.test.js`.
-- [ ] TASK-SNC-006 [standard] [security] [~260 loc: PO-sized slice below the range] The starting conversation shows the owner's bubble at once and becomes the real chat.
+- [x] TASK-SNC-006 [standard] [security] [~260 loc: PO-sized slice below the range] The starting conversation shows the owner's bubble at once and becomes the real chat.
   The starting conversation has an address of its own and the ordinary chat layout: the owner's text as a sent bubble "Wird gesendet", the status "Der Chat wird gestartet", an inactive composer; when the start returns a session the address is replaced by the real conversation (Back skips the starting view) and the bubble settles on the real first row, which stays the owner's; a first message that was not delivered is said, keeps the text and sends nothing again; a refusal shows the German sentence by code, puts the text back in a field with Senden (same key until the text changes) and a Verwerfen button; a reload shows the same view.
   Tests: small (red-first: bubble before the start returns; replacement of the address and Back; one settled bubble, no duplicate; each refusal code; first message failed sends nothing; reload resumes); medium (a stub `nogg` start that takes seconds, then returns, through the Console server).
   Check: `console/test/chat.test.js`, `console/test/chat-pending.test.js`, `console/test/chat-send.test.js`.
 
 ## 4. The chat list is one list
 
-- [ ] TASK-SNC-007 [standard] [~160 loc: PO-sized slice below the range] The conversation list is one flat list with titles.
+- [x] TASK-SNC-007 [standard] [~160 loc: PO-sized slice below the range] The conversation list is one flat list with titles.
   The conversation switcher shows a "Neuer Chat" row that opens the sheet, then one list of conversations that have not ended (a pending start first, then the orchestrator, then the others by newest start) with a title, role and agent and the unread mark, then one collapsed "Beendet (n)" line that expands in place, then the owner's private drafts on an enrolled device; no role headings; the title is the first line (at most 60 characters) of a session started in this tab, else the Bead, planning id or name; the 15-second read rule and the failed-read notice stay.
   Tests: small (several roles without headings; order; collapsed ended group expands; title from the text, from the Bead, from the name; unread mark; drafts below; failed read keeps the notice).
   Check: `console/test/chat.test.js`, `console/test/chat-landing.test.js`.

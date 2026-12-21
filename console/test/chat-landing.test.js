@@ -14,13 +14,14 @@ const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r
 const json = (status, data) => ({ ok: status >= 200 && status < 300, status, json: async () => ({ data }) });
 
 /** Renders the bare Chat address against a fake fetch; `answer(path)` returns a response or throws. */
-async function land(answer, { leaveEarly = false } = {}) {
+async function land(answer, { leaveEarly = false, before = null } = {}) {
   const view = getView('chat');
   const oldFetch = globalThis.fetch;
   const oldWindow = globalThis.window;
   const store = new Map();
   globalThis.window = { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' },
     sessionStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) } };
+  before?.(globalThis.window.sessionStorage);
   const calls = [];
   globalThis.fetch = async (path) => { calls.push(String(path)); return answer(String(path)); };
   const container = new FakeNode('main');
@@ -81,6 +82,20 @@ test('landing: with no orchestrator the others are listed with a link each', asy
   assert.match(r.text, /lead-a/);
   assert.match(r.text, /lead-b/);
   assert.equal(r.hash, '#/chat');
+});
+
+test('TASK-SNC-007: landing rows carry the title from this tab\'s text, the Bead, the planning id or the name', async () => {
+  const { rememberStartedTitle } = await import('../web/chat-starts.js');
+  const r = await land(() => json(200, { groups: { orchestrator: [], planning: [
+    { name: 'plan-1', role: 'planning', harness: 'pi', state: 'running', planning_id: 'plan-export' },
+    { name: 'plan-2', role: 'planning', harness: 'claude', state: 'running' }], execution: [
+    { name: 'lead-a', role: 'lead', harness: 'pi', state: 'running', bead_id: 'SPEC-a1' },
+    { name: 'lead-b', role: 'lead', harness: 'pi', state: 'running' }] } }), {
+    before: (storage) => rememberStartedTitle(storage, 'plan-2', 'Wie bauen wir den Export?') });
+  assert.match(r.text, /plan-export · Planer · Pi/);
+  assert.match(r.text, /Wie bauen wir den Export\? · Planer · Claude/);
+  assert.match(r.text, /SPEC-a1 · Lead · Pi/);
+  assert.match(r.text, /lead-b · Lead · Pi/);
 });
 
 test('landing: with none the empty message shows and the guide reads its sources', async () => {
