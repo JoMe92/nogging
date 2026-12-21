@@ -239,6 +239,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
         if (!data || !Array.isArray(data.messages)) throw new Error('unexpected answer');
         history.latest(data);
         if (data.latest) latest = data.latest;
+        if (pendings.size) pendings.settleRows(history.messages);
         historyStatus.textContent = '';
         return true;
       } catch (error) {
@@ -401,7 +402,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
    */
   function showPending({ id, text, result, thumbs } = {}) {
     if (disposed) return null;
-    const entry = pendings.add({ id, text, result, thumbs, baseline: history.messages.at(-1)?.cursor ?? -1 });
+    // TASK-HS6-004: the transport cursor is the baseline, so a row a later gap, page or latest read brings still settles.
+    const entry = pendings.add({ id, text, result, thumbs,
+      baseline: Math.max(history.cursor ?? -1, history.messages.at(-1)?.cursor ?? -1) });
     if (!entry) return null;
     const key = entry.key;
     if (!entry.added) return key;
@@ -491,6 +494,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       if (data?.reset) { historyStatus.textContent = ''; paging = false; apply(data); return false; }
       if (!data?.page) throw new Error('unexpected answer');
       history.page(range, data);
+      if (pendings.size) pendings.settleRows(history.messages);
       historyStatus.textContent = '';
       return true;
     } catch (error) {

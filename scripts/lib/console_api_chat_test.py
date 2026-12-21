@@ -126,12 +126,13 @@ class SentOnlyTests(SenderFixture, unittest.TestCase):
         self.send("old exact", normal=False, key="b")
         self.assertEqual(self.senders(), ["input", "owner", "owner", "system", "agent"])
 
-    def test_only_delivered_sends_to_this_session_and_conversation_match(self):
-        self.send("mine\nnext", state="pending", key="a")
+    def test_only_sends_to_this_session_and_conversation_match(self):
         self.send("mine\nnext", session="sf-lead-y", key="b")
         self.send("mine\nnext", conversation=CODEX_ID, key="c")
+        self.send("mine\nnext", state="refused", key="e")
         self.assertEqual(self.senders()[1], "input")
-        for state in ("queued", "unverified"):
+        # TASK-HS6-004 (design Decision 4): a pending receipt is the Console's own send in flight.
+        for state in ("pending", "queued", "unverified"):
             self.send("mine\nnext", state=state, key="d")
             self.assertEqual(self.senders()[1], "owner")
 

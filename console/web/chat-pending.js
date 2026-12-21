@@ -141,19 +141,22 @@ export function createPendingSends({ later = (fn, ms) => globalThis.setTimeout(f
    * settle one. Known limit: an identical owner text sent elsewhere can settle an entry early; that
    * only changes what is shown, never what is sent or attributed.
    */
+  // TASK-HS6-004 (design Decision 4): a row settles at most one entry once, whichever read brings it.
+  const used = new Set();
   function settleRows(fresh) {
     for (const message of fresh) {
+      if (used.has(message.cursor)) continue;
       if (!senderOf(message.sender)?.settlesPending) continue;
       // TASK-CIM-003: the transcript row carries the image lines after the owner's own text.
       const text = splitImageLines(safeChatText(message.text)).text.trim();
       const at = entries.findIndex((p) => p.text === text && message.cursor > p.baseline);
-      if (at >= 0) entries = entries.filter((_, i) => i !== at);
+      if (at >= 0) { entries = entries.filter((_, i) => i !== at); used.add(message.cursor); }
     }
   }
 
   return {
     add, settle, drop, settleRows, resend: resendEntry,
-    clear() { entries = []; },
+    clear() { entries = []; used.clear(); },
     list() { return entries; },
     state() { return entries.map((p) => [p.id, p.state]); },
     /** TASK-HS3-010: the ids whose resend button shows, for the repaint check. */

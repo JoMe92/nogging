@@ -71,7 +71,9 @@ def normal_digest(text: str) -> str:
     return text_digest(unify_line_endings(text).strip())
 
 
-SENT_STATES = frozenset({"started", "queued", "unverified"})
+# TASK-HS6-004 (design Decision 4): a row exists only after delivery, so a matching ``pending``
+# receipt is the Console's own send in flight; a crash leaving ``pending`` equals ``unverified``.
+SENT_STATES = frozenset({"pending", "started", "queued", "unverified"})
 MAX_SENT_RECEIPTS = 500
 
 

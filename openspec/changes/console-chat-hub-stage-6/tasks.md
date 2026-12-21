@@ -14,7 +14,7 @@
 
 ## 4. A Console send settles however its row arrives
 
-- [ ] TASK-HS6-004 [standard] [security] [~80 loc: PO-sized slice below the range] In a Planner or Lead chat a row matching a `pending` send receipt is already Du, and a "Wird gesendet" bubble settles once on its row, also when a gap, older or latest read brings it. Tests: small (pending gives Du; settle on gap, page, latest); medium (route, stub store). Check: `scripts/lib/console_api_chat_test.py`, `console/test/chat-pending.test.js`.
+- [x] TASK-HS6-004 [standard] [security] [~80 loc: PO-sized slice below the range] In a Planner or Lead chat a row matching a `pending` send receipt is already Du, and a "Wird gesendet" bubble settles once on its row, also when a gap, older or latest read brings it. Tests: small (pending gives Du; settle on gap, page, latest); medium (route, stub store). Check: `scripts/lib/console_api_chat_test.py`, `console/test/chat-pending.test.js`.
 
 ## 5. A stalled read ends instead of freezing the chat
 
