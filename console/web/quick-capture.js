@@ -12,6 +12,7 @@
 import { el, clear } from './dom.js';
 import { button, field, setBusy, textarea } from './components.js';
 import { createChatStarts, setTabChatStarts } from './chat-starts.js';
+import { chatStartHash } from './chat-routes.js';
 import { leaveForTicket } from './new-idea.js';
 import { browserMedia, createDictateControl } from './chat-voice.js';
 import { plannerClient } from './planner-client.js';
@@ -215,21 +216,15 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     // The tap on Senden is the confirmation (Decision 2): no browser confirmation follows. TASK-SNC-004:
     // the start is a pending object of this tab; it outlives the sheet and resumes with the same key.
     // TASK-SNC-005: Senden closes the sheet at once; the pending start is the first entry of the chat list.
-    const routes = routeChanges;
-    const pending = starts.submit({ agent: state.agent, tier: state.tier, text: value });
+    // TASK-SNC-006: the starting conversation opens at once at its own address and takes the outcome.
+    // Trimmed once here; the starting view resends exactly this string with the same key.
+    const pending = starts.submit({ agent: state.agent, tier: state.tier, text: value.trim() });
     hide();
+    if (pending.key) { go(chatStartHash(pending.key)); return undefined; }
+    // Refused here without a request (a fourth running start): the sheet comes back with its sentence.
     const ended = await pending;
-    // The owner reopened the sheet or went elsewhere while the start ran: the page stays, the list shows it.
-    const open = starting === run_ && routes === routeChanges && node.hasAttribute('hidden');
-    const session = ended?.state === 'done' && typeof ended.result?.session === 'string' ? ended.result.session : '';
-    if (!open) return undefined;
-    // Until the starting view exists (TASK-SNC-006), a refusal or an undelivered first message brings the sheet back.
-    const reopen = () => node.removeAttribute('hidden');
-    const href = session ? `#/chat/${encodeURIComponent(session)}` : '';
-    if (session && ended.result.first_message === 'failed') return reopen(), say(t('capture.firstFailed'), href, t('capture.openChat'));
-    if (session) return go(href);
-    reopen();
-    if (ended?.state === 'done') return say(t('capture.startDone'));
+    if (starting !== run_) return undefined;
+    node.removeAttribute('hidden');
     return say(startRefusal(ended?.code));
   }
   send.addEventListener('click', async () => {
@@ -258,8 +253,7 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   // around the panel closes it, and so does any route change, so an open sheet is never carried over
   // the next page's composer. The text stays.
   node.addEventListener('click', (event) => { if (event?.target === node) hide(); });
-  let routeChanges = 0;
-  onRoute(() => { routeChanges += 1; if (!node.hasAttribute('hidden')) hide(); });
+  onRoute(() => { if (!node.hasAttribute('hidden')) hide(); });
 
   async function readOwner() {
     try {

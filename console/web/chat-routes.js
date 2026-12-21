@@ -20,3 +20,6 @@ export function chatSendPath(target) { return '/api/v1/planner/chat-send/' + enc
 
 /** The Console page address of conversation `name`. */
 export function chatPageHash(name) { return '#/chat/' + encode(name); }
+
+/** TASK-SNC-006: the Console page address of this tab's pending start `key`. */
+export function chatStartHash(key) { return '#/chat/start/' + encode(key); }

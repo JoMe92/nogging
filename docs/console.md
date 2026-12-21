@@ -237,11 +237,20 @@ Typing and opening the chip post nothing. One Planner session starts next to the
 is its first message. Senden closes the sheet at once, and the pending start is at once the first entry
 of the conversation switcher and of the chat landing's list, named by the first line of its text and
 marked *wird gestartet* (*nicht gestartet* after a refusal); only this tab's starts are shown. When the
-session list names the session the start returned, that session replaces the entry. When the start
-returns a session the conversation `#/chat/<name>` opens, unless the owner went elsewhere meanwhile. A
-refusal brings the sheet back with a fixed German sentence for its code (or a generic one), never the
-server's text, and keeps the text. When the session started but its first message did not arrive
-(`first_message: failed`), the sheet comes back with the text, says so and links the conversation. The server repeats its checks before any
+session list names the session the start returned, that session replaces the entry.
+
+**The starting conversation.** Senden also opens the start's own address
+`#/chat/start/<key>` at once: the ordinary chat layout with the owner's text as a sent bubble *Wird
+gesendet*, the status *Der Chat wird gestartet* and an inactive composer. When the start returns a
+session the address is replaced (Back skips the starting view) by the conversation `#/chat/<name>`,
+whose first row the receipt rule shows as the owner's, so the bubble is never shown twice. When the
+session started but its first message did not arrive (`first_message: failed`), the view says so,
+keeps the text, links the conversation and sends nothing again. A refusal shows a fixed German
+sentence for its code (or a generic one), never the server's text, puts the text back in a field with
+**Senden** (the same key until the text changes; a changed text is a new start at its own address)
+and **Verwerfen**, which drops the start. A reload shows the same view and asks again with the same
+key. Only a fourth running start is refused in the sheet itself, which comes back with its sentence and
+the text. The server repeats its checks before any
 grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, one the
 planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or
 unreadable) with `409 agent_not_listed`, a body without `confirmed` with `400`; nothing reaches

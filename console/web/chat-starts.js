@@ -86,7 +86,9 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
         rememberStartedHere(s, session);
         const title = startTitle(entry.text);
         rememberStartedTitle(s, session, title);
-        update(entry.key, { state: 'started', session, text: '', title });
+        // TASK-SNC-006: an undelivered first message keeps its text for the starting view; nothing resends it.
+        const failedFirst = ended.result.first_message === 'failed';
+        update(entry.key, { state: 'started', session, text: failedFirst ? entry.text : '', title, ...(failedFirst ? { first: 'failed' } : {}) });
       } else {
         update(entry.key, { state: 'failed', code: typeof ended?.code === 'string' ? ended.code : 'unknown' });
       }
@@ -111,7 +113,7 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
       const same = list.find((e) => e.state !== 'started' && e.agent === agent && e.tier === tier && e.text === text);
       if (same) {
         if (same.state === 'failed') update(same.key, { state: 'starting', code: undefined });
-        return perform({ ...same, state: 'starting' });
+        return Object.assign(perform({ ...same, state: 'starting' }), { key: same.key });
       }
       // Only starts still running count toward the cap; a finished one makes room (oldest first).
       if (list.filter((e) => e.state === 'starting').length >= STARTS_CAP) return Promise.resolve({ state: 'failed', code: TOO_MANY_STARTS });
@@ -119,7 +121,15 @@ export function createChatStarts({ storage, run, randomUUID, now = () => Date.no
       while (kept.length >= STARTS_CAP) kept.splice(kept.findIndex((e) => e.state !== 'starting'), 1);
       const entry = { key: randomUUID().toLowerCase(), agent, tier, text, startedAt: now(), state: 'starting' };
       save([...kept, entry]);
-      return perform(entry);
+      // TASK-SNC-006: the promise names its key, so the starting conversation has an address at once.
+      return Object.assign(perform(entry), { key: entry.key });
+    },
+    /** TASK-SNC-006: the live entry with this key, or null. */
+    get(key) { return load().find((e) => e.key === key) ?? null; },
+    /** TASK-SNC-006: the start with this key to its end; a running one is asked again with its own key, never twice. */
+    wait(key) {
+      const entry = load().find((e) => e.key === key);
+      return entry?.state === 'starting' ? perform(entry) : Promise.resolve(null);
     },
     /** After a reload: ask the server again, with the same key, for every start still starting. */
     resume() {

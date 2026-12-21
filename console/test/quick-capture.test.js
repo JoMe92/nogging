@@ -33,6 +33,9 @@ function sheetOf({ enrolled = true, agents = READY, planning = ALL_ROUTED, ended
   });
   return { sheet, calls, store };
 }
+/** TASK-SNC-006: every pending start of the sheet to its end. */
+const settled = (sheet) => Promise.all(sheet.starts.list().map((e) => sheet.starts.wait(e.key)));
+const START_ADDRESS = '#/chat/start/00000000-0000-4000-8000-000000000001';
 const tap = async (node) => { for (const listener of node.listeners.click ?? []) await listener({ target: node }); };
 const type = (sheet, value) => {
   const area = find(sheet.node, (n) => n.tag === 'textarea');
@@ -73,6 +76,7 @@ test('one tap on Senden makes one session.start post with confirmed: true and no
     await sheet.open();
     type(sheet, 'Wie bauen wir den Export?');
     await tap(senden(sheet));
+    await settled(sheet);
     assert.equal(calls.runs.length, 1, 'one post');
     const [run] = calls.runs;
     assert.equal(run.name, 'session.start');
@@ -81,7 +85,7 @@ test('one tap on Senden makes one session.start post with confirmed: true and no
     assert.deepEqual(guard.asked, [], 'no confirm call');
     assert.deepEqual(run.fields, { agent: 'claude', tier: 'standard', text: 'Wie bauen wir den Export?', confirmed: true });
     assert.equal(parseActionBody(JSON.stringify({ ...run.fields, idempotency_key: run.key }), 'session.start').ok, true);
-    assert.deepEqual(calls.went, ['#/chat/nogg-planning-console-0a1b2c3d'], 'the new conversation opens');
+    assert.deepEqual(calls.went, [START_ADDRESS], 'the starting conversation opens at its own address');
     assert.equal(sheet.node.hasAttribute('hidden'), true);
     assert.deepEqual(readStartedHere(store), ['nogg-planning-console-0a1b2c3d']);
     assert.doesNotMatch(store.getItem(STARTED_KEY), /Export/, 'never the text');
@@ -139,24 +143,31 @@ test('a fourth running start has its own German sentence', () => {
   assert.match(startRefusal('too_many_starts'), /drei/);
 });
 
-test('each refusal code gives its German sentence and keeps the text; an unknown code the generic one', async () => {
-  const sentences = new Set();
-  for (const code of [...START_CODES, 'something_new']) {
-    const { sheet, calls, store } = sheetOf({ ended: { state: 'refused', code, message: 'SERVER TEXT /home/x' } });
-    await sheet.open();
-    type(sheet, 'Ein Thema');
-    await tap(senden(sheet));
-    const shown = textOf(find(sheet.node, (n) => hasClass(n, 'capture-status')));
-    assert.equal(shown, startRefusal(code), code);
-    assert.doesNotMatch(shown, /SERVER TEXT|something_new/);
-    assert.equal(find(sheet.node, (n) => n.tag === 'textarea').value, 'Ein Thema', 'the text stays');
-    assert.equal(sheet.node.hasAttribute('hidden'), false);
-    assert.deepEqual(calls.went, []);
-    assert.deepEqual(readStartedHere(store), []);
-    sentences.add(shown);
-  }
-  assert.equal(sentences.size, START_CODES.length + 1);
-  assert.match(startRefusal('x'), /Versuch es später noch einmal/);
+// TASK-SNC-006: a refusal is said by the starting conversation (chat-start-view); the sheet only says
+// the local refusal of a fourth running start, which makes no request and has no address.
+test('a refused start is recorded by code, never the server text; the sheet only opens its address', async () => {
+  const { sheet, calls, store } = sheetOf({ ended: { state: 'refused', code: 'cap_reached', message: 'SERVER TEXT /home/x' } });
+  await sheet.open();
+  type(sheet, 'Ein Thema');
+  await tap(senden(sheet));
+  await settled(sheet);
+  assert.deepEqual(calls.went, [START_ADDRESS]);
+  assert.deepEqual(sheet.starts.list().map((e) => [e.state, e.code, e.text]), [['failed', 'cap_reached', 'Ein Thema']]);
+  assert.doesNotMatch(JSON.stringify(sheet.starts.list()), /SERVER TEXT/);
+  assert.deepEqual(readStartedHere(store), []);
+});
+
+test('a fourth running start brings the sheet back with its sentence and the text, and posts nothing', async () => {
+  const { sheet, calls } = sheetOf({ ended: () => new Promise(() => {}) });
+  await sheet.open();
+  for (const text of ['a', 'b', 'c']) { type(sheet, text); await tap(senden(sheet)); await sheet.open(); }
+  type(sheet, 'd');
+  await tap(senden(sheet));
+  assert.equal(calls.runs.length, 3);
+  assert.equal(sheet.node.hasAttribute('hidden'), false);
+  assert.equal(textOf(find(sheet.node, (n) => hasClass(n, 'capture-status'))), startRefusal('too_many_starts'));
+  assert.equal(find(sheet.node, (n) => n.tag === 'textarea').value, 'd');
+  assert.equal(calls.went.length, 3);
 });
 
 test('on a device that is not enrolled Senden is disabled with the link to Geräte and nothing is read', async () => {
@@ -205,28 +216,6 @@ test('while the start runs the sheet says it can take a minute', async () => {
   type(box.s.sheet, 'x');
   await tap(senden(box.s.sheet));
   assert.match(seen, /kann eine Minute dauern/);
-});
-
-test('an undelivered first message keeps the sheet and the text and links the chat', async () => {
-  const { sheet, calls } = sheetOf({ ended: { state: 'done', result: { session: 'nogg-planning-console-1', first_message: 'failed' } } });
-  await sheet.open();
-  type(sheet, 'Ein Thema');
-  await tap(senden(sheet));
-  assert.equal(sheet.node.hasAttribute('hidden'), false);
-  assert.match(textOf(sheet.node), /erste Nachricht kam nicht an/);
-  assert.equal(find(sheet.node, (n) => hasClass(n, 'capture-link')).getAttribute('href'), '#/chat/nogg-planning-console-1');
-  assert.equal(find(sheet.node, (n) => n.tag === 'textarea').value, 'Ein Thema');
-  assert.equal(calls.runs.length, 1);
-});
-
-// TASK-SNC-005: Senden closes the sheet itself, so the owner leaving the page is a route change.
-test('going elsewhere while the start runs leaves the page alone', async () => {
-  const box = {};
-  box.s = sheetOf({ ended: () => { box.s.calls.route(); return STARTED; } });
-  await box.s.sheet.open();
-  type(box.s.sheet, 'x');
-  await tap(senden(box.s.sheet));
-  assert.deepEqual(box.s.calls.went, []);
 });
 
 test('SPEC-f5dam: a scrim tap and any route change close the sheet and keep its text', async () => {
@@ -371,7 +360,17 @@ test('TASK-SNC-005: Senden closes the sheet at once, before the start returns', 
   const sent = tap(senden(sheet));
   assert.equal(sheet.node.hasAttribute('hidden'), true, 'closed while the start runs');
   assert.equal(sheet.starts.list()[0].state, 'starting');
+  assert.deepEqual(calls.went, [START_ADDRESS], 'TASK-SNC-006: the starting conversation opens before the start returns');
   release(STARTED);
   await sent;
-  assert.deepEqual(calls.went, ['#/chat/nogg-planning-console-0a1b2c3d']);
+  await settled(sheet);
+  assert.deepEqual(calls.went, [START_ADDRESS], 'the sheet navigates once; the starting view replaces its address');
+});
+
+test('the sheet trims the text once before the start, so a resend matches it', async () => {
+  const { sheet } = sheetOf({ ended: () => new Promise(() => {}) });
+  await sheet.open();
+  type(sheet, 'Ein Thema \n');
+  await tap(senden(sheet));
+  assert.equal(sheet.starts.list()[0].text, 'Ein Thema');
 });

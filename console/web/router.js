@@ -8,6 +8,7 @@
 //   #/agents        agents          #/settings[/<page>]   settings {page}
 //   #/overview      agents (the old address of the same page)
 //   #/session/<n>   session {name}  #/chat/<n>      chat {name}
+//   #/chat/start/<key>  chat {start} (a pending start of this tab, TASK-SNC-006)
 //   #/login, #login=<code>   login
 //   #/inbox, #/reviews, #/inbox/<kind>/<ref>  cockpit {page: today, focus | kind, ref}: "Wartet auf dich"
 //                   with the matching row expanded (the old Inbox and Reviews addresses, TASK-CAX-001)
@@ -242,6 +243,9 @@ export function parseRoute(hash) {
     }
     if (SESSION_NAME.test(name)) return { view: 'session', params: { name } };
   }
+  // TASK-SNC-006: the starting conversation of this tab's pending start, by its key.
+  const start = /^\/chat\/start\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.exec(path);
+  if (start) return { view: 'chat', params: { start: start[1] } };
   const chat = /^\/chat\/(.+)$/.exec(path);
   if (chat) {
     const name = decoded(chat[1]);
