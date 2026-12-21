@@ -29,7 +29,7 @@ import { boardProgress } from '../board-progress.js';
 import { createViewPoller } from '../view-poller.js';
 import { takeForTicket } from '../new-idea.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
-import { cardControls, controlProgress, offersPriority, priorityControl, reasonProblem, runControl } from '../ticket-board.js';
+import { USUAL_MOVES, cardControls, controlProgress, offersPriority, priorityControl, reasonProblem, runControl } from '../ticket-board.js';
 import {
   DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts,
 } from '../ticket-create.js';
@@ -70,15 +70,15 @@ const busy = new Map();
  * @param {(ticket: object, control: object) => void} onAct
  * @param {string | undefined} running the id of the control an act on this ticket runs for, if any
  */
-export function cardControlsNode(ticket, column, onAct, running = busy.get(ticket.id)) {
-  const controls = cardControls(ticket, column);
+export function cardControlsNode(ticket, column, onAct, running = busy.get(ticket.id), { usual = null } = {}) {
+  const controls = cardControls(ticket, column).filter((c) => usual === null || USUAL_MOVES.includes(c.id) === usual);
   const buttons = controls.map((control) => (control.drop ? dropStep(ticket, control, onAct, running) : button({
     label: control.label, variant: control.drop ? 'danger' : 'secondary', class: 'card-control',
     disabled: running !== undefined, busy: running === control.id, busyLabel: `${control.label}…`,
     title: control.title ?? control.label, 'aria-label': `${control.title ?? control.label}: ${ticket.id}`,
     on: { click: () => onAct(ticket, control) },
   })));
-  if (offersPriority(ticket)) {
+  if (usual !== true && offersPriority(ticket)) {
     const choice = selectNode({
       class: 'card-priority', 'aria-label': message('board.priorityOf', { id: ticket.id }), disabled: running !== undefined,
       options: [0, 1, 2, 3, 4].map((p) => ({ value: String(p), label: `P${p}` })), value: String(ticket.priority),
@@ -119,11 +119,21 @@ function dropStep(ticket, control, onAct, running) {
 }
 
 /**
+ * A card's usual moves (Nach oben, Zurückstellen, Wieder öffnen) as buttons on the card itself;
+ * null when it has none. One tap runs one act.
+ */
+export function usualMoves(ticket, column, onAct, running = busy.get(ticket.id)) {
+  const node = cardControlsNode(ticket, column, onAct, running, { usual: true });
+  if (node) node.setAttribute('class', 'ticket-controls card-moves');
+  return node;
+}
+
+/**
  * A row's ⋯ menu: the card controls, unchanged, behind one toggle; null when the ticket has none.
  * The menu stays open across a repaint while an act on its ticket runs.
  */
 export function rowMenu(ticket, column, onAct, running = busy.get(ticket.id)) {
-  const controls = cardControlsNode(ticket, column, onAct, running);
+  const controls = cardControlsNode(ticket, column, onAct, running, { usual: false });
   if (!controls) return null;
   return el('details', { class: 'row-menu', ...(running !== undefined ? { open: '' } : {}) },
     el('summary', { class: 'row-menu-toggle', 'aria-label': message('ws.menu', { id: ticket.id }), title: message('ws.menu', { id: ticket.id }) }, '⋯'),
@@ -147,12 +157,13 @@ export function card(ticket, { column = [], onAct = null, progress = null } = {}
     el('p', { class: 'ticket-title' }, plainText(ticket.title ?? message('ticket.noTitle'), 300)),
     stage.label || facts.change
       ? el('p', { class: 'ticket-meta' }, chip(stage.label, 'stage'), isRoutine(ticket) ? chip(message('board.routine'), 'routine') : null,
-        facts.change ? chip(`change ${facts.change}`, 'change') : null)
+        facts.change ? chip(message('board.changeChip', { change: facts.change }), 'change') : null)
       : null,
     next ? el('p', { class: 'ticket-next' }, next) : null,
     badges.length ? el('p', { class: 'ticket-progress', 'data-progress': '' }, badges) : null,
     facts.labels.length ? el('p', { class: 'ticket-labels' }, facts.labels.map((label) => chip(plainText(label, 80), 'label'))) : null,
     facts.counts.length ? el('p', { class: 'ticket-counts' }, facts.counts.join(' · ')) : null,
+    onAct ? usualMoves(ticket, column, onAct) : null,
     onAct ? rowMenu(ticket, column, onAct) : null);
 }
 
@@ -218,9 +229,6 @@ export function filterChip(form, open = false) {
     form);
 }
 
-/** The first rows a stage other than Läuft shows before "mehr". */
-export const STAGE_PREVIEW = 5;
-
 const STAGE_LABELS = Object.freeze(Object.fromEntries(STAGES.map((stage) => [stage.id, stage.label])));
 
 function stageRow(row, { pinned, sessions, nowMs, onAct, column }) {
@@ -235,13 +243,13 @@ function stageRow(row, { pinned, sessions, nowMs, onAct, column }) {
       chip(pinned ? stateLabel('needs') : STAGE_LABELS[row.stage], 'stage'),
       row.later ? chip(message('ws.later'), 'routine') : null,
       draft ? null : el('span', { class: 'stage-row-id' }, plainText(String(item.id), 80)),
-      worker ? el('span', { class: 'stage-row-worker' }, worker) : null));
+      worker ? el('span', { class: 'stage-row-worker' }, worker) : null),
+    onAct && !draft ? usualMoves(item, column, onAct) : null);
 }
 
 /**
  * The stage list: "Braucht dich (n)" first, then Idee, Geplant, Läuft, Prüfen and Fertig (7 Tage).
- * Every shown row is in exactly one group. Läuft and the pinned group show all their rows, the
- * others their first five and the rest behind "mehr". Drafts come only on an enrolled device; any
+ * Every shown row is in exactly one group, and every group lists all its rows. Drafts come only on an enrolled device; any
  * other device sees a link to enrol instead. The current filters choose the tickets.
  * @param {object[]} tickets
  * @param {{drafts?: object[]|null, enrolled?: boolean|null, waitingBeads?: string[], sessions?: object|null, nowMs?: number, onAct?: Function|null}} options
@@ -249,24 +257,21 @@ function stageRow(row, { pinned, sessions, nowMs, onAct, column }) {
 export function stageNodes(tickets, { drafts = null, enrolled = null, waitingBeads = [], sessions = null, nowMs = Date.now(), onAct = null } = {}) {
   const shown = (Array.isArray(tickets) ? tickets : []).filter((t) => t && typeof t === 'object' && matches(t, filters));
   const { pinned, groups } = groupWork({ tickets: shown, drafts: enrolled === true ? drafts ?? [] : [], waitingBeads, nowMs });
-  const section = (id, title, rows, { pinnedGroup = false, all = false, extra = null } = {}) => {
+  const section = (id, title, rows, { pinnedGroup = false, extra = null } = {}) => {
     const column = rows.filter((r) => !r.draft).map((r) => r.item);
     const nodes = rows.map((row) => stageRow(row, { pinned: pinnedGroup, sessions, nowMs, onAct, column }));
-    const head = all ? nodes : nodes.slice(0, STAGE_PREVIEW);
-    const rest = all ? [] : nodes.slice(STAGE_PREVIEW);
     return el('section', { class: `stage-group stage-${id}`, 'aria-labelledby': `stage-${id}` },
       el('h2', { id: `stage-${id}`, class: 'group-title' }, title, ' ', badge(rows.length)),
-      rows.length ? el('div', { class: 'stage-rows' }, head) : el('p', { class: 'group-empty' }, message('work.none')),
-      rest.length ? el('details', { class: 'stage-more' }, el('summary', null, `${message('ws.more')} (${rest.length})`), el('div', { class: 'stage-rows' }, rest)) : null,
+      rows.length ? el('div', { class: 'stage-rows' }, nodes) : el('p', { class: 'group-empty' }, message('work.none')),
       extra);
   };
   const ideaLink = enrolled === true
     ? el('p', { class: 'stage-link' }, el('a', { href: '#/planner' }, message('ws.allIdeas')))
     : enrolled === false ? el('p', { class: 'stage-link' }, el('a', { href: '#/devices' }, message('ws.enrol'))) : null;
   return el('div', { class: 'board-stages', role: 'region', 'aria-label': message('ws.list') },
-    section('pinned', message('ws.pinned'), pinned, { pinnedGroup: true, all: true }),
+    section('pinned', message('ws.pinned'), pinned, { pinnedGroup: true }),
     ...groups.map((group) => section(group.id, group.id === 'done' ? message('ws.doneWindow') : group.label, group.rows,
-      { all: group.id === 'running', extra: group.id === 'idea' ? ideaLink : null })));
+      { extra: group.id === 'idea' ? ideaLink : null })));
 }
 
 /**
@@ -319,7 +324,7 @@ export function newTicketForm({ isClosed, onCreated }) {
   const toggle = button({ label: message('board.new'), variant: 'primary', class: 'new-ticket-toggle', 'aria-expanded': 'false', 'aria-controls': 'new-ticket' });
   const title = input({ name: 'title', autocomplete: 'off', required: true, maxlength: '200' });
   const description = textarea({ name: 'description', rows: '6' });
-  const type = selectNode({ name: 'type', value: DEFAULTS.type, options: TYPES.map((value) => ({ value, label: value })) });
+  const type = selectNode({ name: 'type', value: DEFAULTS.type, options: TYPES.map((value) => ({ value, label: message(`ticketCreate.type.${value}`) })) });
   const priority = selectNode({ name: 'priority', value: String(DEFAULTS.priority),
     options: PRIORITIES.map((p) => ({ value: String(p.value), label: p.label })) });
   const titleField = field({ id: 'new-ticket-title', label: message('board.title'), control: title, live: true });

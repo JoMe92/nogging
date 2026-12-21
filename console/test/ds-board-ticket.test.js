@@ -476,14 +476,39 @@ test('the stage list rows equal the pinned group plus the five stages, and a wai
   assert.ok(findAll(groupOf(other, 'idea'), (n) => n.tag === 'a').some((a) => a.getAttribute('href') === '#/devices'), 'it links to enrol');
 });
 
-test('a stage other than Läuft shows five rows and the rest behind mehr', () => {
+test('a stage lists all its rows with no mehr fold', () => {
   const many = Array.from({ length: 7 }, (_, i) => ({ ...stageFixture[1], id: `SPEC-m${i}`, title: `Plan ${i}` }));
   const list = stageNodes(many, { nowMs: NOW_MS });
   const planned = groupOf(list, 'planned');
-  const more = find(planned, (n) => hasClass(n, 'stage-more'));
   assert.equal(rowIds(planned).length, 7);
-  assert.equal(rowIds(more).length, 2);
-  assert.match(textOf(find(more, (n) => n.tag === 'summary')), /^mehr \(2\)/);
+  assert.equal(find(list, (n) => hasClass(n, 'stage-more')), null, 'no fold');
+  assert.doesNotMatch(textOf(list), /mehr \(/);
+});
+
+test('a card shows Nach oben and Zurückstellen or Wieder öffnen; one tap makes one ticket.move; the rest sit behind ⋯', async () => {
+  const labels = (node) => findAll(node, (n) => n.tag === 'button').map(textOf);
+  const later = pinOpen[1];
+  for (const build of ['stages', 'columns']) {
+    const rowOf = (t, column) => (build === 'stages'
+      ? find(stageNodes(column, { nowMs: NOW_MS, onAct: () => {} }), (n) => hasClass(n, 'stage-row') && n.getAttribute('data-id') === t.id)
+      : card(t, { column, onAct: () => {} }));
+    const column = pinOpen;
+    const row = rowOf(later, column);
+    const moves = find(row, (n) => hasClass(n, 'card-moves'));
+    assert.deepEqual(labels(moves), ['Nach oben', 'Zurückstellen'], `${build}: the usual moves on the card`);
+    const menu = find(row, (n) => hasClass(n, 'row-menu'));
+    assert.deepEqual(labels(menu).filter((l) => ['Höher', 'Tiefer', 'Schließen'].includes(l)), ['Höher', 'Tiefer', 'Schließen']);
+    assert.ok(find(menu, (n) => n.tag === 'select'), `${build}: Priorität behind ⋯`);
+    assert.ok(!labels(menu).some((l) => ['Nach oben', 'Zurückstellen'].includes(l)));
+    assert.deepEqual(labels(find(rowOf(pinDeferred, [pinDeferred]), (n) => hasClass(n, 'card-moves'))), ['Wieder öffnen']);
+  }
+  const pressed = [];
+  const row = card(later, { column: [pinOpen[0], later], onAct: (x, control) => pressed.push([x, control]) });
+  const button = findAll(find(row, (n) => hasClass(n, 'card-moves')), (n) => n.tag === 'button').find((b) => textOf(b) === 'Zurückstellen');
+  await fire(button, 'click');
+  const sent = [];
+  for (const [x, control] of pressed) await runControl(x, control, pinDeps(sent));
+  assert.deepEqual(sent, [`POST /api/v1/actions/ticket.move {"to":"deferred","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`]);
 });
 
 test('`#/board?status=deferred` sets the status filter and the chip counts one', async () => {
@@ -569,7 +594,8 @@ test('a card\'s controls send the literal pinned method, path, body bytes, a dro
     await pressAll(card(t, { column, onAct: (x, control) => pressed.push([x, control]) }), pressed);
     for (const [x, control] of pressed) await run(x, control, pinDeps(sent));
   }
-  assert.deepEqual(sent, PINNED_REQUESTS);
+  // The usual moves now come first on the card, so the order differs; the requests do not.
+  assert.deepEqual([...sent].sort(), [...PINNED_REQUESTS].sort());
 });
 
 test('every ⋯ control sends the former method, path, body bytes, a drop without a prompt or confirmation', async () => {
@@ -582,12 +608,19 @@ test('every ⋯ control sends the former method, path, body bytes, a drop withou
         ? find(stageNodes(column, { nowMs: NOW_MS, onAct }), (n) => hasClass(n, 'stage-row') && n.getAttribute('data-id') === t.id)
         : card(t, { column, onAct });
       const details = find(row, (n) => hasClass(n, 'row-menu'));
-      assert.equal(details.tag, 'details', `${build}: the controls sit in a ⋯ menu`);
+      const moves = find(row, (n) => hasClass(n, 'card-moves'));
+      if (moves) await pressAll(moves, pressed);
+      if (!details) {
+        assert.equal(t.status, 'closed', `${build}: only a closed ticket (Wieder öffnen alone) has no ⋯`);
+        for (const [x, control] of pressed) await runControl(x, control, pinDeps(sent));
+        continue;
+      }
+      assert.equal(details.tag, 'details', `${build}: the rarer controls sit in a ⋯ menu`);
       assert.equal(textOf(find(details, (n) => n.tag === 'summary')), '⋯');
       await pressAll(details, pressed);
       for (const [x, control] of pressed) await runControl(x, control, pinDeps(sent));
     }
-    assert.deepEqual(sent, PINNED_REQUESTS, `${build}: the same requests and confirmations`);
+    assert.deepEqual([...sent].sort(), [...PINNED_REQUESTS].sort(), `${build}: the same requests and confirmations`);
   }
   assert.equal(rowMenu({ ...pinOpen[1], kind: 'execution' }, pinOpen, () => {}), null, 'no ⋯ without a control');
 });

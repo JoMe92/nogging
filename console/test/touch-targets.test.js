@@ -136,7 +136,7 @@ test('no status columns and no horizontal scroll at 360 px, columns at 1024 px',
   assert.equal(phone('.board-stages', 'min-width'), '0', 'the stage list never widens the page');
   assert.equal(phone('.board-columns', 'overflow-x'), undefined, 'nothing scrolls sideways on a phone');
   assert.equal(phone('.stage-row p', 'overflow-wrap'), 'anywhere', 'long titles and ids wrap');
-  for (const selector of ['.row-menu-toggle', '.board-filter-chip', '.stage-row-title', '.stage-more summary', '.stage-link a']) assertTarget(phone, selector);
+  for (const selector of ['.row-menu-toggle', '.board-filter-chip', '.stage-row-title', '.stage-link a']) assertTarget(phone, selector);
   const tablet = rulesAt(900, ...SHARED, 'views/board.css');
   assert.equal(tablet('.board-desktop', 'display'), 'none', 'the stage list stays below 1024 px');
   const desk = rulesAt(1024, ...SHARED, 'views/board.css');
