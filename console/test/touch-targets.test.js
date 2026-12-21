@@ -189,6 +189,7 @@ test('the four phone bar entries, the Arbeit segments, the Mehr links and the Ne
   assert.equal(at('.app-segments .ds-tab', 'min-height'), 'var(--target)', 'each Arbeit segment');
   assert.equal(at('.more-link', 'min-height'), 'var(--target)', 'each Mehr link');
   assert.equal(at('.more-device > summary', 'min-height'), 'var(--target)', 'the Dieses Gerät toggle');
+  assert.equal(at('.more-help > summary', 'min-height'), 'var(--target)', 'the Hilfe toggle');
   assert.equal(at('.new-idea textarea', 'max-width'), '100%', 'the idea field never widens the page');
   assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'the two choices are shared buttons');
 });
