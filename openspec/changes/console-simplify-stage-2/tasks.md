@@ -29,7 +29,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
 
 ## 2. Wartet
 
-- [ ] TASK-CS2-006 [standard] [security] [~110 loc: PO-sized slice below the range] A Wartet row has one way into its ticket, the note inline and a Pi decline in one tap.
+- [x] TASK-CS2-006 [standard] [security] [~110 loc: PO-sized slice below the range] A Wartet row has one way into its ticket, the note inline and a Pi decline in one tap.
   A Wartet row links its ticket once, from its title, and shows no other link to the same ticket; "Zurückgeben" shows its required note with one button at once; accepting keeps its confirmation; the Pi search card's Ablehnen posts its decline at once with no browser dialog and Freigeben is unchanged.
   Tests: small (red-first: one link per expanded row; note shown at once and an empty note disables; one `ticket.reject` post; Pi decline posts `{}` with no confirm call and Freigeben posts the displayed session and query; accept still asks).
   Check: `console/test/workspace-review.test.js`, `console/test/cockpit.test.js`, `console/test/pi-search.test.js`.
