@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.59.0] - 2026-12-21
+
+### Changed
+
+- One shared chat-send contract fixture is run by the Python and the JS tests. (AKJ-001)
+- Unused `dashboard_cache` code is removed. (AKJ-002)
+- `nogg ticket chat-send`, `answer` and `intervene` move to `scripts/lib/console_send_cli.py`; behaviour is unchanged. (AKJ-003, AKJ-004)
+
+### Fixed
+
+- Paging far up in a very long conversation leaves no unmarked hole, and "Zur neuesten Nachricht" re-reads the latest snapshot. (HS5-001)
+
 ## [3.58.0] - 2026-12-21
 
 ### Added
