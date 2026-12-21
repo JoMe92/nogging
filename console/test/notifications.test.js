@@ -502,7 +502,7 @@ test('Mehr offers the choice only on an enrolled device with notifications on', 
   assert.equal(find(control.node, (n) => n.tag === 'select'), null);
   status = { status: 403, body: { error: { code: 'owner_required' } } };
   await control.render();
-  assert.match(textOf(control.node), /zuerst unter Ideen an/);
+  assert.match(textOf(control.node), /zuerst unter Geräte/);
   status = { status: 200, body: { public_key: Buffer.alloc(65, 4).toString('base64url'), subscribed: false, kind: null } };
   await control.render();
   const select = find(control.node, (n) => n.tag === 'select');

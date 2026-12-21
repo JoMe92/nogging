@@ -566,8 +566,8 @@ test('the Planner page: a device that is not enrolled sees how to enrol or pair,
   const text = page.children.map(textOf).join(' ');
   assert.match(text, /Eine Anmeldung zeigt keine fremden Gespräche/);
   const buttons = findAll(page, (n) => n.tag === 'button').map(textOf);
-  assert.deepEqual(buttons, ['Dieses Gerät anmelden', 'Dieses Gerät koppeln']);
-  find(page, (n) => n.tag === 'button' && textOf(n) === 'Dieses Gerät anmelden').listeners.click[0]();
+  assert.deepEqual(buttons, ['Dieses Gerät registrieren', 'Dieses Gerät koppeln']);
+  find(page, (n) => n.tag === 'button' && textOf(n) === 'Dieses Gerät registrieren').listeners.click[0]();
   const form = find(page, (n) => n.tag === 'form');
   find(form, (n) => n.tag === 'input').value = 'abcde-fghjk';
   form.listeners.submit[0]({ preventDefault() {} });
@@ -656,8 +656,8 @@ test('Devices checks enrollment before any device-list read', async () => {
     getView('devices').render(container, {});
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(calls, ['/api/v1/planner/owner'], 'unverified browsers never enumerate devices');
-    assert.match(textOf(container), /Dieses Gerät ist nicht angemeldet/);
-    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Dieses Gerät anmelden', 'Dieses Gerät koppeln']);
+    assert.match(textOf(container), /Dieses Gerät ist nicht registriert/);
+    assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Dieses Gerät registrieren', 'Dieses Gerät koppeln']);
   } finally {
     globalThis.window = oldWindow;
   }
@@ -961,19 +961,19 @@ test('a device that is not enrolled enrols inside the form and keeps the idea', 
     await settle();
     const form = findAll(container, (n) => (n.getAttribute('class') ?? '').includes('new-idea'))[0];
     assert.ok(form, 'the form is shown to a device that is not enrolled');
-    assert.ok(buttonNamed(form, 'Dieses Gerät anmelden') && buttonNamed(form, 'Dieses Gerät koppeln'), 'enrol and pair sit inside the form');
+    assert.ok(buttonNamed(form, 'Dieses Gerät registrieren') && buttonNamed(form, 'Dieses Gerät koppeln'), 'enrol and pair sit inside the form');
     assert.ok(buttonNamed(form, 'Mit dem Planer ausarbeiten').disabled, 'the planner choice waits for enrolment');
     const field = ideaField(container);
     field.value = 'Eine Idee vor der Anmeldung';
     for (const listener of field.listeners.input) listener({ target: field });
     enrolled = true;
-    await buttonNamed(form, 'Dieses Gerät anmelden').listeners.click[0]();
+    await buttonNamed(form, 'Dieses Gerät registrieren').listeners.click[0]();
     await settle();
     assert.ok(fake.calls.some((c) => c.method === 'POST' && c.path === '/api/v1/planner/owner/enrol'));
     assert.equal(ideaField(container).value, 'Eine Idee vor der Anmeldung', 'the idea is still in the field');
     assert.equal(buttonNamed(container, 'Mit dem Planer ausarbeiten').disabled, false, 'either choice is open now');
     assert.equal(buttonNamed(container, 'Direkt als Ticket anlegen').disabled, false);
-    assert.equal(buttonNamed(container, 'Dieses Gerät anmelden'), undefined);
+    assert.equal(buttonNamed(container, 'Dieses Gerät registrieren'), undefined);
   });
 });
 
