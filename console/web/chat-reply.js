@@ -208,7 +208,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       if (bytes >= REPLY_COUNTER_FROM) counter.removeAttribute('hidden'); else counter.setAttribute('hidden', '');
       if (draft) clearButton.removeAttribute('hidden'); else clearButton.setAttribute('hidden', '');
       // TASK-CPY-001: a courtesy only; the checks below still run on tap.
-      if (draft.trim() || attached.length) sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
+      // TASK-CS2-010: while a recording runs, Senden stays tappable: it stops and recognises.
+      if (draft.trim() || attached.length || capture?.state === 'recording') sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
       grow();
     };
     text.addEventListener('input', count);
@@ -222,7 +223,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       if (!status) { clear(voiceSlot); return; }
       // TASK-CVD-001: the microphone is offered directly; the server checks login, device, CSRF and origin.
       dictate = createDictateControl({ getDraft: () => text.value ?? '', post, status,
-        setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } });
+        setDraft: (value) => { text.value = value; count(); }, onState: () => count(), deps: { media: deps.media, confirm: deps.confirm } });
       capture = dictate.capture;
       clear(voiceSlot);
       voiceSlot.append(dictate.node);
@@ -258,6 +259,12 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
     }
     count();
     const submit = async () => {
+      // TASK-CS2-010 (D9): Senden during a dictation stops and recognises it; the words land in the
+      // field and nothing is sent from that tap, so the owner can look at them first.
+      if (dictate && dictate.capture.state !== 'idle') {
+        if (dictate.capture.state === 'recording') await dictate.capture.stop();
+        return;
+      }
       count();
       if (!draft.trim() && !attached.length) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
