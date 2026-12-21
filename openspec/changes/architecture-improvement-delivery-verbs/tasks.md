@@ -2,7 +2,7 @@
 
 ## 1. The send contract is pinned across both languages
 
-- [ ] TASK-AKJ-001 [standard] [security] [~40 loc: below the range, a fixture and two tests] One shared fixture holds today's chat-send limits, id shapes, command-prefix texts and image line; a Python test and a JavaScript test run it and give the same verdicts. No rule changes; see design Decision 1. Tests: small (fixture in Python; fixture in JavaScript). Check: `scripts/lib/console_chat_send_contract_test.py`, `console/test/chat-send-contract.test.js`, `console/test/chat-send.test.js`.
+- [x] TASK-AKJ-001 [standard] [security] [~40 loc: below the range, a fixture and two tests] One shared fixture holds today's chat-send limits, id shapes, command-prefix texts and image line; a Python test and a JavaScript test run it and give the same verdicts. No rule changes; see design Decision 1. Tests: small (fixture in Python; fixture in JavaScript). Check: `scripts/lib/console_chat_send_contract_test.py`, `console/test/chat-send-contract.test.js`, `console/test/chat-send.test.js`.
 
 ## 2. The retired dashboard refresher is gone
 
