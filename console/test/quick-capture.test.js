@@ -321,3 +321,20 @@ test('the sheet preselects the default target in its chip, and says so when ther
   await none.sheet.open();
   assert.match(textOf(none.sheet.node), /keine Laufzeit/);
 });
+
+// TASK-SNC-003: no draft outcomes; a ticket is one quiet link that hands the text to the Board form.
+test('"Stattdessen als Ticket" hands the text to the Board form and posts nothing', async () => {
+  const { takeForTicket } = await import('../web/new-idea.js');
+  const { sheet, calls, store } = sheetOf();
+  await sheet.open();
+  type(sheet, 'CSV-Export\nAlle Spalten.');
+  const link = find(sheet.node, (n) => hasClass(n, 'capture-as-ticket'));
+  assert.equal(textOf(link), 'Stattdessen als Ticket');
+  assert.equal(link.tag, 'a', 'a quiet link, not a button');
+  await tap(link);
+  assert.deepEqual(calls.runs, [], 'the link posts nothing');
+  assert.deepEqual(calls.went, ['#/board']);
+  assert.equal(sheet.node.hasAttribute('hidden'), true, 'the sheet closes');
+  assert.deepEqual(takeForTicket(store), { title: 'CSV-Export', description: 'CSV-Export\nAlle Spalten.' });
+  assert.doesNotMatch(textOf(sheet.node), /Idee merken|Mit Planer ausarbeiten|Nur fragen|Ticket anlegen/);
+});

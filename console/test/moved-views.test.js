@@ -317,3 +317,11 @@ test('`#/settings/capabilities` shows the unchanged capabilities and marks Mehr'
     assert.deepEqual(reads, [['/api/v1/capabilities', 'GET']], 'one GET read, nothing else');
   } finally { view.leave(); globalThis.fetch = oldFetch; }
 });
+
+// TASK-SNC-003: the Planer page keeps its own create button under a name that is not "Neuer Chat".
+test('the Planer create button is "Neuer Entwurf", not "Neuer Chat"', async () => {
+  const { message } = await import('../web/messages.js');
+  assert.equal(message('planner.newChat'), 'Neuer Entwurf');
+  assert.notEqual(message('planner.newChat'), message('capture.title'));
+  assert.doesNotMatch(message('planner.startNew'), /Neuer Chat/);
+});
