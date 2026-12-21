@@ -22,6 +22,26 @@ sys.modules[loader.name] = nogg
 loader.exec_module(nogg)
 
 
+class ModelTests(unittest.TestCase):
+    def test_show_uses_current_selection_even_when_table_fails(self):
+        with mock.patch.object(nogg, 'orchestrator_saved_state', return_value=(None, False)), \
+                mock.patch.object(nogg, 'orchestrator_live_session', return_value=None), \
+                mock.patch.object(nogg, 'load_model_selection', side_effect=RuntimeError('bad table\ndetail')):
+            doc = cli.orchestrator_model_document(nogg.WORKTREE_HOST)
+            self.assertEqual(doc, nogg.orchestrator_model_document())
+            self.assertEqual(doc['current'], 'default')
+            self.assertEqual(doc['rows_error'], 'bad table')
+            self.assertEqual([row['choice'] for row in doc['choices']], ['default'])
+            with redirect_stdout(io.StringIO()) as out:
+                nogg.orchestrator_model(as_json=True)
+            self.assertEqual(json.loads(out.getvalue()), doc)
+
+    def test_missing_model_module_names_file(self):
+        with mock.patch.dict(sys.modules, orchestrator_cli=None):
+            with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):
+                nogg.orchestrator_model()
+
+
 class StatusTests(unittest.TestCase):
     def test_failed_tmux_query_does_not_prove_absence(self):
         with mock.patch.object(nogg, '_systemctl') as ctl, \

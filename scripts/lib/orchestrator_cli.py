@@ -488,3 +488,78 @@ def orchestrator_status(host, as_json=False):
         print("  last log lines:")
         for ln in lp.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]:
             print(f"    {ln}")
+
+
+def orchestrator_model_rows(host, agent):
+    """Each tier's resolved row for `agent` (None for a tier without one)."""
+    table = host.load_model_selection()
+    overrides = host.CFG.get("tier_overrides", {})
+    errors = host.tier_overrides_errors(overrides) or host.tier_override_order_errors(table, overrides)
+    if errors:
+        raise RuntimeError("invalid .nogging/config.json tier_overrides:\n  " + "\n  ".join(errors)
+                           + "\nfix the project overrides; nothing was changed")
+    rows = {}
+    for tier in host.MODEL_SELECTION_TIERS:
+        try:
+            rows[tier] = host.model_selection_entry(table, agent, tier, overrides)
+        except RuntimeError:
+            rows[tier] = None
+    return rows
+
+
+def orchestrator_model_document(host):
+    """The current choice, its model and effort, and the allowed choices. Read-only."""
+    module = host.orchestrator_selection_module()
+    state, _saved = host.orchestrator_saved_state()
+    selection = module.saved_selection(state) or module.LEGACY
+    current = module.saved_tier(state) or module.DEFAULT_CHOICE
+    try:
+        rows, rows_error = orchestrator_model_rows(host, selection.agent), None
+    except RuntimeError as exc:
+        # The table or the overrides do not resolve: `default` stays choosable.
+        rows, rows_error = {}, str(exc).splitlines()[0][:300]
+    choices = module.model_choices(rows)
+    chosen = next((item for item in choices if item["choice"] == current), None)
+    live = host.orchestrator_live_session()
+    rec = live[1] if live else {}
+    model = (chosen or {}).get("model") or rec.get("requested_model")
+    effort = (chosen or {}).get("effort") or rec.get("reasoning_effort")
+    saved = (state or {}).get("selection") or {}
+    return {"schema_version": 1, "agent": selection.agent, "control": selection.control,
+            "current": current, "model": model, "effort": effort, "live": bool(live),
+            "changed_at": saved.get("changed_at"), "via": saved.get("via"), "choices": choices,
+            "rows_error": rows_error}
+
+
+def orchestrator_model(host, as_json=False, choice=None):
+    if choice is not None:
+        result = host.orchestrator_model_set(choice, "operator")
+        if as_json:
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return
+        shown = f"{result['to']}" + (f" ({result['model']}" + (f" · {result['effort']}" if result["effort"] else "")
+                                       + ")" if result["model"] else "")
+        if result.get("restart_error"):
+            print(f"WARN: the restart failed: {result['restart_error']}", file=sys.stderr)
+        print({"already": f"orchestrator model: already {shown}; nothing restarted",
+               "recorded": f"orchestrator model: recorded {shown}; it applies at the next start",
+               "recorded_not_running": f"orchestrator model: recorded {shown}, but the orchestrator is stopped; "
+                                       f"start it with ./scripts/nogg orchestrator run (or orchestrator start)",
+               "applied": f"orchestrator model: switched to {shown}; restarted into the same conversation"}
+              [result["outcome"]])
+        return
+    doc = orchestrator_model_document(host)
+    if as_json:
+        print(json.dumps(doc, indent=2, sort_keys=True))
+        return
+    print(f"orchestrator model ({doc['agent']}/{doc['control']}): {doc['current']}"
+          + (f" - {doc['model']}" if doc["model"] else "") + (f" · {doc['effort']}" if doc["effort"] else ""))
+    for item in doc["choices"]:
+        mark = "*" if item["choice"] == doc["current"] else " "
+        if item["tier"] is None:
+            print(f"  {mark} default   the runtime's own default")
+            continue
+        effort = f" effort={item['effort']}" if item["effort"] else ""
+        if item["effort_source"] == "project":
+            effort += " (project)"
+        print(f"  {mark} {item['choice']:<9} model={item['model']}{effort}")
