@@ -414,31 +414,29 @@ const consoleWith = (answer) => {
 };
 const buttonNamed = (node, label) => findAll(node, (n) => n.tag === 'button' && textOf(n) === label)[0];
 
-test('Freigeben posts exactly the displayed session and query, and Ablehnen posts {} only after its confirmation', async () => {
-  for (const [label, verb] of [['Freigeben', 'approve'], ['Ablehnen…', 'decline']]) {
-    const side = consoleWith(() => ({ status: 200, body: { decision: verb } }));
-    const asked = [];
-    let consent = false;
-    const panel = createApprovalPanel({ feed: createSearchFeed({ fetch: side.fetchFn, setInterval: () => 1, clearInterval: () => {} }),
-      confirm: (text) => { asked.push(text); return consent; } });
-    await panel.read();
-    if (verb === 'decline') {
+test('TASK-CS2-006: Freigeben posts the displayed session and query, and Ablehnen posts {} at once with no browser dialog', async () => {
+  const asked = [];
+  const saved = globalThis.confirm;
+  globalThis.confirm = (text) => { asked.push(text); return false; };
+  try {
+    for (const [label, verb] of [['Freigeben', 'approve'], ['Ablehnen', 'decline']]) {
+      const side = consoleWith(() => ({ status: 200, body: { decision: verb } }));
+      const panel = createApprovalPanel({ feed: createSearchFeed({ fetch: side.fetchFn, setInterval: () => 1, clearInterval: () => {} }) });
+      await panel.read();
       await buttonNamed(panel.node, label).listeners.click[0]();
-      assert.equal(side.posts.length, 0, 'a cancelled confirmation posts nothing');
-      assert.match(asked[0], /„pi extension api“/, 'the confirmation names the query');
-      consent = true;
+      assert.deepEqual(side.posts, [{ url: `/api/v1/planner/pi-search/${'b'.repeat(32)}/${verb}`, method: 'POST',
+        body: verb === 'approve' ? JSON.stringify({ session: 'sf-planner-pi-1', query: 'pi extension api' }) : '{}' }]);
     }
-    await buttonNamed(panel.node, label).listeners.click[0]();
-    assert.deepEqual(side.posts, [{ url: `/api/v1/planner/pi-search/${'b'.repeat(32)}/${verb}`, method: 'POST',
-      body: verb === 'approve' ? JSON.stringify({ session: 'sf-planner-pi-1', query: 'pi extension api' }) : '{}' }]);
-    if (verb === 'approve') assert.deepEqual(asked, [], 'Freigeben asks nothing more');
+  } finally {
+    globalThis.confirm = saved;
   }
+  assert.deepEqual(asked, [], 'no confirm call for either decision');
 });
 
 test('an owner_required refusal is shown and the request stays undecided', async () => {
   const side = consoleWith(() => ({ status: 403, body: { error: { code: 'owner_required', message: 'Only an enrolled owner device decides a search' } } }));
   const feed = createSearchFeed({ fetch: side.fetchFn, setInterval: () => 1, clearInterval: () => {} });
-  const panel = createApprovalPanel({ feed, confirm: () => true });
+  const panel = createApprovalPanel({ feed });
   await panel.read();
   await buttonNamed(panel.node, 'Freigeben').listeners.click[0]();
   assert.match(textOf(panel.node), /Nicht gesendet: Only an enrolled owner device decides a search/);
