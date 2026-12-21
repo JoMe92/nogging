@@ -102,8 +102,8 @@ function selectButton(name, selection) {
 }
 
 /**
- * One change as a compact row: name, state, its step and order facts, the select toggle, progress and
- * frontier; the summary, tickets and task list fold into "Details". With `selection` the row marks
+ * One change as a compact row: name, state, its step and order facts with "Plan lesen" and the one
+ * graph control, progress and frontier; the summary, tickets and task list fold into "Details". With `selection` the row marks
  * whether it is the change both views have selected, and links to it in the graph.
  * @param {{selected: string | null, onSelect: Function, facts?: Function} | null} [selection]
  */
@@ -117,7 +117,6 @@ export function changeSection(change, index, selection = null) {
   const facts = selection?.facts ? rowFactsText(selection.facts(name)) : '';
   const reader = planHref(name);
   const more = [
-    reader ? el('p', { class: 'roadmap-plan-link' }, el('a', { href: reader, class: 'plan-read-link' }, message('plan.read'))) : null,
     change.summary ? el('p', { class: 'roadmap-summary' }, plainText(change.summary, 400)) : null,
     linked.length
       ? el('p', { class: 'ticket-counts' }, message('roadmap.tickets'), linked.flatMap((id, i) => [i ? ', ' : null, el('a', { href: ticketHref(id) }, plainText(String(id), 80))]))
@@ -133,10 +132,10 @@ export function changeSection(change, index, selection = null) {
     el('h2', { id: heading, class: 'group-title' }, name,
       chip({ kind: 'status', value: change.state === 'done' ? 'closed' : 'open', text: changeState(change) }),
       picked ? chip({ kind: 'neutral', text: message('roadmap.selected') }) : null),
-    facts || selection ? el('p', { class: 'roadmap-row-facts' }, facts ? el('span', { class: 'roadmap-row-order' }, facts) : null,
-      selectButton(name, selection),
-      selection ? el('a', { class: 'roadmap-graph-link', href: '#/graph', 'data-change': name, 'aria-label': message('roadmap.showGraph'),
-        on: { click: () => selection.onSelect(name) } }, message('roadmap.showGraph')) : null) : null,
+    facts || selection || reader ? el('p', { class: 'roadmap-row-facts' }, facts ? el('span', { class: 'roadmap-row-order' }, facts) : null,
+      reader ? [facts ? ' ' : null, el('a', { href: reader, class: 'plan-read-link' }, message('plan.read'))] : null,
+      selection ? [' ', el('a', { class: 'roadmap-graph-link', href: '#/graph', 'data-change': name, 'aria-label': message('roadmap.showGraph'),
+        on: { click: () => selection.onSelect(name) } }, message('roadmap.showGraph'))] : null) : null,
     el('p', { class: 'roadmap-progress' },
       el('progress', { class: 'progress', max: Math.max(progress.total, 1), value: progress.done, 'aria-label': message('roadmap.tasksClosed', { count: progress.text }) }),
       el('span', { class: 'progress-text' }, message('roadmap.tasksClosed', { count: progress.text })),

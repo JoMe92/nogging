@@ -8,7 +8,6 @@
 // session page has a composer.
 import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
-import { errorState } from '../components.js';
 import { agentName, createWorkingLine, findSession, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
 import { openingReadCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
@@ -416,9 +415,7 @@ function renderConversation(container, name) {
     body.appendChild(dock);
     const above = (node) => body.insertBefore(node, dock);
     const dropPlaceholder = () => { if (body.contains(placeholder)) body.removeChild(placeholder); };
-    let errorCard = null;
     let starting = false;
-    const dropCard = () => { if (errorCard && body.contains(errorCard)) body.removeChild(errorCard); errorCard = null; };
     // TASK-HS3-007: a failed first read keeps the composer inactive with the state's reason; a
     // Planner's or Lead's offers the orchestrator fallback, which only prefills.
     const readFailed = (access) => {
@@ -450,7 +447,6 @@ function renderConversation(container, name) {
           if (closed) return;
           if (sessionStarting(result.code, findSession(listed, name))) {
             dropPlaceholder();
-            dropCard();
             say(message('chat.starting'), 'loading');
             show(chatStartingLine());
             if (!starting) { clear(dock); dock.append(strip.node, inactiveComposer({ reason: message('chat.starting') })); }
@@ -464,18 +460,13 @@ function renderConversation(container, name) {
           dropPlaceholder();
           say('');
           const access = failed(result, retryLoad);
+          // TASK-CS2-008: one notice; the server's text is its detail, no second card repeats it.
           readFailed(access);
-          if (access === 'unavailable') {
-            dropCard();
-            errorCard = errorState({ title: message('chat.unavailable'), text: result.error, hint: message('chat.hint') });
-            above(errorCard);
-          }
           return;
         }
         settled();
         starting = false;
         show(null);
-        dropCard();
         dropPlaceholder();
         identity = result.data.identity;
         switcher.setIdentity(identity);
@@ -582,7 +573,7 @@ function renderConversation(container, name) {
       }
     };
     /** Retry of a first read that failed: nothing was shown, so it starts over. */
-    const retryLoad = () => { if (closed) return; show(null); dropCard(); above(placeholder); say(message('chat.loading'), 'loading'); void load(); };
+    const retryLoad = () => { if (closed) return; show(null); above(placeholder); say(message('chat.loading'), 'loading'); void load(); };
     leaveChat?.();
     leaveChat = () => {
       closed = true;

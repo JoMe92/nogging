@@ -1,7 +1,8 @@
 // TASK-AKC-001: the Chat landing rules, moved from views/chat.js unchanged: from the recorded
 // sessions to the one thing the bare Chat address shows. It imports no view.
 import { el } from './dom.js';
-import { pageHeading } from './components.js';
+import { button, pageHeading } from './components.js';
+import { openQuickCapture } from './quick-capture.js';
 import { chatChoices, chatHref } from './chat.js';
 import { message } from './messages.js';
 import { loadGuide, localStore } from './onboarding.js';
@@ -37,7 +38,14 @@ export function renderLanding(container, { toLogin, notice, pending = tabChatSta
       };
       const insecure = notice;
       if (insecure) container.append(insecure);
-      fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => {
+      // TASK-CS2-008: the landing replaces its address, so Back from the conversation leaves the chat.
+      const open = (session) => {
+        const to = chatPageHash(session);
+        if (typeof window.location.replace === 'function') window.location.replace(to); else window.location.hash = to;
+      };
+      let action = null;
+      const offer = (node) => { if (action) container.removeChild(action); action = node; if (node) container.appendChild(node); };
+      const read = () => fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } }).then((response) => {
         if (response.status === 401) return 'login';
         return response.ok ? response.json() : null;
       })
@@ -50,11 +58,11 @@ export function renderLanding(container, { toLogin, notice, pending = tabChatSta
           for (const session of candidates) {
             try {
               const response = await fetch(chatReadPath(session.name), { headers: { Accept: 'application/json' } });
-              if (response.ok && !closed) { window.location.hash = chatPageHash(session.name); return; }
+              if (response.ok && !closed) { open(session.name); return; }
               if (response.status === 401 && !closed) { loginRequired(); return; }
               // TASK-HS3-003: a young open session without its transcript yet opens and waits there.
               const code = response.ok ? null : (await response.json().catch(() => null))?.error?.code;
-              if (sessionStarting(code, session) && !closed) { window.location.hash = chatPageHash(session.name); return; }
+              if (sessionStarting(code, session) && !closed) { open(session.name); return; }
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
@@ -75,11 +83,19 @@ export function renderLanding(container, { toLogin, notice, pending = tabChatSta
               return;
             }
             status.textContent = message('chat.none');
+            offer(button({ label: message('chat.newChat'), variant: 'primary', class: 'chat-landing-new', on: { click: () => openQuickCapture() } }));
             addGuide(container, () => closed);
           }
         }).catch(() => {
-          if (!closed) status.textContent = message('chat.noneError');
+          if (closed) return;
+          status.textContent = message('chat.noneError');
+          offer(button({ label: message('chat.retry'), class: 'chat-landing-retry', on: { click: () => {
+            offer(null);
+            status.textContent = message('chat.finding');
+            read();
+          } } }));
         });
+      read();
       return () => { closed = true; };
 }
 

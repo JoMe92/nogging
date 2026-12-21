@@ -19,7 +19,7 @@ import { reworkHandler, reworkMessage } from '../server/actions/rework.js';
 import { confirmationText } from '../web/actions.js';
 import { readyUnheld, releaseOffer } from '../web/ticket-release.js';
 import {
-  DESTINATIONS, canSendBack, chainProgress, createSendBackKeys, pendingRework, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
+  DESTINATIONS, canSendBack, chainProgress, createSendBackKeys, pendingRework, rejectNow, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
   sendBackConfirmation, sendBackLines, sendBackOffer, sendBackProgress,
 } from '../web/ticket-sendback.js';
 
@@ -164,7 +164,7 @@ test('A refused reject sends nothing back', async () => {
   const ended = await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', key: KEY, confirmation }, deps, run);
   assert.deepEqual(seen.filter((s) => !Array.isArray(s)).map((r) => r.name), ['ticket.reject'], 'no ticket.rework is posted');
   assert.equal(ended.sendBack, null);
-  assert.equal(chainProgress(ended), 'Abgelehnt: no.');
+  assert.equal(chainProgress(ended), 'Kein Urteil festgehalten: Nogging hat es abgelehnt. Das Ticket wird neu gelesen.');
 });
 
 test('a done reject posts the chosen send-back after it, once confirmed', async () => {
@@ -180,7 +180,7 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
     { name: 'ticket.rework', ticket: 'SPEC-ab12', key: null, confirm: false }]);
   assert.deepEqual(progress, [['reject', 'running'], ['sendBack', 'running']]);
   assert.equal(chainProgress(ended),
-    'Fertig: rejected. Zurückgeschickt: sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw.');
+    'Abgelehnt: Deine Notiz steht im Ticket. Zurückgeschickt.');
   // To the planner the send-back is `ticket.plan`; "decide later" posts only the reject.
   const planner = chainDeps({ 'ticket.reject': { state: 'done' }, 'ticket.plan': { state: 'done' } });
   await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'planner', confirmation }, planner.deps, planner.run);
@@ -197,8 +197,8 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
 test('the send-back progress lines', () => {
   assert.match(sendBackProgress({ state: 'running' }), /^Das Ergebnis wird zurückgeschickt/);
   assert.equal(sendBackProgress({ state: 'refused', code: 'lead_cap_reached', message: '2 Leads already run' }),
-    'Kein Lead gestartet: 2 Leads already run.');
-  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Nicht zurückgeschickt: held.');
+    'Kein Lead gestartet: die Lead-Obergrenze ist erreicht.');
+  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Nicht zurückgeschickt: Nogging hat es abgelehnt.');
 });
 
 test('the reject form asks no destination: a note and one button, the reject posted alone', () => {
@@ -396,5 +396,45 @@ test('the send-back confirmation asks in German on a German page and in English 
       confirmation: { title: 'Send back', lines: ['T-1'], locale } }, deps, async () => assert.fail('nothing is sent'));
     assert.deepEqual(result, { reject: { state: 'cancelled' }, sendBack: null });
     assert.equal(asked[0], `Send back\n\nT-1\n\n${ask}`);
+  }
+});
+
+// TASK-CS2-001: the ticket page's reject asks no browser dialog; the send-backs and accept still ask.
+test('the page reject posts one ticket.reject with the note and no confirm call', async () => {
+  const { seen, run } = chainDeps({ 'ticket.reject': { state: 'done' } });
+  const deps = { confirm: () => { throw new Error('no confirm expected'); } };
+  const progress = [];
+  const ended = await rejectNow({ ticket: 'SPEC-ab12', fields: { note: 'Wrong colour' }, key: KEY }, deps, run, (a) => progress.push(a.state));
+  assert.deepEqual(seen, [{ name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'Wrong colour' }, key: KEY, confirm: false }]);
+  assert.deepEqual(ended, { state: 'done' });
+  assert.deepEqual(progress, ['running']);
+});
+
+test('the same reject note reuses its idempotency key; an empty note posts nothing', async () => {
+  const { createKeys } = await import('../web/ticket-create.js');
+  let n = 0;
+  const keys = createKeys(() => `k${++n}`);
+  assert.equal(keys.keyFor({ note: 'x' }), keys.keyFor({ note: 'x' }), 'an unchanged note keeps its key');
+  assert.notEqual(keys.keyFor({ note: 'y' }), 'k1');
+  const pressed = [];
+  const section = reviewSection(ticket('review'), { onReject: (note) => pressed.push(note) });
+  const [reject] = find(section, (node) => node.tag === 'button' && node.attrs['data-action'] === 'ticket.reject');
+  assert.equal(reject.disabled, true, 'an empty note disables the button');
+  reject.fire('click', {});
+  assert.deepEqual(pressed, [], 'nothing is posted');
+});
+
+test('a send-back still asks and posts nothing before the answer', async () => {
+  for (const destination of ['planner', 'leads']) {
+    const { seen, run, deps } = chainDeps({}, false);
+    const asked = sendBackConfirmation(destination, ticket('rejected'), board(), routing);
+    const { runAction } = await import('../web/actions.js');
+    const posted = [];
+    const ended = await runAction({ name: asked.name, ticket: 'SPEC-ab12', key: KEY, title: asked.title, lines: asked.lines },
+      { ...deps, post: async (...a) => { posted.push(a); return {}; }, fetch: async (...a) => { posted.push(a); return {}; } });
+    assert.equal(ended.state, 'cancelled', destination);
+    assert.equal(seen.filter(Array.isArray).length, 1, 'one confirmation');
+    assert.deepEqual(posted, [], 'nothing posted');
+    void run;
   }
 });

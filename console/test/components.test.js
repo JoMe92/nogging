@@ -224,3 +224,23 @@ test('A toolbar groups the controls under one label, and a status row lists the 
   assert.ok(!hasClass(row, 'ds-status-row-stale'));
   assert.ok(hasClass(statusRow(['x'], { stale: true }), 'ds-status-row-stale'));
 });
+
+test('A refused login shows the way to the login, the command only in the detail (TASK-CS2-014)', async () => {
+  const { readFailedState, LOGIN_COMMAND } = await import('../web/components.js');
+  let retried = 0;
+  const login = readFailedState({ title: 'X', text: 'Die Console versucht es gleich erneut.', hint: 'nogg api attention', loggedOut: true, onRetry: () => { retried += 1; } });
+  const link = find(login, (n) => n.tag === 'a');
+  assert.equal(textOf(link), 'Zur Anmeldung');
+  assert.equal(link.getAttribute('href'), '#/login');
+  assert.equal(find(login, (n) => n.tag === 'button'), null, 'no retry button after a 401');
+  assert.doesNotMatch(textOf(login), /erneut/i, 'no retry promise');
+  const detail = find(login, (n) => n.tag === 'details');
+  assert.equal(textOf(find(detail, (n) => n.tag === 'code')), LOGIN_COMMAND);
+  detail.children = [];
+  assert.doesNotMatch(textOf(login), /nogg/, 'no command outside the detail');
+  const other = readFailedState({ title: 'X', text: 'Fehler', hint: 'nogg api attention', onRetry: () => { retried += 1; } });
+  const retry = find(other, (n) => n.tag === 'button');
+  assert.equal(textOf(retry), 'Erneut versuchen');
+  retry.listeners.click.forEach((fn) => fn());
+  assert.equal(retried, 1, 'any other failure retries');
+});

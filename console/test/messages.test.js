@@ -341,3 +341,49 @@ test('the not-found link reads Zum Chat', async () => {
   const app = readFileSync(join(CONSOLE_DIR, 'web', 'app.js'), 'utf8');
   assert.match(app, /el\('a', \{ href: '#\/' \}, message\('error\.backChat'\)\)/, 'the not-found page links to #/ with that text');
 });
+
+test('TASK-CS2-005: every action outcome line and the ticket page fallbacks exist in German and English', async () => {
+  const { CATALOGS } = await import('../web/messages.js');
+  const keys = ['ticket.noTitle', 'ticket.leadHolds', 'outcome.accept.done', 'outcome.reject.done', 'outcome.move.refused',
+    'outcome.move.failed', 'outcome.move.error'];
+  for (const kind of ['review', 'sendBack', 'release', 'plan', 'create']) {
+    for (const state of ['done', 'refused', 'failed', 'error']) keys.push(`outcome.${kind}.${state}`);
+  }
+  for (const key of keys) {
+    assert.ok(Object.hasOwn(CATALOGS.en, key), `English fallback ${key}`);
+    assert.ok(Object.hasOwn(CATALOGS.de, key), `German ${key}`);
+  }
+  assert.equal(message('ticket.noTitle'), '(ohne Titel)');
+  const de = Object.values(CATALOGS.de).join('\n');
+  assert.doesNotMatch(de, /--full-access|Beads ohne Lead|„accepted“/);
+});
+
+test('TASK-CS2-005: the ticket page and the Board hold no hardcoded English fallback', () => {
+  for (const file of ['views/ticket.js', 'views/board.js']) {
+    const source = readFileSync(join(CONSOLE_DIR, 'web', file), 'utf8');
+    assert.doesNotMatch(source, /'\(no title\)'|', a Lead holds it'/, file);
+  }
+});
+
+test('The error way-out and the fallbacks are German and name no command (TASK-CS2-014)', () => {
+  assert.equal(message('agents.unknownDirectory'), '(Verzeichnis unbekannt)');
+  assert.equal(message('delivery.noTicket'), 'keins');
+  for (const key of ['state.loginTitle', 'state.loginText']) {
+    assert.doesNotMatch(message(key), /nogg|erneut/i, key);
+  }
+});
+
+test('TASK-CS2-016: enrolling a device is "registrieren" everywhere and "Anmelden" means only the login', async () => {
+  const { CATALOGS } = await import('../web/messages.js');
+  // Ticket enrolment for automatic starts (automation.*, tkrel.*) is a different act and keeps its own word.
+  const device = Object.keys(CATALOGS.en).filter((key) => /enrol/i.test(CATALOGS.en[key]) && !/^(automation|tkrel)\./.test(key));
+  assert.ok(device.length > 10);
+  for (const key of device) {
+    if (!/log(ged)?[- ]in/i.test(CATALOGS.en[key])) assert.doesNotMatch(CATALOGS.de[key], /anmeld|angemeldet|Anmeldung/i, key);
+    assert.match(CATALOGS.de[key], /registr/i, key);
+  }
+  for (const table of ['en', 'de']) {
+    assert.match(CATALOGS[table]['planner.pairHint'], table === 'de' ? /Geräte/ : /Devices/, 'the hint names the page with the button');
+    assert.doesNotMatch(CATALOGS[table]['planner.pairHint'], /Plan/);
+  }
+});

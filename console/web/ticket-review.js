@@ -4,6 +4,7 @@
 // as text, and how an action's progress reads. No DOM here; the view puts every string in as text.
 import { plainText } from './ticket-format.js';
 import { message as t } from './messages.js';
+import { outcomeLine } from './ticket-plan.js';
 import { hasControl, hasFormat } from './hidden-chars.js';
 import { BEAD_ID as ID } from './bead-id.js';
 
@@ -113,16 +114,16 @@ export function rejectFields(note) {
   return { note: String(note ?? '') };
 }
 
-/** The status line of a running or ended accept or reject. */
-export function reviewProgress(action) {
+/**
+ * The status line of a running or ended accept or reject; `name` is the action
+ * (`ticket.accept` or `ticket.reject`), so a done verdict says which one was recorded.
+ */
+export function reviewProgress(action, name = '') {
   const a = action && typeof action === 'object' ? action : {};
-  const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
-  switch (a.state) {
-    case 'running': return t('tkrev.running');
-    case 'done': return message ? t('tkrel.doneWith', { message }) : t('tkrel.done');
-    case 'refused': return t('tkrel.refused', { message: message || a.code || t('tkrev.refusedReason') });
-    case 'failed': return t('tkrel.failed', { message: message || a.code || t('tkrel.failedReason') });
-    case 'error': return t('tkrel.error', { message: message || a.code || t('tkrel.errorReason') });
-    default: return '';
+  if (a.state === 'running') return t('tkrev.running');
+  if (a.state === 'done') {
+    if (name === 'ticket.accept') return t('outcome.accept.done');
+    if (name === 'ticket.reject') return t('outcome.reject.done');
   }
+  return outcomeLine('review', a);
 }

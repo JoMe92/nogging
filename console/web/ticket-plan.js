@@ -103,16 +103,23 @@ export function planConfirmation(ticket, board, routing) {
 /** The status line of a running or ended plan action, from runAction's answer. */
 export function planProgress(action) {
   const a = asObject(action);
-  const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
-  switch (a.state) {
-    case 'cancelled': return '';
-    case 'running': return t('tkplan.running');
-    case 'done': return message ? t('tkrel.doneWith', { message }) : t('tkrel.done');
-    case 'refused': return t('tkrel.refused', { message: message || a.code || t('tkrel.refusedReason') });
-    case 'failed': return t('tkrel.failed', { message: message || a.code || t('tkrel.failedReason') });
-    case 'error': return t('tkrel.error', { message: message || a.code || t('tkrel.errorReason') });
-    default: return '';
-  }
+  if (a.state === 'cancelled') return '';
+  if (a.state === 'running') return t('tkplan.running');
+  // The Console's own German sentence per state; the server's English sentence stays in its log.
+  return outcomeLine('plan', a);
+}
+
+const OUTCOME_STATES = new Set(['done', 'refused', 'failed', 'error']);
+
+/**
+ * The Console's own German line for an ended action of `kind` (`outcome.<kind>.<state>`), chosen
+ * by its state alone: the server's English sentence is never shown. A dropped connection keeps
+ * the Console's own network line.
+ */
+export function outcomeLine(kind, action) {
+  const a = asObject(action);
+  if (a.state === 'error' && a.code === 'network') return t('action.network');
+  return OUTCOME_STATES.has(a.state) ? t(`outcome.${kind}.${a.state}`) : '';
 }
 
 /**

@@ -56,7 +56,7 @@ test('root Chat shows a safe empty selection when no recorded orchestrator conve
     view.render(container, { default: '1' });
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(textOf(container), /Kein aufgezeichnetes Gespräch verfügbar/);
-    assert.match(textOf(container), /startet keine Sitzung/);
+    assert.doesNotMatch(textOf(container), /startet keine Sitzung/, 'TASK-CS2-008: the landing no longer says so');
     assert.equal(calls[0], '/api/v1/sessions');
     assert.deepEqual(calls.slice(1).sort(), ['/api/v1/planner/drafts', '/api/v1/tickets'],
       'empty selection only reads what the guide needs: it does not call chat or start an agent');
@@ -104,7 +104,7 @@ test('root Chat reports a session-list failure without probing guessed conversat
     view.render(container, { default: '1' });
     await new Promise((resolve) => setImmediate(resolve));
     assert.match(textOf(container), /Sitzungsliste konnte nicht gelesen werden/);
-    assert.match(textOf(container), /startet keine Sitzung/);
+    assert.doesNotMatch(textOf(container), /startet keine Sitzung/, 'TASK-CS2-008: the landing no longer says so');
     assert.deepEqual(calls, ['/api/v1/sessions']);
   } finally {
     view.leave();
@@ -633,7 +633,7 @@ test('TASK-CCU-009: access and read states stay distinct, each with its own safe
     assert.equal(buttons.length, chatRetryable(state) ? 1 : 0, `${state}: Retry only where safe`);
     if (buttons.length) { buttons[0].listeners.click[0](); assert.equal(retried, 1); }
     const links = findAll(node, (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
-    assert.deepEqual(links, state === 'login' ? ['#/login'] : state === 'enroll' ? ['#/devices'] : []);
+    assert.deepEqual(links, state === 'login' ? ['#/login'] : state === 'enroll' ? ['#/devices'] : state === 'none' ? ['#/chat'] : []);
   }
 });
 
@@ -1128,7 +1128,8 @@ test('TASK-CCU-004: Load older pages back through a multi-page transcript to its
     loadPage: async (before) => { requested.push(before); return source.page(before); } });
   panel.apply(source.snapshot());
   assert.equal(panel.messages.length, 100);
-  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 1);
+  // TASK-CS2-009: the button shows only after a failed automatic load; loadOlder still reads a page.
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0);
   while (panel.older !== null) assert.equal(await panel.loadOlder(), true);
   assert.deepEqual(panel.messages.map((m) => m.text), source.all.map((m) => m.text));
   assert.equal(requested.length, 3);
@@ -2195,7 +2196,8 @@ test('TASK-AIG-001: a poll with nothing new keeps the list; new messages and a m
 });
 
 test('TASK-AIG-001: Retry clears the failed read card, failures show one card, busy waits quietly', async () => {
-  const cards = (run) => findAll(run.container, hasCls('ds-state-error')).length;
+  // TASK-CS2-008: the one card of a failed first read is its state notice.
+  const cards = (run) => run.states().length;
   const statusText = (run) => textOf(findAll(run.container, hasCls('chat-status'))[0]);
   let n = 0;
   const run = await renderChat('nogg-orchestrator-x', (path) => {
@@ -2544,7 +2546,8 @@ test('TASK-CPY-002: a programmatic scroll above the end never unpins; the next m
     const scrolls = [];
     panel.pane.scrollTo = (value) => { scrolls.push(value); panel.pane.scrollTop = value.top; };
     panel.apply({ messages: cpxMessages(11, 11), cursor: 11 });
-    assert.deepEqual(scrolls, [{ top: panel.pane.scrollHeight - 400, behavior: 'smooth' }]);
+    // TASK-CS2-009: a wide pane reads the seen message at once, so its unread marker row goes after the follow.
+    assert.deepEqual(scrolls.map((s) => s.behavior), ['smooth']);
     assert.ok(chatAtBottom(panel.pane));
   } finally { restore(); }
 });
@@ -2921,7 +2924,7 @@ test('TASK-CPY-001: the icon is disabled while blank, Enter sends nothing, and t
   assert.ok(send().hasAttribute('disabled'), 'blank: disabled');
   type('Zeile 1');
   assert.ok(!send().hasAttribute('disabled'), 'text: enabled');
-  assert.equal((field().listeners.keydown ?? []).length, 0, 'no key handler: Enter adds a new line');
+  for (const l of field().listeners.keydown ?? []) l({ key: 'Enter', preventDefault() { throw new Error('Enter is a new line'); } });
   type('Zeile 1\nZeile 2');
   assert.equal(posts.length, 0, 'typing sends nothing');
   assert.equal(send().getAttribute('aria-describedby'), 'chat-reply-reason', 'recipient and reason describe the icon');
@@ -3464,7 +3467,8 @@ test('TASK-CX4-002: the first message shows folded above Load older while older 
   panel.apply(source.snapshot());
   const items = panel.pane.children[0].children;
   assert.ok(items[0].className.includes('chat-first-message'), 'the first row comes first');
-  assert.ok(items[1].className.includes('chat-history-older'), 'then the load-older control');
+  // TASK-CS2-009: no load-older control before a failed automatic load.
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'no load-older control yet');
   const row = items[0];
   assert.equal(row.getAttribute('data-message-cursor'), null, 'no message cursor: never unread, never seen');
   assert.equal(textOf(findAll(row, hasCls('chat-message-sender'))[0]), 'Claude');
@@ -5441,4 +5445,130 @@ test('TASK-SNC-005: a start of another tab is not shown', async () => {
   await switcher.ready;
   assert.ok(!sheetEntries(switcher.node).chats.some(([href]) => href === ''));
   assert.doesNotMatch(textOf(switcher.node), /Nur hier/);
+});
+
+// --- TASK-CS2-008: a failed first read shows one notice; a missing transcript links back to the list --
+test('TASK-CS2-008: a failed first read shows one notice, and a missing transcript offers the way back', async () => {
+  const broken = await renderChat('nogg-orchestrator-x', () => chatError(500, 'internal'));
+  try {
+    await broken.settle();
+    assert.deepEqual(broken.states(), ['unavailable']);
+    assert.equal(textOf(broken.container).split(message('chat.unavailable')).length - 1, 2, 'the notice title and the composer reason, no second card');
+    assert.equal(findAll(broken.container, (n) => n.attributes?.href === '#/chat' && hasCls('chat-state-list')(n)).length, 0);
+  } finally { broken.restore(); }
+  const missing = await renderChat('nogg-orchestrator-x', () => chatError(404, 'unknown_session'));
+  try {
+    await missing.settle();
+    assert.deepEqual(missing.states(), ['none']);
+    const back = findAll(missing.container, hasCls('chat-state-list'));
+    assert.equal(back.length, 1, 'one way back to the list');
+    assert.equal(back[0].getAttribute?.('href') ?? back[0].attributes?.href, '#/chat');
+    assert.doesNotMatch(textOf(missing.container), /startet keine Sitzung/);
+  } finally { missing.restore(); }
+});
+
+test('TASK-CS2-009: a wide pane marks the newest seen message read with no tap', () => {
+  const reads = [];
+  const panel = createChatPanel({ identity: chatIdentity, readCursor: 2, isPhone: () => false, onRead: (c) => reads.push(c) });
+  const restore = cpxLayout(panel);
+  try {
+    panel.apply({ identity: chatIdentity, first: ccl(1, 'm1'), latest: ccl(3, 'm3'), messages: cpxMessages(1, 3), cursor: 3, floor: 1, truncated: false });
+    cpxScroll(panel, panel.pane.scrollTop);
+    assert.equal(panel.cursor, 3, 'the newest message is read once seen');
+    assert.equal(reads.at(-1), 3, 'reported read without a tap');
+  } finally { restore(); }
+});
+
+test('TASK-CS2-009: Ctrl or Cmd plus Enter sends once with the Senden body and key; Enter alone sends nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const press = (flow, event) => {
+    const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+    for (const l of field.listeners.keydown ?? []) l({ preventDefault() {}, ...event });
+  };
+  const typed = (flow, value) => {
+    const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+    field.value = value;
+    for (const l of field.listeners.input ?? []) l({});
+  };
+  const viaKey = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...viaKey.deps, hoverPointer: () => true } });
+  typed(flow, 'Hallo');
+  press(flow, { key: 'Enter' });
+  press(flow, { key: 'Enter', shiftKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(viaKey.posts.length, 0, 'Enter is a new line');
+  press(flow, { key: 'Enter', ctrlKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(viaKey.posts.length, 1, 'one send');
+  const viaTap = ccu6Deps();
+  const tap = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...viaTap.deps, hoverPointer: () => true } });
+  typed(tap, 'Hallo');
+  await click(findAll(tap.node, hasCls('chat-reply-send'))[0]);
+  assert.deepEqual(viaKey.posts, viaTap.posts, 'same body and key as Senden');
+  const mac = ccu6Deps();
+  const cmd = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...mac.deps, hoverPointer: () => true } });
+  typed(cmd, 'Hallo');
+  press(cmd, { key: 'Enter', metaKey: true });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(mac.posts.length, 1, 'Cmd+Enter sends too');
+});
+
+test('TASK-CS2-009: without a hover pointer Ctrl+Enter sends nothing', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const { posts, deps } = ccu6Deps();
+  const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'codex', conversation: 'c' }, deps: { ...deps, hoverPointer: () => false } });
+  const field = findAll(flow.node, (n) => n.tag === 'textarea')[0];
+  field.value = 'Hallo';
+  for (const l of field.listeners.input ?? []) l({});
+  for (const l of field.listeners.keydown ?? []) l({ key: 'Enter', ctrlKey: true, preventDefault() {} });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(posts.length, 0);
+});
+
+test('TASK-CS2-009: "Ältere Nachrichten laden" shows only after a failed automatic load', async () => {
+  const source = fakeTranscript(150);
+  let fail = true;
+  const panel = createChatPanel({ identity: source.identity, readCursor: null,
+    loadPage: async (before) => { if (fail) throw new Error('offline'); return source.page(before); } });
+  panel.apply(source.snapshot());
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'none before a failure');
+  readerScroll(panel.pane, 500);
+  readerScroll(panel.pane, 0);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 1, 'the button after a failed automatic load');
+  fail = false;
+  assert.equal(await panel.loadOlder(), true);
+  assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'gone again after a good read');
+});
+
+// TASK-CS2-010 (D9): a dictation is never lost.
+test('TASK-CS2-010: Senden during a recording puts the words in the field and posts nothing; a refusal keeps the draft', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const media = { async start() { return { async stop() { return new Int16Array([1, 2]); }, cancel() {} }; } };
+  const run = async (answer, typed) => {
+    const posts = [];
+    const deps = { confirm: () => true, randomUUID: () => 'x', media, fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      if (path === '/api/v1/planner/chat-voice/status') return { status: 200, json: async () => ({ local: { available: true }, cloud: { available: false } }) };
+      posts.push(path);
+      return { status: answer[0], json: async () => answer[1] };
+    } };
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const field = () => findAll(flow.node, hasCls('chat-reply-text'))[0];
+    field().value = typed;
+    for (const l of field().listeners.input ?? []) l({});
+    await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+    const send = findAll(flow.node, hasCls('chat-reply-send'))[0];
+    assert.equal(send.getAttribute('disabled'), null, 'Senden is tappable while recording, even with an empty field');
+    await click(send);
+    return { flow, posts, draft: () => field().value };
+  };
+  const ok = await run([200, { text: 'gesprochen' }], '');
+  assert.equal(ok.draft(), 'gesprochen', 'the words are in the field');
+  assert.deepEqual(ok.posts, ['/api/v1/planner/chat-voice/dictate'], 'nothing is sent from that tap');
+  assert.equal(findAll(ok.flow.node, hasCls('chat-voice-start')).length, 1, 'the recording has stopped');
+  const refused = await run([422, { error: { code: 'nothing_recognized' } }], 'Entwurf');
+  assert.equal(refused.draft(), 'Entwurf', 'a refused recognition keeps the draft');
+  assert.deepEqual(refused.posts, ['/api/v1/planner/chat-voice/dictate'], 'and sends nothing');
 });

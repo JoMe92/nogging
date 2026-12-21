@@ -30,8 +30,9 @@ globalThis.document = {
 
 const { releaseSection } = await import('../web/views/ticket.js');
 const { setBusy } = await import('../web/components.js');
-const { BACKLOG_TEXT, COMPARISON_LIMIT, missingPrerequisites, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer,
+const { COMPARISON_LIMIT, missingPrerequisites, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer,
   releaseProgress, scopeChoices } = await import('../web/ticket-release.js');
+const releaseMod = await import('../web/ticket-release.js');
 const { BODY_RULES, parseActionBody } = await import('../server/actions.js');
 const { applyChange, fromSnapshot } = await import('../web/live-state.js');
 const { releaseHandler, releaseMessage } = await import('../server/actions/release.js');
@@ -128,6 +129,8 @@ test('The release dialog shows the cap', () => {
   assert.equal(full.starting, 0);
   assert.match(full.lines.join('\n'), /Starten: 0 Leads; warten: 6 Beads/);
   assert.match(full.lines.join('\n'), /VOLLZUGRIFF/);
+  // TASK-CS2-005: the same facts in plain words, without the flag or "Beads ohne Lead".
+  assert.doesNotMatch(full.lines.join('\n'), /--full-access|Beads ohne Lead/);
   assert.match(full.lines.join('\n'), /Routing-Reihenfolge für lead: nicht bekannt/);
   // After a release, a newer plan on develop is named before it is released.
   const moved = { ...ticket('in-work', six, { at: '2026-12-10T09:00:00Z', plan_commit: 'd'.repeat(40) }) };
@@ -159,11 +162,11 @@ test('the progress line and the result name what started and what waits', () => 
   assert.equal(releaseProgress({ state: 'refused', code: 'plan_changed', message: 'the plan changed' }),
     'Nichts wurde freigegeben oder gestartet: der Plan-Commit hat sich geändert, nachdem diese Bestätigung gelesen wurde (ein Aufgaben-Häkchen genügt). '
     + 'Das Ticket wird neu gelesen: prüfe den neuen Plan-Commit und bestätige noch einmal.');
-  assert.equal(releaseProgress({ state: 'refused', code: 'no_beads', message: 'no Beads' }), 'Abgelehnt: no Beads.');
+  assert.equal(releaseProgress({ state: 'refused', code: 'no_beads', message: 'no Beads' }), 'Nichts wurde freigegeben: Nogging hat es abgelehnt.');
   assert.equal(releaseProgress({ state: 'cancelled' }), '');
   assert.equal(releaseProgress({ state: 'refused', code: 'lead_cap_reached',
     message: 'the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait' }),
-  'Kein Lead gestartet: the plan is released, but 5 Leads already run in this checkout (console.max_leads is 5), so no Lead was started; 2 ready Beads wait.');
+  'Kein Lead gestartet: die Lead-Grenze ist erreicht.');
   assert.match(releaseMessage({ launched: [], skipped: [{ bead: 'SPEC-zz01', reason: 'not_mapped' }] }), /SPEC-zz01 \(it carries the change label but is no task of the plan\)/);
   assert.equal(releaseMessage({ release: { recorded: true }, launched: [{ bead: 'SPEC-e001', session: 'lead-1', kickoff: 'sent' }],
     skipped: [{ bead: 'SPEC-e002', reason: 'no_room' }, { bead: 'SPEC-e003', reason: 'held' }] }),
@@ -190,12 +193,12 @@ test('release plan shows busy then success', () => {
   setBusy(button, false);
   assert.equal(button.textContent, 'Release plan');
   assert.equal(releaseProgress({ state: 'done', message: 'released the plan; started Lead lead-a' }),
-    'Fertig: released the plan; started Lead lead-a.');
+    'Freigegeben: Die Leads starten.');
 });
 
 test('release plan shows failure without showing the plan as released', () => {
   const status = releaseProgress({ state: 'failed', message: 'release transaction failed' });
-  assert.equal(status, 'Fehlgeschlagen: release transaction failed.');
+  assert.equal(status, 'Nichts wurde freigegeben: Die Aktion ist fehlgeschlagen.');
   assert.doesNotMatch(status, /^(?:Fertig: )?released the plan/);
 });
 
@@ -425,7 +428,7 @@ test('the capacity bounds the likely starts of a scope', () => {
   assert.equal(dialog.starting, 2);
   assert.equal(dialog.waiting, 1);
   assert.match(dialog.lines.join('\n'), /Startet wahrscheinlich jetzt: SPEC-e001, SPEC-e002\./);
-  assert.match(dialog.lines.join('\n'), /Bereite Beads ohne Lead: 3 \(SPEC-e001, SPEC-e002, SPEC-e003\)\./, 'SPEC-e004 is outside the scope');
+  assert.match(dialog.lines.join('\n'), /Aufgaben, die bereit sind und an denen noch kein Lead arbeitet: 3 \(SPEC-e001, SPEC-e002, SPEC-e003\)\./, 'SPEC-e004 is outside the scope');
 });
 
 test('non-task Beads never enter a scope and an approved scope is preselected only for its plan commit', () => {
@@ -445,14 +448,17 @@ test('non-task Beads never enter a scope and an approved scope is preselected on
   assert.deepEqual(scopeChoices(missing).map((c) => c.selectable), [false]);
 });
 
-test('the release section offers the scope and a separate Keep in backlog choice', () => {
+test('the release section offers the scope and one action, with no Keep in backlog control', () => {
   const t = previewed([bead(1), bead(2, { status: 'closed', ready: false })]);
   const section = releaseSection(t, { selected: new Set(['TASK-BF-001']) });
   const boxes = [];
   walk(section, (n) => { if (n.tag === 'input' && n.attrs['data-scope-task']) boxes.push(n); });
   assert.deepEqual(boxes.map((n) => n.attrs['data-scope-task']), ['TASK-BF-001', 'TASK-BF-002']);
-  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Plan freigeben', 'Im Rückstand behalten']);
-  assert.match(BACKLOG_TEXT, /nichts wurde freigegeben und kein Lead gestartet/);
+  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Plan freigeben']);
+  const keep = [];
+  walk(section, (n) => { if (n.attrs && 'data-keep' in n.attrs) keep.push(n); });
+  assert.equal(keep.length, 0, 'no keep control in the release section');
+  assert.equal(releaseMod.BACKLOG_TEXT, undefined, 'the status line of a withheld release is gone');
 });
 
 test('the action body takes the scope with its bounds', () => {
@@ -484,8 +490,9 @@ test('a changed or ineligible scope, a denied grant and a concurrent release sta
     assert.equal(outcome.state, 'refused', code);
     assert.equal(outcome.launched, undefined, code);
     const line = releaseProgress(outcome);
-    if (code === 'bad_grant') assert.match(line, /^Abgelehnt: /);
-    else assert.match(line, new RegExp(`^Nichts wurde freigegeben oder gestartet: .*${code === 'scope_changed' ? 'now full-access' : 'needs TASK-BF-001'}.*bestätige noch einmal\\.$`));
+    if (code === 'bad_grant') assert.equal(line, 'Nichts wurde freigegeben: Nogging hat es abgelehnt.');
+    else assert.match(line, /^Nichts wurde freigegeben oder gestartet: .*bestätige noch einmal\.$/);
+    assert.ok(!line.includes(message), 'the server sentence is not shown');
   }
   // A manual release holds the release lock: nogg answers busy and the result says nothing started.
   const busy = { async ticket() { return { outcome: 'busy', launched: [], skipped: [] }; } };

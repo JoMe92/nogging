@@ -509,6 +509,22 @@ test('a stage without an owner action renders no control and names who works', (
   assert.equal(nextStepCard({ ...unplanned('task'), kind: 'execution' }), null);
 });
 
+// TASK-CS2-003: a ticket in review links its card to the changes of its first Bead with a pull request.
+test('a ticket in review offers "Änderungen lesen" on its card for the first Bead with a pull request, and none without one', () => {
+  const results = (beads) => ({ results: { beads } });
+  const shown = atReview('review', results([{ bead_id: 'SPEC-t0' }, { bead_id: 'SPEC-t1', pr: { number: 7, state: 'open' } },
+    { bead_id: 'SPEC-t2', pr: { number: 8 } }]));
+  const box = nextStepCard(shown, { onAccept: () => {} });
+  const link = findNode([box], (n) => n.tag === 'a' && n.attrs && 'data-changes-link' in n.attrs);
+  assert.ok(link, 'the card holds the changes link');
+  assert.equal(link.attrs.href, `#/ticket/${shown.id}/changes/SPEC-t1`);
+  assert.match(texts([link]).join(''), /Änderungen lesen/);
+  const none = nextStepCard(atReview('review', results([{ bead_id: 'SPEC-t0' }])), { onAccept: () => {} });
+  assert.equal(findNode([none], (n) => n.tag === 'a' && n.attrs && 'data-changes-link' in n.attrs), null);
+  const early = nextStepCard(atReview('plan-review', results([{ bead_id: 'SPEC-t1', pr: { number: 7 } }])), { onRelease: () => {} });
+  assert.equal(findNode([early], (n) => n.tag === 'a' && n.attrs && 'data-changes-link' in n.attrs), null, 'only in review');
+});
+
 test('a phone ticket at plan review shows the card above the fold at 360 × 800 and the release confirmation is unchanged', async () => {
   const { readFileSync } = await import('node:fs');
   const shown = atReview('plan-review');
@@ -649,4 +665,37 @@ test('TASK-CFT-006: Überblick and Plan carry the side-by-side mark while either
   key('ArrowRight');
   assert.deepEqual(pairOf(), ['false', 'false', null, null], 'Änderungen chosen: the pair is not drawn');
   assert.deepEqual(rest.slice(0, 4).map((panel) => panel.hidden), [true, true, false, true], 'the tabs still choose one panel');
+});
+
+test('TASK-CS2-004: the ticket page has no refresh control, offers retry after a failed read and stops polling when closed', async () => {
+  const { getView } = await import('../web/router.js');
+  const { message } = await import('../web/messages.js');
+  const saved = { fetch: globalThis.fetch, setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+  const intervals = new Set();
+  let fetches = 0;
+  globalThis.fetch = async () => { fetches += 1; throw new Error('offline'); };
+  globalThis.setInterval = (fn) => { intervals.add(fn); return fn; };
+  globalThis.clearInterval = (fn) => intervals.delete(fn);
+  try {
+    const container = new FakeNode('main');
+    const view = getView('ticket');
+    view.render(container, { id: 'SPEC-ab12' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const buttons = [];
+    const visit = (n) => {
+      if (n?.tag === 'button') buttons.push(texts([n]).join(''));
+      for (const child of n?.children ?? []) visit(child);
+    };
+    visit(container);
+    assert.ok(!buttons.some((label) => /Aktualisieren|Refresh/.test(label)), `no refresh control: ${buttons}`);
+    assert.ok(buttons.includes(message('common.retry')), 'a failed read offers retry');
+    assert.equal(intervals.size, 1, 'the page polls');
+    view.leave();
+    assert.equal(intervals.size, 0, 'no poll after close');
+    const before = fetches;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(fetches, before);
+  } finally {
+    Object.assign(globalThis, saved);
+  }
 });

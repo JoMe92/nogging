@@ -505,3 +505,13 @@ test('the chat contract: its examples, the browser events and the event fields a
   const shown = browserEvent({ api_version: 1, event: 'done', status: 'failed', code: 'timeout', message: 'too long', extra: 1 });
   conforms(schema, shown, schema.$defs, 'done');
 });
+
+// TASK-CS2-011: the planner chat's model states, efforts and sizes are German words.
+test('model states, efforts and turn sizes read in German', async () => {
+  const { modelStateLabel, effortLabel, usageLabel } = await import('../web/views/planner-chat-panel.js');
+  assert.deepEqual(['ready', 'not_ready', 'invalid', 'unknown'].map(modelStateLabel), ['bereit', 'nicht bereit', 'ungültig', 'unbekannt']);
+  assert.deepEqual(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(effortLabel),
+    ['aus', 'minimal', 'niedrig', 'mittel', 'hoch', 'sehr hoch', 'maximal']);
+  assert.equal(usageLabel({ tokens: { total: 120 }, contextPercent: 4 }), '120 Tokens, Kontext 4 %');
+  assert.equal(usageLabel({}), null);
+});

@@ -262,3 +262,28 @@ test('The page says the limits are the account\'s and an unavailable provider is
   assert.match(find(stale, (n) => n.getAttribute('role') === 'status').className, /ds-status-row-stale/);
   assert.match(textOf(stale), /Letzte Aktualisierung fehlgeschlagen; letzter gültiger Stand wird angezeigt/);
 });
+
+// ---- TASK-CS2-015: Verbrauch has no manual refresh; a failed read keeps "Erneut versuchen" ----
+
+test('The Verbrauch tab has no refresh control or note, and a failed read offers a retry', async () => {
+  const { getView } = await import('../web/router.js');
+  const { FakeNode } = await import('./helpers/fake-dom.js');
+  const view = getView('delivery');
+  const oldFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (path) => { calls.push(String(path)); return { ok: false, status: 500, json: async () => ({ error: { message: 'kaputt' } }) }; };
+  const container = new FakeNode('main');
+  try {
+    view.render(container, { page: 'usage' });
+    for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r));
+    const buttons = findAll(container, (n) => n.tag === 'button').map(textOf);
+    assert.ok(!buttons.some((label) => /Jetzt aktualisieren/.test(label)), 'no manual refresh');
+    assert.doesNotMatch(textOf(container), /Aktualisieren liest die lokalen Dateien/);
+    assert.ok(calls.some((p) => p.includes('/api/v1/usage')), 'the polled feed still reads');
+    const retry = find(container, (n) => n.tag === 'button' && /Erneut versuchen/.test(textOf(n)));
+    assert.ok(retry, 'a failed read keeps the retry');
+  } finally {
+    view.leave();
+    globalThis.fetch = oldFetch;
+  }
+});

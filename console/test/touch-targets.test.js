@@ -136,7 +136,7 @@ test('no status columns and no horizontal scroll at 360 px, columns at 1024 px',
   assert.equal(phone('.board-stages', 'min-width'), '0', 'the stage list never widens the page');
   assert.equal(phone('.board-columns', 'overflow-x'), undefined, 'nothing scrolls sideways on a phone');
   assert.equal(phone('.stage-row p', 'overflow-wrap'), 'anywhere', 'long titles and ids wrap');
-  for (const selector of ['.row-menu-toggle', '.board-filter-chip', '.stage-row-title', '.stage-more summary', '.stage-link a']) assertTarget(phone, selector);
+  for (const selector of ['.row-menu-toggle', '.board-filter-chip', '.stage-row-title', '.stage-link a']) assertTarget(phone, selector);
   const tablet = rulesAt(900, ...SHARED, 'views/board.css');
   assert.equal(tablet('.board-desktop', 'display'), 'none', 'the stage list stays below 1024 px');
   const desk = rulesAt(1024, ...SHARED, 'views/board.css');
@@ -188,7 +188,7 @@ test('the four phone bar entries, the Arbeit segments, the Mehr links and the Ne
   assert.equal(at('.bottom-link', 'display'), 'flex');
   assert.equal(at('.app-segments .ds-tab', 'min-height'), 'var(--target)', 'each Arbeit segment');
   assert.equal(at('.more-link', 'min-height'), 'var(--target)', 'each Mehr link');
-  assert.equal(at('.more-device > summary', 'min-height'), 'var(--target)', 'the Dieses Gerät toggle');
+  assert.equal(at('.more-device-title', 'cursor'), undefined, 'Dieses Gerät is a heading, not a toggle (TASK-CS2-016)');
   assert.equal(at('.more-help > summary', 'min-height'), 'var(--target)', 'the Hilfe toggle');
   assert.equal(at('.new-idea textarea', 'max-width'), '100%', 'the idea field never widens the page');
   assert.equal(at('.ds-btn', 'min-height'), 'var(--target)', 'the two choices are shared buttons');
@@ -280,4 +280,15 @@ test('TASK-HS6-009: inline code and table cells wrap, and the unread mark sits o
   assert.equal(at('.chat-unread-dot', 'display'), 'none', 'a read row shows no mark');
   assert.equal(at('.chat-message.is-unread > .chat-unread-dot', 'display'), 'block', 'every unread row, grouped too');
   assert.equal(at('.chat-message.is-unread .chat-message-meta::before', 'content'), undefined, 'no byline-only mark is left');
+});
+
+test('TASK-CS2-009: at 768 px and wider the chat header hides its "+" and back control; a phone keeps them', () => {
+  for (const width of [768, 1280]) {
+    const at = rulesAt(width, ...SHARED, 'css/shell.css', 'views/chat.css');
+    assert.equal(at('.chat-view .chat-header > .chat-back', 'display'), 'none', `no back control at ${width}`);
+    assert.equal(at('.chat-view .chat-header > .chat-capture', 'display'), 'none', `no "+" at ${width}`);
+  }
+  const phone = rulesAt(767, ...SHARED, 'css/shell.css', 'views/chat.css');
+  assert.equal(phone('.chat-view .chat-header > .chat-back', 'display'), undefined, 'the phone keeps the back control');
+  assert.equal(phone('.chat-view .chat-header > .chat-capture', 'display'), undefined, 'the phone keeps the "+"');
 });

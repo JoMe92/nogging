@@ -112,6 +112,8 @@ export function chatStateNotice(state, { onRetry, detail, compact = false } = {}
   }
   const action = known === 'login' ? el('a', { class: 'ds-btn ds-btn-primary chat-state-action', href: '#/login' }, msg('chat.loginAction'))
     : known === 'enroll' ? el('a', { class: 'ds-btn ds-btn-secondary chat-state-action', href: '#/devices' }, msg('chat.enrollAction'))
+      // TASK-CS2-008: a transcript that does not exist leaves the way back to the conversation list.
+      : known === 'none' ? el('a', { class: 'ds-btn ds-btn-secondary chat-state-list', href: '#/chat' }, msg('chat.toList'))
       : chatRetryable(known) && onRetry ? button({ label: msg(known === 'stale' ? 'chat.staleAction' : 'chat.retry'),
         variant: 'secondary', class: 'chat-state-action', on: { click: () => onRetry() } }) : null;
   return notice({ kind, title: msg(title), class: 'chat-state chat-state-' + known, 'data-chat-state': known },

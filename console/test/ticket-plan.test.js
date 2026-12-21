@@ -136,6 +136,7 @@ test('the confirmation names the role, the routing order, the access level and t
   assert.match(text, /Rolle: Planer/);
   assert.match(text, /Routing-Reihenfolge für planning: claude \(herdr\) → codex;/);
   assert.match(text, /Zugriff: VOLLZUGRIFF/);
+  assert.doesNotMatch(text, /--full-access/, 'TASK-CS2-005: no command flag in the dialog');
   assert.match(text, /wer dieses Ticket geschrieben oder bearbeitet hat, kann ihn steuern/);
   assert.match(text, /gehalten von sf-planning-other/);
   assert.match(text, /Jetzt starten\?$/);
@@ -151,11 +152,11 @@ test('the confirmation names the role, the routing order, the access level and t
 test('the progress line reads every end of the action', () => {
   assert.equal(planProgress({ state: 'cancelled' }), '');
   assert.match(planProgress({ state: 'running' }), /Der Planer wird gestartet/);
-  assert.equal(planProgress({ state: 'done', message: 'started planner sf-p' }), 'Fertig: started planner sf-p.');
+  assert.equal(planProgress({ state: 'done', message: 'started planner sf-p' }), 'Der Planer ist gestartet.');
   assert.equal(planProgress({ state: 'refused', code: 'planning_lock_held', message: 'the planning lock is held by sf-x' }),
-    'Abgelehnt: the planning lock is held by sf-x.');
-  assert.equal(planProgress({ state: 'failed', code: 'timeout', message: '' }), 'Fehlgeschlagen: timeout.');
-  assert.equal(planProgress({ state: 'error', code: 'csrf_required', message: '' }), 'Nicht gesendet: csrf_required.');
+    'Kein Planer gestartet: Nogging hat es abgelehnt.');
+  assert.equal(planProgress({ state: 'failed', code: 'timeout', message: 'timed out' }), 'Kein Planer gestartet: Die Aktion ist fehlgeschlagen.');
+  assert.equal(planProgress({ state: 'error', code: 'csrf_required', message: 'csrf token required' }), 'Nicht gesendet: Die Console hat die Aktion abgelehnt.');
 });
 
 test('the result names the planner that started or the one already running', () => {

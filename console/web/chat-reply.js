@@ -100,6 +100,9 @@ export function resultText(answer) {
  * `attach` (the orchestrator conversation only) with `deps.images` offers the attach control.
  */
 export function createReplyFlow({ target, identity, deps, targetLabel = '', attach = false }) {
+  const hoverPointer = () => {
+    try { return Boolean((deps.hoverPointer ?? (() => globalThis.window?.matchMedia?.('(hover: hover)')?.matches))()); } catch { return false; }
+  };
   const node = el('section', { class: 'chat-reply', 'aria-label': msg('reply.label') });
   // TASK-CFT-003: "an <Rolle> · <Titel>" beside the send icon, always as text; it never enters a request.
   const named = el('span', { class: 'chat-reply-target' }, String(targetLabel ?? ''));
@@ -205,7 +208,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       if (bytes >= REPLY_COUNTER_FROM) counter.removeAttribute('hidden'); else counter.setAttribute('hidden', '');
       if (draft) clearButton.removeAttribute('hidden'); else clearButton.setAttribute('hidden', '');
       // TASK-CPY-001: a courtesy only; the checks below still run on tap.
-      if (draft.trim() || attached.length) sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
+      // TASK-CS2-010: while a recording runs, Senden stays tappable: it stops and recognises.
+      if (draft.trim() || attached.length || capture?.state === 'recording') sendButton.removeAttribute('disabled'); else sendButton.setAttribute('disabled', '');
       grow();
     };
     text.addEventListener('input', count);
@@ -219,7 +223,7 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       if (!status) { clear(voiceSlot); return; }
       // TASK-CVD-001: the microphone is offered directly; the server checks login, device, CSRF and origin.
       dictate = createDictateControl({ getDraft: () => text.value ?? '', post, status,
-        setDraft: (value) => { text.value = value; count(); }, deps: { media: deps.media, confirm: deps.confirm } });
+        setDraft: (value) => { text.value = value; count(); }, onState: () => count(), deps: { media: deps.media, confirm: deps.confirm } });
       capture = dictate.capture;
       clear(voiceSlot);
       voiceSlot.append(dictate.node);
@@ -254,7 +258,13 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       if (imageProblem) problem.textContent = imageProblem;
     }
     count();
-    sendButton.addEventListener('click', async () => {
+    const submit = async () => {
+      // TASK-CS2-010 (D9): Senden during a dictation stops and recognises it; the words land in the
+      // field and nothing is sent from that tap, so the owner can look at them first.
+      if (dictate && dictate.capture.state !== 'idle') {
+        if (dictate.capture.state === 'recording') await dictate.capture.stop();
+        return;
+      }
       count();
       if (!draft.trim() && !attached.length) { problem.textContent = msg('reply.empty'); return; }
       if (byteLength(draft) > REPLY_MAX_BYTES) { problem.textContent = msg('reply.tooLong', { max: REPLY_MAX_BYTES }); return; }
@@ -285,7 +295,8 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
         showComposer(known, null, { refocus: false, blur: true });
         await sendNow(known, shown, id, ids, images);
       } finally { sending = false; } // a throw at the tap never leaves the send icon stuck
-    });
+    };
+    sendButton.addEventListener('click', submit);
     // The recipient and the gated reason are the send icon's accessible description.
     const reason = el('p', { class: 'chat-reply-reason', id: 'chat-reply-reason' },
       msg('reply.confirmTo', { agent: who(), target }), ' ', msg('reply.gatedReason'));
@@ -297,7 +308,13 @@ export function createReplyFlow({ target, identity, deps, targetLabel = '', atta
       on: { click: () => { draft = kept; kept = ''; openComposer(); } } }) : null;
     node.append(...(note ? [note] : []), ...(restore ? [restore] : []), ...(insert ? [insert] : []), problem, counter, reason, ...(thumbs ? [thumbs] : []),
       el('div', { class: 'chat-reply-row' }, ...attachNodes, text, clearButton, ...(voice ? [voiceSlot] : []), named, sendButton));
-    // Enter adds a new line on every width: no key handler sends, so a phone's return key never does.
+    // Enter adds a new line on every width, so a phone's return key never sends. TASK-CS2-009: with a
+    // hover pointer, Ctrl or Cmd plus Enter is the Senden tap itself (same body, same key).
+    text.addEventListener('keydown', (event) => {
+      if (event?.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing || !hoverPointer()) return;
+      event.preventDefault?.();
+      return submit();
+    });
     if (refocus) focus(text);
     // After a send the field lets go of the focus, so a phone keyboard closes (TASK-CPY-001).
     if (blur) { try { text.blur?.(); } catch { /* best effort */ } }

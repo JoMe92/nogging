@@ -6,7 +6,7 @@
 // runs only while its tab is open; the shell starts the insights feed for the history (app.js).
 import { registerView, DELIVERY_TABS, deliveryHref } from '../router.js';
 import { el, clear } from '../dom.js';
-import { button, pageHeading, panel, setBusy, tab, tabs, toolbar } from '../components.js';
+import { pageHeading, panel, tab, tabs } from '../components.js';
 import { deliveryFeed, healthFeed } from '../attention-feed.js';
 import { usageFeed } from '../usage-feed.js';
 import { releaseFeed } from '../release-feed.js';
@@ -48,21 +48,11 @@ registerView('delivery', {
     const known = DELIVERY_TABS.find((entry) => entry.page === params.page) ?? DELIVERY_TABS[0];
     const present = el('div', { class: 'cockpit' });
     container.append(pageHeading(message('more.delivery')), deliveryTabs(known.page, params.range, params.group));
-    if (known.page === 'usage') {
-      const refresh = button({ label: message('common.refresh'), variant: 'secondary', 'aria-describedby': 'usage-refresh-note' });
-      refresh.addEventListener('click', async () => {
-        setBusy(refresh, true, message('common.refreshing'));
-        await usageFeed.refresh();
-        setBusy(refresh, false);
-      });
-      container.append(toolbar(message('usage.readingsTitle'), refresh),
-        el('p', { id: 'usage-refresh-note', class: 'ds-hint display-note' }, message('usage.refreshNote')));
-    }
     container.append(present);
     const [feed, nodes] = PRESENT[known.page];
     stops.push(feed.subscribe((state) => {
       clear(present);
-      present.append(...nodes(state, Date.now()));
+      present.append(...nodes({ ...state, retry: () => feed.refresh() }, Date.now()));
     }));
     feed.start();
     stops.push(() => feed.stop());

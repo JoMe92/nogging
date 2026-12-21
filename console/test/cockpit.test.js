@@ -338,6 +338,11 @@ test('Wartet shows no In development, Next or Results section and its count equa
     const sources = ['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/pi-search', '/api/v1/planner/owner/waiting', '/api/v1/tickets'];
     assert.deepEqual(sources, [...new Set(calls)].sort(), 'one read per source');
     assert.equal(calls.length, sources.length, 'one read each, shared by every section');
+    // TASK-CS2-006: the row's title is its one way into the ticket, shown once the row is open.
+    const head = findAll(container.children, (n) => hasClass(n, 'waiting-title') && textOf(n) === 'SPEC-cd34')[0];
+    assert.ok(head, 'the decision row is listed');
+    for (const listener of head.listeners.click ?? []) listener({ target: head });
+    for (let tick = 0; tick < 3; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const decision = findAll(container.children, (n) => n.tag === 'a').map((a) => a.getAttribute('href')).find((href) => href === '#/ticket/SPEC-cd34');
     assert.equal(parseRoute(decision).view, 'ticket', 'a decision opens its ticket');
     assert.deepEqual(parseRoute(decision).params, { id: 'SPEC-cd34' });
@@ -539,6 +544,28 @@ test('repeated attention records, a review-stage ticket and a worker question ma
   assert.equal(waitingCount({ items }, null, new Map(), NOW, board), 4, 'the count equals the rows');
 });
 
+test('TASK-CS2-006: an expanded review row links its ticket once, from its title', async () => {
+  const { waitingNodes, waitingDetail, questionCards } = await import('../web/views/cockpit.js');
+  const { createReviewSlots } = await import('../web/review-card.js');
+  const { reviewEvidence } = await import('../web/workspace-review.js');
+  const items = [owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-r', instance: null, affected: [{ label: 'SPEC-r', href: '#/ticket/SPEC-r' }],
+    target: { kind: 'console', href: '#/ticket/SPEC-r' } })];
+  const board = { tickets: [reviewTicket('SPEC-r')] };
+  const reviews = createReviewSlots({ run: async () => ({ state: 'done' }), randomUUID: () => 'k' });
+  for (const results of [undefined, { beads: [{ bead_id: 'SPEC-b1', checks: { technical: { stages: [] } } }] }]) {
+    const shown = reviewTicket('SPEC-r', results ? { results } : {});
+    const read = { state: 'ok', ticket: shown, evidence: reviewEvidence(shown) };
+    const view = { expanded: new Set(['bead:SPEC-r']), tickets: state(board),
+      cardsFor: (row) => questionCards(row, () => null, null, (id) => reviews.nodeFor(id, read)),
+      detailFor: (row) => waitingDetail(row, { nowMs: NOW, report: () => null, evidence: () => read }) };
+    const [row] = findAll(waitingNodes(state({ items }), null, createDismissals({ storage: memoryStorage() }), NOW, view), (node) => hasClass(node, 'waiting-row'));
+    const links = findAll(row, (node) => node.tag === 'a' && node.getAttribute('href') === '#/ticket/SPEC-r');
+    assert.equal(links.length, 1, 'one link to the ticket');
+    assert.equal(find(row, (node) => hasClass(node, 'review-open')), null, 'no second way in');
+    assert.equal(textOf(links[0]), 'SPEC-r', 'from its title');
+  }
+});
+
 test('a dismissal hides a row until its source revision changes and a deferral until its time', () => {
   const storage = memoryStorage();
   const store = createDismissals({ storage });
@@ -725,4 +752,31 @@ test('card=newest opens and scrolls to the newest visible card; other card value
     { expanded: new Set(['bead:SPEC-e']), current: 'bead:SPEC-e' });
   const marked = nodes.flatMap((node) => findAll(node, (n) => n.attrs?.['aria-current'] === 'true'));
   assert.deepEqual(marked.map((n) => n.attrs['data-key']), ['bead:SPEC-e'], 'only the newest card is marked current');
+});
+
+test('A 401 on Wartet, Verbrauch, Lieferung and Zustand gives the login link and no retry promise (TASK-CS2-014)', async () => {
+  const { waitingNodes, usageNodes, deliveryNodes, healthNodes } = await import('../web/views/cockpit.js');
+  const { createDismissals } = await import('../web/waiting-dismiss.js');
+  const store = createDismissals({ storage: memoryStorage() });
+  const failed = (extra) => ({ reply: null, failure: 'HTTP 401', loaded: true, ...extra });
+  const pages = {
+    wartet: (state) => waitingNodes(state, null, store, NOW),
+    verbrauch: (state) => usageNodes(state, NOW),
+    lieferung: (state) => deliveryNodes(state, NOW),
+    zustand: (state) => healthNodes(state, NOW),
+  };
+  for (const [name, nodes] of Object.entries(pages)) {
+    const [login] = nodes(failed({ loggedOut: true, retry: () => {} }));
+    assert.equal(textOf(find(login, (n) => n.tag === 'a')), 'Zur Anmeldung', name);
+    assert.equal(find(login, (n) => n.tag === 'button'), null, name);
+    assert.doesNotMatch(textOf(login), /versucht es|erneut/i, `${name}: no retry promise`);
+    let retried = 0;
+    const [other] = nodes(failed({ failure: 'HTTP 500', loggedOut: false, retry: () => { retried += 1; } }));
+    const button = find(other, (n) => n.tag === 'button');
+    assert.equal(textOf(button), 'Erneut versuchen', name);
+    button.listeners.click.forEach((fn) => fn());
+    assert.equal(retried, 1, name);
+    const outside = other.children.filter((n) => n?.tag !== 'details');
+    assert.doesNotMatch(outside.map(textOf).join(' '), /nogg/, `${name}: no command outside the detail`);
+  }
 });

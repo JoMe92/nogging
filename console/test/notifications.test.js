@@ -502,15 +502,22 @@ test('Mehr offers the choice only on an enrolled device with notifications on', 
   assert.equal(find(control.node, (n) => n.tag === 'select'), null);
   status = { status: 403, body: { error: { code: 'owner_required' } } };
   await control.render();
-  assert.match(textOf(control.node), /zuerst unter Ideen an/);
-  status = { status: 200, body: { public_key: Buffer.alloc(65, 4).toString('base64url'), subscribed: false, kind: null } };
+  assert.match(textOf(control.node), /zuerst unter Geräte/);
+  const devices = find(control.node, (n) => n.tag === 'a');
+  assert.equal(devices?.attrs.href, '#/devices', 'the unenrolled row links Geräte');
+  const key = Buffer.alloc(65, 4).toString('base64url');
+  status = { status: 200, body: { public_key: key, subscribed: false, kind: null } };
   await control.render();
+  assert.equal(find(control.node, (n) => n.tag === 'select'), null, 'no choice of topics while off');
+  const on = find(control.node, (n) => n.tag === 'button');
+  assert.equal(textOf(on), 'Benachrichtigungen einschalten');
+  status = { status: 200, body: { public_key: key, subscribed: true, kind: 'needs_you' } };
+  await on.listeners.click[0]();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you', replies: false }]], 'one tap: only the endpoint, the kind and the reply choice go to the Console');
   const select = find(control.node, (n) => n.tag === 'select');
   assert.deepEqual(findAll(select, (n) => n.tag === 'option').map(textOf), ['Aus', 'Braucht dich', 'Braucht dich und Info']);
-  select.value = 'needs_you';
-  await select.listeners.change[0]();
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(posted, [['subscribe', { endpoint: FCM, kind: 'needs_you', replies: false }]], 'only the endpoint, the kind and the reply choice go to the Console');
+  assert.equal(select.value, 'needs_you', 'the choice of topics shows once on');
   // A browser subscription made with another key is replaced; a refusal by the Console says it failed.
   let dropped = 0;
   registration.pushManager.getSubscription = async () => ({ endpoint: MOZ, options: { applicationServerKey: new Uint8Array(65).buffer }, unsubscribe: async () => { dropped += 1; } });

@@ -150,12 +150,15 @@ test('TASK-CST-002: the evidence at a glance: PR, CI and test proof without open
   assert.match(text, /Zusammenführen: PR #77 auf GitHub, oder den Orchestrator fragen/);
 });
 
-test('TASK-CST-002: reject is disabled without a valid note and posts only {note} once confirmed', async () => {
+test('TASK-CS2-006: the note and its one Zurückgeben button show at once; it posts one ticket.reject with {note}', async () => {
   const { requests, run } = recorder();
   const card = createReviewCard({ id: 'SPEC-a1', run, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D' });
   card.update(reviewRead());
-  await tap(byClass(card.node, 'review-card-open'));
+  assert.ok(dom.find(card.node, (node) => node.tag === 'textarea'), 'the note shows without an opener');
+  assert.equal(byClass(card.node, 'review-card-open'), null, 'no opener');
   const reject = byClass(card.node, 'review-card-reject');
+  assert.equal(dom.textOf(reject), 'Zurückgeben');
+  assert.equal(dom.findAll(card.node, (node) => node.attrs['data-action'] === 'ticket.reject').length, 1, 'one button');
   assert.equal(reject.hasAttribute('disabled'), true, 'an empty note keeps it disabled');
   await tap(reject);
   typeNote(card, 'bad \u0007');
@@ -172,8 +175,9 @@ test('TASK-CST-002: reject is disabled without a valid note and posts only {note
   assert.deepEqual(requests[0].fields, { note: 'Falsches Verhalten' }, 'the note only, no return path');
   assert.equal(requests[0].confirm, false, 'TASK-SNC-010: no native confirmation after the note');
   assert.equal(requests[0].title, undefined, 'no dialog title');
-  const after = byClass(card.node, 'review-card-ticket');
-  assert.equal(after.attrs.href, '#/ticket/SPEC-a1', 'after a reject the card links the ticket');
+  assert.equal(dom.findAll(card.node, (node) => node.tag === 'a' && node.attrs.href === '#/ticket/SPEC-a1').length, 0,
+    'after a reject the card adds no second link to the ticket');
+  assert.match(dom.textOf(card.node), /nächsten Schritte stehen im Ticket/);
 });
 
 test('TASK-CST-002: a retried reject of the same note reuses its key', async () => {
@@ -181,7 +185,6 @@ test('TASK-CST-002: a retried reject of the same note reuses its key', async () 
   let minted = 0;
   const card = createReviewCard({ id: 'SPEC-a1', run, randomUUID: () => `0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4${(minted += 1) % 10}` });
   card.update(reviewRead());
-  await tap(byClass(card.node, 'review-card-open'));
   typeNote(card, 'Bitte nachbessern');
   await tap(byClass(card.node, 'review-card-reject'));
   await tap(byClass(card.node, 'review-card-reject'));
@@ -197,7 +200,6 @@ test('TASK-CST-002: every card action is ticket.accept or ticket.reject and its 
   const card = createReviewCard({ id: 'SPEC-a1', run, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d' });
   card.update(reviewRead());
   await tap(byClass(card.node, 'review-card-accept'));
-  await tap(byClass(card.node, 'review-card-open'));
   typeNote(card, 'Notiz');
   await tap(byClass(card.node, 'review-card-reject'));
   assert.deepEqual(requests.map((r) => r.name), ['ticket.accept', 'ticket.reject']);
@@ -226,6 +228,13 @@ test('TASK-CST-002: the card offers no send-back, release or merge control', () 
   assert.ok(!buttons.some((label) => /^Zusammenführen|^Merge/.test(label)), 'merging is only a hint');
   const source = readFileSync(new URL('../web/review-card.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /ticket\.(plan|rework|release|move)|rejectThenSendBack/);
+});
+
+test('TASK-CS2-006: without a reported Bead there is no Prüfen link back to the ticket', () => {
+  const card = createReviewCard({ id: 'SPEC-a1', run: async () => ({}), randomUUID: () => 'k' });
+  const shown = ticket({ results: { beads: [] } });
+  card.update({ state: 'ok', ticket: shown, evidence: reviewEvidence(shown) });
+  assert.equal(dom.findAll(card.node, (node) => node.tag === 'a' && /^#\/ticket\/SPEC-a1$/.test(node.attrs.href ?? '')).length, 0);
 });
 
 test('TASK-CST-002: Orchestrator fragen leaves a prefill and opens #/chat, posting nothing', async () => {

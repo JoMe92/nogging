@@ -125,3 +125,73 @@ test('a hung read ends after the bound with the failure text', async () => {
     globalThis.fetch = realFetch;
   }
 });
+
+// TASK-CS2-004 (small): the ticket page polls on its own and never repaints typed input.
+const { createTicketPoll, holdsRepaint } = await import('../web/ticket-poll.js');
+
+function ticketPage({ answers }) {
+  const page = { note: { value: '' }, scope: { type: 'checkbox', value: 'SPEC-t1', checked: true },
+    scopeTouched: false, acting: false, active: null, shown: [], failed: 0 };
+  const timers = fakeTimers();
+  let reads = 0;
+  const poll = createTicketPoll({
+    read: async () => answers[Math.min(reads++, answers.length - 1)],
+    show: (result) => page.shown.push(result.body.data.stage),
+    fail: () => { page.failed += 1; },
+    held: () => holdsRepaint({ acting: page.acting, scopeTouched: page.scopeTouched,
+      fields: [page.note, page.scope], active: page.active }),
+    intervalMs: 30_000, doc: fakeDoc(), timers,
+  });
+  return { page, poll, timers, reads: () => reads };
+}
+const facts = (stage) => ({ body: { data: { stage } } });
+
+test('a poll with new facts leaves a typed note and a ticked scope alone', async () => {
+  const { page, poll, timers } = ticketPage({ answers: [facts('review'), facts('done')] });
+  await poll.start();
+  page.note.value = 'Der Knopf fehlt';
+  page.scopeTouched = true;
+  timers.tick();
+  await settle();
+  assert.deepEqual(page.shown, ['review'], 'the typed note is not repainted');
+  page.note.value = '';
+  timers.tick();
+  await settle();
+  assert.deepEqual(page.shown, ['review'], 'a ticked scope alone holds the page too');
+  page.scopeTouched = false;
+  page.active = page.note;
+  timers.tick();
+  await settle();
+  assert.deepEqual(page.shown, ['review'], 'the focus in the note holds it too');
+  poll.stop();
+});
+
+test('a poll with nothing typed shows the new stage, and an action holds it until it ends', async () => {
+  const { page, poll, timers } = ticketPage({ answers: [facts('implementation'), facts('review'), facts('done')] });
+  await poll.start();
+  timers.tick();
+  await settle();
+  assert.deepEqual(page.shown, ['implementation', 'review'], 'the review card shows without a tap');
+  page.acting = true;
+  timers.tick();
+  await settle();
+  assert.deepEqual(page.shown, ['implementation', 'review']);
+  page.note.value = 'still typed';
+  await poll.reload();
+  assert.deepEqual(page.shown, ['implementation', 'review', 'done'], 'the read after an action is always shown');
+  poll.stop();
+});
+
+test('a failed read is handed to the retry path and no poll runs after the page closes', async () => {
+  const { page, poll, timers, reads } = ticketPage({ answers: [{ failure: 'offline', status: 0 }, facts('review')] });
+  await poll.start();
+  assert.equal(page.failed, 1);
+  await poll.reload();
+  assert.deepEqual(page.shown, ['review'], '"Erneut versuchen" reads again');
+  poll.stop();
+  const before = reads();
+  timers.tick();
+  await settle();
+  assert.equal(reads(), before);
+  assert.equal(timers.count(), 0);
+});

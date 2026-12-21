@@ -181,6 +181,21 @@ test('the accept dialog says it signs nothing', () => {
   assert.ok(dialog.lines.includes('Das unterschreibt nicht den Abnahmebericht der Änderung board-filters: der bleibt dein eigener signierter Commit.'));
   assert.ok(dialog.lines.some((line) => line.includes('keine Person nennt')));
   assert.match(NOT_SIGNED, /unterschreibt nicht den Abnahmebericht der Änderung/);
+  // TASK-CS2-005: the close reason is named in plain words, not as the raw code.
+  const text = dialog.lines.join('\n');
+  assert.ok(dialog.lines.includes('Das Ticket wird als angenommen geschlossen, mit einem Prüfeintrag, der keine Person nennt.'));
+  assert.doesNotMatch(text, /accepted|„accepted“/);
+});
+
+test('TASK-CS2-005: each verdict outcome is a German line that never repeats the server sentence', () => {
+  const server = 'SERVER-ENGLISH-SENTENCE';
+  for (const name of ['ticket.accept', 'ticket.reject']) {
+    for (const state of ['done', 'refused', 'failed', 'error']) {
+      const line = reviewProgress({ state, code: 'some_code', message: server }, name);
+      assert.ok(line, `${name} ${state}`);
+      assert.ok(!line.includes(server) && !line.includes('some_code'), `${name} ${state}: ${line}`);
+    }
+  }
 });
 
 test('the reject note limit and its counter', () => {
@@ -269,7 +284,10 @@ test('at stage rejected Accept and the send-backs are offered, and no stage befo
 test('the progress lines of a verdict', () => {
   assert.equal(reviewProgress({ state: 'running' }), 'Das Urteil wird festgehalten…');
   assert.equal(reviewProgress({ state: 'refused', code: 'not_in_review', message: 'SPEC-ab12 is at stage in-work' }),
-    'Abgelehnt: SPEC-ab12 is at stage in-work.');
+    'Kein Urteil festgehalten: Nogging hat es abgelehnt. Das Ticket wird neu gelesen.');
+  assert.equal(reviewProgress({ state: 'done', message: 'accepted the result of SPEC-ab12' }, 'ticket.accept'), 'Angenommen: Das Ticket ist geschlossen.');
+  assert.equal(reviewProgress({ state: 'done', message: 'rejected the result' }, 'ticket.reject'), 'Abgelehnt: Deine Notiz steht im Ticket.');
+  assert.equal(reviewProgress({ state: 'failed', message: 'nogg crashed' }), 'Kein Urteil festgehalten: Die Aktion ist fehlgeschlagen.');
   assert.equal(reviewProgress({ state: 'cancelled' }), '');
 });
 

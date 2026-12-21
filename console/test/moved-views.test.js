@@ -281,9 +281,9 @@ test('Mehr is one flat list: titles only over groups of several links, Hilfe clo
       globalThis.document.documentElement = oldRoot;
     }
     const device = find(container, (n) => hasClass(n, 'more-device'));
-    assert.equal(device.tag, 'details');
-    assert.equal(device.getAttribute('open'), null, 'Dieses Gerät starts collapsed');
-    assert.equal(textOf(find(device, (n) => n.tag === 'summary')), 'Dieses Gerät');
+    assert.equal(device.tag, 'section', 'Dieses Gerät is shown, not collapsed (TASK-CS2-016)');
+    assert.equal(find(device, (n) => n.tag === 'details' || n.tag === 'summary'), null, 'no disclosure');
+    assert.equal(textOf(find(device, (n) => n.tag === 'h2')), 'Dieses Gerät');
     assert.ok(find(device, (n) => hasClass(n, 'nav-notifications')), 'the notification opt-in');
     assert.match(textOf(find(device, (n) => hasClass(n, 'more-install'))), /Startbildschirm/);
     assert.deepEqual(calls, [], 'Mehr reads and sends nothing');
@@ -318,10 +318,35 @@ test('`#/settings/capabilities` shows the unchanged capabilities and marks Mehr'
   } finally { view.leave(); globalThis.fetch = oldFetch; }
 });
 
-// TASK-SNC-003: the Planer page keeps its own create button under a name that is not "Neuer Chat".
-test('the Planer create button is "Neuer Entwurf", not "Neuer Chat"', async () => {
+// TASK-CS2-011 (replaces TASK-SNC-003): the Planer page has no "Neuer Entwurf" button; the idea form creates.
+test('the Planer page names no second creator', async () => {
   const { message } = await import('../web/messages.js');
-  assert.equal(message('planner.newChat'), 'Neuer Entwurf');
-  assert.notEqual(message('planner.newChat'), message('capture.title'));
-  assert.doesNotMatch(message('planner.startNew'), /Neuer Chat/);
+  assert.equal(message('planner.newChat'), 'planner.newChat', 'the key is gone');
+  assert.doesNotMatch(message('planner.startNew'), /Neuer (Chat|Entwurf)/);
+});
+
+test('A 401 on Einstellungen and Agenten gives the login link; another failure retries (TASK-CS2-014)', async () => {
+  const { agentsNodes } = await import('../web/views/agents.js');
+  const login = { fetched_at: null, stale: false, data: null, error: { code: 'login', message: 'x' } };
+  const network = { ...login, error: { code: 'network', message: 'Die Console hat nicht geantwortet' } };
+  const pages = {
+    einstellungen: (answer, retry) => settingsNodes('routing', answer, NOW, null, retry),
+    agenten: (answer, retry) => agentsNodes(answer, NOW, retry),
+  };
+  for (const [name, nodes] of Object.entries(pages)) {
+    const [refused] = nodes(login, () => {});
+    assert.equal(textOf(find(refused, (n) => n.tag === 'a')), 'Zur Anmeldung', name);
+    assert.equal(find(refused, (n) => n.tag === 'button'), null, name);
+    assert.doesNotMatch(textOf(refused), /versucht es|erneut/i, name);
+    const [other] = nodes(network, () => {});
+    assert.equal(textOf(find(other, (n) => n.tag === 'button')), 'Erneut versuchen', name);
+    assert.doesNotMatch(other.children.filter((n) => n?.tag !== 'details').map(textOf).join(' '), /nogg/, name);
+  }
+});
+
+test('Agenten and Wartet take their fallbacks from the message table (TASK-CS2-014)', () => {
+  for (const file of ['web/views/agents.js', 'web/views/cockpit.js']) {
+    const source = readFileSync(join(CONSOLE_DIR, file), 'utf8');
+    assert.doesNotMatch(source, /'\(unknown directory\)'|: 'none'\)/, file);
+  }
 });

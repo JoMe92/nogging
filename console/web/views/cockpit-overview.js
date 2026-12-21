@@ -5,7 +5,7 @@
 // a page and never starts work. Strings from an answer go in as text (dom.js).
 import { newIdeaAction } from '../onboarding.js';
 import { el } from '../dom.js';
-import { emptyState, errorState, loadingState, panel, table, time } from '../components.js';
+import { emptyState, readFailedState, loadingState, panel, table, time } from '../components.js';
 import {
   SECTION_LIMIT, developmentRows, developmentSummary, eligibleRows, eligibleSummary, freshnessLine, resultRows, resultsSummary,
 } from '../overview-model.js';
@@ -17,7 +17,7 @@ const link = (href, text) => (href ? el('a', { href }, text) : text);
 /** The state of a section with no answer: loading, or failed with the command to read it by hand. */
 function noAnswer(state, { loading, title, hint }) {
   if (!state.loaded) return [loadingState({ title: loading, hint })];
-  return [errorState({ title, text: t('overview.retry', { failure: state.failure ?? t('overview.readFailed') }), hint })];
+  return [readFailedState({ title, text: t('overview.retry', { failure: state.failure ?? t('overview.readFailed') }), hint, loggedOut: state.loggedOut, onRetry: state.retry })];
 }
 
 const freshnessNode = (line) => el('p', { class: line.stale ? 'freshness freshness-stale' : 'freshness', role: 'status' }, line.text);

@@ -8,7 +8,7 @@
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
-  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, statusRow, table, time,
+  button, chip, emptyState, readFailedState, loadingState, notice, pageHeading, panel, statusRow, table, time,
 } from '../components.js';
 import { attentionFeed, deliveryFeed, healthFeed, ticketsFeed } from '../attention-feed.js';
 import {
@@ -47,10 +47,10 @@ export function needsYouNodes(state, nowMs) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('cockpit.loading'), hint: 'nogg api attention' })];
-    return [errorState({
+    return [readFailedState({
       title: message('cockpit.unavailable'),
       text: `${state.failure ?? message('cockpit.readFailure')}. ${message('cockpit.retry')}`,
-      hint: 'nogg api attention',
+      hint: 'nogg api attention', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const data = reply.data;
@@ -90,10 +90,10 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('cockpit.loading'), hint: 'nogg api attention' })];
-    return [errorState({
+    return [readFailedState({
       title: message('cockpit.unavailable'),
       text: `${state.failure ?? message('cockpit.readFailure')}. ${message('cockpit.retry')}`,
-      hint: 'nogg api attention',
+      hint: 'nogg api attention', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const age = formatAge(reply.fetched_at, nowMs);
@@ -127,7 +127,7 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
         chip({ kind: 'status', value: row.level === 'act' ? 'blocked' : 'in_progress', text: row.label }),
         title),
       el('ul', { class: 'waiting-actions' }, ...row.actions.map((action) => el('li', null,
-        action.href ? el('a', { href: action.href }, action.text) : action.text,
+        action.href && action.href !== row.href ? el('a', { href: action.href }, action.text) : action.text,
         action.detail ? el('span', { class: 'cockpit-detail' }, ` ${action.detail}`) : null,
         ' · ', action.since ? time(action.since, { nowMs, text: action.ageText }) : action.ageText))),
       ...(view.cardsFor?.(row) ?? []),
@@ -184,9 +184,9 @@ export function waitingDetail(row, { nowMs, report, answerFor, evidence }) {
     if (action.kind === 'ticket-review') {
       const id = action.key.slice('ticket-review:'.length);
       const read = evidence(id);
-      const link = el('p', null, el('a', { class: 'ds-btn ds-btn-primary', href: `#/ticket/${encodeURIComponent(id)}` }, message('waiting.ticketActions')));
-      if (read.state === 'ok') return el('section', { class: 'waiting-evidence', 'aria-label': message('waiting.evidence') }, link, evidenceCard(read.ticket, read.evidence, null, false));
-      return el('section', { class: 'waiting-evidence' }, link,
+      // TASK-CS2-006 (D6): the row's title is the one link to the ticket.
+      if (read.state === 'ok') return el('section', { class: 'waiting-evidence', 'aria-label': message('waiting.evidence') }, evidenceCard(read.ticket, read.evidence, null, false, { linked: false }));
+      return el('section', { class: 'waiting-evidence' },
         el('p', { class: 'detail-none' }, message(read.state === 'failed' ? 'waiting.evidenceFailed' : 'waiting.evidenceLoading')));
     }
     const at = action.key.indexOf(':');
@@ -205,10 +205,10 @@ export function healthNodes(state, nowMs, timeZone) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('delivery.healthLoading'), hint: 'nogg api health' })];
-    return [errorState({
+    return [readFailedState({
       title: message('delivery.healthUnavailable'),
       text: `${state.failure ?? message('delivery.healthReadFailure')}. ${message('usage.tryAgain')}`,
-      hint: 'nogg api health',
+      hint: 'nogg api health', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const lines = healthLines(reply.data, nowMs, timeZone);
@@ -294,10 +294,10 @@ export function usageNodes(state, nowMs) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('usage.reading'), hint: 'nogg api usage' })];
-    return [errorState({
+    return [readFailedState({
       title: message('usage.unavailablePage'),
       text: `${state.failure ?? message('delivery.healthReadFailure')}. ${message('usage.tryAgain')}`,
-      hint: 'nogg api usage',
+      hint: 'nogg api usage', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const data = reply.data;
@@ -341,7 +341,7 @@ function pullCell(row) {
     row.branch ? el('span', { class: 'cockpit-detail' }, row.branch) : null);
 }
 
-const beadCell = (row) => (row.beadHref ? el('a', { href: row.beadHref }, row.bead) : 'none');
+const beadCell = (row) => (row.beadHref ? el('a', { href: row.beadHref }, row.bead) : message('delivery.noTicket'));
 
 /** The panel of one section that could not be read, in words. */
 const missing = (title, section) => panel({ title }, notice({ kind: 'warning' }, unavailableWords(section)));
@@ -351,10 +351,10 @@ export function deliveryNodes(state, nowMs) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('delivery.loading'), hint: 'nogg api delivery' })];
-    return [errorState({
+    return [readFailedState({
       title: message('delivery.unavailable'),
       text: `${state.failure ?? message('delivery.healthReadFailure')}. ${message('usage.tryAgain')}`,
-      hint: 'nogg api delivery',
+      hint: 'nogg api delivery', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const data = reply.data;
@@ -466,7 +466,7 @@ registerView('cockpit', {
       const inbox = buildInbox(attention.reply, emptyStore(), nowMs);
       const typing = globalThis.document?.activeElement;
       const caret = typing?.closest?.('.waiting-detail, .question-card, .review-wait-card') ? [typing.selectionStart, typing.selectionEnd] : null;
-      paint(needs, () => waitingNodes(attention, deliveryFeed.state(), dismissals, nowMs, {
+      paint(needs, () => waitingNodes({ ...attention, retry: () => attentionFeed.refresh() }, deliveryFeed.state(), dismissals, nowMs, {
         tickets: ticketsFeed.state(), expanded, searches: approvals, current,
         cardsFor: (row) => questionCards(row, (key) => inbox.rows.find((entry) => entry.key === key) ?? null, answers,
           (id) => reviews.nodeFor(id, evidenceOf(id))),

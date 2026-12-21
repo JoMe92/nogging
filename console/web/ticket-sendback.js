@@ -8,7 +8,7 @@
 // (`ticket.plan` for a revision planner, `ticket.rework` for the Leads): two actions with two audit
 // records. A reject that does not end `done` sends nothing back.
 import { plainText } from './ticket-format.js';
-import { accessLine, lockLine, planningRoute, roleRoute } from './ticket-plan.js';
+import { outcomeLine, accessLine, lockLine, planningRoute, roleRoute } from './ticket-plan.js';
 import { leadAccessLine, progressRows, roomLeft } from './ticket-release.js';
 import { rejectConfirmation, reviewProgress } from './ticket-review.js';
 import { confirmationText } from './actions.js';
@@ -166,23 +166,28 @@ export async function rejectThenSendBack({ ticket, note, destination, key = null
   return { reject, sendBack };
 }
 
+/**
+ * The ticket page's reject (console-simplify-stage-2): the note and one button are the decision, so
+ * it posts one `ticket.reject` at once with no browser dialog. The send-backs keep theirs.
+ * @param {{ticket: string, fields: {note: string}, key?: string | null}} request
+ * @param {import('./actions.js').ActionDeps} deps
+ * @param {Function} run runAction
+ * @param {(action: object) => void} [progress]
+ */
+export async function rejectNow({ ticket, fields, key = null }, deps, run, progress = () => {}) {
+  return run({ name: 'ticket.reject', ticket, fields, key, confirm: false },
+    { ...deps, onProgress: progress });
+}
+
 /** The status line of a running or ended send-back action. */
 export function sendBackProgress(action) {
   const a = asObject(action);
-  const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
-  switch (a.state) {
-    case 'running': return t('sendBack.running');
-    case 'done': return message ? t('sendBack.doneWith', { message }) : t('sendBack.done');
-    case 'refused':
-      if (a.code === 'lead_cap_reached') return t('sendBack.noLead', { reason: message || t('sendBack.capFull') });
-      return t('sendBack.refused', { reason: message || a.code || t('sendBack.refusedDefault') });
-    case 'failed': return t('sendBack.failed', { reason: message || a.code || t('sendBack.failedDefault') });
-    case 'error': return t('sendBack.error', { reason: message || a.code || t('sendBack.errorDefault') });
-    default: return '';
-  }
+  if (a.state === 'running') return t('sendBack.running');
+  if (a.state === 'refused' && a.code === 'lead_cap_reached') return t('sendBack.noLead', { reason: t('sendBack.capFull') });
+  return outcomeLine('sendBack', a);
 }
 
 /** The status line of the whole chain: the verdict, then the send-back if one ran. */
 export function chainProgress({ reject, sendBack }) {
-  return [reviewProgress(reject), sendBack ? sendBackProgress(sendBack) : ''].filter(Boolean).join(' ');
+  return [reviewProgress(reject, 'ticket.reject'), sendBack ? sendBackProgress(sendBack) : ''].filter(Boolean).join(' ');
 }

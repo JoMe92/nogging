@@ -91,12 +91,10 @@ test('the intervention panel is absent without a current authorized action and v
   assert.equal(panel.node.hidden, true);
 });
 
-test('scope handoff confirms and creates a private draft with only Bead and task IDs', async () => {
+test('scope handoff creates a private draft with only Bead and task IDs', async () => {
   const made = [];
-  const confirmed = [];
   const navigated = [];
   const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {}, run: async () => ({ state: 'done' }),
-    confirmScope: (decision) => { confirmed.push(decision); return true; },
     createDraft: async (title, requestId) => { made.push({ title, requestId }); return { ok: true, body: { draft: { id: 'f'.repeat(32) } } }; },
     navigate: (id) => navigated.push(id),
   });
@@ -107,8 +105,50 @@ test('scope handoff confirms and creates a private draft with only Bead and task
   const input = find(root, (node) => node.tag === 'textarea');
   input.value = 'private agent text must not be copied';
   const button = find(root, (node) => node.tag === 'button' && textOf(node) === 'Planer-Entwurf für eine Umfangsentscheidung anlegen');
-  await button.listeners.click[0]();
-  assert.deepEqual(confirmed, [{ ok: true, bead: 'SPEC-abc', task: 'TASK-NCW-025', title: 'SPEC-abc TASK-NCW-025' }]);
+  const asked = globalThis.confirm;
+  let dialogs = 0;
+  globalThis.confirm = () => { dialogs += 1; return true; };
+  try {
+    await button.listeners.click[0]();
+  } finally {
+    globalThis.confirm = asked;
+  }
+  assert.equal(dialogs, 0, 'the draft button asks no dialog');
   assert.deepEqual(made, [{ title: 'SPEC-abc TASK-NCW-025', requestId: 'e'.repeat(32) }]);
   assert.deepEqual(navigated, ['f'.repeat(32)]);
+});
+
+const ACTIVE = Object.freeze({ session: 'sf-lead-a', instance: 'a'.repeat(16), bead: 'SPEC-abc', task: 'TASK-NCW-025', active: true,
+  worktree: { state: 'clean', paths: [], fingerprint: 'b'.repeat(64) } });
+
+test('a session with a conversation points to the chat instead of a steer field', async () => {
+  const calls = [];
+  const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {},
+    run: async (request) => { calls.push(request); return { state: 'done' }; } });
+  panel.update(ACTIVE, { chat: '#/chat/sf-lead-a' });
+  const link = find(panel.node, (node) => node.tag === 'a' && textOf(node) === 'Im Chat antworten');
+  assert.ok(link, 'the chat link is offered');
+  assert.equal(link.attributes?.href ?? link.getAttribute?.('href'), '#/chat/sf-lead-a');
+  assert.equal(find(panel.node, (node) => node.tag === 'textarea'), null);
+  assert.equal(find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Hinweis prüfen und senden'), null);
+  const stop = find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Lead prüfen und stoppen');
+  await stop.listeners.click[0]();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].fields.action, 'stop', 'no steer post');
+  assert.notEqual(calls[0].confirm, false, 'Stop still asks');
+  assert.ok(calls[0].title && calls[0].ask);
+});
+
+test('a session without a conversation keeps the steer field and its confirmation', async () => {
+  const calls = [];
+  const panel = createInterventionPanel({ name: 'sf-lead-a', randomUUID: () => 'e'.repeat(32), reload: () => {},
+    run: async (request) => { calls.push(request); return { state: 'done' }; } });
+  panel.update(ACTIVE, { chat: null });
+  assert.equal(find(panel.node, (node) => node.tag === 'a' && textOf(node) === 'Im Chat antworten'), null);
+  const input = find(panel.node, (node) => node.tag === 'textarea');
+  input.value = 'finish this task';
+  await find(panel.node, (node) => node.tag === 'button' && textOf(node) === 'Hinweis prüfen und senden').listeners.click[0]();
+  assert.equal(calls[0].fields.action, 'steer');
+  assert.notEqual(calls[0].confirm, false);
+  assert.ok(calls[0].title && calls[0].lines.length);
 });

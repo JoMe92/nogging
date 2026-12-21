@@ -3,7 +3,7 @@
 // it. A device that is not enrolled sees how to enrol it or pair it, never a list: a login alone
 // shows no chat. Drafts make no ticket and take no planning lock; the page says so. The builders
 // are pure (they take a state and callbacks), so the tests render them on the fake document.
-import { registerView } from '../router.js';
+import { cameFrom, registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
@@ -98,7 +98,8 @@ export function listNodes({ list, query = '', archived = false, problem = null, 
     ? el('ul', { class: 'planner-drafts' }, drafts.map((draft) => draftRow(draft, nowMs, on.archive)))
     : emptyState({ title: archived ? message('planner.noArchived') : message('planner.noDrafts'), text: query ? message('planner.noMatch') : message('planner.startNew') });
   return [
-    pageHeading(message('nav.planner'), { actions: [button({ label: message('planner.newChat'), variant: 'primary', on: { click: () => on.create() } })] }),
+    // The idea form above is the one control that creates a draft (TASK-CS2-011).
+    pageHeading(message('nav.planner')),
     top,
     el('p', { class: 'planner-note' }, PRIVATE_NOTE),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
@@ -184,13 +185,14 @@ registerView('planner', {
       if (chat?.draftId !== draft.id) {
         chat?.mounted.leave();
         // A draft opens on its chat; Plan and Quellen are closed sheets over it (TASK-CFT-005).
-        const workspace = plannerPanes('chat', (name) => { state.pane = name; });
+        let plan = null;
+        const workspace = plannerPanes('chat', (name) => { state.pane = name; if (name === 'plan') plan?.open(); });
         const { root: host, panes } = workspace;
         const chatPane = panes.chat; const planPane = panes.plan; const sourcesPane = panes.sources;
         const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
         // The three pane roots stay mounted while hidden so tab switches preserve chat text/focus.
         const attached = mountContext(sourcesPane, { api, draftId: draft.id });
-        const plan = mountPlanPane(planPane, { api, draftId: draft.id });
+        plan = mountPlanPane(planPane, { api, draftId: draft.id });
         // The hand-over to formal planning sits below the plan it shares (TASK-NCW-020).
         const transfer = mountTransfer(planPane, { api, draftId: draft.id });
         const mounted = mountChat(chatPane, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh(),
@@ -236,11 +238,6 @@ registerView('planner', {
 
     const listOn = {
       search: (q) => { state.query = q; paintList(); },
-      create: async () => {
-        const r = await api.create(null, window.crypto.randomUUID());
-        if (r.ok) window.location.hash = `#/planner/${encodeURIComponent(r.body.draft.id)}`;
-        else { note(r); paintList(); }
-      },
       archive: async (draft) => { note(await api.archive(draft.id, !draft.archived, draft.version)); paintList(); },
       retention: async (days) => { note(await api.setRetention(days)); paintList(); },
     };
@@ -322,7 +319,11 @@ registerView('devices', {
   title: message('nav.devices'),
   render(container) {
     const api = plannerClient((url, init) => window.fetch(url, init));
-    const state = { problem: null, pairing: null };
+    const state = { problem: null, pairing: null, back: null };
+    // After an enrolment or a pairing, the way back to the page the owner came from.
+    const from = cameFrom();
+    const backTo = from && !/^#\/devices\b/.test(from) ? from : '#/';
+    const joined = (result) => { note(result); state.back = result.ok ? backTo : null; start(); };
     const show = (nodes) => { clear(container); container.append(...nodes.filter(Boolean)); };
     const note = (result) => { state.problem = result.ok ? null : result.text; };
     const on = {
@@ -338,12 +339,14 @@ registerView('devices', {
       const owner = await api.owner();
       if (!owner.ok) return show([pageHeading(message('nav.devices')), errorState({ title: message('planner.deviceAccessUnavailable'), text: owner.text })]);
       if (!owner.body.enrolled) return show([...enrolNodes({ problem: state.problem,
-        onEnrol: async () => { note(await api.enrol(deviceLabel())); start(); },
-        onPair: async (code) => { note(await api.pair(code, deviceLabel())); start(); },
+        onEnrol: async () => joined(await api.enrol(deviceLabel())),
+        onPair: async (code) => joined(await api.pair(code, deviceLabel())),
       }), el('p', null, el('a', { href: '#/planner' }, message('planner.openPlanner')))]);
       const result = await api.devices();
       if (!result.ok) return show([pageHeading(message('nav.devices')), errorState({ title: message('planner.devicesUnavailable'), text: result.text })]);
-      show([pageHeading(message('nav.devices')), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
+      show([pageHeading(message('nav.devices')),
+        state.back ? el('p', { class: 'planner-back' }, el('a', { class: 'ds-btn ds-btn-primary', href: state.back }, message('planner.back'))) : null,
+        state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
         devicesPanel({ devices: result.body.devices, pairing: state.pairing }, on)]);
     };
     show([pageHeading(message('nav.devices')), loadingState()]);

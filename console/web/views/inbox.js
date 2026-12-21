@@ -9,7 +9,7 @@
 // console-agentic-ux TASK-CAX-001 this is no page of its own: #/inbox and #/inbox/<kind>/<ref> open
 // "Wartet auf dich", whose rows show reportFacts() in place.
 import { el } from '../dom.js';
-import { button, chip, emptyState, errorState, loadingState, notice, panel, select, time } from '../components.js';
+import { button, chip, emptyState, readFailedState, loadingState, notice, panel, select, time } from '../components.js';
 import { DEFER_CHOICES, findReport } from '../workspace-inbox.js';
 import { message } from '../messages.js';
 
@@ -69,7 +69,7 @@ const historyList = (entries, handlers) => el('ul', { class: 'inbox-history' }, 
 export function inboxNodes(state, model, nowMs, handlers) {
   if (!model.hasData && model.rows.length === 0 && model.history.length === 0) {
     if (!state.loaded) return [loadingState({ title: message('inbox.loading'), hint: 'nogg api attention' })];
-    return [errorState({ title: message('inbox.unavailable'), text: `${state.failure ?? message('inbox.readFailure')}. ${message('inbox.retry')}`, hint: 'nogg api attention' })];
+    return [readFailedState({ title: message('inbox.unavailable'), text: `${state.failure ?? message('inbox.readFailure')}. ${message('inbox.retry')}`, hint: 'nogg api attention', loggedOut: state.loggedOut, onRetry: state.retry })];
   }
   const sections = model.groups.map((group) => panel({ title: group.title, id: `inbox-${group.id}` },
     group.rows.length === 0

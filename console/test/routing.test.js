@@ -71,7 +71,7 @@ test('roles keep their written order, lead first', () => {
   assert.equal(rows[0].entries[0].tiers, 'routine, standard');
   assert.equal(rows[0].entries[0].backend, 'herdr');
   assert.equal(rows[0].entries[1].backend, 'default');
-  assert.equal(rows[0].entries[1].tiers, 'all tiers');
+  assert.equal(rows[0].entries[1].tiers, 'alle Stufen');
   assert.equal(rows[0].entries[1].models, 'complex: claude-opus-5-5 · high');
 });
 

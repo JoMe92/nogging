@@ -205,3 +205,34 @@ test('plan API routes are restricted to the draft plan endpoints', async () => {
   assert.equal(artifactRoute(`/api/v1/planner/drafts/${id}/plan/../delete`), null);
   assert.equal(artifactRoute(`/api/v1/planner/drafts/${id}/plan/edit/extra`), null);
 });
+
+// TASK-CS2-011: the plan is read when its sheet opens; there is no "Plan neu laden".
+test('the plan pane reads the plan on open and offers no manual reload', async () => {
+  const { find, textOf } = await import('./helpers/fake-dom.js');
+  const { mountPlanPane } = await import('../web/views/planner-artifacts-panel.js');
+  let reads = 0;
+  const plan = { version: 0, current: null, revisions: [], proposals: [], comments: [] };
+  const api = { plan: async () => { reads += 1; return { ok: true, body: { plan } }; } };
+  const host = document.createElement('div');
+  const pane = mountPlanPane(host, { api, draftId: 'd1' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(reads, 1);
+  assert.equal(find(host, (n) => n.tag === 'button' && /neu laden|Reload/.test(textOf(n))), null);
+  await pane.open();
+  assert.equal(reads, 2, 'opening the sheet reads the plan again');
+  pane.leave();
+});
+
+// PR #1285 review: re-reading the plan on open keeps the owner's unsaved edits.
+test('opening the plan sheet again keeps unsaved edits', async () => {
+  const { mountPlanPane } = await import('../web/views/planner-artifacts-panel.js');
+  const plan = { version: 1, current: { id: 'r1', sections: { goals: 'saved' } }, revisions: [{ id: 'r1', sections: { goals: 'saved' } }], proposals: [], comments: [] };
+  const api = { plan: async () => ({ ok: true, body: { plan } }) };
+  const pane = mountPlanPane(document.createElement('div'), { api, draftId: 'd1' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(pane.state.sections.goals, 'saved');
+  pane.state.sections.goals = 'typed, not saved';
+  await pane.open();
+  assert.equal(pane.state.sections.goals, 'typed, not saved');
+  pane.leave();
+});

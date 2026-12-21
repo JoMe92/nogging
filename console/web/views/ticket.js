@@ -27,7 +27,7 @@ import { taskNote } from './roadmap.js';
 import { readJson } from '../ticket-read.js';
 import { needsNoChange, planConfirmation, planPanel, planProgress } from '../ticket-plan.js';
 import { resultsPanel } from '../ticket-results.js';
-import { BACKLOG_TEXT, COMPARISON_LIMIT, liveIndex, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
+import { COMPARISON_LIMIT, liveIndex, planComparison, progressRows, releaseConfirmation, releaseOffer, releaseProgress, scopeChoices }
   from '../ticket-release.js';
 import { NOT_SIGNED, acceptConfirmation, acceptFields, rejectFields, noteFacts, reviewPanel, reviewProgress } from '../ticket-review.js';
 import { nextStep, stageTimeline } from '../ticket-stage.js';
@@ -41,8 +41,10 @@ import { changesHref } from '../diff-reader.js';
 import { chatHref } from '../chat-choices.js';
 import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
+import { createTicketPoll, holdsRepaint } from '../ticket-poll.js';
+import { POLL_MS } from './board.js';
 import {
-  chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  createSendBackKeys, rejectNow, reworkIds, sendBackConfirmation,
   sendBackOffer, sendBackProgress,
 } from '../ticket-sendback.js';
 
@@ -54,7 +56,7 @@ export function relatedItem(related) {
   return el('li', { class: 'related' },
     el('a', { href: ticketHref(related.id) }, plainText(String(related.id), 80)), ' ',
     chip({ kind: 'status', value: status, text: statusLabel(related.status) }), ' ',
-    el('span', { class: 'related-title' }, plainText(related.title ?? '(no title)', 300)));
+    el('span', { class: 'related-title' }, plainText(related.title ?? message('ticket.noTitle'), 300)));
 }
 
 function relatedSection(id, title, list, none) {
@@ -287,15 +289,14 @@ function scopeFieldset(ticket, liveState, selected, onSelect) {
         disabled: !choice.selectable,
         checked: choice.selectable && (selected ? selected.has(choice.id) : choice.selected),
         on: onSelect ? { change: (event) => onSelect(choice.id, event?.target?.checked === true) } : null }),
-      ` ${choice.id}${choice.title ? ` · ${choice.title}` : ''} (${choice.status}${choice.held ? ', a Lead holds it' : ''})`)));
+      ` ${choice.id}${choice.title ? ` · ${choice.title}` : ''} (${choice.status}${choice.held ? message('ticket.leadHolds') : ''})`)));
 }
 
 /**
  * The release section of a human ticket with a linked change: the release control when it is
- * offered (`onRelease` is what pressing it does), the reviewed scope with "Keep in backlog"
- * (`onKeep`), and the progress panel, joined with `liveState`.
+ * offered (`onRelease` is what pressing it does), the reviewed scope, and the progress panel, joined with `liveState`.
  */
-export function releaseSection(ticket, { onRelease = null, onKeep = null, liveState = null, selected = null, onSelect = null } = {}) {
+export function releaseSection(ticket, { onRelease = null, liveState = null, selected = null, onSelect = null } = {}) {
   const section = el('section', { class: 'detail-section ticket-release', 'aria-labelledby': 'ticket-release', 'data-release': '' },
     el('h2', { id: 'ticket-release' }, message('ticket.release')));
   if (ticket?.kind !== 'ticket' || !ticket.plan?.change) {
@@ -310,9 +311,7 @@ export function releaseSection(ticket, { onRelease = null, onKeep = null, liveSt
     if (scope) section.append(scope);
     section.append(el('p', { class: 'plan-offer' },
       button({ label: message(offer.first ? 'ticket.releasePlan' : 'ticket.startReady', { count: offer.ready }), variant: 'primary', class: 'release-start', 'data-action': 'ticket.release',
-        on: onRelease ? { click: onRelease } : null }),
-      ' ',
-      button({ label: message('ticket.keepBacklog'), class: 'release-keep', 'data-keep': '', on: onKeep ? { click: onKeep } : null })));
+        on: onRelease ? { click: onRelease } : null })));
   }
   const release = ticket.plan.release;
   section.append(el('p', { class: 'detail-none' }, release
@@ -508,9 +507,14 @@ export function nextStepCard(ticket, { onHandToPlanner = null, onRelease = null,
   // At plan review the plan is what the owner decides on, so the card links to the reader.
   const planned = ticket.stage === 'plan-review' ? planPanel(ticket) : null;
   const readPlan = planned?.change && planned.onDevelop ? planHref(planned.change) : null;
+  // In review the result is what the owner decides on: the card links to the first Bead with a pull request.
+  const withPr = ticket.stage === 'review' ? resultsPanel(ticket).rows.find((row) => row.pr) : null;
+  const readChanges = withPr ? changesHref(ticket.id, withPr.beadId) : null;
   if (step.primary && controls[step.primary.id]) {
     box.append(el('p', { class: 'ds-actions next-card-actions' }, controls[step.primary.id](),
       readPlan ? [' ', el('a', { class: 'next-card-link plan-read-link', href: readPlan }, message('plan.read'))] : null,
+      readChanges ? [' ', el('a', { class: 'next-card-link changes-read-link', href: readChanges, 'data-changes-link': '' },
+        message('changes.read'))] : null,
       step.primary.id === 'accept' && reviewPanel(ticket).reject
         ? [' ', sectionLink('ticket-review', message('next.rejectBelow'))] : null));
   } else if (agents) {
@@ -624,7 +628,7 @@ export function ticketNodes(ticket, actions = {}) {
   const stageId = workStage(ticket);
   const stage = STAGES.find((entry) => entry.id === stageId);
   const lead = el('header', { class: 'detail-lead ticket-header' },
-    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)), ' ',
+    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? message('ticket.noTitle'), 300)), ' ',
     chip({ kind: 'status', value: ticket.status, text: stage?.label ?? statusLabel(ticket.status) }), ' ',
     el('span', { class: 'ticket-id' }, plainText(String(ticket.id ?? ''), 80)));
   const human = ticket?.kind === 'ticket';
@@ -723,21 +727,19 @@ registerView('ticket', {
   title: message('work.ticket'),
   render(container, params) {
     const id = params.id;
-    const refresh = button({ label: message('ticket.refresh'), variant: 'primary' });
     const status = el('p', { class: 'freshness', role: 'status' }, message('ticket.loading'));
     const actionStatus = notice({ kind: 'info', class: 'plan-progress', 'aria-live': 'polite' });
     const body = el('div', { class: 'detail-body' });
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/board' }, message('ticket.openBoard'))),
-      pageHeading(id, { actions: refresh }),
+      pageHeading(id),
       status, actionStatus, body);
     let closed = false;
-    let reading = false;
     let acting = false;
     let shown = null;
     let liveState = null;
     let live = null;
-    // The shown segment survives a reload after Refresh or an action.
+    // The shown segment survives a poll or the read after an action.
     let segment = 'overview';
     // The release section and the "Nächster Schritt" card follow the live stream, since both
     // read the live state; the rest of the view stays as read.
@@ -760,7 +762,7 @@ registerView('ticket', {
       body.querySelector?.('[data-agent-link]')?.replaceWith(agentLink(shown, liveState));
       const current = body.querySelector?.('[data-release]');
       if (!current) return;
-      const section = releaseSection(shown, { onRelease: release, onKeep: keep, liveState, selected: scopeSelected, onSelect: selectTask });
+      const section = releaseSection(shown, { onRelease: release, liveState, selected: scopeSelected, onSelect: selectTask });
       if (!section) return;
       // Keep the disclosure: same summary, id and link target, and its open or closed state.
       const disclosed = current.tagName?.toLowerCase?.() === 'details' || current.tag === 'details';
@@ -801,7 +803,7 @@ registerView('ticket', {
       }
       if (closed) return;
       actionStatus.textContent = planProgress(ended);
-      if (ended.state !== 'cancelled') load();
+      if (ended.state !== 'cancelled') poll.reload();
     };
     // The reviewed scope the owner selected (TASK-NCW-022); null until a checkbox changes.
     let scopeSelected = null;
@@ -811,11 +813,6 @@ registerView('ticket', {
       }
       if (checked) scopeSelected.add(task);
       else scopeSelected.delete(task);
-    }
-    // "Keep in backlog": a choice of its own that writes nothing and starts nothing.
-    function keep() {
-      if (acting || closed) return;
-      actionStatus.textContent = BACKLOG_TEXT;
     }
     // "Release plan" / "Start next ready tasks": read the board (cap, live Leads, access level)
     // and the routing view, confirm the plan commit and the reviewed scope shown, run the action
@@ -847,7 +844,7 @@ registerView('ticket', {
       actionStatus.textContent = releaseProgress(ended);
       if (ended.state !== 'cancelled') {
         scopeSelected = null;
-        load();
+        poll.reload();
       }
     }
     // "Accept": confirm (the dialog says it signs nothing), run the action, then read again.
@@ -863,7 +860,7 @@ registerView('ticket', {
       try {
         ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
           browserDeps((action) => {
-            if (!closed) actionStatus.textContent = reviewProgress(action);
+            if (!closed) actionStatus.textContent = reviewProgress(action, name);
           }));
       } catch {
         // ended stays the network error
@@ -872,8 +869,8 @@ registerView('ticket', {
         if (event?.target) setBusy(event.target, false);
       }
       if (closed) return;
-      actionStatus.textContent = reviewProgress(ended);
-      if (ended.state !== 'cancelled') load();
+      actionStatus.textContent = reviewProgress(ended, name);
+      if (ended.state !== 'cancelled') poll.reload();
     };
     const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), acceptFields(), event);
     // The board (settings, planning lock, live Leads) and the routing view, for a send-back's lines.
@@ -881,24 +878,20 @@ registerView('ticket', {
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
       return [board.body?.data ?? null, routing.body?.data ?? null];
     };
-    // "Reject" asks no destination: one confirmation, then the reject alone; the page then offers
-    // "Back to planner" and "Back to Leads", each with its own confirmation. A retry of the same
-    // note reuses the reject's idempotency key.
+    // "Reject" asks no destination and no dialog (console-simplify-stage-2): the note and the one
+    // button are the decision, so it posts the reject at once; the page then offers "Back to
+    // planner" and "Back to Leads", each with its own confirmation. A retry of the same note reuses
+    // the reject's idempotency key, and a reject that did not go through keeps the note on screen.
     const reject = async (note, event) => {
-      const destination = 'later';
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      let ended = { reject: networkError(), sendBack: null };
+      let ended = networkError();
       try {
-        const confirmation = rejectSendBackConfirmation(shown, note, destination, null, null);
         const fields = rejectFields(note);
-        // The send-back's round is the one this reject adds.
-        const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
-        ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields),
-          sendBackKey: () => sendBackKeys.keyFor(next, destination), confirmation }, browserDeps(), runAction, (step, action) => {
-            if (!closed) actionStatus.textContent = step === 'reject' ? reviewProgress(action) : sendBackProgress(action);
-          });
+        ended = await rejectNow({ ticket: id, fields, key: rejectKeys.keyFor(fields) }, browserDeps(), runAction, (action) => {
+          if (!closed) actionStatus.textContent = reviewProgress(action, 'ticket.reject');
+        });
       } catch {
         // ended stays the network error
       } finally {
@@ -906,11 +899,10 @@ registerView('ticket', {
         if (event?.target) setBusy(event.target, false);
       }
       if (closed) return;
-      if (ended.reject.state === 'done') rejectKeys.done();
-      if (clearsComments(ended.reject)) clearComments(commentsKey(shown));
-      if (ended.sendBack) sendBackKeys.ended(ended.sendBack);
-      actionStatus.textContent = chainProgress(ended);
-      if (ended.reject.state !== 'cancelled') load();
+      if (ended.state === 'done') rejectKeys.done();
+      if (clearsComments(ended)) clearComments(commentsKey(shown));
+      actionStatus.textContent = reviewProgress(ended, 'ticket.reject');
+      if (ended.state === 'done') poll.reload();
     };
     // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,
     // run `ticket.plan` (a revision planner) or `ticket.rework`, then read again.
@@ -935,7 +927,7 @@ registerView('ticket', {
       if (closed) return;
       sendBackKeys.ended(ended);
       actionStatus.textContent = sendBackProgress(ended);
-      if (ended.state !== 'cancelled') load();
+      if (ended.state !== 'cancelled') poll.reload();
     };
     // The Work record (TASK-CDB-003) is read on its own after the fields are shown, so a slow
     // token store never holds the ticket back. A newer read replaces an older one's answer.
@@ -945,40 +937,49 @@ registerView('ticket', {
       attachWorkRecord(body.querySelector?.('[data-segment-panel="evidence"]') ?? body, () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}/work-record`),
         () => !closed && mine === workReads);
     };
-    const load = async () => {
-      if (closed || reading) return;
-      reading = true;
-      setBusy(refresh, true, message('ticket.reading'));
-      status.textContent = message('ticket.reading');
-      const result = await readJson(`/api/v1/tickets/${encodeURIComponent(id)}`);
-      if (closed) return;
+    const paint = (data) => {
       clear(body);
-      if (result.failure || !result.body?.data) {
-        body.appendChild(emptyState({
-          title: result.status === 404 ? message('ticket.noSuch') : message('ticket.unavailable'),
-          text: result.failure ?? message('ticket.notSent'),
-          hint: `nogg api ticket ${id}`,
-        }));
-        status.textContent = message('ticket.retryRefresh');
-      } else {
-        shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onKeep: keep, onAccept: accept,
-          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
-          segment, onSegment: (name) => { segment = name; } }));
-        follow();
-        loadWorkRecord();
-        status.textContent = message(result.body.stale ? 'ticket.readStale' : 'ticket.readAt', { time: new Date().toLocaleTimeString() });
-      }
-      reading = false;
-      setBusy(refresh, false);
+      shown = data;
+      body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept,
+        onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
+        segment, onSegment: (name) => { segment = name; } }));
+      follow();
+      loadWorkRecord();
     };
-    refresh.addEventListener('click', load);
+    const retry = button({ label: message('common.retry'), on: { click: () => poll.reload() } });
+    const poll = createTicketPoll({
+      read: () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}`),
+      intervalMs: POLL_MS,
+      // A typed note, a ticked or focused scope, or a running action is never repainted away.
+      held: () => holdsRepaint({ acting, scopeTouched: scopeSelected !== null,
+        fields: body.querySelectorAll?.('textarea[name="note"], input[data-scope-task]') ?? [],
+        active: globalThis.document?.activeElement ?? null }),
+      show: (result) => {
+        paint(result.body.data);
+        clear(status);
+        status.append(message(result.body.stale ? 'ticket.readStale' : 'ticket.readAt', { time: new Date().toLocaleTimeString() }));
+      },
+      // A failed read keeps a ticket already shown and offers "Erneut versuchen".
+      fail: (result) => {
+        if (!shown) {
+          clear(body);
+          body.appendChild(emptyState({
+            title: result?.status === 404 ? message('ticket.noSuch') : message('ticket.unavailable'),
+            text: result?.failure ?? message('ticket.notSent'),
+            hint: `nogg api ticket ${id}`,
+          }));
+        }
+        clear(status);
+        status.append(message('ticket.readFailed'), ' ', retry);
+      },
+    });
     leaveView = () => {
       closed = true;
+      poll.stop();
       live?.stop();
       live = null;
     };
-    load();
+    poll.start();
   },
   leave() {
     leaveView?.();
