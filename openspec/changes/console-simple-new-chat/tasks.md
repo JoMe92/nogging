@@ -52,7 +52,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 6. A Wartet row defers with one control
 
-- [ ] TASK-SNC-009 [routine] [~100 loc: PO-sized slice below the range] A Wartet row defers with one control.
+- [x] TASK-SNC-009 [routine] [~100 loc: PO-sized slice below the range] A Wartet row defers with one control.
   A Wartet row offers one "Später" that defers for one day and "Erledigt für mich"; the row title opens the details; the duration select and the separate Details control are gone; a dismissed row still returns when its source revision changes.
   Tests: small (Später defers one day with no choice; title opens details; dismissed row returns on a new revision).
   Check: `console/test/cockpit.test.js`, `console/test/workspace-inbox.test.js`, `console/test/workspace-inbox-view.test.js`.
