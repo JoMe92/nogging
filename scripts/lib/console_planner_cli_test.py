@@ -4,6 +4,7 @@ counts only as a private regular file of the caller; `logged_in` needs `Logged i
 and exit status zero; the Claude probe keeps four named facts. The planner_seconds bounds and a
 missing module naming itself are pinned too."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -148,6 +149,55 @@ class MissingModule(unittest.TestCase):
             done = subprocess.run([sys.executable, "-c", probe, str(scripts / "nogg")],
                                   capture_output=True, text=True, env=env, timeout=60)
         self.assertIn("scripts/lib/console_planner_cli.py is not installed", done.stdout, done.stderr)
+
+
+class DelegateEqualsModule(unittest.TestCase):
+    """TASK-AVG-006: each planner verb gives the same refusal through scripts/nogg's delegate as
+    through the module, and a missing module fails `nogg planner` naming itself."""
+    @classmethod
+    def setUpClass(cls):
+        from importlib.machinery import SourceFileLoader
+        cls.nogg = SourceFileLoader("nogg_planner_delegate", str(HERE.parent / "nogg")).load_module()
+
+    def args(self, verb, **extra):
+        import argparse
+        base = dict(verb=verb, grant=None, preview=False, path=None, start=1, count=50, change=None,
+                    commit=None, search=None)
+        base.update(extra)
+        return argparse.Namespace(**base)
+
+    def run_both(self, args, stdin=b""):
+        import io
+        outs = []
+        for call in (lambda: self.nogg.console_planner_command(args),
+                     lambda: cli.console_planner_command(self.nogg.WORKTREE_HOST, args)):
+            out = io.StringIO()
+            fake_in = mock.Mock(); fake_in.buffer = io.BytesIO(stdin); fake_in.fileno = lambda: 0
+            with mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stdin", fake_in), \
+                 mock.patch.object(self.nogg, "console_caller_facts", return_value=(None, None, False)), \
+                 mock.patch.object(self.nogg, "session_records", return_value=[]):
+                code = call()
+            text = out.getvalue()
+            outs.append((code, re.sub(r'"(generated_at|now)": "[^"]*"', '"T"', text)))
+        return outs
+
+    def test_web_search_without_grant_is_refused_alike(self):
+        first, second = self.run_both(self.args("web-search"))
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], 1)
+        self.assertIn("not_allowed", first[1])
+
+    def test_source_bad_change_is_refused_alike(self):
+        first, second = self.run_both(self.args("source", change="Bad Name!"))
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], 1)
+        self.assertIn("bad_path", first[1])
+
+    def test_missing_module_names_itself_for_planner(self):
+        with mock.patch.object(self.nogg, "_lib_import", side_effect=ModuleNotFoundError(name="console_planner_cli")):
+            with self.assertRaises(RuntimeError) as caught:
+                self.nogg.console_planner_command(self.args("capabilities"))
+        self.assertIn("scripts/lib/console_planner_cli.py is not installed", str(caught.exception))
 
 
 if __name__ == "__main__":
