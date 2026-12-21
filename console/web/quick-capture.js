@@ -11,9 +11,8 @@
 // disabled with a link to Geräte. Every string goes in as text (dom.js).
 import { el, clear } from './dom.js';
 import { button, field, setBusy, textarea } from './components.js';
-import { createKeys } from './ticket-create.js';
+import { createChatStarts } from './chat-starts.js';
 import { leaveForTicket } from './new-idea.js';
-import { rememberStartedHere } from './chat-read-state.js';
 import { browserMedia, createDictateControl } from './chat-voice.js';
 import { plannerClient } from './planner-client.js';
 import { browserDeps, runAction } from './actions.js';
@@ -28,7 +27,7 @@ export const START_TIERS = Object.freeze(['routine', 'standard', 'complex']);
 export const START_PATH = '/api/v1/planner/actions/session.start';
 /** The refusal codes of `session.start` that have their own sentence (stage-3 Decision 3); any other is generic. */
 export const START_CODES = Object.freeze(['agent_not_listed', 'agent_not_ready', 'cap_reached', 'usage_denied', 'launch_uncertain',
-  'planning_lock_held', 'idempotency_conflict', 'too_long', 'command_prefix', 'text_required']);
+  'planning_lock_held', 'idempotency_conflict', 'too_long', 'command_prefix', 'text_required', 'too_many_starts']);
 
 /** The German sentence for a refused start: by its code only, never the server's text. */
 export function startRefusal(code) {
@@ -123,7 +122,8 @@ export function captureButton(className) {
  */
 export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   go = (hash) => { globalThis.location.hash = hash; }, dictation = () => null, focus = (node) => node.focus?.(),
-  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities(), routing = () => readPlanningRouting() }) {
+  onRoute = (listener) => globalThis.addEventListener?.('hashchange', listener), capabilities = () => readCapabilities(), routing = () => readPlanningRouting(),
+  starts = createChatStarts({ storage, run, randomUUID }) }) {
   const text = textarea({ rows: 4, name: 'capture-text' });
   const textField = field({ id: 'capture-text', label: t('capture.textLabel'), control: text });
   const status = el('p', { class: 'capture-status', role: 'status', 'aria-live': 'polite' });
@@ -144,7 +144,6 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       gapHint, el('div', { class: 'capture-actions' }, send), asTicket, status));
 
   const value = () => String(text.value ?? '');
-  const startKeys = createKeys(randomUUID);
   const state = { enrolled: null, busy: false, returnTo: null, agents: [], planning: null, agent: null, tier: 'standard', expanded: false };
   /** The ready runtimes the planning routing lists at the chosen tier. */
   const offered = () => state.agents.filter((agent) => routedFor(state.planning, agent, state.tier));
@@ -211,18 +210,14 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
   };
 
   async function start(value) {
-    const fields = { agent: state.agent, tier: state.tier, text: value, confirmed: true };
     say(t('capture.starting'));
     const run_ = starting = {};
-    // The tap on Senden is the confirmation (Decision 2): no browser confirmation follows.
-    const ended = await run({ name: 'session.start', path: START_PATH, fields, key: startKeys.keyFor(fields), confirm: false });
+    // The tap on Senden is the confirmation (Decision 2): no browser confirmation follows. TASK-SNC-004:
+    // the start is a pending object of this tab; it outlives the sheet and resumes with the same key.
+    const ended = await starts.submit({ agent: state.agent, tier: state.tier, text: value });
     // The sheet was closed (or reopened) while the start ran: the page stays, the switcher lists it.
     const open = starting === run_ && !node.hasAttribute('hidden');
     const session = ended?.state === 'done' && typeof ended.result?.session === 'string' ? ended.result.session : '';
-    if (session) {
-      startKeys.done();
-      rememberStartedHere(storage(), session);
-    }
     if (!open) return undefined;
     const href = session ? `#/chat/${encodeURIComponent(session)}` : '';
     if (session && ended.result.first_message === 'failed') return say(t('capture.firstFailed'), href, t('capture.openChat'));
@@ -299,6 +294,8 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
       return readOwner();
     },
     close: hide,
+    /** TASK-SNC-004: this tab's pending starts. */
+    starts,
     get state() { return { ...state }; },
   };
 }
@@ -339,7 +336,7 @@ export function browserDictation(field) {
 
 /** The sheet with this browser's facilities (app.js builds it once). */
 export function browserQuickCapture() {
-  return createQuickCapture({
+  const sheet = createQuickCapture({
     api: plannerClient((url, init) => globalThis.fetch(url, init)),
     run: (request) => runAction(request, browserDeps()),
     randomUUID: () => globalThis.crypto.randomUUID(),
@@ -347,4 +344,6 @@ export function browserQuickCapture() {
     dictation: browserDictation,
     focus: (node) => node.focus?.({ preventScroll: true }),
   });
+  sheet.starts.resume().catch(() => {});
+  return sheet;
 }

@@ -116,6 +116,29 @@ test('a double tap posts one key; changed text takes a new key', async () => {
   assert.notEqual(calls.runs.at(-1).key, calls.runs[0].key);
 });
 
+test('a start outlives the closed sheet and a second Senden resumes it with the same key (TASK-SNC-004)', async () => {
+  let release;
+  const { sheet, calls, store } = sheetOf({ ended: () => new Promise((r) => { release = r; }) });
+  await sheet.open();
+  type(sheet, 'Eine Frage\nmit Details');
+  const first = tap(senden(sheet));
+  sheet.close();
+  assert.equal(sheet.starts.list()[0].state, 'starting', 'closing the sheet does not cancel the start');
+  await sheet.open();
+  type(sheet, 'Eine Frage\nmit Details');
+  const second = tap(senden(sheet));
+  assert.equal(calls.runs.length, 1, 'the running start is not asked twice');
+  release(STARTED);
+  await Promise.all([first, second]);
+  assert.equal(sheet.starts.list()[0].session, 'nogg-planning-console-0a1b2c3d');
+  assert.deepEqual(readStartedHere(store), ['nogg-planning-console-0a1b2c3d']);
+});
+
+test('a fourth running start has its own German sentence', () => {
+  assert.ok(START_CODES.includes('too_many_starts'));
+  assert.match(startRefusal('too_many_starts'), /drei/);
+});
+
 test('each refusal code gives its German sentence and keeps the text; an unknown code the generic one', async () => {
   const sentences = new Set();
   for (const code of [...START_CODES, 'something_new']) {
