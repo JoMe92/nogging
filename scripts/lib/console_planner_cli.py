@@ -1,10 +1,13 @@
-"""The Planner set-up (architecture-improvement-verb-groups TASK-AVG-005): the facts a Pi,
-Claude or Codex planning turn decides from, the two login probes and the turn limits. scripts/nogg
-loads this module only when `nogg planner` runs; every function that needs scripts/nogg takes its
+"""The Planner set-up and verbs (architecture-improvement-verb-groups TASK-AVG-005, TASK-AVG-006):
+`nogg planner capabilities`, `turn`, `source` and `web-search`, the facts a Pi, Claude or Codex
+planning turn decides from, the two login probes and the turn limits. scripts/nogg keeps
+`console_planner_command` and `console_planner_host` as thin delegates and loads this module only
+when `nogg planner` runs; every function that needs scripts/nogg takes its
 host object first and reaches CFG, ORCHESTRATOR_HOME, the model table, the tool-version and Pi
 login helpers and redact through it. No fact a host reports changed with the move. The login
 probes keep what they return small: the Claude probe four named facts, the Codex probe whether a
 ChatGPT login exists and its auth file only when that is a private regular file of the caller."""
+import datetime as dt
 import hashlib
 import json
 import os
@@ -12,6 +15,7 @@ import re
 import shutil
 import stat as stat_module
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -176,3 +180,149 @@ def planner_seconds(console, key, default):
     """A planning-turn limit from the `console` block: whole seconds from 1 to 3600, else the default."""
     value = console.get(key)
     return float(value) if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 3600 else float(default)
+
+
+def console_planner_command(h, args):
+    """`nogg planner capabilities` (one envelope) and `nogg planner turn --grant <id>` (a stream of
+    events, each with `api_version`, ending in one `done`): the Console's planning chat
+    (console-product-workspace TASK-NCW-008). The caller class comes from h.console_caller_facts(),
+    as for `nogg ticket`; a turn needs the Console's single-use grant."""
+    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
+    api = h.console_api_modules()
+    import console_ticket_grants as grants
+    planner = planner_pi_module(h)
+    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
+    def emit(event):
+        sys.stdout.write(json.dumps({"api_version": api.API_VERSION, **event}, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    try:
+        records = [rec for _, rec in h.session_records(h.canonical_sessions_dir())]
+        session, refusal, proof_failed = h.console_caller_facts(records)
+        klass = api.caller_class(None if proof_failed else session, refusal,
+                                 orchestrator_name=h.orchestrator_session_name(), proof_failed=proof_failed)
+        grants_dir = (h.ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
+        if args.verb == "web-search":
+            return console_planner_web_search(h, args, api, klass, grants_dir, now_fn)
+        claim = lambda grant_id: grants.claim_grant(grants_dir, grant_id, action=planner.GRANT_ACTION,
+                                                    ticket=None, plan_commit=None, now=now_fn)
+        if args.verb == "source":
+            return console_planner_source(h, args, api, now_fn)
+        host = console_planner_host(h, planner, klass, claim)
+        claude = planner_claude_module(h)
+        codex = planner_codex_module(h)
+        if args.verb == "capabilities":
+            caps = planner.capabilities(host)
+            try:
+                other = claude.capabilities(console_planner_claude_host(h, claude, host))
+            except Exception:
+                other = {"runtime": "claude", "available": False, "reason": "Claude Code's planning state cannot be read",
+                         "models": [], "efforts": [], "tools": []}
+            try:
+                third = codex.capabilities(console_planner_codex_host(h, codex, host))
+            except Exception:
+                third = {"runtime": "codex", "available": False, "reason": "Codex CLI planning state cannot be read",
+                         "models": [], "efforts": [], "tools": []}
+            caps["clients"] = [dict(caps), other, third]
+            print(json.dumps(api.envelope(caps, now=now_fn), ensure_ascii=False))
+            return 0
+        # The grant names its client: claim it once, then hand the turn to that client's adapter.
+        if klass == "unknown" and args.grant:
+            claimed = {}
+            try:
+                claimed["doc"] = claim(args.grant)
+            except Exception as exc:
+                claimed["error"] = exc
+            def once(grant_id):
+                if "error" in claimed:
+                    raise claimed["error"]
+                return claimed["doc"]
+            host.claim = once
+            params = (claimed.get("doc") or {}).get("params")
+            if isinstance(params, dict) and params.get("runtime") == claude.RUNTIME:
+                claude.turn(console_planner_claude_host(h, claude, host), args.grant, sys.stdin.fileno(), emit)
+                return 0
+            if isinstance(params, dict) and params.get("runtime") == codex.RUNTIME:
+                codex.turn(console_planner_codex_host(h, codex, host), args.grant, sys.stdin.fileno(), emit)
+                return 0
+            if isinstance(params, dict) and params.get("runtime") not in (None, "pi"):
+                emit(planner.done_event("refused", code="bad_grant", message="the grant names a planning client this host does not have"))
+                return 0
+        planner.turn(host, args.grant, sys.stdin.fileno(), emit)
+        return 0
+    except Exception as exc:
+        import session_signals as signals
+        message = signals.clean_excerpt(str(exc), h.redact, limit=300) or "the planning chat failed"
+        if args.verb in ("capabilities", "source"):
+            print(json.dumps(api.envelope(error={"code": "source_error", "message": message}, now=now_fn)))
+            return 1
+        emit(planner.done_event("failed", code="source_error", message=message))
+        return 0
+
+
+def console_planner_source(h, args, api, now_fn):
+    """Browse one committed file/tree or search one selected tree for planner evidence. Reads Git
+    objects only; selected old commits must remain reachable from the current HEAD."""
+    import planner_source as source
+    import session_signals as signals
+    root = h.ORCHESTRATOR_HOME.resolve()
+    def git(argv):
+        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), *argv], capture_output=True,
+                              timeout=15, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+        return done.returncode, done.stdout
+    status, head = git(["rev-parse", "--verify", "HEAD^{commit}"])
+    try:
+        path, start, count = args.path, args.start, args.count
+        if args.change is not None:  # a change's proposal, the first 200 lines
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.change):
+                raise source.Refused("bad_path", "not a change name")
+            path, start, count = f"openspec/changes/{args.change}/proposal.md", 1, 200
+        current = head.decode("ascii", "replace").strip() if status == 0 else ""
+        commit = args.commit or current
+        if args.commit and git(["merge-base", "--is-ancestor", args.commit, current])[0] != 0:
+            raise source.Refused("unknown_snapshot", "that snapshot is not in the current project history")
+        scrub = lambda text: signals.scrub_secrets(h.redact(text))
+        if args.search is not None:
+            data = source.search_source(git, commit, path, args.search, scrub=scrub)
+        else:
+            data = source.read_source(git, commit, path, start, count, scrub=scrub)
+    except source.Refused as refused:
+        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}, now=now_fn)))
+        return 1
+    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
+    return 0
+
+
+def console_planner_web_search(h, args, api, caller_class, grants_dir, now_fn):
+    """One query-bound, owner-consented public search; only the Console service may call it."""
+    import planner_web_search as research
+    import console_ticket_grants as grants
+    if caller_class != "unknown" or (not args.preview and not args.grant):
+        print(json.dumps(api.envelope(error={"code": "not_allowed", "message": "public research needs a Console consent grant"}), ensure_ascii=False))
+        return 1
+    try:
+        raw = sys.stdin.buffer.read(2048)
+        if len(raw) >= 2048:
+            raise research.Refused("bad_query", "The public query input exceeded its limit.")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise research.Refused("bad_query", "The public query input is invalid.") from None
+        query = research.scrub_query(payload.get("query") if isinstance(payload, dict) else None)
+        if args.preview:
+            print(json.dumps(api.envelope({"query": query}), ensure_ascii=False))
+            return 0
+        doc = grants.claim_grant(grants_dir, args.grant, action="planner.research", ticket=None,
+                                 plan_commit=None, now=now_fn)
+        params = doc.get("params") if isinstance(doc, dict) else None
+        expected = hashlib.sha256(query.encode("utf-8")).hexdigest()
+        if not isinstance(params, dict) or set(params) != {"chat", "query_sha256"} or not re.fullmatch(r"[0-9a-f]{32}", str(params.get("chat", ""))) or params.get("query_sha256") != expected:
+            raise research.Refused("bad_grant", "The consent grant does not match this public query.")
+        result = research.run(query)
+        print(json.dumps(api.envelope(result), ensure_ascii=False))
+        return 0
+    except grants.GateRefused as refused:
+        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}), ensure_ascii=False))
+        return 1
+    except research.Refused as refused:
+        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}), ensure_ascii=False))
+        return 1

@@ -105,13 +105,15 @@ the Lead launch and kickoff that release, rework and settings share),
 and the Planner and Lead image copies), `scripts/lib/discoveries_cli.py`
 (`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/api_cli.py`
 (`api`: its verb dispatcher and the reads only it reaches; the caller facts,
-evidence, roadmap, ticket and planner set-up, the version data and the one
+evidence, roadmap and ticket set-up, the version data and the one
 session classifier of the ticket, attention and health reads stay in
-`scripts/nogg`). A module reaches `scripts/nogg`'s
+`scripts/nogg`) and `scripts/lib/console_planner_cli.py` (`planner`:
+`capabilities`, `turn`, `source` and `web-search`, with the Planner host
+builders and login probes). A module reaches `scripts/nogg`'s
 helpers through a host object that looks each name up when it is used, so the
 configuration, `ROOT` and a test's replacement apply. Diagnostics another
 command also uses stay in `scripts/nogg`. Without its module a command is
-absent or, for `doctor`, `ticket`, `api` and `discoveries`, fails naming the module; every other command still
+absent or, for `doctor`, `ticket`, `api`, `discoveries` and `planner`, fails naming the module; every other command still
 runs.
 
 The Console's reader is the one long-lived use of the launcher
