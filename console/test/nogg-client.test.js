@@ -1,5 +1,5 @@
 // Medium tests of the only process module, against the stub `scripts/nogg` in a temporary root.
-import { test, after } from 'node:test';
+import { test, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { API_VERSION, API_VERBS, NoggError, READ_LIMITS, createNoggClient, unwrap } from '../server/nogg-client.js';
 import { makeRoot, stubEnv, REPO_DIR as REPO } from './helpers/root.js';
@@ -295,7 +295,10 @@ test('a read through the reader resolves the same data as the spawn path', async
   assert.deepEqual(calls(), [], 'no separate process');
 });
 
-test('a reader that exits or answers out of frame makes that read a separate process; a new reader starts after the pause', async () => {
+test('a reader that exits or answers out of frame makes that read a separate process; a new reader starts after the pause', async (t) => {
+  // The pause is measured on a mocked Date clock, so a slow separate process cannot outlast it.
+  mock.timers.enable({ apis: ['Date'], now: 0 });
+  t.after(() => mock.timers.reset());
   for (const bad of ['exit', 'garbage']) {
     const { nogg, calls, mode, starts } = readerClient({ session: { stdout: doc({ data: { name: 'x' } }) } }, { restartMs: 200 });
     mode(bad);
@@ -304,7 +307,7 @@ test('a reader that exits or answers out of frame makes that read a separate pro
     mode('ok');
     assert.deepEqual(await nogg.call('session', ['x']), { name: 'x' }, 'inside the pause: a separate process');
     assert.equal(calls().length, 2);
-    await new Promise((r) => setTimeout(r, 250));
+    mock.timers.tick(250);
     assert.deepEqual(await nogg.call('session', ['y']), { via: 'reader', argv: ['api', 'session', 'y'] });
     assert.equal(starts(), 2);
   }

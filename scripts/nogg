@@ -626,10 +626,13 @@ def planning_worktree(planning_id, description, location=None):
     print(f"branch: {branch} (from {base})")
     print(f"record: {record_path.relative_to(ROOT)}")
     return str(location)
+def is_bead_id(value):
+    """The CLI's one Bead id rule (scripts/lib/bead_id.py), imported only when an id is checked."""
+    return _lib_import("bead_id").is_bead_id(value)
 IMPLEMENT_BRANCH_RE = re.compile(r"^(feat|fix|chore|docs|refactor|perf|test)/[a-z0-9]+(?:-[a-z0-9]+)*$")
 def implementation_worktree_path(bead_id):
     """The predictable sibling path `worktree implement` allocates for a Bead."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id or "") or ".." in bead_id:
+    if not is_bead_id(bead_id) or ".." in bead_id:
         raise RuntimeError(f"implementation worktree path refused: {bead_id!r} is not a plain Bead ID; "
                            "use the ID `bd show` prints, or signal blocked")
     safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower())
@@ -887,186 +890,29 @@ def _read_beads():
     return issues
 def labels(issue): return issue.get("labels") or []
 DISCOVERY_LABEL = "discovery"
+def _discoveries_cli():
+    """scripts/lib/discoveries_cli.py: `nogg discoveries` and the acknowledgement ledger. Without
+    it only these commands and the ledger reads fail, naming the module."""
+    try:
+        return _lib_import("discoveries_cli")
+    except ModuleNotFoundError as exc:
+        if exc.name != "discoveries_cli":
+            raise
+        raise RuntimeError("scripts/lib/discoveries_cli.py is not installed beside scripts/nogg; "
+                           "reinstall Nogging to get the discoveries command and the acknowledgement ledger") from None
+# Thin delegates: api_cli.py, atomic_json_state and the dispatcher reach these through scripts/nogg.
 def acknowledgement_ledger():
-    return Path(canonical_repository_state(ROOT)["state_dir"]) / "acknowledged-discoveries.json"
+    return _discoveries_cli().acknowledgement_ledger(WORKTREE_HOST)
 def read_acknowledgements(path):
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return {}, None
-    try:
-        data = json.loads(raw)
-        if (not isinstance(data, dict)
-                or any(not isinstance(k, str) or not k or not isinstance(v, str)
-                       for k, v in data.items())):
-            raise ValueError("expected Bead IDs mapped to timestamp strings")
-    except (ValueError, UnicodeError) as exc:
-        raise RuntimeError(f"acknowledgement ledger {path} is malformed; restore or repair it before acknowledging") from exc
-    return data, raw
-
+    return _discoveries_cli().read_acknowledgements(path)
 def atomic_acknowledgements_write(path, raw):
-    """Replace only after a complete, flushed write in the same directory."""
-    fd, temporary = tempfile.mkstemp(prefix=path.name + ".tmp-", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
-
-def acknowledgement_backup(path, raw, shared_state):
-    if raw is None:
-        return
-    backups = data_dir(shared_state / "acknowledged-discoveries.backups")
-    name = hashlib.sha256(str(path).encode() + b"\0" + raw).hexdigest() + ".json"
-    backup = backups / name
-    if backup.exists():
-        if backup.read_bytes() != raw:
-            raise RuntimeError(f"acknowledgement backup {backup} is damaged; repair before continuing")
-    else:
-        atomic_acknowledgements_write(backup, raw)
-
-def acknowledgement_transaction(ids=()):
-    path = acknowledgement_ledger()
-    local = STATE / "acknowledged-discoveries.json"
-    sources = [path] if local == path else [path, local]
-    if not ids and not any(p.exists() for p in sources):
-        return {}
-    data_dir(path.parent)
-    with path.with_suffix(".lock").open("a") as lockfile:
-        fcntl.flock(lockfile, fcntl.LOCK_EX)
-        snapshots = [(source, *read_acknowledgements(source)) for source in sources]
-        canonical = snapshots[0][1]
-        merged = dict(canonical)
-        for _source, existing, _raw in snapshots[1:]:
-            for bid, timestamp in existing.items():
-                if bid not in merged:
-                    merged[bid] = timestamp
-                else:
-                    # Retain the earliest known acknowledgement when both
-                    # timestamps can be interpreted; never infer review from status.
-                    try:
-                        if dt.datetime.fromisoformat(timestamp) < dt.datetime.fromisoformat(merged[bid]):
-                            merged[bid] = timestamp
-                    except (ValueError, TypeError):
-                        pass
-        for bid in ids:
-            if not isinstance(bid, str) or not bid:
-                raise RuntimeError("acknowledgement requires a non-empty Bead ID")
-            merged.setdefault(bid, now())
-        if merged != canonical or (ids and snapshots[0][2] is None):
-            for source, _data, raw in snapshots:
-                acknowledgement_backup(source, raw, path.parent)
-            atomic_acknowledgements_write(path, (json.dumps(merged, indent=2, sort_keys=True) + "\n").encode())
-        return merged
-
-def load_ack():
-    """Merge this checkout's legacy ledger into durable shared review state."""
-    return acknowledgement_transaction()
+    return _discoveries_cli().atomic_acknowledgements_write(path, raw)
 def ack_discoveries(ids):
-    acknowledgement_transaction(ids)
-    print(f"acknowledged {len(ids)} discovery Bead(s): {', '.join(ids)}")
-def discovery_is_closed(issue): return issue.get("status") == "closed"
-def discovery_list():
-    """Every Bead carrying the native `discovery` label, in any status, from one `bd list`."""
-    out = run(CFG["beads_command"], "list", "--label", DISCOVERY_LABEL,
-              "--status", BEAD_STATUSES, "--limit", "0", "--json").stdout.strip()
-    decoded = json.loads(out or "[]")
-    issues = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
-    return [i for i in issues if DISCOVERY_LABEL in labels(i)]
-def pending_discoveries(change=None):
-    """Discovery Beads not yet acknowledged, regardless of status.
-
-    The label alone marks a discovery; the note is human-readable prose and is
-    never parsed here. A discovery closed before a planning session reviews it
-    (exactly what happened to SPEC-1cu) must still surface, so this reads the
-    full status set rather than the non-closed default. Ordering: blocked
-    first, then open discoveries, then closed-but-unreviewed ones. `change`
-    keeps the discoveries labelled `openspec:change:<change>`.
-    """
-    issues = discovery_list()
-    acknowledged = load_ack()
-    issues = [i for i in issues if issue_id(i) not in acknowledged
-              and (change is None or f"openspec:change:{change}" in labels(i))]
-    return sorted(issues, key=lambda i: (i.get("status") != "blocked",
-                                         discovery_is_closed(i),
-                                         str(issue_id(i) or "")))
-def issue_note(identifier):
-    out = run(CFG["beads_command"], "show", identifier, "--json").stdout.strip()
-    decoded = json.loads(out or "[]")
-    records = decoded.get("issues", decoded) if isinstance(decoded, dict) else decoded
-    if isinstance(records, dict): records = [records]
-    return (records[0].get("notes") or "").strip() if records else ""
-def discovery_notes(issues):
-    """Each note from the list itself: `bd` omits `notes` when a note is empty. Only a list in
-    which no entry carries the field (an older `bd`) costs one `bd show` per Bead."""
-    if issues and not any("notes" in i for i in issues):
-        return {issue_id(i): issue_note(issue_id(i)) for i in issues}
-    return {issue_id(i): (i.get("notes") or "").strip() for i in issues}
-DISCOVERY_TITLE_LIMIT = 100
-def discovery_heading(issue):
-    marker = "  (closed — awaiting review)" if discovery_is_closed(issue) else ""
-    return f"[{issue.get('status') or 'unknown'}] {issue_id(issue)}  {(issue.get('title') or '').strip()}{marker}".rstrip()
-def discovery_index_line(issue, note):
-    title = (issue.get("title") or "").strip()
-    if len(title) > DISCOVERY_TITLE_LIMIT:
-        title = title[:DISCOVERY_TITLE_LIMIT - 1].rstrip() + "…"
-    marker = "  (closed — awaiting review)" if discovery_is_closed(issue) else ""
-    count = len(note.splitlines()) if note else 0
-    return (f"[{issue.get('status') or 'unknown'}] {issue_id(issue)}  {title}{marker}"
-            f"  ({count} note line{'' if count == 1 else 's'})")
-def print_discovery_block(issue, note):
-    print(discovery_heading(issue))
-    for line in (note.splitlines() if note else ["(no human-readable note recorded)"]):
-        print(f"    {line}")
+    return _discoveries_cli().ack_discoveries(WORKTREE_HOST, ids)
 def discoveries(full=False, change=None):
-    """`nogg discoveries`: the count lines, then one index line per pending discovery (`--full`:
-    every whole note, the output before TASK-AIV-001), from one `bd list`."""
-    issues = pending_discoveries(change)
-    if not issues:
-        print("no pending discoveries" + (f" in change {change}" if change else ""))
-        return
-    blocking = sum(1 for i in issues if i.get("status") == "blocked")
-    closed = sum(1 for i in issues if discovery_is_closed(i))
-    noun = "discovery" if len(issues) == 1 else "discoveries"
-    print(f"{len(issues)} pending {noun} ({blocking} blocking)" + (f" in change {change}" if change else ""))
-    if closed:
-        print(f"  ({closed} already closed, still awaiting planning review)")
-    notes = discovery_notes(issues)
-    if full:
-        for issue in issues:
-            print()
-            print_discovery_block(issue, notes[issue_id(issue)])
-        return
-    print()
-    for issue in issues:
-        print(discovery_index_line(issue, notes[issue_id(issue)]))
-    print()
-    print("whole notes: nogg discoveries --show <id> [<id>...]; everything: nogg discoveries --full")
+    return _discoveries_cli().discoveries(WORKTREE_HOST, full, change)
 def show_discoveries(ids):
-    """`nogg discoveries --show`: each named discovery's whole block in the given order, an
-    acknowledged one too. An ID without the label is named on stderr; the exit code is then 1."""
-    known = {issue_id(i): i for i in discovery_list()}
-    found = [known[i] for i in ids if i in known]
-    notes = discovery_notes(found)
-    missing = 0
-    for position, identifier in enumerate(ids):
-        if identifier not in known:
-            print(f"nogg discoveries: {identifier} is not a discovery-labelled Bead", file=sys.stderr)
-            missing += 1
-            continue
-        if position:
-            print()
-        print_discovery_block(known[identifier], notes[identifier])
-    return 1 if missing else 0
+    return _discoveries_cli().show_discoveries(WORKTREE_HOST, ids)
 # The OpenSpec write boundary sentinel. Its presence tells the tool-agnostic
 # guards that `openspec/` is closed to execution-agent writes. `plan-begin`
 # removes it, `plan-end` writes it, a fresh install starts with it present.
@@ -2401,476 +2247,70 @@ def bead_context_facts(bead_id):
                         sessions=sessions, runs=runs, develop_ref=develop,
                         runs_source=str(TEST_STATE.relative_to(ORCHESTRATOR_HOME) / "runs.jsonl"))
 
-BEAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+def _bead_cli():
+    """scripts/lib/bead_cli.py: the `bead context`, `progress` and `discovery` wiring. Without it
+    those verbs fail naming the module; the start hook still prints its one line and exits zero."""
+    try:
+        return _lib_import("bead_cli")
+    except ModuleNotFoundError as exc:
+        if exc.name != "bead_cli":
+            raise
+        raise RuntimeError("scripts/lib/bead_cli.py is not installed beside scripts/nogg; "
+                           "reinstall Nogging to get the bead context, progress, discovery and checks commands") from None
 
 def bead_context_cmd(args):
-    """`nogg bead context <id>`: print the brief; exit 3 when Beads is unreachable.
-    Reads `bd show`, the checkout and the state files only; it never writes."""
-    if args.hook:
-        if args.bead_id or args.json or args.full:
-            raise RuntimeError("bead context: --hook reads the Bead from this session's record and prints the "
-                               "runtime's hook output; it takes no Bead ID, --json or --full")
-        return bead_context_hook(args)
-    if not args.bead_id:
-        raise RuntimeError("bead context: name a Bead ID, or use --hook claude|codex|pi inside a session")
-    if not BEAD_ID_RE.fullmatch(args.bead_id):
-        raise RuntimeError(f"bead context: {args.bead_id!r} is not a Bead ID")
-    module = bead_context_module()
-    brief = module.build(bead_context_facts(args.bead_id), full=args.full)
-    names = args.section or None
-    render = module.render_json if args.json else module.render_text
-    print(render(brief, names, args.full))
-    if brief.exit_code:
-        sys.exit(brief.exit_code)
-
-def bead_context_hook(args):
-    """`nogg bead context --hook claude|codex|pi` (design Decision 5): the brief of this
-    session's Bead, as the runtime's start-hook output. It prints nothing outside a
-    supervised session or for a session without a Bead; any failure, the bounded
-    time included, is one line, and the exit is zero, so the session never waits on it."""
-    name = os.environ.get("NOGG_SESSION_NAME")
-    if not name:
-        return
+    """`nogg bead context <id>` and `--hook claude|codex|pi` (bead_cli). The hook prints one line
+    and exits zero even when bead_cli.py is missing or present but fails to import."""
     try:
-        module = bead_context_module()
-    except Exception as exc:  # the module's shapes cannot be had: the same one line, built here
-        line = (f"Nogging task brief unavailable: cannot load the brief module ({type(exc).__name__}); "
+        module = _bead_cli()
+    except Exception as exc:
+        if not args.hook:
+            raise
+        if not os.environ.get("NOGG_SESSION_NAME"):
+            return
+        reason = ("is not installed beside scripts/nogg" if isinstance(exc, RuntimeError)
+                  else f"failed to load ({type(exc).__name__})")
+        line = (f"Nogging task brief unavailable: scripts/lib/bead_cli.py {reason}; "
                 "the session goes on without it")
         print(line if args.hook == "pi" else json.dumps(
             {**({"continue": True} if args.hook == "codex" else {}),
              "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": line}}))
         return
-    bead = None
-    try:
-        bead = module.session_bead(session_records(orchestrator_sessions_dir()), name)
-        if bead is None:
-            return
-        if not BEAD_ID_RE.fullmatch(bead):
-            raise RuntimeError(f"the record of session {name} names {bead!r}, not a Bead ID")
-        with _evidence_budget(time.monotonic() + module.HOOK_TIMEOUT_SECONDS):
-            text = module.hook_text(module.build(bead_context_facts(bead)), args.section)
-    except _EvidenceTimeout:
-        print(module.hook_failure(args.hook, f"no brief within {module.HOOK_TIMEOUT_SECONDS} s", bead))
-        return
-    except Exception as exc:
-        print(module.hook_failure(args.hook, str(exc) or type(exc).__name__, bead))
-        return
-    print(module.hook_output(args.hook, text))
-
-# `bead progress` and `bead discovery` (agent-work-context, design Decision 3): the
-# validated Beads writes. The rules live in scripts/lib/bead_writes.py; this is the
-# wiring: the caller proven by process ancestry, the Bead's places, one `bd` call.
-def bead_writes_module():
-    bead_writes = _lib_import("bead_writes")
-    return bead_writes
-
-def bead_write_places(bead_id, records):
-    """Where a write for `bead_id` may run from: its implementation worktree, the
-    checkout of each live session holding it, and the main checkout."""
-    places = []
-    try:
-        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
-                                 / _bead_worktree_record(bead_id)).read_text())
-        if allocation.get("bead_id") == bead_id and allocation.get("path"):
-            places.append(("worktree", str(allocation["path"])))
-    except (OSError, ValueError, AttributeError):
-        pass
-    for rec in records:
-        workdir = rec.get("working_dir")
-        if (rec.get("bead_id") == bead_id and rec.get("state") in SESSION_ACTIVE_STATES
-                and isinstance(workdir, str) and workdir and ("worktree", workdir) not in places):
-            places.append(("worktree", workdir))
-    return places + [("main checkout", str(ORCHESTRATOR_HOME))]
-
-def bead_write_raw_form(kind):
-    """The raw `bd` form of a write, which stays valid when the command refuses."""
-    return ('`bd update <id> --append-notes "progress: <text>"`' if kind == "progress"
-            else '`bd update <id> [--status blocked] --add-label discovery --append-notes "<prose>"`')
-
-def bead_write_caller(records, kind):
-    """The session record a write is made for, or None for the operator. Process
-    ancestry proves it. Inside the OpenSpec fence (`NOGG_OPENSPEC_FENCED=1`), whose
-    PID namespace hides the session process, no record can be proven; only then,
-    and only when the one active record the environment names lives in another
-    PID namespace, is that record taken. A process that ancestry places inside
-    another session is never given the named one. Taking it only narrows the
-    write to that record's own Bead and role: the same process may run
-    `bd update` itself, so the rules guard against mistakes, not against a
-    process of the same user."""
-    module = bead_writes_module()
-    try:
-        session = calling_session_record(records, purpose=f"nogg bead {kind}")
-    except RuntimeError as exc:
-        name, here = os.environ.get("NOGG_SESSION_NAME"), pid_namespace()
-        named = [rec for rec in records if rec.get("name") == name]
-        if (os.environ.get("NOGG_OPENSPEC_FENCED") == "1" and not ancestry_proven_records(records)
-                and len(named) == 1 and named[0].get("state") in SESSION_ACTIVE_STATES and here
-                and named[0].get("session_pid_ns") and named[0]["session_pid_ns"] != here):
-            return named[0]
-        raise module.Refused(f"{exc}; record the note with {bead_write_raw_form(kind)} instead") from None
-    if session is not None and len(ancestry_proven_records(records)) > 1:
-        raise module.Refused("this process runs inside more than one supervised session; "
-                             "its own Bead is ambiguous")
-    return session
-
-# Below the Pi Beads tool's own bound (nogging-beads.ts EXEC_TIMEOUT_MS), so the
-# command, not the tool, ends a slow `bd` and says whether the note was written.
-BEAD_WRITE_BD_TIMEOUT = 20
-
-def bead_write_activity():
-    """A safe observation of Nogging's sync lock; never expose its host or PID.
-
-    A fresh lock proves a managed sync pass is active, not that it is currently
-    pushing. Missing, stale or unreadable evidence leaves the cause unknown.
-    """
-    if not CFG.get("multi_machine", False):
-        return "multi-machine sync is off"
-    try:
-        if fresh_lock("sync", CFG.get("sync_lock_ttl_seconds", 120)) is not None:
-            return "managed sync activity observed; the cause of the wait is unknown"
-    except (OSError, ValueError, TypeError):
-        pass
-    return "sync activity not observed; the cause of the wait is unknown"
-
-def bead_write_checkout(cwd):
-    """The root of the Git checkout holding `cwd`, or None outside one."""
-    try:
-        done = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
-                              text=True, timeout=5, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if done.returncode:
-        return None
-    return done.stdout.strip() or None
+    return module.bead_context_cmd(WORKTREE_HOST, args)
 
 def bead_write_cmd(args):
-    """`nogg bead progress <id> <text>` and `nogg bead discovery <id> [--blocking] <prose>`:
-    exit 0 when the note is written, 2 when a rule refuses it (before `bd` runs), 1 when
-    `bd` fails. Inside a supervised session only its own Bead; never through a shell."""
-    module = bead_writes_module()
-    kind, bead = args.bead_command, args.bead_id
-    blocking = bool(getattr(args, "blocking", False))
-    try:
-        if not module.BEAD_ID_RE.fullmatch(bead):
-            raise module.Refused(f"{bead!r} is not a Bead ID")
-        records = [rec for _, rec in session_records(canonical_sessions_dir())]
-        session = bead_write_caller(records, kind)
-        module.check_caller(session, os.environ, bead)
-        cwd = os.getcwd()
-        module.check_directory(cwd, bead_write_places(bead, records), checkout=bead_write_checkout(cwd))
-        note = module.note_text(kind, module.check_text(kind, args.text), blocking)
-    except module.Refused as refused:
-        print(f"nogg: bead {kind} refused: {refused}", file=sys.stderr)
-        sys.exit(2)
-    # `beads_command` is one executable (docs/configuration.md), run with an argument
-    # list in the main checkout: the note is one argument whatever it holds. The shared
-    # Dolt server is host-owned, so the call never starts it. A SIGTERM (the Pi tool's
-    # timeout) ends `bd` too, instead of leaving it to write after the caller gave up.
-    env = {**os.environ, "BEADS_DOLT_AUTO_START": "0", "GIT_OPTIONAL_LOCKS": "0", "DOLT_DISABLE_EVENT_FLUSH": "1"}
-    def stop(signum, _frame):
-        raise SystemExit(128 + signum)
-    previous = signal.signal(signal.SIGTERM, stop)
-    try:
-        with startup_progress("bead write"):
-            with startup_phase(f"writing Bead {kind}", observe=bead_write_activity):
-                done = subprocess.run([CFG["beads_command"], *module.bd_arguments(kind, bead, note, blocking)],
-                                      cwd=ORCHESTRATOR_HOME, env=env, encoding="utf-8", errors="replace",
-                                      capture_output=True, timeout=BEAD_WRITE_BD_TIMEOUT, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"bead {kind}: bd gave no answer within {BEAD_WRITE_BD_TIMEOUT} s and was stopped; "
-                           f"the write may or may not have landed on {bead}. Inspect `bd show {bead}` once, "
-                           "including its notes and status, before deciding whether another write is needed; "
-                           "do not repeat a claim or write from silence") from None
-    except OSError as exc:
-        raise RuntimeError(f"bead {kind}: cannot run {CFG['beads_command']}: {exc}") from None
-    finally:
-        signal.signal(signal.SIGTERM, previous)
-    if done.returncode:
-        said = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()),
-                    f"bd exited {done.returncode}")
-        raise RuntimeError(f"bead {kind}: bd did not write the note to {bead}: {redact(said)}")
-    what = ("progress note" if kind == "progress"
-            else "blocking discovery (status blocked)" if blocking else "discovery")
-    print(f"bead {kind}: {what} recorded on {bead}")
+    """`nogg bead progress` and `nogg bead discovery` (bead_cli)."""
+    return _bead_cli().bead_write_cmd(WORKTREE_HOST, args)
 
-# `bead checks` (agent-work-context, design Decision 7): what the run records prove on the
-# Bead's current worktree state, the hand-off and the human decision, apart. The derivation lives
-# in scripts/lib/bead_checks.py; this is the wiring. It reads Git, the state files and Beads only.
-BEAD_CHECKS_EMPTY = hashlib.sha256(b"").hexdigest()
+
+# `bead checks` (bead_cli). Delegates stay for the names `bead context`, `bead handoff` and the
+# Console ticket page reach.
 def bead_checks_module():
-    testing_modules()
-    import bead_checks
-    return bead_checks
+    return _bead_cli().bead_checks_module(WORKTREE_HOST)
 
 def bead_checks_git(checkout, *args):
-    """The stdout of a read-only Git call in `checkout`, or None."""
-    try:
-        done = subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True, timeout=10,
-                              stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
+    return _bead_cli().bead_checks_git(WORKTREE_HOST, checkout, *args)
 
 def bead_checks_holders(bead_id, sessions):
-    """The Lead session records of the Bead, newest first."""
-    return sorted((rec for _path, rec in sessions if rec.get("bead_id") == bead_id
-                   and (rec.get("role") or "lead") == "lead"), key=lambda rec: rec.get("started_at") or "", reverse=True)
-
-def bead_checks_place(bead_id, holders):
-    """(checkout or None, branch or None, source): its implementation worktree while that exists,
-    else the newest Lead session's own checkout, else only the branch its allocation named."""
-    branch = None
-    try:
-        allocation = json.loads((ORCHESTRATOR_HOME / WORKTREE_STATE.relative_to(ROOT)
-                                 / _bead_worktree_record(bead_id)).read_text())
-        if allocation.get("bead_id") == bead_id:
-            branch = allocation.get("branch") if isinstance(allocation.get("branch"), str) else None
-            if Path(allocation["path"]).is_dir():
-                return allocation["path"], branch, "the Bead's implementation worktree"
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    for rec in holders:
-        workdir = rec.get("working_dir")
-        if workdir and Path(workdir).is_dir() and Path(workdir).resolve() != ORCHESTRATOR_HOME.resolve():
-            return workdir, None, f"the checkout of session {rec.get('name')}"
-    return None, branch, "no worktree of the Bead exists"
-
-def bead_checks_state(bead_id, holders, bound):
-    """(checkout, branch, state, source) of the Bead's work now. A Bead whose worktree is gone is
-    read at its branch's commit, a clean tree; with no branch either the state is unknown."""
-    state_module = testing_state_module()
-    checkout, branch, source = bead_checks_place(bead_id, holders)
-    if checkout:
-        branch = (bead_checks_git(checkout, "branch", "--show-current") or "").strip() or branch
-        return checkout, branch, state_module.fingerprint(checkout, bound), source
-    for ref in ([branch, f"origin/{branch}"] if branch else []):
-        head = (bead_checks_git(ORCHESTRATOR_HOME, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}") or "").strip()
-        if head:
-            state = {"head": head, "diff": BEAD_CHECKS_EMPTY, "untracked": BEAD_CHECKS_EMPTY, "paths": {}}
-            return ORCHESTRATOR_HOME, branch, state, f"branch {ref} (its worktree is gone)"
-    return None, branch, state_module.UNKNOWN, source
-
-def bead_checks_handoff(module, checkout, branch, state, holders, source, pr):
-    head = state.get("head") if isinstance(state, dict) else None
-    committed = (state["diff"] == BEAD_CHECKS_EMPTY and state["untracked"] == BEAD_CHECKS_EMPTY) if head else None
-    pushed = None
-    if head and branch and checkout:
-        remote = (bead_checks_git(checkout, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}") or "").strip()
-        pushed = bool(remote) and bead_checks_git(checkout, "merge-base", "--is-ancestor", head, remote) is not None
-    restricted = bool(holders) and holders[0].get("profile") == "restricted"
-    return module.Handoff(branch=branch, head=head, committed=committed, pushed=pushed, pr=pr,
-                          restricted=restricted, source=source)
-
-def bead_checks_task(issue, root):
-    """(change, the task block's text) of the Bead's `openspec:` labels, or (change, None)."""
-    if not isinstance(issue, dict):
-        return None, None
-    classified = classify_mapping(issue)
-    if classified.kind != "mapped":
-        return None, None
-    context = bead_context_module()
-    folder = context.change_dir(Path(root), classified.change)
-    found = context.task_block(context.read(folder / "tasks.md") or "", classified.task) if folder else None
-    return classified.change, "\n".join(found[1]) if found else None
+    return _bead_cli().bead_checks_holders(WORKTREE_HOST, bead_id, sessions)
 
 def bead_checks_acceptance(change):
-    """(the newest acceptance report of `change` in the canonical checkout, signed or not)."""
-    import console_api_attention as attention
-    import console_api_release as release
-    reports = sorted(path for path in (ORCHESTRATOR_HOME / "docs/acceptance").glob(f"*-{change}.md")
-                     if (named := attention.ACCEPTANCE_NAME.match(path.name)) and named.group(2) == change) if change else []
-    if not reports:
-        return None, None
-    try:
-        text = reports[-1].read_text(encoding="utf-8", errors="replace")[:1 << 20]
-    except OSError:
-        return str(reports[-1].relative_to(ORCHESTRATOR_HOME)), None
-    return str(reports[-1].relative_to(ORCHESTRATOR_HOME)), release.report_state(text) == "signed"
+    return _bead_cli().bead_checks_acceptance(WORKTREE_HOST, change)
 
-def bead_checks_ticket(change):
-    """(ticket id, verdict, at) of the human ticket that links `change`, newest verdict; Nones
-    when none links it or Beads does not answer."""
-    import console_api_tickets as tickets
-    try:
-        rows = _ticket_bd_json("list", "--label", f"{tickets.LINK_PREFIX}{change}", "--status", "all", "--limit", "0")
-    except Exception:
-        return None, None, None
-    linked = sorted((row for row in rows if tickets.kind_of(row) == "ticket" and tickets.link_of(row) == change),
-                    key=lambda row: str(row.get("created_at") or ""))
-    if not linked:
-        return None, None, None
-    latest = tickets.latest_review(linked[-1]) or {}
-    return str(issue_id(linked[-1])), latest.get("verdict"), latest.get("at")
-
-def bead_checks_tokens(bead_id):
-    """({total, output}, None) from the token store, or (None, why not)."""
-    try:
-        rep, store = usage_report_module(), collect_store()
-        if not (store.database / ".dolt").exists():
-            return None, "no token store on this host"
-        meta, facts = rep.load_facts(store, timeout=usage_query_timeout())
-        start, end = rep.WHOLE_HISTORY
-        filters = {key: None for key in rep.FILTERS}
-        rows = rep.report(facts, meta, start, end, "bead", {**filters, "bead": bead_id},
-                          dt.datetime.now(dt.timezone.utc))["beads"]
-    except Exception as exc:   # a busy, absent or broken store is a diagnostic, never an error
-        return None, f"the token store did not answer ({exc.__class__.__name__})"
-    rows = [row for row in rows if row.get("bead") == bead_id and row.get("events")]
-    if not rows:
-        return None, "no usage recorded for this Bead"
-    return {"total": sum(row["work"]["tokens"]["total_tokens"] for row in rows),
-            "output": sum(row["work"]["tokens"]["output_tokens"] for row in rows)}, None
-
-def bead_checks_view(bead_id, issue, runs, sessions, *, pr=None, decision=None, tokens=(None, "not read"),
-                     deadline=None):
-    """The check view of one Bead from facts already read; every Git call bounded, by `deadline`
-    (a time.monotonic() value) too when one is given. Past it the state is not read at all."""
-    module, state_module = bead_checks_module(), testing_state_module()
-    holders = bead_checks_holders(bead_id, sessions)
-    left = lambda limit: limit if deadline is None else max(0.0, min(limit, deadline - time.monotonic()))
-    if left(state_module.STATE_BOUND_SECONDS) > 0:
-        checkout, branch, current, source = bead_checks_state(bead_id, holders, left(state_module.STATE_BOUND_SECONDS))
-    else:
-        checkout, branch, current, source = None, None, state_module.UNKNOWN, "not read within this answer's time budget"
-    change, task_text = bead_checks_task(issue, ROOT)
-    def differ(then, now):
-        bound = left(5.0)
-        return state_module.changed_paths(checkout or ROOT, then, now, bound) if bound > 0 else None
-    return module.build(module.Facts(
-        bead_id, runs=runs, current=current, current_source=source, checkout=checkout, differ=differ,
-        task_text=task_text,
-        issue=issue, tokens=tokens[0], tokens_note=tokens[1],
-        handoff=bead_checks_handoff(module, checkout, branch, current, holders, source, pr),
-        decision=decision or module.Decision(change=change)))
+def bead_checks_view(bead_id, issue, runs, sessions, **kwargs):
+    return _bead_cli().bead_checks_view(WORKTREE_HOST, bead_id, issue, runs, sessions, **kwargs)
 
 def bead_checks_pr(bead_id, issue, holders):
-    """The Bead's pull request as `nogg api` reports it: its number from the newest Lead's `done`
-    signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
-    import console_api_evidence as results
-    signal = None
-    if holders:
-        try:
-            signals = signals_module()
-            signal = signals.current_signal(signals.read_events(session_events_path(holders[0]["name"])))
-        except Exception:
-            signal = None
-    number = results.pr_number(signal, (issue or {}).get("notes"))
-    if not number:
-        return None
-    host = results.pr_host(os.environ.get("GH_HOST"))
-    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-    return results.fetch_pr(number, console_gh_pr_view, console_pr_cache(results, now_fn, host), results.GH_BUDGET, host)
+    return _bead_cli().bead_checks_pr(WORKTREE_HOST, bead_id, issue, holders)
 
 def bead_checks_cmd(args):
-    """`nogg bead checks <id> [--json]`: read-only; exit 3 when Beads is unreachable."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
-        raise RuntimeError(f"bead checks: {args.bead_id!r} is not a Bead ID")
-    module = bead_checks_module()
-    issue, bd_error = bead_context_show(args.bead_id)
-    sessions = [(str(path), rec) for path, rec in session_records(orchestrator_sessions_dir())]
-    try:
-        runs = testing_modules()[1].read_records(TEST_STATE)
-    except (OSError, ValueError):
-        runs = []
-    change, _task = bead_checks_task(issue, ROOT)
-    ticket, verdict, verdict_at = bead_checks_ticket(change) if change else (None, None, None)
-    report, signed = bead_checks_acceptance(change)
-    decision = module.Decision(change=change, ticket=ticket, verdict=verdict, verdict_at=verdict_at,
-                               report=report, signed=signed)
-    view = bead_checks_view(args.bead_id, issue, runs, sessions, decision=decision,
-                            pr=bead_checks_pr(args.bead_id, issue, bead_checks_holders(args.bead_id, sessions)),
-                            tokens=bead_checks_tokens(args.bead_id))
-    if bd_error:
-        view["beads_unreachable"] = bd_error
-    else:
-        view["late_commits"] = bead_checks_late_commits(args.bead_id, issue, view["handoff"].get("branch"))
-    if args.json:
-        print(json.dumps(view, indent=2, sort_keys=True))
-    else:
-        print(("Beads unreachable: " + bd_error + "\n\n" if bd_error else "") + module.render_text(view))
-    if bd_error:
-        sys.exit(3)
+    """`nogg bead checks <id> [--json]` (bead_cli): read-only; exit 3 when Beads is unreachable."""
+    return _bead_cli().bead_checks_cmd(WORKTREE_HOST, args)
 
-def bead_handoff_module():
-    bead_context_module()   # puts scripts/lib on the path
-    import bead_handoff
-    return bead_handoff
-
-def bead_checks_late_commits(bead_id, issue, holder_branch):
-    """The late-commit block of `nogg bead checks` (agent-work-context Decision 9): each commit
-    carrying the Bead's token made after the newest hand-off on a branch other than the holder's.
-    Read from the canonical checkout's refs, so every worktree's branch counts. Only this command
-    reads it; the ticket API's check view has no such block."""
-    module = bead_handoff_module()
-    since = module.newest_handoff_at((issue or {}).get("notes"))
-    if since is None:
-        return {"flagged": [], "reason": "no hand-off recorded, so no commit can be late"}
-    if not holder_branch:
-        return {"flagged": [], "reason": "the holder's branch is not known, so late commits are not checked"}
-    log = bead_checks_git(ORCHESTRATOR_HOME, *module.late_commit_args(bead_id, since, holder_branch))
-    if log is None:
-        return {"flagged": [], "reason": "Git did not answer, so late commits are not checked"}
-    flagged = [module.late_commit_text(commit, since) for commit in module.late_commits(log, holder_branch, since)]
-    if not flagged:
-        return {"flagged": [], "reason": f"no commit carrying [{bead_id}] outside {holder_branch} since the newest "
-                                         f"hand-off at {since.isoformat()}"}
-    return {"flagged": flagged, "reason": f"{len(flagged)} late commit(s) from an earlier holder since the newest "
-                                          f"hand-off at {since.isoformat()}"}
-
-def bead_handoff_holds(rec, bead_id, issue):
-    """Whether Lead record `rec` holds `bead_id`: launched for it, or a whole-change kickoff of its
-    change (the same rule as the one-writer refusal of `session launch`)."""
-    if (rec.get("role") or "lead") != "lead":
-        return False
-    change = mapping(issue)[0] if isinstance(issue, dict) else None
-    return rec.get("bead_id") == bead_id or bool(change and rec.get("authorized_change") == change)
-
+# `bead handoff` and its late-commit check (bead_cli).
 def bead_handoff_cmd(args):
-    """`nogg bead handoff <id> [--next "<text>"]` (agent-work-context Decision 9): append a prose
-    `handoff:` note to the Bead, so another runtime continues from the brief. Only the session that
-    holds the Bead, proven by process ancestry, or the operator outside any session writes it; the
-    note goes to `bd update --append-notes` as one argument, never through a shell."""
-    bead_id = args.bead_id
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id):
-        raise RuntimeError(f"bead handoff: {bead_id!r} is not a Bead ID")
-    module = bead_handoff_module()
-    try:
-        module.next_text(args.next)
-    except module.Refused as refused:
-        raise RuntimeError(f"bead handoff: {refused}; nothing written") from None
-    stored = session_records(orchestrator_sessions_dir())
-    try:
-        caller = calling_session_record([rec for _, rec in stored], purpose="a hand-off")
-    except RuntimeError as exc:
-        raise RuntimeError(f"bead handoff: {exc}") from None
-    issue, bd_error = bead_context_show(bead_id)
-    if bd_error:
-        raise RuntimeError(f"bead handoff: Beads unreachable ({bd_error}); nothing written")
-    sessions = [(str(path), rec) for path, rec in stored]
-    holders = bead_checks_holders(bead_id, sessions)
-    if caller is not None:
-        if not bead_handoff_holds(caller, bead_id, issue):
-            raise RuntimeError(f"bead handoff: session {caller.get('name')} does not hold Bead {bead_id}; only "
-                               "its holding Lead or the operator writes its hand-off; nothing written")
-        holder, by = caller, f"session {caller.get('name')}"
-    else:
-        holder, by = (holders[0] if holders else None), "the operator"
-    try:
-        runs = testing_modules()[1].read_records(TEST_STATE)
-    except (OSError, ValueError):
-        runs = []
-    view = bead_checks_view(bead_id, issue, runs, sessions, pr=bead_checks_pr(bead_id, issue, holders),
-                            tokens=(None, "not read for a hand-off"))
-    at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
-    note = module.compose(bead_id=bead_id, at=at, by=by, holder=holder, view=view, runs=runs,
-                          claimed_at=issue.get("started_at"), notes=issue.get("notes") or "",
-                          next_step=args.next)
-    done = run(CFG["beads_command"], "update", bead_id, "--append-notes", note, check=False,
-               timeout=BEAD_CONTEXT_BD_TIMEOUT)
-    if done.returncode:
-        first = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()), "")
-        raise RuntimeError(f"bead handoff: bd did not take the note ({first or f'exit {done.returncode}'})")
-    print(note)
+    """`nogg bead handoff <id> [--next "<text>"]` (bead_cli): only the holding session or the operator writes."""
+    return _bead_cli().bead_handoff_cmd(WORKTREE_HOST, args)
 
 def fast_kickoff_message(bead_id):
     """The Lead kickoff for a fast-lane Bead, or None when `bead_id` is not one."""
@@ -3949,9 +3389,6 @@ def session_liveness(records=None, strict=False):
                 unknown.update(rec.get("name") for rec in grouped if rec.get("name"))
     return alive, unknown
 
-def unknown_sessions():
-    return session_liveness()[1]
-
 def tmux_sessions():
     alive, unknown = session_liveness()
     return alive | unknown
@@ -4187,8 +3624,6 @@ def bead_records(bead_id):
     except (OSError, ValueError, ToolError):
         print(f"warning: cannot read Bead {bead_id}; bd is unavailable or its query failed; no agent-state grants", file=sys.stderr)
         return []
-def bead_exists(bead_id):
-    return bool(bead_records(bead_id))
 def unmet_dependencies(bead_id):
     """Return the blocking Bead IDs for `bead_id` (`bd dep list <id> --json`,
     default `--direction down` — "what this Bead depends on") whose own
@@ -8020,317 +7455,34 @@ def console_ticket_create(args, grant, via, now_fn):
 
 # The planning chat's tier: its Pi rows are the models a planning turn may use.
 PLANNER_TIER = "complex"
+def _console_planner_cli():
+    """scripts/lib/console_planner_cli.py: the Planner host builders and login probes. Without it
+    only `nogg planner` fails, naming the module."""
+    try:
+        return _lib_import("console_planner_cli")
+    except ModuleNotFoundError as exc:
+        if exc.name != "console_planner_cli":
+            raise
+        raise RuntimeError("scripts/lib/console_planner_cli.py is not installed beside scripts/nogg; "
+                           "reinstall Nogging to get the planner command") from None
+# Thin delegates: the tests that read the host reach these here.
 def planner_pi_module():
-    console_api_modules()
-    import planner_pi
-    return planner_pi
+    return _console_planner_cli().planner_pi_module(WORKTREE_HOST)
 def console_planner_host(planner, klass, claim):
-    """The facts a planning turn decides from (planner_pi.Host): the feature flag, Pi and its
-    version, the planning tier's Pi rows, the caller class and its grant claim, the canonical root
-    and its HEAD, and the private directories. Nothing here reads a message or a credential."""
-    import tempfile
-    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
-    pi = shutil.which("pi")
-    rows = []
-    try:
-        table = load_model_selection()
-        entry = model_selection_entry(table, "pi", PLANNER_TIER, CFG.get("tier_overrides", {}))
-        rows = [{"provider": row["provider"], "model": row["model"], "effort": row["effort"]}
-                for row in entry.get("rows") or [] if isinstance(row.get("model"), str)]
-    except (RuntimeError, KeyError, TypeError, ValueError):
-        rows = []
-    state = (ORCHESTRATOR_HOME / ".nogging/state/console").resolve()
-    root = ORCHESTRATOR_HOME.resolve()
-    def commit():
-        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
-                              capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL)
-        value = done.stdout.strip()
-        if done.returncode or not re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?", value):
-            raise RuntimeError("no commit")
-        return value
-    import stat as stat_module
-    def private_dir(path):
-        os.makedirs(path, mode=0o700, exist_ok=True)
-        info = os.lstat(path)
-        if not stat_module.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-            raise RuntimeError("the planner state is not a private directory")
-        os.chmod(path, 0o700)
-    def make_cwd():
-        path = os.path.realpath(tempfile.mkdtemp(prefix="nogg-planner-"))
-        if path == str(root) or path.startswith(str(root) + os.sep):
-            shutil.rmtree(path, ignore_errors=True)
-            raise RuntimeError("the temporary directory lies inside the checkout")
-        return path
-    def spawn(argv, env, cwd):
-        return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-    def scrub(text):
-        import session_signals as signals
-        return signals.scrub_secrets(redact(text))
-    return planner.Host(
-        enabled=console.get("planner_chat") is True, pi=pi,
-        pi_version=_tool_version([pi, "--version"]) if pi else None, min_version=PI_MIN_VERSION,
-        rows=rows, auth_state=lambda provider: pi_auth_state(provider, refresh=False) if pi_auth_checks_enabled() else "unknown",
-        caller_class=klass, claim=claim, root=str(root), commit=commit,
-        sessions_dir=str(state / "planner-pi"), readers=str(Path(__file__).resolve().parent / "lib/planner_pi_readers.ts"),
-        env=dict(os.environ), key_variables=PI_PROVIDER_KEY_VARIABLES, make_cwd=make_cwd,
-        remove_cwd=lambda path: shutil.rmtree(path, ignore_errors=True), spawn=spawn,
-        ensure_private_dir=private_dir, git=shutil.which("git") or "git", scrub=scrub, handle_sigterm=True,
-        limits=planner.Limits(turn_seconds=planner_seconds(console, "planner_turn_seconds", 600),
-                              idle_seconds=planner_seconds(console, "planner_idle_seconds", 120)))
+    return _console_planner_cli().console_planner_host(WORKTREE_HOST, planner, klass, claim)
 def planner_claude_module():
-    console_api_modules()
-    import planner_claude
-    return planner_claude
+    return _console_planner_cli().planner_claude_module(WORKTREE_HOST)
 def planner_codex_module():
-    console_api_modules()
-    import planner_codex
-    return planner_codex
-def claude_auth_facts(claude):
-    """`claude auth status --json`, reduced to what a planning turn decides from: signed in, with
-    which method and provider, and where Claude keeps transcripts. No address, organisation or
-    token leaves this function; {} when it cannot be read."""
-    env = {name: os.environ[name] for name in ("PATH", "HOME", "LANG", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME")
-           if name in os.environ}
-    try:
-        done = subprocess.run([claude, "auth", "status", "--json"], capture_output=True, text=True, timeout=10,
-                              stdin=subprocess.DEVNULL, env=env, cwd=tempfile_dir())
-        doc = json.loads(done.stdout) if done.returncode == 0 else {}
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return {}
-    if not isinstance(doc, dict):
-        return {}
-    projects = doc.get("projectsDirectory")
-    return {"logged_in": doc.get("loggedIn") is True,
-            "method": doc.get("authMethod") if isinstance(doc.get("authMethod"), str) else None,
-            "provider": doc.get("apiProvider") if isinstance(doc.get("apiProvider"), str) else None,
-            "projects_dir": projects if isinstance(projects, str) and os.path.isabs(projects) else None}
-def tempfile_dir():
-    import tempfile
-    return tempfile.gettempdir()
+    return _console_planner_cli().planner_codex_module(WORKTREE_HOST)
 def console_planner_claude_host(module, pi_host):
-    """The facts a Claude planning turn decides from (planner_claude.Host), beside Pi's: the
-    `console.planner_claude` billing, Claude Code and its version, the planning tier's Claude row,
-    the session records under the Console state and a per-chat working directory outside every
-    checkout (under XDG_CACHE_HOME), so an exact resume finds the chat's own transcript."""
-    import hashlib
-    console = CFG.get("console") if isinstance(CFG.get("console"), dict) else {}
-    billing = console.get("planner_claude") if console.get("planner_claude") in module.BILLING else None
-    claude = shutil.which("claude")
-    rows = []
-    try:
-        entry = model_selection_entry(load_model_selection(), "claude", PLANNER_TIER, CFG.get("tier_overrides", {}))
-        if isinstance(entry.get("model"), str):
-            rows = [{"provider": module.PROVIDER, "model": entry["model"], "effort": entry.get("effort")}]
-    except (RuntimeError, KeyError, TypeError, ValueError):
-        rows = []
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    digest = hashlib.sha256(pi_host.root.encode("utf-8")).hexdigest()[:16]
-    def spawn(argv, env, cwd):
-        return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-    return module.Host(
-        enabled=pi_host.enabled, billing=billing, claude=claude,
-        version=_tool_version([claude, "--version"]) if claude and billing else None,
-        rows=rows, auth=lambda: claude_auth_facts(claude) if claude else {}, caller_class=pi_host.caller_class,
-        claim=pi_host.claim, root=pi_host.root, state_dir=str(Path(pi_host.sessions_dir).parent / "planner-claude"),
-        work_base=os.path.join(os.path.abspath(cache), "nogging-planner-claude", digest), env=dict(os.environ),
-        spawn=spawn, ensure_private_dir=pi_host.ensure_private_dir, scrub=pi_host.scrub,
-        projects_dir=os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"), "projects"),
-        handle_sigterm=True, limits=pi_host.limits)
-def codex_auth_facts(codex):
-    """Return only whether Codex has a first-party ChatGPT login; never expose account data."""
-    home = os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex")
-    env = {name: os.environ[name] for name in ("PATH", "HOME", "LANG", "CODEX_HOME") if name in os.environ}
-    try:
-        done = subprocess.run([codex, "login", "status"], capture_output=True, text=True, timeout=10,
-                              stdin=subprocess.DEVNULL, env=env, cwd=tempfile_dir())
-        output = (done.stdout + "\n" + done.stderr).strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return {"logged_in": False, "account": None}
-    if done.returncode != 0:
-        return {"logged_in": False, "account": None}
-    account = "chatgpt" if re.search(r"logged in using chatgpt", output, re.I) else None
-    auth_file = os.path.join(home, "auth.json")
-    try:
-        info = os.lstat(auth_file)
-        if not stat_module.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            auth_file = None
-    except OSError:
-        auth_file = None
-    return {"logged_in": bool(account), "account": account, "auth_file": auth_file}
+    return _console_planner_cli().console_planner_claude_host(WORKTREE_HOST, module, pi_host)
 def console_planner_codex_host(module, pi_host):
-    """Codex planning facts: installed version, configured model rows and a private copyable login."""
-    codex = shutil.which("codex")
-    rows = []
-    try:
-        entry = model_selection_entry(load_model_selection(), "codex", PLANNER_TIER, CFG.get("tier_overrides", {}))
-        if isinstance(entry.get("model"), str):
-            rows = [{"provider": module.PROVIDER, "model": entry["model"], "effort": entry.get("effort")}]
-    except (RuntimeError, KeyError, TypeError, ValueError):
-        rows = []
-    facts = codex_auth_facts(codex) if codex else {}
-    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    digest = hashlib.sha256(pi_host.root.encode("utf-8")).hexdigest()[:16]
-    return module.Host(
-        enabled=pi_host.enabled, codex=codex, version=_tool_version([codex, "--version"]) if codex else None,
-        rows=rows, auth=lambda: codex_auth_facts(codex) if codex else {}, auth_file=facts.get("auth_file"),
-        caller_class=pi_host.caller_class, claim=pi_host.claim, root=pi_host.root,
-        state_dir=str(Path(pi_host.sessions_dir).parent / "planner-codex"),
-        work_base=os.path.join(os.path.abspath(cache), "nogging-planner-codex", digest), env=dict(os.environ),
-        spawn=pi_host.spawn, ensure_private_dir=pi_host.ensure_private_dir, scrub=pi_host.scrub,
-        handle_sigterm=True, limits=pi_host.limits)
-def planner_seconds(console, key, default):
-    """A planning-turn limit from the `console` block: whole seconds from 1 to 3600, else the default."""
-    value = console.get(key)
-    return float(value) if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 3600 else float(default)
+    return _console_planner_cli().console_planner_codex_host(WORKTREE_HOST, module, pi_host)
 
 
 def console_planner_command(args):
-    """`nogg planner capabilities` (one envelope) and `nogg planner turn --grant <id>` (a stream of
-    events, each with `api_version`, ending in one `done`): the Console's planning chat
-    (console-product-workspace TASK-NCW-008). The caller class comes from console_caller_facts(),
-    as for `nogg ticket`; a turn needs the Console's single-use grant."""
-    os.environ.update(BEADS_DOLT_AUTO_START="0", GIT_OPTIONAL_LOCKS="0", DOLT_DISABLE_EVENT_FLUSH="1")
-    api = console_api_modules()
-    import console_ticket_grants as grants
-    planner = planner_pi_module()
-    now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-    def emit(event):
-        sys.stdout.write(json.dumps({"api_version": api.API_VERSION, **event}, ensure_ascii=False) + "\n")
-        sys.stdout.flush()
-    try:
-        records = [rec for _, rec in session_records(canonical_sessions_dir())]
-        session, refusal, proof_failed = console_caller_facts(records)
-        klass = api.caller_class(None if proof_failed else session, refusal,
-                                 orchestrator_name=orchestrator_session_name(), proof_failed=proof_failed)
-        grants_dir = (ORCHESTRATOR_HOME / ".nogging/state/console/grants").resolve()
-        if args.verb == "web-search":
-            return console_planner_web_search(args, api, klass, grants_dir, now_fn)
-        claim = lambda grant_id: grants.claim_grant(grants_dir, grant_id, action=planner.GRANT_ACTION,
-                                                    ticket=None, plan_commit=None, now=now_fn)
-        if args.verb == "source":
-            return console_planner_source(args, api, now_fn)
-        host = console_planner_host(planner, klass, claim)
-        claude = planner_claude_module()
-        codex = planner_codex_module()
-        if args.verb == "capabilities":
-            caps = planner.capabilities(host)
-            try:
-                other = claude.capabilities(console_planner_claude_host(claude, host))
-            except Exception:
-                other = {"runtime": "claude", "available": False, "reason": "Claude Code's planning state cannot be read",
-                         "models": [], "efforts": [], "tools": []}
-            try:
-                third = codex.capabilities(console_planner_codex_host(codex, host))
-            except Exception:
-                third = {"runtime": "codex", "available": False, "reason": "Codex CLI planning state cannot be read",
-                         "models": [], "efforts": [], "tools": []}
-            caps["clients"] = [dict(caps), other, third]
-            print(json.dumps(api.envelope(caps, now=now_fn), ensure_ascii=False))
-            return 0
-        # The grant names its client: claim it once, then hand the turn to that client's adapter.
-        if klass == "unknown" and args.grant:
-            claimed = {}
-            try:
-                claimed["doc"] = claim(args.grant)
-            except Exception as exc:
-                claimed["error"] = exc
-            def once(grant_id):
-                if "error" in claimed:
-                    raise claimed["error"]
-                return claimed["doc"]
-            host.claim = once
-            params = (claimed.get("doc") or {}).get("params")
-            if isinstance(params, dict) and params.get("runtime") == claude.RUNTIME:
-                claude.turn(console_planner_claude_host(claude, host), args.grant, sys.stdin.fileno(), emit)
-                return 0
-            if isinstance(params, dict) and params.get("runtime") == codex.RUNTIME:
-                codex.turn(console_planner_codex_host(codex, host), args.grant, sys.stdin.fileno(), emit)
-                return 0
-            if isinstance(params, dict) and params.get("runtime") not in (None, "pi"):
-                emit(planner.done_event("refused", code="bad_grant", message="the grant names a planning client this host does not have"))
-                return 0
-        planner.turn(host, args.grant, sys.stdin.fileno(), emit)
-        return 0
-    except Exception as exc:
-        import session_signals as signals
-        message = signals.clean_excerpt(str(exc), redact, limit=300) or "the planning chat failed"
-        if args.verb in ("capabilities", "source"):
-            print(json.dumps(api.envelope(error={"code": "source_error", "message": message}, now=now_fn)))
-            return 1
-        emit(planner.done_event("failed", code="source_error", message=message))
-        return 0
-
-
-def console_planner_source(args, api, now_fn):
-    """Browse one committed file/tree or search one selected tree for planner evidence. Reads Git
-    objects only; selected old commits must remain reachable from the current HEAD."""
-    import planner_source as source
-    import session_signals as signals
-    root = ORCHESTRATOR_HOME.resolve()
-    def git(argv):
-        done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(root), *argv], capture_output=True,
-                              timeout=15, stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
-        return done.returncode, done.stdout
-    status, head = git(["rev-parse", "--verify", "HEAD^{commit}"])
-    try:
-        path, start, count = args.path, args.start, args.count
-        if args.change is not None:  # a change's proposal, the first 200 lines
-            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,80}", args.change):
-                raise source.Refused("bad_path", "not a change name")
-            path, start, count = f"openspec/changes/{args.change}/proposal.md", 1, 200
-        current = head.decode("ascii", "replace").strip() if status == 0 else ""
-        commit = args.commit or current
-        if args.commit and git(["merge-base", "--is-ancestor", args.commit, current])[0] != 0:
-            raise source.Refused("unknown_snapshot", "that snapshot is not in the current project history")
-        scrub = lambda text: signals.scrub_secrets(redact(text))
-        if args.search is not None:
-            data = source.search_source(git, commit, path, args.search, scrub=scrub)
-        else:
-            data = source.read_source(git, commit, path, start, count, scrub=scrub)
-    except source.Refused as refused:
-        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}, now=now_fn)))
-        return 1
-    print(json.dumps(api.envelope(data, now=now_fn), ensure_ascii=False))
-    return 0
-
-
-def console_planner_web_search(args, api, caller_class, grants_dir, now_fn):
-    """One query-bound, owner-consented public search; only the Console service may call it."""
-    import hashlib
-    import planner_web_search as research
-    import console_ticket_grants as grants
-    if caller_class != "unknown" or (not args.preview and not args.grant):
-        print(json.dumps(api.envelope(error={"code": "not_allowed", "message": "public research needs a Console consent grant"}), ensure_ascii=False))
-        return 1
-    try:
-        raw = sys.stdin.buffer.read(2048)
-        if len(raw) >= 2048:
-            raise research.Refused("bad_query", "The public query input exceeded its limit.")
-        try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            raise research.Refused("bad_query", "The public query input is invalid.") from None
-        query = research.scrub_query(payload.get("query") if isinstance(payload, dict) else None)
-        if args.preview:
-            print(json.dumps(api.envelope({"query": query}), ensure_ascii=False))
-            return 0
-        doc = grants.claim_grant(grants_dir, args.grant, action="planner.research", ticket=None,
-                                 plan_commit=None, now=now_fn)
-        params = doc.get("params") if isinstance(doc, dict) else None
-        expected = hashlib.sha256(query.encode("utf-8")).hexdigest()
-        if not isinstance(params, dict) or set(params) != {"chat", "query_sha256"} or not re.fullmatch(r"[0-9a-f]{32}", str(params.get("chat", ""))) or params.get("query_sha256") != expected:
-            raise research.Refused("bad_grant", "The consent grant does not match this public query.")
-        result = research.run(query)
-        print(json.dumps(api.envelope(result), ensure_ascii=False))
-        return 0
-    except grants.GateRefused as refused:
-        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}), ensure_ascii=False))
-        return 1
-    except research.Refused as refused:
-        print(json.dumps(api.envelope(error={"code": refused.code, "message": refused.message}), ensure_ascii=False))
-        return 1
+    """`nogg planner capabilities`, `turn`, `source` and `web-search` (console_planner_cli)."""
+    return _console_planner_cli().console_planner_command(WORKTREE_HOST, args)
 
 
 def _ticket_bd(*args, readonly=False, timeout=60):
@@ -15421,21 +14573,6 @@ def happier_readiness(rec):
               if remote_id else "not-registered" if rec.get("happier_lookup") == "none-registered"
               else "lookup-failed")
     return module.readiness(process, backend, remote)
-def happier_status_lines(rec):
-    """The Happier part of `orchestrator status` for a live Codex/happier record."""
-    rec = happier_attribute(rec)
-    facts = happier_readiness(rec)
-    remote_id = rec.get("happier_session_id")
-    lines = [f"  remote:  {remote_id} (open exactly this session in Happier)" if remote_id
-             else "  remote:  no Happier session registered yet" if facts["remote"] == "not-registered"
-             else "  remote:  unknown: Happier could not be asked which session this launch registered"]
-    link = orchestrator_happier_module().safe_link(rec.get("happier_link"))
-    if link:
-        lines.append(f"  link:    {link}")
-    lines.append(f"  codex conversation: {rec.get('codex_thread_id') or 'not recorded yet'}")
-    lines.append(f"  readiness: process {facts['process']}, backend {facts['backend']}, "
-                 f"remote {facts['remote']}" + (" (ready)" if facts["ready"] else " (not ready)"))
-    return lines
 def happier_send(name, rec, message, timing):
     """Deliver one operator message to a Codex/happier orchestrator through Happier.
     The remote session must be active (a send to an inactive one would start it

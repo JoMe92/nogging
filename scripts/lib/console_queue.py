@@ -23,7 +23,6 @@ independent peer.
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
@@ -321,8 +320,3 @@ def write_queue(facts: QueueFacts, fields: Any, writes: QueueWrites, now: dateti
     _store(queue, doc, writes)
     return {"result": "moved", "version": doc["version"], "change": checked["change"], "step": mine["step"],
             "peers": moved}
-
-
-def queue_json(doc: dict) -> str:
-    """The stored form of one queue value."""
-    return json.dumps(doc, separators=(",", ":"))
