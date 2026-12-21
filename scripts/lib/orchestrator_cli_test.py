@@ -1,0 +1,62 @@
+"""Exercise the orchestrator delegates against their host-backed implementation."""
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import orchestrator_cli as cli
+
+loader = importlib.machinery.SourceFileLoader('nogg_orchestrator_cli_test', str(Path(__file__).resolve().parents[1] / 'nogg'))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+nogg = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = nogg
+loader.exec_module(nogg)
+
+
+class HappierTests(unittest.TestCase):
+    def test_missing_module_names_file(self):
+        with mock.patch.dict(sys.modules, orchestrator_cli=None):
+            with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):
+                nogg._happier_signed_in()
+
+    def test_active_server_probe(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HAPPIER_HOME_DIR=home):
+            key = Path(home, 'servers', 'local', 'access.key')
+            key.parent.mkdir(parents=True)
+            Path(home, 'settings.json').write_text('{"activeServerId":"local"}')
+            key.touch()
+            self.assertFalse(nogg._happier_signed_in())
+            key.write_bytes(b'x')
+            self.assertTrue(nogg._happier_signed_in())
+            self.assertEqual(nogg._happier_signed_in(), cli._happier_signed_in(nogg.WORKTREE_HOST))
+
+    def test_unavailable_binary(self):
+        with mock.patch.object(subprocess, 'run', side_effect=FileNotFoundError):
+            answer = nogg.happier_call('session', 'list', kind='session_list')
+            self.assertEqual(answer.code, 'happier-not-runnable')
+            self.assertEqual(answer, cli.happier_call(nogg.WORKTREE_HOST, 'session', 'list', kind='session_list'))
+            problem = nogg.happier_version_problem()
+            self.assertTrue(problem)
+            self.assertEqual(problem, cli.happier_version_problem(nogg.WORKTREE_HOST))
+
+    def test_failed_lookup_keeps_captured_identities(self):
+        captured = {'pid': 42, 'start': '123'}
+        rec = {'name': 'test', 'happier_process_identities': [captured, captured]}
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)), \
+                mock.patch.object(subprocess, 'run', side_effect=FileNotFoundError):
+            self.assertEqual(nogg.happier_owned_identities(rec), [(42, '123')])
+            self.assertEqual(nogg.happier_remotes(), cli.happier_remotes(nogg.WORKTREE_HOST))
+            for result in (nogg.happier_attribute(rec), cli.happier_attribute(nogg.WORKTREE_HOST, rec)):
+                self.assertEqual(result['happier_lookup'], 'failed')
+                self.assertEqual(result['happier_lookup_code'], 'happier-not-runnable')
+                self.assertEqual(result['happier_process_identities'], [captured])
+                self.assertNotIn('happier_session_id', result)
+
+
+if __name__ == '__main__':
+    unittest.main()

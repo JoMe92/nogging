@@ -153,6 +153,7 @@ module.exports = {
     'scripts/lib/testing_tasks.py',
     'scripts/lib/token_usage_adapters.py',
     'scripts/lib/token_usage_antigravity.py',
+    'scripts/lib/orchestrator_cli.py',
     'scripts/lib/token_usage_cli.py',
     'scripts/lib/token_usage_collect.py',
     'scripts/lib/token_usage_report.py',
