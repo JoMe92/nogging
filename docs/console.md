@@ -379,12 +379,16 @@ control.
 
 Every heading level (`#` to `######`) shows in one bold heading style. A pipe table needs a
 separator row (`| --- | --- |`) under its header; without one, the pipe lines stay a paragraph. Its
-cells keep inline code, bold and italic, and a wide table scrolls sideways inside its own box, never
-the page. A table keeps at most 12 columns and 100 rows: surplus cells join the last cell, and
+cells keep inline code, bold and italic and wrap within 16 rem each, and a table still too wide
+scrolls sideways inside its own box, never the page. A table keeps at most 12 columns and 100 rows: surplus cells join the last cell, and
 surplus rows continue as plain text below it. Lines starting with `>` form one quote (quotes do not
 nest), and `---`, `***` or `___` on a line of its own draws a rule.
 
-Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. A fenced
+Code appears in a monospace face and keeps its spaces. A fenced block and a runnable inline span
+do not wrap and scroll sideways in their own box; any other inline code (a long path, say) wraps
+inside its message, so nothing pans the transcript on a 390 px phone. An unread row carries a
+small accent dot at its own leading edge, named *Ungelesen* for assistive technology, so every
+row of a grouped burst shows it, not only the one with the byline. A fenced
 block spans the full message width, with its **Kopieren** button in a small row above the code. Every fenced
 block, and every inline code span that looks runnable (it starts with `!`, `$`, `./`, `../` or `/`,
 or is a command word followed by arguments), has a **Kopieren** button of at least 44 px. Pressing it
