@@ -363,8 +363,6 @@ test('the panel: nothing is preselected, Decide later keeps the question open an
 
 // TASK-CS2-011: a new interview starts in the Console's language, not in English.
 test('a new interview starts in the Console language', async () => {
-  const { DEFAULT_LOCALE } = await import('../web/messages.js');
   const { interviews, draft } = setup();
-  assert.equal(DEFAULT_LOCALE, 'de');
-  assert.equal(interviews.get(OWNER, draft).language, DEFAULT_LOCALE);
+  assert.equal(interviews.get(OWNER, draft).language, 'de');
 });

@@ -127,10 +127,10 @@ export function planPaneNodes(state, on) {
 export function mountPlanPane(container, { api, draftId }) {
   const state = { plan: null, sections: {}, problem: null, conflict: false, suggestionSection: 'goals', suggestionText: '', compareFrom: '', compareTo: '', commentRevision: '', commentSection: 'goals', commentQuote: '', commentText: '', comparison: null, closed: false };
   const paint = () => { if (!state.closed) { clear(container); container.append(...planPaneNodes(state, on)); } };
-  const update = (result) => {
+  const update = (result, { keepEdits = false } = {}) => {
     state.problem = result.ok ? null : result.text;
     if (!result.ok && result.code === 'stale_version') { state.conflict = true; if (result.body?.plan) state.plan = result.body.plan; }
-    else if (result.ok) { state.plan = result.body.plan; state.conflict = false; state.sections = { ...(state.plan.current?.sections ?? {}) }; }
+    else if (result.ok) { state.plan = result.body.plan; state.conflict = false; if (!keepEdits) state.sections = { ...(state.plan.current?.sections ?? {}) }; }
     if (result.ok && state.plan?.current) {
       if (!state.compareFrom) state.compareFrom = state.plan.revisions[0]?.id ?? '';
       state.compareTo = state.plan.current.id;
@@ -142,9 +142,8 @@ export function mountPlanPane(container, { api, draftId }) {
   // Reading the plan again keeps what the owner typed but has not saved yet.
   const reload = async () => {
     const before = JSON.stringify(state.plan?.current?.sections ?? {});
-    const result = await api.plan(draftId);
-    if (result.ok && (!state.plan || JSON.stringify(state.sections) === before)) state.sections = { ...(result.body.plan.current?.sections ?? {}) };
-    return update(result);
+    const dirty = Boolean(state.plan) && JSON.stringify(state.sections) !== before;
+    return update(await api.plan(draftId), { keepEdits: dirty });
   };
   const on = {
     async save() { update(await api.planAction(draftId, 'edit', { version: state.plan.version, sections: state.sections })); },
@@ -184,6 +183,7 @@ export function mountPlanPane(container, { api, draftId }) {
   return {
     /** The plan sheet opened: read the plan again. */
     open: () => reload(),
+    state,
     suggest(text) { state.suggestionText = text; state.suggestionSection = 'goals'; paint(); },
     leave() { state.closed = true; },
   };

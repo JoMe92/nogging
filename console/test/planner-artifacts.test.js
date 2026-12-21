@@ -222,3 +222,17 @@ test('the plan pane reads the plan on open and offers no manual reload', async (
   assert.equal(reads, 2, 'opening the sheet reads the plan again');
   pane.leave();
 });
+
+// PR #1285 review: re-reading the plan on open keeps the owner's unsaved edits.
+test('opening the plan sheet again keeps unsaved edits', async () => {
+  const { mountPlanPane } = await import('../web/views/planner-artifacts-panel.js');
+  const plan = { version: 1, current: { id: 'r1', sections: { goals: 'saved' } }, revisions: [{ id: 'r1', sections: { goals: 'saved' } }], proposals: [], comments: [] };
+  const api = { plan: async () => ({ ok: true, body: { plan } }) };
+  const pane = mountPlanPane(document.createElement('div'), { api, draftId: 'd1' });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(pane.state.sections.goals, 'saved');
+  pane.state.sections.goals = 'typed, not saved';
+  await pane.open();
+  assert.equal(pane.state.sections.goals, 'typed, not saved');
+  pane.leave();
+});
