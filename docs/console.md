@@ -1217,6 +1217,11 @@ its transcript matches the recorded session exactly (console-api.md#chat).
 The server reads Claude JSONL, Codex rollout or Pi session records only through
 the read-only nogg api chat boundary; it never scrapes a terminal pane or
 reads another session's transcript. See the Console API, console-api.md#chat.
+A Codex rollout is found whatever its header size (the first line is read up to 1 MiB; a longer
+one is not a match) and however many sessions the host keeps: the rollout day directory of the
+session's start date (and the day before and after) is searched before the bounded walk of
+2000 entries. It still matches exactly one file by thread ID and working directory; two matches
+are refused as `transcript_missing` (console-chat-hub-stage-6).
 
 Every message of a supported transcript stays reachable: Load
 older messages at the top of the conversation pages back to its first message,

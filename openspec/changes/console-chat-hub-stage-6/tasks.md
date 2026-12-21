@@ -2,7 +2,7 @@
 
 ## 1. A Codex conversation can be read
 
-- [ ] TASK-HS6-001 [standard] [~70 loc: PO-sized slice below the range] A Codex rollout is found whatever its header size (up to 1 MiB) or session count (the start day's directory first), so a Codex chat opens instead of `transcript_missing`; `docs/console.md` says so. Tests: small (19 KB header, over-cap header, 2100 sessions, ambiguous match refused); medium (stub `nogg api chat`). Check: `scripts/lib/console_chat_source_test.py`, `scripts/lib/console_api_chat_test.py`.
+- [x] TASK-HS6-001 [standard] [~70 loc: PO-sized slice below the range] A Codex rollout is found whatever its header size (up to 1 MiB) or session count (the start day's directory first), so a Codex chat opens instead of `transcript_missing`; `docs/console.md` says so. Tests: small (19 KB header, over-cap header, 2100 sessions, ambiguous match refused); medium (stub `nogg api chat`). Check: `scripts/lib/console_chat_source_test.py`, `scripts/lib/console_api_chat_test.py`.
 
 ## 2. A message from a machine or another agent is never "Du"
 
