@@ -4,7 +4,8 @@
 // instead. The server answers from its own single refresher or its single watcher, so a
 // browser never causes a process. Every agent string goes in as text (dom.js), never as markup.
 // TASK-CFT-002 (console-chat-first-stage-3 Decision 3): one row per session (agent-sheet.js agentRow)
-// with its role, title, state word, last event and age, and links only; Refresh is the one button.
+// with its role, title, state word, last event and age, and links only. The list is live, so there is
+// no manual Refresh; only a failed read offers "Erneut versuchen" (TASK-SNC-014).
 // "What each agent may do" moved unchanged to Einstellungen › Fähigkeiten (views/settings.js).
 import { newIdeaAction } from '../onboarding.js';
 import { registerView } from '../router.js';
@@ -16,7 +17,6 @@ import { el, clear } from '../dom.js';
 import {
   badge, button, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
 } from '../components.js';
-import { REFRESH_LABEL, refreshNote } from '../activity-model.js';
 import {
   countText, formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, loopRows,
 } from '../format.js';
@@ -85,12 +85,13 @@ export function freshness(answer, nowMs) {
 }
 
 /** The whole Agents page for one answer of /api/v1/sessions. */
-export function agentsNodes(answer, nowMs) {
+export function agentsNodes(answer, nowMs, onRetry = null) {
   if (answer.error && !answer.data) {
     return [errorState({
       title: message('work.sessionListError'),
       text: message('agents.errorRetry', { error: answer.error.message }),
       hint: 'nogg api sessions',
+      action: onRetry ? { onClick: onRetry } : undefined,
     })];
   }
   const nodes = [statusRow([
@@ -119,16 +120,14 @@ registerView('agents', {
     const body = el('div', { class: 'agents' });
     const banner = notice({ kind: 'warning', class: 'live-banner', hidden: '' },
       el('p', null, message('agents.refreshStopped')));
-    const refresh = button({ label: REFRESH_LABEL, variant: 'secondary', 'aria-describedby': 'agents-refresh-note' });
-    container.append(pageHeading(message('work.agents')), toolbar(message('agents.toolbar'), refresh),
-      el('p', { id: 'agents-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} The list follows the live stream on its own; there is nothing to pause here.`),
-      banner, body);
+    container.append(pageHeading(message('work.agents')), banner, body);
     let answer = null;
     let closed = false;
     let flowing = false;
     let shown = { groups: null, unmanaged: null }; // what the page last drew from the stream
     let loops = null; // the data of /api/v1/loops, kept apart from the session answer
 
+    const retry = () => Promise.all([sessions.load({ fresh: true }), loopsPoller.load({ fresh: true })]);
     const paint = () => {
       if (closed) return;
       clear(body);
@@ -136,7 +135,7 @@ registerView('agents', {
         body.appendChild(loadingState({ title: message('work.loading'), text: message('work.loadingSessions') }));
         return;
       }
-      body.append(...agentsNodes({ ...answer, loops }, Date.now()));
+      body.append(...agentsNodes({ ...answer, loops }, Date.now(), retry));
     };
     // Three pollers, one per route; each reads at most once at a time and at once on a visible tab.
     const sessions = createViewPoller({
@@ -187,11 +186,6 @@ registerView('agents', {
           line.textContent = freshness(answer, Date.now());
         }
       },
-    });
-    refresh.addEventListener('click', async () => {
-      setBusy(refresh, true, message('agents.refreshing'));
-      await Promise.all([sessions.load({ fresh: true }), loopsPoller.load({ fresh: true })]);
-      setBusy(refresh, false);
     });
     paint();
     sessions.start();

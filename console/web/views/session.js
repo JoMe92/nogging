@@ -108,7 +108,6 @@ registerView('session', {
   title: message('session.title'),
   render(container, params) {
     const name = params.name;
-    const refresh = button({ label: message('session.refresh'), variant: 'secondary', 'aria-describedby': 'session-display-note' });
     const pause = button({ label: message('session.pause'), variant: 'quiet', 'aria-describedby': 'session-display-note' });
     const displayNote = el('p', { id: 'session-display-note', class: 'ds-hint display-note' });
     const displayHelp = el('details', { class: 'session-display-help' }, el('summary', null, message('session.about')), displayNote);
@@ -138,7 +137,7 @@ registerView('session', {
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/agents' }, message('session.agents'))),
       pageTitle,
-      toolbar(message('session.display'), pause, refresh),
+      toolbar(message('session.display'), pause),
       displayHelp, status, body);
 
     let closed = false;
@@ -155,6 +154,7 @@ registerView('session', {
         title: detail.status === 404 ? message('session.noSuch') : message('session.unavailable'),
         text: detail.failure,
         hint: `nogg api session ${name}`,
+        action: { onClick: () => refresher.refresh() },
       }));
     };
 
@@ -217,7 +217,7 @@ registerView('session', {
       pause.textContent = refresher.isPaused() ? message('session.resume') : message('session.pause');
       if (control.disabled) pause.setAttribute('disabled', '');
       else pause.removeAttribute('disabled');
-      displayNote.textContent = `${refresher.isPaused() ? message('session.resumeNote') : active ? message('session.pauseNote') : message('session.endedNote')} ${message('session.refreshNote')}`;
+      displayNote.textContent = `${refresher.isPaused() ? message('session.resumeNote') : active ? message('session.pauseNote') : message('session.endedNote')}`;
     };
 
     const setStatus = (items, stale = false) => {
@@ -235,7 +235,6 @@ registerView('session', {
 
     const read = async () => {
       if (closed) return;
-      setBusy(refresh, true, message('session.refreshing'));
       setStatus(['Reading…']);
       try {
         const [detail, text, controls] = await Promise.all([
@@ -255,16 +254,16 @@ registerView('session', {
         }
         setStatus(note());
       } catch {
-      if (!closed) setStatus([message('session.offline')], true);
-      } finally {
-        setBusy(refresh, false);
+        if (!closed) {
+          setStatus([message('session.offline')], true);
+          status.appendChild(el('p', { class: 'ds-state-action' }, el('button', { type: 'button', class: 'ds-btn ds-btn-secondary', on: { click: () => refresher.refresh() } }, message('common.retry'))));
+        }
       }
     };
 
     const refresher = createRefresher({
       read, isActive: () => active, isVisible: () => document.visibilityState !== 'hidden',
     });
-    refresh.addEventListener('click', () => refresher.refresh());
     pause.addEventListener('click', () => {
       if (refresher.isPaused()) refresher.resume();
       else refresher.pause();

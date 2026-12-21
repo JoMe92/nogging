@@ -216,6 +216,8 @@ function stateBlock(kind, { title, text, hint, action }, attrs) {
     el('h2', { class: 'ds-state-title' }, title),
     el('p', null, text),
     action?.href ? el('p', { class: 'ds-state-action' }, el('a', { class: 'ds-btn ds-btn-primary', href: action.href }, action.label)) : null,
+    // A failed read offers its retry as a button: the page has no other Refresh (TASK-SNC-014).
+    action?.onClick ? el('p', { class: 'ds-state-action' }, el('button', { type: 'button', class: 'ds-btn ds-btn-secondary', on: { click: action.onClick } }, action.label ?? message('common.retry'))) : null,
     hint ? el('details', { class: 'ds-state-hint' }, el('summary', null, message('state.terminal')), el('code', null, hint)) : null);
 }
 
