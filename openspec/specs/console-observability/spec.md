@@ -296,10 +296,10 @@ and its expiry, and SHALL offer Freigeben and Ablehnen….
 
 ### Requirement: A Pi search card posts only the displayed decision
 
-Freigeben SHALL post exactly the displayed session and query. Ablehnen… SHALL ask one confirmation
-naming the query and then post an empty body. Both SHALL use the owner-gated decision path with this
-session's CSRF token, and a refusal SHALL be shown as text. The card SHALL never decide on its own,
-on a timer or on a repaint.
+Freigeben SHALL post exactly the displayed session and query. Ablehnen SHALL post an empty body at once,
+with no confirmation, because declining is the safe direction and the request expires anyway. Both SHALL
+use the owner-gated decision path with this session's CSRF token, and a refusal SHALL be shown as text.
+The card SHALL never decide on its own, on a timer or on a repaint.
 
 #### Scenario: The owner approves
 
@@ -309,9 +309,9 @@ on a timer or on a repaint.
 
 #### Scenario: The owner declines
 
-- **WHEN** the owner taps Ablehnen… and confirms
-- **THEN** the Console posts `{}` to `/api/v1/planner/pi-search/<id>/decline`
-- **AND** without the confirmation nothing is posted
+- **WHEN** the owner taps Ablehnen
+- **THEN** the Console posts `{}` to `/api/v1/planner/pi-search/<id>/decline` with the CSRF token
+- **AND** no native dialog is shown
 
 #### Scenario: A device that is not enrolled
 
