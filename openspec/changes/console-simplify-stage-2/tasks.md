@@ -47,7 +47,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   An empty chat landing offers "Neuer Chat", which opens the sheet, and its copy no longer says the Console starts no session; a failed list read offers "Erneut versuchen"; the landing replaces its address so Back from a conversation leaves the chat; a failed first read of a conversation shows one notice, with a way back to the list when the transcript does not exist.
   Tests: small (red-first: empty landing button opens the sheet; error retries; the address is replaced, not pushed; one notice on a failed read).
   Check: `console/test/chat-landing.test.js`, `console/test/chat.test.js`.
-- [ ] TASK-CS2-009 [standard] [~90 loc: PO-sized slice below the range] A wide chat has no duplicate controls and reads and sends like a phone.
+- [x] TASK-CS2-009 [standard] [~90 loc: PO-sized slice below the range] A wide chat has no duplicate controls and reads and sends like a phone.
   At 768 px and wider the chat header hides its "+" and back control (the shell has them) and the newest message is marked read once seen, so no "als gelesen markieren" tap is needed; Ctrl or Cmd plus Enter sends on a device with a hover pointer, with the same body and key as Senden, while Enter stays a new line; "Ältere Nachrichten laden" shows only after a failed automatic load.
   Tests: small (red-first: auto-read at a wide width; Ctrl+Enter makes one send and Enter none; no shortcut without a hover pointer; older-messages button only after failure; header controls hidden at 768 px).
   Check: `console/test/chat.test.js`, `console/test/touch-targets.test.js`.
