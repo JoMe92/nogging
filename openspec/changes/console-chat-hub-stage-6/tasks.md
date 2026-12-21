@@ -6,7 +6,7 @@
 
 ## 2. A message from a machine or another agent is never "Du"
 
-- [ ] TASK-HS6-002 [standard] [security] [~60 loc: PO-sized slice below the range] A Claude `cross-session-message` and a machine-made Codex user row (`<recommended_plugins>`, `<codex_internal_context>`, `<hook_prompt>`, `<send_user_message_queue>`, `client_authored: false`) are System rows, never Du; a human row stays Du; `docs/console.md` lists them. Tests: small (each shape red-first, a quoted tag stays Du). Check: `scripts/lib/console_api_chat_test.py`.
+- [x] TASK-HS6-002 [standard] [security] [~60 loc: PO-sized slice below the range] A Claude `cross-session-message` and a machine-made Codex user row (`<recommended_plugins>`, `<codex_internal_context>`, `<hook_prompt>`, `<send_user_message_queue>`, `client_authored: false`) are System rows, never Du; a human row stays Du; `docs/console.md` lists them. Tests: small (each shape red-first, a quoted tag stays Du). Check: `scripts/lib/console_api_chat_test.py`.
 
 ## 3. A quiet stretch never moves the cursor backwards
 
