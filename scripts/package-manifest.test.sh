@@ -72,6 +72,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_watch_transport.py', 'the live watch transport'],
                                ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
                                ['scripts/lib/console_watch_sources.py', 'the live watch input reads'],
+                               ['scripts/lib/spec_ids.py', 'the shared OpenSpec identifier rules'],
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
                                ['scripts/lib/bead_id.py', 'the CLI Bead id rule'],
                                ['scripts/lib/discoveries_cli.py', 'the discoveries command and the acknowledgement ledger'],
