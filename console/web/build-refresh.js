@@ -83,7 +83,7 @@ export function createBuildWatch({ pageId, read, blocked = reloadBlocked, reload
 
 /**
  * Wire the watch into the page: an uncached read now, every `everyMs`, on return to the page, back
- * online and when a new worker takes over.
+ * online and when a new worker takes over. A known update reloads by itself only in a hidden, clean tab.
  * @param {{doc: any, win: any, nav: any, pageId: string | null, fetch: Function, everyMs?: number}} env
  */
 export function startBuildWatch({ doc, win, nav, pageId, fetch, everyMs = 60_000 }) {
@@ -93,12 +93,20 @@ export function startBuildWatch({ doc, win, nav, pageId, fetch, everyMs = 60_000
       const answer = await fetch('/api/v1/build', { credentials: 'same-origin', cache: 'no-store' });
       return answer.status === 200 ? serviceBuildOf(await answer.json()) : null;
     },
+    blocked: () => reloadBlocked(doc),
     reload: () => win.location.reload(),
   });
+  // TASK-CS2-017: a hidden tab with no draft, send or action open loads the new build by itself, once.
+  let reloaded = false;
+  const quiet = () => {
+    if (reloaded || !doc.hidden || watch.state === 'current' || reloadBlocked(doc)) return;
+    reloaded = true;
+    win.location.reload();
+  };
   doc.body.appendChild(watch.node);
-  const check = () => { watch.check(); };
+  const check = () => watch.check().then(quiet);
   win.addEventListener('online', check);
-  doc.addEventListener('visibilitychange', () => { if (!doc.hidden) check(); });
+  doc.addEventListener('visibilitychange', () => { if (doc.hidden) quiet(); else check(); });
   nav?.serviceWorker?.addEventListener?.('controllerchange', check);
   const timer = win.setInterval(check, everyMs);
   check();
