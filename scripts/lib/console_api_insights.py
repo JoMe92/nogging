@@ -230,15 +230,6 @@ class InsightsSources:
     now: Callable[[], datetime] = field(default_factory=lambda: (lambda: datetime.now(timezone.utc)))
 
 
-def _series_floor(dates: list[date], start: date, end: date) -> list[dict[str, Any]]:
-    floor = min(dates) if dates else None
-    rows, day = [], start
-    while day <= end:
-        rows.append({"day": day.isoformat(), "value": None if floor is None or day < floor else 0})
-        day += timedelta(days=1)
-    return rows
-
-
 def _history(source: InsightsSources, now: datetime, base_states: dict[str, dict[str, Any]], beads: list[dict[str, Any]] | None) -> dict[str, Any]:
     history_states = {}
     results: dict[str, Any] = {}

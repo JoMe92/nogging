@@ -3949,9 +3949,6 @@ def session_liveness(records=None, strict=False):
                 unknown.update(rec.get("name") for rec in grouped if rec.get("name"))
     return alive, unknown
 
-def unknown_sessions():
-    return session_liveness()[1]
-
 def tmux_sessions():
     alive, unknown = session_liveness()
     return alive | unknown
@@ -4187,8 +4184,6 @@ def bead_records(bead_id):
     except (OSError, ValueError, ToolError):
         print(f"warning: cannot read Bead {bead_id}; bd is unavailable or its query failed; no agent-state grants", file=sys.stderr)
         return []
-def bead_exists(bead_id):
-    return bool(bead_records(bead_id))
 def unmet_dependencies(bead_id):
     """Return the blocking Bead IDs for `bead_id` (`bd dep list <id> --json`,
     default `--direction down` — "what this Bead depends on") whose own
@@ -15421,21 +15416,6 @@ def happier_readiness(rec):
               if remote_id else "not-registered" if rec.get("happier_lookup") == "none-registered"
               else "lookup-failed")
     return module.readiness(process, backend, remote)
-def happier_status_lines(rec):
-    """The Happier part of `orchestrator status` for a live Codex/happier record."""
-    rec = happier_attribute(rec)
-    facts = happier_readiness(rec)
-    remote_id = rec.get("happier_session_id")
-    lines = [f"  remote:  {remote_id} (open exactly this session in Happier)" if remote_id
-             else "  remote:  no Happier session registered yet" if facts["remote"] == "not-registered"
-             else "  remote:  unknown: Happier could not be asked which session this launch registered"]
-    link = orchestrator_happier_module().safe_link(rec.get("happier_link"))
-    if link:
-        lines.append(f"  link:    {link}")
-    lines.append(f"  codex conversation: {rec.get('codex_thread_id') or 'not recorded yet'}")
-    lines.append(f"  readiness: process {facts['process']}, backend {facts['backend']}, "
-                 f"remote {facts['remote']}" + (" (ready)" if facts["ready"] else " (not ready)"))
-    return lines
 def happier_send(name, rec, message, timing):
     """Deliver one operator message to a Codex/happier orchestrator through Happier.
     The remote session must be active (a send to an inactive one would start it
