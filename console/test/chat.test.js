@@ -5292,3 +5292,38 @@ test('TASK-HS6-007: a pinned reader stays pinned at the end through an older rea
     assert.equal(panel.pane.scrollTop, panel.pane.scrollHeight - 400);
   } finally { restore(); }
 });
+
+// TASK-HS6-008 (console-chat-hub-stage-6 Decision 8): the first open starts from the baseline, and the
+// switcher re-reads the session list itself after 15 s and on retry.
+test('TASK-HS6-008: a never-opened conversation opens at its first-seen baseline', async () => {
+  const { openingReadCursor, chatSeenKey, STARTED_KEY } = await import('../web/chat-read-state.js');
+  const memory = () => { const map = new Map(); return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)) }; };
+  const identity = { session: 'lead-a', agent: 'claude', conversation: 'c1' };
+  const seenOnly = memory();
+  seenOnly.setItem(chatSeenKey(identity), '30');
+  assert.equal(openingReadCursor(seenOnly, identity), 30, 'baseline 30: messages up to 80 lie below the divider');
+  const panel = createChatPanel({ identity, readCursor: openingReadCursor(seenOnly, identity) });
+  assert.ok(panel, 'the panel takes the baseline as its read cursor');
+  assert.equal(openingReadCursor(memory(), identity), null, 'no baseline: nothing assumed');
+  const started = memory();
+  started.setItem(STARTED_KEY, JSON.stringify(['lead-a']));
+  assert.equal(openingReadCursor(started, identity), 0, 'started here: from 0');
+  started.setItem(chatCursorKey(identity), '55');
+  assert.equal(openingReadCursor(started, identity), 55, 'a stored cursor wins');
+});
+
+test('TASK-HS6-008: the switcher re-reads the sessions after 16 s and on retry, not the page read', async () => {
+  const { createChatSwitcher, switcherSessions } = await import('../web/chat-switcher.js');
+  let shared = 0; let fresh = 0; let clock = 0;
+  const reader = switcherSessions(() => { shared += 1; return Promise.resolve({ groups: {} }); },
+    () => { fresh += 1; return Promise.resolve({ groups: {} }); });
+  const switcher = createChatSwitcher({ current: 'x', sessions: reader, navigate: () => {}, now: () => clock });
+  await switcher.ready;
+  assert.deepEqual([shared, fresh], [1, 0]);
+  clock = 5000; await switcher.show();
+  assert.deepEqual([shared, fresh], [1, 0], 'young list: no read');
+  clock = 21000; await switcher.show();
+  assert.deepEqual([shared, fresh], [1, 1], 'after 16 s: its own read');
+  await switcher.retry();
+  assert.deepEqual([shared, fresh], [1, 2], 'Erneut versuchen reads again');
+});

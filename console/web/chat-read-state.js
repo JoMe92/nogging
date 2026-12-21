@@ -68,3 +68,16 @@ export function rememberStartedHere(storage, session) {
   try { storage?.setItem(STARTED_KEY, JSON.stringify(list.slice(-STARTED_CAP))); return Boolean(storage); }
   catch { return false; }
 }
+
+/**
+ * TASK-HS6-008 (console-chat-hub-stage-6 Decision 8): the read cursor a conversation opens with. A stored
+ * cursor wins; a never-opened one starts from its first-seen baseline, and with none a session this device
+ * started starts from 0, so the switcher's mark and the unread divider agree. Otherwise null.
+ */
+export function openingReadCursor(storage, identity) {
+  const stored = readChatCursor(storage, identity);
+  if (stored !== null) return stored;
+  const seen = readChatSeen(storage, identity);
+  if (seen !== null) return seen;
+  return readStartedHere(storage).includes(identity?.session) ? 0 : null;
+}

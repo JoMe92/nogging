@@ -10,7 +10,7 @@ import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState } from '../components.js';
 import { agentName, createWorkingLine, findSession, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
-import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
+import { openingReadCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { plannerClient } from '../planner-client.js';
 import { createChatImageView } from '../chat-image-view.js';
@@ -23,7 +23,7 @@ const FAILED_REASON = Object.freeze({ none: 'chat.noneTitle', offline: 'chat.off
 import { blobBase64, browserImageTools } from '../chat-image-prepare.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
-import { createChatSwitcher, roleLabel } from '../chat-switcher.js';
+import { createChatSwitcher, roleLabel, switcherSessions } from '../chat-switcher.js';
 import { renderLanding } from '../chat-landing.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
@@ -171,15 +171,16 @@ function renderConversation(container, name) {
     // render does the existing bounded transcript read with that conversation's own unread cursor.
     // One session-list read serves the selector and the agent strip (TASK-CFT-002).
     let sessionsRead = null;
+    const fetchSessions = () => fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
+      .then(async (response) => (response.ok ? (await response.json())?.data ?? null : null));
     const readSessions = () => {
-      sessionsRead ??= fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
-        .then(async (response) => (response.ok ? (await response.json())?.data ?? null : null));
+      sessionsRead ??= fetchSessions();
       return sessionsRead;
     };
     // TASK-CFT-003: the title opens the switcher sheet; the owner's drafts are read when it first opens.
     const switcher = createChatSwitcher({ current: name,
       unread: chatUnread,
-      sessions: () => readSessions(),
+      sessions: switcherSessions(readSessions, fetchSessions),
       drafts: () => ownerDrafts(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CPY-003: one header row on every width: back, the agent's name and one status dot whose
@@ -479,7 +480,7 @@ function renderConversation(container, name) {
         nameAgent(identity);
         let storage = null;
         try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
-        const stored = readChatCursor(storage, identity);
+        const stored = openingReadCursor(storage, identity);
         panel = createChatPanel({ identity, readCursor: stored, canReply: replyAllowed(identity),
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
           onRead: (cursor) => writeChatCursor(storage, identity, cursor),
