@@ -28,7 +28,7 @@
 .chat-table-box { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .chat-table { border-collapse: collapse; overflow-wrap: normal; }
 .chat-table th, .chat-table td { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); text-align: left;
-  vertical-align: top; white-space: normal; overflow-wrap: anywhere; max-width: 16rem; }
+  vertical-align: top; white-space: normal; overflow-wrap: break-word; max-width: 16rem; }
 .chat-table th { font-weight: var(--weight-bold); background: var(--surface-2); }
 .chat-message-text > :last-child { margin-bottom: 0; }
 .chat-list { padding-left: var(--space-5); }

@@ -276,7 +276,7 @@ test('TASK-HS6-009: inline code and table cells wrap, and the unread mark sits o
   assert.equal(at('.chat-code', 'overflow-x'), 'auto', 'block code keeps scrolling');
   assert.equal(at('.chat-table td', 'white-space'), 'normal', 'table cells wrap');
   assert.equal(at('.chat-table td', 'max-width'), '16rem', 'within a bound');
-  assert.equal(at('.chat-table td', 'overflow-wrap'), 'anywhere');
+  assert.equal(at('.chat-table td', 'overflow-wrap'), 'break-word', 'whole words keep a too-wide table scrolling in its box');
   assert.equal(at('.chat-unread-dot', 'display'), 'none', 'a read row shows no mark');
   assert.equal(at('.chat-message.is-unread > .chat-unread-dot', 'display'), 'block', 'every unread row, grouped too');
   assert.equal(at('.chat-message.is-unread .chat-message-meta::before', 'content'), undefined, 'no byline-only mark is left');
