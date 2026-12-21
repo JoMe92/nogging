@@ -517,3 +517,44 @@ test('TASK-HS3-010: a hand resend with the first key reaches the real route once
   assert.equal(again.body.repeat, true);
   assert.equal(where.sends.length, 1, 'one delivery for the repeated key');
 });
+
+test('TASK-HS6-005: a hung send POST ends after 25 s as unconfirmed, and its resend posts with the same key', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const { findAll } = await import('./helpers/fake-dom.js');
+  const pending = new Map();
+  let next = 0;
+  const timers = { setTimeout: (fn, ms) => { next += 1; pending.set(next, { fn, ms }); return next; }, clearTimeout: (id) => pending.delete(id) };
+  const posts = [];
+  const results = [];
+  let hang = true;
+  let resend = null;
+  const flow = createReplyFlow({ target: TARGET, identity: { agent: 'claude', conversation: 'c-1' }, deps: {
+    timers, randomUUID: () => KEY,
+    fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ body: JSON.parse(init.body), signal: init.signal });
+      if (hang) return new Promise(() => {});
+      return { status: 200, json: async () => ({ result: 'queued' }) };
+    },
+    onPending: () => 'p1',
+    onPendingSettle: (id, result, given) => { results.push(result); resend = given; },
+  } });
+  findAll(flow.node, (n) => n.tag === 'textarea')[0].value = 'Noch da?';
+  const send = findAll(flow.node, (n) => String(n.className ?? '').split(/\s+/).includes('chat-reply-send'))[0];
+  const tapped = Promise.all((send.listeners.click ?? []).map((listener) => listener({})));
+  for (let i = 0; i < 5 && !posts.length; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(posts.length, 1);
+  assert.equal(flow.busy, true, 'the send holds the composer while it waits');
+  const [post] = [...pending.values()].filter((t) => t.ms === 25_000);
+  assert.ok(post, 'the POST carries the 25 s bound');
+  for (const [id, { fn }] of [...pending]) { pending.delete(id); fn(); }
+  await tapped;
+  assert.equal(posts[0].signal.aborted, true);
+  assert.deepEqual(results, ['unverified'], 'an aborted send is the unconfirmed one');
+  assert.equal(flow.busy, false, 'the lock is released');
+  hang = false;
+  assert.equal(await resend(), 'queued');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].body.idempotency_key, KEY, 'the resend keeps the first key');
+  assert.deepEqual(posts[1].body, posts[0].body);
+});
