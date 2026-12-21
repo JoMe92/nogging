@@ -3,7 +3,7 @@
 // GET and HEAD only. The id is checked against the Bead id pattern before any process starts, and
 // at most four reads run at once; more are told to try again. The ticket page reads it separately,
 // so a slow token store never holds back the ticket itself.
-import { BEAD_ID } from './ticket.js';
+import { beadIdOfPath } from '../path-id.js';
 
 const PATH = /^\/api\/v1\/tickets\/([^/]+)\/work-record$/;
 /** Work-record reads running at once; more are told to try again. */
@@ -14,15 +14,7 @@ let inFlight = 0;
 
 /** The id a path names when it is a well-formed Bead id, else null. */
 export function workRecordIdOf(pathname) {
-  const found = PATH.exec(pathname);
-  if (!found) return null;
-  let id;
-  try {
-    id = decodeURIComponent(found[1]);
-  } catch {
-    return null;
-  }
-  return BEAD_ID.test(id) ? id : null;
+  return beadIdOfPath(pathname, PATH);
 }
 
 export default {

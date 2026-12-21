@@ -149,6 +149,7 @@
     "console/web/bead-id.js",
     "console/web/orchestrator-model.js",
     "console/server/body-doc.js",
+    "console/server/path-id.js",
     "console/server/nogg-planner.js",
     "console/web/chat-pending.js",
     "console/web/chat-pace.js",
