@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.62.0] - 2026-12-21
+
+### Added
+
+- Senden opens the starting conversation at its own address; it shows the owner's bubble and becomes the real chat. (SNC-006)
+- The conversation list is one flat list with titles and a collapsed Beendet line; chat landing rows carry the conversation title. (SNC-007)
+
+### Fixed
+
+- An unchanged resend of a start text keeps its key, since the text is trimmed once. (SNC-006)
+
 ## [3.61.0] - 2026-12-21
 
 ### Added
