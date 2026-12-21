@@ -12,7 +12,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 2. Type, tap Senden once
 
-- [ ] TASK-SNC-002 [standard] [security] [~230 loc: PO-sized slice below the range] The "+" opens one "Neuer Chat" sheet: type, tap Senden once, no choice and no confirmation dialog.
+- [x] TASK-SNC-002 [standard] [security] [~230 loc: PO-sized slice below the range] The "+" opens one "Neuer Chat" sheet: type, tap Senden once, no choice and no confirmation dialog.
   The "+" opens one "Neuer Chat" sheet: the text field focused, dictation where offered, one chip naming the default ("Claude · Standard") that expands in place to agent and tier chips, one Senden, no outcome row, no Weiter and no hint step. One tap on Senden posts one `session.start` with the default or chosen agent and tier, the text, `confirmed: true`, the form token and the one idempotency key of unchanged agent, tier and text, and shows no browser confirmation; a refusal shows its German sentence by code and keeps the text; on a device that is not enrolled Senden is disabled with the link to Geräte; nothing posts before Senden. The sheet still waits for the start and then opens the conversation (made optimistic in section 3).
   Tests: small (red-first: one tap makes one post with `confirmed: true` and no confirm call; a double tap one key; typing and opening the chip post nothing; each refusal code gives its sentence and keeps the text; not enrolled; no default); medium (the `session.start` route through the Console server with a stub `nogg`: refused without `confirmed`, unlisted agent, cap and repeated key as before).
   Check: `console/test/quick-capture.test.js`, `console/test/session-control.test.js`, `console/test/action-body.test.js`.
