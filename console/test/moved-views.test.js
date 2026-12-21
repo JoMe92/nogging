@@ -318,10 +318,9 @@ test('`#/settings/capabilities` shows the unchanged capabilities and marks Mehr'
   } finally { view.leave(); globalThis.fetch = oldFetch; }
 });
 
-// TASK-SNC-003: the Planer page keeps its own create button under a name that is not "Neuer Chat".
-test('the Planer create button is "Neuer Entwurf", not "Neuer Chat"', async () => {
+// TASK-CS2-011 (replaces TASK-SNC-003): the Planer page has no "Neuer Entwurf" button; the idea form creates.
+test('the Planer page names no second creator', async () => {
   const { message } = await import('../web/messages.js');
-  assert.equal(message('planner.newChat'), 'Neuer Entwurf');
-  assert.notEqual(message('planner.newChat'), message('capture.title'));
-  assert.doesNotMatch(message('planner.startNew'), /Neuer Chat/);
+  assert.equal(message('planner.newChat'), 'planner.newChat', 'the key is gone');
+  assert.doesNotMatch(message('planner.startNew'), /Neuer (Chat|Entwurf)/);
 });

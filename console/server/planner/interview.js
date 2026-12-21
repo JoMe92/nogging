@@ -19,9 +19,11 @@
 // the version it was made against, so two devices never overwrite each other silently.
 import { OPAQUE_ID, STATE_VERSION, newId, readDoc, writeDoc } from './store.js';
 import { cleanHidden } from '../../web/hidden-chars.js';
+import { DEFAULT_LOCALE } from '../../web/messages.js';
 
 export const MODES = Object.freeze(['explore', 'design', 'prepare']);
-export const DEFAULT_LANGUAGE = 'en';
+/** A new interview starts in the Console's language (TASK-CS2-011). */
+export const DEFAULT_LANGUAGE = DEFAULT_LOCALE;
 export const MAX_QUESTIONS = 100;
 export const MAX_SUGGESTIONS = 4;
 export const TEXT_MAX = 2000;

@@ -99,7 +99,8 @@ export function planPaneNodes(state, on) {
     rev.id === plan.current?.id ? el('span', { class: 'planner-chat-meta' }, message('plannerArtifacts.current')) : button({ label: message('plannerArtifacts.restore'), variant: 'quiet', on: { click: () => on.restore(rev.id) } }))));
   const commentsList = el('ul', { class: 'planner-plan-comments' }, ...(plan.comments ?? []).map((item) => el('li', null,
     el('blockquote', null, item.quote), el('p', null, item.text), el('p', { class: 'planner-chat-meta' }, `${LABELS[item.section]} · revision ${item.revision.slice(0, 8)}`))));
-  return [panel({ title: message('plannerArtifacts.plan'), actions: [button({ label: message('plannerArtifacts.reload'), variant: 'quiet', on: { click: () => on.reload() } })] },
+  // The plan is read when its sheet opens; there is no manual reload (TASK-CS2-011).
+  return [panel({ title: message('plannerArtifacts.plan') },
     state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
     el('p', { class: 'planner-chat-meta' }, plan.current ? message('plannerArtifacts.revisionCount', { id: plan.current.id.slice(0, 8), count: plan.revisions.length }) : message('plannerArtifacts.noRevision')),
     state.conflict ? notice({ kind: 'warning', title: message('plannerArtifacts.conflict') }, el('p', null, message('plannerArtifacts.conflictHelp'))) : null,
@@ -138,13 +139,14 @@ export function mountPlanPane(container, { api, draftId }) {
     paint();
     return result.ok;
   };
+  // Reading the plan again keeps what the owner typed but has not saved yet.
   const reload = async () => {
+    const before = JSON.stringify(state.plan?.current?.sections ?? {});
     const result = await api.plan(draftId);
-    if (result.ok) state.sections = { ...(result.body.plan.current?.sections ?? {}) };
+    if (result.ok && (!state.plan || JSON.stringify(state.sections) === before)) state.sections = { ...(result.body.plan.current?.sections ?? {}) };
     return update(result);
   };
   const on = {
-    reload,
     async save() { update(await api.planAction(draftId, 'edit', { version: state.plan.version, sections: state.sections })); },
     async saveDiagrams() {
       const parsed = readDiagramPlan(state.sections.diagrams ?? state.plan.current?.sections.diagrams ?? EMPTY_DIAGRAMS);
@@ -180,6 +182,8 @@ export function mountPlanPane(container, { api, draftId }) {
   };
   reload();
   return {
+    /** The plan sheet opened: read the plan again. */
+    open: () => reload(),
     suggest(text) { state.suggestionText = text; state.suggestionSection = 'goals'; paint(); },
     leave() { state.closed = true; },
   };

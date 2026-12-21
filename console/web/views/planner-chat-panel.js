@@ -63,6 +63,29 @@ export function consentNodes(preview, on) {
       button({ label: message('plannerChat.keepChat'), variant: 'quiet', on: { click: () => on.cancelFork() } })));
 }
 
+/** A model's state in words (TASK-CS2-011): ready, not ready, invalid, unknown; an unknown state as written. */
+export function modelStateLabel(state) {
+  const key = `plannerChat.state.${state}`;
+  const text = message(key);
+  return text === key ? String(state).replace('_', ' ') : text;
+}
+
+/** An effort level in words: off, minimal, low, medium, high, xhigh, max; another one as written. */
+export function effortLabel(level) {
+  const key = `plannerChat.level.${level}`;
+  const text = message(key);
+  return text === key ? String(level) : text;
+}
+
+/** A turn's size: tokens, cost and the share of the context it used. */
+export function usageLabel(usage) {
+  if (usage?.tokens?.total == null) return null;
+  const parts = [message('plannerChat.tokens', { count: usage.tokens.total })];
+  if (usage.cost != null) parts.push(`$${usage.cost.toFixed(4)}`);
+  if (usage.contextPercent != null) parts.push(message('plannerChat.contextShare', { percent: usage.contextPercent }));
+  return parts.join(', ');
+}
+
 /** The client, model and effort choices, or the reason the chat or the chosen client cannot run here. */
 export function controlsNodes({ caps, choice, quota, pinned = null, consent = null }, on) {
   if (!caps) return [el('p', { class: 'planner-chat-meta' }, message('plannerChat.reading'))];
@@ -86,12 +109,12 @@ export function controlsNodes({ caps, choice, quota, pinned = null, consent = nu
   }
   row.push(field({ id: 'planner-chat-model', label: message('plannerChat.model'), control: select({
     name: 'model', value: `${choice.provider}/${choice.model}`,
-    options: client.models.map((m) => ({ value: `${m.provider}/${m.model}`, label: `${m.model} (${m.provider}${m.state === 'ready' ? '' : `, ${m.state.replace('_', ' ')}`})` })),
+    options: client.models.map((m) => ({ value: `${m.provider}/${m.model}`, label: `${m.model} (${m.provider}${m.state === 'ready' ? '' : `, ${modelStateLabel(m.state)}`})` })),
     on: { change: (event) => on.model(event.target.value) },
   }) }));
   row.push(field({ id: 'planner-chat-effort', label: message('plannerChat.effort'), control: select({
     name: 'effort', value: choice.thinking,
-    options: client.efforts.map((level) => ({ value: level, label: level })),
+    options: client.efforts.map((level) => ({ value: level, label: effortLabel(level) })),
     on: { change: (event) => on.effort(event.target.value) },
   }) }));
   const nodes = [el('div', { class: 'planner-chat-controls' }, ...row)];
@@ -110,7 +133,7 @@ export function controlsNodes({ caps, choice, quota, pinned = null, consent = nu
 
 /** One turn in the transcript: the owner's message and the planner's answer as plain text. */
 export function turnNodes(turn, on) {
-  const model = turn.model ? ` · ${turn.model.name ?? turn.model.id}${turn.thinking ? `, ${turn.thinking}` : ''}` : '';
+  const model = turn.model ? ` · ${turn.model.name ?? turn.model.id}${turn.thinking ? `, ${effortLabel(turn.thinking)}` : ''}` : '';
   return el('li', { class: 'planner-turn', 'data-status': turn.status },
     el('p', { class: 'planner-turn-owner' }, el('span', { class: 'planner-turn-who' }, message('plannerChat.you')), el('span', { class: 'planner-text' }, turn.message)),
     el('div', { class: 'planner-turn-answer' },
@@ -119,7 +142,7 @@ export function turnNodes(turn, on) {
       turn.tool ? el('p', { class: 'planner-chat-meta' }, message('plannerChat.readingProject', { tool: turn.tool })) : null,
       turn.retry ? el('p', { class: 'planner-chat-meta' }, message('plannerChat.providerRetry', { attempt: turn.retry.attempt ?? '?', max: turn.retry.max ?? '?' })) : null,
       turn.status === 'completed' || !turn.error ? null : el('p', { class: 'ds-problem' }, turn.error),
-      turn.usage?.tokens?.total != null ? el('p', { class: 'planner-chat-meta' }, `${turn.usage.tokens.total} tokens${turn.usage.cost != null ? `, $${turn.usage.cost.toFixed(4)}` : ''}${turn.usage.contextPercent != null ? `, context ${turn.usage.contextPercent} %` : ''}`) : null,
+      usageLabel(turn.usage) ? el('p', { class: 'planner-chat-meta' }, usageLabel(turn.usage)) : null,
       actionsOf(turn, on)));
 }
 
