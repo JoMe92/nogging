@@ -22,6 +22,64 @@ sys.modules[loader.name] = nogg
 loader.exec_module(nogg)
 
 
+class StartTests(unittest.TestCase):
+    def test_start_delegate_and_module_refuse_contention_without_writes(self):
+        host = nogg.WORKTREE_HOST
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(nogg, 'ORCHESTRATOR_LOCKS', Path(home)), \
+                mock.patch.object(nogg, 'tool_on_path', return_value=True), \
+                mock.patch.object(nogg, 'orchestrator_saved_state', return_value=({}, None)), \
+                mock.patch.object(cli, 'orchestrator_preflight') as preflight, \
+                mock.patch.object(cli, 'orchestrator_unreconciled_stop', return_value=None), \
+                mock.patch.object(nogg.orchestrator_recovery_module(), 'exact_resume_verified',
+                                  return_value=True), \
+                mock.patch.object(nogg, '_systemctl', return_value=subprocess.CompletedProcess(
+                    [], 1, 'disabled', '')) as systemctl, \
+                mock.patch.object(nogg.orchestrator_selection_module(), 'write_state') as write, \
+                cli._orchestrator_start_lock(host):
+            with self.assertRaisesRegex(RuntimeError, 'nothing was changed') as delegated:
+                nogg.orchestrator_start('codex', 'happier')
+            with self.assertRaisesRegex(RuntimeError, 'another `orchestrator start`') as direct:
+                cli.orchestrator_start(host, 'codex', 'happier')
+            self.assertEqual(str(delegated.exception), str(direct.exception))
+            self.assertEqual(preflight.call_args_list,
+                             [mock.call(host, sel.Selection('codex', 'happier'))] * 2)
+            self.assertEqual(systemctl.call_args_list,
+                             [mock.call('is-enabled', nogg.orchestrator_unit())] * 2)
+            write.assert_not_called()
+
+    def test_second_holder_refused_until_release(self):
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(nogg, 'ORCHESTRATOR_LOCKS', Path(home)):
+            with cli._orchestrator_start_lock(nogg.WORKTREE_HOST):
+                self.assertTrue((Path(home) / 'orchestrator-start.lock').is_file())
+                with self.assertRaisesRegex(RuntimeError, 'another `orchestrator start`'):
+                    with cli._orchestrator_start_lock(nogg.WORKTREE_HOST):
+                        self.fail('second holder entered')
+            with cli._orchestrator_start_lock(nogg.WORKTREE_HOST):
+                pass
+
+    def test_install_uses_live_rendered_unit(self):
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)), \
+                mock.patch.object(nogg, 'orchestrator_unit', return_value='test.service'), \
+                mock.patch.object(nogg, '_systemctl', return_value=subprocess.CompletedProcess(
+                    [], 1, 'not-found', '')) as systemctl:
+            rendered = Path(home) / 'systemd' / 'test.service'
+            rendered.parent.mkdir()
+            rendered.touch()
+            self.assertEqual(cli.orchestrator_unit_install_step(nogg.WORKTREE_HOST),
+                             ['enable', str(rendered)])
+            systemctl.assert_called_once_with('is-enabled', 'test.service')
+
+    def test_selection_delegate_uses_saved_or_legacy(self):
+        for saved in (None, sel.Selection('codex', 'happier')):
+            with mock.patch.object(nogg, 'orchestrator_saved_state', return_value=({}, saved)):
+                self.assertEqual(nogg.orchestrator_selection(), saved or sel.LEGACY)
+                self.assertEqual(nogg.orchestrator_selection(),
+                                 cli.orchestrator_selection(nogg.WORKTREE_HOST))
+
+
 class ConversationTests(unittest.TestCase):
     def test_foreign_transcript_does_not_verify_identity(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, 'home', return_value=Path(home)):
@@ -92,7 +150,7 @@ class ModelTests(unittest.TestCase):
 
     def test_unknown_model_refused_before_state_log_or_restart(self):
         host = nogg.WORKTREE_HOST
-        with mock.patch.object(nogg, '_orchestrator_start_lock'), \
+        with mock.patch.object(cli, '_orchestrator_start_lock'), \
                 mock.patch.object(nogg, 'orchestrator_saved_state', return_value=(None, None)), \
                 mock.patch.object(nogg, 'orchestrator_live_session', return_value=None), \
                 mock.patch.object(nogg.orchestrator_selection_module(), 'write_state') as write, \

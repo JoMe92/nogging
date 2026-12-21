@@ -1,4 +1,6 @@
 """Orchestrator CLI helpers, with live launcher state supplied by the host."""
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import re
@@ -546,7 +548,7 @@ def orchestrator_model_set(host, choice, via="operator"):
     the restart and exact-resume path. A refusal changes nothing; one switch runs at a
     time. Returns the outcome: `already`, `recorded` or `applied` (a restart that fails
     after the choice was recorded answers `recorded` with its `restart_error`)."""
-    with host._orchestrator_start_lock():
+    with _orchestrator_start_lock(host):
         return _orchestrator_model_set(host, choice, via)
 
 
@@ -835,3 +837,118 @@ def _orchestrator_checkpoint_from(host, selection, rec_path):
         print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
         return False
     return bool(checkpoint and checkpoint.get("established"))
+
+
+@contextmanager
+def _orchestrator_start_lock(host):
+    """One `orchestrator start` at a time; a second one refuses instead of waiting."""
+    with (host.data_dir(host.ORCHESTRATOR_LOCKS) / "orchestrator-start.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise RuntimeError("another `orchestrator start` is running for this repository; "
+                               "nothing was changed: wait for it, then check "
+                               "`scripts/nogg orchestrator status`") from None
+        yield
+
+
+def orchestrator_unit_install_step(host):
+    """The systemctl step that installs or re-enables the rendered unit, or None
+    when it is enabled; refuses, before any change, when it cannot be enabled."""
+    unit = host.orchestrator_unit()
+    res = host._systemctl("is-enabled", unit)
+    enabled = res.stdout.strip()
+    if not enabled and res.returncode and res.stderr.strip():
+        raise RuntimeError(f"systemctl --user cannot answer for {unit} ({res.stderr.strip()}); nothing "
+                           f"was changed. The orchestrator needs a reachable systemd user manager")
+    if enabled in ("enabled", "enabled-runtime"):
+        return None
+    if enabled in ("masked", "masked-runtime"):
+        raise RuntimeError(f"the orchestrator unit {unit} is masked; nothing was changed. Unmask it "
+                           f"yourself (`systemctl --user unmask {unit}`) if you mean to run it, then retry")
+    if enabled in ("", "not-found"):
+        rendered = host.ORCHESTRATOR_HOME / "systemd" / unit
+        if not rendered.is_file():
+            raise RuntimeError(
+                f"the orchestrator unit {unit} is neither installed nor rendered at {rendered}; "
+                f"nothing was changed. Render it with `npx github:JoMe92/nogging#<tag> update` "
+                f"(an installation without --no-systemd), then retry")
+        return ["enable", str(rendered)]
+    return ["enable", unit]
+
+
+def orchestrator_selection(host):
+    """The selection `run`, a full restart and service recovery use: the saved one, or
+    Claude/native when there is none."""
+    _state, saved = host.orchestrator_saved_state()
+    return saved or host.orchestrator_selection_module().LEGACY
+
+
+def orchestrator_start(host, agent=None, control=None):
+    """Record the operator's runtime selection in the canonical state and start the
+    service that supervises it (design Decision 2). Every refusal comes before the
+    selection, a checkpoint, a lock holder or a process changes."""
+    import getpass
+    module = host.orchestrator_selection_module()
+    if not host.tool_on_path("systemctl"):
+        raise RuntimeError("systemctl is not available; the orchestrator runs only as a systemd user "
+                           "service. Nothing was changed")
+    _state, saved = host.orchestrator_saved_state()
+    try:
+        selection = module.resolve(agent, control, saved)
+    except module.Refused as exc:
+        raise RuntimeError(str(exc)) from None
+    orchestrator_preflight(host, selection)
+    unreconciled = orchestrator_unreconciled_stop(host)
+    if unreconciled:
+        raise RuntimeError(f"refusing to start {selection}: {unreconciled}")
+    if not host.orchestrator_recovery_module().exact_resume_verified(selection):
+        # Refused here, before the selection changes, not only by the supervisor.
+        decision = orchestrator_resume_decision(host, selection)
+        if decision.action == "refuse":
+            raise RuntimeError(f"refusing to start {selection}: {decision.reason}")
+    orchestrator_unit_install_step(host)   # refuses an unusable unit before the lock
+    unit, name = host.orchestrator_unit(), host.orchestrator_session_name()
+    with _orchestrator_start_lock(host):
+        install = orchestrator_unit_install_step(host)
+        state, saved_now = host.orchestrator_saved_state()
+        if saved_now != saved:
+            raise RuntimeError("the saved orchestrator selection changed during this start; nothing "
+                               "was changed: run `scripts/nogg orchestrator start` again")
+        current = saved or module.LEGACY
+        try:
+            decision = module.start_decision(selection, current, orchestrator_liveness(host), unit, name)
+        except module.Refused as exc:
+            raise RuntimeError(str(exc)) from None
+        if decision == "already":
+            if install:                # running but not enabled: it would not come back
+                for step in (install, ["daemon-reload"]):
+                    res = host._systemctl(*step)
+                    if res.returncode:
+                        raise RuntimeError(f"`systemctl --user {' '.join(step)}` failed: "
+                                           f"{res.stderr.strip() or res.stdout.strip()}")
+                print(f"orchestrator: {selection} is already running ({unit}); re-enabled the unit")
+                return
+            print(f"orchestrator: {selection} is already running ({unit}); nothing was changed")
+            return
+        refusal = module.launch_refusal(selection)
+        if refusal:
+            raise RuntimeError(refusal)
+        if selection.control == "happier":
+            # Nothing may be live here, so no runtime is owned: any active remote
+            # session of this orchestrator is unknown ownership.
+            orchestrator_happier_preflight(host)
+        path = host.orchestrator_state_path()
+        module.write_state(path, module.with_selection(state, selection, host.now(), "operator"))
+        for step in ([install] if install else []) + [["daemon-reload"], ["start", unit]]:
+            res = host._systemctl(*step)
+            if res.returncode:
+                raise RuntimeError(
+                    f"`systemctl --user {' '.join(step)}` failed: "
+                    f"{res.stderr.strip() or res.stdout.strip() or f'exit {res.returncode}'}. The "
+                    f"selection {selection} is recorded in {path}; fix the service, then run "
+                    f"`scripts/nogg orchestrator start` again")
+    print(f"orchestrator: started {selection} ({unit}); selection recorded in {path}")
+    if host.tool_on_path("loginctl") and not host._linger_on():
+        print(f"NOTE: user lingering is off, so the service will not start at boot without a login; "
+              f"enable it yourself if you want that: `loginctl enable-linger {getpass.getuser()}`")
