@@ -91,6 +91,35 @@ class BeadCliDelegateTest(unittest.TestCase):
         self.assertEqual(first[:2], ("exit", 3))
         self.assertEqual(second[:2], ("exit", 3))
 
+    def handoff_args(self, bead_id, next_text=None):
+        return argparse.Namespace(bead_command="handoff", bead_id=bead_id, next=next_text)
+
+    def test_handoff_bad_id_is_refused_alike(self):
+        args = self.handoff_args("not a bead!")
+        first, second = self.both(lambda: self.nogg.bead_handoff_cmd(args),
+                                  lambda: cli.bead_handoff_cmd(self.nogg.WORKTREE_HOST, args))
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], "error")
+
+    def test_handoff_non_holder_is_refused_and_writes_nothing(self):
+        caller = {"name": "sf-lead-other", "role": "lead", "bead_id": "SPEC-zzz"}
+        issue = {"id": "SPEC-abc", "labels": [], "notes": ""}
+        with mock.patch.object(self.nogg, "calling_session_record", return_value=caller), \
+             mock.patch.object(self.nogg, "session_records", return_value=[]), \
+             mock.patch.object(self.nogg, "bead_context_show", return_value=(issue, None)), \
+             mock.patch.object(self.nogg, "run") as bd:
+            first, second = self.both(lambda: self.nogg.bead_handoff_cmd(self.handoff_args("SPEC-abc")),
+                                      lambda: cli.bead_handoff_cmd(self.nogg.WORKTREE_HOST, self.handoff_args("SPEC-abc")))
+        self.assertEqual(first, second)
+        self.assertEqual(first[0], "error")
+        self.assertIn("does not hold Bead SPEC-abc", first[1])
+        bd.assert_not_called()
+
+    def test_late_commits_without_handoff_flags_nothing(self):
+        got = cli.bead_checks_late_commits(self.nogg.WORKTREE_HOST, "SPEC-abc", {"notes": ""}, "b")
+        self.assertEqual(got["flagged"], [])
+        self.assertIn("no hand-off recorded", got["reason"])
+
     def missing(self):
         return mock.patch.object(self.nogg, "_lib_import", side_effect=ModuleNotFoundError(name="bead_cli"))
 
@@ -98,7 +127,8 @@ class BeadCliDelegateTest(unittest.TestCase):
         with self.missing():
             for call in (lambda: self.nogg.bead_context_cmd(self.context_args(bead_id="SPEC-abc")),
                          lambda: self.nogg.bead_write_cmd(self.write_args("SPEC-abc")),
-                         lambda: self.nogg.bead_checks_cmd(self.checks_args("SPEC-abc"))):
+                         lambda: self.nogg.bead_checks_cmd(self.checks_args("SPEC-abc")),
+                         lambda: self.nogg.bead_handoff_cmd(self.handoff_args("SPEC-abc"))):
                 with self.assertRaises(RuntimeError) as caught:
                     call()
                 self.assertIn("scripts/lib/bead_cli.py is not installed", str(caught.exception))

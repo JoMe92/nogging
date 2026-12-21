@@ -397,10 +397,91 @@ def bead_checks_cmd(h, args):
     if bd_error:
         view["beads_unreachable"] = bd_error
     else:
-        view["late_commits"] = h.bead_checks_late_commits(args.bead_id, issue, view["handoff"].get("branch"))
+        view["late_commits"] = bead_checks_late_commits(h, args.bead_id, issue, view["handoff"].get("branch"))
     if args.json:
         print(json.dumps(view, indent=2, sort_keys=True))
     else:
         print(("Beads unreachable: " + bd_error + "\n\n" if bd_error else "") + module.render_text(view))
     if bd_error:
         sys.exit(3)
+
+
+def bead_handoff_module(h):
+    import bead_handoff
+    return bead_handoff
+
+def bead_checks_late_commits(h, bead_id, issue, holder_branch):
+    """The late-commit block of `nogg bead checks` (agent-work-context Decision 9): each commit
+    carrying the Bead's token made after the newest hand-off on a branch other than the holder's.
+    Read from the canonical checkout's refs, so every worktree's branch counts. Only this command
+    reads it; the ticket API's check view has no such block."""
+    module = bead_handoff_module(h)
+    since = module.newest_handoff_at((issue or {}).get("notes"))
+    if since is None:
+        return {"flagged": [], "reason": "no hand-off recorded, so no commit can be late"}
+    if not holder_branch:
+        return {"flagged": [], "reason": "the holder's branch is not known, so late commits are not checked"}
+    log = bead_checks_git(h, h.ORCHESTRATOR_HOME, *module.late_commit_args(bead_id, since, holder_branch))
+    if log is None:
+        return {"flagged": [], "reason": "Git did not answer, so late commits are not checked"}
+    flagged = [module.late_commit_text(commit, since) for commit in module.late_commits(log, holder_branch, since)]
+    if not flagged:
+        return {"flagged": [], "reason": f"no commit carrying [{bead_id}] outside {holder_branch} since the newest "
+                                         f"hand-off at {since.isoformat()}"}
+    return {"flagged": flagged, "reason": f"{len(flagged)} late commit(s) from an earlier holder since the newest "
+                                          f"hand-off at {since.isoformat()}"}
+
+def bead_handoff_holds(h, rec, bead_id, issue):
+    """Whether Lead record `rec` holds `bead_id`: launched for it, or a whole-change kickoff of its
+    change (the same rule as the one-writer refusal of `session launch`)."""
+    if (rec.get("role") or "lead") != "lead":
+        return False
+    change = h.mapping(issue)[0] if isinstance(issue, dict) else None
+    return rec.get("bead_id") == bead_id or bool(change and rec.get("authorized_change") == change)
+
+def bead_handoff_cmd(h, args):
+    """`nogg bead handoff <id> [--next "<text>"]` (agent-work-context Decision 9): append a prose
+    `handoff:` note to the Bead, so another runtime continues from the brief. Only the session that
+    holds the Bead, proven by process ancestry, or the operator outside any session writes it; the
+    note goes to `bd update --append-notes` as one argument, never through a shell."""
+    bead_id = args.bead_id
+    if not h.is_bead_id(bead_id):
+        raise RuntimeError(f"bead handoff: {bead_id!r} is not a Bead ID")
+    module = bead_handoff_module(h)
+    try:
+        module.next_text(args.next)
+    except module.Refused as refused:
+        raise RuntimeError(f"bead handoff: {refused}; nothing written") from None
+    stored = h.session_records(h.orchestrator_sessions_dir())
+    try:
+        caller = h.calling_session_record([rec for _, rec in stored], purpose="a hand-off")
+    except RuntimeError as exc:
+        raise RuntimeError(f"bead handoff: {exc}") from None
+    issue, bd_error = h.bead_context_show(bead_id)
+    if bd_error:
+        raise RuntimeError(f"bead handoff: Beads unreachable ({bd_error}); nothing written")
+    sessions = [(str(path), rec) for path, rec in stored]
+    holders = bead_checks_holders(h, bead_id, sessions)
+    if caller is not None:
+        if not bead_handoff_holds(h, caller, bead_id, issue):
+            raise RuntimeError(f"bead handoff: session {caller.get('name')} does not hold Bead {bead_id}; only "
+                               "its holding Lead or the operator writes its hand-off; nothing written")
+        holder, by = caller, f"session {caller.get('name')}"
+    else:
+        holder, by = (holders[0] if holders else None), "the operator"
+    try:
+        runs = h.testing_modules()[1].read_records(h.TEST_STATE)
+    except (OSError, ValueError):
+        runs = []
+    view = bead_checks_view(h, bead_id, issue, runs, sessions, pr=bead_checks_pr(h, bead_id, issue, holders),
+                            tokens=(None, "not read for a hand-off"))
+    at = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    note = module.compose(bead_id=bead_id, at=at, by=by, holder=holder, view=view, runs=runs,
+                          claimed_at=issue.get("started_at"), notes=issue.get("notes") or "",
+                          next_step=args.next)
+    done = h.run(h.CFG["beads_command"], "update", bead_id, "--append-notes", note, check=False,
+               timeout=h.BEAD_CONTEXT_BD_TIMEOUT)
+    if done.returncode:
+        first = next((line.strip() for line in f"{done.stderr}\n{done.stdout}".splitlines() if line.strip()), "")
+        raise RuntimeError(f"bead handoff: bd did not take the note ({first or f'exit {done.returncode}'})")
+    print(note)
