@@ -1,5 +1,5 @@
 // TASK-CSP-008 (small, pure): the session page and the three Settings sub-pages are built from the
-// shared components, and a busy Refresh, an empty Settings sub-page and a failed session read use
+// shared components, and no manual Refresh (TASK-SNC-014), an empty Settings sub-page and a failed session read use
 // the same controls and states as every other page. What the pages say is asserted in
 // session.test.js, live-state.test.js and routing.test.js and is unchanged.
 import { test } from 'node:test';
@@ -44,31 +44,35 @@ function renderSession(name, answerFor) {
   return { container, settle };
 }
 
-test('A busy control says so: Refresh while the session is read', async () => {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  globalThis.fetch = async (path) => {
-    await gate;
-    return String(path).endsWith('/output')
-      ? response(200, { data: { lines: ['one'], truncated: false }, fetched_at: '2026-12-11T12:00:00Z' })
-      : response(200, { data: { session: { name: 'lead-a', harness: 'claude', status: 'working', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' }, history: [], latest_signal: null }, fetched_at: '2026-12-11T12:00:00Z' });
-  };
+test('TASK-SNC-014: the session page keeps Pause and shows no manual Refresh', async () => {
+  globalThis.fetch = async (path) => (String(path).endsWith('/output')
+    ? response(200, { data: { lines: ['one'], truncated: false }, fetched_at: '2026-12-11T12:00:00Z' })
+    : response(200, { data: { session: { name: 'lead-a', harness: 'claude', status: 'working', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' }, history: [], latest_signal: null }, fetched_at: '2026-12-11T12:00:00Z' }));
   const container = new FakeNode('div');
   getView('session').render(container, { name: 'lead-a' });
-  const [pause, refresh] = buttonsOf(container);
-  assert.equal(textOf(pause), 'Live-Aktualisierung pausieren');
-  assert.ok(hasClass(refresh, 'ds-btn') && hasClass(pause, 'ds-btn'), 'the shared button');
-  assert.equal(refresh.getAttribute('aria-busy'), 'true', 'Refresh says it runs');
-  assert.equal(refresh.hasAttribute('disabled'), true);
-  assert.equal(textOf(refresh), 'Aktualisiere …');
-  release();
   for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(refresh.getAttribute('aria-busy'), null, 'and says so no more when the read is done');
-  assert.equal(refresh.hasAttribute('disabled'), false);
-  assert.equal(textOf(refresh), 'Jetzt aktualisieren');
+  const labels = buttonsOf(container).map(textOf);
+  assert.ok(labels.includes('Live-Aktualisierung pausieren'), 'Pause stays');
+  assert.ok(!labels.some((label) => /aktualisieren$/i.test(label) && label !== 'Live-Aktualisierung pausieren'), 'no Refresh button');
+  assert.ok(!labels.includes('Erneut versuchen'), 'no retry while the read succeeds');
   const classes = classesOf(container);
   for (const name of ['ds-page-heading', 'ds-chip-agent-claude', 'ds-chip-status-working', 'ds-notice-info', 'ds-time', 'ds-card']) assert.ok(classes.has(name), name);
   for (const legacy of ['detail-refresh', 'detail-more', 'badge', 'detail-head']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
+  getView('session').leave();
+});
+
+test('TASK-SNC-014: a failed session read offers "Erneut versuchen", which reads again', async () => {
+  let reads = 0;
+  globalThis.fetch = async () => { reads += 1; return response(500, { error: { message: 'down' } }); };
+  const container = new FakeNode('div');
+  getView('session').render(container, { name: 'lead-a' });
+  for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const retry = buttonsOf(container).find((n) => textOf(n) === 'Erneut versuchen');
+  assert.ok(retry, 'the failed read offers a retry');
+  const before = reads;
+  retry.listeners.click[0]();
+  for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(reads > before, 'the retry reads again');
   getView('session').leave();
 });
 
@@ -96,6 +100,7 @@ test('Empty, loading and failed read the same everywhere: an empty Settings sub-
   const failed = settingsNodes('models', { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } }, NOW);
   assert.ok(hasClass(failed[0], 'ds-state-error'));
   assert.equal(failed[0].getAttribute('role'), 'alert');
+  assert.equal(buttonsOf(failed[0]).length, 0, 'no retry without a handler');
 });
 
 test('The Settings sub-pages use the shared submenu, table and chips', () => {

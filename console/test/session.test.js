@@ -218,7 +218,8 @@ test('pause and resume in the view: the worker is untouched, resume reads again,
     await settle();
     const first = requests.length;
     assert.equal(first, 3, 'one read each of detail, output and intervention preview');
-    assert.ok(button('Live-Aktualisierung pausieren') && button('Jetzt aktualisieren'), 'the display controls are named in German');
+    assert.ok(button('Live-Aktualisierung pausieren'), 'the display control is named in German');
+    assert.equal(button('Jetzt aktualisieren'), null, 'TASK-SNC-014: a live page has no manual Refresh');
     button('Live-Aktualisierung pausieren').listeners.click[0]();
     assert.ok(button('Live-Aktualisierung fortsetzen'), 'the pause is named as such');
     assert.match(textOf(container), /Live-Aktualisierungen sind nur auf dieser Seite pausiert/);
@@ -402,4 +403,15 @@ test('TASK-CAG-001: the rendered session list links each supported conversation 
     document.addEventListener = old.add;
     document.removeEventListener = old.remove;
   }
+});
+
+test('TASK-SNC-014: a failed agents read says so and offers "Erneut versuchen", which retries', async () => {
+  const { agentsNodes } = await import('../web/views/agents.js');
+  let retried = 0;
+  const nodes = agentsNodes({ fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'down' } }, Date.now(), () => { retried += 1; });
+  const retry = find(nodes, (n) => n.tag === 'button');
+  assert.equal(textOf(retry), 'Erneut versuchen');
+  assert.match(textOf(nodes), /down/);
+  retry.listeners.click[0]();
+  assert.equal(retried, 1);
 });
