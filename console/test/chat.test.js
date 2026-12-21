@@ -5127,3 +5127,53 @@ test('TASK-HS5-001: in a short conversation Zur neuesten Nachricht moves to the 
   assert.equal(latestReads, 0);
   assert.equal(panel.messages.at(-1).cursor, source.all.at(-1).cursor);
 });
+
+// --- TASK-HS6-005: a stalled read ends instead of freezing the chat ---------------------------
+
+/** Fake timers: `fire()` runs every pending timeout once, as if 25 s had passed. */
+function fakeTimers() {
+  const pending = new Map();
+  let next = 0;
+  return { pending,
+    setTimeout: (fn, ms) => { next += 1; pending.set(next, { fn, ms }); return next; },
+    clearTimeout: (id) => { pending.delete(id); },
+    fire: () => { for (const [id, { fn }] of [...pending]) { pending.delete(id); fn(); } } };
+}
+
+test('TASK-HS6-005: a hung chat read ends after 25 s with an abort, and a later read answers', async () => {
+  const { getJson } = await import('../web/views/chat.js');
+  const timers = fakeTimers();
+  const old = globalThis.fetch;
+  let signal = null;
+  let hang = true;
+  globalThis.fetch = async (path, init) => {
+    signal = init.signal;
+    if (hang) return new Promise(() => {});
+    return { ok: true, status: 200, json: async () => ({ data: { cursor: 1 } }) };
+  };
+  try {
+    const read = getJson('/api/v1/chat/x', { timers });
+    assert.deepEqual([...timers.pending.values()].map((t) => t.ms), [25_000]);
+    timers.fire();
+    await assert.rejects(read, /timeout/, 'the caller sees an offline read and releases its lock');
+    assert.equal(signal.aborted, true, 'the request itself is aborted');
+    hang = false;
+    assert.deepEqual(await getJson('/api/v1/chat/x', { timers }), { data: { cursor: 1 } });
+    assert.equal(timers.pending.size, 0, 'an answered read leaves no timer behind');
+  } finally { globalThis.fetch = old; }
+});
+
+test('TASK-HS6-005: a Lead chat polls and gets its composer while the sessions read hangs', async () => {
+  const lead = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  const run = await renderChat('sf-lead-a', (path) => {
+    if (path === '/api/v1/sessions') return new Promise(() => {});
+    if (path.includes('/events?')) return chatOk({ reset: false, identity: lead, messages: [], cursor: 5, floor: 0 });
+    return chatOk({ ...chatSnapshot, identity: lead });
+  });
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-reply-send')).length, 1, 'the composer is drawn without the sessions list');
+    run.visible();
+    await run.settle();
+    assert.ok(run.calls.some((path) => path.includes('/events?cursor=5')), 'polling started without the sessions list');
+  } finally { run.restore(); }
+});
