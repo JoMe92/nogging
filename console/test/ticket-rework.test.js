@@ -201,21 +201,33 @@ test('the send-back progress lines', () => {
   assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Nicht zurückgeschickt: held.');
 });
 
-test('the reject dialog asks where the result goes and hands the choice on', () => {
+test('the reject form asks no destination: a note and one button, the reject posted alone', () => {
   const pressed = [];
-  const section = reviewSection(ticket('review'), { onReject: (note, destination) => pressed.push([note, destination]) });
-  const radios = find(section, (n) => n.tag === 'input' && n.attrs.type === 'radio');
-  assert.deepEqual(radios.map((r) => [r.attrs.value, r.attrs.checked]), [['planner', undefined], ['leads', undefined], ['later', '']]);
-  assert.ok(textOf(section).includes('Zurück an die Leads'));
+  const section = reviewSection(ticket('review'), { onReject: (note, event) => pressed.push([note, event]) });
+  assert.equal(find(section, (n) => n.tag === 'input' && n.attrs.type === 'radio').length, 0, 'the old radio is gone');
+  assert.equal(find(section, (n) => n.tag === 'fieldset').length, 0);
+  assert.ok(!textOf(section).includes('Wohin das Ergebnis'));
   const [note] = find(section, (n) => n.tag === 'textarea');
-  const [reject] = find(section, (n) => n.attrs['data-action'] === 'ticket.reject');
+  const rejects = find(section, (n) => n.tag === 'button' && n.attrs['data-action'] === 'ticket.reject');
+  assert.equal(rejects.length, 1, 'one button');
   note.value = 'Wrong colour';
   note.fire('input');
-  reject.fire('click');
-  radios[1].fire('change');
-  reject.fire('click');
-  assert.deepEqual(pressed, [['Wrong colour', 'later'], ['Wrong colour', 'leads']]);
+  rejects[0].fire('click', { mark: 1 });
+  assert.deepEqual(pressed.map(([n, e]) => [n, e.mark]), [['Wrong colour', 1]]);
   assert.equal(find(section, (n) => n.attrs.class?.includes('review-sendback')).length, 0, 'no send-back control at review');
+});
+
+test('a reject without a destination posts the reject first and alone, after one confirmation', async () => {
+  const runs = [];
+  const asked = [];
+  const deps = { confirm: (text) => { asked.push(text); return true; } };
+  const run = async (action) => { runs.push(action.name); return { state: 'done' }; };
+  const confirmation = rejectSendBackConfirmation(ticket('review'), 'x', 'later', null, null);
+  const ended = await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'later', confirmation }, deps, run);
+  assert.deepEqual(runs, ['ticket.reject']);
+  assert.equal(ended.sendBack, null);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /Zurück an den Planer/);
 });
 
 test('Back to planner and Back to Leads stay at stage rejected', () => {
@@ -223,7 +235,7 @@ test('Back to planner and Back to Leads stay at stage rejected', () => {
   const section = reviewSection(ticket('rejected'), { onSendBack: (destination) => pressed.push(destination) });
   const buttons = find(section, (n) => n.tag === 'button' && /sendback/.test(n.attrs.class));
   assert.deepEqual(buttons.map((b) => [b.attrs['data-action'], textOf(b)]),
-    [['ticket.plan', 'Zurück zur Planung'], ['ticket.rework', 'Zurück zu den Leads']]);
+    [['ticket.plan', 'Zurück an den Planer'], ['ticket.rework', 'Zurück an die Leads']]);
   buttons.forEach((b) => b.fire('click'));
   assert.deepEqual(pressed, ['planner', 'leads']);
   for (const stage of ['review', 'in-work', 'planning', 'done']) assert.equal(canSendBack(ticket(stage)), false, stage);

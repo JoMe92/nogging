@@ -66,7 +66,7 @@ test('the stage matrix: one primary action per stage and a reason for every othe
   assert.equal(primary(feature('in-work')), null);
   assert.equal(primary(feature('in-work', ready)), 'Nächste bereite Aufgaben starten (1)');
   assert.equal(primary(feature('review')), 'Annehmen');
-  assert.equal(primary(feature('rejected')), 'Zurück zu den Leads');
+  assert.equal(primary(feature('rejected')), 'Zurück an die Leads');
   assert.equal(primary(feature('done', { status: 'closed' })), null);
   for (const stage of ['none', 'planning', 'plan-review', 'in-work', 'review', 'rejected']) {
     const step = nextStep(feature(stage));
