@@ -11,7 +11,7 @@
 
 ## 3. The discoveries verbs have a module of their own
 
-- [ ] TASK-AVG-004 [standard] [security] [~175 loc: moved code, below the range] `nogg discoveries` and the acknowledgement ledger run from `scripts/lib/discoveries_cli.py` via the host object, delegates left; ledger rules and output unchanged; see design Decision 3. Tests: small (earliest timestamp wins, bad ledger refuses, unknown `--show` id exits 1); medium (discovery suites untouched); large (packed install). Check: `discoveries_cli_test.py`, `discoveries.test.sh`, `package-manifest.test.sh`.
+- [x] TASK-AVG-004 [standard] [security] [~175 loc: moved code, below the range] `nogg discoveries` and the acknowledgement ledger run from `scripts/lib/discoveries_cli.py` via the host object, delegates left; ledger rules and output unchanged; see design Decision 3. Tests: small (earliest timestamp wins, bad ledger refuses, unknown `--show` id exits 1); medium (discovery suites untouched); large (packed install). Check: `discoveries_cli_test.py`, `discoveries.test.sh`, `package-manifest.test.sh`.
 
 ## 4. The Planner set-up has a module of its own
 
