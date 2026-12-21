@@ -97,5 +97,106 @@ class RecordFileTests(unittest.TestCase):
         self.assertFalse(nogg._host_owned_file(self.root / 'missing'))
 
 
+class FencedOrchestratorTests(unittest.TestCase):
+    def test_no_session_or_ordinary_session_is_allowed_in_nested_namespace(self):
+        ordinary = dict(name='worker', role='lead', floor_lifted=False)
+        with mock.patch.object(nogg, '_in_initial_userns', return_value=False):
+            for record in (None, ordinary):
+                with self.subTest(record=record):
+                    nogg.refuse_fenced_orchestrator(record, 'check usage')
+
+    def test_nested_orchestrator_refusal_names_session_and_purpose(self):
+        record = dict(name='controller', role='orchestrator', floor_lifted=False)
+        with mock.patch.object(nogg, '_in_initial_userns', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'session controller .*nested user namespace.*refusing check usage'):
+                nogg.refuse_fenced_orchestrator(record, 'check usage')
+
+    def test_floor_lifted_alone_is_enough_to_refuse(self):
+        record = dict(name='privileged', role='lead', floor_lifted=True)
+        with mock.patch.object(nogg, '_in_initial_userns', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'session privileged .*nested user namespace.*refusing pause'):
+                nogg.refuse_fenced_orchestrator(record, 'pause')
+
+    def test_initial_namespace_allows_both_claims(self):
+        with mock.patch.object(nogg, '_in_initial_userns', return_value=True):
+            nogg.refuse_fenced_orchestrator(dict(role='orchestrator'), 'pause')
+            nogg.refuse_fenced_orchestrator(dict(role='lead', floor_lifted=True), 'pause')
+
+
+class HostOperatorTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = Path(directory.name)
+        self.path = self.store / 'launch.json'
+        self.path.touch()
+        self.path.chmod(0o600)
+        self.record = dict(state='running', session_pid=42, session_pid_start='100',
+                           launcher_pid_ns='launch')
+        # Distinguish the launch namespace from PID 1 so the fallback cannot
+        # accidentally make a test of record trust pass.
+        self.namespaces = {None: 'launch', 42: 'launch', '1': 'root', 7: 'root'}
+        self.records = self.patch('session_records', return_value=[(self.path, self.record)])
+        self.patch('ORCHESTRATOR_LOCKS', new=self.store)
+        self.patch('process_start', return_value='100')
+        self.patch('pid_namespace', side_effect=lambda pid=None: self.namespaces[pid])
+        self.patch('process_ancestors', return_value=[(42, '100'), (7, '20')])
+        self.initial = self.patch('_in_initial_userns', return_value=True)
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('NOGG_SESSION_NAME', None)
+
+    def patch(self, name, **kwargs):
+        patcher = mock.patch.object(nogg, name, **kwargs)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def test_live_launch_vouches_for_matching_caller(self):
+        self.assertEqual(nogg.require_host_operator(self.store, 'pause'), 'operator')
+        self.records.assert_called_once_with(self.store)
+
+    def test_reused_launch_pid_cannot_vouch_for_matching_caller(self):
+        self.record['session_pid_start'] = '99'
+        with self.assertRaisesRegex(RuntimeError, 'PID namespace launch.*refusing pause'):
+            nogg.require_host_operator(self.store, 'pause')
+
+    def test_writable_record_cannot_vouch_for_matching_caller(self):
+        for mode in (0o620, 0o602):
+            with self.subTest(mode=oct(mode)):
+                self.path.chmod(mode)
+                with self.assertRaisesRegex(RuntimeError, 'PID namespace launch.*refusing pause'):
+                    nogg.require_host_operator(self.store, 'pause')
+
+    def test_writable_record_does_not_override_host_fallback(self):
+        self.path.chmod(0o622)
+        self.namespaces[None] = 'root'
+        self.assertEqual(nogg.require_host_operator(self.store, 'pause'), 'operator')
+
+    def test_no_records_and_unreadable_init_uses_outermost_readable_ancestor(self):
+        self.records.return_value = []
+        self.namespaces['1'] = None
+        self.namespaces[None] = 'root'
+        self.assertEqual(nogg.require_host_operator(self.store, 'pause'), 'operator')
+
+    def test_trusted_launch_takes_precedence_over_matching_pid_one(self):
+        self.namespaces[None] = 'root'
+        with self.assertRaisesRegex(RuntimeError, 'PID namespace root.*refusing pause.*login shell on the host'):
+            nogg.require_host_operator(self.store, 'pause')
+
+    def test_nested_user_namespace_cannot_use_matching_launch(self):
+        self.initial.return_value = False
+        with mock.patch.object(os.path, 'isdir', return_value=True):
+            with self.assertRaisesRegex(RuntimeError, 'nested user namespace.*refusing pause'):
+                nogg.require_host_operator(self.store, 'pause')
+
+    def test_refusal_text_passes_through_unchanged(self):
+        reason = 'namespace check failed; refusing pause'
+        with mock.patch.object(nogg.pause_module(), 'unproven_caller_refusal', return_value=reason):
+            with self.assertRaises(RuntimeError) as caught:
+                nogg.require_host_operator(self.store, 'pause')
+        self.assertEqual(str(caught.exception), reason)
+
+
 if __name__ == '__main__':
     unittest.main()
