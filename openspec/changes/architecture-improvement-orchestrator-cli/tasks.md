@@ -11,7 +11,7 @@
 
 ## 3. The token-usage verb has a module of its own
 
-- [ ] TASK-AOC-004 [standard] [security] [~105 loc: moved code, below the range] The token-usage renderers, sync and drain authority checks and drain command run from `scripts/lib/token_usage_cli.py` via the host object; refusals unchanged; see design Decision 3. Tests: small (delegate equals module; a Lead is refused a drain before store access); medium (usage suites). Check: `token_usage_cli_test.py`, `token_usage_store_test.py`, `token-usage-sync-cli.test.sh`.
+- [x] TASK-AOC-004 [standard] [security] [~105 loc: moved code, below the range] The token-usage renderers, sync and drain authority checks and drain command run from `scripts/lib/token_usage_cli.py` via the host object; refusals unchanged; see design Decision 3. Tests: small (delegate equals module; a Lead is refused a drain before store access); medium (usage suites). Check: `token_usage_cli_test.py`, `token_usage_store_test.py`, `token-usage-sync-cli.test.sh`.
 - [ ] TASK-AOC-005 [standard] [~165 loc: moved code, below the range] `nogg token-usage` runs from the same module, the delegate left for the dispatcher; output, `--json` and exit codes unchanged; docs updated; see design Decision 3. Tests: small (delegate equals module per sub-command; a Dolt timeout still names the remedy); medium (usage suites untouched); docs. Check: `token_usage_cli_test.py`, `token-usage-cli.test.sh`, `token-usage-pi-cli.test.sh`, `pi-usage.test.sh`, `docs-site.test.sh`.
 
 ## 4. The orchestrator verbs have a module of their own
