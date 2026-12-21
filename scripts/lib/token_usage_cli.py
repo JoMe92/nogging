@@ -1,4 +1,6 @@
 """Token usage CLI helpers. Resolve launcher dependencies through the live host."""
+import json
+import sys
 
 
 def _fmt_tokens(metrics):
@@ -57,3 +59,55 @@ def render_usage_session(host, doc):
                      f"complexity {b['complexity']} ({b['complexity_source']})")
     lines.extend(f"note: {n}" for n in doc["notes"])
     return "\n".join(lines)
+
+
+def require_usage_sync_authority(host):
+    """Remote usage sync is trusted operator/orchestrator authority only;
+    restricted sessions keep collecting locally."""
+    records = [r for _, r in host.session_records()]
+    rec = host.calling_session_record(records)
+    if rec is None:
+        return host.require_host_operator(None, "remote usage operations")
+    host.refuse_fenced_orchestrator(rec, "remote usage operations")
+    if rec.get("role") == "orchestrator" or rec.get("floor_lifted") or rec.get("profile") == "trusted":
+        return rec.get("name")
+    raise RuntimeError(f"token-usage sync/import needs trusted operator or orchestrator authority; session "
+                       f"{rec.get('name')} runs profile {rec.get('profile') or 'restricted'!r}, so remote sync is "
+                       "refused (its usage is still collected locally by host supervision)")
+
+
+def require_usage_drain_authority(host):
+    """`collect --drain` drains the live store: the operator or the orchestrator
+    only, refused in any other supervised session before any store access."""
+    rec = host.calling_session_record([r for _, r in host.session_records()], purpose="a usage drain")
+    if rec is not None and rec.get("role") != "orchestrator":
+        raise RuntimeError(f"token-usage collect --drain is refused inside supervised session {rec.get('name')} "
+                           f"(role {rec.get('role') or '-'}): it drains the live usage store; the operator or "
+                           "the orchestrator runs it")
+
+
+def usage_drain_command(host, args):
+    require_usage_drain_authority(host)
+    store = host.collect_store()
+    def progress(imported, pending, seconds):
+        print(f"drain: {imported} fact(s) imported, {pending} batch(es) pending after {seconds:.0f}s",
+              file=sys.stderr, flush=True)
+    before = store.size()
+    report = host.usage_collection_module().Collector(store).drain_all(progress=progress)
+    report.update(size_before=before, size_after=store.size())
+    if args.json:
+        print(json.dumps({"schema": "nogg.token-usage.drain/v1", **report}, indent=2, sort_keys=True))
+    else:
+        print(f"drained {report['imported']} fact(s) in {report['seconds']:.0f}s; pending "
+              f"{report['spooled_batches']} batch(es), quarantined {report['quarantined_batches']}; "
+              f"store {host.usage_mb(before)} -> {host.usage_mb(report['size_after'])}, "
+              f"{sum(c['state'] == 'compacted' for c in report['compactions'])} compaction(s)")
+        for c in report["compactions"]:
+            if c["state"] == "failed":
+                print(f"NOTE: a compaction failed ({c['error']}); the store is unchanged")
+        if report["error"]:
+            print(f"NOTE: {report['error']}; the remaining batches stay pending")
+        if report["interrupted"]:
+            print("NOTE: interrupted; run `nogg token-usage collect --drain` again to resume")
+    if report["error"] or report["interrupted"]:
+        sys.exit(1)
