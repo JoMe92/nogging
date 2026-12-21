@@ -18,7 +18,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   A ticket in review shows "Änderungen lesen" on its next-step card, which opens the changes of its first Bead with a pull request; a Roadmap row shows "Plan lesen" among its facts without opening Details; the Roadmap shows one control that reveals a change in the Graph ("Im Graph zeigen") and not the second Auswählen toggle; every address that worked before still opens.
   Tests: small (red-first: the card link has the changes address; no link when no Bead has a pull request; "Plan lesen" visible with Details closed; one graph control per row).
   Check: `console/test/ticket-view.test.js`, `console/test/roadmap-order.test.js`.
-- [ ] TASK-CS2-004 [standard] [~150 loc: PO-sized slice below the range] The ticket page keeps itself current without repainting typed input.
+- [x] TASK-CS2-004 [standard] [~150 loc: PO-sized slice below the range] The ticket page keeps itself current without repainting typed input.
   The ticket page re-reads its ticket on the Board's polling rhythm and shows no Aktualisieren button; while a note or a scope field has a value or the focus, or an action is running, it does not repaint, so a typed reject note and ticked scope survive; a failed read shows "Erneut versuchen"; polling stops when the page closes.
   Tests: small (red-first: a poll with new facts leaves a typed note and a ticked scope alone; a poll with nothing typed shows the new stage; no Aktualisieren control; failed read offers retry; no poll after close).
   Check: `console/test/ticket-view.test.js`, `console/test/view-polling.test.js`.
