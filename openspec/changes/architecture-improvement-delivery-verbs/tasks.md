@@ -6,15 +6,15 @@
 
 ## 2. The retired dashboard refresher is gone
 
-- [ ] TASK-AKJ-002 [routine] [~190 loc: deleted dead code, below the range] `scripts/lib/dashboard_cache.py` keeps only `SourceError`, `Absent` and `REASONS`; the unused refresher is removed after a search per name, and a small test pins what is left. Insights and work-record output is unchanged; see design Decision 2. Tests: small (kind, `Absent`, exported names); medium (insights and work-record suites untouched). Check: `scripts/lib/dashboard_cache_test.py`, `scripts/lib/console_api_insights_test.py`, `scripts/lib/console_api_work_record_test.py`.
+- [ ] TASK-AKJ-002 [routine] [~190 loc: deleted dead code, below the range] `dashboard_cache.py` keeps only `SourceError`, `Absent` and `REASONS`; the unused refresher goes and a small test pins the rest. Output unchanged; see design Decision 2. Tests: small (kind, `Absent`, exported names); medium (insights and work-record suites untouched). Check: `dashboard_cache_test.py`, `console_api_insights_test.py`, `console_api_work_record_test.py`.
 
 ## 3. The chat-send verb has a module of its own
 
-- [ ] TASK-AKJ-003 [standard] [security] [~130 loc: moved code, below the range] `nogg ticket chat-send` and the two image-copy helpers run from `scripts/lib/console_send_cli.py` through the host object, with one-line delegates left in `scripts/nogg`; refusals, receipts and exit codes are unchanged and the package ships the module; see design Decision 3. Tests: small (delegate equals module; missing module named); medium (chat-send CLI suite untouched); large (packed install). Check: `scripts/lib/console_chat_send_cli_test.py`, `scripts/lib/console_chat_image_copy_test.py`, `scripts/package-manifest.test.sh`.
+- [ ] TASK-AKJ-003 [standard] [security] [~130 loc: moved code, below the range] `nogg ticket chat-send` and the image-copy helpers run from `scripts/lib/console_send_cli.py` through the host object, with delegates left in `scripts/nogg`; behaviour unchanged; see design Decision 3. Tests: small (delegate equals module); medium (CLI suite untouched); large (packed install). Check: `console_chat_send_cli_test.py`, `console_chat_image_copy_test.py`, `package-manifest.test.sh`.
 
 ## 4. The answer and intervene verbs follow
 
-- [ ] TASK-AKJ-004 [standard] [security] [~190 loc: moved code, below the range] `nogg ticket answer` and `nogg ticket intervene` run from the same module with delegates left in `scripts/nogg`; one answer per question, repeat outcomes and the stop receipt are unchanged, and the docs no longer say these verbs stay in `scripts/nogg`; see design Decision 3. Tests: small (delegate equals module per verb); medium (answer and intervene paths untouched). Check: `scripts/console-decision.test.sh`, `scripts/console-api.test.sh`, `scripts/docs-site.test.sh`.
+- [ ] TASK-AKJ-004 [standard] [security] [~190 loc: moved code, below the range] `nogg ticket answer` and `intervene` run from the same module with delegates left in `scripts/nogg`; repeat outcomes and the stop receipt unchanged, docs no longer say these verbs stay in `scripts/nogg`; see design Decision 3. Tests: small (delegate equals module per verb); medium (answer and intervene paths untouched). Check: `console-decision.test.sh`, `console-api.test.sh`, `docs-site.test.sh`.
 
 ## Dependencies
 
