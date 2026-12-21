@@ -41,6 +41,8 @@ import { changesHref } from '../diff-reader.js';
 import { chatHref } from '../chat-choices.js';
 import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
+import { createTicketPoll, holdsRepaint } from '../ticket-poll.js';
+import { POLL_MS } from './board.js';
 import {
   createSendBackKeys, rejectNow, reworkIds, sendBackConfirmation,
   sendBackOffer, sendBackProgress,
@@ -725,21 +727,19 @@ registerView('ticket', {
   title: message('work.ticket'),
   render(container, params) {
     const id = params.id;
-    const refresh = button({ label: message('ticket.refresh'), variant: 'primary' });
     const status = el('p', { class: 'freshness', role: 'status' }, message('ticket.loading'));
     const actionStatus = notice({ kind: 'info', class: 'plan-progress', 'aria-live': 'polite' });
     const body = el('div', { class: 'detail-body' });
     container.append(
       el('p', { class: 'detail-back' }, el('a', { href: '#/board' }, message('ticket.openBoard'))),
-      pageHeading(id, { actions: refresh }),
+      pageHeading(id),
       status, actionStatus, body);
     let closed = false;
-    let reading = false;
     let acting = false;
     let shown = null;
     let liveState = null;
     let live = null;
-    // The shown segment survives a reload after Refresh or an action.
+    // The shown segment survives a poll or the read after an action.
     let segment = 'overview';
     // The release section and the "Nächster Schritt" card follow the live stream, since both
     // read the live state; the rest of the view stays as read.
@@ -803,7 +803,7 @@ registerView('ticket', {
       }
       if (closed) return;
       actionStatus.textContent = planProgress(ended);
-      if (ended.state !== 'cancelled') load();
+      if (ended.state !== 'cancelled') poll.reload();
     };
     // The reviewed scope the owner selected (TASK-NCW-022); null until a checkbox changes.
     let scopeSelected = null;
@@ -844,7 +844,7 @@ registerView('ticket', {
       actionStatus.textContent = releaseProgress(ended);
       if (ended.state !== 'cancelled') {
         scopeSelected = null;
-        load();
+        poll.reload();
       }
     }
     // "Accept": confirm (the dialog says it signs nothing), run the action, then read again.
@@ -870,7 +870,7 @@ registerView('ticket', {
       }
       if (closed) return;
       actionStatus.textContent = reviewProgress(ended);
-      if (ended.state !== 'cancelled') load();
+      if (ended.state !== 'cancelled') poll.reload();
     };
     const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), acceptFields(), event);
     // The board (settings, planning lock, live Leads) and the routing view, for a send-back's lines.
@@ -902,7 +902,7 @@ registerView('ticket', {
       if (ended.state === 'done') rejectKeys.done();
       if (clearsComments(ended)) clearComments(commentsKey(shown));
       actionStatus.textContent = reviewProgress(ended);
-      if (ended.state === 'done') load();
+      if (ended.state === 'done') poll.reload();
     };
     // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,
     // run `ticket.plan` (a revision planner) or `ticket.rework`, then read again.
@@ -927,7 +927,7 @@ registerView('ticket', {
       if (closed) return;
       sendBackKeys.ended(ended);
       actionStatus.textContent = sendBackProgress(ended);
-      if (ended.state !== 'cancelled') load();
+      if (ended.state !== 'cancelled') poll.reload();
     };
     // The Work record (TASK-CDB-003) is read on its own after the fields are shown, so a slow
     // token store never holds the ticket back. A newer read replaces an older one's answer.
@@ -937,40 +937,49 @@ registerView('ticket', {
       attachWorkRecord(body.querySelector?.('[data-segment-panel="evidence"]') ?? body, () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}/work-record`),
         () => !closed && mine === workReads);
     };
-    const load = async () => {
-      if (closed || reading) return;
-      reading = true;
-      setBusy(refresh, true, message('ticket.reading'));
-      status.textContent = message('ticket.reading');
-      const result = await readJson(`/api/v1/tickets/${encodeURIComponent(id)}`);
-      if (closed) return;
+    const paint = (data) => {
       clear(body);
-      if (result.failure || !result.body?.data) {
-        body.appendChild(emptyState({
-          title: result.status === 404 ? message('ticket.noSuch') : message('ticket.unavailable'),
-          text: result.failure ?? message('ticket.notSent'),
-          hint: `nogg api ticket ${id}`,
-        }));
-        status.textContent = message('ticket.retryRefresh');
-      } else {
-        shown = result.body.data;
-        body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept,
-          onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
-          segment, onSegment: (name) => { segment = name; } }));
-        follow();
-        loadWorkRecord();
-        status.textContent = message(result.body.stale ? 'ticket.readStale' : 'ticket.readAt', { time: new Date().toLocaleTimeString() });
-      }
-      reading = false;
-      setBusy(refresh, false);
+      shown = data;
+      body.append(...ticketNodes(shown, { onHandToPlanner: handToPlanner, onRelease: release, onAccept: accept,
+        onReject: reject, onSendBack: sendBack, liveState, selected: scopeSelected, onSelect: selectTask,
+        segment, onSegment: (name) => { segment = name; } }));
+      follow();
+      loadWorkRecord();
     };
-    refresh.addEventListener('click', load);
+    const retry = button({ label: message('common.retry'), on: { click: () => poll.reload() } });
+    const poll = createTicketPoll({
+      read: () => readJson(`/api/v1/tickets/${encodeURIComponent(id)}`),
+      intervalMs: POLL_MS,
+      // A typed note, a ticked or focused scope, or a running action is never repainted away.
+      held: () => holdsRepaint({ acting, scopeTouched: scopeSelected !== null,
+        fields: body.querySelectorAll?.('textarea[name="note"], input[data-scope-task]') ?? [],
+        active: globalThis.document?.activeElement ?? null }),
+      show: (result) => {
+        paint(result.body.data);
+        clear(status);
+        status.append(message(result.body.stale ? 'ticket.readStale' : 'ticket.readAt', { time: new Date().toLocaleTimeString() }));
+      },
+      // A failed read keeps a ticket already shown and offers "Erneut versuchen".
+      fail: (result) => {
+        if (!shown) {
+          clear(body);
+          body.appendChild(emptyState({
+            title: result?.status === 404 ? message('ticket.noSuch') : message('ticket.unavailable'),
+            text: result?.failure ?? message('ticket.notSent'),
+            hint: `nogg api ticket ${id}`,
+          }));
+        }
+        clear(status);
+        status.append(message('ticket.readFailed'), ' ', retry);
+      },
+    });
     leaveView = () => {
       closed = true;
+      poll.stop();
       live?.stop();
       live = null;
     };
-    load();
+    poll.start();
   },
   leave() {
     leaveView?.();
