@@ -14,7 +14,7 @@
 
 ## 4. The answer and intervene verbs follow
 
-- [ ] TASK-AKJ-004 [standard] [security] [~190 loc: moved code, below the range] `nogg ticket answer` and `intervene` run from the same module with delegates left in `scripts/nogg`; repeat outcomes and the stop receipt unchanged, docs no longer say these verbs stay in `scripts/nogg`; see design Decision 3. Tests: small (delegate equals module per verb); medium (answer and intervene paths untouched). Check: `console-decision.test.sh`, `console-api.test.sh`, `docs-site.test.sh`.
+- [x] TASK-AKJ-004 [standard] [security] [~190 loc: moved code, below the range] `nogg ticket answer` and `intervene` run from the same module with delegates left in `scripts/nogg`; repeat outcomes and the stop receipt unchanged, docs no longer say these verbs stay in `scripts/nogg`; see design Decision 3. Tests: small (delegate equals module per verb); medium (answer and intervene paths untouched). Check: `console-decision.test.sh`, `console-api.test.sh`, `docs-site.test.sh`.
 
 ## Dependencies
 
