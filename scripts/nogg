@@ -14113,68 +14113,10 @@ def happier_attribute(rec):
     return _orchestrator_cli().happier_attribute(WORKTREE_HOST, rec)
 def happier_version_problem():
     return _orchestrator_cli().happier_version_problem(WORKTREE_HOST)
-def orchestrator_happier_checkpoint_ids():
-    """`(remote session ID, Codex thread)` the Codex/happier checkpoint names."""
-    selection_mod, module = orchestrator_selection_module(), orchestrator_recovery_module()
-    state, _problem = selection_mod.read_state(orchestrator_state_path())
-    checkpoint = module.checkpoint_of(state, selection_mod.Selection("codex", "happier"))
-    if not isinstance(checkpoint, dict):
-        return None, None
-    return checkpoint.get("remote_session_id"), checkpoint.get("conversation_id")
 def orchestrator_happier_preflight(live_rec=None):
-    """Before a Codex/happier start or cold run: the verified Happier version, its
-    sign-in as the server answers it, and no runtime of this orchestrator running
-    outside the owned tmux session. Any failure refuses; none falls back to native."""
-    module = orchestrator_happier_module()
-    version = happier_version_problem()
-    if version:
-        raise RuntimeError(f"refusing the codex/happier orchestrator; nothing was started: the installed "
-                           f"Happier is not usable here: {version}. Install a verified Happier yourself, or choose "
-                           f"`--agent codex --control native` explicitly; Nogging never falls back to it")
-    remotes, answer = happier_remotes()
-    if remotes is None:
-        raise RuntimeError(f"refusing the codex/happier orchestrator; nothing was started: "
-                           f"{module.failure_text(answer, 'the session list')}")
-    remote_id, thread = orchestrator_happier_checkpoint_ids()
-    owned = {pid for pid, _start in happier_owned_identities(live_rec)} if live_rec else set()
-    found = module.unowned_runtimes(remotes, owned, str(ORCHESTRATOR_HOME), remote_id, thread,
-                                    orchestrator_happier_previous_pids())
-    if found:
-        raise RuntimeError(module.unowned_refusal(found, scfg("session_tmux_socket", "nogging")))
-def orchestrator_happier_previous_pids():
-    """The host processes the previous Codex/happier launch captured: from its record
-    and from an unverified stop's evidence, so a remote session it registered while
-    Happier was unreachable is still recognised as this orchestrator's."""
-    pids = set()
-    record = orchestrator_sessions_dir() / f"{orchestrator_session_name()}.json"
-    for path, key in ((record, "happier_process_identities"), (orchestrator_stop_evidence_path(), "identities")):
-        try:
-            doc = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if not isinstance(doc, dict) or (path == record and doc.get("control") != "happier"):
-            continue
-        for item in doc.get(key) or []:
-            if isinstance(item, dict) and type(item.get("pid")) is int:
-                pids.add(item["pid"])
-    return pids
-def orchestrator_stop_evidence_path():
-    return ORCHESTRATOR_HOME / ".nogging/state/orchestrator-stop.json"
+    return _orchestrator_cli().orchestrator_happier_preflight(WORKTREE_HOST, live_rec)
 def orchestrator_unreconciled_stop():
-    """The refusal a start meets while a stop is unverified, or None."""
-    path = orchestrator_stop_evidence_path()
-    try:
-        evidence = json.loads(path.read_text())
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        evidence = {}
-    reasons = "; ".join(evidence.get("reasons") or ["its evidence cannot be read"])
-    return (f"the last orchestrator stop was {evidence.get('outcome', 'unverified')}: {reasons}. Its "
-            f"evidence is kept in {path} and nothing was started. Reconcile it: check the owned remote "
-            f"session {evidence.get('remote_session_id') or '(none recorded)'} in Happier and the "
-            f"processes named there, then run `scripts/nogg orchestrator stop` again; it removes the "
-            f"evidence once the stop is verified")
+    return _orchestrator_cli().orchestrator_unreconciled_stop(WORKTREE_HOST)
 def happier_stop(rec, terminate_local):
     """Stop a Codex/happier orchestrator: the owned remote session through Happier's
     supported stop, the owned tmux session with the grace period, any captured owned
@@ -14215,7 +14157,7 @@ def happier_stop(rec, terminate_local):
             time.sleep(float(scfg("orchestrator_happier_stop_check_seconds", 1)))
     verdict = module.stop_verdict([(pid, start, live_process_start(pid)) for pid, start in identities],
                                   remote_stop, remote_after)
-    path = orchestrator_stop_evidence_path()
+    path = _orchestrator_cli().orchestrator_stop_evidence_path(WORKTREE_HOST)
     if verdict.complete:
         path.unlink(missing_ok=True)
         return verdict

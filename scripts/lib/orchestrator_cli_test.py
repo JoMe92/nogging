@@ -19,6 +19,29 @@ loader.exec_module(nogg)
 
 
 class HappierTests(unittest.TestCase):
+    def test_unreconciled_stop_follows_current_home(self):
+        host = nogg.WORKTREE_HOST
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)):
+            self.assertIsNone(nogg.orchestrator_unreconciled_stop())
+            path = Path(home) / '.nogging/state/orchestrator-stop.json'
+            path.parent.mkdir(parents=True)
+            path.write_text('{"reasons":["still running"],"remote_session_id":"remote-1","identities":[{"pid":42}]}')
+            refusal = nogg.orchestrator_unreconciled_stop()
+            self.assertEqual(refusal, cli.orchestrator_unreconciled_stop(host))
+            self.assertIn('still running', refusal)
+            self.assertIn('nothing was started', refusal)
+            self.assertIn('remote-1', refusal)
+            self.assertEqual(cli.orchestrator_happier_previous_pids(host), {42})
+            path.write_text('{')
+            self.assertIn('evidence cannot be read', nogg.orchestrator_unreconciled_stop())
+
+    def test_preflight_refuses_before_remote_lookup(self):
+        with mock.patch.object(cli, 'happier_version_problem', return_value='unsupported'), \
+                mock.patch.object(cli, 'happier_remotes') as lookup:
+            with self.assertRaisesRegex(RuntimeError, 'nothing was started.*unsupported'):
+                nogg.orchestrator_happier_preflight()
+            lookup.assert_not_called()
+
     def test_missing_module_names_file(self):
         with mock.patch.dict(sys.modules, orchestrator_cli=None):
             with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):

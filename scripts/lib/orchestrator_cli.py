@@ -138,3 +138,75 @@ def happier_attribute(host, rec):
     if thread:
         fields["codex_thread_id"] = thread
     return host._merge_record_fields(rec_path, fields) if rec_path.exists() else {**rec, **fields}
+
+
+def orchestrator_happier_checkpoint_ids(host):
+    """`(remote session ID, Codex thread)` the Codex/happier checkpoint names."""
+    selection_mod, module = host.orchestrator_selection_module(), host.orchestrator_recovery_module()
+    state, _problem = selection_mod.read_state(host.orchestrator_state_path())
+    checkpoint = module.checkpoint_of(state, selection_mod.Selection("codex", "happier"))
+    if not isinstance(checkpoint, dict):
+        return None, None
+    return checkpoint.get("remote_session_id"), checkpoint.get("conversation_id")
+
+
+def orchestrator_happier_preflight(host, live_rec=None):
+    """Before a Codex/happier start or cold run: the verified Happier version, its
+    sign-in as the server answers it, and no runtime of this orchestrator running
+    outside the owned tmux session. Any failure refuses; none falls back to native."""
+    module = orchestrator_happier_module(host)
+    version = happier_version_problem(host)
+    if version:
+        raise RuntimeError(f"refusing the codex/happier orchestrator; nothing was started: the installed "
+                           f"Happier is not usable here: {version}. Install a verified Happier yourself, or choose "
+                           f"`--agent codex --control native` explicitly; Nogging never falls back to it")
+    remotes, answer = happier_remotes(host)
+    if remotes is None:
+        raise RuntimeError(f"refusing the codex/happier orchestrator; nothing was started: "
+                           f"{module.failure_text(answer, 'the session list')}")
+    remote_id, thread = orchestrator_happier_checkpoint_ids(host)
+    owned = {pid for pid, _start in happier_owned_identities(host, live_rec)} if live_rec else set()
+    found = module.unowned_runtimes(remotes, owned, str(host.ORCHESTRATOR_HOME), remote_id, thread,
+                                    orchestrator_happier_previous_pids(host))
+    if found:
+        raise RuntimeError(module.unowned_refusal(found, host.scfg("session_tmux_socket", "nogging")))
+
+
+def orchestrator_happier_previous_pids(host):
+    """The host processes the previous Codex/happier launch captured: from its record
+    and from an unverified stop's evidence, so a remote session it registered while
+    Happier was unreachable is still recognised as this orchestrator's."""
+    pids = set()
+    record = host.orchestrator_sessions_dir() / f"{host.orchestrator_session_name()}.json"
+    for path, key in ((record, "happier_process_identities"), (orchestrator_stop_evidence_path(host), "identities")):
+        try:
+            doc = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict) or (path == record and doc.get("control") != "happier"):
+            continue
+        for item in doc.get(key) or []:
+            if isinstance(item, dict) and type(item.get("pid")) is int:
+                pids.add(item["pid"])
+    return pids
+
+
+def orchestrator_stop_evidence_path(host):
+    return host.ORCHESTRATOR_HOME / ".nogging/state/orchestrator-stop.json"
+
+
+def orchestrator_unreconciled_stop(host):
+    """The refusal a start meets while a stop is unverified, or None."""
+    path = orchestrator_stop_evidence_path(host)
+    try:
+        evidence = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        evidence = {}
+    reasons = "; ".join(evidence.get("reasons") or ["its evidence cannot be read"])
+    return (f"the last orchestrator stop was {evidence.get('outcome', 'unverified')}: {reasons}. Its "
+            f"evidence is kept in {path} and nothing was started. Reconcile it: check the owned remote "
+            f"session {evidence.get('remote_session_id') or '(none recorded)'} in Happier and the "
+            f"processes named there, then run `scripts/nogg orchestrator stop` again; it removes the "
+            f"evidence once the stop is verified")
