@@ -217,7 +217,8 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     // the start is a pending object of this tab; it outlives the sheet and resumes with the same key.
     // TASK-SNC-005: Senden closes the sheet at once; the pending start is the first entry of the chat list.
     // TASK-SNC-006: the starting conversation opens at once at its own address and takes the outcome.
-    const pending = starts.submit({ agent: state.agent, tier: state.tier, text: value });
+    // Trimmed once here; the starting view resends exactly this string with the same key.
+    const pending = starts.submit({ agent: state.agent, tier: state.tier, text: value.trim() });
     hide();
     if (pending.key) { go(chatStartHash(pending.key)); return undefined; }
     // Refused here without a request (a fourth running start): the sheet comes back with its sentence.

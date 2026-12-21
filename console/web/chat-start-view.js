@@ -57,8 +57,9 @@ export function renderStartingConversation(container, key, { starts = tabChatSta
     field.addEventListener('input', sync);
     sync();
     send.addEventListener('click', () => {
-      const text = field.value.trim();
-      if (!text || closed) return;
+      // The same string the entry holds, so an unchanged text keeps its key; trim only decides empty.
+      const text = field.value;
+      if (!text.trim() || closed) return;
       // Unchanged text resumes this start with its key; a changed text is a new start at its own address.
       const again = starts.submit({ agent: entry.agent, tier: entry.tier, text });
       if (!again.key) { void again.then((ended) => { if (!closed) say(startRefusal(ended?.code), true); }); return; }

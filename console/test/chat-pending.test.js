@@ -540,3 +540,23 @@ test('SNC-006: a reload shows the same view and resumes with the same key', asyn
   const unknown = startingView(again.starts, '00000000-0000-4000-8000-00000000ffff');
   assert.deepEqual(unknown.went, ['#/chat'], 'an unknown or expired start leads to the chat');
 });
+
+test('SNC-006: an unchanged text with trailing space is resent with the same key and starts one session', async () => {
+  const { starts, runs } = startsOf();
+  const pending = starts.submit({ agent: 'claude', tier: 'standard', text: 'Ein Thema \n' });
+  const { container, went } = startingView(starts, pending.key);
+  runs[0].resolve({ state: 'failed', code: 'network' });
+  await pending;
+  await flush();
+  await clickOn(findNode(container, (n) => hasClass(n, 'chat-start-send')));
+  assert.equal(runs.length, 2);
+  assert.equal(runs[1].request.key, runs[0].request.key, 'same key');
+  assert.equal(starts.list().length, 1, 'one start');
+  assert.deepEqual(went, []);
+});
+
+test('SNC-006: an unknown refusal code gives the generic sentence; every code has its own', () => {
+  assert.match(startRefusal('something_new'), /Versuch es später noch einmal/);
+  const sentences = new Set([...START_CODES, 'something_new'].map(startRefusal));
+  assert.equal(sentences.size, START_CODES.length + 1);
+});

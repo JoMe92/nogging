@@ -366,3 +366,11 @@ test('TASK-SNC-005: Senden closes the sheet at once, before the start returns', 
   await settled(sheet);
   assert.deepEqual(calls.went, [START_ADDRESS], 'the sheet navigates once; the starting view replaces its address');
 });
+
+test('the sheet trims the text once before the start, so a resend matches it', async () => {
+  const { sheet } = sheetOf({ ended: () => new Promise(() => {}) });
+  await sheet.open();
+  type(sheet, 'Ein Thema \n');
+  await tap(senden(sheet));
+  assert.equal(sheet.starts.list()[0].text, 'Ein Thema');
+});
