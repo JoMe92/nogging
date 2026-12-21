@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import re
 
+from spec_ids import KEBAB_NAME as CHANGE_NAME
+
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
-CHANGE_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 SESSION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 EMAIL = re.compile(r"(?<![\w.%+\-])[\w.%+\-]+@[\w\-]+(?:\.[\w\-]+)+")
 

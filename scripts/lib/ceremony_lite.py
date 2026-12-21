@@ -14,6 +14,8 @@ placeholder, a line that starts with `TODO(lite)`.
 """
 import re
 
+from spec_ids import KEBAB_NAME as _NAME_RE
+
 LITE_KEY = "x-nogging-ceremony"
 PLACEHOLDER = "TODO(lite)"
 REQUIRED = ("Why", "What")
@@ -32,7 +34,6 @@ _HEADING_RE = re.compile(r"^(#{1,2})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _FENCE_RE = re.compile(r"^[ \t]*(```|~~~)")
 _LEAD_RE = re.compile(r"^(?:[-*+>]|\d+[.)])[ \t]+|^[*_`]+")
 _COMMENT_RE = re.compile(r"^<!--.*-->$")
-_NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _VERSION_RE = re.compile(r"(?<![\w.])v?(\d+)\.(\d+)(?:\.(\d+))?")
 
 
