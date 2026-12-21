@@ -22,6 +22,25 @@ sys.modules[loader.name] = nogg
 loader.exec_module(nogg)
 
 
+class ConversationTests(unittest.TestCase):
+    def test_foreign_transcript_does_not_verify_identity(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, 'home', return_value=Path(home)):
+            transcript = cli.claude_transcript_path('/other', 'exact')
+            transcript.parent.mkdir(parents=True)
+            transcript.write_text('{}\n')
+            rec = {'working_dir': '/main', 'claude_session_id': 'exact'}
+            self.assertEqual(cli.orchestrator_conversation(
+                nogg.WORKTREE_HOST, 'claude', 'exact', '/main').status, 'foreign')
+            self.assertFalse(nogg.orchestrator_claude_verified(rec))
+            self.assertEqual(nogg.orchestrator_claude_verified(rec),
+                             cli.orchestrator_claude_verified(nogg.WORKTREE_HOST, rec))
+
+    def test_missing_conversation_module_names_file(self):
+        with mock.patch.dict(sys.modules, orchestrator_cli=None):
+            with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):
+                nogg.orchestrator_claude_verified({})
+
+
 class ModelTests(unittest.TestCase):
     def test_show_uses_current_selection_even_when_table_fails(self):
         with mock.patch.object(nogg, 'orchestrator_saved_state', return_value=(None, False)), \

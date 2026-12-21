@@ -14164,58 +14164,12 @@ def orchestrator_recovery_module():
     orchestrator_selection_module()    # puts scripts/lib on sys.path
     import orchestrator_recovery
     return orchestrator_recovery
-def claude_transcript_path(workdir, session_id):
-    return (Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(workdir))
-            / f"{session_id}.jsonl")
 def orchestrator_conversation(agent, conversation_id, workdir):
-    """What the runtime's own storage says about `conversation_id` for `workdir`:
-    present, missing, foreign (kept for another directory) or corrupt. Looked up by
-    the exact ID only; nothing here picks a conversation by recency, which could
-    resume an unrelated one (SPEC-nfz8), and a resume of an ID the runtime never
-    wrote, which would exit at once and crash-loop the unit, is refused first."""
-    module = orchestrator_recovery_module()
-    if agent == "claude":
-        path = claude_transcript_path(workdir, conversation_id)
-        if path.is_file():
-            try:
-                with path.open(encoding="utf-8") as fh:
-                    json.loads(fh.readline())
-            except (OSError, ValueError, UnicodeDecodeError):
-                return module.Conversation("corrupt", f"{path} cannot be read as a transcript")
-            return module.Conversation("present", str(path))
-        others = sorted((Path.home() / ".claude" / "projects").glob(f"*/{conversation_id}.jsonl"))
-        if others:
-            return module.Conversation("foreign", f"it is kept for another directory: {others[0].parent}")
-        return module.Conversation("missing", f"there is no {path}")
-    root = codex_home() / "sessions"
-    rollouts = sorted(root.glob(f"*/*/*/rollout-*-{conversation_id}.jsonl")) if root.is_dir() else []
-    if not rollouts:
-        return module.Conversation("missing", f"there is no rollout of it under {root}")
-    meta = _codex_rollout_session_meta(rollouts[0])
-    if not meta or meta[0] != conversation_id:
-        return module.Conversation("corrupt", f"{rollouts[0]} has no session header for it")
-    if meta[1] != workdir:
-        return module.Conversation("foreign", f"{rollouts[0]} belongs to {meta[1]}")
-    return module.Conversation("present", str(rollouts[0]))
+    return _orchestrator_cli().orchestrator_conversation(WORKTREE_HOST, agent, conversation_id, workdir)
 def orchestrator_claude_verified(rec):
-    """Whether a record's Claude identity is verified (its transcript or its own argv)."""
-    sid = rec.get("claude_session_id") if isinstance(rec, dict) else None
-    if not isinstance(sid, str) or not sid or "/" in sid:
-        return False
-    return orchestrator_recovery_module().claude_identity_verified(
-        rec, claude_transcript_path(rec.get("working_dir") or "", sid).is_file())
+    return _orchestrator_cli().orchestrator_claude_verified(WORKTREE_HOST, rec)
 def orchestrator_record_conversation(selection, rec):
-    """The conversation ID a record names for its runtime; a Codex thread is bound
-    once by the existing receipt lookup and then read from the record. Only the main
-    checkout binds one: that lookup writes the record store of the running checkout."""
-    if selection.agent == "codex" and selection.control == "happier":
-        # The thread the owned remote session names, never a same-directory rollout.
-        return happier_attribute(rec).get("codex_thread_id")
-    if selection.agent == "codex":
-        if rec.get("codex_thread_id") or not rec.get("name") or ROOT != ORCHESTRATOR_HOME:
-            return rec.get("codex_thread_id")
-        return resolve_codex_thread_id(rec, merge=True)
-    return rec.get("claude_session_id")
+    return _orchestrator_cli().orchestrator_record_conversation(WORKTREE_HOST, selection, rec)
 def orchestrator_note_checkpoint(selection, rec):
     """Record `rec`'s conversation in `selection`'s checkpoint, established once the
     runtime has stored it. Every other checkpoint and the saved selection are kept; an
