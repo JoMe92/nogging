@@ -267,3 +267,17 @@ test('TASK-CFT-006: reduced motion turns the new transitions off', () => {
   const outside = chat.replace(/@media \(prefers-reduced-motion: no-preference\) \{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '');
   assert.doesNotMatch(outside, /\.(?:agent-strip|chat-switcher-panel|agent-sheet-panel)\s*\{[^}]*(?:transition|animation):(?!\s*none)/, 'no motion outside the allowed block');
 });
+
+test('TASK-HS6-009: inline code and table cells wrap, and the unread mark sits on the row at 390 px', () => {
+  const at = rulesAt(390, ...SHARED, 'css/shell.css', 'views/chat.css');
+  assert.equal(at('.chat-message-text .chat-code-inline', 'overflow-wrap'), 'anywhere', 'a long inline path wraps');
+  assert.equal(at('.chat-message-text .chat-code-inline', 'white-space'), 'pre-wrap');
+  assert.equal(at('.chat-code-command > .chat-code-inline', 'white-space'), 'pre', 'a command keeps its line and its own scroll');
+  assert.equal(at('.chat-code', 'overflow-x'), 'auto', 'block code keeps scrolling');
+  assert.equal(at('.chat-table td', 'white-space'), 'normal', 'table cells wrap');
+  assert.equal(at('.chat-table td', 'max-width'), '16rem', 'within a bound');
+  assert.equal(at('.chat-table td', 'overflow-wrap'), 'break-word', 'whole words keep a too-wide table scrolling in its box');
+  assert.equal(at('.chat-unread-dot', 'display'), 'none', 'a read row shows no mark');
+  assert.equal(at('.chat-message.is-unread > .chat-unread-dot', 'display'), 'block', 'every unread row, grouped too');
+  assert.equal(at('.chat-message.is-unread .chat-message-meta::before', 'content'), undefined, 'no byline-only mark is left');
+});

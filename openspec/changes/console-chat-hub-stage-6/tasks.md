@@ -34,7 +34,7 @@
 
 ## 9. Code, tables and unread marks fit a phone
 
-- [ ] TASK-HS6-009 [routine] [~40 loc: PO-sized CSS slice below the range] Inline code wraps inside its message, table cells wrap within a bound, and every unread row, grouped ones included, carries a named unread mark, so nothing pans the transcript at 390 px; `docs/console.md` says so. Tests: small (CSS rules as `touch-targets.test.js` asserts them; grouped unread row). Check: `console/test/touch-targets.test.js`, `console/test/chat.test.js`.
+- [x] TASK-HS6-009 [routine] [~40 loc: PO-sized CSS slice below the range] Inline code wraps inside its message, table cells wrap within a bound, and every unread row, grouped ones included, carries a named unread mark, so nothing pans the transcript at 390 px; `docs/console.md` says so. Tests: small (CSS rules as `touch-targets.test.js` asserts them; grouped unread row). Check: `console/test/touch-targets.test.js`, `console/test/chat.test.js`.
 
 ## 10. Agent markdown renders as written
 
