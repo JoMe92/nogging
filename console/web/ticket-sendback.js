@@ -166,6 +166,19 @@ export async function rejectThenSendBack({ ticket, note, destination, key = null
   return { reject, sendBack };
 }
 
+/**
+ * The ticket page's reject (console-simplify-stage-2): the note and one button are the decision, so
+ * it posts one `ticket.reject` at once with no browser dialog. The send-backs keep theirs.
+ * @param {{ticket: string, note: string, key?: string | null}} request
+ * @param {import('./actions.js').ActionDeps} deps
+ * @param {Function} run runAction
+ * @param {(action: object) => void} [progress]
+ */
+export async function rejectNow({ ticket, note, key = null }, deps, run, progress = () => {}) {
+  return run({ name: 'ticket.reject', ticket, fields: { note, return_path: 'later' }, key, confirm: false },
+    { ...deps, onProgress: progress });
+}
+
 /** The status line of a running or ended send-back action. */
 export function sendBackProgress(action) {
   const a = asObject(action);
