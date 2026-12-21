@@ -25,6 +25,7 @@ import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
 import { createChatSwitcher, roleLabel, switcherSessions } from '../chat-switcher.js';
 import { renderLanding } from '../chat-landing.js';
+import { renderStartingConversation } from '../chat-start-view.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
 import { agentStrip, createAgentSheet } from '../agent-sheet.js';
@@ -610,7 +611,11 @@ function renderConversation(container, name) {
 registerView('chat', {
   title: message('chat.title'),
   render(container, params) {
-    if (params.name) renderConversation(container, params.name);
+    if (params.start) {
+      // TASK-SNC-006: the starting conversation of this tab's pending start.
+      leaveChat?.();
+      leaveChat = renderStartingConversation(container, params.start, { backHref: chatBackHref() });
+    } else if (params.name) renderConversation(container, params.name);
     else { const leave = renderLanding(container, { toLogin, notice: transportNotice() }); leaveChat?.(); leaveChat = leave; }
   },
   leave() {
