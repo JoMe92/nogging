@@ -15,7 +15,7 @@
 
 ## 4. The Planner set-up has a module of its own
 
-- [ ] TASK-AVG-005 [standard] [security] [~165 loc: moved code, below the range] The Planner host builders and login probes run from `scripts/lib/console_planner_cli.py`; the probes gain tests: a Codex login file counts only as a private regular file; see design Decision 4. Tests: small (red-first: modes 0600, 0644, symlink; logged in, out); medium (planner suites untouched); large (packed install). Check: `console_planner_cli_test.py`, `planner-claude.test.sh`, `package-manifest.test.sh`.
+- [x] TASK-AVG-005 [standard] [security] [~165 loc: moved code, below the range] The Planner host builders and login probes run from `scripts/lib/console_planner_cli.py`; the probes gain tests: a Codex login file counts only as a private regular file; see design Decision 4. Tests: small (red-first: modes 0600, 0644, symlink; logged in, out); medium (planner suites untouched); large (packed install). Check: `console_planner_cli_test.py`, `planner-claude.test.sh`, `package-manifest.test.sh`.
 - [ ] TASK-AVG-006 [standard] [security] [~140 loc: moved code, below the range] `nogg planner capabilities`, `turn`, `source` and `web-search` run from the same module, delegates left; output and refusals unchanged; docs updated; see design Decision 4. Tests: small (delegate equals module per verb); medium (planner suites untouched); docs. Check: `console_planner_cli_test.py`, `console-planner-owner.test.sh`, `planner-web-search.test.sh`, `docs-site.test.sh`.
 
 ## 5. The bead verbs have a module of their own
