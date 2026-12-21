@@ -891,7 +891,8 @@ registerView('ticket', {
       if (event?.target) setBusy(event.target, true);
       let ended = networkError();
       try {
-        ended = await rejectNow({ ticket: id, note, key: rejectKeys.keyFor(rejectFields(note)) }, browserDeps(), runAction, (action) => {
+        const fields = rejectFields(note);
+        ended = await rejectNow({ ticket: id, fields, key: rejectKeys.keyFor(fields) }, browserDeps(), runAction, (action) => {
           if (!closed) actionStatus.textContent = reviewProgress(action);
         });
       } catch {

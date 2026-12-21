@@ -404,8 +404,8 @@ test('the page reject posts one ticket.reject with the note and no confirm call'
   const { seen, run } = chainDeps({ 'ticket.reject': { state: 'done' } });
   const deps = { confirm: () => { throw new Error('no confirm expected'); } };
   const progress = [];
-  const ended = await rejectNow({ ticket: 'SPEC-ab12', note: 'Wrong colour', key: KEY }, deps, run, (a) => progress.push(a.state));
-  assert.deepEqual(seen, [{ name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'Wrong colour', return_path: 'later' }, key: KEY, confirm: false }]);
+  const ended = await rejectNow({ ticket: 'SPEC-ab12', fields: { note: 'Wrong colour' }, key: KEY }, deps, run, (a) => progress.push(a.state));
+  assert.deepEqual(seen, [{ name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'Wrong colour' }, key: KEY, confirm: false }]);
   assert.deepEqual(ended, { state: 'done' });
   assert.deepEqual(progress, ['running']);
 });
