@@ -9,6 +9,25 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.58.0] - 2026-12-21
+
+### Added
+
+- A "Ganzen Text lesen" button on a shortened chat row reads the whole message. (HS4-003)
+- The open chat's title shows a dot and the count of other conversations with unread messages. (HS4-004)
+
+### Changed
+
+- The security docs word the resend rule precisely. (HS4-001)
+
+### Fixed
+
+- The resend timer test uses a fixed clock.
+
+### Security
+
+- `nogg api chat --message` and `GET /api/v1/chat/<id>/message` read one shortened message whole. (HS4-002)
+
 ## [3.57.0] - 2026-12-20
 
 ### Added
