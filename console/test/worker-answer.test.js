@@ -1,6 +1,6 @@
 // TASK-NCW-024: answering one current worker question. Small: the action's body rule (target,
 // option and text limits), the read route, the panel's model (role restrictions, read-only targets,
-// receipt states, the quoted confirmation) and the panel itself. Medium: the handler with a stub
+// receipt states) and the panel itself. Medium: the handler with a stub
 // nogg (the grant carries the answer, the command line does not), a refusal, and a retry that reuses
 // its idempotency key. nogg's own decisions are in scripts/console-decision.test.sh.
 import { test } from 'node:test';
@@ -15,7 +15,7 @@ import { grantsDir } from '../server/grants.js';
 import { TICKET_VERBS } from '../server/nogg-client.js';
 import sessionRoute from '../server/routes/session.js';
 import {
-  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, outcomeText,
+  ANSWER_ACTION, REASON_TEXT, actionFields, answerModel, checkDraft, outcomeText,
 } from '../web/worker-answer.js';
 import { CARD_LIMIT, createDraftStore, createQuestionCard, createQuestionSlots } from '../web/question-card.js';
 
@@ -89,7 +89,7 @@ test('each receipt state has its own words, and an answered question shows no co
   assert.match(answerModel(reading({ receipt: { state: 'unknown', observation: TARGET.observation } })).receipt.text, /nie erneut gesendet/);
 });
 
-test('a draft is checked, confirmed with the target and the quoted answer, and becomes the action fields', () => {
+test('a draft is checked and becomes the action fields', () => {
   const model = answerModel(reading());
   assert.deepEqual(checkDraft(model, { kind: 'option', option: 2 }), { ok: true, answer: 'Option 2: JSON files' });
   assert.equal(checkDraft(model, { kind: 'option', option: 3 }).ok, false);
@@ -97,11 +97,6 @@ test('a draft is checked, confirmed with the target and the quoted answer, and b
   assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4097) }).ok, false);
   assert.equal(checkDraft(model, { kind: 'free', text: 'zero​width' }).ok, false);
   assert.equal(checkDraft(model, { kind: 'free', text: 'x'.repeat(4096) }).ok, true);
-  const { title, lines } = confirmation(model, 'use SQLite');
-  assert.match(title, /beantworten/);
-  assert.deepEqual(lines.slice(0, 4), [
-    'Worker: sf-lead-a (Start 0123456789abcdef)', 'Aufgabe: TASK-NCW-024 auf SPEC-ab12',
-    'Frage (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', 'Deine Antwort: „use SQLite“']);
   assert.deepEqual(actionFields(model, { kind: 'free', text: ' use SQLite ' }), { ...TARGET, kind: 'free', text: 'use SQLite' });
   assert.deepEqual(actionFields(model, { kind: 'option', option: '1' }), { ...TARGET, kind: 'option', option: 1 });
   assert.equal(outcomeText({ state: 'refused', code: 'stale' }), 'Nichts wurde gesendet: die Frage oder der Worker hat sich geändert. Lies sie noch einmal, bevor du antwortest.');
@@ -115,32 +110,69 @@ const byText = (node, label) => find(node, (n) => n.tag === 'button' && textOf(n
 const card = (run, extra = {}) => createQuestionCard({ name: 'sf-lead-a', run, reload: () => {}, drafts: createDraftStore(),
   randomUUID: () => KEY.toUpperCase(), ...extra });
 const typeInto = (node, text) => {
-  if (!find(node, (n) => n.tag === 'textarea')) byText(node, 'Antworten…').listeners.click[0]();
   const area = find(node, (n) => n.tag === 'textarea');
   area.value = text;
   area.listeners.input[0]();
   return area;
 };
 
-test('the answer request (fields, confirmation lines, idempotency key reuse) equals the former form\'s for an option and for free text', async () => {
+test('the answer request (fields, idempotency key reuse) equals the former form\'s, and nothing asks a native confirmation', async () => {
   const runs = [];
   const outcomes = [{ state: 'failed', code: 'timeout', message: 'late' }, { state: 'failed', code: 'timeout', message: 'late' }, { state: 'done', message: '' }];
   const one = card(async (request) => { runs.push(request); return outcomes.shift() ?? { state: 'done', message: '' }; });
   one.update(reading());
-  // The former form's request, byte for byte: the action, the target as read, the answer, the
-  // lowercased key, and the confirmation's title, lines and question.
-  const former = (fields, answer) => ({ name: 'ticket.answer', fields: { ...TARGET, ...fields }, key: KEY, title: 'Frage dieses Workers beantworten',
-    lines: ['Worker: sf-lead-a (Start 0123456789abcdef)', 'Aufgabe: TASK-NCW-024 auf SPEC-ab12',
-      'Frage (2026-12-12T11:55:00+00:00): Which store? 1. SQLite 2. JSON files', `Deine Antwort: „${answer}“`,
-      'Sie geht nur an diesen Start dieses Workers, und nur einmal. Hat sich seine Frage bis dahin geändert, wird nichts gesendet.'],
-    ask: 'Diese Antwort jetzt senden?' });
+  // The former form's action, target as read, answer and lowercased key; TASK-SNC-008 drops the
+  // native confirmation, so runAction is told not to ask.
+  const former = (fields) => ({ name: 'ticket.answer', fields: { ...TARGET, ...fields }, key: KEY, confirm: false });
   await chips(one.node)[1].listeners.click[0]();
   await chips(one.node)[1].listeners.click[0]();
-  assert.equal(JSON.stringify(runs[0]), JSON.stringify(former({ kind: 'option', option: 2 }, 'Option 2: JSON files')));
+  assert.equal(JSON.stringify(runs[0]), JSON.stringify(former({ kind: 'option', option: 2 })));
   assert.equal(runs[1].key, runs[0].key, 'a retry of a failed call is the same action');
   typeInto(one.node, ' use SQLite ');
-  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
-  assert.equal(JSON.stringify(runs[2]), JSON.stringify(former({ kind: 'free', text: 'use SQLite' }, 'use SQLite')));
+  await byText(one.node, 'Senden').listeners.click[0]();
+  assert.equal(JSON.stringify(runs[2]), JSON.stringify(former({ kind: 'free', text: 'use SQLite' })));
+});
+
+test('TASK-SNC-008: a chip is labelled with its exact option text and one tap posts once without a confirm', async () => {
+  const { runAction } = await import('../web/actions.js');
+  const posts = [];
+  const confirms = [];
+  const deps = {
+    confirm: (text) => { confirms.push(text); return true; },
+    fetch: async (url, init = {}) => {
+      if (url === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      posts.push({ url, body: JSON.parse(init.body) });
+      return { status: 202, json: async () => ({ action: { id: 'a1', state: 'done', message: '' } }) };
+    },
+    wait: async () => {}, randomUUID: () => KEY,
+  };
+  const one = card((request) => runAction(request, deps));
+  one.update(reading());
+  assert.deepEqual(chips(one.node).map((chip) => [textOf(chip), chip.attrs['aria-label'] ?? null]), [['SQLite', null], ['JSON files', null]]);
+  assert.ok(find(one.node, (n) => n.tag === 'textarea'), 'the free-text field is shown without a reveal step');
+  await chips(one.node)[0].listeners.click[0]();
+  assert.deepEqual(confirms, [], 'no native confirmation');
+  const answers = posts.filter((post) => post.url === '/api/v1/actions/ticket.answer');
+  assert.equal(answers.length, 1, 'one tap, one post');
+  assert.equal(answers[0].body.kind, 'option');
+  assert.equal(answers[0].body.option, 1);
+  assert.equal(reading().question.options[answers[0].body.option - 1], 'SQLite', 'the option sent is the text on the tapped chip');
+  assert.equal(answers[0].body.observation, TARGET.observation);
+  assert.equal(answers[0].body.instance, TARGET.instance);
+  assert.equal(answers[0].body.idempotency_key, KEY);
+});
+
+test('TASK-SNC-008: a double tap while sending is one key and one call, and a stale answer is refused and said', async () => {
+  const runs = [];
+  let release;
+  const one = card((request) => { runs.push(request); return new Promise((resolve) => { release = resolve; }); });
+  one.update(reading());
+  const first = chips(one.node)[0].listeners.click[0]();
+  await chips(one.node)[0].listeners.click[0]();
+  release({ state: 'refused', code: 'stale' });
+  await first;
+  assert.equal(runs.length, 1, 'the second tap sends nothing while the first is in flight');
+  assert.match(textOf(one.node), /Nichts wurde gesendet: die Frage oder der Worker hat sich geändert/);
 });
 
 test('no post without a chosen option or non-empty text, and none on a timer', async () => {
@@ -153,7 +185,7 @@ test('no post without a chosen option or non-empty text, and none on a timer', a
     const one = card(async (request) => { runs.push(request); return { state: 'done', message: '' }; });
     one.update(reading());
     typeInto(one.node, '   ');
-    await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+    await byText(one.node, 'Senden').listeners.click[0]();
     assert.match(textOf(one.node), /Schreib eine Antwort oder wähle eine Option/);
     one.update(reading({ question: { ...reading().question, options: [] } }));
     assert.equal(chips(one.node).length, 0, 'no option to choose, no chip');
@@ -246,7 +278,7 @@ test('A sent answer shows completion', async () => {
   const one = card(async () => ({ state: 'done', message: 'The worker received the answer.' }));
   one.update(reading());
   typeInto(one.node, 'go ahead');
-  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  await byText(one.node, 'Senden').listeners.click[0]();
   const done = () => find(one.node, (n) => n.getAttribute?.('class')?.includes('ds-notice-success'));
   assert.ok(done(), 'a completion notice in the session\'s card');
   assert.equal(done().getAttribute('role'), 'status');
@@ -264,10 +296,10 @@ test('a failed call keeps its key, a refusal or another answer takes a fresh one
     { reload: () => { reloads += 1; }, randomUUID: () => `00000000-0000-4000-8000-00000000000${uuid += 1}` });
   one.update(reading());
   typeInto(one.node, 'use SQLite with WAL');
-  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  await byText(one.node, 'Senden').listeners.click[0]();
   assert.match(textOf(one.node), /Nichts wurde gesendet: nogg did not answer in time/);
   assert.equal(reloads, 0, 'a failed call does not reload');
-  await byText(one.node, 'Prüfen und senden').listeners.click[0]();
+  await byText(one.node, 'Senden').listeners.click[0]();
   assert.equal(runs[0].key, runs[1].key, 'a retry of a failed call is the same action');
   assert.equal(reloads, 1, 'a done answer reloads once');
   // Another answer (an option) is a new action with a fresh key.

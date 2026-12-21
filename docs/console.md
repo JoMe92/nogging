@@ -830,10 +830,12 @@ evidence and a link to the ticket, where its actions are (deferring a review sta
 ticket move there).
 
 **Question cards.** A blocked Lead's row (`session-blocked`) carries its question card open on the
-row, not inside Details: the question as a quote, up to four options as chips, **Antworten…** (a text
-field with the byte counter) and the row's own Später and Erledigt für mich. A chip tap or a send of
-the text runs the confirmation (worker, task, question, quoted answer); only a confirmed tap posts
-`ticket.answer`, with the same fields and idempotency key reuse as the former answer form. A receipt
+row, not inside Details: the question as a quote, up to four options as chips, the text field with
+its byte counter and one **Senden**, and the row's own Später and Erledigt für mich. A chip is
+labelled with the exact option text and posts it on one tap; the text field is always shown and one
+Senden posts it. No confirmation is asked: `ticket.answer` still carries the question's observation
+and the worker's instance, needs the CSRF token, and takes one idempotency key per answer (a failed
+call retries with the same key); a stale answer is refused and said. A receipt
 replaces the controls, a new question clears an unsent draft, and the card never resolves on a timer.
 A terminal dialog (`session-needs-input`) shows the line "answer it at the terminal" instead.
 

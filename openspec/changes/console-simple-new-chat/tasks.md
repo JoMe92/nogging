@@ -45,7 +45,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 5. Answering a worker is one tap
 
-- [ ] TASK-SNC-008 [standard] [security] [~110 loc: PO-sized slice below the range] Answering a worker question on Wartet is one tap or one send.
+- [x] TASK-SNC-008 [standard] [security] [~110 loc: PO-sized slice below the range] Answering a worker question on Wartet is one tap or one send.
   On the Wartet question card an option is a button labelled with the exact text it sends and one tap sends it; the free-text field is shown without a reveal step and sends with one Senden; no native confirmation is asked; the request still carries the observation and instance and one idempotency key per answer, and a stale answer is refused and said as before; the superseded confirmation scenarios of an open change are reconciled and a discovery is recorded.
   Tests: small (red-first: one tap makes one post with the exact option text and no confirm call; free text; stale answer refused; double tap one key).
   Check: `console/test/worker-answer.test.js`, `console/test/cockpit.test.js`.
