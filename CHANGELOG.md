@@ -9,6 +9,19 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.63.0] - 2026-12-21
+
+### Changed
+
+- On the ticket page, reject without a browser dialog. The page now refreshes alongside the Board without overwriting typed text. Both views explain action results in plain German. (CS2-001, CS2-004, CS2-005)
+- The release section drops the redundant Keep in backlog action. Review cards link to changes, and roadmap rows show Plan lesen alongside the plan details. (CS2-002, CS2-003)
+- Each Wartet row has one way to open its ticket. Zurückgeben shows the note field immediately, and Ablehnen declines a Pi search request directly. Common Board moves are available on the card itself. (CS2-006, CS2-007)
+- Chat offers Neuer Chat and retry from the landing page. Wide screens use the same reading and sending controls as phones. At the recording limit or when you tap Senden during recording, the transcript goes into the input field without sending a message. (CS2-008–010)
+- The plan draft page has one creation action and keeps unsaved edits when reopened. Sitzung directs you to chat, and settings ask for confirmation only when starting a Lead. (CS2-011–013)
+- Failed page loads offer a retry or a way back. Verbrauch updates without a manual refresh button. (CS2-014, CS2-015)
+- Device registration uses Registrieren rather than Anmelden and offers Zurück after registration or pairing. On a registered device, turn on notifications with one tap under Dieses Gerät on Mehr. (CS2-016)
+- A hidden Console tab can load a new build automatically when there are no unsaved changes. (CS2-017)
+
 ## [3.62.0] - 2026-12-21
 
 ### Added
