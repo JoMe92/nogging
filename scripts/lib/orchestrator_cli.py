@@ -1047,3 +1047,122 @@ def orchestrator_run(host, force=False):
     finally:
         host.release_orchestrator_lock()
     sys.exit(1)
+
+
+def terminate_orchestrator_session(host, exit_reason="stopped by operator"):
+    """End the owned runtime within the grace period (an interrupt, then a kill),
+    keeping each selection's checkpoint: the conversation the record names is noted
+    first, so a later start resumes it. A session that outlives the kill is a
+    partial stop: it fails, and the record and the lock stay as evidence."""
+    name = host.orchestrator_session_name()
+    rec_path = host.orchestrator_sessions_dir() / f"{name}.json"
+    try:
+        rec = json.loads(rec_path.read_text()) if rec_path.exists() else None
+    except ValueError:
+        rec = None
+    if isinstance(rec, dict) and rec.get("role") == "orchestrator":
+        found = host.orchestrator_recovery_module().record_selection(rec, orchestrator_claude_verified(host, rec))
+        if found and rec.get("working_dir") == str(host.ORCHESTRATOR_HOME):
+            try:
+                orchestrator_note_checkpoint(host, found, rec)
+            except (OSError, ValueError, RuntimeError) as exc:
+                print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
+    substrate = host.session_backend("tmux")
+    ref = host.record_backend_ref(rec) if isinstance(rec, dict) else name
+    def terminate_local():
+        if not substrate.exists(ref):
+            return
+        substrate.send_keys(ref, "ctrl+c", check=False)
+        deadline = time.monotonic() + float(host.scfg("session_stop_grace_seconds", 10))
+        while time.monotonic() < deadline and substrate.exists(ref):
+            time.sleep(0.2)
+        if substrate.exists(ref):
+            print(f"orchestrator: {name} outlived the {host.scfg('session_stop_grace_seconds', 10)} s "
+                  f"grace period; killing it")
+            substrate.kill(ref)
+        if substrate.exists(ref):
+            raise RuntimeError(f"the orchestrator session {name} is still there after the kill: a "
+                               f"partial stop. Its record and lock were kept; end it yourself "
+                               f"(`tmux -L {host.scfg('session_tmux_socket', 'nogging')} kill-session -t "
+                               f"{name}`), then run `scripts/nogg orchestrator stop` again")
+    if (isinstance(rec, dict) and rec.get("role") == "orchestrator" and rec.get("control") == "happier"
+            and rec.get("working_dir") == str(host.ORCHESTRATOR_HOME)):
+        # Complete only on agreeing process and remote evidence (Decision 5).
+        happier_stop(host, rec, terminate_local)
+    else:
+        terminate_local()
+    if rec_path.exists():
+        rec = json.loads(rec_path.read_text())
+        if rec.get("state") in host.SESSION_ACTIVE_STATES:
+            host.transition(rec_path, rec, "stopped", exit_reason=exit_reason)
+    host.release_orchestrator_lock()
+
+
+def orchestrator_stop(host):
+    unit = host.orchestrator_unit()
+    host._systemctl("stop", unit)
+    host._systemctl("disable", unit)
+    terminate_orchestrator_session(host, "stopped by operator")
+    print(f"orchestrator: stopped and disabled ({unit}); each selection's checkpoint is kept")
+
+
+def orchestrator_restart(host, supervisor_only=False, before_stop=None):
+    """`before_stop`, when given, runs after every check and right before the stop: a model
+    switch records its choice there, so a refusal leaves it unrecorded."""
+    if host.is_inside_orchestrator_session():
+        raise RuntimeError("refusing to restart orchestrator from within its own session "
+                           "(terminating the session would abort before restart completes); "
+                           "run 'scripts/nogg orchestrator restart' from an external shell")
+    unit = host.orchestrator_unit()
+    # The supervisor that comes back reads the canonical selection: refuse a state or
+    # selection it would refuse, before the working one is stopped.
+    selection = orchestrator_selection(host)
+    refusal = host.orchestrator_selection_module().launch_refusal(selection)
+    if refusal:
+        raise RuntimeError(f"orchestrator restart: {refusal}")
+    module = host.orchestrator_recovery_module()
+    name = host.orchestrator_session_name()
+    if supervisor_only:
+        # Only the supervisor restarts: the live runtime must be one it will adopt.
+        if host.tmux_has_session(name, "tmux"):
+            _rec_path, _rec, verdict = orchestrator_adoption(host, selection)
+            if not verdict.ok:
+                raise RuntimeError(f"orchestrator restart --supervisor-only: "
+                                   f"{module.adoption_refusal(name, verdict, host.scfg('session_tmux_socket', 'nogging'))}")
+        res = host._systemctl("restart", unit)
+        if res.returncode:
+            raise RuntimeError(f"systemctl --user restart {unit} failed: "
+                               f"{res.stderr.strip() or res.stdout.strip()}")
+        print(f"orchestrator: restarted the supervisor ({unit}); it adopts the live session")
+        return
+    # A full restart relaunches the runtime: preflight it and decide its resume from
+    # the live record's checkpoint before anything stops.
+    orchestrator_preflight(host, selection)
+    rec_path = host.orchestrator_sessions_dir() / f"{name}.json"
+    if host.tmux_has_session(name, "tmux"):
+        _rec_path, rec, verdict = orchestrator_adoption(host, selection)
+        if not verdict.ok:
+            raise RuntimeError(f"orchestrator restart: {module.adoption_refusal(name, verdict, host.scfg('session_tmux_socket', 'nogging'))}")
+        _orchestrator_checkpoint_from(host, selection, rec_path)
+    decision = orchestrator_resume_decision(host, selection)
+    if decision.action == "refuse":
+        raise RuntimeError(f"orchestrator restart: {decision.reason}; the running orchestrator "
+                           f"was not stopped")
+    if before_stop:
+        before_stop(decision)
+    host._systemctl("stop", unit)
+    terminate_orchestrator_session(host, "restarted by operator")
+    res = host._systemctl("start", unit)
+    if res.returncode:
+        raise RuntimeError(f"systemctl --user start {unit} failed: "
+                           f"{res.stderr.strip() or res.stdout.strip()}")
+    print(f"orchestrator: restarted ({unit})")
+
+
+def orchestrator_cmd(host, args):
+    if args.orchestrator_command == "run": orchestrator_run(host, args.force)
+    elif args.orchestrator_command == "model": orchestrator_model(host, args.json, args.set)
+    elif args.orchestrator_command == "start": orchestrator_start(host, args.agent, args.control)
+    elif args.orchestrator_command == "status": orchestrator_status(host, args.json)
+    elif args.orchestrator_command == "stop": orchestrator_stop(host)
+    elif args.orchestrator_command == "restart": orchestrator_restart(host, supervisor_only=args.supervisor_only)

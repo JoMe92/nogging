@@ -23,6 +23,21 @@ loader.exec_module(nogg)
 
 
 class SupervisorTests(unittest.TestCase):
+    def test_restart_dispatch_refuses_inside_own_session(self):
+        args = mock.Mock(orchestrator_command='restart', supervisor_only=True)
+        with mock.patch.object(nogg, 'is_inside_orchestrator_session', return_value=True):
+            with self.assertRaisesRegex(RuntimeError, 'within its own session') as delegated:
+                nogg.orchestrator_cmd(args)
+            with self.assertRaises(RuntimeError) as direct:
+                cli.orchestrator_cmd(nogg.WORKTREE_HOST, args)
+            self.assertEqual(str(delegated.exception), str(direct.exception))
+
+    def test_dispatch_names_missing_module(self):
+        with mock.patch.object(nogg, '_lib_import', side_effect=ModuleNotFoundError(
+                name='orchestrator_cli')):
+            with self.assertRaisesRegex(RuntimeError, r'scripts/lib/orchestrator_cli\.py'):
+                nogg.orchestrator_cmd(mock.Mock(orchestrator_command='stop'))
+
     def test_run_names_main_checkout_before_any_side_effect(self):
         main = Path('/project/main')
         args = mock.Mock(orchestrator_command='run', force=True)

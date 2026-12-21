@@ -111,7 +111,10 @@ session classifier of the ticket, attention and health reads stay in
 `capabilities`, `turn`, `source` and `web-search`, with the Planner host
 builders and login probes), `scripts/lib/token_usage_cli.py` (the `token-usage`
 command, bounded store reads, rendering and sync and drain authority checks;
-`scripts/nogg` delegates the command and supplies the shared store and query timeout)
+`scripts/nogg` delegates the command and supplies the shared store and query timeout),
+`scripts/lib/orchestrator_cli.py` (the `orchestrator` dispatcher, supervisor lifecycle,
+status, model selection, recovery and Happier control; the launcher supplies the
+canonical checkout, singleton lock and role-specific launch authority)
 and `scripts/lib/bead_cli.py` (`bead context`
 with its start hook, `progress`, `discovery`, `checks` and `handoff` with its
 late-commit check, with the caller proof of a Bead write). A module reaches `scripts/nogg`'s
