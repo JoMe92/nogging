@@ -3,8 +3,9 @@
 // counts, the ticket read has none), Prüfen (the ticket's changes), Annehmen and Zurückgeben….
 //
 // Security: the card posts only `ticket.accept` and `ticket.reject`, with the ticket page's
-// confirmations (acceptConfirmation, rejectConfirmation) and bodies (acceptFields, rejectFields), so
-// the allow-list of console/server/actions.js stays the only rule. A reject posts its note only,
+// accept confirmation (acceptConfirmation) and bodies (acceptFields, rejectFields), so
+// the allow-list of console/server/actions.js stays the only rule. Accept keeps its one confirmation
+// (it signs nothing); a reject needs no dialog after its required note (TASK-SNC-010) and posts its note only,
 // stays disabled until noteFacts passes, and reuses its idempotency key for the same note. There is
 // no send-back, release or merge control: those start agents and stay on the ticket page. The merge
 // hint only leaves a prefill for the orchestrator's composer (chat-prefill.js), which never sends.
@@ -12,7 +13,7 @@
 import { el, clear } from './dom.js';
 import { button, field, setBusy, setField, textarea } from './components.js';
 import {
-  acceptConfirmation, acceptFields, noteFacts, rejectConfirmation, rejectFields, reviewProgress,
+  acceptConfirmation, acceptFields, noteFacts, rejectFields, reviewProgress,
 } from './ticket-review.js';
 import { createKeys } from './ticket-create.js';
 import { changesHref } from './diff-reader.js';
@@ -98,8 +99,8 @@ export function createReviewCard({ id, run, randomUUID, reload = () => {}, leave
   reject.addEventListener('click', async () => {
     if (!check().ready) return;
     const fields = rejectFields(note.value);
-    const confirmation = rejectConfirmation(read.ticket, note.value);
-    const ended = await act(reject, { name: 'ticket.reject', fields, key: keys.keyFor(fields), title: confirmation.title, lines: confirmation.lines });
+    // TASK-SNC-010: the required note is the deliberate step; no native confirmation follows.
+    const ended = await act(reject, { name: 'ticket.reject', fields, key: keys.keyFor(fields), confirm: false });
     if (ended?.state === 'done') {
       keys.done();
       rejected = true;
