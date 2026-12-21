@@ -5540,3 +5540,35 @@ test('TASK-CS2-009: "Ältere Nachrichten laden" shows only after a failed automa
   assert.equal(await panel.loadOlder(), true);
   assert.equal(findAll(panel.node, hasCls('chat-history-older')).length, 0, 'gone again after a good read');
 });
+
+// TASK-CS2-010 (D9): a dictation is never lost.
+test('TASK-CS2-010: Senden during a recording puts the words in the field and posts nothing; a refusal keeps the draft', async () => {
+  const { createReplyFlow } = await import('../web/chat-reply.js');
+  const media = { async start() { return { async stop() { return new Int16Array([1, 2]); }, cancel() {} }; } };
+  const run = async (answer, typed) => {
+    const posts = [];
+    const deps = { confirm: () => true, randomUUID: () => 'x', media, fetch: async (path, init) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 't' }) };
+      if (path === '/api/v1/planner/chat-voice/status') return { status: 200, json: async () => ({ local: { available: true }, cloud: { available: false } }) };
+      posts.push(path);
+      return { status: answer[0], json: async () => answer[1] };
+    } };
+    const flow = createReplyFlow({ target: 'nogg-orchestrator-x', identity: { agent: 'claude', conversation: 'c' }, deps });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const field = () => findAll(flow.node, hasCls('chat-reply-text'))[0];
+    field().value = typed;
+    for (const l of field().listeners.input ?? []) l({});
+    await click(findAll(flow.node, hasCls('chat-voice-start'))[0]);
+    const send = findAll(flow.node, hasCls('chat-reply-send'))[0];
+    assert.equal(send.getAttribute('disabled'), null, 'Senden is tappable while recording, even with an empty field');
+    await click(send);
+    return { flow, posts, draft: () => field().value };
+  };
+  const ok = await run([200, { text: 'gesprochen' }], '');
+  assert.equal(ok.draft(), 'gesprochen', 'the words are in the field');
+  assert.deepEqual(ok.posts, ['/api/v1/planner/chat-voice/dictate'], 'nothing is sent from that tap');
+  assert.equal(findAll(ok.flow.node, hasCls('chat-voice-start')).length, 1, 'the recording has stopped');
+  const refused = await run([422, { error: { code: 'nothing_recognized' } }], 'Entwurf');
+  assert.equal(refused.draft(), 'Entwurf', 'a refused recognition keeps the draft');
+  assert.deepEqual(refused.posts, ['/api/v1/planner/chat-voice/dictate'], 'and sends nothing');
+});

@@ -48,14 +48,15 @@ export function createCapture({ media, recognize, onChange = () => {} }) {
   let recorder = null;
   let run = 0;
   const set = (next, detail) => { state = next; onChange(next, detail); };
-  return {
+  const self = {
     get state() { return state; },
     async start() {
       if (state !== 'idle') return;
       const mine = ++run;
       set('requesting');
       try {
-        const opened = await media.start();
+        // TASK-CS2-010: a recording that reaches its length limit stops itself and is recognised.
+        const opened = await media.start({ onLimit: () => { if (mine === run && recorder === opened) void self.stop(); } });
         if (mine !== run) { opened.cancel(); return; }
         recorder = opened;
         set('recording');
@@ -97,6 +98,7 @@ export function createCapture({ media, recognize, onChange = () => {} }) {
       set('idle', { failure: 'cancelled' });
     },
   };
+  return self;
 }
 
 /**
@@ -105,7 +107,7 @@ export function createCapture({ media, recognize, onChange = () => {} }) {
  */
 export function browserMedia({ mediaDevices, AudioContext: Context }) {
   return {
-    async start() {
+    async start({ onLimit = () => {} } = {}) {
       if (!mediaDevices?.getUserMedia || !Context) throw Object.assign(new Error('unsupported'), { name: 'NotSupportedError' });
       const stream = await mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
       const context = new Context({ sampleRate: SAMPLE_RATE });
@@ -122,6 +124,7 @@ export function browserMedia({ mediaDevices, AudioContext: Context }) {
         for (let i = 0; i < take; i += 1) out[i] = Math.max(-32768, Math.min(32767, Math.round(input[i] * 32767)));
         chunks.push(out);
         length += take;
+        if (length >= limit) onLimit();
       };
       source.connect(node);
       node.connect(context.destination);
@@ -157,7 +160,7 @@ export function browserMedia({ mediaDevices, AudioContext: Context }) {
  *   status: {local: {available: boolean, name?: string, reason?: string}, cloud: {available: boolean, provider?: string}},
  *   deps: {media: object, confirm: (text: string) => boolean}}} options
  */
-export function createDictateControl({ getDraft, setDraft, post, status, deps }) {
+export function createDictateControl({ getDraft, setDraft, post, status, deps, onState = () => {} }) {
   const node = el('div', { class: 'chat-voice' });
   const live = el('p', { class: 'ds-hint chat-voice-status', role: 'status', 'aria-live': 'polite' });
   const local = status?.local?.available === true;
@@ -203,6 +206,7 @@ export function createDictateControl({ getDraft, setDraft, post, status, deps })
       node.append(button({ label: msg('voice.cancel'), variant: 'quiet', class: 'chat-voice-cancel', on: { click: () => capture.cancel() } }));
     }
     node.append(live);
+    onState(state);
   }
 
   // TASK-CX5-005: without a recognizer the microphone is a quiet, dimmed control; its explanation

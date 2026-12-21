@@ -51,7 +51,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   At 768 px and wider the chat header hides its "+" and back control (the shell has them) and the newest message is marked read once seen, so no "als gelesen markieren" tap is needed; Ctrl or Cmd plus Enter sends on a device with a hover pointer, with the same body and key as Senden, while Enter stays a new line; "Ältere Nachrichten laden" shows only after a failed automatic load.
   Tests: small (red-first: auto-read at a wide width; Ctrl+Enter makes one send and Enter none; no shortcut without a hover pointer; older-messages button only after failure; header controls hidden at 768 px).
   Check: `console/test/chat.test.js`, `console/test/touch-targets.test.js`.
-- [ ] TASK-CS2-010 [standard] [~70 loc: PO-sized slice below the range] A dictation is never lost.
+- [x] TASK-CS2-010 [standard] [~70 loc: PO-sized slice below the range] A dictation is never lost.
   Tapping Senden while a recording runs stops it, recognises it and puts the words into the field without sending anything, and a recording stops itself at its length limit and is recognised; the cloud consent and its one-time nonce are unchanged.
   Tests: small (red-first: Senden during a recording yields the words in the field and no post; auto-stop at the limit recognises; consent unchanged; a refused recognition keeps the draft).
   Check: `console/test/chat-voice.test.js`, `console/test/chat.test.js`.
