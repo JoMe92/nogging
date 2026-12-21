@@ -27,7 +27,7 @@ export const START_TIERS = Object.freeze(['routine', 'standard', 'complex']);
 export const START_PATH = '/api/v1/planner/actions/session.start';
 /** The refusal codes of `session.start` that have their own sentence (stage-3 Decision 3); any other is generic. */
 export const START_CODES = Object.freeze(['agent_not_listed', 'agent_not_ready', 'cap_reached', 'usage_denied', 'launch_uncertain',
-  'planning_lock_held', 'idempotency_conflict', 'too_long', 'command_prefix', 'text_required']);
+  'planning_lock_held', 'idempotency_conflict', 'too_long', 'command_prefix', 'text_required', 'too_many_starts']);
 
 /** The German sentence for a refused start: by its code only, never the server's text. */
 export function startRefusal(code) {

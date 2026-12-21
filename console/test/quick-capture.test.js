@@ -134,6 +134,11 @@ test('a start outlives the closed sheet and a second Senden resumes it with the 
   assert.deepEqual(readStartedHere(store), ['nogg-planning-console-0a1b2c3d']);
 });
 
+test('a fourth running start has its own German sentence', () => {
+  assert.ok(START_CODES.includes('too_many_starts'));
+  assert.match(startRefusal('too_many_starts'), /drei/);
+});
+
 test('each refusal code gives its German sentence and keeps the text; an unknown code the generic one', async () => {
   const sentences = new Set();
   for (const code of [...START_CODES, 'something_new']) {
