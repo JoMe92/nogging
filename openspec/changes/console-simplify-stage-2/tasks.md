@@ -80,7 +80,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   A read refused for a missing or expired login shows "Zur Anmeldung" with the host command in a collapsed detail on Wartet, Verbrauch, Lieferung, Zustand, Einstellungen, Agenten, Sitzung and the pages that share the state block, and says nothing about a retry that will not happen; a German error never prints a `nogg` command outside that detail; any other failed read offers "Erneut versuchen"; hardcoded English fallbacks on Agenten and Wartet ("(unknown directory)", "none") come from the message table.
   Tests: small (red-first: a 401 on each page gives the login link and no retry promise; other failure retries; no command outside the detail; German fallbacks).
   Check: `console/test/components.test.js`, `console/test/cockpit.test.js`, `console/test/moved-views.test.js`, `console/test/messages.test.js`.
-- [ ] TASK-CS2-015 [routine] [~50 loc: PO-sized slice below the range] Verbrauch has no manual refresh.
+- [x] TASK-CS2-015 [routine] [~50 loc: PO-sized slice below the range] Verbrauch has no manual refresh.
   The Verbrauch tab shows no "Jetzt aktualisieren" and no note about it beside its polled feed; a failed read keeps "Erneut versuchen".
   Tests: small (red-first: no refresh control; retry after a failed read).
   Check: `console/test/cockpit-usage.test.js`.
