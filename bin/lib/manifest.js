@@ -98,6 +98,7 @@ module.exports = {
     'scripts/lib/bead_context.py',
     'scripts/lib/bead_id.py',
     'scripts/lib/discoveries_cli.py',
+    'scripts/lib/console_planner_cli.py',
     'scripts/lib/bead_writes.py',
     'scripts/lib/bead_checks.py',
     'scripts/lib/bead_handoff.py',
