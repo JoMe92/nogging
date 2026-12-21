@@ -271,3 +271,14 @@ test('TASK-CST-003 pin: the ticket.create body built by createFields and createK
   assert.equal(parseActionBody(JSON.stringify({ ...fields, idempotency_key: key, start: true }), 'ticket.create').ok, false,
     'an extra field is refused');
 });
+
+// TASK-CS2-007: the type choice names the types in German and posts the same values.
+test('TASK-CS2-007: the new-ticket type options are German with unchanged values', async () => {
+  const { findAll: all, textOf: text } = await import('./helpers/fake-dom.js');
+  const { newTicketForm: form } = await import('../web/views/board.js');
+  const creator = form({ isClosed: () => false, onCreated: () => {} });
+  const type = all(creator.form, (n) => n.tag === 'select' && n.getAttribute('name') === 'type')[0];
+  const options = all(type, (n) => n.tag === 'option').map((o) => [o.getAttribute('value'), text(o)]);
+  assert.deepEqual(options, [['feature', 'Funktion'], ['bug', 'Fehler'], ['task', 'Aufgabe'], ['chore', 'Aufräumarbeit'], ['epic', 'Epic']]);
+  assert.deepEqual(createFields({ title: 'T', type: 'chore', priority: 2 }), { title: 'T', type: 'chore', priority: 2 });
+});

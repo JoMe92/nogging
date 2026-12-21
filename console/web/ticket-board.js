@@ -27,6 +27,9 @@ const order = (id, label, fields, extra = {}) => ({ id, label, name: 'ticket.ord
  * @param {object[]} column the tickets of its column as the board shows them
  * @returns {Array<{id: string, label: string, name: string, fields: object, title?: string, drop?: boolean}>}
  */
+/** The usual moves a card shows as buttons; the rest stay behind ⋯ (console-simplify-stage-2 D7). */
+export const USUAL_MOVES = Object.freeze(['next', 'later', 'back', 'reopen']);
+
 export function cardControls(ticket, column = []) {
   if (!ticket || ticket.kind !== 'ticket') return [];
   if (ticket.status === 'closed') return ticket.change ? [] : [move('reopen', message('board.action.reopen'), 'open')];

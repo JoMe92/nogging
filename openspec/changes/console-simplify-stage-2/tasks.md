@@ -36,7 +36,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
 
 ## 3. The Board
 
-- [ ] TASK-CS2-007 [standard] [~120 loc: PO-sized slice below the range] The Board shows the usual moves on the card and names types in German.
+- [x] TASK-CS2-007 [standard] [~120 loc: PO-sized slice below the range] The Board shows the usual moves on the card and names types in German.
   A Board card shows Nach oben and Zurückstellen (or Wieder öffnen) as buttons and keeps Höher, Tiefer, Priorität and Schließen behind ⋯; a stage lists all its rows with no "mehr (n)" fold; the new-ticket form names types in German and posts the same values; the English "change" label comes from the message table.
   Tests: small (red-first: the two moves visible and one tap makes one `ticket.move`; the rest behind ⋯; all rows listed; the type options are German with unchanged values; touch targets stay 44 px).
   Check: `console/test/ds-board-ticket.test.js`, `console/test/ticket-create.test.js`, `console/test/touch-targets.test.js`.

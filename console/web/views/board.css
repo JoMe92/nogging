@@ -35,7 +35,7 @@
 .stage-row-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
 .stage-row-title { display: inline-flex; align-items: center; min-height: var(--target); font-weight: var(--weight-medium); min-width: 0; }
 .stage-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: var(--type-2); }
-.stage-more summary, .stage-link a { display: inline-flex; align-items: center; min-height: var(--target); cursor: pointer; }
+.stage-link a { display: inline-flex; align-items: center; min-height: var(--target); cursor: pointer; }
 .board-filter { margin: 0 0 var(--space-3); }
 .board-filter-chip { display: inline-flex; align-items: center; min-height: var(--target); min-width: var(--target); padding: 0 var(--space-3);
   border: 1px solid var(--border); border-radius: var(--radius-pill); cursor: pointer; font-weight: var(--weight-medium); }
@@ -68,6 +68,7 @@
 .new-ticket-actions { margin: 0; }
 
 /* Card controls (console-board-actions Decision 4): one wrapping row under the card's text. */
+.card-moves { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .ticket-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
 .card-priority { width: auto; }
 .board-acted:empty { display: none; }
