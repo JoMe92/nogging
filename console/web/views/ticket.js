@@ -42,7 +42,7 @@ import { chatHref } from '../chat-choices.js';
 import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
-  DESTINATIONS, chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
   sendBackOffer, sendBackProgress,
 } from '../ticket-sendback.js';
 
@@ -336,21 +336,12 @@ export function releaseSection(ticket, { onRelease = null, onKeep = null, liveSt
 /** The browser key of a ticket's diff comments: per ticket and plan commit. */
 export const commentsKey = (ticket) => storageKey(String(ticket?.id ?? ''), ticket?.plan?.integration?.plan_commit);
 
-/** The reject dialog's choice of where the result goes; `onChange(value)` follows it. */
-function destinationChoice(onChange) {
-  return el('fieldset', { class: 'ds-field ds-choices review-destination' },
-    el('legend', { class: 'ds-label' }, message('ticket.destination')),
-    DESTINATIONS.map((entry) => el('label', { class: 'ds-choice' },
-      el('input', { type: 'radio', name: 'review-destination', value: entry.value, checked: entry.value === 'later',
-        on: { change: () => onChange(entry.value) } }),
-      ` ${entry.label}`)));
-}
-
 /**
  * The review section of a human ticket (console-board-actions Decisions 5 and 6): "Accept" with
- * the line that it signs nothing, "Reject" with a note field, its byte counter and where the
- * result goes, "Back to planner" and "Back to Leads" at stage `rejected`, and the review rounds as
- * text. `onAccept(event)`, `onReject(note, destination, event)` and `onSendBack(destination, event)`
+ * the line that it signs nothing, "Reject" with a note field, its byte counter and one button and
+ * no destination choice (console-simple-new-chat task 12), "Back to planner" and "Back to Leads"
+ * at stage `rejected`, and the review rounds as text. `onAccept(event)`, `onReject(note, event)`
+ * and `onSendBack(destination, event)`
  * are what pressing them does; each confirms first. Null when there is nothing to offer and
  * nothing recorded.
  */
@@ -382,10 +373,9 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
       reject.disabled = !facts.ready;
       return facts;
     };
-    let destination = 'later';
     note.addEventListener('input', check);
     reject.addEventListener('click', (event) => {
-      if (check().ready && onReject) onReject(note.value, destination, event);
+      if (check().ready && onReject) onReject(note.value, event);
     });
     // The owner's diff comments (TASK-CAX-006): pressing quotes them under the owner's own text.
     // It only fills the field; the reject below, its confirmation and limits stay as they are.
@@ -396,7 +386,6 @@ export function reviewSection(ticket, { onAccept = null, onReject = null, onSend
     if (quote) section.append(quote);
     section.append(
       noteField,
-      destinationChoice((value) => { destination = value; }),
       el('p', { class: 'plan-offer' }, reject));
     check();
   }
@@ -892,16 +881,17 @@ registerView('ticket', {
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
       return [board.body?.data ?? null, routing.body?.data ?? null];
     };
-    // "Reject" with where the result goes: one confirmation, then the reject and, only once it is
-    // done, the chosen send-back. A retry of the same note reuses the reject's idempotency key.
-    const reject = async (note, destination, event) => {
+    // "Reject" asks no destination: one confirmation, then the reject alone; the page then offers
+    // "Back to planner" and "Back to Leads", each with its own confirmation. A retry of the same
+    // note reuses the reject's idempotency key.
+    const reject = async (note, event) => {
+      const destination = 'later';
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
       let ended = { reject: networkError(), sendBack: null };
       try {
-        const [board, routing] = destination === 'later' ? [null, null] : await sendBackFacts();
-        const confirmation = rejectSendBackConfirmation(shown, note, destination, board, routing);
+        const confirmation = rejectSendBackConfirmation(shown, note, destination, null, null);
         const fields = rejectFields(note);
         // The send-back's round is the one this reject adds.
         const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
