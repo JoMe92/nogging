@@ -97,8 +97,8 @@ export function parseChatMarkdown(text) {
       else blocks.push({ type: 'quote', open: true, lines: [quote[1]] });
       continue;
     }
-    if (!paragraph && isTableStart(line, lines[i + 1])) {
-      endList();
+    if (isTableStart(line, lines[i + 1])) {
+      endParagraph(); endList();
       const table = { type: 'table', head: tableCells(line), rows: [] };
       let j = i + 2;
       for (; j < lines.length && table.rows.length < MAX_TABLE_ROWS && lines[j].includes('|') && lines[j].trim(); j += 1) {
@@ -109,6 +109,39 @@ export function parseChatMarkdown(text) {
       blocks.push(table);
       i = j - 1;
       continue;
+    }
+    // TASK-HS6-010: inside a list, an indented fence is code in the item and an indented marker
+    // opens one nested list level; deeper markers join that same nested list.
+    const indent = /^[ \t]*/.exec(line)[0].length;
+    if (list && indent >= 2) {
+      const item = list.items.at(-1);
+      const inner = FENCE.exec(line.slice(indent));
+      if (inner && !(inner[1][0] === '`' && inner[2].includes('`'))) {
+        const body = [];
+        let j = i + 1;
+        for (; j < lines.length; j += 1) {
+          const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(lines[j]);
+          if (close && close[1][0] === inner[1][0] && close[1].length >= inner[1].length) break;
+          const lead = /^[ \t]*/.exec(lines[j])[0].length;
+          body.push(lines[j].slice(Math.min(lead, indent)));
+        }
+        item.push({ type: 'code', text: body.join('\n') });
+        i = j;
+        continue;
+      }
+      const sub = BULLET.exec(line.slice(indent)) ?? ORDERED.exec(line.slice(indent));
+      if (sub) {
+        const subOrdered = !BULLET.test(line.slice(indent));
+        let nested = item.at(-1);
+        if (nested?.type !== 'list' || nested.ordered !== subOrdered) {
+          nested = { type: 'list', ordered: subOrdered, start: subOrdered ? Number(sub[1]) : 1, items: [] };
+          item.push(nested);
+        }
+        nested.items.push([sub[subOrdered ? 2 : 1]]);
+        continue;
+      }
+      const nested = item.at(-1);
+      if (nested?.type === 'list') { nested.items.at(-1).push(line.trim()); continue; }
     }
     const bullet = BULLET.exec(line);
     const ordered = bullet ? null : ORDERED.exec(line);
@@ -176,6 +209,12 @@ export function parseInline(source, depth = 0) {
         flush(); nodes.push({ type: 'code', text: code }); i = close + run; continue;
       }
       text += '`'.repeat(run); i += run; continue;
+    }
+    // TASK-HS6-010: an underscore run inside a word (my_var) never opens emphasis.
+    if (ch === '_' && i > 0 && /[\p{L}\p{N}]/u.test(source[i - 1])) {
+      let run = 1;
+      while (source[i + run] === '_') run += 1;
+      text += '_'.repeat(run); i += run; continue;
     }
     if ((ch === '*' || ch === '_') && depth < MAX_INLINE_DEPTH) {
       const double = source[i + 1] === ch;
@@ -284,6 +323,29 @@ function renderLines(lines, options) {
   return out;
 }
 
+function renderCode(text, options) {
+  const code = el('code', null, text);
+  return el('div', { class: 'chat-code-block' }, el('div', { class: 'chat-code-bar' }, copyButton(code, text, options)),
+    el('pre', { class: 'chat-code' }, code));
+}
+
+/** A list; an item holds text lines and (TASK-HS6-010) code blocks or one nested list. */
+function renderList(block, options) {
+  return el(block.ordered ? 'ol' : 'ul', { class: 'chat-list', start: block.ordered && block.start !== 1 ? block.start : null },
+    ...block.items.map((item) => {
+      const out = [];
+      let run = [];
+      const flush = () => { if (run.length) out.push(...renderLines(run, options)); run = []; };
+      for (const part of item) {
+        if (typeof part === 'string') { run.push(part); continue; }
+        flush();
+        out.push(part.type === 'code' ? renderCode(part.text, options) : renderList(part, options));
+      }
+      flush();
+      return el('li', null, ...out);
+    }));
+}
+
 /**
  * TASK-CIM-003: the line `nogg ticket chat-send` appends per image (console-chat-images-and-model-switch
  * Decision 1). Only a line exactly of this form whose absolute path lies directly in a `chat-images`
@@ -314,11 +376,7 @@ export function imageChips(count, ids = []) {
 /** Render transcript text (already bounded and sanitized) as safe chat DOM. */
 export function renderChatMarkdown(text, options = {}) {
   return el('div', { class: 'chat-message-text' }, ...parseChatMarkdown(text).map((block) => {
-    if (block.type === 'code') {
-      const code = el('code', null, block.text);
-      return el('div', { class: 'chat-code-block' }, el('div', { class: 'chat-code-bar' }, copyButton(code, block.text, options)),
-        el('pre', { class: 'chat-code' }, code));
-    }
+    if (block.type === 'code') return renderCode(block.text, options);
     if (block.type === 'heading') return el('p', { class: 'chat-heading-text', role: 'heading', 'aria-level': String(block.level) }, ...renderInline(parseInline(block.text), options));
     if (block.type === 'rule') return el('hr', { class: 'chat-rule' });
     if (block.type === 'quote') return el('blockquote', { class: 'chat-quote' }, ...renderLines(block.lines, options));
@@ -328,10 +386,7 @@ export function renderChatMarkdown(text, options = {}) {
       return el('div', { class: 'chat-table-box' }, el('table', { class: 'chat-table' },
         el('thead', null, row(block.head, 'th')), el('tbody', null, ...block.rows.map((cells) => row(cells, 'td')))));
     }
-    if (block.type === 'list') {
-      return el(block.ordered ? 'ol' : 'ul', { class: 'chat-list', start: block.ordered && block.start !== 1 ? block.start : null },
-        ...block.items.map((item) => el('li', null, ...renderLines(item, options))));
-    }
+    if (block.type === 'list') return renderList(block, options);
     return el('p', null, ...renderLines(block.lines, options));
   }));
 }

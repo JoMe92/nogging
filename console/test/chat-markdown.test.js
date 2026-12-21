@@ -291,3 +291,52 @@ test('an image line inside chat-images renders as Bild angehängt, a look-alike 
   assert.ok(textOf(agent).includes(inside));
   assert.deepEqual(splitImageLines(`[Bild vom Product Owner: ${inside}]`), { text: '', images: 1, ids: ['0123456789abcdef0123456789abcdef'] });
 });
+
+// TASK-HS6-010: four common shapes render as written.
+test('TASK-HS6-010: a table right after a paragraph line is a table', () => {
+  const blocks = parseChatMarkdown('Übersicht:\n| a | b |\n|---|---|\n| 1 | 2 |');
+  assert.deepEqual(blocks, [{ type: 'paragraph', lines: ['Übersicht:'] }, { type: 'table', head: ['a', 'b'], rows: [['1', '2']] }]);
+  assert.deepEqual(parseChatMarkdown('a | b\nc | d'), [{ type: 'paragraph', lines: ['a | b', 'c | d'] }]);
+});
+
+test('TASK-HS6-010: a one-level nested list renders as a list inside its item', () => {
+  const root = renderChatMarkdown('- eins\n  - unter a\n  - unter b\n- zwei\n\n1. erst\n   - drin');
+  const outer = findAll(root, (n) => n.tag === 'ul')[0];
+  assert.equal(outer.children.length, 2);
+  const inner = findAll(outer.children[0], (n) => n.tag === 'ul');
+  assert.equal(inner.length, 1);
+  assert.deepEqual(inner[0].children.map(textOf), ['unter a', 'unter b']);
+  assert.equal(textOf(outer.children[1]), 'zwei');
+  const ol = findAll(root, (n) => n.tag === 'ol')[0];
+  assert.equal(findAll(ol, (n) => n.tag === 'ul').length, 1);
+  // Deeper levels stay in the one nested list, never a third level.
+  const deep = renderChatMarkdown('- a\n  - b\n    - c');
+  assert.equal(findAll(deep, (n) => n.tag === 'ul').length, 2);
+});
+
+test('TASK-HS6-010: a fence indented in a list item is a code block in that item', () => {
+  const root = renderChatMarkdown('1. Lauf:\n    ```sh\n    make  test\n      ls\n    ```\n2. danach');
+  const ol = findAll(root, (n) => n.tag === 'ol')[0];
+  assert.equal(ol.children.length, 2);
+  const pre = findAll(ol.children[0], (n) => n.tag === 'pre');
+  assert.equal(pre.length, 1);
+  assert.equal(pre[0].textContent, 'make  test\n  ls');
+  assert.equal(textOf(ol.children[1]), 'danach');
+});
+
+test('TASK-HS6-010: an underscore inside a word stays text', () => {
+  assert.deepEqual(parseInline('my_var and other_thing'), [{ type: 'text', text: 'my_var and other_thing' }]);
+  assert.deepEqual(parseInline('set snake_case_name and a_b_c'), [{ type: 'text', text: 'set snake_case_name and a_b_c' }]);
+  assert.deepEqual(parseInline('_it_ and __bold__').map((n) => n.type), ['em', 'text', 'strong']);
+});
+
+test('TASK-HS6-010: 128 KiB of hostile input stays fast', () => {
+  const size = 128 * 1024;
+  const inputs = ['a_'.repeat(size / 2), '- x\n  - y\n'.repeat(size / 10), '- x\n    ```\n'.repeat(size / 12),
+    'p\n| a |\n'.repeat(size / 9), ' '.repeat(size) + '- x'];
+  for (const text of inputs) {
+    const started = Date.now();
+    renderChatMarkdown(text);
+    assert.ok(Date.now() - started < 2000, text.slice(0, 12));
+  }
+});
