@@ -14072,99 +14072,6 @@ def orchestrator_adoption(selection):
 def _orchestrator_checkpoint_from(selection, rec_path):
     return _orchestrator_cli()._orchestrator_checkpoint_from(WORKTREE_HOST, selection, rec_path)
 
-def orchestrator_run(force=False):
-    """Acquire the lock; adopt the live singleton session when its record verifiably
-    belongs to this orchestrator, selection and main checkout, or start the selected
-    runtime: a cold start with the persona prompt, or the exact resume of this
-    selection's own checkpointed conversation by its recorded ID (design Decision 4).
-    An unknown or mismatched singleton, and a conversation that cannot be resumed
-    exactly, refuse before the lock and any spawn. Keep the checkpoint current; block
-    until the tmux session exits; release the lock; exit non-zero so `Restart=always`
-    brings it back unless `orchestrator stop` disabled the unit."""
-    import uuid
-    if ROOT != ORCHESTRATOR_HOME:
-        raise RuntimeError(f"orchestrator run must be invoked from the main checkout: {ORCHESTRATOR_HOME}")
-    selection = orchestrator_selection()
-    refusal = orchestrator_selection_module().launch_refusal(selection)
-    if refusal:
-        raise RuntimeError(f"orchestrator run: {refusal}")
-    module = orchestrator_recovery_module()
-    name = orchestrator_session_name()
-    # Adoption verifies the owner and recreates no trust; a cold start (and cold
-    # service recovery) is preflighted, and its resume decided, before the lock, the
-    # identity change and any spawn.
-    adopt = tmux_has_session(name, "tmux")
-    decision = None
-    if adopt:
-        _rec_path, _rec, verdict = orchestrator_adoption(selection)
-        if not verdict.ok:
-            raise RuntimeError(f"orchestrator run: {module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
-    else:
-        orchestrator_preflight(selection)
-        unreconciled = orchestrator_unreconciled_stop()
-        if unreconciled:
-            raise RuntimeError(f"orchestrator run: {unreconciled}")
-        decision = orchestrator_resume_decision(selection)
-        if decision.action == "refuse":
-            raise RuntimeError(f"orchestrator run: {decision.reason}")
-        if selection.control == "happier":
-            orchestrator_happier_preflight()
-    def _term(_signum, _frame): raise SystemExit(1)
-    signal.signal(signal.SIGTERM, _term)
-    workdir = str(ROOT)
-    set_persona_identity(ROOT, "orchestrator")
-    acquire_orchestrator_lock(force)
-    rec_path = sessions_dir() / f"{name}.json"
-    try:
-        if adopt:
-            # Re-verified under the lock: the session may have changed meanwhile.
-            rec_path, rec, verdict = orchestrator_adoption(selection)
-            if not tmux_has_session(name, "tmux") or not verdict.ok:
-                raise RuntimeError("orchestrator run: the live session changed before adoption; "
-                                   "nothing was adopted or started. Run it again")
-            print(f"orchestrator: adopting the live session {name} ({selection})")
-            if rec.get("state") in SESSION_TERMINAL_STATES:
-                # The old segment's exit is final; the adopted run is a new
-                # usage segment, so restart downtime is never counted.
-                rec.update(usage_segment_id=str(uuid.uuid4()), usage_started_at=usage_now(),
-                           usage_boot_id=boot_id(), usage_monotonic_start_ms=monotonic_ms())
-                for key in ("usage_end_boot_id", "usage_monotonic_end_ms"):
-                    rec.pop(key, None)
-                if rec.get("usage_attribution"):
-                    rec["usage_attribution"] = [dict(rec["usage_attribution"][-1], at=rec["usage_started_at"])]
-            # A verified legacy record is migrated to the selection it was read as.
-            rec.setdefault("agent", selection.agent)
-            rec.setdefault("control", selection.control)
-            rec["ended_at"] = None; rec["exit_reason"] = None
-            transition(rec_path, rec, "running", adopted_at=now())
-            session_action(name, "wire_log", session_log_capture(log_path_of(rec_path)), check=False)
-        else:
-            session_reap()
-            print(f"orchestrator: {decision.reason}")
-            tier = orchestrator_selection_module().saved_tier(orchestrator_saved_state()[0])
-            session_launch("orchestrator", None, workdir, False, None,
-                           profile="orchestrator", prompt="orchestrator", agent=selection.agent,
-                           resume=decision.conversation_id if decision.action == "resume" else None,
-                           control=selection.control, tier=tier)
-        warning = tmux_sandboxed_warning()
-        if warning:
-            print(f"WARN: {warning}")
-        poll = float(scfg("orchestrator_poll_seconds", 5))
-        established = False
-        while tmux_has_session(name, "tmux"):
-            if not established:
-                established = _orchestrator_checkpoint_from(selection, rec_path)
-            time.sleep(poll)
-        _orchestrator_checkpoint_from(selection, rec_path)
-        if rec_path.exists():
-            rec = json.loads(rec_path.read_text())
-            if rec.get("state") in SESSION_ACTIVE_STATES:
-                transition(rec_path, rec, "stopped",
-                           exit_reason="orchestrator tmux session exited")
-        print("orchestrator: session exited")
-    finally:
-        release_orchestrator_lock()
-    sys.exit(1)
 def log_path_of(rec_path):
     return Path(rec_path).with_suffix(".log")
 def orchestrator_status_module():
@@ -14177,110 +14084,8 @@ def orchestrator_record_summary(rec):
     return _orchestrator_cli().orchestrator_record_summary(WORKTREE_HOST, rec)
 def orchestrator_status(as_json=False):
     return _orchestrator_cli().orchestrator_status(WORKTREE_HOST, as_json)
-def terminate_orchestrator_session(exit_reason="stopped by operator"):
-    """End the owned runtime within the grace period (an interrupt, then a kill),
-    keeping each selection's checkpoint: the conversation the record names is noted
-    first, so a later start resumes it. A session that outlives the kill is a
-    partial stop: it fails, and the record and the lock stay as evidence."""
-    name = orchestrator_session_name()
-    rec_path = orchestrator_sessions_dir() / f"{name}.json"
-    try:
-        rec = json.loads(rec_path.read_text()) if rec_path.exists() else None
-    except ValueError:
-        rec = None
-    if isinstance(rec, dict) and rec.get("role") == "orchestrator":
-        found = orchestrator_recovery_module().record_selection(rec, orchestrator_claude_verified(rec))
-        if found and rec.get("working_dir") == str(ORCHESTRATOR_HOME):
-            try:
-                orchestrator_note_checkpoint(found, rec)
-            except (OSError, ValueError, RuntimeError) as exc:
-                print(f"WARN: orchestrator checkpoint not updated: {exc}", file=sys.stderr)
-    substrate = session_backend("tmux")
-    ref = record_backend_ref(rec) if isinstance(rec, dict) else name
-    def terminate_local():
-        if not substrate.exists(ref):
-            return
-        substrate.send_keys(ref, "ctrl+c", check=False)
-        deadline = time.monotonic() + float(scfg("session_stop_grace_seconds", 10))
-        while time.monotonic() < deadline and substrate.exists(ref):
-            time.sleep(0.2)
-        if substrate.exists(ref):
-            print(f"orchestrator: {name} outlived the {scfg('session_stop_grace_seconds', 10)} s "
-                  f"grace period; killing it")
-            substrate.kill(ref)
-        if substrate.exists(ref):
-            raise RuntimeError(f"the orchestrator session {name} is still there after the kill: a "
-                               f"partial stop. Its record and lock were kept; end it yourself "
-                               f"(`tmux -L {scfg('session_tmux_socket', 'nogging')} kill-session -t "
-                               f"{name}`), then run `scripts/nogg orchestrator stop` again")
-    if (isinstance(rec, dict) and rec.get("role") == "orchestrator" and rec.get("control") == "happier"
-            and rec.get("working_dir") == str(ORCHESTRATOR_HOME)):
-        # Complete only on agreeing process and remote evidence (Decision 5).
-        happier_stop(rec, terminate_local)
-    else:
-        terminate_local()
-    if rec_path.exists():
-        rec = json.loads(rec_path.read_text())
-        if rec.get("state") in SESSION_ACTIVE_STATES:
-            transition(rec_path, rec, "stopped", exit_reason=exit_reason)
-    release_orchestrator_lock()
-def orchestrator_stop():
-    unit = orchestrator_unit()
-    _systemctl("stop", unit)
-    _systemctl("disable", unit)
-    terminate_orchestrator_session("stopped by operator")
-    print(f"orchestrator: stopped and disabled ({unit}); each selection's checkpoint is kept")
 def orchestrator_restart(supervisor_only=False, before_stop=None):
-    """`before_stop`, when given, runs after every check and right before the stop: a model
-    switch records its choice there, so a refusal leaves it unrecorded."""
-    if is_inside_orchestrator_session():
-        raise RuntimeError("refusing to restart orchestrator from within its own session "
-                           "(terminating the session would abort before restart completes); "
-                           "run 'scripts/nogg orchestrator restart' from an external shell")
-    unit = orchestrator_unit()
-    # The supervisor that comes back reads the canonical selection: refuse a state or
-    # selection it would refuse, before the working one is stopped.
-    selection = orchestrator_selection()
-    refusal = orchestrator_selection_module().launch_refusal(selection)
-    if refusal:
-        raise RuntimeError(f"orchestrator restart: {refusal}")
-    module = orchestrator_recovery_module()
-    name = orchestrator_session_name()
-    if supervisor_only:
-        # Only the supervisor restarts: the live runtime must be one it will adopt.
-        if tmux_has_session(name, "tmux"):
-            _rec_path, _rec, verdict = orchestrator_adoption(selection)
-            if not verdict.ok:
-                raise RuntimeError(f"orchestrator restart --supervisor-only: "
-                                   f"{module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
-        res = _systemctl("restart", unit)
-        if res.returncode:
-            raise RuntimeError(f"systemctl --user restart {unit} failed: "
-                               f"{res.stderr.strip() or res.stdout.strip()}")
-        print(f"orchestrator: restarted the supervisor ({unit}); it adopts the live session")
-        return
-    # A full restart relaunches the runtime: preflight it and decide its resume from
-    # the live record's checkpoint before anything stops.
-    orchestrator_preflight(selection)
-    rec_path = orchestrator_sessions_dir() / f"{name}.json"
-    if tmux_has_session(name, "tmux"):
-        _rec_path, rec, verdict = orchestrator_adoption(selection)
-        if not verdict.ok:
-            raise RuntimeError(f"orchestrator restart: {module.adoption_refusal(name, verdict, scfg('session_tmux_socket', 'nogging'))}")
-        _orchestrator_checkpoint_from(selection, rec_path)
-    decision = orchestrator_resume_decision(selection)
-    if decision.action == "refuse":
-        raise RuntimeError(f"orchestrator restart: {decision.reason}; the running orchestrator "
-                           f"was not stopped")
-    if before_stop:
-        before_stop(decision)
-    _systemctl("stop", unit)
-    terminate_orchestrator_session("restarted by operator")
-    res = _systemctl("start", unit)
-    if res.returncode:
-        raise RuntimeError(f"systemctl --user start {unit} failed: "
-                           f"{res.stderr.strip() or res.stdout.strip()}")
-    print(f"orchestrator: restarted ({unit})")
+    return _orchestrator_cli().orchestrator_restart(WORKTREE_HOST, supervisor_only, before_stop)
 # --- the orchestrator's model choice ---------------------------------------
 # console-chat-images-and-model-switch design Decision 2. The choices are `default` and
 # the tier rows `nogg models` resolves for the selected orchestrator agent; the choice
@@ -14293,12 +14098,7 @@ def orchestrator_model_set(choice, via="operator"):
 def orchestrator_model(as_json=False, choice=None):
     return _orchestrator_cli().orchestrator_model(WORKTREE_HOST, as_json, choice)
 def orchestrator_cmd(args):
-    if args.orchestrator_command == "run": orchestrator_run(args.force)
-    elif args.orchestrator_command == "model": orchestrator_model(args.json, args.set)
-    elif args.orchestrator_command == "start": orchestrator_start(args.agent, args.control)
-    elif args.orchestrator_command == "status": orchestrator_status(args.json)
-    elif args.orchestrator_command == "stop": orchestrator_stop()
-    elif args.orchestrator_command == "restart": orchestrator_restart(supervisor_only=args.supervisor_only)
+    return _orchestrator_cli().orchestrator_cmd(WORKTREE_HOST, args)
 def recover_base_branch():
     """The branch a run's LIMBO / commits-since-fork scan is measured against.
     `recover_base_branch` config key wins; otherwise the first protected branch
