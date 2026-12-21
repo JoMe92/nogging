@@ -1,4 +1,7 @@
 """Exercise the orchestrator delegates against their host-backed implementation."""
+from contextlib import redirect_stdout
+import io
+import json
 import importlib.machinery
 import importlib.util
 import os
@@ -37,11 +40,40 @@ class StatusTests(unittest.TestCase):
         selection = nogg.orchestrator_selection_module().LEGACY
         with mock.patch.object(nogg, 'tool_on_path', return_value=False), \
                 mock.patch.object(nogg, 'orchestrator_trust', return_value=sel.Trust('trusted', 'test')):
-            report = nogg.orchestrator_preflight_report(selection)
-            self.assertEqual(report, cli.orchestrator_preflight_report(nogg.WORKTREE_HOST, selection))
+            report = cli.orchestrator_preflight_report(nogg.WORKTREE_HOST, selection)
+            with self.assertRaisesRegex(RuntimeError, 'nothing was changed') as direct:
+                cli.orchestrator_preflight(nogg.WORKTREE_HOST, selection)
             self.assertTrue(report[1])
-            with self.assertRaisesRegex(RuntimeError, 'nothing was changed'):
+            with self.assertRaisesRegex(RuntimeError, 'nothing was changed') as delegated:
                 nogg.orchestrator_preflight(selection)
+            self.assertEqual(str(direct.exception), str(delegated.exception))
+
+    def test_one_status_document_per_supported_pair(self):
+        host = nogg.WORKTREE_HOST
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)), \
+                mock.patch.object(nogg, 'ORCHESTRATOR_LOCKS', Path(home)), \
+                mock.patch.object(nogg, 'orchestrator_live_session', return_value=None), \
+                mock.patch.object(nogg, '_systemctl') as ctl, \
+                mock.patch.object(nogg, '_linger_on', return_value=False), \
+                mock.patch.object(nogg, 'tool_on_path', return_value=True), \
+                mock.patch.object(nogg, 'codex_home', return_value=Path(home)), \
+                mock.patch.object(cli, '_happier_signed_in', return_value=False), \
+                mock.patch.object(nogg, 'orchestrator_trust', return_value=sel.Trust('trusted', 'test')):
+            ctl.return_value.stdout = 'inactive\n'
+            for agent, control in sel.SUPPORTED:
+                with self.subTest(agent=agent, control=control):
+                    state = sel.with_selection(None, sel.Selection(agent, control), 'now', 'operator')
+                    sel.write_state(nogg.orchestrator_state_path(), state)
+                    doc = cli.orchestrator_status_document(host)
+                    self.assertEqual(doc, nogg.orchestrator_status_document())
+                    self.assertEqual(doc['selection']['agent'], agent)
+                    self.assertEqual(doc['selection']['control'], control)
+                    self.assertEqual(doc['selection']['source'], 'saved')
+                    with redirect_stdout(io.StringIO()) as output:
+                        nogg.orchestrator_status(as_json=True)
+                    self.assertEqual(json.loads(output.getvalue()), doc)
+                    self.assertEqual(output.getvalue(), json.dumps(doc, indent=2, sort_keys=True) + '\n')
 
 
 class HappierTests(unittest.TestCase):
