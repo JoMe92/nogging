@@ -6,7 +6,7 @@
 
 ## 2. The retired dashboard refresher is gone
 
-- [ ] TASK-AKJ-002 [routine] [~190 loc: deleted dead code, below the range] `dashboard_cache.py` keeps only `SourceError`, `Absent` and `REASONS`; the unused refresher goes and a small test pins the rest. Output unchanged; see design Decision 2. Tests: small (kind, `Absent`, exported names); medium (insights and work-record suites untouched). Check: `dashboard_cache_test.py`, `console_api_insights_test.py`, `console_api_work_record_test.py`.
+- [x] TASK-AKJ-002 [routine] [~190 loc: deleted dead code, below the range] `dashboard_cache.py` keeps only `SourceError`, `Absent` and `REASONS`; the unused refresher goes and a small test pins the rest. Output unchanged; see design Decision 2. Tests: small (kind, `Absent`, exported names); medium (insights and work-record suites untouched). Check: `dashboard_cache_test.py`, `console_api_insights_test.py`, `console_api_work_record_test.py`.
 
 ## 3. The chat-send verb has a module of its own
 
