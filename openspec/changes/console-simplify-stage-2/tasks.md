@@ -10,7 +10,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   On the ticket page "Ablehnen" holds the required note and one button and posts one `ticket.reject` with the note and the one idempotency key of an unchanged note, with no browser confirmation; "Zurück an den Planer" and "Zurück an die Leads" keep their own confirmation, accepting keeps its one confirmation, and a reject whose post fails keeps the note.
   Tests: small (red-first: note then one `ticket.reject` post and no confirm call; empty note disables and posts nothing; the same note again reuses the key; the two send-backs still ask and post nothing before the answer; accept still asks).
   Check: `console/test/ticket-rework.test.js`, `console/test/ticket-review.test.js`, `console/test/web-actions.test.js`.
-- [ ] TASK-CS2-002 [routine] [~50 loc: PO-sized slice below the range] The release section has one action.
+- [x] TASK-CS2-002 [routine] [~50 loc: PO-sized slice below the range] The release section has one action.
   The release section of a ticket shows the release button, its plan-commit pin, scope and cost lines and no "Im Rückstand behalten" button, which only set a status line and wrote nothing.
   Tests: small (red-first: no keep control in the section; release still posts only after its confirmation with the pin; the status line of a withheld release is gone).
   Check: `console/test/ticket-release.test.js`, `console/test/ticket-view.test.js`.

@@ -30,8 +30,9 @@ globalThis.document = {
 
 const { releaseSection } = await import('../web/views/ticket.js');
 const { setBusy } = await import('../web/components.js');
-const { BACKLOG_TEXT, COMPARISON_LIMIT, missingPrerequisites, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer,
+const { COMPARISON_LIMIT, missingPrerequisites, planComparison, progressRows, readyUnheld, releaseConfirmation, releaseOffer,
   releaseProgress, scopeChoices } = await import('../web/ticket-release.js');
+const releaseMod = await import('../web/ticket-release.js');
 const { BODY_RULES, parseActionBody } = await import('../server/actions.js');
 const { applyChange, fromSnapshot } = await import('../web/live-state.js');
 const { releaseHandler, releaseMessage } = await import('../server/actions/release.js');
@@ -445,14 +446,17 @@ test('non-task Beads never enter a scope and an approved scope is preselected on
   assert.deepEqual(scopeChoices(missing).map((c) => c.selectable), [false]);
 });
 
-test('the release section offers the scope and a separate Keep in backlog choice', () => {
+test('the release section offers the scope and one action, with no Keep in backlog control', () => {
   const t = previewed([bead(1), bead(2, { status: 'closed', ready: false })]);
   const section = releaseSection(t, { selected: new Set(['TASK-BF-001']) });
   const boxes = [];
   walk(section, (n) => { if (n.tag === 'input' && n.attrs['data-scope-task']) boxes.push(n); });
   assert.deepEqual(boxes.map((n) => n.attrs['data-scope-task']), ['TASK-BF-001', 'TASK-BF-002']);
-  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Plan freigeben', 'Im Rückstand behalten']);
-  assert.match(BACKLOG_TEXT, /nichts wurde freigegeben und kein Lead gestartet/);
+  assert.deepEqual(buttons(section).map((n) => n.children[0].text), ['Plan freigeben']);
+  const keep = [];
+  walk(section, (n) => { if (n.attrs && 'data-keep' in n.attrs) keep.push(n); });
+  assert.equal(keep.length, 0, 'no keep control in the release section');
+  assert.equal(releaseMod.BACKLOG_TEXT, undefined, 'the status line of a withheld release is gone');
 });
 
 test('the action body takes the scope with its bounds', () => {

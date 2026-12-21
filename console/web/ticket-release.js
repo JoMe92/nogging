@@ -293,8 +293,6 @@ export function releaseConfirmation(ticket, board, routing, liveState = null, se
   };
 }
 
-/** What "Keep in backlog" says: nothing is written, released or started. */
-export const BACKLOG_TEXT = t('tkrel.backlog');
 
 /** The status line of a running or ended release action, from runAction's answer. */
 export function releaseProgress(action) {
