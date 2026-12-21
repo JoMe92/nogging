@@ -7,7 +7,7 @@
 
 ## 2. One Bead id rule for the CLI
 
-- [ ] TASK-AVG-003 [standard] [security] [~40 loc: below the range, security refactor] The five Python spellings of the Bead id rule share one `scripts/lib/bead_id.py`; refusal texts and the `..` refusal stay; see design Decision 2. Tests: small (accepted and refused ids, trailing newline); medium (bead suites untouched); large (packed install). Check: `bead_id_test.py`, `bead_writes_test.py`, `bead-writes.test.sh`, `bead-handoff.test.sh`, `package-manifest.test.sh`.
+- [x] TASK-AVG-003 [standard] [security] [~40 loc: below the range, security refactor] The five Python spellings of the Bead id rule share one `scripts/lib/bead_id.py`; refusal texts and the `..` refusal stay; see design Decision 2. Tests: small (accepted and refused ids, trailing newline); medium (bead suites untouched); large (packed install). Check: `bead_id_test.py`, `bead_writes_test.py`, `bead-writes.test.sh`, `bead-handoff.test.sh`, `package-manifest.test.sh`.
 
 ## 3. The discoveries verbs have a module of their own
 
