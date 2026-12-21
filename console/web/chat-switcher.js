@@ -1,7 +1,7 @@
-// The Chat switcher (TASK-CCU-003; console-chat-first-stage-3 Decision 5, TASK-CFT-003): the
-// conversation title opens a sheet that lists the recorded Orchestrator, Planning and Lead
-// conversations grouped by role (Orchestrator, Planer, Leads, Meine Planer-Chats on an enrolled
-// device, Beendet). It reads the session list once, and the owner's drafts only when the sheet first
+// The Chat switcher (TASK-CCU-003, TASK-CFT-003; TASK-SNC-007, console-simple-new-chat Decision 5): the
+// conversation title opens a sheet: a "Neuer Chat" row, one flat list of the conversations that have
+// not ended (pending starts, the orchestrator, the rest by newest start; no role headings), one
+// collapsed "Beendet (n)" line that expands in place, then the owner's drafts on an enrolled device. It reads the session list once, and the owner's drafts only when the sheet first
 // opens. Choosing an entry changes only the route (`#/chat/<name>` or `#/planner/<id>`); the Chat view
 // then performs its existing authenticated, bounded transcript read. Nothing here starts, resumes,
 // sends to or controls a session. Every name and title goes in as text, never as markup.
@@ -9,7 +9,7 @@ import { el, clear } from './dom.js';
 import { agentName, chatChoices, chatHref } from './chat.js';
 import { message } from './messages.js';
 import { cleanHidden } from './hidden-chars.js';
-import { pendingEntries, tabChatStarts } from './chat-starts.js';
+import { pendingEntries, startedTitle, tabChatStarts, TITLE_MAX } from './chat-starts.js';
 
 /** TASK-SNC-005: a pending start's row text, "<first line> · wird gestartet" or "· nicht gestartet". */
 export function pendingLabel(entry) {
@@ -24,8 +24,10 @@ export function roleLabel(role) {
   return ROLE_KEYS[role] ? message(ROLE_KEYS[role]) : message('chat.roleOther');
 }
 
+/** TASK-SNC-007: a row reads "<title> · <role> · <agent>"; the title defaults to the session name. */
 export function choiceLabel(choice, unread = false) {
-  const text = roleLabel(choice.role) + ' · ' + agentName(choice.agent) + ' · ' + choice.name;
+  const title = cleanHidden(String(choice.title || choice.name || ''), { replace: ' ' });
+  const text = title + ' · ' + roleLabel(choice.role) + ' · ' + agentName(choice.agent);
   const named = choice.ended ? text + ' ' + message('chat.ended') : text;
   // TASK-CX3-004: a conversation with agent messages this device has not read.
   return unread ? named + ' ' + message('chat.unreadMark') : named;
@@ -33,27 +35,58 @@ export function choiceLabel(choice, unread = false) {
 
 const draftTitle = (draft) => cleanHidden(String(draft?.title || draft?.id || ''), { replace: ' ' }).slice(0, 120);
 
+/** The session facts the title falls back to, by name: `{bead, planning, started}` from the raw list. */
+export function sessionFacts(groups) {
+  const facts = new Map();
+  for (const list of Object.values(groups ?? {})) {
+    if (!Array.isArray(list)) continue;
+    for (const s of list) {
+      if (typeof s?.name !== 'string' || facts.has(s.name)) continue;
+      const text = (v) => (typeof v === 'string' ? v : '');
+      facts.set(s.name, { bead: text(s.bead_id), planning: text(s.planning_id), started: Date.parse(s.started_at ?? '') || 0 });
+    }
+  }
+  return facts;
+}
+
+const tabTitles = (name) => {
+  try { return startedTitle(globalThis.window?.sessionStorage ?? globalThis.sessionStorage ?? null, name); } catch { return ''; }
+};
+
+/** TASK-SNC-007: the title of a conversation: the first line of a start from this tab, else the Bead, planning id or name. */
+export function chatTitle(name, facts = new Map(), titles = tabTitles) {
+  const own = String(titles(name) ?? '');
+  const fact = facts.get(name) ?? {};
+  return [...(own || fact.bead || fact.planning || name || '')].slice(0, own ? TITLE_MAX : Infinity).join('');
+}
+
 /**
- * The sheet's groups: `[{key, title, entries: [{href, label, name?, current}]}]`, empty groups left
- * out. `drafts` is the owner's draft list, or null on a device that is not enrolled (no group then).
- * A conversation opened by a direct link that the list does not name leads, as the current entry.
+ * The sheet's groups: `[{key, title, entries: [{href, label, name?, current, pending?}]}]`, empty
+ * groups left out: `chats` (one flat list, no heading), `ended` ("Beendet (n)", collapsed by the
+ * view), `drafts` (the owner's drafts, or none when `drafts` is null on a device not enrolled).
+ * A conversation opened by a direct link that the list does not name leads the running list.
  */
-export function switcherGroups(choices, { current = '', drafts = null, identity = null, isUnread = () => false, pending = [] } = {}) {
+export function switcherGroups(choices, { current = '', drafts = null, identity = null, isUnread = () => false, pending = [],
+  facts = new Map(), titles = tabTitles } = {}) {
   const entry = (choice) => ({ name: choice.name, href: chatHref(choice.name), current: choice.name === current,
-    label: choiceLabel(choice, isUnread(choice.name) === true) });
+    label: choiceLabel({ ...choice, title: chatTitle(choice.name, facts, titles) }, isUnread(choice.name) === true) });
   // TASK-SNC-005: this tab's pending starts lead, until the listed session replaces each one.
   const listed = new Set(choices.map((choice) => choice.name));
-  const groups = [{ key: 'pending', title: message('chat.switcher.pending'), entries: pending
-    .filter((p) => !(p.session && listed.has(p.session)))
-    .map((p) => ({ key: p.key, pending: true, href: p.session ? chatHref(p.session) : '', current: false, label: pendingLabel(p) })) }];
-  if (current && !choices.some((choice) => choice.name === current)) {
-    groups.push({ key: 'current', title: message('chat.switcher.current'),
-      entries: [entry({ name: current, role: identity?.role, agent: identity?.agent, ended: false })] });
+  const chats = pending.filter((p) => !(p.session && listed.has(p.session)))
+    .map((p) => ({ key: p.key, pending: true, href: p.session ? chatHref(p.session) : '', current: false, label: pendingLabel(p) }));
+  if (current && !listed.has(current)) {
+    chats.push(entry({ name: current, role: identity?.role, agent: identity?.agent, ended: false }));
   }
-  const running = (role) => choices.filter((choice) => !choice.ended && choice.role === role).map(entry);
-  groups.push({ key: 'orchestrator', title: message('chat.switcher.orchestrator'), entries: running('orchestrator') });
-  groups.push({ key: 'planning', title: message('chat.switcher.planning'), entries: running('planning') });
-  groups.push({ key: 'lead', title: message('chat.switcher.lead'), entries: running('lead') });
+  const started = (choice) => facts.get(choice.name)?.started ?? 0;
+  const running = choices.filter((choice) => !choice.ended)
+    .map((choice, index) => ({ choice, index }))
+    .sort((a, b) => Number(b.choice.role === 'orchestrator') - Number(a.choice.role === 'orchestrator')
+      || started(b.choice) - started(a.choice) || a.index - b.index)
+    .map(({ choice }) => entry(choice));
+  chats.push(...running);
+  const ended = choices.filter((choice) => choice.ended).map(entry);
+  const groups = [{ key: 'chats', title: '', entries: chats },
+    { key: 'ended', title: message('chat.endedCount', { count: ended.length }), entries: ended }];
   if (Array.isArray(drafts)) {
     const own = drafts.filter((draft) => typeof draft?.id === 'string' && draft.id && !draft.archived)
       .sort((a, b) => String(b.updated_at ?? '').localeCompare(String(a.updated_at ?? '')))
@@ -61,7 +94,6 @@ export function switcherGroups(choices, { current = '', drafts = null, identity 
       .map((draft) => ({ href: '#/planner/' + encodeURIComponent(draft.id), label: draftTitle(draft), current: false }));
     groups.push({ key: 'drafts', title: message('chat.switcher.drafts'), entries: own });
   }
-  groups.push({ key: 'ended', title: message('chat.endedGroup'), entries: choices.filter((choice) => choice.ended).map(entry) });
   return groups.filter((group) => group.entries.length > 0);
 }
 
@@ -88,8 +120,10 @@ export function switcherSessions(shared, fresh) {
   };
 }
 
-export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, pending = tabChatStarts(), focus = (node) => node?.focus?.(), now = () => Date.now() }) {
+export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, onNew = null, titles = tabTitles, pending = tabChatStarts(), focus = (node) => node?.focus?.(), now = () => Date.now() }) {
   let choices = [];
+  let facts = new Map();
+  let endedOpen = false;
   let readAt = -Infinity;
   let failed = false;
   let reading = null;
@@ -104,7 +138,7 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
       el('div', { class: 'chat-switcher-head' }, el('h2', { id: 'chat-switcher-title' }, message('chat.switcherLabel')), close),
       list));
   const isOpen = () => !node.hasAttribute('hidden');
-  const groups = () => switcherGroups(choices, { current, drafts: ownDrafts, identity, isUnread: (name) => unread?.isUnread(name) === true,
+  const groups = () => switcherGroups(choices, { current, drafts: ownDrafts, identity, facts, titles, isUnread: (name) => unread?.isUnread(name) === true,
     pending: pendingEntries(pending, choices.map((choice) => choice.name)) });
 
   function hide() {
@@ -126,12 +160,26 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
         el('span', {}, message('chat.switcher.failed')),
         el('button', { type: 'button', class: 'ds-btn ds-btn-quiet chat-switcher-retry', on: { click: () => read() } }, message('chat.switcher.retry'))));
     }
+    // TASK-SNC-007: the "Neuer Chat" row opens the sheet that starts a conversation.
+    if (typeof onNew === 'function') {
+      list.appendChild(el('button', { type: 'button', class: 'chat-switcher-entry chat-switcher-new',
+        on: { click: () => { const from = opener; hide(); onNew(from); } } }, message('capture.open')));
+    }
+    const rows = (entries) => el('ul', { class: 'chat-switcher-entries' }, entries.map((entry) => el('li', {},
+      el('button', { type: 'button', class: 'chat-switcher-entry', 'data-href': entry.href,
+        ...(entry.current ? { 'aria-current': 'true' } : {}), on: { click: () => choose(entry.href) } }, entry.label))));
     for (const group of groups()) {
-      list.appendChild(el('section', { class: 'chat-switcher-group', 'data-group': group.key },
-        el('h3', { class: 'chat-switcher-group-title' }, group.title),
-        el('ul', { class: 'chat-switcher-entries' }, group.entries.map((entry) => el('li', {},
-          el('button', { type: 'button', class: 'chat-switcher-entry', 'data-href': entry.href,
-            ...(entry.current ? { 'aria-current': 'true' } : {}), on: { click: () => choose(entry.href) } }, entry.label))))));
+      const section = el('section', { class: 'chat-switcher-group', 'data-group': group.key });
+      if (group.key === 'ended') {
+        // One collapsed line that expands in place.
+        section.appendChild(el('button', { type: 'button', class: 'chat-switcher-ended-toggle', 'aria-expanded': String(endedOpen),
+          on: { click: () => { endedOpen = !endedOpen; paint(); } } }, group.title));
+        if (endedOpen) section.appendChild(rows(group.entries));
+      } else {
+        if (group.title) section.appendChild(el('h3', { class: 'chat-switcher-group-title' }, group.title));
+        section.appendChild(rows(group.entries));
+      }
+      list.appendChild(section);
     }
   }
 
@@ -146,6 +194,7 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
     reading = Promise.resolve().then(sessions).then((data) => {
       if (!data) throw new Error('no session list');
       choices = chatChoices(data.groups);
+      facts = sessionFacts(data.groups);
       pending?.seen?.(choices.map((choice) => choice.name));
       failed = false;
       readAt = now();
