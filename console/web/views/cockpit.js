@@ -127,7 +127,7 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
         chip({ kind: 'status', value: row.level === 'act' ? 'blocked' : 'in_progress', text: row.label }),
         title),
       el('ul', { class: 'waiting-actions' }, ...row.actions.map((action) => el('li', null,
-        action.href ? el('a', { href: action.href }, action.text) : action.text,
+        action.href && action.href !== row.href ? el('a', { href: action.href }, action.text) : action.text,
         action.detail ? el('span', { class: 'cockpit-detail' }, ` ${action.detail}`) : null,
         ' · ', action.since ? time(action.since, { nowMs, text: action.ageText }) : action.ageText))),
       ...(view.cardsFor?.(row) ?? []),
@@ -184,9 +184,9 @@ export function waitingDetail(row, { nowMs, report, answerFor, evidence }) {
     if (action.kind === 'ticket-review') {
       const id = action.key.slice('ticket-review:'.length);
       const read = evidence(id);
-      const link = el('p', null, el('a', { class: 'ds-btn ds-btn-primary', href: `#/ticket/${encodeURIComponent(id)}` }, message('waiting.ticketActions')));
-      if (read.state === 'ok') return el('section', { class: 'waiting-evidence', 'aria-label': message('waiting.evidence') }, link, evidenceCard(read.ticket, read.evidence, null, false));
-      return el('section', { class: 'waiting-evidence' }, link,
+      // TASK-CS2-006 (D6): the row's title is the one link to the ticket.
+      if (read.state === 'ok') return el('section', { class: 'waiting-evidence', 'aria-label': message('waiting.evidence') }, evidenceCard(read.ticket, read.evidence, null, false, { linked: false }));
+      return el('section', { class: 'waiting-evidence' },
         el('p', { class: 'detail-none' }, message(read.state === 'failed' ? 'waiting.evidenceFailed' : 'waiting.evidenceLoading')));
     }
     const at = action.key.indexOf(':');

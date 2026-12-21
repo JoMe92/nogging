@@ -338,6 +338,11 @@ test('Wartet shows no In development, Next or Results section and its count equa
     const sources = ['/api/v1/attention', '/api/v1/delivery', '/api/v1/health', '/api/v1/pi-search', '/api/v1/planner/owner/waiting', '/api/v1/tickets'];
     assert.deepEqual(sources, [...new Set(calls)].sort(), 'one read per source');
     assert.equal(calls.length, sources.length, 'one read each, shared by every section');
+    // TASK-CS2-006: the row's title is its one way into the ticket, shown once the row is open.
+    const head = findAll(container.children, (n) => hasClass(n, 'waiting-title') && textOf(n) === 'SPEC-cd34')[0];
+    assert.ok(head, 'the decision row is listed');
+    for (const listener of head.listeners.click ?? []) listener({ target: head });
+    for (let tick = 0; tick < 3; tick += 1) await new Promise((resolve) => setImmediate(resolve));
     const decision = findAll(container.children, (n) => n.tag === 'a').map((a) => a.getAttribute('href')).find((href) => href === '#/ticket/SPEC-cd34');
     assert.equal(parseRoute(decision).view, 'ticket', 'a decision opens its ticket');
     assert.deepEqual(parseRoute(decision).params, { id: 'SPEC-cd34' });
@@ -537,6 +542,28 @@ test('repeated attention records, a review-stage ticket and a worker question ma
   assert.equal(rows.find((row) => row.key === 'bead:SPEC-t').label, 'Prüfung');
   assert.ok(rows.every((row) => !/[\x00-\x1f]/.test(row.revision)), 'a revision the host may store has no control character');
   assert.equal(waitingCount({ items }, null, new Map(), NOW, board), 4, 'the count equals the rows');
+});
+
+test('TASK-CS2-006: an expanded review row links its ticket once, from its title', async () => {
+  const { waitingNodes, waitingDetail, questionCards } = await import('../web/views/cockpit.js');
+  const { createReviewSlots } = await import('../web/review-card.js');
+  const { reviewEvidence } = await import('../web/workspace-review.js');
+  const items = [owner({ kind: 'result-awaits-review', group: 'review', ref: 'SPEC-r', instance: null, affected: [{ label: 'SPEC-r', href: '#/ticket/SPEC-r' }],
+    target: { kind: 'console', href: '#/ticket/SPEC-r' } })];
+  const board = { tickets: [reviewTicket('SPEC-r')] };
+  const reviews = createReviewSlots({ run: async () => ({ state: 'done' }), randomUUID: () => 'k' });
+  for (const results of [undefined, { beads: [{ bead_id: 'SPEC-b1', checks: { technical: { stages: [] } } }] }]) {
+    const shown = reviewTicket('SPEC-r', results ? { results } : {});
+    const read = { state: 'ok', ticket: shown, evidence: reviewEvidence(shown) };
+    const view = { expanded: new Set(['bead:SPEC-r']), tickets: state(board),
+      cardsFor: (row) => questionCards(row, () => null, null, (id) => reviews.nodeFor(id, read)),
+      detailFor: (row) => waitingDetail(row, { nowMs: NOW, report: () => null, evidence: () => read }) };
+    const [row] = findAll(waitingNodes(state({ items }), null, createDismissals({ storage: memoryStorage() }), NOW, view), (node) => hasClass(node, 'waiting-row'));
+    const links = findAll(row, (node) => node.tag === 'a' && node.getAttribute('href') === '#/ticket/SPEC-r');
+    assert.equal(links.length, 1, 'one link to the ticket');
+    assert.equal(find(row, (node) => hasClass(node, 'review-open')), null, 'no second way in');
+    assert.equal(textOf(links[0]), 'SPEC-r', 'from its title');
+  }
 });
 
 test('a dismissal hides a row until its source revision changes and a deferral until its time', () => {
