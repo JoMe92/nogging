@@ -63,7 +63,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
   On the review card "Zurückgeben" shows its required note inline with one button and no native confirmation follows; accepting keeps its one confirmation that says it signs nothing.
   Tests: small (red-first: note then one `ticket.reject` post, no confirm call; empty note disables; accept still asks its confirmation and posts `ticket.accept` only after it).
   Check: `console/test/ticket-review.test.js`, `console/test/workspace-review.test.js`.
-- [ ] TASK-SNC-011 [standard] [security] [~90 loc: PO-sized slice below the range] Dropping a Board card is one inline step.
+- [x] TASK-SNC-011 [standard] [security] [~90 loc: PO-sized slice below the range] Dropping a Board card is one inline step.
   Drop on a Board card is one inline step, a required reason field and one button, replacing the prompt and the confirmation; the reason is still written with the move to closed.
   Tests: small (red-first: reason then one `ticket.move` to closed, no prompt or confirm call; empty reason disables and posts nothing).
   Check: `console/test/ticket-board.test.js`, `console/test/ds-board-ticket.test.js`.
