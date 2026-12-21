@@ -239,7 +239,7 @@ of the conversation switcher and of the chat landing's list, named by the first 
 marked *wird gestartet* (*nicht gestartet* after a refusal); only this tab's starts are shown. When the
 session list names the session the start returned, that session replaces the entry.
 
-**The starting conversation** (TASK-SNC-006). Senden also opens the start's own address
+**The starting conversation.** Senden also opens the start's own address
 `#/chat/start/<key>` at once: the ordinary chat layout with the owner's text as a sent bubble *Wird
 gesendet*, the status *Der Chat wird gestartet* and an inactive composer. When the start returns a
 session the address is replaced (Back skips the starting view) by the conversation `#/chat/<name>`,
