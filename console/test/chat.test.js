@@ -5343,3 +5343,62 @@ test('TASK-HS6-009: three grouped unread agent rows each carry the named unread 
     assert.ok(marks[0].getAttribute('aria-label'), 'the mark has an accessible name');
   }
 });
+
+// TASK-SNC-005 (console-simple-new-chat Decision 4): a pending start is the first entry of the list at once.
+const snc5Store = () => {
+  const map = new Map();
+  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+};
+function snc5Starts(store = snc5Store()) {
+  const box = { release: null, runs: 0 };
+  let n = 0;
+  return { box, make: async () => {
+    const { createChatStarts } = await import('../web/chat-starts.js');
+    box.starts = createChatStarts({ storage: () => store, randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
+      run: () => { box.runs += 1; return new Promise((r) => { box.release = r; }); } });
+    return box;
+  } };
+}
+
+test('TASK-SNC-005: a pending start is the first entry at once, marked "wird gestartet"', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const box = await snc5Starts().make();
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: () => {}, pending: box.starts });
+  await switcher.ready;
+  const started = box.starts.submit({ agent: 'claude', tier: 'standard', text: 'Wie bauen wir den Export?\nmit CSV' });
+  const entries = sheetEntries(switcher.node);
+  assert.equal(Object.keys(entries)[0], 'pending', 'the new chat leads, before the start returns');
+  assert.deepEqual(entries.pending, [['', 'Wie bauen wir den Export? · wird gestartet']]);
+  box.release({ state: 'refused', code: 'cap_reached' });
+  await started;
+  assert.deepEqual(sheetEntries(switcher.node).pending, [['', 'Wie bauen wir den Export? · nicht gestartet']], 'the refusal mark');
+});
+
+test('TASK-SNC-005: the listed session replaces the pending entry, matched by the returned name', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const box = await snc5Starts().make();
+  let groups = { orchestrator: [], execution: [] };
+  const switcher = createChatSwitcher({ current: 'x', sessions: async () => ({ groups }), navigate: () => {}, pending: box.starts });
+  await switcher.ready;
+  const started = box.starts.submit({ agent: 'pi', tier: 'standard', text: 'Ein Thema' });
+  box.release({ state: 'done', result: { session: 'plan-a' } });
+  await started;
+  assert.deepEqual(sheetEntries(switcher.node).pending, [['#/chat/plan-a', 'Ein Thema · wird gestartet']], 'started, not listed yet');
+  groups = ccuGroups;
+  await switcher.retry();
+  const entries = sheetEntries(switcher.node);
+  assert.equal(entries.pending, undefined, 'the pending entry is gone');
+  assert.deepEqual(Object.values(entries).flat().filter(([href]) => href === '#/chat/plan-a').length, 1, 'one entry shows it');
+  assert.deepEqual(box.starts.list(), [], 'the start is done once listed');
+});
+
+test('TASK-SNC-005: a start of another tab is not shown', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const one = await snc5Starts().make();
+  const other = await snc5Starts().make();
+  one.starts.submit({ agent: 'claude', tier: 'standard', text: 'Nur hier' });
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: () => {}, pending: other.starts });
+  await switcher.ready;
+  assert.equal(sheetEntries(switcher.node).pending, undefined);
+  assert.doesNotMatch(textOf(switcher.node), /Nur hier/);
+});

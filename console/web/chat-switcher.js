@@ -9,6 +9,12 @@ import { el, clear } from './dom.js';
 import { agentName, chatChoices, chatHref } from './chat.js';
 import { message } from './messages.js';
 import { cleanHidden } from './hidden-chars.js';
+import { pendingEntries, tabChatStarts } from './chat-starts.js';
+
+/** TASK-SNC-005: a pending start's row text, "<first line> · wird gestartet" or "· nicht gestartet". */
+export function pendingLabel(entry) {
+  return cleanHidden(String(entry.title ?? ''), { replace: ' ' }) + ' · ' + message(entry.failed ? 'chat.pendingFailed' : 'chat.pendingStarting');
+}
 
 const ROLE_KEYS = { orchestrator: 'chat.roleOrchestrator', planning: 'chat.rolePlanning', lead: 'chat.roleLead' };
 /** At most this many of the owner's drafts are listed, newest first. */
@@ -32,10 +38,14 @@ const draftTitle = (draft) => cleanHidden(String(draft?.title || draft?.id || ''
  * out. `drafts` is the owner's draft list, or null on a device that is not enrolled (no group then).
  * A conversation opened by a direct link that the list does not name leads, as the current entry.
  */
-export function switcherGroups(choices, { current = '', drafts = null, identity = null, isUnread = () => false } = {}) {
+export function switcherGroups(choices, { current = '', drafts = null, identity = null, isUnread = () => false, pending = [] } = {}) {
   const entry = (choice) => ({ name: choice.name, href: chatHref(choice.name), current: choice.name === current,
     label: choiceLabel(choice, isUnread(choice.name) === true) });
-  const groups = [];
+  // TASK-SNC-005: this tab's pending starts lead, until the listed session replaces each one.
+  const listed = new Set(choices.map((choice) => choice.name));
+  const groups = [{ key: 'pending', title: message('chat.switcher.pending'), entries: pending
+    .filter((p) => !(p.session && listed.has(p.session)))
+    .map((p) => ({ key: p.key, pending: true, href: p.session ? chatHref(p.session) : '', current: false, label: pendingLabel(p) })) }];
   if (current && !choices.some((choice) => choice.name === current)) {
     groups.push({ key: 'current', title: message('chat.switcher.current'),
       entries: [entry({ name: current, role: identity?.role, agent: identity?.agent, ended: false })] });
@@ -78,7 +88,7 @@ export function switcherSessions(shared, fresh) {
   };
 }
 
-export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, focus = (node) => node?.focus?.(), now = () => Date.now() }) {
+export function createChatSwitcher({ current, sessions, navigate, unread = null, drafts = null, pending = tabChatStarts(), focus = (node) => node?.focus?.(), now = () => Date.now() }) {
   let choices = [];
   let readAt = -Infinity;
   let failed = false;
@@ -94,7 +104,8 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
       el('div', { class: 'chat-switcher-head' }, el('h2', { id: 'chat-switcher-title' }, message('chat.switcherLabel')), close),
       list));
   const isOpen = () => !node.hasAttribute('hidden');
-  const groups = () => switcherGroups(choices, { current, drafts: ownDrafts, identity, isUnread: (name) => unread?.isUnread(name) === true });
+  const groups = () => switcherGroups(choices, { current, drafts: ownDrafts, identity, isUnread: (name) => unread?.isUnread(name) === true,
+    pending: pendingEntries(pending, choices.map((choice) => choice.name)) });
 
   function hide() {
     if (!isOpen()) return;
@@ -104,7 +115,7 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
 
   function choose(href) {
     hide();
-    if (href !== chatHref(current)) navigate(href);
+    if (href && href !== chatHref(current)) navigate(href);
   }
 
   function paint() {
@@ -135,6 +146,7 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
     reading = Promise.resolve().then(sessions).then((data) => {
       if (!data) throw new Error('no session list');
       choices = chatChoices(data.groups);
+      pending?.seen?.(choices.map((choice) => choice.name));
       failed = false;
       readAt = now();
     }).catch(() => { failed = true; }).then(() => { reading = null; paint(); });
@@ -143,9 +155,10 @@ export function createChatSwitcher({ current, sessions, navigate, unread = null,
   const ready = read();
   paint();
   const stopUnread = unread?.subscribe(paint) ?? (() => {});
+  const stopPending = pending?.subscribe?.(paint) ?? (() => {});
   return {
     node, close, ready,
-    stop: stopUnread,
+    stop: () => { stopUnread(); stopPending(); },
     get open() { return isOpen(); },
     get choices() { return [...choices]; },
     get groups() { return groups(); },
