@@ -11,7 +11,7 @@ import { registerView } from '../router.js';
 import { message, statusMessage } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
-  button, card, card as cardBox, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
+  button, card, card as cardBox, chip, emptyState, readFailedState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
   statusRow, submenu as submenuNav, tab, table as dsTable, toolbar,
 } from '../components.js';
 import { modelAvailability } from '../activity-model.js';
@@ -271,11 +271,10 @@ export function capabilitiesSection(capabilities) {
 /** The nodes of one sub-page for one answer of /api/v1/routing (and, for Defaults, of the board). */
 export function settingsNodes(page, answer, nowMs, board = null, onRetry = null) {
   if (answer.error && !answer.data) {
-    return [errorState({
+    return [readFailedState({
       title: message('settings.unavailable'),
       text: `${answer.error.message}. ${message('settings.tryAgain')}`,
-      hint: 'nogg api routing',
-      action: onRetry ? { onClick: onRetry } : undefined,
+      hint: 'nogg api routing', loggedOut: answer.error.code === 'login', onRetry,
     })];
   }
   const age = formatAge(answer.fetched_at, nowMs);

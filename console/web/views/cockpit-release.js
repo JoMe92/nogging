@@ -4,7 +4,7 @@
 // cutting a release stays with the operator or the Orchestration Agent (docs/releasing.md). Every
 // string from an answer goes in as text (dom.js).
 import { el } from '../dom.js';
-import { chip, emptyState, errorState, loadingState, notice, panel, table } from '../components.js';
+import { chip, emptyState, readFailedState, loadingState, notice, panel, table } from '../components.js';
 import { ACCEPTANCE_WORDS, acceptanceRows, changelogLines, checks, summaryText } from '../release-model.js';
 import { formatAge } from '../format.js';
 import { message, relativeAgeText } from '../messages.js';
@@ -14,10 +14,10 @@ export function releaseNodes(state, nowMs) {
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('release.loading'), hint: 'nogg api release' })];
-    return [errorState({
+    return [readFailedState({
       title: message('release.unavailableTitle'),
       text: `${state.failure ?? message('release.readFailure')}. ${message('release.retry')}`,
-      hint: 'nogg api release',
+      hint: 'nogg api release', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const data = reply.data;

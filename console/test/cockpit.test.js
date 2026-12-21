@@ -753,3 +753,30 @@ test('card=newest opens and scrolls to the newest visible card; other card value
   const marked = nodes.flatMap((node) => findAll(node, (n) => n.attrs?.['aria-current'] === 'true'));
   assert.deepEqual(marked.map((n) => n.attrs['data-key']), ['bead:SPEC-e'], 'only the newest card is marked current');
 });
+
+test('A 401 on Wartet, Verbrauch, Lieferung and Zustand gives the login link and no retry promise (TASK-CS2-014)', async () => {
+  const { waitingNodes, usageNodes, deliveryNodes, healthNodes } = await import('../web/views/cockpit.js');
+  const { createDismissals } = await import('../web/waiting-dismiss.js');
+  const store = createDismissals({ storage: memoryStorage() });
+  const failed = (extra) => ({ reply: null, failure: 'HTTP 401', loaded: true, ...extra });
+  const pages = {
+    wartet: (state) => waitingNodes(state, null, store, NOW),
+    verbrauch: (state) => usageNodes(state, NOW),
+    lieferung: (state) => deliveryNodes(state, NOW),
+    zustand: (state) => healthNodes(state, NOW),
+  };
+  for (const [name, nodes] of Object.entries(pages)) {
+    const [login] = nodes(failed({ loggedOut: true, retry: () => {} }));
+    assert.equal(textOf(find(login, (n) => n.tag === 'a')), 'Zur Anmeldung', name);
+    assert.equal(find(login, (n) => n.tag === 'button'), null, name);
+    assert.doesNotMatch(textOf(login), /versucht es|erneut/i, `${name}: no retry promise`);
+    let retried = 0;
+    const [other] = nodes(failed({ failure: 'HTTP 500', loggedOut: false, retry: () => { retried += 1; } }));
+    const button = find(other, (n) => n.tag === 'button');
+    assert.equal(textOf(button), 'Erneut versuchen', name);
+    button.listeners.click.forEach((fn) => fn());
+    assert.equal(retried, 1, name);
+    const outside = other.children.filter((n) => n?.tag !== 'details');
+    assert.doesNotMatch(outside.map(textOf).join(' '), /nogg/, `${name}: no command outside the detail`);
+  }
+});
