@@ -8,7 +8,7 @@
 import { registerView } from '../router.js';
 import { el, clear } from '../dom.js';
 import {
-  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, select, statusRow, table, time,
+  button, chip, emptyState, errorState, loadingState, notice, pageHeading, panel, statusRow, table, time,
 } from '../components.js';
 import { attentionFeed, deliveryFeed, healthFeed, ticketsFeed } from '../attention-feed.js';
 import {
@@ -20,7 +20,7 @@ import { formatAge } from '../format.js';
 import { healthLines, healthSummary } from '../health-model.js';
 import { expandedKey, visibleRows, waitingRows } from '../waiting-model.js';
 import { dismissals } from '../waiting-dismiss.js';
-import { DEFER_CHOICES, buildInbox, emptyStore } from '../workspace-inbox.js';
+import { buildInbox, emptyStore } from '../workspace-inbox.js';
 import { reportFacts } from './inbox.js';
 import { evidenceCard } from './reviews.js';
 import { reviewEvidence } from '../workspace-review.js';
@@ -70,6 +70,9 @@ export function needsYouNodes(state, nowMs) {
   ].filter(Boolean);
 }
 
+/** How long one Später hides a Wartet row: one day (TASK-SNC-009). */
+export const LATER_MS = 86_400_000;
+
 /**
  * "Wartet auf dich" (TASK-CMF-002, TASK-CAX-001): the one list of the owner's current decisions,
  * results to review and failures, one row per Bead or ticket, each with its distinct actions, a
@@ -109,26 +112,26 @@ export function waitingNodes(state, delivery, store, nowMs, view = {}) {
   const rowNode = (row) => {
     const dismiss = button({ label: message('waiting.done'), variant: 'secondary', class: 'waiting-done', 'aria-label': message('waiting.dismissLabel', { title: row.title }) });
     dismiss.addEventListener('click', () => store.dismiss(row));
-    const picker = select({ options: DEFER_CHOICES.map((choice) => ({ value: choice.id, label: choice.label })), 'aria-label': message('waiting.deferFor', { title: row.title }) });
+    // TASK-SNC-009: one Später defers for one day, with no duration to choose.
     const later = button({ label: message('waiting.later'), variant: 'quiet', class: 'waiting-later' });
-    later.addEventListener('click', () => {
-      const choice = DEFER_CHOICES.find((entry) => entry.id === picker.value) ?? DEFER_CHOICES[0];
-      store.dismiss(row, new Date(nowMs + choice.ms).toISOString());
-    });
+    later.addEventListener('click', () => store.dismiss(row, new Date(nowMs + LATER_MS).toISOString()));
+    // The title opens the details; there is no separate Details control.
     const open = Boolean(view.expanded?.has(row.key));
-    const details = el('details', { class: 'waiting-detail', open },
-      el('summary', null, message('waiting.details')), open ? view.detailFor?.(row) ?? null : null);
-    details.addEventListener('toggle', () => view.onToggle?.(row.key, details.open));
+    const title = el('button', { type: 'button', class: 'waiting-title', 'aria-expanded': open ? 'true' : 'false' }, row.title);
+    title.addEventListener('click', () => view.onToggle?.(row.key, !open));
+    const details = open
+      ? el('div', { class: 'waiting-detail' }, row.href ? el('a', { href: row.href }, row.title) : null, view.detailFor?.(row) ?? null)
+      : null;
     return el('li', { class: 'waiting-row', 'data-key': row.key, ...(view.current === row.key ? { 'aria-current': 'true' } : {}) },
       el('div', { class: 'waiting-head' },
         chip({ kind: 'status', value: row.level === 'act' ? 'blocked' : 'in_progress', text: row.label }),
-        row.href ? el('a', { href: row.href }, row.title) : el('strong', null, row.title)),
+        title),
       el('ul', { class: 'waiting-actions' }, ...row.actions.map((action) => el('li', null,
         action.href ? el('a', { href: action.href }, action.text) : action.text,
         action.detail ? el('span', { class: 'cockpit-detail' }, ` ${action.detail}`) : null,
         ' · ', action.since ? time(action.since, { nowMs, text: action.ageText }) : action.ageText))),
       ...(view.cardsFor?.(row) ?? []),
-      el('div', { class: 'waiting-controls' }, dismiss, picker, later),
+      el('div', { class: 'waiting-controls' }, dismiss, later),
       details);
   };
   const where = mode === 'owner'

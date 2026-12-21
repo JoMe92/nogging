@@ -370,3 +370,15 @@ test('A dropped connection ends the request visibly and the button is usable aga
   assert.ok(!form.submit.hasAttribute('disabled'));
   assert.match(textOf(form.status), /Console war nicht erreichbar/);
 });
+
+test('TASK-SNC-014: a failed settings read offers "Erneut versuchen", which retries; a good read has no Refresh', () => {
+  let retried = 0;
+  const failed = settingsNodes('models', { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'down' } }, Date.now(), null, () => { retried += 1; });
+  const retry = find(failed.flat(Infinity), (n) => n.tag === 'button');
+  assert.equal(textOf(retry), 'Erneut versuchen');
+  retry.listeners.click[0]();
+  assert.equal(retried, 1);
+  const example = JSON.parse(readFileSync(join(REPO_DIR, 'schemas', 'console-api', 'v1', 'examples', 'routing.json'), 'utf8'));
+  const good = settingsNodes('models', { fetched_at: new Date().toISOString(), stale: false, data: example.data, error: null }, Date.now(), null, () => {});
+  assert.equal(findAll(good.flat(Infinity), (n) => n.tag === 'button' && /aktualisieren|Erneut/i.test(textOf(n))).length, 0);
+});

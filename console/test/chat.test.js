@@ -5127,3 +5127,278 @@ test('TASK-HS5-001: in a short conversation Zur neuesten Nachricht moves to the 
   assert.equal(latestReads, 0);
   assert.equal(panel.messages.at(-1).cursor, source.all.at(-1).cursor);
 });
+
+// --- TASK-HS6-005: a stalled read ends instead of freezing the chat ---------------------------
+
+/** Fake timers: `fire()` runs every pending timeout once, as if 25 s had passed. */
+function fakeTimers() {
+  const pending = new Map();
+  let next = 0;
+  return { pending,
+    setTimeout: (fn, ms) => { next += 1; pending.set(next, { fn, ms }); return next; },
+    clearTimeout: (id) => { pending.delete(id); },
+    fire: () => { for (const [id, { fn }] of [...pending]) { pending.delete(id); fn(); } } };
+}
+
+test('TASK-HS6-005: a hung chat read ends after 25 s with an abort, and a later read answers', async () => {
+  const { getJson } = await import('../web/views/chat.js');
+  const timers = fakeTimers();
+  const old = globalThis.fetch;
+  let signal = null;
+  let hang = true;
+  globalThis.fetch = async (path, init) => {
+    signal = init.signal;
+    if (hang) return new Promise(() => {});
+    return { ok: true, status: 200, json: async () => ({ data: { cursor: 1 } }) };
+  };
+  try {
+    const read = getJson('/api/v1/chat/x', { timers });
+    assert.deepEqual([...timers.pending.values()].map((t) => t.ms), [25_000]);
+    timers.fire();
+    await assert.rejects(read, /timeout/, 'the caller sees an offline read and releases its lock');
+    assert.equal(signal.aborted, true, 'the request itself is aborted');
+    hang = false;
+    assert.deepEqual(await getJson('/api/v1/chat/x', { timers }), { data: { cursor: 1 } });
+    assert.equal(timers.pending.size, 0, 'an answered read leaves no timer behind');
+  } finally { globalThis.fetch = old; }
+});
+
+test('TASK-HS6-005: a Lead chat polls and gets its composer while the sessions read hangs', async () => {
+  const lead = { session: 'sf-lead-a', agent: 'pi', role: 'lead', conversation: 'p-1' };
+  const run = await renderChat('sf-lead-a', (path) => {
+    if (path === '/api/v1/sessions') return new Promise(() => {});
+    if (path.includes('/events?')) return chatOk({ reset: false, identity: lead, messages: [], cursor: 5, floor: 0 });
+    return chatOk({ ...chatSnapshot, identity: lead });
+  });
+  try {
+    assert.equal(findAll(run.container, hasCls('chat-reply-send')).length, 1, 'the composer is drawn without the sessions list');
+    run.visible();
+    await run.settle();
+    assert.ok(run.calls.some((path) => path.includes('/events?cursor=5')), 'polling started without the sessions list');
+  } finally { run.restore(); }
+});
+
+// --- TASK-HS6-006: a recovery beyond the retention bound keeps the dropped range -----------------
+
+test('TASK-HS6-006: a 22000-unit gap recovered past the bound keeps the dropped range; nothing unseen is marked read', async () => {
+  const source = fakeTranscript(30);
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => true,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const seen = panel.requestCursor;
+  source.add(2200);
+  panel.apply(source.events(seen));
+  assert.equal(panel.gaps[0].after, seen);
+  assert.ok(panel.gaps[0].before - seen >= 20000, 'a gap of about 22000 cursor units');
+  for (let round = 0; round < 4; round += 1) {
+    assert.equal(await panel.recover(), false, 'the rest stays a marked gap');
+    assert.ok(panel.messages.length <= 1000, 'memory stays bounded');
+    assert.ok(panel.gaps.some((gap) => gap.after <= seen && gap.before > seen), 'the dropped oldest range stays a gap');
+    panel.markRead();
+    assert.equal(panel.cursor, seen, 'the read cursor never passes the start of the dropped range');
+  }
+  assert.ok(reads.every((cursor) => cursor <= seen), 'no unseen message is marked read');
+});
+
+test('TASK-HS6-006: the bound drops the oldest messages into a gap that holds the read limit', () => {
+  const history = createChatHistory({ max: 3 });
+  history.snapshot({ messages: [{ cursor: 10, sender: 'agent', text: 'a' }], cursor: 10, older: null });
+  history.resume({ gap: true, older: 60, messages: [{ cursor: 70, sender: 'agent', text: 'g' }], cursor: 70 });
+  history.page(history.gaps[0], { page: true, older: 20, messages: [30, 40, 50, 60].map((cursor) => ({ cursor, sender: 'agent', text: String(cursor) })) });
+  assert.deepEqual(history.messages.map((m) => m.cursor), [50, 60, 70]);
+  assert.deepEqual(history.gaps, [{ after: 10, before: 40 }], 'the unseen 20..40 range is still missing');
+  assert.equal(history.readLimit(10), 10);
+  assert.equal(history.older, 40);
+  assert.equal(history.readLimit(45), Infinity, 'a reader past the dropped range is not held');
+});
+
+// --- TASK-HS6-007: a read keeps the top visible message at its offset ------------------------------
+
+/** The first message the fake layout shows in the pane and its offset from the pane's top. */
+function topVisible(panel) {
+  for (const item of panel.pane.children[0].children) {
+    if (item.getAttribute('data-message-cursor') === null) continue;
+    const r = item.getBoundingClientRect();
+    if (r.bottom > 1) return { at: Number(item.getAttribute('data-message-cursor')), offset: r.top };
+  }
+  return null;
+}
+
+test('TASK-HS6-007: an older read with a live message arriving meanwhile keeps the top visible message at its offset', async () => {
+  const source = fakeTranscript(300);
+  let release;
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: (before) => new Promise((resolve) => { release = () => resolve(source.page(before)); }) });
+  panel.apply(source.snapshot());
+  const restore = cpxLayout(panel);
+  try {
+    readerScroll(panel.pane, 1530);
+    const anchor = topVisible(panel);
+    const older = panel.loadOlder();
+    source.add(1);
+    panel.apply(source.events(panel.requestCursor));
+    release();
+    await older;
+    assert.equal(panel.pinned, false);
+    assert.deepEqual(topVisible(panel), anchor);
+  } finally { restore(); }
+});
+
+test('TASK-HS6-007: a gap read above the reader keeps the top visible message at its offset', async () => {
+  const source = fakeTranscript(3000);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 20; i += 1) await panel.loadOlder();
+  source.add(3);
+  panel.apply(source.events(panel.requestCursor));
+  const restore = cpxLayout(panel);
+  try {
+    readerScroll(panel.pane, panel.pane.scrollHeight - 400 - 230);
+    const anchor = topVisible(panel);
+    assert.equal(await panel.fillGap(panel.gaps[0]), true);
+    assert.deepEqual(topVisible(panel), anchor);
+  } finally { restore(); }
+});
+
+test('TASK-HS6-007: past 1000 held messages an older read keeps the top visible message at its offset', async () => {
+  const source = fakeTranscript(3000);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 18; i += 1) await panel.loadOlder();
+  const restore = cpxLayout(panel);
+  try {
+    readerScroll(panel.pane, 5050);
+    const anchor = topVisible(panel);
+    assert.equal(await panel.loadOlder(), true);
+    assert.equal(await panel.loadOlder(), true);
+    assert.ok(panel.messages.length <= 1000);
+    assert.deepEqual(topVisible(panel), anchor);
+  } finally { restore(); }
+});
+
+test('TASK-HS6-007: a pinned reader stays pinned at the end through an older read', async () => {
+  const source = fakeTranscript(300);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => false,
+    loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const restore = cpxLayout(panel);
+  try {
+    panel.pane.scrollTop = panel.pane.scrollHeight - 400;
+    assert.equal(await panel.loadOlder(), true);
+    assert.equal(panel.pinned, true);
+    assert.equal(panel.pane.scrollTop, panel.pane.scrollHeight - 400);
+  } finally { restore(); }
+});
+
+// TASK-HS6-008 (console-chat-hub-stage-6 Decision 8): the first open starts from the baseline, and the
+// switcher re-reads the session list itself after 15 s and on retry.
+test('TASK-HS6-008: a never-opened conversation opens at its first-seen baseline', async () => {
+  const { openingReadCursor, chatSeenKey, STARTED_KEY } = await import('../web/chat-read-state.js');
+  const memory = () => { const map = new Map(); return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)) }; };
+  const identity = { session: 'lead-a', agent: 'claude', conversation: 'c1' };
+  const seenOnly = memory();
+  seenOnly.setItem(chatSeenKey(identity), '30');
+  assert.equal(openingReadCursor(seenOnly, identity), 30, 'baseline 30: messages up to 80 lie below the divider');
+  const panel = createChatPanel({ identity, readCursor: openingReadCursor(seenOnly, identity) });
+  assert.ok(panel, 'the panel takes the baseline as its read cursor');
+  assert.equal(openingReadCursor(memory(), identity), null, 'no baseline: nothing assumed');
+  const started = memory();
+  started.setItem(STARTED_KEY, JSON.stringify(['lead-a']));
+  assert.equal(openingReadCursor(started, identity), 0, 'started here: from 0');
+  started.setItem(chatCursorKey(identity), '55');
+  assert.equal(openingReadCursor(started, identity), 55, 'a stored cursor wins');
+});
+
+test('TASK-HS6-008: the switcher re-reads the sessions after 16 s and on retry, not the page read', async () => {
+  const { createChatSwitcher, switcherSessions } = await import('../web/chat-switcher.js');
+  let shared = 0; let fresh = 0; let clock = 0;
+  const reader = switcherSessions(() => { shared += 1; return Promise.resolve({ groups: {} }); },
+    () => { fresh += 1; return Promise.resolve({ groups: {} }); });
+  const switcher = createChatSwitcher({ current: 'x', sessions: reader, navigate: () => {}, now: () => clock });
+  await switcher.ready;
+  assert.deepEqual([shared, fresh], [1, 0]);
+  clock = 5000; await switcher.show();
+  assert.deepEqual([shared, fresh], [1, 0], 'young list: no read');
+  clock = 21000; await switcher.show();
+  assert.deepEqual([shared, fresh], [1, 1], 'after 16 s: its own read');
+  await switcher.retry();
+  assert.deepEqual([shared, fresh], [1, 2], 'Erneut versuchen reads again');
+});
+
+test('TASK-HS6-009: three grouped unread agent rows each carry the named unread mark', () => {
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 5, clock });
+  const messages = [10, 20, 30].map((cursor) => ({ cursor, sender: 'agent', text: 'm' + cursor, time: STAMP }));
+  panel.apply({ identity, first: messages[0], latest: messages[2], messages, cursor: 30, floor: 10 });
+  const items = bubbles(panel.pane);
+  assert.deepEqual(items.map((n) => n.className.includes('is-grouped')), [false, true, true], 'the burst is grouped');
+  for (const item of items) {
+    assert.ok(item.className.includes('is-unread'));
+    const marks = findAll(item, hasCls('chat-unread-dot'));
+    assert.equal(marks.length, 1, 'each row has its own mark');
+    assert.equal(marks[0].getAttribute('role'), 'img');
+    assert.ok(marks[0].getAttribute('aria-label'), 'the mark has an accessible name');
+  }
+});
+
+// TASK-SNC-005 (console-simple-new-chat Decision 4): a pending start is the first entry of the list at once.
+const snc5Store = () => {
+  const map = new Map();
+  return { getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, String(v)), removeItem: (k) => map.delete(k) };
+};
+function snc5Starts(store = snc5Store()) {
+  const box = { release: null, runs: 0 };
+  let n = 0;
+  return { box, make: async () => {
+    const { createChatStarts } = await import('../web/chat-starts.js');
+    box.starts = createChatStarts({ storage: () => store, randomUUID: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
+      run: () => { box.runs += 1; return new Promise((r) => { box.release = r; }); } });
+    return box;
+  } };
+}
+
+test('TASK-SNC-005: a pending start is the first entry at once, marked "wird gestartet"', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const box = await snc5Starts().make();
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: () => {}, pending: box.starts });
+  await switcher.ready;
+  const started = box.starts.submit({ agent: 'claude', tier: 'standard', text: 'Wie bauen wir den Export?\nmit CSV' });
+  const entries = sheetEntries(switcher.node);
+  assert.equal(Object.keys(entries)[0], 'pending', 'the new chat leads, before the start returns');
+  assert.deepEqual(entries.pending, [['', 'Wie bauen wir den Export? · wird gestartet']]);
+  box.release({ state: 'refused', code: 'cap_reached' });
+  await started;
+  assert.deepEqual(sheetEntries(switcher.node).pending, [['', 'Wie bauen wir den Export? · nicht gestartet']], 'the refusal mark');
+});
+
+test('TASK-SNC-005: the listed session replaces the pending entry, matched by the returned name', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const box = await snc5Starts().make();
+  let groups = { orchestrator: [], execution: [] };
+  const switcher = createChatSwitcher({ current: 'x', sessions: async () => ({ groups }), navigate: () => {}, pending: box.starts });
+  await switcher.ready;
+  const started = box.starts.submit({ agent: 'pi', tier: 'standard', text: 'Ein Thema' });
+  box.release({ state: 'done', result: { session: 'plan-a' } });
+  await started;
+  assert.deepEqual(sheetEntries(switcher.node).pending, [['#/chat/plan-a', 'Ein Thema · wird gestartet']], 'started, not listed yet');
+  groups = ccuGroups;
+  await switcher.retry();
+  const entries = sheetEntries(switcher.node);
+  assert.equal(entries.pending, undefined, 'the pending entry is gone');
+  assert.deepEqual(Object.values(entries).flat().filter(([href]) => href === '#/chat/plan-a').length, 1, 'one entry shows it');
+  assert.deepEqual(box.starts.list(), [], 'the start is done once listed');
+});
+
+test('TASK-SNC-005: a start of another tab is not shown', async () => {
+  const { createChatSwitcher } = await import('../web/chat-switcher.js');
+  const one = await snc5Starts().make();
+  const other = await snc5Starts().make();
+  one.starts.submit({ agent: 'claude', tier: 'standard', text: 'Nur hier' });
+  const switcher = createChatSwitcher({ current: 'plan-a', sessions: async () => ({ groups: ccuGroups }), navigate: () => {}, pending: other.starts });
+  await switcher.ready;
+  assert.equal(sheetEntries(switcher.node).pending, undefined);
+  assert.doesNotMatch(textOf(switcher.node), /Nur hier/);
+});

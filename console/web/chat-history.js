@@ -6,7 +6,8 @@
 // transcript), and each gap `{after, before}` holds messages with `after < cursor <= before` that
 // were reported but not fetched. A reader's unread cursor never moves past the start of an open gap
 // (`readLimit`), so a missing page is never marked read. Memory stays bounded at `max` messages:
-// live and recovered messages push the oldest out (they become `older` again); paging older pushes
+// live and recovered messages push the oldest out (they become `older` again, or stay inside the
+// gap they cut, TASK-HS6-006); paging older pushes
 // the newest out into a gap that can be loaded back.
 
 export const MAX_RETAINED_MESSAGES = 1000;
@@ -93,9 +94,11 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
       const dropped = list.slice(0, list.length - max);
       for (const message of dropped) byCursor.delete(message.cursor);
       ordered = null;
+      // TASK-HS6-006: the dropped range stays missing, so the read limit stops at its start.
+      // Dropped messages below every gap were held and become `older` history again.
       older = Math.max(older ?? 0, dropped.at(-1).cursor);
-      gaps = gaps.filter((gap) => gap.before > older).map((gap) => ({ after: Math.max(gap.after, older), before: gap.before }))
-        .filter((gap) => gap.before > gap.after);
+      const cut = gaps.filter((gap) => gap.after < older);
+      if (cut.length) addGap(Math.min(...cut.map((gap) => gap.after)), older);
     }
   }
 
@@ -152,6 +155,7 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
     get older() { return older; },
     get gaps() { return gaps.map((gap) => gap); },
     get cursor() { return cursor; },
+    get max() { return max; },
     /** The furthest an unread cursor at `from` may advance: the start of the first open gap above it. */
     readLimit(from = 0) {
       const open = gaps.filter((gap) => gap.before > from).map((gap) => gap.after);

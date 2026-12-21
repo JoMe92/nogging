@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 import console_chat_questions as cq
-from console_chat_sender import _shown, paste_sender, unwrap_pastes, user_sender
+from console_chat_sender import _shown, codex_machine, paste_sender, unwrap_pastes, user_sender
 from console_chat_time import source_time
 
 MAX_IMAGES = 20
@@ -132,8 +132,13 @@ def codex_message(row: Any) -> dict | None:
         role, content, extra = "user", payload.get("message"), payload.get("images")
     if role not in ("user", "assistant"):
         return None
-    return adapter_message(role, _content_text(content), _image_count(content, extra),
-                           source_time(row.get("timestamp")))
+    text = _content_text(content)
+    # TASK-HS6-002 (design Decision 2): a known machine tag or client_authored: false is system.
+    meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    flagged = role == "user" and (codex_machine(text) or payload.get("client_authored") is False
+                                  or meta.get("client_authored") is False)
+    return adapter_message(role, text, _image_count(content, extra),
+                           source_time(row.get("timestamp")), machine_flag=flagged)
 
 
 def pi_message(row: Any) -> dict | None:

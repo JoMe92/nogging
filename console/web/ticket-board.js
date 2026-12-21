@@ -1,10 +1,9 @@
 // The board's card controls (console-board-actions Decisions 1 and 4), as a pure model: which
-// controls a card offers for its kind, column and stage, the request each sends, the drop flow
-// that asks for a reason and a confirmation first, and how an act's progress reads. No DOM
+// controls a card offers for its kind, column and stage, the request each sends, the drop that
+// carries its reason from the card's inline step, and how an act's progress reads. No DOM
 // here, so the node tests run it directly. nogg stays the rule: a control shown here can still
 // be refused there (`transition_not_allowed`, `bad_position`, `unchanged`).
 import { runAction } from './actions.js';
-import { plainText } from './ticket-format.js';
 import { message } from './messages.js';
 import { hasHidden } from './hidden-chars.js';
 
@@ -67,28 +66,19 @@ export function reasonProblem(reason) {
 }
 
 /**
- * Run one control. A drop asks for the reason, then for a confirmation, and sends nothing when
- * either is cancelled; every other control runs on one press. Each press has a fresh
- * idempotency key (runAction makes one).
+ * Run one control. A drop carries its reason in its fields (the card's inline step) and is sent
+ * once, with no prompt and no confirmation; a missing or bad reason sends nothing. Every other
+ * control runs on one press. Each press has a fresh idempotency key (runAction makes one).
  * @param {object} ticket
  * @param {{name: string, fields: object, drop?: boolean}} control
- * @param {import('./actions.js').ActionDeps & {prompt: (text: string) => string | null}} deps
+ * @param {import('./actions.js').ActionDeps} deps
  */
 export async function runControl(ticket, control, deps) {
-  if (!control.drop) {
-    return runAction({ name: control.name, ticket: ticket.id, fields: control.fields, confirm: false }, deps);
+  if (control.drop) {
+    const problem = reasonProblem(control.fields?.reason);
+    if (problem) return { state: 'error', code: 'bad_field', message: problem };
   }
-  const reason = deps.prompt(message('board.dropPrompt', { id: ticket.id }));
-  if (reason === null || reason === undefined) return { state: 'cancelled' };
-  const problem = reasonProblem(reason);
-  if (problem) return { state: 'error', code: 'bad_field', message: problem };
-  return runAction({
-    name: control.name, ticket: ticket.id, fields: { ...control.fields, reason }, confirm: true,
-    ask: message('board.dropConfirmAsk'),
-    title: message('board.dropConfirmTitle', { id: ticket.id }),
-    lines: [plainText(String(ticket.title ?? ''), 200), message('board.dropConfirmReason', { reason: plainText(reason, 300) }),
-      message('board.dropConfirmClosed')],
-  }, deps);
+  return runAction({ name: control.name, ticket: ticket.id, fields: control.fields, confirm: false }, deps);
 }
 
 /** How an act on a card reads while it runs and once it ended. */

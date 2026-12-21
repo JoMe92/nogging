@@ -6,7 +6,8 @@ import { chatChoices, chatHref } from './chat.js';
 import { message } from './messages.js';
 import { loadGuide, localStore } from './onboarding.js';
 import { plannerClient } from './planner-client.js';
-import { choiceLabel } from './chat-switcher.js';
+import { choiceLabel, pendingLabel } from './chat-switcher.js';
+import { pendingEntries, tabChatStarts } from './chat-starts.js';
 import { chatUnread } from './chat-unread.js';
 import { chatStateNotice, sessionStarting } from './chat-access.js';
 import { chatPageHash, chatReadPath } from './chat-routes.js';
@@ -25,7 +26,7 @@ function addGuide(slot, isClosed) {
  * `toLogin` opens the login page; `notice` is the transport notice node or null. Returns the
  * function that marks the landing closed, so no late answer writes.
  */
-export function renderLanding(container, { toLogin, notice }) {
+export function renderLanding(container, { toLogin, notice, pending = tabChatStarts() }) {
       const status = el('p', { role: 'status' }, message('chat.finding'));
       container.append(pageHeading(message('chat.heading')), status);
       let closed = false;
@@ -57,11 +58,19 @@ export function renderLanding(container, { toLogin, notice }) {
             } catch { /* try the next recorded orchestrator session */ }
           }
           if (!closed) {
-            const others = chatChoices(answer?.data?.groups).filter((choice) => choice.role !== 'orchestrator');
-            if (others.length) {
+            const all = chatChoices(answer?.data?.groups);
+            const others = all.filter((choice) => choice.role !== 'orchestrator');
+            // TASK-SNC-005: this tab's pending starts lead the list until their session is listed.
+            const names = all.map((choice) => choice.name);
+            pending?.seen?.(names);
+            const starts = pendingEntries(pending, names);
+            if (others.length || starts.length) {
               status.textContent = message('chat.noOrchestrator');
-              container.append(el('ul', { class: 'chat-landing-list' }, others.map((choice) =>
-                el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice, chatUnread.isUnread(choice.name)))))));
+              container.append(el('ul', { class: 'chat-landing-list' },
+                starts.map((p) => el('li', { class: 'chat-landing-pending' },
+                  p.session ? el('a', { href: chatHref(p.session) }, pendingLabel(p)) : el('span', {}, pendingLabel(p)))),
+                others.map((choice) =>
+                  el('li', {}, el('a', { href: chatHref(choice.name) }, choiceLabel(choice, chatUnread.isUnread(choice.name)))))));
               return;
             }
             status.textContent = message('chat.none');

@@ -1,5 +1,5 @@
 // TASK-CSP-008 (small, pure): the session page and the three Settings sub-pages are built from the
-// shared components, and a busy Refresh, an empty Settings sub-page and a failed session read use
+// shared components, and no manual Refresh (TASK-SNC-014), an empty Settings sub-page and a failed session read use
 // the same controls and states as every other page. What the pages say is asserted in
 // session.test.js, live-state.test.js and routing.test.js and is unchanged.
 import { test } from 'node:test';
@@ -44,31 +44,35 @@ function renderSession(name, answerFor) {
   return { container, settle };
 }
 
-test('A busy control says so: Refresh while the session is read', async () => {
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  globalThis.fetch = async (path) => {
-    await gate;
-    return String(path).endsWith('/output')
-      ? response(200, { data: { lines: ['one'], truncated: false }, fetched_at: '2026-12-11T12:00:00Z' })
-      : response(200, { data: { session: { name: 'lead-a', harness: 'claude', status: 'working', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' }, history: [], latest_signal: null }, fetched_at: '2026-12-11T12:00:00Z' });
-  };
+test('TASK-SNC-014: the session page keeps Pause and shows no manual Refresh', async () => {
+  globalThis.fetch = async (path) => (String(path).endsWith('/output')
+    ? response(200, { data: { lines: ['one'], truncated: false }, fetched_at: '2026-12-11T12:00:00Z' })
+    : response(200, { data: { session: { name: 'lead-a', harness: 'claude', status: 'working', lifecycle_state: 'running', started_at: '2026-12-11T11:00:00Z' }, history: [], latest_signal: null }, fetched_at: '2026-12-11T12:00:00Z' }));
   const container = new FakeNode('div');
   getView('session').render(container, { name: 'lead-a' });
-  const [pause, refresh] = buttonsOf(container);
-  assert.equal(textOf(pause), 'Live-Aktualisierung pausieren');
-  assert.ok(hasClass(refresh, 'ds-btn') && hasClass(pause, 'ds-btn'), 'the shared button');
-  assert.equal(refresh.getAttribute('aria-busy'), 'true', 'Refresh says it runs');
-  assert.equal(refresh.hasAttribute('disabled'), true);
-  assert.equal(textOf(refresh), 'Aktualisiere …');
-  release();
   for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(refresh.getAttribute('aria-busy'), null, 'and says so no more when the read is done');
-  assert.equal(refresh.hasAttribute('disabled'), false);
-  assert.equal(textOf(refresh), 'Jetzt aktualisieren');
+  const labels = buttonsOf(container).map(textOf);
+  assert.ok(labels.includes('Live-Aktualisierung pausieren'), 'Pause stays');
+  assert.ok(!labels.some((label) => /aktualisieren$/i.test(label) && label !== 'Live-Aktualisierung pausieren'), 'no Refresh button');
+  assert.ok(!labels.includes('Erneut versuchen'), 'no retry while the read succeeds');
   const classes = classesOf(container);
   for (const name of ['ds-page-heading', 'ds-chip-agent-claude', 'ds-chip-status-working', 'ds-notice-info', 'ds-time', 'ds-card']) assert.ok(classes.has(name), name);
   for (const legacy of ['detail-refresh', 'detail-more', 'badge', 'detail-head']) assert.ok(!classes.has(legacy), `${legacy} is not used any more`);
+  getView('session').leave();
+});
+
+test('TASK-SNC-014: a failed session read offers "Erneut versuchen", which reads again', async () => {
+  let reads = 0;
+  globalThis.fetch = async () => { reads += 1; return response(500, { error: { message: 'down' } }); };
+  const container = new FakeNode('div');
+  getView('session').render(container, { name: 'lead-a' });
+  for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  const retry = buttonsOf(container).find((n) => textOf(n) === 'Erneut versuchen');
+  assert.ok(retry, 'the failed read offers a retry');
+  const before = reads;
+  retry.listeners.click[0]();
+  for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(reads > before, 'the retry reads again');
   getView('session').leave();
 });
 
@@ -96,6 +100,7 @@ test('Empty, loading and failed read the same everywhere: an empty Settings sub-
   const failed = settingsNodes('models', { fetched_at: null, stale: false, data: null, error: { code: 'network', message: 'The Console did not answer' } }, NOW);
   assert.ok(hasClass(failed[0], 'ds-state-error'));
   assert.equal(failed[0].getAttribute('role'), 'alert');
+  assert.equal(buttonsOf(failed[0]).length, 0, 'no retry without a handler');
 });
 
 test('The Settings sub-pages use the shared submenu, table and chips', () => {
@@ -231,7 +236,8 @@ test('every former navigation target except Design is reachable from Mehr', asyn
   assert.equal(getView('more').title, 'Mehr');
 });
 
-test('Mehr lists its groups, always shows Hilfe and keeps the device controls collapsed, and sends nothing', async () => {
+// console-simple-new-chat TASK-SNC-013: Mehr is one flat list.
+test('Mehr is one flat list: titles only over groups of several links, Hilfe closed, theme row visible, sends nothing', async () => {
   const { moreNodes, provideDeviceControls } = await import('../web/views/more.js');
   const calls = [];
   const oldFetch = globalThis.fetch;
@@ -242,17 +248,42 @@ test('Mehr lists its groups, always shows Hilfe and keeps the device controls co
     provideDeviceControls([optIn]);
     const container = new FakeNode('main');
     getView('more').render(container, {});
+    const lists = findAll(container, (n) => hasClass(n, 'more-links'));
+    assert.equal(lists.length, 1, 'one flat list');
     const titles = findAll(container, (n) => hasClass(n, 'more-group-title')).map(textOf);
-    assert.deepEqual(titles, ['Lieferung & Verbrauch', 'Reihenfolge', 'Funde', 'Einstellungen', 'Geräte', 'Hilfe']);
-    const guide = find(container, (n) => hasClass(n, 'owner-guide'));
-    assert.ok(guide, 'the five-step guide is shown, also on a project that has tickets');
+    assert.deepEqual(titles, ['Lieferung & Verbrauch', 'Reihenfolge'], 'no title over a group of one link');
+    const hrefs = findAll(lists[0], (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
+    for (const href of ['#/more/delivery', '#/more/usage', '#/more/release', '#/more/health', '#/queue', '#/roadmap', '#/automation', '#/graph', '#/more/discoveries', '#/settings', '#/devices']) {
+      assert.ok(hrefs.includes(href), `${href} stays linked`);
+    }
+    const help = find(container, (n) => hasClass(n, 'more-help'));
+    assert.equal(help.tag, 'details');
+    assert.equal(help.getAttribute('open'), null, 'the guide is not open');
+    assert.equal(textOf(find(help, (n) => n.tag === 'summary')), 'Hilfe');
+    const guide = find(help, (n) => hasClass(n, 'owner-guide'));
+    assert.ok(guide, 'the five-step guide sits behind Hilfe');
     assert.equal(findAll(guide, (n) => n.tag === 'li').length, 5);
     assert.equal(find(guide, (n) => hasClass(n, 'owner-guide-hide')), null, 'Hilfe cannot be hidden on Mehr');
+    const theme = find(lists[0], (n) => hasClass(n, 'more-theme'));
+    assert.ok(theme, 'the theme switch is a visible row of the list');
+    assert.equal(textOf(theme), 'Design: System');
+    const stored = new Map();
+    const oldWindow = globalThis.window;
+    const oldRoot = globalThis.document.documentElement;
+    globalThis.window = { localStorage: { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) } };
+    globalThis.document.documentElement = new FakeNode('html');
+    try {
+      for (const listener of theme.listeners.click) listener({});
+      assert.equal(textOf(theme), 'Design: Hell', 'one press switches the theme');
+      assert.equal(globalThis.document.documentElement.getAttribute('data-theme'), 'light');
+    } finally {
+      globalThis.window = oldWindow;
+      globalThis.document.documentElement = oldRoot;
+    }
     const device = find(container, (n) => hasClass(n, 'more-device'));
     assert.equal(device.tag, 'details');
     assert.equal(device.getAttribute('open'), null, 'Dieses Gerät starts collapsed');
     assert.equal(textOf(find(device, (n) => n.tag === 'summary')), 'Dieses Gerät');
-    assert.ok(find(device, (n) => hasClass(n, 'more-theme')), 'the theme control');
     assert.ok(find(device, (n) => hasClass(n, 'nav-notifications')), 'the notification opt-in');
     assert.match(textOf(find(device, (n) => hasClass(n, 'more-install'))), /Startbildschirm/);
     assert.deepEqual(calls, [], 'Mehr reads and sends nothing');
@@ -285,4 +316,12 @@ test('`#/settings/capabilities` shows the unchanged capabilities and marks Mehr'
     assert.match(textOf(container), /Was die einzelnen Agenten dürfen/);
     assert.deepEqual(reads, [['/api/v1/capabilities', 'GET']], 'one GET read, nothing else');
   } finally { view.leave(); globalThis.fetch = oldFetch; }
+});
+
+// TASK-SNC-003: the Planer page keeps its own create button under a name that is not "Neuer Chat".
+test('the Planer create button is "Neuer Entwurf", not "Neuer Chat"', async () => {
+  const { message } = await import('../web/messages.js');
+  assert.equal(message('planner.newChat'), 'Neuer Entwurf');
+  assert.notEqual(message('planner.newChat'), message('capture.title'));
+  assert.doesNotMatch(message('planner.startNew'), /Neuer Chat/);
 });

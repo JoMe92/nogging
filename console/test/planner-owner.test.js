@@ -587,7 +587,7 @@ test('the Planner page: a device that is not enrolled sees how to enrol or pair,
   const listText = listPage.children.map(textOf).join(' ');
   assert.match(listText, /Sie erstellen kein Ticket und belegen keine Planungssperre/);
   assert.doesNotMatch(listText, /Laptop|Pair another device/, 'device management is not part of Planner');
-  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf), ['Neuer Chat', 'Suchen', 'Archivieren']);
+  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf), ['Neuer Entwurf', 'Suchen', 'Archivieren']);
   const devicePage = { tag: 'div', children: [devicesPanel({ devices,
     pairing: { code: 'ABCDE-FGHJK', expires_at: '2026-12-12T12:05:00Z' }, nowMs: NOW }, on)] };
   const deviceText = devicePage.children.map(textOf).join(' ');

@@ -126,12 +126,13 @@ class SentOnlyTests(SenderFixture, unittest.TestCase):
         self.send("old exact", normal=False, key="b")
         self.assertEqual(self.senders(), ["input", "owner", "owner", "system", "agent"])
 
-    def test_only_delivered_sends_to_this_session_and_conversation_match(self):
-        self.send("mine\nnext", state="pending", key="a")
+    def test_only_sends_to_this_session_and_conversation_match(self):
         self.send("mine\nnext", session="sf-lead-y", key="b")
         self.send("mine\nnext", conversation=CODEX_ID, key="c")
+        self.send("mine\nnext", state="refused", key="e")
         self.assertEqual(self.senders()[1], "input")
-        for state in ("queued", "unverified"):
+        # TASK-HS6-004 (design Decision 4): a pending receipt is the Console's own send in flight.
+        for state in ("pending", "queued", "unverified"):
             self.send("mine\nnext", state=state, key="d")
             self.assertEqual(self.senders()[1], "owner")
 
@@ -366,6 +367,19 @@ class ChatApiTests(unittest.TestCase):
             chat.chat_data(self.records, record["name"], home=self.home, codex_home=self.codex,
                            redact=lambda value: value, scrub_secrets=lambda value: value)
         self.assertEqual(caught.exception.code, "transcript_missing")
+
+    def test_codex_chat_opens_with_a_large_header_and_a_start_date(self):
+        record = {"name": "nogg-orchestrator-codex", "role": "orchestrator", "agent": "codex",
+                  "working_dir": "/tmp/project", "codex_thread_id": CODEX_ID, "started_at": "2026-12-14T08:00:00Z"}
+        self.records = [record]
+        rollout = self.codex / "sessions" / "2026" / "12" / "14" / f"rollout-2026-12-14-{CODEX_ID}.jsonl"
+        rollout.parent.mkdir(parents=True)
+        meta = codex_meta(CODEX_ID)
+        meta["payload"]["instructions"] = "x" * 19 * 1024
+        rollout.write_bytes(row(meta) + row(codex_user("question")) + row(codex_assistant("answer")))
+        data = chat.chat_data(self.records, record["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda value: value, scrub_secrets=lambda value: value)
+        self.assertEqual([m["text"] for m in data["messages"]], ["question", "answer"])
 
     def test_codex_directory_scan_stops_at_its_entry_bound(self):
         checked = 0
@@ -1561,6 +1575,33 @@ class HiddenCharSenderTests(unittest.TestCase):
         pi = chat.pi_message({"type": "message", "message": {"role": "user",
                                                              "content": [{"type": "text", "text": "\u2800[nogg x]"}]}})
         self.assertEqual(pi["sender"], "system")
+
+    def test_claude_cross_session_message_with_attributes_is_system(self):
+        # TASK-HS6-002: a cross-session message, with attributes, is machine-made.
+        text = '<cross-session-message from="nogg-lead-x" id="7">hi</cross-session-message>'
+        self.assertEqual(self.claude(text)["sender"], "system")
+        self.assertEqual(self.claude('<system-reminder kind="a">x</system-reminder>')["sender"], "system")
+        quoted = 'see <cross-session-message from="x">hi</cross-session-message>'
+        self.assertEqual(self.claude(quoted)["sender"], "owner")
+        self.assertEqual(self.claude("please fix the bug")["sender"], "owner")
+
+    def test_codex_machine_user_rows_are_system_and_a_quoted_tag_stays_owner(self):
+        # TASK-HS6-002: the four Codex machine tags and client_authored: false are system rows.
+        def row(text, **extra):
+            payload = {"type": "message", "role": "user",
+                       "content": [{"type": "input_text", "text": text}], **extra}
+            return chat.codex_message({"type": "response_item", "payload": payload})
+        for tag in ("recommended_plugins", "codex_internal_context", "hook_prompt",
+                    "send_user_message_queue"):
+            self.assertEqual(row(f"\n<{tag}>x</{tag}>")["sender"], "system", tag)
+            self.assertEqual(row(f"why is <{tag}> shown?")["sender"], "owner", tag)
+        self.assertEqual(row("hello", client_authored=False)["sender"], "system")
+        self.assertEqual(row("hello", metadata={"client_authored": False})["sender"], "system")
+        self.assertEqual(row("hello", client_authored=True)["sender"], "owner")
+        self.assertEqual(row("hello")["sender"], "owner")
+        event = chat.codex_message({"type": "event_msg", "payload": {
+            "type": "user_message", "message": "<hook_prompt>x</hook_prompt>"}})
+        self.assertEqual(event["sender"], "system")
 
     def test_answer_row_with_hidden_prefix_is_judged_on_the_shown_text(self):
         def row(text):

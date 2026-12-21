@@ -8,6 +8,29 @@ import { message, relativeAgeText } from './messages.js';
 export const READ_TIMEOUT_MS = 25_000;
 
 /**
+ * TASK-HS6-005: run `work(signal)` and reject once `timeoutMs` passes without it settling; the
+ * signal is aborted then, so a hung request (or its body) never holds its caller's lock.
+ * @template T
+ * @param {(signal: AbortSignal) => Promise<T>} work
+ * @param {{timeoutMs?: number, timers?: {setTimeout: Function, clearTimeout: Function}}} [options]
+ * @returns {Promise<T>}
+ */
+export function withReadTimeout(work, { timeoutMs = READ_TIMEOUT_MS, timers = globalThis } = {}) {
+  const abort = new AbortController();
+  let timer;
+  const hung = new Promise((_, reject) => {
+    timer = timers.setTimeout(() => {
+      abort.abort();
+      reject(new Error('timeout'));
+    }, timeoutMs);
+  });
+  let started;
+  try { started = Promise.resolve(work(abort.signal)); } catch (error) { started = Promise.reject(error); }
+  return Promise.race([started, hung])
+    .finally(() => timers.clearTimeout(timer));
+}
+
+/**
  * One GET of a Console route. Resolves with the route's body, or `{failure, status}` with a
  * sentence for the operator; it never rejects and never shows the raw error text of a server.
  * @param {string} path

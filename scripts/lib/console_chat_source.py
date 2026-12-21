@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -18,6 +19,8 @@ from console_chat_send import IDENTITY_FIELD, SESSION_NAME as PI_SESSION_ID
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.I)
 MAX_CODEX_FILES = 2000
+MAX_CODEX_HEADER = 1024 * 1024  # TASK-HS6-001: a rollout header line may be far over 16 KiB
+HEADER_CHUNK = 64 * 1024
 
 
 def pi_path(record: dict, identity: str, working_dir: str, *, home: Path, records: list[dict] = (),
@@ -56,11 +59,62 @@ def pi_path(record: dict, identity: str, working_dir: str, *, home: Path, record
     return path
 
 
+def _first_line(path: Path, read_at: Callable[[Path, int, int], bytes]) -> bytes | None:
+    """The first line up to its newline, or None when it is longer than ``MAX_CODEX_HEADER``."""
+    data = b""
+    while len(data) <= MAX_CODEX_HEADER:
+        chunk = read_at(path, len(data), HEADER_CHUNK)
+        cut = chunk.find(b"\n")
+        if cut >= 0:
+            data += chunk[:cut]
+            break
+        data += chunk
+        if len(chunk) < HEADER_CHUNK:
+            break
+    return data if len(data) <= MAX_CODEX_HEADER else None
+
+
+def _codex_match(path: Path, conversation: str, working_dir: str, *, unavailable: type[Exception],
+                 read_at: Callable[[Path, int, int], bytes]) -> bool:
+    try:
+        line = _first_line(path, read_at)
+        header = json.loads(line) if line is not None else None
+    except (unavailable, OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return False
+    payload = header.get("payload") if isinstance(header, dict) else None
+    return (isinstance(header, dict) and header.get("type") == "session_meta" and isinstance(payload, dict)
+            and payload.get("id") == conversation and payload.get("cwd") == working_dir)
+
+
+def _day_dirs(root: Path, started_at: object) -> list[Path]:
+    """The rollout day directory of the start date and its neighbours (a start near midnight)."""
+    if not isinstance(started_at, str):
+        return []
+    try:
+        day = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
+    except ValueError:
+        return []
+    return [root / (day + timedelta(days=d)).strftime("%Y/%m/%d") for d in (0, -1, 1)]
+
+
 def codex_path(codex_home: Path, conversation: str, working_dir: str, *, unavailable: type[Exception],
-               read_at: Callable[[Path, int, int], bytes]) -> Path | None:
+               read_at: Callable[[Path, int, int], bytes], started_at: object = None) -> Path | None:
     root = codex_home / "sessions"
-    visited = 0
+    suffix = f"-{conversation}.jsonl"
+    kw = {"unavailable": unavailable, "read_at": read_at}
     found: list[Path] = []
+    for directory in _day_dirs(root, started_at):
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name.endswith(suffix) and entry.is_file(follow_symlinks=False) \
+                            and _codex_match(Path(entry.path), conversation, working_dir, **kw):
+                        found.append(Path(entry.path))
+        except OSError:
+            continue
+    if found:
+        return found[0] if len(found) == 1 else None
+    visited = 0
     stack = [(root, 0)]
     while stack and visited <= MAX_CODEX_FILES and len(found) < 2:
         if visited >= MAX_CODEX_FILES:
@@ -80,16 +134,9 @@ def codex_path(codex_home: Path, conversation: str, working_dir: str, *, unavail
                 try:
                     if entry.is_dir(follow_symlinks=False) and depth < 3:
                         stack.append((Path(entry.path), depth + 1))
-                    elif entry.is_file(follow_symlinks=False) and entry.name.endswith(f"-{conversation}.jsonl"):
-                        path = Path(entry.path)
-                        try:
-                            header = json.loads(read_at(path, 0, 16 * 1024).split(b"\n", 1)[0])
-                        except (unavailable, json.JSONDecodeError, UnicodeDecodeError):
-                            continue
-                        payload = header.get("payload") if isinstance(header, dict) else None
-                        if (isinstance(header, dict) and header.get("type") == "session_meta" and isinstance(payload, dict)
-                                and payload.get("id") == conversation and payload.get("cwd") == working_dir):
-                            found.append(path)
+                    elif entry.is_file(follow_symlinks=False) and entry.name.endswith(suffix) \
+                            and _codex_match(Path(entry.path), conversation, working_dir, **kw):
+                        found.append(Path(entry.path))
                 except OSError:
                     continue
     if len(found) != 1:
@@ -114,7 +161,8 @@ def source(record: dict, *, home: Path, codex_home: Path, records: list[dict] = 
     if agent == "claude":
         project = re.sub(r"[^A-Za-z0-9]", "-", working_dir)
         return home / ".claude" / "projects" / project / f"{identity}.jsonl", claude_message
-    path = codex_path(codex_home, identity, working_dir, unavailable=unavailable, read_at=read_at)
+    path = codex_path(codex_home, identity, working_dir, unavailable=unavailable, read_at=read_at,
+                      started_at=record.get("started_at"))
     if path is None:
         raise unavailable("transcript_missing")
     return path, codex_message

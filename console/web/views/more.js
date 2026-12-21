@@ -1,5 +1,6 @@
-// The Mehr page, `#/more` (console-chat-first-stage-1 Decision 2): the rarely used pages in groups,
-// the five-step guide that is always shown here, and this device's theme, notification and install
+// The Mehr page, `#/more` (console-simple-new-chat TASK-SNC-013): the rarely used pages in one flat
+// list, where only a group of several links keeps a title; the five-step guide behind a closed
+// "Hilfe" row; the theme switch as a visible row; and this device's notification and install
 // controls, collapsed under "Dieses Gerät". It only links and switches this browser's theme: it
 // starts, wakes or sends nothing.
 import { registerView } from '../router.js';
@@ -49,15 +50,18 @@ export function themeControl() {
 
 /** The Mehr page's nodes. */
 export function moreNodes() {
-  const groups = MORE_GROUPS.map((group) => el('section', { class: 'more-group', 'data-group': group.id },
-    el('h2', { class: 'more-group-title' }, message(group.title)),
-    el('ul', { class: 'more-links' }, ...group.links.map((link) => el('li', null, el('a', { class: 'more-link', href: link.href }, message(link.label)))))));
-  const help = el('section', { class: 'more-group more-help', 'data-group': 'help' },
-    el('h2', { class: 'more-group-title' }, message('more.help')), guideNodes({ hidable: false }));
+  const linkRow = (link) => el('li', null, el('a', { class: 'more-link', href: link.href }, message(link.label)));
+  const rows = MORE_GROUPS.flatMap((group) => (group.links.length > 1
+    ? [el('li', { class: 'more-group-title', 'data-group': group.id }, message(group.title)), ...group.links.map(linkRow)]
+    : group.links.map(linkRow)));
+  const list = el('ul', { class: 'more-links' }, ...rows,
+    el('li', { class: 'more-theme-row' }, themeControl()));
+  const help = el('details', { class: 'more-help', 'data-group': 'help' },
+    el('summary', null, message('more.help')), guideNodes({ hidable: false }));
   const device = el('details', { class: 'more-device', 'data-group': 'device' },
     el('summary', null, message('more.device')),
-    themeControl(), ...deviceExtras(), el('p', { class: 'more-install' }, message('nav.install')));
-  return [pageHeading(message('nav.more')), ...groups, help, device];
+    ...deviceExtras(), el('p', { class: 'more-install' }, message('nav.install')));
+  return [pageHeading(message('nav.more')), list, help, device];
 }
 
 registerView('more', {

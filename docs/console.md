@@ -218,23 +218,39 @@ width.
 
 A **+** sits in the shell header at every width and in the chat header, because below 768 px a
 conversation is full screen and hides the shell header (console-chat-first-stage-2). Both open one
-sheet: a text field, the existing Dictate control where this Console offers dictation, and six
-outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
+sheet, **Neuer Chat** (console-simple-new-chat): the text field, focused, the existing Dictate control
+where this Console offers dictation (it never sends), one chip naming the default target, for example
+"Claude · Standard", and one **Senden**. There is no outcome row, no Weiter and no hint step.
 
-| Outcome | What Weiter does |
-| --- | --- |
-| Idee merken | A private planner draft titled with the first line (at most 120 characters). The full text waits unsent in the draft's composer on this device; when it is longer than the first line, the sheet says so. A line links the draft. |
-| Ticket anlegen | `ticket.create` inline, with type and priority chips (task and 2 by default), the first line as title and the whole text as description, within the Board form's limits. The idempotency key stays the same while the fields are unchanged, so a double tap or a retry makes one ticket. A line links it. |
-| Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
-| Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
-| Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
-| Neue Sitzung starten | Agent chips (Claude, Codex, Pi; only the runtimes whose capabilities read has no error **and** that the host's planning routing, `GET /api/v1/routing`, lists at the chosen tier; with none the sheet says *Für die Planung ist auf dem Host noch keine Laufzeit freigegeben*) and tier chips (routine, standard, complex; standard by default). A disabled **Weiter** names what is missing (text, outcome or runtime). While the start runs one line says it can take a minute; a refusal shows a fixed German sentence for its code (or a generic one), never the server's text. The conversation opens only if the sheet is still open when the start ends; otherwise it is in the switcher. When the session started but its first message did not arrive (`first_message: failed`), the sheet stays open with the text, says so and links the conversation. After **one** confirmation that names agent and tier it posts `session.start`: one Planner session starts next to the orchestrator through `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text is its first message. The conversation `#/chat/<name>` then opens. A repeated tap with unchanged fields launches nothing more. The server repeats both checks before any grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, and one the host's planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or unreadable) with `409 agent_not_listed`; nothing reaches `nogg`. |
+The default target is the first entry of the host's planning routing (`GET /api/v1/routing`) whose
+runtime is ready, at tier standard, or at the entry's first listed tier when standard is not allowed.
+Tapping the chip expands, in place, the agent chips (Claude, Codex, Pi; only runtimes whose
+capabilities read has no error **and** that the routing lists at the chosen tier) and the tier chips
+(routine, standard, complex). With no ready routed entry there is no default and the sheet says *Für
+die Planung ist auf dem Host noch keine Laufzeit freigegeben*.
 
-The planner outcomes and Neue Sitzung starten need an enrolled owner device; on another device they
-are disabled with a link to Geräte, and Ticket anlegen stays available. A draft made from unchanged
-text is made once. Apart from that one confirmed start, the sheet starts, wakes, loops or dispatches
-nothing and adds no route: `#/planner/new`, the Board's
-"Neues Ticket" and the Ideen form stay as they are.
+**The tap on Senden is the confirmation**: no browser confirmation follows. One tap posts one
+`session.start` with the agent, the tier, the text, `confirmed: true`, the form token and one
+idempotency key per unchanged agent, tier and text, so a double tap or a retry starts one session.
+Typing and opening the chip post nothing. One Planner session starts next to the orchestrator through
+`nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text
+is its first message. Senden closes the sheet at once, and the pending start is at once the first entry
+of the conversation switcher and of the chat landing's list, named by the first line of its text and
+marked *wird gestartet* (*nicht gestartet* after a refusal); only this tab's starts are shown. When the
+session list names the session the start returned, that session replaces the entry. When the start
+returns a session the conversation `#/chat/<name>` opens, unless the owner went elsewhere meanwhile. A
+refusal brings the sheet back with a fixed German sentence for its code (or a generic one), never the
+server's text, and keeps the text. When the session started but its first message did not arrive
+(`first_message: failed`), the sheet comes back with the text, says so and links the conversation. The server repeats its checks before any
+grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, one the
+planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or
+unreadable) with `409 agent_not_listed`, a body without `confirmed` with `400`; nothing reaches
+`nogg`.
+
+Senden needs an enrolled owner device; on another device it is disabled with a link to Geräte. Senden
+is disabled while the text is empty or no target exists. The sheet posts nothing but `session.start`
+and starts, wakes, loops or dispatches nothing else; `#/planner/new`, the Board's "Neues Ticket" and
+the Ideen form stay as they are.
 
 ### Mehr
 
@@ -346,9 +362,12 @@ dialog, which could only be answered at the terminal (see the Orchestration sect
 Each row names its sender: **Du** (the owner), the agent, or **System**. A user-role row the
 runtime or Nogging made rather than the owner is a system row: a Nogging delivery (text starting
 `[nogg `, labelled **Nogging**), a row Claude marks as meta or as a compaction summary, a row that
-holds only harness tags (`<system-reminder>`, `<task-notification>`, `<command-…>`,
-`<local-command-…>`), or an injected instruction block (`# AGENTS.md instructions`,
-`<environment_context>`, `<user_instructions>`). A system row shows as one folded line, its label
+holds only harness tags (`<system-reminder>`, `<task-notification>`, `<cross-session-message>`,
+`<command-…>`, `<local-command-…>`, each also with attributes), or an injected instruction block
+(`# AGENTS.md instructions`, `<environment_context>`, `<user_instructions>`). A Codex user row is a
+system row too when it starts with `<recommended_plugins>`, `<codex_internal_context>`,
+`<hook_prompt>` or `<send_user_message_queue>`, or Codex marks it `client_authored: false`; the same
+tag quoted inside a typed text stays **Du**. A system row shows as one folded line, its label
 and first line; a tap expands the full text, so nothing is hidden for good. It is never drawn as
 the owner and never counts as unread, so a run of deliveries draws no unread divider. An agent's
 own row is never reclassified.
@@ -360,8 +379,8 @@ above, because the owner also types there at the terminal.
 
 **Du is not proof of authorship.** In a Planner, Lead or specialist chat a user row shows as
 **Du** when its text matches the digest of a Console send receipt for that session and
-conversation. A receipt counts once the send has *started*, even if delivery was never
-established, and the match compares only the text's digest. So a later identical short text in the
+conversation. A receipt counts from the moment it is written as `pending` just before the send (a
+row can only exist once the text was delivered), even if delivery was never established, and the match compares only the text's digest. So a later identical short text in the
 same session and conversation (for example "ok" typed by someone else, or a replayed message) can
 also show as **Du**. Treat the label as a display hint; see `docs/console-api.md` for the rule.
 
@@ -376,12 +395,16 @@ control.
 
 Every heading level (`#` to `######`) shows in one bold heading style. A pipe table needs a
 separator row (`| --- | --- |`) under its header; without one, the pipe lines stay a paragraph. Its
-cells keep inline code, bold and italic, and a wide table scrolls sideways inside its own box, never
-the page. A table keeps at most 12 columns and 100 rows: surplus cells join the last cell, and
+cells keep inline code, bold and italic and wrap within 16 rem each, and a table still too wide
+scrolls sideways inside its own box, never the page. A table keeps at most 12 columns and 100 rows: surplus cells join the last cell, and
 surplus rows continue as plain text below it. Lines starting with `>` form one quote (quotes do not
 nest), and `---`, `***` or `___` on a line of its own draws a rule.
 
-Code appears in a monospace face, keeps its spaces, does not wrap and scrolls sideways. A fenced
+Code appears in a monospace face and keeps its spaces. A fenced block and a runnable inline span
+do not wrap and scroll sideways in their own box; any other inline code (a long path, say) wraps
+inside its message, so nothing pans the transcript on a 390 px phone. An unread row carries a
+small accent dot at its own leading edge, named *Ungelesen* for assistive technology, so every
+row of a grouped burst shows it, not only the one with the byline. A fenced
 block spans the full message width, with its **Kopieren** button in a small row above the code. Every fenced
 block, and every inline code span that looks runnable (it starts with `!`, `$`, `./`, `../` or `/`,
 or is a command word followed by arguments), has a **Kopieren** button of at least 44 px. Pressing it
@@ -525,6 +548,8 @@ composer, and no other page (a session detail, the planner chat) has one.
    editable, lets go of the focus so the phone keyboard closes, and keeps whatever you type
    meanwhile. There is no "sent" notice. The marker is display only: it does not say the message
    arrived, it writes no receipt and it never changes who a transcript row is attributed to.
+   It is replaced by its transcript row once, whichever read brings that row: a new poll, a
+   filled gap, an older page or the jump to the latest messages.
 5. The result is **Delivered** (`started`), **Queued** (`queued`) or **Unverified** (`unverified`:
    the transport could not confirm it, the answer was lost after the request left, or the Console
    answered with a server error such as a gateway 502, 503 or 504, which can come after delivery).
@@ -825,10 +850,12 @@ evidence and a link to the ticket, where its actions are (deferring a review sta
 ticket move there).
 
 **Question cards.** A blocked Lead's row (`session-blocked`) carries its question card open on the
-row, not inside Details: the question as a quote, up to four options as chips, **Antworten…** (a text
-field with the byte counter) and the row's own Später and Erledigt für mich. A chip tap or a send of
-the text runs the confirmation (worker, task, question, quoted answer); only a confirmed tap posts
-`ticket.answer`, with the same fields and idempotency key reuse as the former answer form. A receipt
+row, not inside Details: the question as a quote, up to four options as chips, the text field with
+its byte counter and one **Senden**, and the row's own Später and Erledigt für mich. A chip is
+labelled with the exact option text and posts it on one tap; the text field is always shown and one
+Senden posts it. No confirmation is asked: `ticket.answer` still carries the question's observation
+and the worker's instance, needs the CSRF token, and takes one idempotency key per answer (a failed
+call retries with the same key); a stale answer is refused and said. A receipt
 replaces the controls, a new question clears an unsent draft, and the card never resolves on a timer.
 A terminal dialog (`session-needs-input`) shows the line "answer it at the terminal" instead.
 
@@ -1217,10 +1244,18 @@ its transcript matches the recorded session exactly (console-api.md#chat).
 The server reads Claude JSONL, Codex rollout or Pi session records only through
 the read-only nogg api chat boundary; it never scrapes a terminal pane or
 reads another session's transcript. See the Console API, console-api.md#chat.
+A Codex rollout is found whatever its header size (the first line is read up to 1 MiB; a longer
+one is not a match) and however many sessions the host keeps: the rollout day directory of the
+session's start date (and the day before and after) is searched before the bounded walk of
+2000 entries. It still matches exactly one file by thread ID and working directory; two matches
+are refused as `transcript_missing` (console-chat-hub-stage-6).
 
 Every message of a supported transcript stays reachable: Load
 older messages at the top of the conversation pages back to its first message,
-50 at a time, keeping the reading position. Scrolling up yourself near the top of
+50 at a time, keeping the reading position. A gap, older or latest read keeps the
+first visible message at the same distance from the top of the pane (or, when the
+1000-message bound dropped it, the nearest kept one), also when a live message
+arrives during the read; a reader at the end stays at the end. Scrolling up yourself near the top of
 the loaded messages reads the next older page by itself, one read at a time; opening
 the conversation or a short transcript never does. A failed read shows its error and
 the button, and scrolling does not retry it until you select the button. When the browser reconnects after

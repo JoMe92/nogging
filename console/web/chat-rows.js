@@ -102,6 +102,8 @@ export function messageNode(message, agent, unread, clock, grouped = false, whol
   const own = message.sender === 'owner' ? splitImageLines(text) : { text, images: 0 };
   return el('li', { class: messageClass(message, unread, grouped),
     'data-message-cursor': message.cursor, tabindex: '-1' },
+  // TASK-HS6-009: the row's own named unread mark, shown by CSS only while the row is unread.
+  el('span', { class: 'chat-unread-dot', role: 'img', 'aria-label': msg('chat.unreadRow') }),
   grouped && !message.kind ? null : byline(message, agent, clock),
   // TASK-CX5-002: a runtime error is labelled as the runtime's notice, not passed off as the agent's reply.
   message.kind === 'runtime' ? el('p', { class: 'chat-runtime-mark' }, msg('chat.runtime', { runtime: 'Claude' })) : null,

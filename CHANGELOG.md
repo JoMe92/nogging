@@ -9,6 +9,40 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.61.0] - 2026-12-21
+
+### Added
+
+- A new chat defaults to the first ready planning runtime, and the + opens one Neuer Chat sheet that starts with one Senden. (SNC-001, SNC-002)
+- The sheet hands its text to the Board form; the Planer create button is renamed Neuer Entwurf. (SNC-003)
+- Pending chat starts are kept per tab and resumed on load; only running starts count toward the cap. (SNC-004)
+- A worker question is answered with one tap or one Senden, with no confirmation. (SNC-008)
+- A Wartet row defers one day with one Später. (SNC-009)
+- A review is given back in one step after the note. (SNC-010)
+- A Board card is dropped in one inline step with a required reason. (SNC-011)
+- Mehr is one flat list with Hilfe and theme rows. (SNC-013)
+- A new chat is the first entry of the conversation list at once. (SNC-005)
+
+### Changed
+
+- A ticket is rejected without a destination choice. (SNC-012)
+- Live pages drop the manual Refresh; failed reads retry. (SNC-014)
+- `@fission-ai/openspec` is bumped from 1.14.3 to 2.4.1.
+
+### Fixed
+
+- Codex rollouts are found by start day and with large headers. (HS6-001)
+- Machine-made Claude and Codex user rows are shown as System. (HS6-002)
+- A quiet chat tail reads the newest messages instead of resetting. (HS6-003)
+- A sending bubble settles once on gap, page and latest reads. (HS6-004)
+- Chat reads, form-token reads and send POSTs end after 25 s. (HS6-005)
+- A bounded recovery keeps the dropped range as a gap. (HS6-006)
+- Gap, older and latest reads stay anchored at the top visible message. (HS6-007)
+- The first open uses the baseline; the switcher re-reads sessions itself. (HS6-008)
+- Inline code and table cells wrap on a phone, and every unread row is marked. (HS6-009)
+- Chat Markdown renders tables after paragraphs, nested lists, list fences and in-word underscores. (HS6-010)
+- Markdown in chat rows keeps code blocks, lists and emphasis. (HS6-010)
+
 ## [3.60.0] - 2026-12-21
 
 ### Changed

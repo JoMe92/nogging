@@ -14,7 +14,7 @@ import {
   button, card, card as cardBox, chip, emptyState, errorState, field, input, loadingState, notice, pageHeading, select as selectNode, setBusy, setField,
   statusRow, submenu as submenuNav, tab, table as dsTable, toolbar,
 } from '../components.js';
-import { modelAvailability, refreshNote } from '../activity-model.js';
+import { modelAvailability } from '../activity-model.js';
 import { formatAge, harnessBadge, sessionHref } from '../format.js';
 import { capabilityLines, gapText } from '../capabilities-model.js';
 import { readJson } from '../ticket-read.js';
@@ -269,12 +269,13 @@ export function capabilitiesSection(capabilities) {
 }
 
 /** The nodes of one sub-page for one answer of /api/v1/routing (and, for Defaults, of the board). */
-export function settingsNodes(page, answer, nowMs, board = null) {
+export function settingsNodes(page, answer, nowMs, board = null, onRetry = null) {
   if (answer.error && !answer.data) {
     return [errorState({
       title: message('settings.unavailable'),
       text: `${answer.error.message}. ${message('settings.tryAgain')}`,
       hint: 'nogg api routing',
+      action: onRetry ? { onClick: onRetry } : undefined,
     })];
   }
   const age = formatAge(answer.fetched_at, nowMs);
@@ -293,12 +294,11 @@ registerView('settings', {
   render(container, params) {
     const page = SETTINGS_PAGES.some((entry) => entry.page === params.page) ? params.page : 'models';
     const body = el('div', { class: 'settings' });
-    const refresh = button({ label: message('settings.refresh'), variant: 'secondary', 'aria-describedby': 'settings-refresh-note' });
     // The diagnostics row has its own slot, repainted only when the verdict changes, so a refresh
     // never takes the focus from its button.
     const buildSlot = el('div', { class: 'settings-build-slot' });
-    container.append(pageHeading(message('nav.settings')), submenu(page), buildSlot, toolbar(message('settings.reading'), refresh),
-      el('p', { id: 'settings-refresh-note', class: 'ds-hint display-note' }, `${refreshNote} ${message('settings.refreshNote')}`), body);
+    // A polled read has no manual Refresh (TASK-SNC-014); a failed read offers its own retry.
+    container.append(pageHeading(message('nav.settings')), submenu(page), buildSlot, body);
     const loadedBuild = pageBuildId(document);
     let buildRead = null;
     let buildKey = null;
@@ -323,7 +323,7 @@ registerView('settings', {
       if (closed) return;
       clear(body);
       if (answer === null) body.appendChild(loadingState({ title: message('session.loading'), text: message('settings.loading') }));
-      else body.append(...settingsNodes(page, answer, Date.now(), board));
+      else body.append(...settingsNodes(page, answer, Date.now(), board, () => poller.load({ fresh: true })));
       if (page === 'models' && answer?.data?.models && request === null) {
         request = requestForm({ models: () => answer?.data?.models ?? {}, board: () => board, isClosed: () => closed, onEnded: () => poller.load({ fresh: true }) });
         formSlot.appendChild(request.form);
@@ -338,11 +338,6 @@ registerView('settings', {
         read: () => readJson('/api/v1/capabilities'),
         apply(result) { capabilities = result.body?.data ?? capabilities ?? null; shown(capabilities); }, // a failed read keeps the last good answer
         intervalMs: CAPABILITIES_POLL_MS,
-      });
-      refresh.addEventListener('click', async () => {
-        setBusy(refresh, true, message('settings.refreshing'));
-        await capabilitiesPoller.load({ fresh: true });
-        setBusy(refresh, false);
       });
       body.appendChild(loadingState({ title: message('session.loading'), text: message('settings.loading') }));
       capabilitiesPoller.start();
@@ -366,11 +361,6 @@ registerView('settings', {
       if (tickets && !tickets.failure) board = tickets.body.data ?? null;
       paint();
     };
-    refresh.addEventListener('click', async () => {
-      setBusy(refresh, true, message('settings.refreshing'));
-      await poller.load({ fresh: true });
-      setBusy(refresh, false);
-    });
     paint();
     const poller = createViewPoller({ read, apply: show, intervalMs: POLL_MS });
     poller.start();

@@ -233,12 +233,15 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     if (paging) return Promise.resolve(false);
     paging = true;
     historyStatus.textContent = msg('chat.loadingOlder');
+    anchor = topAnchor();
+    const before = pane.scrollTop ?? 0;
     return (async () => {
       try {
         const data = await loadLatest();
         if (!data || !Array.isArray(data.messages)) throw new Error('unexpected answer');
         history.latest(data);
         if (data.latest) latest = data.latest;
+        if (pendings.size) pendings.settleRows(history.messages);
         historyStatus.textContent = '';
         return true;
       } catch (error) {
@@ -248,7 +251,12 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
         paging = false;
         paint({ rebuild: true });
         painted = shown();
-        if (historyStatus.textContent === '') jump('latest'); else syncLatest();
+        if (historyStatus.textContent === '') jump('latest');
+        else {
+          // TASK-HS6-007: a failed latest read leaves the reader where they were.
+          if (pinned) pane.scrollTop = scrollEnd(); else if (!restoreAnchor(anchor)) pane.scrollTop = before;
+          syncLatest();
+        }
       }
     })();
   }
@@ -401,7 +409,9 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
    */
   function showPending({ id, text, result, thumbs } = {}) {
     if (disposed) return null;
-    const entry = pendings.add({ id, text, result, thumbs, baseline: history.messages.at(-1)?.cursor ?? -1 });
+    // TASK-HS6-004: the transport cursor is the baseline, so a row a later gap, page or latest read brings still settles.
+    const entry = pendings.add({ id, text, result, thumbs,
+      baseline: Math.max(history.cursor ?? -1, history.messages.at(-1)?.cursor ?? -1) });
     if (!entry) return null;
     const key = entry.key;
     if (!entry.added) return key;
@@ -477,20 +487,51 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   }
 
 
+  /**
+   * TASK-HS6-007: the first message visible and its offset from the pane's top, noted before a gap,
+   * older or latest read; null without layout geometry.
+   */
+  function topAnchor() {
+    const box = rectOf(pane);
+    if (!box) return null;
+    for (const item of messageNodes()) {
+      const r = rectOf(item);
+      if (r && r.bottom > box.top + 1) return { at: Number(item.getAttribute('data-message-cursor')), offset: r.top - box.top };
+    }
+    return null;
+  }
+  /** After the repaint, scroll so the anchored message (or the nearest held one) has its offset again. */
+  function restoreAnchor(anchor) {
+    const box = rectOf(pane);
+    if (!anchor || !box) return false;
+    let best = null; let distance = Infinity;
+    for (const item of messageNodes()) {
+      const d = Math.abs(Number(item.getAttribute('data-message-cursor')) - anchor.at);
+      if (d < distance) { best = item; distance = d; }
+    }
+    const r = rectOf(best);
+    if (!r) return false;
+    pane.scrollTop = Math.max(0, Math.min(scrollEnd(), (pane.scrollTop ?? 0) + (r.top - box.top) - anchor.offset));
+    return true;
+  }
+
   /** Read one page for `range` (null: the older end); the reading position stays where it was. */
   // The distance from the end while a page is read; the reader's scrolls during the read update it.
   let fromBottom = 0;
+  let anchor = null;
   async function readPage(range) {
     const boundary = range === null ? history.older : range.before;
     if (!loadPage || paging || boundary === null) return false;
     paging = true;
     historyStatus.textContent = msg('chat.loadingOlder');
     fromBottom = (pane.scrollHeight ?? 0) - (pane.scrollTop ?? 0);
+    anchor = topAnchor();
     try {
       const data = await loadPage(boundary);
       if (data?.reset) { historyStatus.textContent = ''; paging = false; apply(data); return false; }
       if (!data?.page) throw new Error('unexpected answer');
       history.page(range, data);
+      if (pendings.size) pendings.settleRows(history.messages);
       historyStatus.textContent = '';
       return true;
     } catch (error) {
@@ -501,6 +542,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       paging = false;
       paint({ rebuild: true });
       if (pinned) pane.scrollTop = scrollEnd();
+      else if (restoreAnchor(anchor)) { /* TASK-HS6-007: the top visible message keeps its offset */ }
       else if (range === null) pane.scrollTop = Math.max(0, (pane.scrollHeight ?? 0) - fromBottom);
       syncLatest();
     }
@@ -516,7 +558,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     const top = pane.scrollTop ?? 0;
     const upward = top < lastTop;
     lastTop = top;
-    if (paging) fromBottom = (pane.scrollHeight ?? 0) - top;
+    if (paging) { fromBottom = (pane.scrollHeight ?? 0) - top; anchor = topAnchor() ?? anchor; }
     if (!upward || !readerScrolling() || paging || olderFailed || history.older === null) return;
     if (top <= (pane.clientHeight ?? 0)) readPage(null);
   };
@@ -528,6 +570,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       const open = history.gaps.filter((gap) => gap.before > (cursor ?? 0));
       if (!open.length) return true;
       if (!(await readPage(open[0]))) return false;
+      // TASK-HS6-006: at the retention bound the rest stays a gap ("Load missing messages").
+      if (history.messages.length >= history.max) break;
     }
     return !history.gaps.some((gap) => gap.before > (cursor ?? 0));
   }

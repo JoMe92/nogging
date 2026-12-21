@@ -10,7 +10,7 @@ import { parseRoute, registerView } from '../router.js';
 import { clear, el } from '../dom.js';
 import { errorState } from '../components.js';
 import { agentName, createWorkingLine, findSession, createChatPanel, openQuestion, questionLine, replyAllowed } from '../chat.js';
-import { readChatCursor, writeChatCursor } from '../chat-read-state.js';
+import { openingReadCursor, writeChatCursor } from '../chat-read-state.js';
 import { message } from '../messages.js';
 import { plannerClient } from '../planner-client.js';
 import { createChatImageView } from '../chat-image-view.js';
@@ -23,7 +23,7 @@ const FAILED_REASON = Object.freeze({ none: 'chat.noneTitle', offline: 'chat.off
 import { blobBase64, browserImageTools } from '../chat-image-prepare.js';
 import { browserMedia } from '../chat-voice.js';
 import { holdReload } from '../build-refresh.js';
-import { createChatSwitcher, roleLabel } from '../chat-switcher.js';
+import { createChatSwitcher, roleLabel, switcherSessions } from '../chat-switcher.js';
 import { renderLanding } from '../chat-landing.js';
 import { chatUnread } from '../chat-unread.js';
 import { followVisualViewport } from '../chat-viewport.js';
@@ -41,6 +41,7 @@ import { STARTING_CODES, chatAccessState, chatRetryable, chatStartingLine, chatS
 // TASK-AJV-001: the retry and read-pace rules live in chat-pace.js; re-exported for the tests.
 import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace, createRetryLoop, retryDelay } from '../chat-pace.js';
 export { retryDelay, chatRetryTimer };
+import { withReadTimeout } from '../ticket-read.js';
 // TASK-AJY-001: the pinned cards and the not-running fallback rules live in chat-pinned.js; re-exported.
 import { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
 import { chatEventsPath, chatHistoryPath, chatMessagePath, chatReadPath } from '../chat-routes.js';
@@ -98,10 +99,17 @@ function fullScreen(container, view) {
   };
 }
 
-async function getJson(path) {
-  const response = await fetch(path, { headers: { Accept: 'application/json' } });
-  let body = null;
-  try { body = await response.json(); } catch { /* a bad source answer becomes a readable error */ }
+/**
+ * One chat read. TASK-HS6-005: it ends after 25 s (Decision 5) and then throws, which every
+ * caller treats as an offline read, so its `reading` lock clears and retry/backoff carry on.
+ */
+export async function getJson(path, { timeoutMs, timers } = {}) {
+  const { response, body } = await withReadTimeout(async (signal) => {
+    const answer = await fetch(path, { headers: { Accept: 'application/json' }, signal });
+    let parsed = null;
+    try { parsed = await answer.json(); } catch { /* a bad source answer becomes a readable error */ }
+    return { response: answer, body: parsed };
+  }, { timeoutMs, timers });
   if (!response.ok || !body?.data) {
     const retryAfter = Number(response.headers?.get?.('Retry-After'));
     return { status: response.status, code: body?.error?.code, retryAfter: Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : 1,
@@ -163,15 +171,16 @@ function renderConversation(container, name) {
     // render does the existing bounded transcript read with that conversation's own unread cursor.
     // One session-list read serves the selector and the agent strip (TASK-CFT-002).
     let sessionsRead = null;
+    const fetchSessions = () => fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
+      .then(async (response) => (response.ok ? (await response.json())?.data ?? null : null));
     const readSessions = () => {
-      sessionsRead ??= fetch('/api/v1/sessions', { headers: { Accept: 'application/json' } })
-        .then(async (response) => (response.ok ? (await response.json())?.data ?? null : null));
+      sessionsRead ??= fetchSessions();
       return sessionsRead;
     };
     // TASK-CFT-003: the title opens the switcher sheet; the owner's drafts are read when it first opens.
     const switcher = createChatSwitcher({ current: name,
       unread: chatUnread,
-      sessions: () => readSessions(),
+      sessions: switcherSessions(readSessions, fetchSessions),
       drafts: () => ownerDrafts(),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CPY-003: one header row on every width: back, the agent's name and one status dot whose
@@ -471,7 +480,7 @@ function renderConversation(container, name) {
         nameAgent(identity);
         let storage = null;
         try { storage = window.localStorage; } catch { /* this Console may have storage disabled */ }
-        const stored = readChatCursor(storage, identity);
+        const stored = openingReadCursor(storage, identity);
         panel = createChatPanel({ identity, readCursor: stored, canReply: replyAllowed(identity),
           isPhone: () => window.matchMedia('(max-width: 767px)').matches,
           onRead: (cursor) => writeChatCursor(storage, identity, cursor),
@@ -507,26 +516,34 @@ function renderConversation(container, name) {
         void refreshQuestion();
         // Unread messages below the snapshot (a stored cursor older than its window) are read back now.
         if (panel.gaps.length) void recoverGap();
+        say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'), 'connected');
+        onVisibilityChange = () => { if (!document.hidden) { panel?.foreground(); wake(); } };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        timer = setInterval(tick, POLL_MS);
+        timer.unref?.();
         // TASK-CFT-003: a Planner's or Lead's conversation whose session the sessions read shows ended
         // or absent sends nothing; a failed read leaves the server's refusal as the only check.
-        // The orchestrator's composer never waits for that read: the rule never disables it.
-        const listed = targetRole() === 'orchestrator' ? null : await readSessions().catch(() => null);
-        if (closed) return;
-        noteSession(listed);
-        clear(dock);
-        dock.appendChild(strip.node);
-        if (!replyAllowed(identity)) dock.appendChild(noReplyLine());
-        else if (targetRole() !== 'orchestrator' && notRunning(listed, name)) {
-          dock.appendChild(inactiveComposer({ reason: message('reply.notRunning'), onFallback: () => {
-            leavePrefill(askReference(targetRole(), sessionSeen, name));
-            if (!closed) window.location.hash = '#/chat';
-          } }));
-        } else {
+        // TASK-HS6-005: polling above and the composer below never wait for that read; the
+        // composer is drawn from the identity the transcript gave, and an ended session read
+        // later turns an idle composer inactive.
+        let reply = null;
+        const drawDock = (listed) => {
+          clear(dock);
+          dock.appendChild(strip.node);
+          if (!replyAllowed(identity)) { dock.appendChild(noReplyLine()); return; }
+          if (targetRole() !== 'orchestrator' && notRunning(listed, name)) {
+            reply = null;
+            dock.appendChild(inactiveComposer({ reason: message('reply.notRunning'), onFallback: () => {
+              leavePrefill(askReference(targetRole(), sessionSeen, name));
+              if (!closed) window.location.hash = '#/chat';
+            } }));
+            return;
+          }
           const own = panel;
           // TASK-CIM-002, TASK-CAI-001: the orchestrator's and a running Planner's or Lead's composer
           // offer the attach control; an ended one never reaches here, any other role gets none.
           const tools = ['orchestrator', 'planning', 'lead'].includes(targetRole()) ? browserImageTools() : null;
-          const reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), attach: Boolean(tools), deps: {
+          reply = createReplyFlow({ target: name, identity, targetLabel: targetText(), attach: Boolean(tools), deps: {
             images: tools ? { tools, base64: blobBase64, thumb: (blob) => URL.createObjectURL(blob), release: (url) => URL.revokeObjectURL(url) } : undefined,
             fetch: (url, init) => globalThis.fetch(url, init), confirm: (text) => globalThis.confirm(text),
             randomUUID: () => globalThis.crypto.randomUUID(), onSent: wake,
@@ -543,13 +560,17 @@ function renderConversation(container, name) {
           renameTarget = () => reply.setTarget(targetText());
           // TASK-CERCHAT-002: a Console update waits for this composer's draft and send or dictation.
           releaseReload?.();
-          releaseReload = holdReload(() => reply.busy);
+          releaseReload = holdReload(() => reply?.busy);
+        };
+        drawDock(null);
+        if (targetRole() === 'orchestrator') noteSession(null);
+        else {
+          void readSessions().catch(() => null).then((listed) => {
+            if (closed) return;
+            noteSession(listed);
+            if (notRunning(listed, name) && reply && !reply.busy) drawDock(listed);
+          });
         }
-        say(message(result.data.truncated ? 'chat.bounded' : 'chat.loaded'), 'connected');
-        onVisibilityChange = () => { if (!document.hidden) { panel?.foreground(); wake(); } };
-        document.addEventListener('visibilitychange', onVisibilityChange);
-        timer = setInterval(tick, POLL_MS);
-        timer.unref?.();
       } catch {
         if (!closed) {
           dropPlaceholder();

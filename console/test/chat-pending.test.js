@@ -347,3 +347,48 @@ test('TASK-HS3-010: a transcript confirmation before 90 s leaves no button and r
   assert.equal(await pendings.resend('a'), null);
   assert.deepEqual(calls, []);
 });
+
+// --- TASK-HS6-004 (design Decision 4): a bubble settles once, whichever read brings its row ------
+test('TASK-HS6-004: a row settles one entry once, also when a later read brings it again', () => {
+  const pending = createPendingSends({ later: () => {} });
+  pending.add({ id: 'a', text: 'hi', result: 'sending', baseline: 3 });
+  pending.add({ id: 'b', text: 'hi', result: 'sending', baseline: 3 });
+  pending.settleRows([{ cursor: 5, sender: 'owner', text: 'hi' }]);
+  pending.settleRows([{ cursor: 5, sender: 'owner', text: 'hi' }]);
+  assert.deepEqual(pending.list().map((p) => p.id), ['b'], 'the same row never settles a second bubble');
+});
+
+const owner = (cursor, text) => ({ cursor, sender: 'owner', text });
+const agentRows = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ cursor: from + i, sender: 'agent', text: `a${from + i}` }));
+
+test('TASK-HS6-004: the bubble settles when a gap read brings its row', async () => {
+  const panel = createChatPanel({ identity, readCursor: 3, later: () => {},
+    loadPage: async () => ({ page: true, messages: [...agentRows(11, 14), owner(15, 'hallo')], older: 10, cursor: 40 }) });
+  panel.apply({ identity, messages: agentRows(1, 3), cursor: 10 });
+  panel.showPending({ id: 'p', text: 'hallo', result: 'sending' });
+  panel.apply({ identity, gap: true, older: 30, messages: agentRows(31, 40), cursor: 40 });
+  assert.equal(panel.pending.length, 1, 'the row lies in the gap');
+  assert.equal(panel.gaps.length, 1);
+  await panel.recover(1);
+  assert.equal(panel.pending.length, 0, 'the gap read settled it');
+});
+
+test('TASK-HS6-004: the bubble settles when the latest read brings its row', async () => {
+  const panel = createChatPanel({ identity, readCursor: 3, later: () => {},
+    loadLatest: async () => ({ messages: [...agentRows(50, 59), owner(60, 'hallo')], older: 49, cursor: 60, latest: owner(60, 'hallo') }) });
+  panel.apply({ identity, messages: agentRows(1, 3), cursor: 10 });
+  panel.showPending({ id: 'p', text: 'hallo', result: 'sending' });
+  panel.apply({ identity, messages: [], cursor: 10, latest: { cursor: 60, sender: 'owner' } });
+  assert.equal(panel.pending.length, 1);
+  await panel.jumpLatest();
+  assert.equal(panel.pending.length, 0, 'the latest read settled it');
+});
+
+test('TASK-HS6-004: a row at or below the transport cursor at the tap never settles a bubble', async () => {
+  const panel = createChatPanel({ identity, readCursor: 3, later: () => {},
+    loadPage: async () => ({ page: true, messages: [owner(2, 'hallo')], older: null, cursor: 10 }) });
+  panel.apply({ identity, messages: agentRows(3, 4), older: 2, cursor: 10 });
+  panel.showPending({ id: 'p', text: 'hallo', result: 'sending' });
+  await panel.loadOlder();
+  assert.equal(panel.pending.length, 1, 'an older page with the same text is not this send');
+});
