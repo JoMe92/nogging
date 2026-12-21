@@ -84,7 +84,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
   The Verbrauch tab shows no "Jetzt aktualisieren" and no note about it beside its polled feed; a failed read keeps "Erneut versuchen".
   Tests: small (red-first: no refresh control; retry after a failed read).
   Check: `console/test/cockpit-usage.test.js`.
-- [ ] TASK-CS2-016 [standard] [security] [~110 loc: PO-sized slice below the range] Enrolment has a way back and one wording, and notifications are one tap.
+- [x] TASK-CS2-016 [standard] [security] [~110 loc: PO-sized slice below the range] Enrolment has a way back and one wording, and notifications are one tap.
   After an enrolment or a pairing Geräte offers "Zurück" to the page the owner came from; enrolling is called "registrieren" everywhere and "Anmelden" means only the login, and the pairing hint names the page that has the button; with notifications off one "Benachrichtigungen einschalten" button subscribes to the owner's needs and the choice of topics shows only once on; on a device that is not enrolled the notifications row links Geräte; "Dieses Gerät" on Mehr is shown, not collapsed; the enrolment and pairing routes, codes and rate limits are untouched.
   Tests: small (red-first: back link after enrol and after pairing; one wording in the table; one subscribe request from the button; the unenrolled row links Geräte; Mehr shows the device rows with no disclosure).
   Check: `console/test/planner-owner.test.js`, `console/test/notifications.test.js`, `console/test/moved-views.test.js`, `console/test/messages.test.js`.
