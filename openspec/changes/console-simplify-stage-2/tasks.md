@@ -58,7 +58,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
 
 ## 5. Planner drafts
 
-- [ ] TASK-CS2-011 [standard] [~110 loc: PO-sized slice below the range] The planner draft page has one creator and no manual reload.
+- [x] TASK-CS2-011 [standard] [~110 loc: PO-sized slice below the range] The planner draft page has one creator and no manual reload.
   The Ideen page offers one control that creates a draft (the idea form), not also "Neuer Entwurf"; a draft's plan loads when its sheet opens and shows no "Plan neu laden"; the interview's language starts as the Console's language; the model state, effort and size words of the planner chat are German; retention keeps its explicit Save.
   Tests: small (red-first: one creator; plan read on open; interview default language; German words for each model state and effort; retention not saved before Save).
   Check: `console/test/planner-owner.test.js`, `console/test/planner-artifacts.test.js`, `console/test/planner-interview.test.js`, `console/test/planner-chat.test.js`.

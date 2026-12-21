@@ -21,7 +21,8 @@ import { OPAQUE_ID, STATE_VERSION, newId, readDoc, writeDoc } from './store.js';
 import { cleanHidden } from '../../web/hidden-chars.js';
 
 export const MODES = Object.freeze(['explore', 'design', 'prepare']);
-export const DEFAULT_LANGUAGE = 'en';
+/** A new interview starts in the Console's language, German (web/messages.js DEFAULT_LOCALE; TASK-CS2-011). */
+export const DEFAULT_LANGUAGE = 'de';
 export const MAX_QUESTIONS = 100;
 export const MAX_SUGGESTIONS = 4;
 export const TEXT_MAX = 2000;

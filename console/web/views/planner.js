@@ -98,7 +98,8 @@ export function listNodes({ list, query = '', archived = false, problem = null, 
     ? el('ul', { class: 'planner-drafts' }, drafts.map((draft) => draftRow(draft, nowMs, on.archive)))
     : emptyState({ title: archived ? message('planner.noArchived') : message('planner.noDrafts'), text: query ? message('planner.noMatch') : message('planner.startNew') });
   return [
-    pageHeading(message('nav.planner'), { actions: [button({ label: message('planner.newChat'), variant: 'primary', on: { click: () => on.create() } })] }),
+    // The idea form above is the one control that creates a draft (TASK-CS2-011).
+    pageHeading(message('nav.planner')),
     top,
     el('p', { class: 'planner-note' }, PRIVATE_NOTE),
     problem ? notice({ kind: 'warning' }, el('p', null, problem)) : null,
@@ -184,13 +185,14 @@ registerView('planner', {
       if (chat?.draftId !== draft.id) {
         chat?.mounted.leave();
         // A draft opens on its chat; Plan and Quellen are closed sheets over it (TASK-CFT-005).
-        const workspace = plannerPanes('chat', (name) => { state.pane = name; });
+        let plan = null;
+        const workspace = plannerPanes('chat', (name) => { state.pane = name; if (name === 'plan') plan?.open(); });
         const { root: host, panes } = workspace;
         const chatPane = panes.chat; const planPane = panes.plan; const sourcesPane = panes.sources;
         const readUsage = async () => (await readJson('/api/v1/usage')).body?.data ?? null;
         // The three pane roots stay mounted while hidden so tab switches preserve chat text/focus.
         const attached = mountContext(sourcesPane, { api, draftId: draft.id });
-        const plan = mountPlanPane(planPane, { api, draftId: draft.id });
+        plan = mountPlanPane(planPane, { api, draftId: draft.id });
         // The hand-over to formal planning sits below the plan it shares (TASK-NCW-020).
         const transfer = mountTransfer(planPane, { api, draftId: draft.id });
         const mounted = mountChat(chatPane, { api, draftId: draft.id, readUsage, onTurnEnd: () => attached.refresh(),
@@ -236,11 +238,6 @@ registerView('planner', {
 
     const listOn = {
       search: (q) => { state.query = q; paintList(); },
-      create: async () => {
-        const r = await api.create(null, window.crypto.randomUUID());
-        if (r.ok) window.location.hash = `#/planner/${encodeURIComponent(r.body.draft.id)}`;
-        else { note(r); paintList(); }
-      },
       archive: async (draft) => { note(await api.archive(draft.id, !draft.archived, draft.version)); paintList(); },
       retention: async (days) => { note(await api.setRetention(days)); paintList(); },
     };

@@ -330,7 +330,7 @@ test('the interview contract: its example and a live view conform', () => {
 test('the panel: nothing is preselected, Decide later keeps the question open and the view switch keeps it', async () => {
   const { find, findAll, textOf } = await import('./helpers/fake-dom.js');
   const { mountInterview } = await import('../web/views/planner-interview-panel.js');
-  const { interviews, draft } = setup();
+  const { interviews, draft } = setup(undefined, { language: 'en' });
   const calls = [];
   const wrap = (fn) => { try { return { ok: true, body: { interview: fn() } }; } catch (e) { return { ok: false, code: e.code, text: e.message, body: { error: { code: e.code }, ...e.extra } }; } };
   const methods = { mode: 'setMode', language: 'setLanguage', ask: 'ask', answer: 'answer', skip: 'skip', revise: 'revise' };
@@ -359,4 +359,10 @@ test('the panel: nothing is preselected, Decide later keeps the question open an
   assert.equal(mounted.state.interview.mode, 'design');
   assert.equal(mounted.state.interview.open_questions.length, 1, 'switching the view keeps the open question');
   mounted.leave();
+});
+
+// TASK-CS2-011: a new interview starts in the Console's language, not in English.
+test('a new interview starts in the Console language', async () => {
+  const { interviews, draft } = setup();
+  assert.equal(interviews.get(OWNER, draft).language, 'de');
 });

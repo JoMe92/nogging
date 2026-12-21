@@ -99,7 +99,8 @@ export function planPaneNodes(state, on) {
     rev.id === plan.current?.id ? el('span', { class: 'planner-chat-meta' }, message('plannerArtifacts.current')) : button({ label: message('plannerArtifacts.restore'), variant: 'quiet', on: { click: () => on.restore(rev.id) } }))));
   const commentsList = el('ul', { class: 'planner-plan-comments' }, ...(plan.comments ?? []).map((item) => el('li', null,
     el('blockquote', null, item.quote), el('p', null, item.text), el('p', { class: 'planner-chat-meta' }, `${LABELS[item.section]} · revision ${item.revision.slice(0, 8)}`))));
-  return [panel({ title: message('plannerArtifacts.plan'), actions: [button({ label: message('plannerArtifacts.reload'), variant: 'quiet', on: { click: () => on.reload() } })] },
+  // The plan is read when its sheet opens; there is no manual reload (TASK-CS2-011).
+  return [panel({ title: message('plannerArtifacts.plan') },
     state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
     el('p', { class: 'planner-chat-meta' }, plan.current ? message('plannerArtifacts.revisionCount', { id: plan.current.id.slice(0, 8), count: plan.revisions.length }) : message('plannerArtifacts.noRevision')),
     state.conflict ? notice({ kind: 'warning', title: message('plannerArtifacts.conflict') }, el('p', null, message('plannerArtifacts.conflictHelp'))) : null,
@@ -126,10 +127,10 @@ export function planPaneNodes(state, on) {
 export function mountPlanPane(container, { api, draftId }) {
   const state = { plan: null, sections: {}, problem: null, conflict: false, suggestionSection: 'goals', suggestionText: '', compareFrom: '', compareTo: '', commentRevision: '', commentSection: 'goals', commentQuote: '', commentText: '', comparison: null, closed: false };
   const paint = () => { if (!state.closed) { clear(container); container.append(...planPaneNodes(state, on)); } };
-  const update = (result) => {
+  const update = (result, { keepEdits = false } = {}) => {
     state.problem = result.ok ? null : result.text;
     if (!result.ok && result.code === 'stale_version') { state.conflict = true; if (result.body?.plan) state.plan = result.body.plan; }
-    else if (result.ok) { state.plan = result.body.plan; state.conflict = false; state.sections = { ...(state.plan.current?.sections ?? {}) }; }
+    else if (result.ok) { state.plan = result.body.plan; state.conflict = false; if (!keepEdits) state.sections = { ...(state.plan.current?.sections ?? {}) }; }
     if (result.ok && state.plan?.current) {
       if (!state.compareFrom) state.compareFrom = state.plan.revisions[0]?.id ?? '';
       state.compareTo = state.plan.current.id;
@@ -138,13 +139,13 @@ export function mountPlanPane(container, { api, draftId }) {
     paint();
     return result.ok;
   };
+  // Reading the plan again keeps what the owner typed but has not saved yet.
   const reload = async () => {
-    const result = await api.plan(draftId);
-    if (result.ok) state.sections = { ...(result.body.plan.current?.sections ?? {}) };
-    return update(result);
+    const before = JSON.stringify(state.plan?.current?.sections ?? {});
+    const dirty = Boolean(state.plan) && JSON.stringify(state.sections) !== before;
+    return update(await api.plan(draftId), { keepEdits: dirty });
   };
   const on = {
-    reload,
     async save() { update(await api.planAction(draftId, 'edit', { version: state.plan.version, sections: state.sections })); },
     async saveDiagrams() {
       const parsed = readDiagramPlan(state.sections.diagrams ?? state.plan.current?.sections.diagrams ?? EMPTY_DIAGRAMS);
@@ -180,6 +181,9 @@ export function mountPlanPane(container, { api, draftId }) {
   };
   reload();
   return {
+    /** The plan sheet opened: read the plan again. */
+    open: () => reload(),
+    state,
     suggest(text) { state.suggestionText = text; state.suggestionSection = 'goals'; paint(); },
     leave() { state.closed = true; },
   };

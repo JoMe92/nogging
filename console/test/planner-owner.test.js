@@ -587,7 +587,7 @@ test('the Planner page: a device that is not enrolled sees how to enrol or pair,
   const listText = listPage.children.map(textOf).join(' ');
   assert.match(listText, /Sie erstellen kein Ticket und belegen keine Planungssperre/);
   assert.doesNotMatch(listText, /Laptop|Pair another device/, 'device management is not part of Planner');
-  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf), ['Neuer Entwurf', 'Suchen', 'Archivieren']);
+  assert.deepEqual(findAll(listPage, (n) => n.tag === 'button').map(textOf), ['Suchen', 'Archivieren'], 'the idea form is the one creator (TASK-CS2-011)');
   const devicePage = { tag: 'div', children: [devicesPanel({ devices,
     pairing: { code: 'ABCDE-FGHJK', expires_at: '2026-12-12T12:05:00Z' }, nowMs: NOW }, on)] };
   const deviceText = devicePage.children.map(textOf).join(' ');
@@ -1139,4 +1139,23 @@ test('the interview offers its prompts and suggested answers as chips', async ()
   const q = { id: 'q1', text: 'Who?', status: 'open', suggestions: [{ id: 's1', label: 'Owners', tradeoffs: 'narrow' }] };
   const asking = interviewNodes({ interview: { mode: 'explore', language: 'en', questions: [q], current: 'q1' } }, on);
   assert.deepEqual(chips(asking), ['Owners'], 'a suggested answer is a chip');
+});
+
+// TASK-CS2-011: the Ideen page has one creator, and the retention keeps its explicit Save.
+test('the draft list offers no second creator and retention waits for Save', async () => {
+  const { find, textOf } = await import('./helpers/fake-dom.js');
+  const { listNodes } = await import('../web/views/planner.js');
+  const { retentionNodes } = await import('../web/views/planner-lifetime.js');
+  const page = document.createElement('div');
+  page.append(...listNodes({ list: { drafts: [] } }, { search() {}, archive() {} }).filter(Boolean));
+  assert.equal(find(page, (n) => n.tag === 'button' && /Entwurf/.test(textOf(n))), null);
+  assert.doesNotMatch(textOf(page), /Neuer Entwurf/);
+  const saved = [];
+  const form = retentionNodes({ retention: { archived_days: null } }, { retention: (days) => saved.push(days) });
+  const select = find(form, (n) => n.tag === 'select');
+  select.value = '30';
+  (select.listeners?.change ?? []).forEach((fn) => fn({ target: select }));
+  assert.deepEqual(saved, [], 'choosing a value saves nothing');
+  find(form, (n) => n.tag === 'form').listeners.submit[0]({ preventDefault() {} });
+  assert.deepEqual(saved, [30]);
 });
