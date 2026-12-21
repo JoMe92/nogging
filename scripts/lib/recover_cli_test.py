@@ -8,6 +8,7 @@ import unittest
 from contextlib import redirect_stdout
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -62,6 +63,102 @@ class RecoverTest(unittest.TestCase):
                 record.write_text(json.dumps({'bead_id': 'SPEC-example', **fields}))
                 self.assertEqual(self.report(self.cli.recover),
                                  (0, f'recover: nothing in flight — {expected}\n'))
+
+    def scan_fixture(self, issues=(), owners=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        commits = {issue['id']: ('0123456789abcdef', 'work', 1) for issue in issues}
+        fixture = patch.multiple(
+            self.cli,
+            ROOT=root,
+            LOCKS=root,
+            ORCHESTRATOR_LOCKS=root,
+            planning_locks=lambda: root,
+            orchestrator_local_lock_note=lambda: None,
+            beads=lambda: issues,
+            resolve_ref=lambda name: 'base',
+            bead_owners=lambda: owners or {},
+            commit_tokens_with_subject=lambda rng: commits,
+            branch_commit_tokens=lambda: set(commits),
+            mapping=lambda issue: (None, None),
+            materialize_journals=lambda: {},
+            changes=lambda root: [],
+            materialized_change_state=lambda names: (set(), set()),
+            validate=lambda fallback_ref: (None, None, [], None),
+            recorded_worktree_lines=lambda: ([], []),
+            worktree_integrity_diagnostics=lambda: ([], []),
+            run=lambda *args, **kwargs: SimpleNamespace(stdout=''),
+            git_dir=lambda: None,
+            read_last_success=lambda: {},
+            FAILURE_RECORD=root / 'failure',
+            SKIP_RECORD=root / 'skip',
+            orchestrator_state_path=lambda: root / 'state',
+            orchestrator_live_session=lambda: None,
+        )
+        fixture.start()
+        self.addCleanup(fixture.stop)
+        return root
+
+    def test_committed_claim_is_limbo_and_resumable(self):
+        self.scan_fixture([{'id': 'SPEC-a', 'status': 'in_progress'}])
+        sections, attention = self.cli.recover_scan()
+        self.assertEqual(sections, [
+            ('Committed but not closed', [
+                'LIMBO: SPEC-a committed in 0123456789ab "work" but status=in_progress']),
+            ('Claimed (in_progress) Beads', [
+                'SPEC-a [resumable] task=- assignee=- updated age unknown ago']),
+        ])
+        self.assertEqual(attention, ['LIMBO SPEC-a', 'resumable SPEC-a'])
+
+    def test_live_owner_keeps_both_commit_reports_quiet(self):
+        note = 'owned by session other'
+        self.scan_fixture([{'id': 'SPEC-a', 'status': 'in_progress'}],
+                          {'SPEC-a': (note, True)})
+        sections, attention = self.cli.recover_scan()
+        self.assertEqual(len(sections), 2)
+        for _, lines in sections:
+            self.assertIn(note, lines[0])
+        self.assertEqual(attention, [])
+        self.assertEqual(self.report(self.cli.recover)[0], 0)
+
+    def test_diagnostic_sections_and_attention_order(self):
+        root = self.scan_fixture()
+        (root / 'sync.lock').write_text('invalid')
+        (root / '.nogging/state/sessions').mkdir(parents=True)
+        session = dict(name='lead', bead_id='SPEC-b', role='lead', state='running')
+        with patch.multiple(
+            self.cli,
+            orchestrator_local_lock_note=lambda: 'local',
+            materialize_journals=lambda: {'demo': {}},
+            validate=lambda fallback_ref: (None, None, ['SPEC-c maps missing task'], None),
+            recorded_worktree_lines=lambda: (['missing checkout'], ['missing']),
+            worktree_integrity_diagnostics=lambda: (['dirty checkout'], ['dirty']),
+            tmux_sessions=lambda: set(),
+            session_records=lambda: [(None, session)],
+            run=lambda *args, **kwargs: SimpleNamespace(stdout=' M file\n'),
+            read_last_success=lambda: {'at': 'then', 'branch': 'develop'},
+            humanize_age=lambda at: '2h',
+            orchestrator_live_session=lambda: True,
+            orchestrator_status_document=lambda live_detail: {'detail': live_detail},
+            orchestrator_status_module=lambda: SimpleNamespace(summary=lambda doc: str(doc)),
+        ):
+            sections, attention = self.cli.recover_scan()
+        self.assertEqual(sections, [
+            ('Locks', ['sync.lock: present but unreadable']),
+            ('Notes', ['NOTE local']),
+            ('Materialized but uncommitted', ['journal materialize-demo.json present']),
+            ('Orphan Beads', ['SPEC-c maps missing task']),
+            ('Worktrees', ['missing checkout', 'dirty checkout']),
+            ('Crashed sessions', ['lead (bead SPEC-b, role lead): record running but tmux session gone']),
+            ('Working tree', ['1 path(s) with uncommitted changes']),
+            ('Last sync', ['last successful sync 2h ago on develop']),
+            ('Orchestrator', ["{'detail': False}"]),
+        ])
+        self.assertEqual(attention, [
+            'sync.lock unreadable', 'materialize journal for demo', 'orphan Bead',
+            'missing', 'dirty', 'crashed session',
+        ])
 
     def test_missing_module_named(self):
         original = self.cli._lib_import
