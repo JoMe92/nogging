@@ -19,6 +19,30 @@ loader.exec_module(nogg)
 
 
 class HappierTests(unittest.TestCase):
+    def test_unverified_stop_keeps_start_blocked(self):
+        terminate = mock.Mock()
+        rec = {'name': 'test', 'happier_lookup': 'failed'}
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)), \
+                mock.patch.object(cli, 'happier_attribute', return_value=rec):
+            with self.assertRaisesRegex(RuntimeError, 'not verified'):
+                nogg.happier_stop(rec, terminate)
+            terminate.assert_called_once_with()
+            self.assertIn('nothing was started', nogg.orchestrator_unreconciled_stop())
+
+    def test_send_delegate_matches_module_without_retry(self):
+        rec = {'happier_session_id': 'remote-1'}
+        args = ('test', rec, 'hello', {'session_delivery_timeout_seconds': 1})
+        module = cli.orchestrator_happier_module(nogg.WORKTREE_HOST)
+        with mock.patch.object(module, 'remote_state', return_value='reachable'), \
+                mock.patch.object(cli, 'happier_call') as call, \
+                mock.patch.object(nogg, '_scan_codex_receipt', return_value=(False, {'unknown': 'missing'})):
+            call.return_value.ok = True
+            result = nogg.happier_send(*args)
+            self.assertEqual(result, 'happier unverified')
+            self.assertEqual(result, cli.happier_send(nogg.WORKTREE_HOST, *args))
+            self.assertEqual([c.kwargs['kind'] for c in call.call_args_list],
+                             ['session_status', 'session_send'] * 2)
+
     def test_unreconciled_stop_follows_current_home(self):
         host = nogg.WORKTREE_HOST
         with tempfile.TemporaryDirectory() as home, mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)):
