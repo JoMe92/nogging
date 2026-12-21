@@ -1230,7 +1230,10 @@ are refused as `transcript_missing` (console-chat-hub-stage-6).
 
 Every message of a supported transcript stays reachable: Load
 older messages at the top of the conversation pages back to its first message,
-50 at a time, keeping the reading position. Scrolling up yourself near the top of
+50 at a time, keeping the reading position. A gap, older or latest read keeps the
+first visible message at the same distance from the top of the pane (or, when the
+1000-message bound dropped it, the nearest kept one), also when a live message
+arrives during the read; a reader at the end stays at the end. Scrolling up yourself near the top of
 the loaded messages reads the next older page by itself, one read at a time; opening
 the conversation or a short transcript never does. A failed read shows its error and
 the button, and scrolling does not retry it until you select the button. When the browser reconnects after
