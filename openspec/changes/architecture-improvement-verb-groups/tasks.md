@@ -2,7 +2,7 @@
 
 ## 1. Dead code is gone
 
-- [ ] TASK-AVG-001 [routine] [~120 loc: deleted dead code, below the range] Five unreferenced functions and the unused detail view of `dashboard_model.py` are removed; output unchanged; see design Decision 1. Tests: small (module keeps its remaining names); medium (insights suites untouched). Check: `dashboard_model_test.py`, `console_api_insights_test.py`, `console_queue_test.py`, `console-api.test.sh`.
+- [x] TASK-AVG-001 [routine] [~120 loc: deleted dead code, below the range] Five unreferenced functions and the unused detail view of `dashboard_model.py` are removed; output unchanged; see design Decision 1. Tests: small (module keeps its remaining names); medium (insights suites untouched). Check: `dashboard_model_test.py`, `console_api_insights_test.py`, `console_queue_test.py`, `console-api.test.sh`.
 - [ ] TASK-AVG-002 [routine] [~150 loc: deleted dead code, below the range] The rest of the retired dashboard's Bead and change views in `dashboard_model.py` go with the tests only they have (`Test-Integrity:` trailer and discovery note); see design Decision 1. Tests: small (scrub, allow-lists, `utc_iso`, session and test records unchanged); medium (insights suites untouched). Check: `dashboard_model_test.py`, `console_api_insights_test.py`, `console-api.test.sh`.
 
 ## 2. One Bead id rule for the CLI
