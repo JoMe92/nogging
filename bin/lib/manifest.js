@@ -92,6 +92,7 @@ module.exports = {
     'scripts/lib/testing_cli.py',
     'scripts/lib/api_cli.py',
     'scripts/lib/ticket_cli.py',
+    'scripts/lib/console_send_cli.py',
     'scripts/lib/worktree_cli.py',
     'scripts/lib/doctor_cli.py',
     'scripts/lib/bead_context.py',
