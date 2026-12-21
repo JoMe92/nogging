@@ -43,7 +43,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
 
 ## 4. Chat
 
-- [ ] TASK-CS2-008 [standard] [~110 loc: PO-sized slice below the range] The chat landing and a failed read give a way out and Back leaves the chat.
+- [x] TASK-CS2-008 [standard] [~110 loc: PO-sized slice below the range] The chat landing and a failed read give a way out and Back leaves the chat.
   An empty chat landing offers "Neuer Chat", which opens the sheet, and its copy no longer says the Console starts no session; a failed list read offers "Erneut versuchen"; the landing replaces its address so Back from a conversation leaves the chat; a failed first read of a conversation shows one notice, with a way back to the list when the transcript does not exist.
   Tests: small (red-first: empty landing button opens the sheet; error retries; the address is replaced, not pushed; one notice on a failed read).
   Check: `console/test/chat-landing.test.js`, `console/test/chat.test.js`.

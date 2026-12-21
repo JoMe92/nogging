@@ -180,3 +180,68 @@ test('landing: a pending start of this tab is the first entry, marked; a listed 
     assert.match(empty.text, /Abgelehnt · nicht gestartet/, 'listed even with no other conversation');
   } finally { setTabChatStarts(null); }
 });
+
+// --- TASK-CS2-008: the landing gives a way out and replaces its address --------------------------
+test('TASK-CS2-008: an empty landing offers "Neuer Chat", which opens the sheet, and no longer says no session starts', async () => {
+  const { registerQuickCapture } = await import('../web/quick-capture.js');
+  let opened = 0;
+  registerQuickCapture(() => { opened += 1; });
+  const oldFetch = globalThis.fetch;
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' } };
+  globalThis.fetch = async (path) => (path === '/api/v1/sessions' ? json(200, { groups: { orchestrator: [] } }) : json(200, []));
+  const container = new FakeNode('main');
+  try {
+    renderLanding(container, { toLogin: () => {}, notice: null });
+    await settle();
+    assert.doesNotMatch(textOf(container), /startet keine Sitzung/);
+    const btn = findAll(container, (n) => n.tag === 'button' && textOf(n) === 'Neuer Chat')[0];
+    assert.ok(btn, 'a Neuer Chat button');
+    fire(btn);
+    assert.equal(opened, 1);
+  } finally { registerQuickCapture(null); globalThis.fetch = oldFetch; globalThis.window = oldWindow; }
+});
+
+test('TASK-CS2-008: a failed list read offers "Erneut versuchen", which reads the list again', async () => {
+  const oldFetch = globalThis.fetch;
+  const oldWindow = globalThis.window;
+  globalThis.window = { location: { protocol: 'http:', hostname: 'localhost', hash: '#/chat' } };
+  const calls = [];
+  globalThis.fetch = async (path) => { calls.push(path); if (calls.length === 1) throw new Error('down'); return json(200, { groups: { orchestrator: [], execution: [{ name: 'lead-a', role: 'lead', harness: 'pi', state: 'running' }] } }); };
+  const container = new FakeNode('main');
+  try {
+    renderLanding(container, { toLogin: () => {}, notice: null });
+    await settle();
+    assert.doesNotMatch(textOf(container), /startet keine Sitzung/);
+    const btn = findAll(container, (n) => n.tag === 'button' && textOf(n) === 'Erneut versuchen')[0];
+    assert.ok(btn, 'a retry button');
+    fire(btn);
+    await settle();
+    assert.deepEqual(calls, ['/api/v1/sessions', '/api/v1/sessions']);
+    assert.match(textOf(container), /lead-a/);
+    assert.equal(findAll(container, (n) => n.tag === 'button' && textOf(n) === 'Erneut versuchen').length, 0);
+  } finally { globalThis.fetch = oldFetch; globalThis.window = oldWindow; }
+});
+
+test('TASK-CS2-008: the landing replaces its address, so Back from the conversation leaves the chat', async () => {
+  const oldFetch = globalThis.fetch;
+  const oldWindow = globalThis.window;
+  const replaced = [];
+  const location = { protocol: 'http:', hostname: 'localhost', hash: '#/chat', replace: (to) => { replaced.push(to); } };
+  globalThis.window = { location };
+  globalThis.fetch = async (path) => (path === '/api/v1/sessions' ? json(200, orchestrators) : json(200, {}));
+  try {
+    renderLanding(new FakeNode('main'), { toLogin: () => {}, notice: null });
+    await settle();
+    assert.deepEqual(replaced, ['#/chat/new%20one']);
+    assert.equal(location.hash, '#/chat', 'the hash is not pushed');
+  } finally { globalThis.fetch = oldFetch; globalThis.window = oldWindow; }
+});
+
+function findAll(node, pred, out = []) {
+  if (node && typeof node === 'object') { if (pred(node)) out.push(node); for (const c of node.children ?? []) findAll(c, pred, out); }
+  return out;
+}
+function fire(node) {
+  for (const listener of node.listeners?.click ?? []) listener({ type: 'click', preventDefault() {}, stopPropagation() {} });
+}
