@@ -109,8 +109,9 @@ evidence, roadmap and ticket set-up, the version data and the one
 session classifier of the ticket, attention and health reads stay in
 `scripts/nogg`) and `scripts/lib/console_planner_cli.py` (`planner`:
 `capabilities`, `turn`, `source` and `web-search`, with the Planner host
-builders and login probes), `scripts/lib/token_usage_cli.py` (usage report and
-session rendering, sync and drain authority checks and `collect --drain`)
+builders and login probes), `scripts/lib/token_usage_cli.py` (the `token-usage`
+command, bounded store reads, rendering and sync and drain authority checks;
+`scripts/nogg` delegates the command and supplies the shared store and query timeout)
 and `scripts/lib/bead_cli.py` (`bead context`
 with its start hook, `progress`, `discovery`, `checks` and `handoff` with its
 late-commit check, with the caller proof of a Bead write). A module reaches `scripts/nogg`'s
