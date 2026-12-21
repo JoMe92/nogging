@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { find, findAll, hasClass, textOf } from './helpers/fake-dom.js';
-import { OUTCOMES, SHEET_ACTIONS, START_CODES, startRefusal, createQuickCapture, outcomeAllowed, readPlanningRouting, readyAgents, researchLine, restWaits, routedFor } from '../web/quick-capture.js';
+import { OUTCOMES, SHEET_ACTIONS, START_CODES, startRefusal, createQuickCapture, defaultTarget, outcomeAllowed, readPlanningRouting, readyAgents, researchLine, restWaits, routedFor } from '../web/quick-capture.js';
 import { PREFILL_KEY, takePrefill } from '../web/chat-prefill.js';
 import { parseActionBody } from '../server/actions.js';
 import { STARTED_KEY, readStartedHere } from '../web/chat-read-state.js';
@@ -353,6 +353,7 @@ test('the sheet offers only runtimes the planning routing lists at the chosen ti
 
   // Tiers: Pi only for complex, Codex for any tier.
   const tiered = await opened([{ agent: 'pi', tiers: ['complex'] }, { agent: 'codex' }]);
+  await tap(find(tiered.node, (n) => n.getAttribute('data-tier') === 'standard'));
   assert.deepEqual(chipsOf(tiered), ['codex'], 'standard: pi is not listed');
   await tap(find(tiered.node, (n) => n.getAttribute('data-tier') === 'complex'));
   assert.deepEqual(chipsOf(tiered), ['codex', 'pi']);
@@ -453,4 +454,35 @@ test('TASK-HS3-004: a disabled Weiter names its gap', async () => {
   await tap(outcome(ok.sheet, 'idea'));
   type(ok.sheet, 'y');
   assert.equal(find(ok.sheet.node, (n) => hasClass(n, 'capture-pick')).hasAttribute('hidden'), true);
+});
+
+// TASK-SNC-001: the default target is the first ready entry of the host's planning routing (Decision 1).
+test('defaultTarget: the routing order decides, not a fixed order', () => {
+  assert.deepEqual(defaultTarget([{ agent: 'pi' }, { agent: 'claude' }], READY), { agent: 'pi', tier: 'standard' });
+  assert.deepEqual(defaultTarget([{ agent: 'claude' }, { agent: 'codex' }], [{ agent: 'claude', error: 'x' }, { agent: 'codex', error: null }]),
+    { agent: 'codex', tier: 'standard' }, 'an entry whose runtime is not ready is passed over');
+});
+test('defaultTarget: standard not listed gives the first listed tier; no tiers allows standard', () => {
+  assert.deepEqual(defaultTarget([{ agent: 'codex', tiers: ['complex', 'routine'] }], READY), { agent: 'codex', tier: 'complex' });
+  assert.deepEqual(defaultTarget([{ agent: 'codex', tiers: ['routine', 'standard'] }], READY), { agent: 'codex', tier: 'standard' });
+  assert.deepEqual(defaultTarget([{ agent: 'codex', tiers: [] }], READY), { agent: 'codex', tier: 'standard' });
+  assert.deepEqual(defaultTarget([{ agent: 'codex' }], READY), { agent: 'codex', tier: 'standard' });
+});
+test('defaultTarget: none ready, routing absent or invalid gives no default', () => {
+  assert.equal(defaultTarget([{ agent: 'claude' }], [{ agent: 'claude', error: 'x' }]), null);
+  assert.equal(defaultTarget([{ agent: 'unknown' }], READY), null, 'never an agent outside the vocabulary');
+  for (const planning of [null, undefined, [], 'x', [null, 7]]) assert.equal(defaultTarget(planning, READY), null);
+  assert.equal(defaultTarget([{ agent: 'claude' }], null), null);
+});
+test('the sheet preselects the default target, and says so when there is none', async () => {
+  const s = sheetOf({ planning: [{ agent: 'pi', tiers: ['complex'] }, { agent: 'codex' }] });
+  await s.sheet.open();
+  await tap(outcome(s.sheet, 'startSession'));
+  const checked = (cls) => find(s.sheet.node, (n) => hasClass(n, cls) && n.getAttribute('aria-checked') === 'true');
+  assert.equal(checked('capture-agent').getAttribute('data-agent'), 'pi');
+  assert.equal(checked('capture-tier').getAttribute('data-tier'), 'complex');
+  const none = sheetOf({ planning: [{ agent: 'claude' }], agents: [{ agent: 'claude', error: 'x' }] });
+  await none.sheet.open();
+  await tap(outcome(none.sheet, 'startSession'));
+  assert.match(textOf(none.sheet.node), /keine Laufzeit/);
 });

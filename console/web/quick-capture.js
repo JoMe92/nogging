@@ -102,6 +102,23 @@ export function routedFor(planning, agent, tier) {
     && (!Array.isArray(entry.tiers) || entry.tiers.length === 0 || entry.tiers.includes(tier)));
 }
 
+/**
+ * The default target of a new chat (console-simple-new-chat Decision 1): the first entry of the host's planning
+ * routing, in the routing file's order, whose runtime is ready; at tier standard when the entry allows it (an
+ * entry without tiers allows every tier), else the entry's first listed tier. Null when no routed entry is ready.
+ */
+export function defaultTarget(planning, agents) {
+  if (!Array.isArray(planning)) return null;
+  const ready = readyAgents(agents);
+  for (const entry of planning) {
+    if (!entry || typeof entry !== 'object' || !ready.includes(entry.agent)) continue;
+    const tiers = Array.isArray(entry.tiers) ? entry.tiers.filter((tier) => START_TIERS.includes(tier)) : [];
+    const tier = tiers.length === 0 || tiers.includes('standard') ? 'standard' : tiers[0];
+    return { agent: entry.agent, tier };
+  }
+  return null;
+}
+
 /** The research line of "Nur fragen": cleaned as a prefill is. */
 export function researchLine(text) {
   return cleanPrefill(`${t('capture.researchPrefix')} ${String(text ?? '').trim()}`);
@@ -368,7 +385,8 @@ export function createQuickCapture({ api, run, randomUUID, storage = () => null,
     planning = routes.status === 'fulfilled' && Array.isArray(routes.value) ? routes.value : null;
     state.agents = agents;
     state.planning = planning;
-    pickAgent();
+    const target = defaultTarget(planning, agents.map((agent) => ({ agent, error: null })));
+    if (target) { state.agent = target.agent; state.tier = target.tier; } else pickAgent();
     paint();
   }
 

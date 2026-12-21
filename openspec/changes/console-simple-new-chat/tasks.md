@@ -5,7 +5,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 1. A new chat has a default target
 
-- [ ] TASK-SNC-001 [standard] [~90 loc: PO-sized slice below the range] The default target of a new chat is the host's first ready planning runtime.
+- [x] TASK-SNC-001 [standard] [~90 loc: PO-sized slice below the range] The default target of a new chat is the host's first ready planning runtime.
   The default target of a new chat is the first entry of the host's planning routing whose runtime is ready, at tier standard, or at the entry's first listed tier when standard is not allowed; with no ready routed entry there is no default and the sheet says that no runtime is released for planning. The agent and tier vocabulary, both reads and the routing check stay as they are.
   Tests: small (routing order decides over a fixed order; standard not listed gives the first listed tier; an entry without tiers allows standard; none ready; routing absent or invalid; red-first for each).
   Check: `console/test/quick-capture.test.js`.
