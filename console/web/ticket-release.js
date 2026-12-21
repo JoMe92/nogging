@@ -6,7 +6,7 @@
 // (live-state.js) so it moves without a reload. No DOM here; the view puts every string in as text.
 import { isActive, stateText } from './format.js';
 import { plainText } from './ticket-format.js';
-import { roleRoute } from './ticket-plan.js';
+import { outcomeLine, roleRoute } from './ticket-plan.js';
 import { message as t } from './messages.js';
 
 /** The stage at which a plan is released for the first time. */
@@ -297,26 +297,19 @@ export function releaseConfirmation(ticket, board, routing, liveState = null, se
 /** The status line of a running or ended release action, from runAction's answer. */
 export function releaseProgress(action) {
   const a = asObject(action);
-  const message = typeof a.message === 'string' ? plainText(a.message, 800) : '';
   switch (a.state) {
     case 'cancelled': return '';
     case 'running': return t('tkrel.running');
-    case 'done': return message ? t('tkrel.doneWith', { message }) : t('tkrel.done');
     case 'refused':
-      // A full cap can still have recorded a first release: nogg's message says so, and the
-      // line leads with what did not happen.
-      if (a.code === 'lead_cap_reached') return t('tkrel.capFull', { message: message || t('tkrel.capFullReason') });
+      // A full cap can still have recorded a first release; the line leads with what did not happen.
+      if (a.code === 'lead_cap_reached') return t('tkrel.capFull', { message: t('tkrel.capFullReason') });
       // Even a task tick after the dialog opened makes the confirmed commit stale: nothing was
       // recorded or started, and the page reads the ticket again for a new confirmation.
       if (a.code === 'scope_changed' || a.code === 'scope_incomplete' || a.code === 'scope_required') {
-        return t('tkrel.scopeChanged', { message: message || t('tkrel.scopeChangedReason') });
+        return t('tkrel.scopeChanged', { message: t('tkrel.scopeChangedReason') });
       }
-      if (a.code === 'plan_changed') {
-        return t('tkrel.planChanged');
-      }
-      return t('tkrel.refused', { message: message || a.code || t('tkrel.refusedReason') });
-    case 'failed': return t('tkrel.failed', { message: message || a.code || t('tkrel.failedReason') });
-    case 'error': return t('tkrel.error', { message: message || a.code || t('tkrel.errorReason') });
-    default: return '';
+      if (a.code === 'plan_changed') return t('tkrel.planChanged');
+      return outcomeLine('release', a);
+    default: return outcomeLine('release', a);
   }
 }

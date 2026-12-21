@@ -86,7 +86,7 @@ export function createReviewCard({ id, run, randomUUID, reload = () => {}, leave
       busy = false;
       setBusy(target, false);
     }
-    status.textContent = reviewProgress(ended);
+    status.textContent = reviewProgress(ended, request?.name);
     return ended;
   };
   const accept = button({ label: t('ticket.accept'), variant: 'primary', class: 'review-card-accept', 'data-action': 'ticket.accept' });

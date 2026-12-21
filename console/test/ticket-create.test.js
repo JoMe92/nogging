@@ -168,7 +168,7 @@ test('the create form counts what it sends and holds it within the limits', () =
     assert.ok(facts.problems[field], `${field}: ${JSON.stringify(values)}`);
   }
   assert.deepEqual(createFields({ title: ' T ', description: '  ', type: 'bug', priority: '3' }), { title: 'T', type: 'bug', priority: 3 });
-  assert.equal(createProgress({ state: 'refused', code: 'bad_field', message: 'a title is one line' }), 'Abgelehnt: a title is one line.');
+  assert.equal(createProgress({ state: 'refused', code: 'bad_field', message: 'a title is one line' }), 'Kein Ticket angelegt: Nogging hat es abgelehnt.');
   assert.equal(createdTicket({ state: 'refused', result: { ticket: 'SPEC-x' } }), '');
 });
 

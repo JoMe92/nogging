@@ -56,7 +56,7 @@ export function relatedItem(related) {
   return el('li', { class: 'related' },
     el('a', { href: ticketHref(related.id) }, plainText(String(related.id), 80)), ' ',
     chip({ kind: 'status', value: status, text: statusLabel(related.status) }), ' ',
-    el('span', { class: 'related-title' }, plainText(related.title ?? '(no title)', 300)));
+    el('span', { class: 'related-title' }, plainText(related.title ?? message('ticket.noTitle'), 300)));
 }
 
 function relatedSection(id, title, list, none) {
@@ -289,7 +289,7 @@ function scopeFieldset(ticket, liveState, selected, onSelect) {
         disabled: !choice.selectable,
         checked: choice.selectable && (selected ? selected.has(choice.id) : choice.selected),
         on: onSelect ? { change: (event) => onSelect(choice.id, event?.target?.checked === true) } : null }),
-      ` ${choice.id}${choice.title ? ` · ${choice.title}` : ''} (${choice.status}${choice.held ? ', a Lead holds it' : ''})`)));
+      ` ${choice.id}${choice.title ? ` · ${choice.title}` : ''} (${choice.status}${choice.held ? message('ticket.leadHolds') : ''})`)));
 }
 
 /**
@@ -628,7 +628,7 @@ export function ticketNodes(ticket, actions = {}) {
   const stageId = workStage(ticket);
   const stage = STAGES.find((entry) => entry.id === stageId);
   const lead = el('header', { class: 'detail-lead ticket-header' },
-    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? '(no title)', 300)), ' ',
+    el('span', { class: 'ticket-title' }, plainText(ticket.title ?? message('ticket.noTitle'), 300)), ' ',
     chip({ kind: 'status', value: ticket.status, text: stage?.label ?? statusLabel(ticket.status) }), ' ',
     el('span', { class: 'ticket-id' }, plainText(String(ticket.id ?? ''), 80)));
   const human = ticket?.kind === 'ticket';
@@ -860,7 +860,7 @@ registerView('ticket', {
       try {
         ended = await runAction({ name, ticket: id, fields, title: confirmation.title, lines: confirmation.lines },
           browserDeps((action) => {
-            if (!closed) actionStatus.textContent = reviewProgress(action);
+            if (!closed) actionStatus.textContent = reviewProgress(action, name);
           }));
       } catch {
         // ended stays the network error
@@ -869,7 +869,7 @@ registerView('ticket', {
         if (event?.target) setBusy(event.target, false);
       }
       if (closed) return;
-      actionStatus.textContent = reviewProgress(ended);
+      actionStatus.textContent = reviewProgress(ended, name);
       if (ended.state !== 'cancelled') poll.reload();
     };
     const accept = (event) => judge('ticket.accept', acceptConfirmation(shown), acceptFields(), event);
@@ -890,7 +890,7 @@ registerView('ticket', {
       try {
         const fields = rejectFields(note);
         ended = await rejectNow({ ticket: id, fields, key: rejectKeys.keyFor(fields) }, browserDeps(), runAction, (action) => {
-          if (!closed) actionStatus.textContent = reviewProgress(action);
+          if (!closed) actionStatus.textContent = reviewProgress(action, 'ticket.reject');
         });
       } catch {
         // ended stays the network error
@@ -901,7 +901,7 @@ registerView('ticket', {
       if (closed) return;
       if (ended.state === 'done') rejectKeys.done();
       if (clearsComments(ended)) clearComments(commentsKey(shown));
-      actionStatus.textContent = reviewProgress(ended);
+      actionStatus.textContent = reviewProgress(ended, 'ticket.reject');
       if (ended.state === 'done') poll.reload();
     };
     // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,

@@ -164,7 +164,7 @@ test('A refused reject sends nothing back', async () => {
   const ended = await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'leads', key: KEY, confirmation }, deps, run);
   assert.deepEqual(seen.filter((s) => !Array.isArray(s)).map((r) => r.name), ['ticket.reject'], 'no ticket.rework is posted');
   assert.equal(ended.sendBack, null);
-  assert.equal(chainProgress(ended), 'Abgelehnt: no.');
+  assert.equal(chainProgress(ended), 'Kein Urteil festgehalten: Nogging hat es abgelehnt. Das Ticket wird neu gelesen.');
 });
 
 test('a done reject posts the chosen send-back after it, once confirmed', async () => {
@@ -180,7 +180,7 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
     { name: 'ticket.rework', ticket: 'SPEC-ab12', key: null, confirm: false }]);
   assert.deepEqual(progress, [['reject', 'running'], ['sendBack', 'running']]);
   assert.equal(chainProgress(ended),
-    'Fertig: rejected. Zurückgeschickt: sent the result back to the Leads: made rework Bead SPEC-rw01, started Lead lead-rw.');
+    'Abgelehnt: Deine Notiz steht im Ticket. Zurückgeschickt.');
   // To the planner the send-back is `ticket.plan`; "decide later" posts only the reject.
   const planner = chainDeps({ 'ticket.reject': { state: 'done' }, 'ticket.plan': { state: 'done' } });
   await rejectThenSendBack({ ticket: 'SPEC-ab12', note: 'x', destination: 'planner', confirmation }, planner.deps, planner.run);
@@ -197,8 +197,8 @@ test('a done reject posts the chosen send-back after it, once confirmed', async 
 test('the send-back progress lines', () => {
   assert.match(sendBackProgress({ state: 'running' }), /^Das Ergebnis wird zurückgeschickt/);
   assert.equal(sendBackProgress({ state: 'refused', code: 'lead_cap_reached', message: '2 Leads already run' }),
-    'Kein Lead gestartet: 2 Leads already run.');
-  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Nicht zurückgeschickt: held.');
+    'Kein Lead gestartet: die Lead-Obergrenze ist erreicht.');
+  assert.equal(sendBackProgress({ state: 'refused', code: 'planning_lock_held', message: 'held' }), 'Nicht zurückgeschickt: Nogging hat es abgelehnt.');
 });
 
 test('the reject form asks no destination: a note and one button, the reject posted alone', () => {

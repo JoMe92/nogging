@@ -214,5 +214,7 @@ test('other controls run on one press without a dialog', async () => {
   assert.deepEqual(deps.posts[0].body, { to: 'deferred', ticket: 'SPEC-ab12', idempotency_key: KEY });
   assert.equal(reasonProblem('x'.repeat(1025)), 'Der Grund darf höchstens 1024 Byte lang sein.');
   assert.equal(controlProgress({ state: 'refused', code: 'unchanged', message: 'x' }), 'Nichts zu ändern: Das Ticket ist bereits dort.');
-  assert.equal(controlProgress({ state: 'done', message: 'SPEC-ab12 dropped' }), 'SPEC-ab12 dropped');
+  assert.equal(controlProgress({ state: 'done', message: 'SPEC-ab12 dropped' }), 'Erledigt.');
+  assert.equal(controlProgress({ state: 'refused', code: 'bad_to', message: 'cannot move there' }), 'Nichts geändert: Nogging hat es abgelehnt.');
+  assert.equal(controlProgress({ state: 'failed', message: 'bd timed out' }), 'Nichts geändert: Die Aktion ist fehlgeschlagen.');
 });

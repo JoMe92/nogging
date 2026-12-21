@@ -4,6 +4,7 @@
 // its progress reads. No DOM here, so the node tests run it directly.
 import { plainText } from './ticket-format.js';
 import { message as t } from './messages.js';
+import { outcomeLine } from './ticket-plan.js';
 import { hasControl, hasFormat } from './hidden-chars.js';
 import { BEAD_ID } from './bead-id.js';
 
@@ -95,13 +96,6 @@ export function createdTicket(action) {
 /** The status line of a running or ended create. */
 export function createProgress(action) {
   const a = action && typeof action === 'object' ? action : {};
-  const message = typeof a.message === 'string' ? plainText(a.message, 500) : '';
-  switch (a.state) {
-    case 'running': return t('ticketCreate.running');
-    case 'done': return message ? t('ticketCreate.doneWith', { message }) : t('ticketCreate.done');
-    case 'refused': return t('ticketCreate.refused', { reason: message || a.code || t('ticketCreate.refusedDefault') });
-    case 'failed': return t('ticketCreate.failed', { reason: message || a.code || t('ticketCreate.failedDefault') });
-    case 'error': return t('ticketCreate.error', { reason: message || a.code || t('ticketCreate.errorDefault') });
-    default: return '';
-  }
+  if (a.state === 'running') return t('ticketCreate.running');
+  return outcomeLine('create', a);
 }
