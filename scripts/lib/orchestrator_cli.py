@@ -326,3 +326,54 @@ def happier_send(host, name, rec, message, timing):
             break
         time.sleep(timing["session_submit_verify_delay_seconds"])
     return "happier unverified"
+
+
+def orchestrator_preflight_report(host, selection):
+    """`(facts, problems)` of `selection`'s prerequisites: what `orchestrator start` checks
+    and `orchestrator status` shows. Read-only: nothing here runs a runtime, logs in or
+    writes configuration."""
+    module = host.orchestrator_selection_module()
+    repo = str(host.ORCHESTRATOR_HOME.resolve())
+    facts = module.Facts(
+        repo=repo, on_path={name: host.tool_on_path(name) for name in ("claude", "codex", "happier")},
+        trust=host.orchestrator_trust(selection, repo),
+        codex_auth=selection.agent == "codex" and (host.codex_home() / "auth.json").is_file(),
+        happier_auth=selection.control == "happier" and _happier_signed_in(host))
+    return facts, module.prerequisite_problems(selection, facts)
+
+
+def orchestrator_preflight(host, selection):
+    """Refuse `selection` before any lock, selection change or spawn when a runtime,
+    authentication, remote-control or trust prerequisite is unmet."""
+    facts, problems = orchestrator_preflight_report(host, selection)
+    if problems:
+        raise RuntimeError(f"refusing the {selection} orchestrator; nothing was changed:\n"
+                           + "\n".join(f"  - {problem}" for problem in problems))
+    return facts
+
+
+def orchestrator_liveness(host):
+    """What may still be live: the service, the canonical lock and the singleton."""
+    module = host.orchestrator_selection_module()
+    unit = host._systemctl("is-active", host.orchestrator_unit()).stdout.strip()
+    lock = host.classify_orchestrator_lock()
+    owner = None
+    name = host.orchestrator_session_name()
+    substrate = host.session_backend("tmux")
+    try:                               # a failed query is no proof the session is gone
+        present = substrate.exists(name)
+        gone = not present and substrate.proves_gone(name)
+    except OSError:
+        present = gone = False
+    if present:
+        rec_path = host.orchestrator_sessions_dir() / f"{name}.json"
+        try:
+            rec = json.loads(rec_path.read_text())
+        except (OSError, ValueError):
+            rec = None
+        owner = (rec.get("agent") or "unknown") if isinstance(rec, dict) and rec.get(
+            "role") == "orchestrator" else "unknown"
+    elif not gone:
+        owner = "unobservable"
+    return module.Liveness(unit=unit if unit in module.UNIT_LIVE + module.UNIT_DOWN else "unknown",
+                           lock=lock.state, lock_stale=lock.stale, owner=owner)

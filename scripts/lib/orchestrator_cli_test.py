@@ -10,12 +10,38 @@ import unittest
 from unittest import mock
 
 import orchestrator_cli as cli
+import orchestrator_selection as sel
 
 loader = importlib.machinery.SourceFileLoader('nogg_orchestrator_cli_test', str(Path(__file__).resolve().parents[1] / 'nogg'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 nogg = importlib.util.module_from_spec(spec)
 sys.modules[loader.name] = nogg
 loader.exec_module(nogg)
+
+
+class StatusTests(unittest.TestCase):
+    def test_failed_tmux_query_does_not_prove_absence(self):
+        with mock.patch.object(nogg, '_systemctl') as ctl, \
+                mock.patch.object(nogg, 'classify_orchestrator_lock') as lock, \
+                mock.patch.object(nogg, 'session_backend') as backend:
+            ctl.return_value.stdout = 'inactive\n'
+            lock.return_value.state = 'free'
+            lock.return_value.stale = False
+            backend.return_value.exists.side_effect = OSError('unreachable')
+            live = nogg.orchestrator_liveness()
+            self.assertEqual(live, cli.orchestrator_liveness(nogg.WORKTREE_HOST))
+            self.assertEqual(live.owner, 'unobservable')
+            backend.return_value.proves_gone.assert_not_called()
+
+    def test_failed_preflight_refuses_before_start(self):
+        selection = nogg.orchestrator_selection_module().LEGACY
+        with mock.patch.object(nogg, 'tool_on_path', return_value=False), \
+                mock.patch.object(nogg, 'orchestrator_trust', return_value=sel.Trust('trusted', 'test')):
+            report = nogg.orchestrator_preflight_report(selection)
+            self.assertEqual(report, cli.orchestrator_preflight_report(nogg.WORKTREE_HOST, selection))
+            self.assertTrue(report[1])
+            with self.assertRaisesRegex(RuntimeError, 'nothing was changed'):
+                nogg.orchestrator_preflight(selection)
 
 
 class HappierTests(unittest.TestCase):
