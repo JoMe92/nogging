@@ -20,7 +20,7 @@ import { createConsoleServer } from '../server/server.js';
 import { csrfToken } from '../server/csrf.js';
 import { checkMethod } from '../server/policy.js';
 import plannerRoute, { ownerCookieHeader, plannerRoute as routeOf } from '../server/routes/planner.js';
-import { FakeNode, findAll, textOf } from './helpers/fake-dom.js';
+import { FakeNode, find, findAll, textOf } from './helpers/fake-dom.js';
 import { getView } from '../web/router.js';
 import '../web/views/planner.js';
 
@@ -660,6 +660,38 @@ test('Devices checks enrollment before any device-list read', async () => {
     assert.deepEqual(findAll(container, (node) => node.tag === 'button').map(textOf), ['Dieses Gerät registrieren', 'Dieses Gerät koppeln']);
   } finally {
     globalThis.window = oldWindow;
+  }
+});
+
+test('after an enrolment or a pairing Geräte offers Zurück to the page the owner came from (TASK-CS2-016)', async () => {
+  const { noteRoute } = await import('../web/router.js');
+  const oldWindow = globalThis.window;
+  for (const [act, from] of [['Dieses Gerät registrieren', '#/chat/abc'], ['Dieses Gerät koppeln', '#/cockpit']]) {
+    noteRoute(from);
+    noteRoute('#/devices');
+    let enrolled = false;
+    const posts = [];
+    globalThis.window = { navigator: { userAgent: 'test' }, fetch: async (path, init = {}) => {
+      if (path === '/api/v1/csrf') return { status: 200, json: async () => ({ token: 'fixture-csrf' }) };
+      if (init.method === 'POST') { posts.push(path); enrolled = true; return { status: 200, json: async () => ({ enrolled: true }) }; }
+      if (path.endsWith('/owner/devices')) return { status: 200, json: async () => ({ devices: [] }) };
+      return { status: 200, json: async () => ({ enrolled }) };
+    } };
+    const container = new FakeNode('main');
+    try {
+      getView('devices').render(container, {});
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(find(container, (n) => n.tag === 'a' && textOf(n) === 'Zurück'), null, 'no way back before the act');
+      const button = find(container, (n) => n.tag === 'button' && textOf(n) === act);
+      if (button.listeners.click) await button.listeners.click[0]();
+      else await find(container, (n) => n.tag === 'form').listeners.submit[0]({ preventDefault() {} });
+      for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(posts.length, 1, act);
+      const back = find(container, (n) => n.tag === 'a' && textOf(n) === 'Zurück');
+      assert.equal(back?.getAttribute('href'), from, `${act} leads back to ${from}`);
+    } finally {
+      globalThis.window = oldWindow;
+    }
   }
 });
 

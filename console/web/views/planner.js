@@ -3,7 +3,7 @@
 // it. A device that is not enrolled sees how to enrol it or pair it, never a list: a login alone
 // shows no chat. Drafts make no ticket and take no planning lock; the page says so. The builders
 // are pure (they take a state and callbacks), so the tests render them on the fake document.
-import { registerView } from '../router.js';
+import { cameFrom, registerView } from '../router.js';
 import { message } from '../messages.js';
 import { el, clear } from '../dom.js';
 import {
@@ -319,7 +319,11 @@ registerView('devices', {
   title: message('nav.devices'),
   render(container) {
     const api = plannerClient((url, init) => window.fetch(url, init));
-    const state = { problem: null, pairing: null };
+    const state = { problem: null, pairing: null, back: null };
+    // After an enrolment or a pairing, the way back to the page the owner came from.
+    const from = cameFrom();
+    const backTo = from && !/^#\/devices\b/.test(from) ? from : '#/';
+    const joined = (result) => { note(result); state.back = result.ok ? backTo : null; start(); };
     const show = (nodes) => { clear(container); container.append(...nodes.filter(Boolean)); };
     const note = (result) => { state.problem = result.ok ? null : result.text; };
     const on = {
@@ -335,12 +339,14 @@ registerView('devices', {
       const owner = await api.owner();
       if (!owner.ok) return show([pageHeading(message('nav.devices')), errorState({ title: message('planner.deviceAccessUnavailable'), text: owner.text })]);
       if (!owner.body.enrolled) return show([...enrolNodes({ problem: state.problem,
-        onEnrol: async () => { note(await api.enrol(deviceLabel())); start(); },
-        onPair: async (code) => { note(await api.pair(code, deviceLabel())); start(); },
+        onEnrol: async () => joined(await api.enrol(deviceLabel())),
+        onPair: async (code) => joined(await api.pair(code, deviceLabel())),
       }), el('p', null, el('a', { href: '#/planner' }, message('planner.openPlanner')))]);
       const result = await api.devices();
       if (!result.ok) return show([pageHeading(message('nav.devices')), errorState({ title: message('planner.devicesUnavailable'), text: result.text })]);
-      show([pageHeading(message('nav.devices')), state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
+      show([pageHeading(message('nav.devices')),
+        state.back ? el('p', { class: 'planner-back' }, el('a', { class: 'ds-btn ds-btn-primary', href: state.back }, message('planner.back'))) : null,
+        state.problem ? notice({ kind: 'warning' }, el('p', null, state.problem)) : null,
         devicesPanel({ devices: result.body.devices, pairing: state.pairing }, on)]);
     };
     show([pageHeading(message('nav.devices')), loadingState()]);
