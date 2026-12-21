@@ -5177,3 +5177,38 @@ test('TASK-HS6-005: a Lead chat polls and gets its composer while the sessions r
     assert.ok(run.calls.some((path) => path.includes('/events?cursor=5')), 'polling started without the sessions list');
   } finally { run.restore(); }
 });
+
+// --- TASK-HS6-006: a recovery beyond the retention bound keeps the dropped range -----------------
+
+test('TASK-HS6-006: a 22000-unit gap recovered past the bound keeps the dropped range; nothing unseen is marked read', async () => {
+  const source = fakeTranscript(30);
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, isPhone: () => true,
+    onRead: (cursor) => reads.push(cursor), loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  const seen = panel.requestCursor;
+  source.add(2200);
+  panel.apply(source.events(seen));
+  assert.equal(panel.gaps[0].after, seen);
+  assert.ok(panel.gaps[0].before - seen >= 20000, 'a gap of about 22000 cursor units');
+  for (let round = 0; round < 4; round += 1) {
+    assert.equal(await panel.recover(), false, 'the rest stays a marked gap');
+    assert.ok(panel.messages.length <= 1000, 'memory stays bounded');
+    assert.ok(panel.gaps.some((gap) => gap.after <= seen && gap.before > seen), 'the dropped oldest range stays a gap');
+    panel.markRead();
+    assert.equal(panel.cursor, seen, 'the read cursor never passes the start of the dropped range');
+  }
+  assert.ok(reads.every((cursor) => cursor <= seen), 'no unseen message is marked read');
+});
+
+test('TASK-HS6-006: the bound drops the oldest messages into a gap that holds the read limit', () => {
+  const history = createChatHistory({ max: 3 });
+  history.snapshot({ messages: [{ cursor: 10, sender: 'agent', text: 'a' }], cursor: 10, older: null });
+  history.resume({ gap: true, older: 60, messages: [{ cursor: 70, sender: 'agent', text: 'g' }], cursor: 70 });
+  history.page(history.gaps[0], { page: true, older: 20, messages: [30, 40, 50, 60].map((cursor) => ({ cursor, sender: 'agent', text: String(cursor) })) });
+  assert.deepEqual(history.messages.map((m) => m.cursor), [50, 60, 70]);
+  assert.deepEqual(history.gaps, [{ after: 10, before: 40 }], 'the unseen 20..40 range is still missing');
+  assert.equal(history.readLimit(10), 10);
+  assert.equal(history.older, 40);
+  assert.equal(history.readLimit(45), Infinity, 'a reader past the dropped range is not held');
+});
