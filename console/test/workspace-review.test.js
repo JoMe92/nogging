@@ -150,7 +150,7 @@ test('TASK-CST-002: the evidence at a glance: PR, CI and test proof without open
   assert.match(text, /Zusammenführen: PR #77 auf GitHub, oder den Orchestrator fragen/);
 });
 
-test('TASK-CST-002: reject is disabled without a valid note and posts only {note} once confirmed', async () => {
+test('TASK-CST-002: reject is disabled without a valid note and posts only {note} in one step', async () => {
   const { requests, run } = recorder();
   const card = createReviewCard({ id: 'SPEC-a1', run, randomUUID: () => '0B1C2D3E-4F50-4A6B-8C7D-9E0F1A2B3C4D' });
   card.update(reviewRead());
@@ -170,8 +170,8 @@ test('TASK-CST-002: reject is disabled without a valid note and posts only {note
   assert.equal(requests[0].name, 'ticket.reject');
   assert.equal(requests[0].ticket, 'SPEC-a1');
   assert.deepEqual(requests[0].fields, { note: 'Falsches Verhalten' }, 'the note only, no return path');
-  assert.notEqual(requests[0].confirm, false, 'runAction asks first');
-  assert.match(requests[0].title, /SPEC-a1/);
+  assert.equal(requests[0].confirm, false, 'TASK-SNC-010: no native confirmation after the note');
+  assert.equal(requests[0].title, undefined, 'no dialog title');
   const after = byClass(card.node, 'review-card-ticket');
   assert.equal(after.attrs.href, '#/ticket/SPEC-a1', 'after a reject the card links the ticket');
 });
@@ -239,4 +239,15 @@ test('TASK-CST-002: Orchestrator fragen leaves a prefill and opens #/chat, posti
   assert.deepEqual(left, ['Bitte PR #77 (Ticket SPEC-a1) zusammenführen, wenn alles grün ist.']);
   assert.deepEqual(went, ['#/chat']);
   assert.equal(requests.length, 0);
+});
+
+test('TASK-SNC-010: accept still asks its confirmation, which says it signs nothing, before ticket.accept', async () => {
+  const { requests, run } = recorder({ state: 'cancelled' });
+  const card = createReviewCard({ id: 'SPEC-a1', run, randomUUID: () => '0b1c2d3e-4f50-4a6b-8c7d-9e0f1a2b3c4d' });
+  card.update(reviewRead());
+  await tap(byClass(card.node, 'review-card-accept'));
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].name, 'ticket.accept');
+  assert.notEqual(requests[0].confirm, false, 'runAction asks first');
+  assert.match(requests[0].lines.join(' '), /unterschreibt nicht/);
 });
