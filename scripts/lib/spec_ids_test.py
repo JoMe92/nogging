@@ -4,6 +4,7 @@ import unittest
 import console_api_plan
 import console_automation
 import console_ticket_compare
+import console_ticket_evidence
 import console_ticket_grants
 import console_ticket_review
 import planner_integration
@@ -48,6 +49,17 @@ class SpecIdsTest(unittest.TestCase):
             for invalid in (valid.upper(), 'g' + valid[1:], valid + '\n',
                             ' ' + valid, valid[:-1] + '/', valid + '^'):
                 self.assert_shape(pattern, invalid, False)
+
+    def test_ticket_commit_refusals(self):
+        for reader, pattern, invalid in (
+            ('grant', console_ticket_grants.PLAN_COMMIT, 'a' * 6),
+            ('review', console_ticket_review.PLAN_COMMIT, 'a' * 65),
+            ('evidence', console_ticket_evidence.REVISION, 'a' * 39),
+            ('automation', console_automation.SHA, 'a' * 40 + '\n'),
+            ('compare', console_ticket_compare.FULL_COMMIT, 'a' * 41),
+        ):
+            with self.subTest(reader=reader):
+                self.assertIsNone(pattern.fullmatch(invalid))
 
     def test_plan_commit_readers(self):
         # A policy change must explicitly update the affected reader rows.

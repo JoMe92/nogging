@@ -39,6 +39,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import console_roadmap_plan as plans
 import hidden_chars
+from spec_ids import COMMIT_RANGE as SHA
 
 AUTOMATION_KEY = "nogg_automation"
 SCHEMA = 1
@@ -49,7 +50,6 @@ POLICY_FIELDS = ("enabled", "timezone", "window", "budget_tokens", "agents", "qu
 HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 ZONE = re.compile(r"^(UTC|[A-Za-z]+(?:/[A-Za-z0-9_+-]+){1,2})$")
 DIGEST = re.compile(r"^[0-9a-f]{64}$")
-SHA = re.compile(r"^[0-9a-f]{40,64}$")
 BUDGET_MAX = 10 ** 12
 AUDIT_MAX = 50
 ENROLMENTS_MAX = 100
