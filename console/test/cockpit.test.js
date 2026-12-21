@@ -482,7 +482,7 @@ test('A refresh with active and stopped sessions keeps one row per Bead, the cou
   assert.match(beadA, /Lead wartet auf deine Antwort/);
   assert.match(beadA, /Pull request #9 has failing checks/);
   assert.doesNotMatch(beadA, /older question|restarted in the worktree|sf-lead-/, 'superseded and internal records and session ids stay out');
-  const dismiss = find(rows[1], (node) => node.tag === 'button');
+  const dismiss = find(rows[1], (node) => hasClass(node, 'waiting-done'));
   dismiss.listeners.click[0]();
   assert.equal(counts.at(-1), 1, 'dismissing recounts at once');
   const reloaded = createDismissals({ storage });
@@ -496,6 +496,29 @@ test('A refresh with active and stopped sessions keeps one row per Bead, the cou
   stop();
   attention.stop();
   delivery.stop();
+});
+
+test('TASK-SNC-009: Später defers one day with no choice, the title opens the details, a new revision returns the row', async () => {
+  const { waitingNodes } = await import('../web/views/cockpit.js');
+  const store = createDismissals({ storage: memoryStorage() });
+  const data = { items: [owner({})] };
+  const toggles = [];
+  const view = { expanded: new Set(), onToggle: (key, open) => toggles.push([key, open]), detailFor: () => document.createElement('aside') };
+  const [row] = findAll(waitingNodes(state(data), null, store, NOW, view), (node) => hasClass(node, 'waiting-row'));
+  assert.equal(find(row, (node) => node.tag === 'select'), null, 'no duration select');
+  assert.equal(find(row, (node) => node.tag === 'details' || node.tag === 'summary'), null, 'no separate Details control');
+  assert.equal(find(row, (node) => node.tag === 'aside'), null, 'details closed at first');
+  find(row, (node) => hasClass(node, 'waiting-title')).listeners.click[0]();
+  assert.deepEqual(toggles, [['bead:SPEC-a', true]], 'the title opens the details');
+  view.expanded.add('bead:SPEC-a');
+  const [open] = findAll(waitingNodes(state(data), null, store, NOW, view), (node) => hasClass(node, 'waiting-row'));
+  assert.ok(find(open, (node) => node.tag === 'aside'), 'an open row shows its details');
+  find(open, (node) => hasClass(node, 'waiting-later')).listeners.click[0]();
+  assert.equal(waitingCount(data, null, store.current(), NOW + 86_399_000), 0, 'hidden within the day');
+  assert.equal(waitingCount(data, null, store.current(), NOW + 86_400_001), 1, 'back after one day');
+  store.dismiss(waitingRows(data, null, NOW)[0]);
+  assert.equal(waitingCount(data, null, store.current(), NOW), 0, 'Erledigt hides it');
+  assert.equal(waitingCount({ items: [owner({ observation: '2026-12-11T11:00:00Z' })] }, null, store.current(), NOW), 1, 'a new revision returns it');
 });
 
 // ---- Wartet auf dich as the one list (TASK-CAX-001) ---------------------------------------------
