@@ -38,7 +38,7 @@ smaller simplifications elsewhere. Every task also updates the matching part of 
 
 ## 4. The chat list is one list
 
-- [ ] TASK-SNC-007 [standard] [~160 loc: PO-sized slice below the range] The conversation list is one flat list with titles.
+- [x] TASK-SNC-007 [standard] [~160 loc: PO-sized slice below the range] The conversation list is one flat list with titles.
   The conversation switcher shows a "Neuer Chat" row that opens the sheet, then one list of conversations that have not ended (a pending start first, then the orchestrator, then the others by newest start) with a title, role and agent and the unread mark, then one collapsed "Beendet (n)" line that expands in place, then the owner's private drafts on an enrolled device; no role headings; the title is the first line (at most 60 characters) of a session started in this tab, else the Bead, planning id or name; the 15-second read rule and the failed-read notice stay.
   Tests: small (several roles without headings; order; collapsed ended group expands; title from the text, from the Bead, from the name; unread mark; drafts below; failed read keeps the notice).
   Check: `console/test/chat.test.js`, `console/test/chat-landing.test.js`.

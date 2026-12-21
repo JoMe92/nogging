@@ -183,6 +183,7 @@ function renderConversation(container, name) {
       unread: chatUnread,
       sessions: switcherSessions(readSessions, fetchSessions),
       drafts: () => ownerDrafts(),
+      onNew: (from) => openQuickCapture(from),
       navigate: (hash) => { if (!closed) window.location.hash = hash; } });
     // TASK-CPY-003: one header row on every width: back, the agent's name and one status dot whose
     // state is its accessible name. The selector, Zum Anfang (panel.jumps, once a transcript loads),
