@@ -226,7 +226,8 @@ import { SEND_IDEMPOTENCY_MS } from '../server/chat-send.js';
 test('TASK-HS3-010: no resend button before 90 s; one appears after, and nothing posts by itself', async () => {
   const timers = [];
   const calls = [];
-  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }) });
+  // A fixed clock: the expiry delay is at + RESEND_UNTIL_MS - now(), exact only when no millisecond passes.
+  const pendings = createPendingSends({ later: (fn, ms) => timers.push({ fn, ms }), now: () => 1_000_000 });
   pendings.add({ id: 'a', text: 'hi', result: 'sending' });
   pendings.settle('a', 'unverified', async () => { calls.push('post'); return 'queued'; });
   assert.equal(hasResend(pendingNode(pendings.list()[0])), false);

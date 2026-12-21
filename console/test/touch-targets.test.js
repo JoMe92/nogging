@@ -236,6 +236,16 @@ test('TASK-CFT-006: at 360 px no panel is drawn and the composer stays at the bo
   assert.equal(changes('.diff-layout', 'display'), undefined, 'the files stay above the diff on a phone');
 });
 
+test('TASK-HS4-004: the other-unread mark on the title shows on every width, also full screen on a phone', () => {
+  for (const width of [PHONE, 1280]) {
+    const at = rulesAt(width, ...SHARED, 'css/shell.css', 'views/chat.css');
+    assert.equal(at('.chat-title-others', 'display'), 'inline-flex', `the mark is drawn at ${width}`);
+    assert.equal(at('.chat-title-others', 'flex'), '0 0 auto', `the name never squeezes the mark out at ${width}`);
+    assert.equal(at('.app-shell[data-chat-full] .chat-title-others', 'display'), undefined, 'full screen hides nothing of it');
+    assert.equal(at('.chat-title-others[hidden]', 'display'), 'none', 'at zero nothing shows');
+  }
+});
+
 test('TASK-CFT-006: reduced motion turns the new transitions off', () => {
   const chat = css('views/chat.css');
   const block = (kind) => {

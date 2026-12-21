@@ -16,22 +16,24 @@ import hidden_chars
 
 EMAIL = re.compile(r"[\w.%+\-]{1,64}@[\w\-]{1,63}(?:\.[\w\-]{1,63})+")
 MAX_MESSAGE_BYTES = 12 * 1024
+# TASK-HS4-002 (console-chat-hub-stage-4 Decision 1): the bound of one message read in full.
+MAX_FULL_MESSAGE_BYTES = 128 * 1024
 
 
 def safe_text_cut(value: Any, redact: Callable[[str], str],
-                  scrub_secrets: Callable[[str], str]) -> tuple[str, bool]:
-    """The display text and whether it was cut at the ``MAX_MESSAGE_BYTES`` bound (TASK-CX5-004)."""
+                  scrub_secrets: Callable[[str], str], limit: int = MAX_MESSAGE_BYTES) -> tuple[str, bool]:
+    """The display text and whether it was cut at the ``limit`` byte bound (TASK-CX5-004)."""
     if not isinstance(value, str):
         return "", False
     # Secret patterns see a bounded input, then the final display text is bounded by UTF-8 bytes.
-    cut = len(value) > MAX_MESSAGE_BYTES * 4
-    text = scrub_secrets(redact(value[: MAX_MESSAGE_BYTES * 4]))
+    cut = len(value) > limit * 4
+    text = scrub_secrets(redact(value[: limit * 4]))
     text = EMAIL.sub("***EMAIL***", text)
     # A CRLF or a lone carriage return becomes one line feed first, as chat.js does.
     text = hidden_chars.clean(cs.unify_line_endings(text), keep_newline=True, keep_tab=True)
     encoded = text.encode("utf-8")
-    if len(encoded) > MAX_MESSAGE_BYTES:
-        cut, encoded = True, encoded[:MAX_MESSAGE_BYTES]
+    if len(encoded) > limit:
+        cut, encoded = True, encoded[:limit]
     return encoded.decode("utf-8", errors="ignore"), cut
 
 
@@ -40,11 +42,11 @@ def safe_text(value: Any, redact: Callable[[str], str], scrub_secrets: Callable[
 
 
 def sanitize_messages(messages: list[dict], *, redact: Callable[[str], str],
-                      scrub_secrets: Callable[[str], str]) -> list[dict]:
+                      scrub_secrets: Callable[[str], str], limit: int = MAX_MESSAGE_BYTES) -> list[dict]:
     """Redact only messages selected for the bounded response, never the full parsed window."""
     safe = []
     for message in messages:
-        text, cut = safe_text_cut(message.get("text"), redact, scrub_secrets)
+        text, cut = safe_text_cut(message.get("text"), redact, scrub_secrets, limit)
         if text.strip() or message.get("images"):
             item = {**message, "text": text}
             if cut:

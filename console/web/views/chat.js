@@ -43,7 +43,7 @@ import { POLL_MS, QUIET_AFTER_MS, QUIET_POLL_MS, chatRetryTimer, createReadPace,
 export { retryDelay, chatRetryTimer };
 // TASK-AJY-001: the pinned cards and the not-running fallback rules live in chat-pinned.js; re-exported.
 import { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
-import { chatEventsPath, chatHistoryPath, chatReadPath } from '../chat-routes.js';
+import { chatEventsPath, chatHistoryPath, chatMessagePath, chatReadPath } from '../chat-routes.js';
 export { pinnedCards, notRunning, askReference } from '../chat-pinned.js';
 const PHONE = '(max-width: 767px)';
 let leaveChat = null;
@@ -123,6 +123,27 @@ function transportNotice() {
   return needsHttps(globalThis.window?.location) ? chatStateNotice('https-required') : null;
 }
 
+/**
+ * TASK-HS4-004 (console-chat-hub-stage-4 Decision 3): a dot and the number of other conversations
+ * with unread agent messages on the title button, from the shared unread feed; the open conversation
+ * never counts itself and at zero nothing shows. The count is part of the button's accessible name.
+ */
+export function attachOthersUnread(button, unread, name) {
+  const count = el('span', { class: 'chat-title-others-count' });
+  const mark = el('span', { class: 'chat-title-others', 'aria-hidden': 'true', hidden: '' },
+    el('span', { class: 'chat-title-others-dot' }), count);
+  button.appendChild(mark);
+  let base = button.getAttribute('aria-label') ?? '';
+  let others = 0;
+  const paint = () => {
+    if (others > 0) mark.removeAttribute('hidden'); else mark.setAttribute('hidden', '');
+    count.textContent = others > 0 ? String(others) : '';
+    button.setAttribute('aria-label', others > 0 ? base + message('chat.othersUnread', { count: others }) : base);
+  };
+  const stop = unread?.subscribe?.(() => { others = Math.max(0, unread.countOthers?.(name) ?? 0); paint(); }) ?? (() => {});
+  return { setLabel(label) { base = label; paint(); }, count: () => others, stop: () => stop() };
+}
+
 /** The owner's drafts for the switcher, or null on a device that is not enrolled. */
 async function ownerDrafts() {
   const api = plannerClient((url, init) => globalThis.fetch(url, init));
@@ -165,6 +186,7 @@ function renderConversation(container, name) {
     const agentLabel = el('span', { class: 'chat-agent-name' }, name);
     const titleButton = el('button', { type: 'button', class: 'chat-title', 'aria-haspopup': 'dialog',
       'aria-label': message('chat.switcher.open', { label: name }) }, agentLabel);
+    const othersMark = attachOthersUnread(titleButton, chatUnread, name);
     titleButton.addEventListener('click', () => { more.open = false; void switcher.show(titleButton); });
     const dot = el('span', { class: 'chat-state-dot', role: 'img', 'aria-label': message('chat.stateLabel', { state: message('chat.state.loading') }) });
     const state = el('span', { class: 'chat-state', 'data-state': 'loading' }, dot);
@@ -189,7 +211,7 @@ function renderConversation(container, name) {
       const agent = choice?.agent ?? identity?.agent;
       if (role || agent) {
         agentLabel.textContent = message('chat.agentLabel', { role: roleLabel(role), agent: agentName(agent) });
-        titleButton.setAttribute('aria-label', message('chat.switcher.open', { label: agentLabel.textContent }));
+        othersMark.setLabel(message('chat.switcher.open', { label: agentLabel.textContent }));
       }
       if (role) modelMenu.update(role === 'orchestrator');
     };
@@ -457,6 +479,11 @@ function renderConversation(container, name) {
             const page = await getJson(chatHistoryPath(name, before));
             if (page.error) throw new Error(page.error);
             return page.data;
+          },
+          loadMessage: async (cursor) => {
+            const one = await getJson(chatMessagePath(name, cursor));
+            if (one.error) throw new Error(one.error);
+            return one.data;
           } });
         above(panel.node);
         above(working.node);
@@ -533,6 +560,7 @@ function renderConversation(container, name) {
       pinned.stop();
       desk.stop();
       switcher.stop?.();
+      othersMark.stop();
       live?.stop();
       cancelRetry();
       if (timer !== null) clearInterval(timer);

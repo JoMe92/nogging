@@ -2093,5 +2093,67 @@ class TranscriptLookupPinTests(unittest.TestCase):
         self.assertEqual(self.refusal(record), "transcript_missing")
 
 
+class WholeMessageTests(unittest.TestCase):
+    """TASK-HS4-002 (console-chat-hub-stage-4 Decision 1): one message read whole by its cursor."""
+
+    setUp, tearDown, write_claude = ChatApiTests.setUp, ChatApiTests.tearDown, ChatApiTests.write_claude
+
+    def whole(self, message, records=None, name=None, **kw):
+        return chat.message_data(records or self.records, name or self.session["name"], message=message,
+                                 home=self.home, codex_home=self.codex,
+                                 redact=kw.get("redact", lambda v: v),
+                                 scrub_secrets=kw.get("scrub", lambda v: v), sent_dir=kw.get("sent_dir"))
+
+    def code(self, *args, **kw):
+        with self.assertRaises(chat.ChatUnavailable) as raised:
+            self.whole(*args, **kw)
+        return raised.exception.code
+
+    def test_a_cut_message_is_read_whole_at_its_cursor(self):
+        long = "x" * (40 * 1024)
+        self.write_claude([claude("user", "hi"), claude("assistant", long), claude("assistant", "end")])
+        snap = chat.chat_data(self.records, self.session["name"], home=self.home, codex_home=self.codex,
+                              redact=lambda v: v, scrub_secrets=lambda v: v)
+        shown = snap["messages"][1]
+        self.assertTrue(shown["cut"])
+        data = self.whole(shown["cursor"])
+        self.assertEqual(data["message"]["text"], long)
+        self.assertEqual(data["message"]["cursor"], shown["cursor"])
+        self.assertNotIn("cut", data["message"])
+        self.assertEqual(data["identity"]["session"], self.session["name"])
+        self.assertEqual(self.whole(snap["messages"][0]["cursor"])["message"]["text"], "hi")
+
+    def test_above_the_bound_the_read_ends_there_and_stays_cut(self):
+        self.write_claude([claude("assistant", "y" * (200 * 1024))])
+        cursor = (self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl").stat().st_size
+        data = self.whole(cursor)
+        self.assertEqual(len(data["message"]["text"].encode()), chat.MAX_FULL_MESSAGE_BYTES)
+        self.assertTrue(data["message"]["cut"])
+
+    def test_the_text_is_redacted_and_scrubbed(self):
+        self.write_claude([claude("assistant", "key SECRET and mail a@b.example")])
+        cursor = (self.home / ".claude" / "projects" / "-tmp-project" / f"{CLAUDE_ID}.jsonl").stat().st_size
+        data = self.whole(cursor, scrub=lambda v: v.replace("SECRET", "***"))
+        self.assertEqual(data["message"]["text"], "key *** and mail ***EMAIL***")
+
+    def test_a_cursor_that_ends_no_message_line_is_missing(self):
+        path = self.write_claude([claude("user", "hi"), {"type": "progress", "message": {"content": "x"}},
+                                  claude("assistant", "ok")])
+        raw = path.read_bytes()
+        first = raw.index(b"\n") + 1
+        second = raw.index(b"\n", first) + 1
+        for cursor in (0, 1, first - 1, second, len(raw) + 1, len(raw) + 999):
+            self.assertEqual(self.code(cursor), "message_missing", cursor)
+        for bad in (-1, True, "5", 1.5, None):
+            self.assertEqual(self.code(bad), "bad_cursor", bad)
+        self.assertEqual(self.code(first, name="nogg-orchestrator-codex"), "unknown_session")
+
+    def test_the_sender_rule_applies_outside_the_orchestrator(self):
+        lead = {**self.session, "name": "sf-lead-x", "role": "lead"}
+        path = self.write_claude([claude("user", "typed elsewhere")])
+        data = self.whole(path.stat().st_size, records=[lead], name="sf-lead-x")
+        self.assertEqual(data["message"]["sender"], "input")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -216,6 +216,10 @@
   clip-path: inset(50%); white-space: nowrap; }
 .chat-title { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--target); padding: 0; border: 0;
   background: none; color: inherit; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-title-others { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; margin-left: var(--space-2);
+  color: var(--text-2); font-size: var(--type-1); font-weight: var(--weight-bold); }
+.chat-title-others[hidden] { display: none; }
+.chat-title-others-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
 .chat-state { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 1rem; }
 .chat-state-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--text-2); }
 .chat-state[data-state="connected"] .chat-state-dot { background: var(--success-border); }

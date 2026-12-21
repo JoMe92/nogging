@@ -8,7 +8,7 @@ import { createChatAlignment } from './chat-alignment.js';
 import { chatSharesByline, dayKey, todayKeys, dayLabel } from './chat-time.js';
 
 import { createPendingSends, pendingNode, PENDING_MARK_MS } from './chat-pending.js';
-import { safeChatText, agentName, systemNode, firstNode, messageNode, messageClass } from './chat-rows.js';
+import { safeChatText, MAX_WHOLE_CHAT_TEXT_BYTES, agentName, systemNode, firstNode, messageNode, messageClass } from './chat-rows.js';
 
 export { MAX_CHAT_TEXT_BYTES, safeChatText, agentName } from './chat-rows.js';
 export { formatChatTime, formatChatShortTime, chatDayLabel, chatSharesByline } from './chat-time.js';
@@ -49,7 +49,7 @@ export { PENDING_MARK_MS };
 const READER_SCROLL_MS = 1000;
 
 export function createChatPanel({ identity, readCursor = null, isPhone = () => false, onRead = () => {},
-  loadPage = null, clock = {}, canReply = false, later = (fn, ms) => globalThis.setTimeout(fn, ms) }) {
+  loadPage = null, loadMessage = null, clock = {}, canReply = false, later = (fn, ms) => globalThis.setTimeout(fn, ms) }) {
   let cursor = readCursor;
   let latest = null;
   let loaded = false;
@@ -66,6 +66,28 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
     paint();
     pane.scrollTop = before;
   };
+  // TASK-HS4-003: whole texts read for "shortened" rows, by cursor; page memory only, dropped with the
+  // panel. Reading a row whole is not reading it: no cursor, seen or unread state changes.
+  const wholes = new Map();
+  const wholeKey = (at) => { const w = wholes.get(at); return w ? (w.text !== undefined ? 'text' : w.state) : ''; };
+  const repaintKeeping = () => { const before = pane.scrollTop ?? 0; paint(); pane.scrollTop = before; };
+  async function readWhole(at) {
+    if (!loadMessage || wholes.get(at)?.state === 'loading' || wholes.get(at)?.text !== undefined) return;
+    wholes.set(at, { state: 'loading' });
+    repaintKeeping();
+    let next;
+    try {
+      const data = await loadMessage(at);
+      const found = data?.message;
+      if (typeof found?.text !== 'string') throw new Error('unexpected answer');
+      next = { text: safeChatText(found.text, MAX_WHOLE_CHAT_TEXT_BYTES), cut: found.cut === true };
+    } catch {
+      next = { state: 'failed' }; // a fixed line, never the server's text
+    }
+    if (disposed) return;
+    wholes.set(at, next);
+    repaintKeeping();
+  }
   // TASK-CPX-007: sent texts not yet in the transcript, shown at its end; page memory only, never stored.
   const pendings = createPendingSends({ later, onChange: () => {
     const view = shown();
@@ -308,7 +330,8 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
       } else {
         const grouped = chatSharesByline(previous, message);
         // A change of the read cursor only switches the unread mark of an element already shown.
-        const item = add(`message:${message.cursor}:${grouped}`, () => messageNode(message, identity.agent, isUnread, clock, grouped));
+        const item = add(`message:${message.cursor}:${grouped}:${wholeKey(message.cursor)}`,
+          () => messageNode(message, identity.agent, isUnread, clock, grouped, wholes.get(message.cursor) ?? null, loadMessage ? readWhole : null));
         const wanted = messageClass(message, isUnread, grouped);
         if (item.getAttribute('class') !== wanted) item.setAttribute('class', wanted);
       }
@@ -514,6 +537,7 @@ export function createChatPanel({ identity, readCursor = null, isPhone = () => f
   function dispose() {
     if (disposed) return;
     disposed = true;
+    wholes.clear();
     pendings.clear(); // TASK-COS-001: no display-only entry outlives its session's panel
     alignment.cancel();
     pane.removeEventListener?.('scroll', onPaneScroll);

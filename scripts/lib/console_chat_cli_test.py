@@ -90,7 +90,8 @@ class ChatCliTests(unittest.TestCase):
         for record in self.records:
             (directory / f"{record['name']}.json").write_text(json.dumps(record))
 
-    def chat(self, name: str, cursor: int | None = None, before: str | None = None) -> tuple[int, dict]:
+    def chat(self, name: str, cursor: int | None = None, before: str | None = None,
+             message: str | None = None) -> tuple[int, dict]:
         env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "CODEX_HOME": str(self.home / ".codex"),
                "NOGGING_ROOT": str(self.work), "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C.UTF-8"}
         args = [str(self.work / "scripts" / "nogg"), "api", "chat", name]
@@ -98,6 +99,8 @@ class ChatCliTests(unittest.TestCase):
             args += ["--cursor", str(cursor)]
         if before is not None:
             args += ["--before", before]
+        if message is not None:
+            args += ["--message", message]
         done = subprocess.run(args, cwd=self.work, env=env, capture_output=True, text=True, timeout=60)
         return done.returncode, json.loads(done.stdout)
 
@@ -117,6 +120,20 @@ class ChatCliTests(unittest.TestCase):
                 texts = [message["text"] for message in data["messages"]]
                 self.assertEqual(texts, [f"{name} message {n}" for n in range(3)])
                 self.assertEqual(data["first"]["text"], f"{name} message 0")
+        self.assert_no_session_action()
+
+    def test_message_reads_one_message_whole_and_refuses_the_rest(self):
+        """TASK-HS4-002: `nogg api chat <name> --message <cursor>`."""
+        name = self.add("claude", "orchestrator", 70)
+        _, snap = self.chat(name)
+        cursor = snap["data"]["messages"][1]["cursor"]
+        code, answer = self.chat(name, message=str(cursor))
+        self.assertEqual(code, 0, answer)
+        self.assertEqual(answer["data"]["message"]["text"], f"{name} message 1")
+        self.assertEqual(self.chat(name, message=str(cursor - 1))[1]["error"]["code"], "message_missing")
+        for bad in ("-1", "01", "x"):
+            self.assertEqual(self.chat(name, message=bad)[1]["error"]["code"], "bad_cursor")
+        self.assertEqual(self.chat(name, cursor=1, message=str(cursor))[1]["error"]["code"], "bad_cursor")
         self.assert_no_session_action()
 
     def test_reconnect_after_a_bounded_gap_for_pi_and_new_roles(self):

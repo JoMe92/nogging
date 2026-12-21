@@ -403,7 +403,10 @@ as the current entry. Choosing an entry changes only the route to
 existing bounded transcript read. Each conversation keeps its own unread cursor, keyed by session,
 agent and conversation, so reading one never marks another read. An entry whose conversation holds
 agent messages newer than this device's cursor ends with **● neu**, and the Chat entry of the rail
-and the bottom bar shows how many conversations do. The marks come from a bounded read
+and the bottom bar shows how many conversations do. While a conversation is open, its title in the header shows a
+dot and the number of the *other* conversations that hold such messages (the open one never counts
+itself; at zero nothing shows), on every width and also full screen on a phone where the rail and the
+bottom bar are hidden; the button's accessible name says it (*…, 2 weitere ungelesen*). The marks come from a bounded read
 that puts conversations that have not ended first, so a running Planner or Lead is marked, and
 returns only where each conversation's newest agent message is, read no more often than the
 waiting count and counted again at once when you read a conversation. A conversation this device has
@@ -455,7 +458,13 @@ that the agent has stopped. The Console never answers such a dialog or runs `/lo
 A message with pasted screenshots shows a short note under its text, **1 Bild** or **n Bilder**
 (*1 image*, *n images*), or the note alone when it has no text. The images themselves are not shown
 and their data never reaches the Console. A message longer than 12 KiB is cut there and ends with
-a short **gekürzt** (*shortened*) note.
+a short **gekürzt** (*shortened*) note. Next to the note, **Ganzen Text lesen** (*read the whole
+text*) reads that one message once and shows it whole in place, up to 128 KiB; a longer text
+keeps its note. The whole text stays in page memory while the conversation is open and survives
+repaints; leaving the conversation drops it. A failed read keeps the shortened text and shows a
+fixed line, **Der ganze Text konnte nicht gelesen werden.**, with **Erneut versuchen** (*try
+again*). Reading a text whole is not reading it: it moves no read cursor and changes no unread
+state.
 
 When a message counts as read: on a phone, a message is read once it has been fully inside the
 transcript pane (or has filled the pane, when it is taller). The cursor advances to the last such
@@ -521,9 +530,11 @@ composer, and no other page (a session detail, the planner chat) has one.
    answered with a server error such as a gateway 502, 503 or 504, which can come after delivery).
    All three stay quiet: no notice, and nothing is **ever sent again**
    automatically. When the transcript has still not shown an unverified text 90 s after the
-   answer, its bubble gains a small **Erneut senden** (*Send again*) icon button: one tap posts
-   once more with the **first attempt's idempotency key** (kept in page memory only), so a
-   message that did arrive is answered from the server's receipt and never delivered twice; an unverified message only carries a subtle mark, which fades after about
+   answer, its bubble gains a small **Erneut senden** (*Send again*) icon button, offered until
+   8 min after the send tap: one tap posts once more with the **first attempt's idempotency
+   key** (kept in page memory only). Inside the server's 10 min in-memory key window a message
+   that did arrive is answered from the receipt instead of delivered again; a Console restart
+   inside that window forgets the key, so a resend after it can deliver a second copy. An unverified message only carries a subtle mark, which fades after about
    twenty seconds while the message itself stays. The next read that brings a *new* message of yours with the same
    text replaces one waiting message, so it shows once; a row that was already there before the
    tap, or an agent or input row, never does. Leaving the page or switching the conversation drops
