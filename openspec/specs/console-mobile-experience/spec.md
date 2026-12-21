@@ -142,95 +142,6 @@ and SHALL NOT be translated as interface copy.
 - **AND** it uses “Blockiert” instead of a technical signal phrase
 - **AND** pausing explains that only this page stops reading
 
-### Requirement: One "+" sheet captures new work
-
-A "+" control SHALL sit in the shell header and in the chat header. Both SHALL open one sheet with a
-text field and the outcomes Idee merken, Ticket anlegen, Mit Planer ausarbeiten, Nur fragen
-(Orchestrator or private Planer) and Neue Sitzung starten. Only the sheet's Weiter SHALL act. Neue
-Sitzung starten SHALL be the sheet's only start control. The sheet SHALL add no wake, loop or
-dispatch control.
-
-#### Scenario: The "+" in a full-screen conversation
-
-- **WHEN** a phone shows a conversation full screen
-- **THEN** the chat header offers the "+" and it opens the same sheet
-
-#### Scenario: Nothing acts before Weiter
-
-- **WHEN** the owner types a text and picks an outcome without tapping Weiter
-- **THEN** no request is made
-
-### Requirement: The "+" sheet uses only existing writes
-
-Idee merken SHALL create a private planner draft. Ticket anlegen SHALL post `ticket.create` inline,
-with optional type and priority. Mit Planer ausarbeiten SHALL create a draft and open it with the
-text unsent in its composer. Nur fragen SHALL only prefill the orchestrator's composer, or a new
-private Pi planner draft's composer, with a research request, and SHALL send nothing. Neue Sitzung
-starten SHALL, after one explicit confirmation that names agent and tier, post one audited
-`session.start` action. That action SHALL start one Planner session through `nogg session launch
---role planning` with the chosen agent and `--tier`, on the planning role's normal profile and never
-with `--full-access`, and SHALL send the text as its first message. It SHALL be refused while
-`console.max_chat_sessions` Console-started sessions are live, and a repeated idempotency key SHALL
-launch nothing more. The sheet SHALL offer an agent only when its capabilities read has no error and
-the host's routing file lists it for the planning role at the chosen tier, and the route SHALL refuse
-any other agent before it issues a grant.
-
-#### Scenario: Nur fragen never sends
-
-- **WHEN** the owner types a question, chooses Nur fragen › Orchestrator and taps Weiter
-- **THEN** the orchestrator conversation opens with the composer's value set to the research
-  request
-- **AND** no chat-send request is made
-
-#### Scenario: Mit Planer ausarbeiten
-
-- **WHEN** the owner chooses Mit Planer ausarbeiten and taps Weiter
-- **THEN** one draft is created and opened with the text unsent in its composer, and no turn is sent
-
-#### Scenario: A Codex session next to the orchestrator
-
-- **WHEN** the routing file lists Codex for the planning role, and the owner types a topic, chooses
-  Neue Sitzung starten with Codex and standard, taps Weiter and confirms
-- **THEN** one Planner session starts on Codex with `--tier standard` and no `--full-access`
-- **AND** its conversation opens with the topic as the first message, and the switcher lists it
-  under Planer
-
-#### Scenario: A runtime the host does not list for planning
-
-- **WHEN** the routing file lists only Claude for the planning role and the capabilities read shows
-  Codex and Pi ready
-- **THEN** the sheet offers Claude only
-- **AND** a hand-posted `session.start` for Codex is refused with `agent_not_listed` and no grant is
-  issued
-
-#### Scenario: No planning routing at all
-
-- **WHEN** the routing file is absent, invalid or lists no planning entry
-- **THEN** the sheet offers no agent and says that no runtime is released for planning on the host
-
-#### Scenario: The cap is reached
-
-- **WHEN** two Console-started sessions are live and `console.max_chat_sessions` is 2
-- **THEN** the start is refused with a reason and nothing is launched
-
-### Requirement: The "+" sheet creates one ticket per unchanged form
-
-`ticket.create` from the sheet SHALL keep one idempotency key while its fields are unchanged, so that
-a repeated tap creates one ticket. The planner outcomes and Neue Sitzung starten SHALL be disabled on
-a device that is not enrolled, with a link to Geräte.
-
-#### Scenario: A double tap creates one ticket
-
-- **WHEN** the owner chooses Ticket anlegen and taps Weiter twice quickly
-- **THEN** both posts of `ticket.create` carry the same idempotency key and one ticket is created
-- **AND** a notice links the new ticket and the page does not change
-
-#### Scenario: A device that is not enrolled
-
-- **WHEN** the sheet is opened on a device that is not enrolled
-- **THEN** Idee merken, Mit Planer ausarbeiten, Nur fragen › Planer and Neue Sitzung starten are
-  disabled with a link to Geräte, and Ticket anlegen stays available
-
 ### Requirement: A chosen option in a sheet or toggle looks chosen
 
 Every Console sheet, picker and toggle that marks one option as the current or chosen one SHALL show
@@ -247,27 +158,210 @@ can tell which option is chosen.
 - **WHEN** the phone graph view shows the map
 - **THEN** the map button is visibly filled and the list button is not
 
-### Requirement: The "+" sheet reports a start in the owner's words
+### Requirement: One "+" opens one new-chat sheet with one Senden
 
-While Neue Sitzung starten runs, the sheet SHALL say that the start can take a minute. It SHALL show
-every refusal as a German sentence chosen by the refusal's code, never the server's own text, with a
-generic sentence for an unknown code. A start whose first message was not delivered SHALL keep the
-sheet open, say so, link the new conversation and keep the text. The sheet SHALL open the new
-conversation only if it is still open when the start ends. A disabled Weiter SHALL name what is
-missing.
+A "+" control SHALL sit in the shell header and in the chat header and open one sheet titled "Neuer
+Chat": the text field focused, dictation where offered, one chip that names the default target and
+expands in place to the agent and tier choices, and one Senden. The sheet SHALL require no choice before
+Senden, have no outcome list and no Weiter, and add no wake, loop or dispatch control.
+
+#### Scenario: The "+" in a full-screen conversation
+
+- **WHEN** a phone shows a conversation full screen
+- **THEN** the chat header offers the "+" and it opens the same sheet
+
+#### Scenario: Nothing acts before Senden
+
+- **WHEN** the owner types a text, or opens the target chip and changes the agent, without tapping Senden
+- **THEN** no request is made
+
+#### Scenario: Typing and one tap
+
+- **WHEN** the owner opens the sheet, types a text and taps Senden once
+- **THEN** exactly one start request is made, with no further dialog or choice in between
+
+### Requirement: Senden starts one Planner session and writes nothing else
+
+Senden SHALL post one audited `session.start` whose text is the first message of one Planner session,
+never started with `--full-access`. The tap SHALL be the owner's confirmation: the request SHALL carry
+`confirmed: true`, the form token and one idempotency key that stays the same while agent, tier and text
+are unchanged, with no browser confirmation. The sheet SHALL create no draft, post no `ticket.create`
+and prefill no composer.
+
+#### Scenario: A double tap starts one chat
+
+- **WHEN** the owner taps Senden twice quickly
+- **THEN** both posts carry the same idempotency key and one session starts
+
+#### Scenario: The cap is reached
+
+- **WHEN** two Console-started sessions are live and `console.max_chat_sessions` is 2
+- **THEN** the start is refused with a reason, the text stays and nothing is launched
+
+#### Scenario: A device that is not enrolled
+
+- **WHEN** the sheet is opened on a device that is not enrolled
+- **THEN** Senden is disabled and a link to Geräte says why
+
+### Requirement: The default target is the host's first ready planning runtime
+
+The default agent SHALL be the first entry of the host's planning routing whose runtime the capabilities
+read shows ready, and the default tier SHALL be standard when that entry allows it, otherwise the
+entry's first listed tier. The sheet SHALL offer an agent only when its capabilities read has no error
+and the routing lists it for the planning role at the chosen tier, and the route SHALL refuse any other
+agent before it issues a grant.
+
+#### Scenario: The default target
+
+- **WHEN** the routing lists Codex then Claude for planning, both are ready, and the owner opens the sheet
+- **THEN** the chip names Codex and Standard and the owner can send without opening it
+
+#### Scenario: The tier the first entry does not allow
+
+- **WHEN** the first ready routed entry lists only the complex tier
+- **THEN** the default tier is complex
+
+#### Scenario: A runtime the host does not list for planning
+
+- **WHEN** the routing file lists only Claude for the planning role and the capabilities read shows
+  Codex and Pi ready
+- **THEN** the sheet offers Claude only
+- **AND** a hand-posted `session.start` for Codex is refused with `agent_not_listed` and no grant is
+  issued
+
+#### Scenario: No planning routing at all
+
+- **WHEN** the routing file is absent, invalid or lists no planning entry, or no listed runtime is ready
+- **THEN** the sheet has no default, Senden is disabled, and it says that no runtime is released for
+  planning on the host
+
+### Requirement: A new chat's start is reported in the owner's words
+
+The sheet SHALL close when Senden is tapped and the start SHALL continue without it. Every refusal SHALL
+be shown, in the starting conversation, as a German sentence chosen by the refusal's code, never the
+server's own text, with a generic sentence for an unknown code. A start whose first message was not
+delivered SHALL say so, link the new conversation and keep the text, and nothing SHALL be sent again.
 
 #### Scenario: A refusal
 
 - **WHEN** the start is refused with the code `agent_not_ready` or `cap_reached`
-- **THEN** the sheet shows the German sentence for that code and no server text
+- **THEN** the starting conversation shows the German sentence for that code and no server text
+- **AND** the text is back in its field with Senden
 
 #### Scenario: The first message was not delivered
 
 - **WHEN** the session started and the result says its first message failed
-- **THEN** the sheet stays open with a line that the session runs and the text was not delivered
-- **AND** it links the conversation and keeps the text, and nothing is sent again
+- **THEN** the conversation says that the session runs and the text was not delivered
+- **AND** it keeps the text, and nothing is sent again
 
-#### Scenario: The sheet was closed meanwhile
+### Requirement: A ticket can still be made from the new-chat text
 
-- **WHEN** the owner closes the sheet while a start runs and the start then ends
-- **THEN** the page does not change, and the session is listed in the conversation switcher
+The "+" sheet SHALL offer one quiet link, "Stattdessen als Ticket", that opens the Board's New ticket
+form with the text as title and description. The link SHALL post nothing itself.
+
+#### Scenario: Handing the text to a ticket
+
+- **WHEN** the owner types a text and taps "Stattdessen als Ticket"
+- **THEN** the Board's New ticket form opens with the title and description filled in and no request
+  was made
+
+### Requirement: The Planer page's New chat is not called "Neuer Chat"
+
+The private planner draft list's create button SHALL carry a name that differs from the "+" sheet's
+"Neuer Chat", so that the two never share a label.
+
+#### Scenario: Two places that start something
+
+- **WHEN** the owner views the Planer page
+- **THEN** its create button does not read "Neuer Chat"
+
+### Requirement: Answering a worker question is one tap or one send
+
+On the Wartet question card, an option SHALL be a button labelled with the exact text it sends, and one
+tap SHALL send it. The free-text field SHALL be shown without a reveal step and send with one Senden. No
+native confirmation SHALL be asked. The request SHALL still carry the observation and instance that make
+a stale answer refuse, and one idempotency key per answer.
+
+#### Scenario: Choosing an option
+
+- **WHEN** the owner taps an option on a current question card
+- **THEN** one answer with that exact text is sent and no dialog opens
+
+#### Scenario: A stale answer
+
+- **WHEN** the question was already answered elsewhere
+- **THEN** the server refuses and the card says so in the existing words
+
+### Requirement: A Wartet row defers with one control
+
+A Wartet row SHALL offer one "Später" that defers it for one day, and "Erledigt für mich". The row title
+SHALL open its details. The row SHALL carry no duration select and no separate Details control.
+
+#### Scenario: Deferring
+
+- **WHEN** the owner taps Später
+- **THEN** the row is deferred for one day without a further choice and returns when due or when its
+  source revision changes
+
+### Requirement: Giving a review back takes one step after the note
+
+On the review card, "Zurückgeben" SHALL show its note field inline with one button; the note SHALL stay
+required and no native confirmation SHALL follow. Accepting SHALL keep its one confirmation, which says
+that it signs nothing.
+
+#### Scenario: Returning a result
+
+- **WHEN** the owner writes a note and taps the button
+- **THEN** one `ticket.reject` is posted with the note and no dialog opens
+
+#### Scenario: Accepting
+
+- **WHEN** the owner taps Annehmen
+- **THEN** the existing confirmation is still asked before `ticket.accept` is posted
+
+### Requirement: Dropping a Board card is one deliberate step
+
+Drop on a Board card SHALL be one inline step: a required reason field and one button. No prompt and no
+native confirmation SHALL be asked, and the reason SHALL still be written with the move to closed.
+
+#### Scenario: Dropping with a reason
+
+- **WHEN** the owner writes a reason and taps the button
+- **THEN** one `ticket.move` to closed with the reason is posted and no dialog opens
+
+#### Scenario: No reason
+
+- **WHEN** the reason field is empty
+- **THEN** the button is disabled and nothing is posted
+
+### Requirement: Rejecting a ticket asks no destination
+
+The ticket's reject form SHALL hold the note and one button and SHALL offer no destination choice. After
+the reject, the page SHALL offer "Zurück an den Planer" and "Zurück an die Leads", each with its own
+confirmation, because each starts agents.
+
+#### Scenario: A rejected ticket
+
+- **WHEN** the owner rejects a ticket with a note
+- **THEN** the reject is posted first and the next-step buttons offer the two send-backs
+
+### Requirement: Mehr is one flat list
+
+The Mehr page SHALL list its destinations in one flat list without a group title for a group of one
+link, SHALL show the five-step guide behind a "Hilfe" row rather than always, and SHALL show the theme
+switch as a visible row. Every destination Mehr links today SHALL stay linked.
+
+#### Scenario: Opening Mehr
+
+- **WHEN** the owner opens Mehr
+- **THEN** every earlier destination is one tap away, the guide is not open, and the theme row is visible
+
+### Requirement: A live page has no manual Refresh
+
+Agenten, Sitzung and Einstellungen SHALL show no Refresh button beside a live or polled read. A failed
+read SHALL keep its retry control. Pause on the session page SHALL stay.
+
+#### Scenario: A failed read
+
+- **WHEN** the agents read fails
+- **THEN** the page says so and offers "Erneut versuchen"
