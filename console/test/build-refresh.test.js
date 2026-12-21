@@ -284,3 +284,50 @@ test('a held send keeps the page through offline and online', async () => {
     assert.equal(reloads, 0, 'a send in flight is never reloaded away');
   } finally { release(); }
 });
+
+// console-simplify-stage-2 TASK-CS2-017: a new build loads itself only when the tab is hidden and clean.
+import { startBuildWatch } from '../web/build-refresh.js';
+
+/** startBuildWatch on a fake page: `hide(bool)` fires visibilitychange. */
+function pageWith(serviceId) {
+  const on = {};
+  let reloads = 0;
+  const doc = { hidden: false, body: { appendChild: () => {} }, querySelectorAll: () => [],
+    addEventListener: (type, fn) => { on[type] = fn; } };
+  const win = { addEventListener: () => {}, setInterval: () => 1, clearInterval: () => {},
+    location: { reload: () => { reloads += 1; } } };
+  const fetch = async () => ({ status: 200, json: async () => ({ data: { service: { build_id: serviceId } } }) });
+  const run = startBuildWatch({ doc, win, nav: null, pageId: PAGE, fetch });
+  const hide = async (hidden) => { doc.hidden = hidden; on.visibilitychange(); await new Promise((r) => setImmediate(r)); };
+  return { run, doc, hide, reloads: () => reloads };
+}
+
+test('red first: a new build reloads once when the tab is hidden and nothing is open', async () => {
+  const page = pageWith(NEW);
+  await page.run.watch.check();
+  assert.equal(page.run.watch.state, 'update');
+  assert.equal(page.reloads(), 0, 'a visible tab never reloads by itself');
+  await page.hide(true);
+  assert.equal(page.reloads(), 1);
+  await page.hide(true);
+  assert.equal(page.reloads(), 1, 'reloads only once');
+  page.run.stop();
+});
+
+test('a draft or a running send keeps a hidden tab; an unchanged build never reloads', async () => {
+  let busy = true;
+  const release = holdReload(() => busy);
+  try {
+    const page = pageWith(NEW);
+    await page.run.watch.check();
+    await page.hide(true);
+    assert.equal(page.reloads(), 0, 'a draft or send is never reloaded away');
+    assert.equal(page.run.watch.node.getAttribute('hidden'), null, 'the banner still offers the update');
+    page.run.stop();
+  } finally { release(); }
+  const same = pageWith(PAGE);
+  await same.run.watch.check();
+  await same.hide(true);
+  assert.equal(same.reloads(), 0);
+  same.run.stop();
+});
