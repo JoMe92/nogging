@@ -231,7 +231,8 @@ test('every former navigation target except Design is reachable from Mehr', asyn
   assert.equal(getView('more').title, 'Mehr');
 });
 
-test('Mehr lists its groups, always shows Hilfe and keeps the device controls collapsed, and sends nothing', async () => {
+// console-simple-new-chat TASK-SNC-013: Mehr is one flat list.
+test('Mehr is one flat list: titles only over groups of several links, Hilfe closed, theme row visible, sends nothing', async () => {
   const { moreNodes, provideDeviceControls } = await import('../web/views/more.js');
   const calls = [];
   const oldFetch = globalThis.fetch;
@@ -242,17 +243,42 @@ test('Mehr lists its groups, always shows Hilfe and keeps the device controls co
     provideDeviceControls([optIn]);
     const container = new FakeNode('main');
     getView('more').render(container, {});
+    const lists = findAll(container, (n) => hasClass(n, 'more-links'));
+    assert.equal(lists.length, 1, 'one flat list');
     const titles = findAll(container, (n) => hasClass(n, 'more-group-title')).map(textOf);
-    assert.deepEqual(titles, ['Lieferung & Verbrauch', 'Reihenfolge', 'Funde', 'Einstellungen', 'Geräte', 'Hilfe']);
-    const guide = find(container, (n) => hasClass(n, 'owner-guide'));
-    assert.ok(guide, 'the five-step guide is shown, also on a project that has tickets');
+    assert.deepEqual(titles, ['Lieferung & Verbrauch', 'Reihenfolge'], 'no title over a group of one link');
+    const hrefs = findAll(lists[0], (n) => n.tag === 'a').map((n) => n.getAttribute('href'));
+    for (const href of ['#/more/delivery', '#/more/usage', '#/more/release', '#/more/health', '#/queue', '#/roadmap', '#/automation', '#/graph', '#/more/discoveries', '#/settings', '#/devices']) {
+      assert.ok(hrefs.includes(href), `${href} stays linked`);
+    }
+    const help = find(container, (n) => hasClass(n, 'more-help'));
+    assert.equal(help.tag, 'details');
+    assert.equal(help.getAttribute('open'), null, 'the guide is not open');
+    assert.equal(textOf(find(help, (n) => n.tag === 'summary')), 'Hilfe');
+    const guide = find(help, (n) => hasClass(n, 'owner-guide'));
+    assert.ok(guide, 'the five-step guide sits behind Hilfe');
     assert.equal(findAll(guide, (n) => n.tag === 'li').length, 5);
     assert.equal(find(guide, (n) => hasClass(n, 'owner-guide-hide')), null, 'Hilfe cannot be hidden on Mehr');
+    const theme = find(lists[0], (n) => hasClass(n, 'more-theme'));
+    assert.ok(theme, 'the theme switch is a visible row of the list');
+    assert.equal(textOf(theme), 'Design: System');
+    const stored = new Map();
+    const oldWindow = globalThis.window;
+    const oldRoot = globalThis.document.documentElement;
+    globalThis.window = { localStorage: { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: (k) => stored.delete(k) } };
+    globalThis.document.documentElement = new FakeNode('html');
+    try {
+      for (const listener of theme.listeners.click) listener({});
+      assert.equal(textOf(theme), 'Design: Hell', 'one press switches the theme');
+      assert.equal(globalThis.document.documentElement.getAttribute('data-theme'), 'light');
+    } finally {
+      globalThis.window = oldWindow;
+      globalThis.document.documentElement = oldRoot;
+    }
     const device = find(container, (n) => hasClass(n, 'more-device'));
     assert.equal(device.tag, 'details');
     assert.equal(device.getAttribute('open'), null, 'Dieses Gerät starts collapsed');
     assert.equal(textOf(find(device, (n) => n.tag === 'summary')), 'Dieses Gerät');
-    assert.ok(find(device, (n) => hasClass(n, 'more-theme')), 'the theme control');
     assert.ok(find(device, (n) => hasClass(n, 'nav-notifications')), 'the notification opt-in');
     assert.match(textOf(find(device, (n) => hasClass(n, 'more-install'))), /Startbildschirm/);
     assert.deepEqual(calls, [], 'Mehr reads and sends nothing');

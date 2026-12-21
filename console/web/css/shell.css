@@ -231,15 +231,15 @@
 .build-refresh[hidden] { display: none; }
 .build-refresh .build-refresh-action { flex: none; min-height: 44px; }
 
-/* ---- the Mehr page (views/more.js): grouped links, the guide and this device's controls ---- */
-.more-group { margin: var(--space-4) 0 0; }
-.more-group-title { margin: 0 0 var(--space-2); font-size: var(--type-3); }
+/* ---- the Mehr page (views/more.js): one flat list, the Hilfe row and this device's controls ---- */
+.more-group-title { margin: var(--space-3) 0 0; padding: 0 var(--space-3); color: var(--text-2); font-size: var(--type-2); font-weight: var(--weight-medium); }
 .more-links { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
 .more-link { display: flex; align-items: center; min-height: var(--target); padding: 0 var(--space-3); border-radius: var(--radius); color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 .more-link:hover { background: var(--hover); }
-.more-device { margin: var(--space-4) 0 0; }
-.more-device > summary { display: flex; align-items: center; min-height: var(--target); cursor: pointer; font-weight: var(--weight-medium); }
-.more-device > * + * { margin-top: var(--space-2); }
+.more-theme-row .more-theme { width: 100%; justify-content: flex-start; min-height: var(--target); }
+.more-help, .more-device { margin: var(--space-4) 0 0; }
+.more-help > summary, .more-device > summary { display: flex; align-items: center; min-height: var(--target); cursor: pointer; font-weight: var(--weight-medium); }
+.more-help > * + *, .more-device > * + * { margin-top: var(--space-2); }
 .more-install { color: var(--text-2); font-size: var(--type-2); }
 
 /* TASK-CFT-006 (Decision 8): from 1024 px the changes reader shows its file list beside the diff.
