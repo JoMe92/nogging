@@ -219,9 +219,10 @@ test('an undelivered first message keeps the sheet and the text and links the ch
   assert.equal(calls.runs.length, 1);
 });
 
-test('a sheet closed while the start runs leaves the page alone', async () => {
+// TASK-SNC-005: Senden closes the sheet itself, so the owner leaving the page is a route change.
+test('going elsewhere while the start runs leaves the page alone', async () => {
   const box = {};
-  box.s = sheetOf({ ended: () => { box.s.sheet.close(); return STARTED; } });
+  box.s = sheetOf({ ended: () => { box.s.calls.route(); return STARTED; } });
   await box.s.sheet.open();
   type(box.s.sheet, 'x');
   await tap(senden(box.s.sheet));
@@ -360,4 +361,17 @@ test('"Stattdessen als Ticket" hands the text to the Board form and posts nothin
   assert.equal(sheet.node.hasAttribute('hidden'), true, 'the sheet closes');
   assert.deepEqual(takeForTicket(store), { title: 'CSV-Export', description: 'CSV-Export\nAlle Spalten.' });
   assert.doesNotMatch(textOf(sheet.node), /Idee merken|Mit Planer ausarbeiten|Nur fragen|Ticket anlegen/);
+});
+
+test('TASK-SNC-005: Senden closes the sheet at once, before the start returns', async () => {
+  let release;
+  const { sheet, calls } = sheetOf({ ended: () => new Promise((r) => { release = r; }) });
+  await sheet.open();
+  type(sheet, 'Ein Thema');
+  const sent = tap(senden(sheet));
+  assert.equal(sheet.node.hasAttribute('hidden'), true, 'closed while the start runs');
+  assert.equal(sheet.starts.list()[0].state, 'starting');
+  release(STARTED);
+  await sent;
+  assert.deepEqual(calls.went, ['#/chat/nogg-planning-console-0a1b2c3d']);
 });

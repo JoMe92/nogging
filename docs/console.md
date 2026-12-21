@@ -234,11 +234,14 @@ die Planung ist auf dem Host noch keine Laufzeit freigegeben*.
 idempotency key per unchanged agent, tier and text, so a double tap or a retry starts one session.
 Typing and opening the chip post nothing. One Planner session starts next to the orchestrator through
 `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text
-is its first message. While the start runs one line says it can take a minute; then the conversation
-`#/chat/<name>` opens, if the sheet is still open (otherwise it is in the switcher). A refusal shows a
-fixed German sentence for its code (or a generic one), never the server's text, and keeps the text.
-When the session started but its first message did not arrive (`first_message: failed`), the sheet
-stays open with the text, says so and links the conversation. The server repeats its checks before any
+is its first message. Senden closes the sheet at once, and the pending start is at once the first entry
+of the conversation switcher and of the chat landing's list, named by the first line of its text and
+marked *wird gestartet* (*nicht gestartet* after a refusal); only this tab's starts are shown. When the
+session list names the session the start returned, that session replaces the entry. When the start
+returns a session the conversation `#/chat/<name>` opens, unless the owner went elsewhere meanwhile. A
+refusal brings the sheet back with a fixed German sentence for its code (or a generic one), never the
+server's text, and keeps the text. When the session started but its first message did not arrive
+(`first_message: failed`), the sheet comes back with the text, says so and links the conversation. The server repeats its checks before any
 grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, one the
 planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or
 unreadable) with `409 agent_not_listed`, a body without `confirmed` with `400`; nothing reaches
