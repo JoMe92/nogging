@@ -29,7 +29,7 @@ import { boardProgress } from '../board-progress.js';
 import { createViewPoller } from '../view-poller.js';
 import { takeForTicket } from '../new-idea.js';
 import { browserDeps, networkError, runAction } from '../actions.js';
-import { cardControls, controlProgress, offersPriority, priorityControl, runControl } from '../ticket-board.js';
+import { cardControls, controlProgress, offersPriority, priorityControl, reasonProblem, runControl } from '../ticket-board.js';
 import {
   DEFAULTS, PRIORITIES, TYPES, createFields, createKeys, createProgress, createdTicket, formFacts,
 } from '../ticket-create.js';
@@ -72,12 +72,12 @@ const busy = new Map();
  */
 export function cardControlsNode(ticket, column, onAct, running = busy.get(ticket.id)) {
   const controls = cardControls(ticket, column);
-  const buttons = controls.map((control) => button({
+  const buttons = controls.map((control) => (control.drop ? dropStep(ticket, control, onAct, running) : button({
     label: control.label, variant: control.drop ? 'danger' : 'secondary', class: 'card-control',
     disabled: running !== undefined, busy: running === control.id, busyLabel: `${control.label}…`,
     title: control.title ?? control.label, 'aria-label': `${control.title ?? control.label}: ${ticket.id}`,
     on: { click: () => onAct(ticket, control) },
-  }));
+  })));
   if (offersPriority(ticket)) {
     const choice = selectNode({
       class: 'card-priority', 'aria-label': message('board.priorityOf', { id: ticket.id }), disabled: running !== undefined,
@@ -90,6 +90,32 @@ export function cardControlsNode(ticket, column, onAct, running = busy.get(ticke
     buttons.push(choice);
   }
   return buttons.length ? el('p', { class: 'ticket-controls', role: 'group', 'aria-label': message('board.controls', { id: ticket.id }) }, buttons) : null;
+}
+
+/**
+ * A drop as one inline step: a required reason field and one button, no prompt and no
+ * confirmation. The button stays disabled until the reason may be sent; a press hands the
+ * control on with the reason in its fields.
+ */
+function dropStep(ticket, control, onAct, running) {
+  const reason = input({ class: 'drop-reason', 'aria-label': message('board.dropPrompt', { id: ticket.id }), disabled: running !== undefined });
+  const send = button({
+    label: control.label, variant: 'danger', class: 'card-control', disabled: true,
+    busy: running === control.id, busyLabel: `${control.label}…`,
+    title: control.title ?? control.label, 'aria-label': `${control.title ?? control.label}: ${ticket.id}`,
+    on: {
+      click: () => {
+        const text = String(reason.value ?? '');
+        if (running !== undefined || reasonProblem(text)) return;
+        onAct(ticket, { ...control, fields: { ...control.fields, reason: text } });
+      },
+    },
+  });
+  reason.addEventListener('input', () => {
+    if (running === undefined && !reasonProblem(String(reason.value ?? ''))) send.removeAttribute('disabled');
+    else send.setAttribute('disabled', '');
+  });
+  return el('span', { class: 'drop-step' }, reason, send);
 }
 
 /**

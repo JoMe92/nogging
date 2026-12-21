@@ -90,7 +90,11 @@ test('A busy control says so on a running ticket action', () => {
     assert.ok(node.getAttribute('aria-label')?.endsWith(': SPEC-b1'), 'each control has an accessible ticket-specific name');
   }
   assert.ok(find(idle, (n) => n.tag === 'select').getAttribute('aria-label') === 'Priorität von SPEC-b1');
-  for (const node of idleButtons) assert.ok(!node.hasAttribute('disabled') && !node.hasAttribute('aria-busy'));
+  for (const node of idleButtons) {
+    const waitsForReason = hasClass(node, 'ds-btn-danger');
+    assert.equal(node.hasAttribute('disabled'), waitsForReason, 'only the drop waits for its reason');
+    assert.ok(!node.hasAttribute('aria-busy'));
+  }
   const running = cardControlsNode(ticket, [ticket], () => {}, 'next');
   const buttons = findAll(running, (n) => n.tag === 'button');
   const next = buttons.find((n) => n.getAttribute('aria-label')?.startsWith('Nach oben'));
@@ -515,17 +519,14 @@ test('`#/board?status=deferred` sets the status filter and the chip counts one',
 // The requests the card controls sent before they moved under ⋯, written out literally (pinned
 // on the pre-branch code of develop): method, path and body bytes, and each confirmation text.
 const KEY0 = '00000000-0000-4000-8000-000000000000';
-const DROP_CONFIRM = (id, title) => `confirm Ticket schließen: ${id}\n\n${title}\nGrund: not needed\nDas Ticket wird geschlossen. Mit „Wieder öffnen“ in der Spalte Geschlossen kommt es zurück.\n\nJetzt ausführen?`;
 const PINNED_REQUESTS = Object.freeze([
   `POST /api/v1/actions/ticket.order {"position":"top","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.order {"position":"before","other":"SPEC-a1","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.order {"position":"after","other":"SPEC-a3","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.move {"to":"deferred","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
-  DROP_CONFIRM('SPEC-a2', 'Second'),
   `POST /api/v1/actions/ticket.move {"to":"closed","reason":"not needed","ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.order {"priority":0,"ticket":"SPEC-a2","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.move {"to":"open","ticket":"SPEC-f1","idempotency_key":"${KEY0}"}`,
-  DROP_CONFIRM('SPEC-f1', 'Later'),
   `POST /api/v1/actions/ticket.move {"to":"closed","reason":"not needed","ticket":"SPEC-f1","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.order {"priority":0,"ticket":"SPEC-f1","idempotency_key":"${KEY0}"}`,
   `POST /api/v1/actions/ticket.move {"to":"open","ticket":"SPEC-c9","idempotency_key":"${KEY0}"}`,
@@ -540,13 +541,17 @@ const pinDeps = (sent) => ({
     sent.push(`${init.method} ${url} ${init.body}`);
     return { status: 202, json: async () => ({ action: { id: 'x', state: 'done' } }) };
   },
-  confirm: (text) => { sent.push(`confirm ${text}`); return true; },
-  prompt: () => 'not needed',
+  confirm: () => { throw new Error('no confirm'); },
+  prompt: () => { throw new Error('no prompt'); },
   randomUUID: () => KEY0,
   wait: async () => {},
 });
-/** Press every control of `node` (its buttons, then the priority choice set to P0) and send what each press asks for. */
+/** Type the drop reason, press every control of `node` (its buttons, then the priority choice set to P0) and send what each press asks for. */
 async function pressAll(node, pressed) {
+  for (const reason of findAll(node, (n) => n.tag === 'input' && hasClass(n, 'drop-reason'))) {
+    reason.value = 'not needed';
+    await fire(reason, 'input');
+  }
   for (const button of findAll(node, (n) => n.tag === 'button')) await fire(button, 'click');
   const choice = find(node, (n) => n.tag === 'select');
   if (choice) {
@@ -556,7 +561,7 @@ async function pressAll(node, pressed) {
   return pressed;
 }
 
-test('a card\'s controls send the literal pinned method, path, body bytes and confirmation', async () => {
+test('a card\'s controls send the literal pinned method, path, body bytes, a drop without a prompt or confirmation', async () => {
   const { runControl: run } = await import('../web/ticket-board.js');
   const sent = [];
   for (const [t, column] of PIN_ROWS) {
@@ -567,7 +572,7 @@ test('a card\'s controls send the literal pinned method, path, body bytes and co
   assert.deepEqual(sent, PINNED_REQUESTS);
 });
 
-test('every ⋯ control sends the former method, path, body bytes and confirmation', async () => {
+test('every ⋯ control sends the former method, path, body bytes, a drop without a prompt or confirmation', async () => {
   for (const build of ['stages', 'columns']) {
     const sent = [];
     for (const [t, column] of PIN_ROWS) {
@@ -624,4 +629,22 @@ test('leaving Aufgaben stops only its own delivery read: Wartet and Lieferung op
     searchFeed?.stop?.();
     globalThis.fetch = realFetch;
   }
+});
+
+test('a card drop is one inline step: an empty reason keeps its one button disabled and sends nothing', async () => {
+  const pressed = [];
+  const node = card(pinOpen[1], { column: pinOpen, onAct: (x, control) => pressed.push([x, control]) });
+  const reason = find(node, (n) => n.tag === 'input' && hasClass(n, 'drop-reason'));
+  const send = find(node, (n) => n.tag === 'button' && n.getAttribute('aria-label') === 'Schließen: SPEC-a2');
+  assert.notEqual(send.getAttribute('disabled'), null, 'disabled before a reason');
+  reason.value = '   ';
+  await fire(reason, 'input');
+  await fire(send, 'click');
+  assert.notEqual(send.getAttribute('disabled'), null, 'a blank reason keeps it disabled');
+  assert.deepEqual(pressed, [], 'nothing is sent');
+  reason.value = 'not needed';
+  await fire(reason, 'input');
+  assert.equal(send.getAttribute('disabled'), null);
+  await fire(send, 'click');
+  assert.deepEqual(pressed.map(([x, c]) => [x.id, c.name, c.fields]), [['SPEC-a2', 'ticket.move', { to: 'closed', reason: 'not needed' }]]);
 });
