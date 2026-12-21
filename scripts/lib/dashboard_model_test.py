@@ -13,21 +13,6 @@ USERS = "/Us" + "ers"        # spelled apart: the public-tree check rejects a li
 OTHER = "first.last+tag" + "@" + "mail.example.org"
 
 
-def raw_bead(**extra):
-    bead = {"id": "SPEC-aaaa", "title": "A title", "status": "open", "priority": 2, "issue_type": "task",
-            "labels": ["openspec:change:demo", "openspec:task:TASK-1"], "description": "Describe it",
-            "notes": "A note", "close_reason": None, "created_at": "2026-10-09T11:09:59Z",
-            "started_at": None, "closed_at": None, "updated_at": "2026-10-09T12:00:00.123456789+02:00",
-            "dependency_count": 1, "dependent_count": 0, "owner": ADDRESS, "created_by": "Somebody",
-            "assignee": "Nogging Orchestrator", "comment_count": 3, "design": "private", "external_ref": "x",
-            "acceptance_criteria": "more text",
-            "dependencies": [{"issue_id": "SPEC-aaaa", "depends_on_id": "SPEC-bbbb", "type": "blocks",
-                              "created_at": "2026-10-09T11:09:59Z", "created_by": "Somebody",
-                              "metadata": "{}"}]}
-    bead.update(extra)
-    return bead
-
-
 class Scrubber(unittest.TestCase):
     def test_an_address_is_replaced(self):
         self.assertEqual(model.scrub(f"mail {ADDRESS}, or {OTHER}."), "mail [address], or [address].")
@@ -109,35 +94,6 @@ class Scrubber(unittest.TestCase):
 
 
 class Allowed(unittest.TestCase):
-    def test_a_bead_has_exactly_the_listed_fields_and_no_private_ones(self):
-        bead = model.allow_bead(raw_bead())
-        self.assertEqual(tuple(bead), model.BEAD_FIELDS)
-        text = json.dumps(bead)
-        for private in (ADDRESS, "Somebody", "Nogging Orchestrator", "private", "more text"):
-            self.assertNotIn(private, text)
-        self.assertEqual(tuple(bead["dependencies"][0]), model.DEPENDENCY_FIELDS)
-
-    def test_an_owner_address_never_arrives(self):
-        for key in ("owner", "created_by", "assignee"):
-            self.assertNotIn(key, model.allow_bead(raw_bead()))
-        self.assertNotIn(ADDRESS, json.dumps(model.allow_bead(raw_bead(owner=ADDRESS, assignee=ADDRESS))))
-
-    def test_an_address_in_notes_is_replaced(self):
-        bead = model.allow_bead(raw_bead(notes=f"ask {ADDRESS} about it", description=f"by {OTHER}",
-                                         title=f"{ADDRESS} title", close_reason=f"done by {ADDRESS}",
-                                         labels=[f"who:{ADDRESS}"]))
-        self.assertEqual(bead["notes"], "ask [address] about it")
-        self.assertNotIn("@", json.dumps(bead))
-
-    def test_a_malformed_bead_is_dropped_and_odd_fields_become_none(self):
-        self.assertIsNone(model.allow_bead("x"))
-        self.assertIsNone(model.allow_bead({"id": "../etc/passwd"}))
-        bead = model.allow_bead({"id": "SPEC-x", "title": 5, "priority": True, "labels": "a", "parent": "no/slash",
-                                 "created_at": "yesterday", "dependency_count": -1,
-                                 "dependencies": [1, {"issue_id": "SPEC-x"}]})
-        self.assertEqual((bead["title"], bead["priority"], bead["labels"], bead["parent"], bead["created_at"],
-                          bead["dependency_count"], bead["dependencies"]), (None, None, [], None, None, None, []))
-
     def test_timestamps_are_utc_iso(self):
         self.assertEqual(model.utc_iso("2026-10-09T12:00:00.123456789+02:00"), "2026-10-09T10:00:00Z")
         self.assertEqual(model.utc_iso("2026-10-09T12:00:00"), "2026-10-09T12:00:00Z")
@@ -176,13 +132,6 @@ class Allowed(unittest.TestCase):
                           "seconds": 12.346, "status": "passed"})
         self.assertIsNone(model.allow_test_record({"stage": "nightly"}))
 
-    def test_stage_seconds_sums_the_runs_that_ran(self):
-        records = [{"bead": "B", "stage": "bead", "seconds": 10.0, "status": "passed", "at": None},
-                   {"bead": "B", "stage": "bead", "seconds": 2.5, "status": "failed", "at": None},
-                   {"bead": "B", "stage": "commit", "seconds": 4.0, "status": "skipped", "at": None},
-                   {"bead": None, "stage": "bead", "seconds": 9.0, "status": "passed", "at": None}]
-        self.assertEqual(model.stage_seconds(records),
-                         {"B": {"changed": None, "commit": None, "bead": 12.5, "full": None}})
 
 
 if __name__ == "__main__":

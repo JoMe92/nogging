@@ -7,8 +7,8 @@ identifiers and grants, a stderr text. Free text passes `scrub`, which replaces
 e-mail-like and token-like strings and home-directory paths. It is best effort: it
 catches the common shapes and nothing more, and the docs say so.
 
-The reader snapshots of the data contract are built from `allow_bead` and
-`allow_session`, so the process never holds a raw record.
+`nogg api` builds its session and test-record lists through `allow_session` and
+`allow_test_record`; the Console insights reuse `BEAD_ID`, `scrub` and `utc_iso`.
 """
 from __future__ import annotations
 
@@ -19,11 +19,6 @@ BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 EXIT_REASON_LIMIT = 200
 LINE_LIMIT = 200
 
-# Allow-listed Bead: the fields of design Decision 9, in the order they are served.
-BEAD_FIELDS = ("id", "title", "status", "priority", "issue_type", "labels", "description", "notes",
-               "close_reason", "parent", "created_at", "started_at", "closed_at", "updated_at",
-               "dependency_count", "dependent_count", "dependencies")
-DEPENDENCY_FIELDS = ("issue_id", "depends_on_id", "type", "created_at")
 SESSION_FIELDS = ("name", "agent", "requested_model", "reasoning_effort", "selection_tier", "role",
                   "bead_id", "planning_id", "state", "started_at", "ended_at", "exit_reason")
 TEST_STAGES = ("changed", "commit", "bead", "full")
@@ -119,48 +114,8 @@ def _line(value, limit=LINE_LIMIT):
     return scrub(value.strip()[:4 * limit])[:limit] if isinstance(value, str) and value.strip() else None
 
 
-def _count(value):
-    return value if type(value) is int and value >= 0 else None
-
-
 def _bead_id(value):
     return value if isinstance(value, str) and BEAD_ID.fullmatch(value) else None
-
-
-def allow_dependency(raw):
-    if not isinstance(raw, dict):
-        return None
-    entry = {"issue_id": _bead_id(raw.get("issue_id")), "depends_on_id": _bead_id(raw.get("depends_on_id")),
-             "type": _line(raw.get("type"), 32), "created_at": utc_iso(raw.get("created_at"))}
-    return entry if entry["issue_id"] and entry["depends_on_id"] else None
-
-
-def allow_bead(raw):
-    """The allow-listed Bead of `raw`, or None for anything that is no Bead."""
-    if not isinstance(raw, dict) or not _bead_id(raw.get("id")):
-        return None
-    labels = raw.get("labels")
-    deps = raw.get("dependencies")
-    priority = raw.get("priority")
-    return {"id": raw["id"],
-            "title": scrub(raw["title"]) if isinstance(raw.get("title"), str) else None,
-            "status": _line(raw.get("status"), 32),
-            "priority": priority if type(priority) is int else None,
-            "issue_type": _line(raw.get("issue_type"), 32),
-            "labels": sorted({label for label in (_line(item) for item in labels) if label})
-            if isinstance(labels, list) else [],
-            "description": scrub(raw.get("description")),
-            "notes": scrub(raw.get("notes")),
-            "close_reason": scrub(raw.get("close_reason")),
-            "parent": _bead_id(raw.get("parent")),
-            "created_at": utc_iso(raw.get("created_at")),
-            "started_at": utc_iso(raw.get("started_at")),
-            "closed_at": utc_iso(raw.get("closed_at")),
-            "updated_at": utc_iso(raw.get("updated_at")),
-            "dependency_count": _count(raw.get("dependency_count")),
-            "dependent_count": _count(raw.get("dependent_count")),
-            "dependencies": [entry for entry in map(allow_dependency, deps) if entry]
-            if isinstance(deps, list) else []}
 
 
 def allow_session(raw):
@@ -186,16 +141,3 @@ def allow_test_record(raw):
     return {"bead": _bead_id(raw.get("bead")), "stage": raw["stage"], "at": utc_iso(raw.get("at")),
             "seconds": round(float(seconds), 3) if type(seconds) in (int, float) and seconds >= 0 else None,
             "status": _line(raw.get("status"), 16)}
-
-
-def stage_seconds(records):
-    """{bead: {stage: seconds or None}} summed over the runs that ran, like the test report."""
-    totals = {}
-    for record in records:
-        bead, stage = record["bead"], record["stage"]
-        if bead is None:
-            continue
-        stages = totals.setdefault(bead, {name: None for name in TEST_STAGES})
-        if record["status"] in TEST_RAN and record["seconds"] is not None:
-            stages[stage] = round((stages[stage] or 0.0) + record["seconds"], 3)
-    return totals
