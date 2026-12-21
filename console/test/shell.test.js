@@ -622,7 +622,7 @@ test('TASK-CST-003: the chat header and the shell header both open the sheet, 44
   const header = find(built.shell, (n) => n.tag === 'header');
   const plus = find(header, (n) => hasClass(n, 'app-capture'));
   assert.equal(plus, built.capture);
-  assert.equal(attr(plus, 'aria-label'), 'Etwas festhalten');
+  assert.equal(attr(plus, 'aria-label'), 'Neuer Chat');
   assert.equal(attr(plus, 'aria-haspopup'), 'dialog');
   fire(plus, 'click');
   assert.deepEqual(opened, [['shell', plus]], 'the shell header "+" opens the sheet');
