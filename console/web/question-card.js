@@ -2,20 +2,20 @@
 // worker-answer form: a blocked Lead's question stands open on its Wartet row and is pinned above that
 // Lead's composer in its conversation. The pure model, the confirmation, the action fields and the
 // per-answer idempotency keys stay in worker-answer.js, so the `ticket.answer` request is the one the
-// form sent. A chip answers with one option, "Antworten…" opens a text field with the byte counter;
-// only a confirmed tap posts. A receipt replaces the controls, a new question clears an unsent draft,
+// form sent. TASK-SNC-008: a chip is labelled with the exact option text and one tap posts it; the
+// text field stands open with its byte counter and one "Senden" posts it; no native confirmation. A receipt replaces the controls, a new question clears an unsent draft,
 // and nothing here runs on a timer. Every card of one session shares one draft (createDraftStore), so
 // text typed on Wartet appears in the conversation and back. Every string goes in as text (dom.js).
 import { el, clear } from './dom.js';
 import { button, field, notice, setBusy, setField, textarea } from './components.js';
 import {
-  ANSWER_ACTION, ANSWER_BYTES, REASON_TEXT, actionFields, answerModel, checkDraft, confirmation, outcomeText,
+  ANSWER_ACTION, ANSWER_BYTES, REASON_TEXT, actionFields, answerModel, checkDraft, outcomeText,
 } from './worker-answer.js';
 import { message as t } from './messages.js';
 import { SESSION_NAME } from './session-name.js';
 
 const bytes = (text) => new TextEncoder().encode(text).length;
-const emptyDraft = (observation = null) => ({ observation, text: '', open: false, keys: new Map() });
+const emptyDraft = (observation = null) => ({ observation, text: '', keys: new Map() });
 
 /** One unsent draft per session, shared by every card of that session. */
 export function createDraftStore() {
@@ -54,7 +54,6 @@ export function createQuestionCard({ name, run, reload, randomUUID, drafts = que
   const text = textarea({ rows: 3, 'aria-label': t('answer.ownAnswer') });
   const textField = field({ id: `${id}-text`, label: t('answer.ownWords'), control: text, live: true, counter: t('answer.counter', { bytes: 0, max: ANSWER_BYTES }) });
   const send = button({ label: t('question.send'), variant: 'primary' });
-  const opener = button({ label: t('question.answer'), variant: 'secondary', class: 'question-open' });
   const result = el('p', { class: 'inbox-note', role: 'status' });
   const completion = el('div', { class: 'inbox-answer-done' });
   let completed = null;
@@ -82,7 +81,7 @@ export function createQuestionCard({ name, run, reload, randomUUID, drafts = que
     counter();
   });
 
-  /** Confirm and post one answer; a failed call keeps its key so its retry is the same action. */
+  /** Post one answer at once; a failed call keeps its key so its retry is the same action. */
   async function answer(input, control) {
     const checked = checkDraft(model, input);
     if (!checked.ok) { result.textContent = checked.problem; return; }
@@ -94,13 +93,13 @@ export function createQuestionCard({ name, run, reload, randomUUID, drafts = que
     busy = true;
     setBusy(control, true, t('answer.sending'));
     try {
-      const ended = await run({ name: ANSWER_ACTION, fields, key: keys.get(keyOf), ...confirmation(model, checked.answer) });
+      const ended = await run({ name: ANSWER_ACTION, fields, key: keys.get(keyOf), confirm: false });
       result.textContent = outcomeText(ended);
       if (ended?.state !== 'failed') keys.delete(keyOf);
       if (ended?.state === 'done') {
         completed = outcomeText(ended);
         result.textContent = '';
-        if (input.kind === 'free') drafts.set(name, { text: '', open: false });
+        if (input.kind === 'free') drafts.set(name, { text: '' });
         showCompletion();
         reload();
       }
@@ -110,7 +109,6 @@ export function createQuestionCard({ name, run, reload, randomUUID, drafts = que
     }
   }
   send.addEventListener('click', () => answer({ kind: 'free', text: text.value }, send));
-  opener.addEventListener('click', () => drafts.set(name, { open: !draft().open }));
 
   function paint() {
     clear(node);
@@ -121,14 +119,12 @@ export function createQuestionCard({ name, run, reload, randomUUID, drafts = que
       if (model.options.length) {
         node.append(el('div', { class: 'question-chips', role: 'group', 'aria-label': t('answer.chooseLegend') },
           ...model.options.map((option, index) => {
-            const chipButton = button({ label: option, variant: 'secondary', class: 'question-chip', 'aria-label': t('question.chipLabel', { index: index + 1, option }) });
+            const chipButton = button({ label: option, variant: 'secondary', class: 'question-chip' });
             chipButton.addEventListener('click', () => answer({ kind: 'option', option: index + 1 }, chipButton));
             return chipButton;
           })));
       }
-      opener.setAttribute('aria-expanded', String(draft().open));
-      node.append(opener);
-      if (draft().open) node.append(textField, send);
+      node.append(textField, send);
     } else if (model.reason && !(model.receipt && model.reason === REASON_TEXT.no_question)) {
       node.append(el('p', { class: 'inbox-note' }, model.reason));
     }
