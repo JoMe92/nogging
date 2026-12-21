@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import console_ids
+from spec_ids import COMMIT_FULL as COMMIT
 import fnmatch
 import re
 import time
@@ -28,7 +29,6 @@ from typing import Any, Callable
 import hidden_chars
 
 BEAD_ID = console_ids.BEAD_ID
-COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 # A branch name a worktree record may carry: no option, no range, no revision syntax.
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}\Z")
 MAX_FILES = 300
