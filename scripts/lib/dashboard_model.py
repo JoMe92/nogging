@@ -1,4 +1,4 @@
-"""Pure allow-lists, scrubbing, joins, and the Bead and change lists of `nogg dashboard`.
+"""Pure allow-lists and scrubbing for the Console API and `nogg api`.
 
 Everything that may reach a client passes through here. A field that is not named in
 an allow-list does not exist for the API: the Bead `owner`, `created_by` and
@@ -8,8 +8,7 @@ e-mail-like and token-like strings and home-directory paths. It is best effort: 
 catches the common shapes and nothing more, and the docs say so.
 
 The reader snapshots of the data contract are built from `allow_bead` and
-`allow_session`, so the process never holds a raw record. The list and change views
-below are derived from those snapshots.
+`allow_session`, so the process never holds a raw record.
 """
 from __future__ import annotations
 
@@ -17,19 +16,14 @@ import re
 from datetime import datetime, timezone
 
 BEAD_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-CHANGE_PREFIX = "openspec:change:"
 EXIT_REASON_LIMIT = 200
 LINE_LIMIT = 200
-STATUS_ORDER = ("open", "in_progress", "blocked", "deferred", "closed")
 
 # Allow-listed Bead: the fields of design Decision 9, in the order they are served.
 BEAD_FIELDS = ("id", "title", "status", "priority", "issue_type", "labels", "description", "notes",
                "close_reason", "parent", "created_at", "started_at", "closed_at", "updated_at",
                "dependency_count", "dependent_count", "dependencies")
 DEPENDENCY_FIELDS = ("issue_id", "depends_on_id", "type", "created_at")
-# The list form leaves the long texts to the detail view and adds the joined fields.
-LONG_TEXT = ("description", "notes", "close_reason")
-LIST_FIELDS = tuple(name for name in BEAD_FIELDS if name not in LONG_TEXT) + ("change", "ready")
 SESSION_FIELDS = ("name", "agent", "requested_model", "reasoning_effort", "selection_tier", "role",
                   "bead_id", "planning_id", "state", "started_at", "ended_at", "exit_reason")
 TEST_STAGES = ("changed", "commit", "bead", "full")
@@ -205,79 +199,3 @@ def stage_seconds(records):
         if record["status"] in TEST_RAN and record["seconds"] is not None:
             stages[stage] = round((stages[stage] or 0.0) + record["seconds"], 3)
     return totals
-
-
-# --- the Bead list and the change list ---------------------------------------------
-
-def change_of(bead):
-    """The value of the Bead's `openspec:change:` label, or None."""
-    for label in bead.get("labels") or ():
-        if label.startswith(CHANGE_PREFIX) and len(label) > len(CHANGE_PREFIX):
-            return label[len(CHANGE_PREFIX):]
-    return None
-
-
-# The label classes of the table filter: a Bead carries a class when one of its labels is
-# exactly the name (`discovery`) or starts with it and a colon (`openspec:task:TASK-1`).
-LABEL_CLASSES = ("openspec:task", "discovery")
-
-
-def label_classes(bead):
-    """The label classes of the Bead, in `LABEL_CLASSES` order."""
-    labels = bead.get("labels") or ()
-    return [name for name in LABEL_CLASSES
-            if any(label == name or label.startswith(name + ":") for label in labels)]
-
-
-def _facet(counts, order=None):
-    """[{value, count}] of a counter: `order` first, then the rest sorted, None last."""
-    known = [value for value in (order or ()) if value in counts]
-    rest = sorted((value for value in counts if value not in known and value is not None),
-                  key=lambda value: (str(type(value)), value))
-    return [{"value": value, "count": counts[value]} for value in known + rest + ([None] if None in counts else [])]
-
-
-def bead_facets(beads):
-    """The filter choices of the table with the number of Beads behind each, over all Beads:
-    `status`, `type`, `priority`, `change` and `label`. A Bead without a change counts under
-    the value None, so it stays reachable through the filter."""
-    counts = {name: {} for name in ("status", "type", "priority", "change", "label")}
-    for bead in beads:
-        for name, value in (("status", bead.get("status")), ("type", bead.get("issue_type")),
-                            ("priority", bead.get("priority")), ("change", change_of(bead))):
-            counts[name][value] = counts[name].get(value, 0) + 1
-        for name in label_classes(bead):
-            counts["label"][name] = counts["label"].get(name, 0) + 1
-    return {"status": _facet(counts["status"], STATUS_ORDER), "type": _facet(counts["type"]),
-            "priority": _facet(counts["priority"]), "change": _facet(counts["change"]),
-            "label": _facet(counts["label"], LABEL_CLASSES)}
-
-
-def bead_list(snapshot):
-    """`data` of /api/v1/beads: every Bead without its long texts, with `change` and `ready`,
-    and the `facets` the table filters offer, counted over all Beads."""
-    ready = set(snapshot.get("ready") or ())
-    rows = []
-    for bead in snapshot.get("beads") or ():
-        row = {name: bead.get(name) for name in LIST_FIELDS if name not in ("change", "ready")}
-        row["change"], row["ready"] = change_of(bead), bead["id"] in ready
-        rows.append(row)
-    return {"beads": rows, "facets": bead_facets(snapshot.get("beads") or ())}
-
-
-def change_list(snapshot):
-    """`data` of /api/v1/changes: per change the Bead counts by status. Beads without a
-    change label form one entry whose `change` is null, so they stay reachable."""
-    ready = set(snapshot.get("ready") or ())
-    groups, ready_counts = {}, {}
-    for bead in snapshot.get("beads") or ():
-        change = change_of(bead)
-        group = groups.setdefault(change, {name: 0 for name in STATUS_ORDER})
-        status = bead.get("status") or "unknown"
-        group[status] = group.get(status, 0) + 1
-        ready_counts[change] = ready_counts.get(change, 0) + (bead["id"] in ready)
-    rows = []
-    for change in sorted(groups, key=lambda value: (value is None, value or "")):
-        rows.append({"change": change, "total": sum(groups[change].values()), "ready": ready_counts[change],
-                     "by_status": groups[change]})
-    return {"changes": rows}

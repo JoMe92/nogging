@@ -185,47 +185,5 @@ class Allowed(unittest.TestCase):
                          {"B": {"changed": None, "commit": None, "bead": 12.5, "full": None}})
 
 
-class Lists(unittest.TestCase):
-    def snapshot(self):
-        beads = [model.allow_bead(raw_bead()),
-                 model.allow_bead(raw_bead(id="SPEC-bbbb", status="closed", labels=["openspec:change:demo"])),
-                 model.allow_bead(raw_bead(id="SPEC-cccc", labels=["discovery"], status="in_progress")),
-                 model.allow_bead(raw_bead(id="SPEC-dddd", labels=["openspec:change:other"]))]
-        return {"beads": beads, "ready": ["SPEC-aaaa", "SPEC-dddd"], "cycles": []}
-
-    def test_the_list_payload_has_no_long_text(self):
-        rows = model.bead_list(self.snapshot())["beads"]
-        self.assertEqual(len(rows), 4)
-        for row in rows:
-            self.assertEqual(tuple(row), model.LIST_FIELDS)
-            for name in ("description", "notes", "close_reason"):
-                self.assertNotIn(name, row)
-        self.assertEqual([row["ready"] for row in rows], [True, False, False, True])
-        self.assertNotIn("A note", json.dumps(rows))
-
-    def test_a_bead_without_a_change_is_listed_under_no_change(self):
-        rows = model.bead_list(self.snapshot())["beads"]
-        self.assertEqual([row["change"] for row in rows], ["demo", "demo", None, "other"])
-        changes = model.change_list(self.snapshot())["changes"]
-        self.assertEqual([entry["change"] for entry in changes], ["demo", "other", None])
-        self.assertEqual(changes[-1]["total"], 1)
-        self.assertEqual(changes[-1]["by_status"]["in_progress"], 1)
-
-    def test_the_change_list_counts_by_status_and_ready(self):
-        demo = model.change_list(self.snapshot())["changes"][0]
-        self.assertEqual(demo, {"change": "demo", "total": 2, "ready": 1,
-                                "by_status": {"open": 1, "in_progress": 0, "blocked": 0, "deferred": 0, "closed": 1}})
-
-    def test_a_status_named_like_the_counter_is_just_a_status(self):
-        snapshot = {"beads": [model.allow_bead(raw_bead(status="_ready"))], "ready": ["SPEC-aaaa"]}
-        entry = model.change_list(snapshot)["changes"][0]
-        self.assertEqual((entry["by_status"]["_ready"], entry["ready"], entry["total"]), (1, 1, 1))
-
-    def test_an_empty_snapshot_lists_nothing(self):
-        self.assertEqual(model.bead_list({}), {"beads": [], "facets": {
-            "status": [], "type": [], "priority": [], "change": [], "label": []}})
-        self.assertEqual(model.change_list({}), {"changes": []})
-
-
 if __name__ == "__main__":
     unittest.main()
