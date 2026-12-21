@@ -10,7 +10,7 @@
 
 ## 3. The chat-send verb has a module of its own
 
-- [ ] TASK-AKJ-003 [standard] [security] [~130 loc: moved code, below the range] `nogg ticket chat-send` and the image-copy helpers run from `scripts/lib/console_send_cli.py` through the host object, with delegates left in `scripts/nogg`; behaviour unchanged; see design Decision 3. Tests: small (delegate equals module); medium (CLI suite untouched); large (packed install). Check: `console_chat_send_cli_test.py`, `console_chat_image_copy_test.py`, `package-manifest.test.sh`.
+- [x] TASK-AKJ-003 [standard] [security] [~130 loc: moved code, below the range] `nogg ticket chat-send` and the image-copy helpers run from `scripts/lib/console_send_cli.py` through the host object, with delegates left in `scripts/nogg`; behaviour unchanged; see design Decision 3. Tests: small (delegate equals module); medium (CLI suite untouched); large (packed install). Check: `console_chat_send_cli_test.py`, `console_chat_image_copy_test.py`, `package-manifest.test.sh`.
 
 ## 4. The answer and intervene verbs follow
 
