@@ -218,23 +218,36 @@ width.
 
 A **+** sits in the shell header at every width and in the chat header, because below 768 px a
 conversation is full screen and hides the shell header (console-chat-first-stage-2). Both open one
-sheet: a text field, the existing Dictate control where this Console offers dictation, and six
-outcomes. Choosing an outcome does nothing yet; only **Weiter** acts.
+sheet, **Neuer Chat** (console-simple-new-chat): the text field, focused, the existing Dictate control
+where this Console offers dictation (it never sends), one chip naming the default target, for example
+"Claude · Standard", and one **Senden**. There is no outcome row, no Weiter and no hint step.
 
-| Outcome | What Weiter does |
-| --- | --- |
-| Idee merken | A private planner draft titled with the first line (at most 120 characters). The full text waits unsent in the draft's composer on this device; when it is longer than the first line, the sheet says so. A line links the draft. |
-| Ticket anlegen | `ticket.create` inline, with type and priority chips (task and 2 by default), the first line as title and the whole text as description, within the Board form's limits. The idempotency key stays the same while the fields are unchanged, so a double tap or a retry makes one ticket. A line links it. |
-| Mit Planer ausarbeiten | The existing new-idea path: a draft, then `#/planner/<id>` with the text unsent in its composer. |
-| Nur fragen › Orchestrator | Prefills the orchestrator's composer with "Nur recherchieren, nichts ändern: <text>" and opens `#/chat`. Nothing is sent. |
-| Nur fragen › Planer (privat) | A private draft with the default Pi client, its composer prefilled with the same line. Nothing is sent. |
-| Neue Sitzung starten | Agent chips (Claude, Codex, Pi; only the runtimes whose capabilities read has no error **and** that the host's planning routing, `GET /api/v1/routing`, lists at the chosen tier; with none the sheet says *Für die Planung ist auf dem Host noch keine Laufzeit freigegeben*) and tier chips (routine, standard, complex; standard by default). A disabled **Weiter** names what is missing (text, outcome or runtime). While the start runs one line says it can take a minute; a refusal shows a fixed German sentence for its code (or a generic one), never the server's text. The conversation opens only if the sheet is still open when the start ends; otherwise it is in the switcher. When the session started but its first message did not arrive (`first_message: failed`), the sheet stays open with the text, says so and links the conversation. After **one** confirmation that names agent and tier it posts `session.start`: one Planner session starts next to the orchestrator through `nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text is its first message. The conversation `#/chat/<name>` then opens. A repeated tap with unchanged fields launches nothing more. The server repeats both checks before any grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, and one the host's planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or unreadable) with `409 agent_not_listed`; nothing reaches `nogg`. |
+The default target is the first entry of the host's planning routing (`GET /api/v1/routing`) whose
+runtime is ready, at tier standard, or at the entry's first listed tier when standard is not allowed.
+Tapping the chip expands, in place, the agent chips (Claude, Codex, Pi; only runtimes whose
+capabilities read has no error **and** that the routing lists at the chosen tier) and the tier chips
+(routine, standard, complex). With no ready routed entry there is no default and the sheet says *Für
+die Planung ist auf dem Host noch keine Laufzeit freigegeben*.
 
-The planner outcomes and Neue Sitzung starten need an enrolled owner device; on another device they
-are disabled with a link to Geräte, and Ticket anlegen stays available. A draft made from unchanged
-text is made once. Apart from that one confirmed start, the sheet starts, wakes, loops or dispatches
-nothing and adds no route: `#/planner/new`, the Board's
-"Neues Ticket" and the Ideen form stay as they are.
+**The tap on Senden is the confirmation**: no browser confirmation follows. One tap posts one
+`session.start` with the agent, the tier, the text, `confirmed: true`, the form token and one
+idempotency key per unchanged agent, tier and text, so a double tap or a retry starts one session.
+Typing and opening the chip post nothing. One Planner session starts next to the orchestrator through
+`nogg session launch --role planning --agent <a> --tier <t>`, never with `--full-access`, and the text
+is its first message. While the start runs one line says it can take a minute; then the conversation
+`#/chat/<name>` opens, if the sheet is still open (otherwise it is in the switcher). A refusal shows a
+fixed German sentence for its code (or a generic one), never the server's text, and keeps the text.
+When the session started but its first message did not arrive (`first_message: failed`), the sheet
+stays open with the text, says so and links the conversation. The server repeats its checks before any
+grant: a runtime whose capabilities read has an error is refused with `409 agent_not_ready`, one the
+planning routing does not list at that tier (or any runtime when the routing file is absent, invalid or
+unreadable) with `409 agent_not_listed`, a body without `confirmed` with `400`; nothing reaches
+`nogg`.
+
+Senden needs an enrolled owner device; on another device it is disabled with a link to Geräte. Senden
+is disabled while the text is empty or no target exists. The sheet posts nothing but `session.start`
+and starts, wakes, loops or dispatches nothing else; `#/planner/new`, the Board's "Neues Ticket" and
+the Ideen form stay as they are.
 
 ### Mehr
 

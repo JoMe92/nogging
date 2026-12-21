@@ -121,7 +121,7 @@
 .capture-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .capture-panel textarea { box-sizing: border-box; width: 100%; max-width: 100%; }
 .capture-outcomes, .capture-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
-.capture-outcome, .capture-type, .capture-priority, .capture-agent, .capture-tier, .capture-close, .capture-next {
+.capture-outcome, .capture-type, .capture-priority, .capture-agent, .capture-tier, .capture-close, .capture-next, .capture-target {
   display: inline-flex;
   align-items: center;
   min-width: 0;
