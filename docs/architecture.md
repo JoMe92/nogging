@@ -98,7 +98,9 @@ only when its command runs, so every other command compiles less:
 `scripts/lib/worktree_cli.py` (`worktree`, `pr`), `scripts/lib/testing_cli.py`
 (`test`, `run-quiet`), `scripts/lib/ceremony_cli.py` (`ceremony`),
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
-the host diagnostics only the doctor runs) and `scripts/lib/ticket_cli.py`
+the host diagnostics only the doctor runs), `scripts/lib/recover_cli.py`
+(`recover` and the read-only interrupted-run scan shared with `doctor --recover`),
+`scripts/lib/ticket_cli.py`
 (`ticket`: its board, plan and release verbs, with the one live-Lead rule and
 the Lead launch and kickoff that release, rework and settings share),
 `scripts/lib/console_send_cli.py` (`ticket chat-send`, `answer` and `intervene`,
