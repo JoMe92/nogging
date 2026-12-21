@@ -22,7 +22,8 @@ import { sessionStopHandler } from '../server/actions/session-stop.js';
 import { checkMethod } from '../server/policy.js';
 import routingRoute from '../server/routes/routing.js';
 import chatRoute from '../server/routes/chat.js';
-import { readPlanningRouting, routedFor, START_PATH as SHEET_START_PATH } from '../web/quick-capture.js';
+import { createQuickCapture, readPlanningRouting, routedFor, START_PATH as SHEET_START_PATH } from '../web/quick-capture.js';
+import { find, hasClass } from './helpers/fake-dom.js';
 
 const START_PATH = '/api/v1/planner/actions/session.start';
 const STOP_PATH = '/api/v1/planner/actions/session.stop';
@@ -360,4 +361,46 @@ test('walk: sheet request, route, stub nogg and the new session first reads', as
   assert.deepEqual(second.body.data.messages.map((m) => m.sender), ['owner', 'user', 'agent'],
     'only the first row with the start digest is the owner\'s');
   assert.deepEqual(reads, [['chat', SESSION], ['chat', SESSION]]);
+});
+
+// TASK-SNC-002 (console-simple-new-chat Decision 2): the "Neuer Chat" sheet's Senden reaches the real
+// route with `confirmed: true` and its one key; a double tap launches one session, and a body without
+// `confirmed` is still refused.
+test('walk: a double tap on Senden reaches the route with one key and starts one session', async () => {
+  const where = await startConsole();
+  const b = browser(where.port);
+  assert.equal((await b.post('/api/v1/planner/owner/enrol', { label: 'Phone' })).status, 201);
+  const unconfirmed = await b.post(START, (({ confirmed, ...rest }) => rest)(startBody()));
+  assert.equal(unconfirmed.status, 400);
+  assert.equal(where.calls.length, 0);
+  const posts = [];
+  let n = 0;
+  const sheet = createQuickCapture({
+    api: { owner: async () => ({ ok: true, body: { enrolled: true } }) },
+    run: async ({ path, fields, key, confirm }) => {
+      assert.equal(confirm, false, 'no browser confirmation');
+      const posted = await b.post(path, { ...fields, idempotency_key: key });
+      posts.push(posted);
+      return settle(b, posted.body.action.id);
+    },
+    capabilities: async () => [{ agent: 'claude', error: null }],
+    routing: async () => [{ agent: 'claude' }],
+    randomUUID: () => `7b1c2d3e-4f50-4a6b-8c7d-${String(++n).padStart(12, '0')}`,
+    go: () => {}, focus: () => {}, onRoute: () => {},
+  });
+  await sheet.open();
+  const area = find(sheet.node, (node) => node.tag === 'textarea');
+  area.value = `Neue Idee ${SENTINEL}`;
+  for (const listener of area.listeners.input ?? []) listener({});
+  const send = find(sheet.node, (node) => hasClass(node, 'capture-send'));
+  const tap = async () => { for (const listener of send.listeners.click ?? []) await listener({ target: send }); };
+  await Promise.all([tap(), tap()]);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].status, 202);
+  assert.equal(where.calls.length, 1, 'one session starts');
+  assert.equal(where.calls[0].grant.params.agent, 'claude');
+  assert.equal(where.calls[0].grant.params.tier, 'standard');
+  const again = await b.post(START, startBody({ idempotency_key: '7b1c2d3e-4f50-4a6b-8c7d-000000000001' }));
+  if (again.body.action?.id) await settle(b, again.body.action.id);
+  assert.equal(where.calls.length, 1, 'the repeated key starts no second session');
 });
