@@ -157,6 +157,40 @@ class SourceTest(unittest.TestCase):
             self.assertIsNone(src.codex_path(self.codex, UUID_ID, "/tmp/project", **KW))
         self.assertEqual(len(seen), src.MAX_CODEX_FILES)
 
+    # TASK-HS6-001: a real-sized header and a full sessions tree still find the rollout.
+    def big_codex_file(self, sub, size, name=UUID_ID):
+        path = self.codex / "sessions" / sub / f"rollout-{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        meta = {"type": "session_meta", "payload": {"id": UUID_ID, "cwd": "/tmp/project",
+                                                    "instructions": "x" * size}}
+        path.write_text(json.dumps(meta) + "\n" + json.dumps({"type": "event_msg"}) + "\n")
+        return path
+
+    def test_codex_header_of_19_kb_matches(self):
+        path = self.big_codex_file("2026/12/20", 19 * 1024)
+        self.assertEqual(src.codex_path(self.codex, UUID_ID, "/tmp/project", **KW), path)
+
+    def test_codex_header_over_the_cap_is_refused(self):
+        self.big_codex_file("2026/12/20", src.MAX_CODEX_HEADER + 10)
+        self.assertIsNone(src.codex_path(self.codex, UUID_ID, "/tmp/project", **KW))
+
+    def test_codex_start_day_found_among_2100_sessions(self):
+        for index in range(2100):
+            other = f"123e4567-e89b-42d3-a456-{index:012d}"
+            target = self.codex / "sessions" / "2026" / "01" / f"{index % 28 + 1:02d}" / f"rollout-{other}.jsonl"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("{}\n")
+        path = self.codex_file("2026/12/21")
+        self.assertIsNone(src.codex_path(self.codex, UUID_ID, "/tmp/project", **KW))
+        record = {**self.codex_record(), "started_at": "2026-12-20T23:30:00Z"}
+        self.assertEqual(src.source(record, home=self.home, codex_home=self.codex, **KW), (path, codex_message))
+
+    def test_codex_ambiguous_day_match_refused(self):
+        self.codex_file("2026/12/20")
+        self.big_codex_file("2026/12/21", 10, name=f"2026-12-21-{UUID_ID}")
+        record = {**self.codex_record(), "started_at": "2026-12-20T12:00:00Z"}
+        self.assertEqual(self.code(record), "transcript_missing")
+
     # --- Boundary --------------------------------------------------------------------------
     def test_no_import_back(self):
         tree = ast.parse(Path(src.__file__).read_text())
