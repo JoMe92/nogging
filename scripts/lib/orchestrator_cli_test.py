@@ -23,6 +23,31 @@ loader.exec_module(nogg)
 
 
 class StartTests(unittest.TestCase):
+    def test_start_delegate_and_module_refuse_contention_without_writes(self):
+        host = nogg.WORKTREE_HOST
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(nogg, 'ORCHESTRATOR_LOCKS', Path(home)), \
+                mock.patch.object(nogg, 'tool_on_path', return_value=True), \
+                mock.patch.object(nogg, 'orchestrator_saved_state', return_value=({}, None)), \
+                mock.patch.object(cli, 'orchestrator_preflight') as preflight, \
+                mock.patch.object(cli, 'orchestrator_unreconciled_stop', return_value=None), \
+                mock.patch.object(nogg.orchestrator_recovery_module(), 'exact_resume_verified',
+                                  return_value=True), \
+                mock.patch.object(nogg, '_systemctl', return_value=subprocess.CompletedProcess(
+                    [], 1, 'disabled', '')) as systemctl, \
+                mock.patch.object(nogg.orchestrator_selection_module(), 'write_state') as write, \
+                cli._orchestrator_start_lock(host):
+            with self.assertRaisesRegex(RuntimeError, 'nothing was changed') as delegated:
+                nogg.orchestrator_start('codex', 'happier')
+            with self.assertRaisesRegex(RuntimeError, 'another `orchestrator start`') as direct:
+                cli.orchestrator_start(host, 'codex', 'happier')
+            self.assertEqual(str(delegated.exception), str(direct.exception))
+            self.assertEqual(preflight.call_args_list,
+                             [mock.call(host, sel.Selection('codex', 'happier'))] * 2)
+            self.assertEqual(systemctl.call_args_list,
+                             [mock.call('is-enabled', nogg.orchestrator_unit())] * 2)
+            write.assert_not_called()
+
     def test_second_holder_refused_until_release(self):
         with tempfile.TemporaryDirectory() as home, \
                 mock.patch.object(nogg, 'ORCHESTRATOR_LOCKS', Path(home)):
