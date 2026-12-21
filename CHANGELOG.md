@@ -21,6 +21,7 @@ and GitHub Releases for that history.
 - A review is given back in one step after the note. (SNC-010)
 - A Board card is dropped in one inline step with a required reason. (SNC-011)
 - Mehr is one flat list with Hilfe and theme rows. (SNC-013)
+- A new chat is the first entry of the conversation list at once. (SNC-005)
 
 ### Changed
 
@@ -40,6 +41,7 @@ and GitHub Releases for that history.
 - The first open uses the baseline; the switcher re-reads sessions itself. (HS6-008)
 - Inline code and table cells wrap on a phone, and every unread row is marked. (HS6-009)
 - Chat Markdown renders tables after paragraphs, nested lists, list fences and in-word underscores. (HS6-010)
+- Markdown in chat rows keeps code blocks, lists and emphasis. (HS6-010)
 
 ## [3.60.0] - 2026-12-21
 
