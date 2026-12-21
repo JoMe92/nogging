@@ -1885,7 +1885,7 @@ const DE = Object.freeze({
   'roadmap.textAlternative': 'Textalternative des Diagramms', 'roadmap.noTask': 'Keine Aufgabe aufgeführt.', 'roadmap.noChanges': 'Keine Änderung ist offen.',
   'roadmap.flow': 'Ablauf', 'roadmap.oldest': 'Am längsten in Arbeit: ', 'roadmap.noneInProgress': 'Nichts ist in Arbeit', 'roadmap.readyNow': 'Jetzt bereit: ',
   'roadmap.waitsFor': ' wartet auf ', 'roadmap.inspect': ' Prüfen: ', 'roadmap.tickets': 'Tickets: ',
-  'roadmap.select': 'Auswählen', 'roadmap.selected': 'Ausgewählt', 'roadmap.deselect': 'Auswahl aufheben', 'roadmap.showGraph': 'Im Graph anzeigen',
+  'roadmap.select': 'Auswählen', 'roadmap.selected': 'Ausgewählt', 'roadmap.deselect': 'Auswahl aufheben', 'roadmap.showGraph': 'Im Graph zeigen',
   'roadmap.move': 'Verschieben', 'roadmap.moveTo': '{name} verschieben nach', 'roadmap.waitRunning': '{name} verschieben: laufende Verschiebung abwarten',
   'roadmap.orderNote': 'Die Reihenfolge hält die vom Product Owner festgelegte Absicht fest. Sie steuert noch nicht, welche Arbeit startet.',
   'roadmap.sideBySide': 'nebeneinander', 'roadmap.waitingOnName': 'Wartet auf', 'roadmap.conflictsWithName': 'Konflikte mit', 'roadmap.warningLabel': 'Warnung',
