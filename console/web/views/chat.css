@@ -28,11 +28,14 @@
 .chat-table-box { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
 .chat-table { border-collapse: collapse; overflow-wrap: normal; }
 .chat-table th, .chat-table td { padding: var(--space-1) var(--space-2); border: 1px solid var(--border); text-align: left;
-  vertical-align: top; white-space: nowrap; }
+  vertical-align: top; white-space: normal; overflow-wrap: anywhere; max-width: 16rem; }
 .chat-table th { font-weight: var(--weight-bold); background: var(--surface-2); }
 .chat-message-text > :last-child { margin-bottom: 0; }
 .chat-list { padding-left: var(--space-5); }
 .chat-code, .chat-code-inline { font-family: var(--font-mono); white-space: pre; overflow-wrap: normal; }
+/* TASK-HS6-009: inline code that is not command-like wraps inside its message; block code scrolls. */
+.chat-message-text .chat-code-inline { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-code-command > .chat-code-inline { white-space: pre; overflow-wrap: normal; }
 .chat-code-inline { padding: 0 var(--space-1); border-radius: var(--radius-1); background: var(--surface-2); }
 /* TASK-CPX-005: the code spans the message width; Kopieren sits in a small row above it. */
 .chat-code-block { display: grid; min-width: 0; margin: 0 0 var(--space-2); }
@@ -43,8 +46,10 @@
 .chat-code-command { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; }
 .chat-code-command > .chat-code-inline { overflow-x: auto; min-width: 0; }
 .chat-copy { flex: none; min-width: var(--target); min-height: var(--target); }
-/* TASK-CCC-003: an unread message carries a small accent dot before its sender, not a side bar. */
-.chat-message.is-unread .chat-message-meta::before { content: ''; flex: none; align-self: center;
+/* TASK-HS6-009: every unread row, grouped ones too, carries a named accent dot at its leading edge. */
+.chat-unread-dot { display: none; }
+.chat-message.is-unread { position: relative; padding-inline-start: var(--space-3); }
+.chat-message.is-unread > .chat-unread-dot { display: block; position: absolute; inset-inline-start: 0; inset-block-start: 0.85em;
   width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--accent); }
 .chat-unread-marker { padding: var(--space-2); text-align: center; color: var(--text-2); border-block: 1px solid var(--border); }
 .detail-chat-link { margin: 0 0 var(--space-3); }

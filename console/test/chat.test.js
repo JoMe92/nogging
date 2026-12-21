@@ -5327,3 +5327,19 @@ test('TASK-HS6-008: the switcher re-reads the sessions after 16 s and on retry, 
   await switcher.retry();
   assert.deepEqual([shared, fresh], [1, 2], 'Erneut versuchen reads again');
 });
+
+test('TASK-HS6-009: three grouped unread agent rows each carry the named unread mark', () => {
+  const identity = { session: 's', agent: 'pi', conversation: 'c' };
+  const panel = createChatPanel({ identity, readCursor: 5, clock });
+  const messages = [10, 20, 30].map((cursor) => ({ cursor, sender: 'agent', text: 'm' + cursor, time: STAMP }));
+  panel.apply({ identity, first: messages[0], latest: messages[2], messages, cursor: 30, floor: 10 });
+  const items = bubbles(panel.pane);
+  assert.deepEqual(items.map((n) => n.className.includes('is-grouped')), [false, true, true], 'the burst is grouped');
+  for (const item of items) {
+    assert.ok(item.className.includes('is-unread'));
+    const marks = findAll(item, hasCls('chat-unread-dot'));
+    assert.equal(marks.length, 1, 'each row has its own mark');
+    assert.equal(marks[0].getAttribute('role'), 'img');
+    assert.ok(marks[0].getAttribute('aria-label'), 'the mark has an accessible name');
+  }
+});
