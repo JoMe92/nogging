@@ -34,7 +34,7 @@ import unicodedata
 MAX_BYTES = 4096
 MIN_DISCOVERY_CHARS = 40
 KINDS = ("progress", "discovery")
-BEAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+from bead_id import BEAD_ID_RE  # noqa: E402  the CLI's one Bead id rule
 
 # A `key: value` or `key=value` line: one identifier-like key (optionally quoted,
 # optionally a list item), then `:` followed by a space or the line's end, or `=`,

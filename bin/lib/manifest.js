@@ -96,6 +96,7 @@ module.exports = {
     'scripts/lib/worktree_cli.py',
     'scripts/lib/doctor_cli.py',
     'scripts/lib/bead_context.py',
+    'scripts/lib/bead_id.py',
     'scripts/lib/bead_writes.py',
     'scripts/lib/bead_checks.py',
     'scripts/lib/bead_handoff.py',
