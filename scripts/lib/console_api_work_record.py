@@ -10,7 +10,7 @@ starts no ``bd``, ``git`` or Dolt process.
 from __future__ import annotations
 
 import console_ids
-import re
+from spec_ids import COMMIT_ABBREV
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -128,7 +128,7 @@ def commits_block(found: Any, state: dict[str, Any], clean) -> dict[str, Any]:
     # Git lists newest first; reversed, a stable sort by time keeps commits of one second in order.
     for commit in reversed(found or []):
         sha = commit.get("sha") if isinstance(commit, dict) else None
-        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{7,64}", sha):
+        if not isinstance(sha, str) or not COMMIT_ABBREV.fullmatch(sha):
             continue
         at = commit.get("at")
         moment = datetime.fromtimestamp(at, timezone.utc) if type(at) in (int, float) else parse(at)

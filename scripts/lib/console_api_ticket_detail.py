@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 import release_scope as scopes
+from spec_ids import COMMIT_ABBREV
 from console_api_tickets import (BEAD_ID, STATUSES, TASK_ID, Graph, Sources, UnknownTicket, _entry, _records,
                                  _stages, build_graph, change_entry, head_text, is_planner_of, latest_review,
                                  line, link_of, live_entry, metadata_of, raw_reviews, release_record, tail_text,
@@ -53,7 +54,7 @@ def review_rounds(bead: dict, src: Sources) -> list[dict[str, Any]]:
             "verdict": raw["verdict"],
             "at": line(at, src, 50),
             "by": by,
-            "plan_commit": commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None,
+            "plan_commit": commit if isinstance(commit, str) and COMMIT_ABBREV.fullmatch(commit) else None,
             "return_path": raw.get("return_path") if raw.get("return_path") in ("later", "planner", "leads") else None,
             "reason": reason,
             "rework": [item for item in rework if isinstance(item, str) and BEAD_ID.fullmatch(item)][:20]
@@ -105,7 +106,7 @@ def plan_and_progress(bead: dict, graph: Graph, records: list[dict], src: Source
         commit = src.plan_commit(link) if developed else None
     except Exception:
         commit = None
-    commit = commit if isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{7,64}", commit) else None
+    commit = commit if isinstance(commit, str) and COMMIT_ABBREV.fullmatch(commit) else None
     try:
         integration = src.worker_base(link, commit) if link else {
             "status": "planning", "reason": "change_not_linked", "base_ref": "origin/develop"}

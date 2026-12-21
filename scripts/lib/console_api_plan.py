@@ -20,9 +20,9 @@ import re
 from typing import Any, Callable
 
 import hidden_chars
+from spec_ids import COMMIT_FULL as COMMIT
 
 CHANGE_NAME = console_ids.CHANGE_NAME
-COMMIT = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 CAPABILITY = console_ids.CHANGE_NAME
 ACTIVE, ARCHIVE = "openspec/changes", "openspec/changes/archive"
 DOCUMENTS = ("proposal", "design", "tasks")

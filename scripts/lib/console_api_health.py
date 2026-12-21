@@ -36,6 +36,8 @@ from pathlib import Path
 import re
 from typing import Any, Callable
 
+from spec_ids import COMMIT_ABBREV as HEAD
+
 SECTIONS = ("host", "tests", "loops", "pause", "sessions", "sync")
 LEVELS = ("ok", "watch", "act")
 SESSION_GROUPS = ("orchestrator", "planning", "execution", "loop")
@@ -47,7 +49,6 @@ LISTED_LOOPS = 20
 # The outcomes of a loop's last run that are a failure (loop_runner `_failure` and its suspension).
 FAILED_OUTCOMES = frozenset({"failed", "stopped-stale", "suspended"})
 ACTIVE_LOOP_STATES = frozenset({"enabled", "kept"})
-HEAD = re.compile(r"^[0-9a-f]{7,64}\Z")
 STAGE = re.compile(r"^[a-z0-9-]{1,32}$")
 NIGHTLY_MAX_BYTES = 64 * 1024
 

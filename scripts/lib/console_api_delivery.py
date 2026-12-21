@@ -31,6 +31,7 @@ from typing import Any, Callable
 
 import console_api_evidence as evidence
 import console_api_tickets as tk
+from spec_ids import COMMIT_ABBREV as SHA
 
 DOCUMENT = "delivery.json"
 CACHE_SECONDS = 60          # one fill serves every reader for this long
@@ -47,7 +48,6 @@ STAGE_ORDER = ("changed", "commit", "bead", "full")
 TOKEN = re.compile(r"\[([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9.]{1,40})\]")
 BEAD_ID = console_ids.BEAD_ID
 BRANCH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}\Z")
-SHA = re.compile(r"^[0-9a-f]{7,64}\Z")
 
 
 class NotCached(Exception):

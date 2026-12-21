@@ -27,6 +27,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 import console_ticket_evidence as store
+from spec_ids import COMMIT_RANGE
 
 PR_REF = re.compile(r"\bPR #(\d{1,7})\b")
 CACHE_SECONDS = 120
@@ -459,7 +460,7 @@ def criteria_view(criteria: Any, beads: list[dict[str, Any]], revision: str,
                   now: datetime) -> list[dict[str, Any]] | None:
     """Join explicit references to exact approved identities. A newer/older revision, PR CI,
     and an unlinked summary cannot satisfy a criterion."""
-    if not isinstance(criteria, list) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+    if not isinstance(criteria, list) or not COMMIT_RANGE.fullmatch(revision):
         return None
     evidence = []
     for bead in beads:
