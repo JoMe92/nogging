@@ -65,7 +65,7 @@ parallel unless a dependency says otherwise. Every task also updates the matchin
 
 ## 6. Sessions and settings
 
-- [ ] TASK-CS2-012 [standard] [security] [~90 loc: PO-sized slice below the range] The Sitzung page points to the chat instead of a second steer path.
+- [x] TASK-CS2-012 [standard] [security] [~90 loc: PO-sized slice below the range] The Sitzung page points to the chat instead of a second steer path.
   For a session that has a conversation the Sitzung page offers "Im Chat antworten" in place of its steer field and its confirmation; a session without a conversation keeps the steer field and its confirmation; Stop keeps its confirmation; "Planer-Entwurf anlegen" asks no dialog and its German fallbacks ("Wird gelesen …") come from the message table; Pause is unchanged.
   Tests: small (red-first: a chat-eligible session has the link and no field and no steer post; a session without a chat keeps field and confirmation; Stop still asks; draft button posts with no confirm call).
   Check: `console/test/session-intervention.test.js`, `console/test/session.test.js`, `console/test/moved-views.test.js`.
