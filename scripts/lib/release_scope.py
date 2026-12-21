@@ -16,8 +16,7 @@ import re
 from typing import Any, Iterable
 
 SCOPE_VERSION = 1
-TASK_ID = re.compile(r"^TASK-[A-Z0-9]+-\d+$")
-SHA = re.compile(r"^[0-9a-f]{40,64}$")
+from spec_ids import COMMIT_RANGE as SHA, TASK_ID
 MAX_TASKS = 200
 ACCESS_VALUES = ("default", "full-access")
 COST = {"status": "unavailable",

@@ -256,9 +256,11 @@ def data_dir(path):
     except OSError as exc:
         raise (read_only_error(exc) or exc) from exc
     return path
-KEBAB_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+def _spec_ids():
+    return _lib_import("spec_ids")
+
 def require_kebab(value, label):
-    if not KEBAB_RE.fullmatch(value or ""):
+    if not _spec_ids().KEBAB_NAME.fullmatch(value or ""):
         raise RuntimeError(f"{label} must be a non-empty kebab-case value")
     return value
 PERSONAS = CFG.get("personas", {})
@@ -5529,7 +5531,7 @@ def pi_extensions_errors(value, base):
                 f"set it to [] or a list such as [\"glm-usage\"] in .nogging/config.json"]
     errors, seen = [], set()
     for name in value:
-        if not isinstance(name, str) or not KEBAB_RE.fullmatch(name):
+        if not isinstance(name, str) or not _spec_ids().KEBAB_NAME.fullmatch(name):
             errors.append(f"pi_extensions entry {json.dumps(name)} is not a kebab-case extension name; "
                           f"correct it or remove it from pi_extensions in .nogging/config.json")
         elif name in seen:
@@ -6938,7 +6940,7 @@ def console_ticket_results(now_fn):
     cache = console_pr_cache(results, now_fn, host)
     def criteria(change, revision):
         if not isinstance(change, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,119}", change) \
-                or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+                or not isinstance(revision, str) or not _spec_ids().COMMIT_RANGE.fullmatch(revision):
             return None
         criterion_deadline = time.monotonic() + 5
         def criterion_git(*args):
@@ -7547,7 +7549,7 @@ def console_ticket_plan_commit(change):
     except (OSError, subprocess.TimeoutExpired):
         return None
     sha = (done.stdout or "").strip()
-    return sha if done.returncode == 0 and re.fullmatch(r"[0-9a-f]{40,64}", sha) else None
+    return sha if done.returncode == 0 and _spec_ids().COMMIT_RANGE.fullmatch(sha) else None
 
 
 
