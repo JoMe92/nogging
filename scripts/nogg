@@ -626,10 +626,13 @@ def planning_worktree(planning_id, description, location=None):
     print(f"branch: {branch} (from {base})")
     print(f"record: {record_path.relative_to(ROOT)}")
     return str(location)
+def is_bead_id(value):
+    """The CLI's one Bead id rule (scripts/lib/bead_id.py), imported only when an id is checked."""
+    return _lib_import("bead_id").is_bead_id(value)
 IMPLEMENT_BRANCH_RE = re.compile(r"^(feat|fix|chore|docs|refactor|perf|test)/[a-z0-9]+(?:-[a-z0-9]+)*$")
 def implementation_worktree_path(bead_id):
     """The predictable sibling path `worktree implement` allocates for a Bead."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id or "") or ".." in bead_id:
+    if not is_bead_id(bead_id) or ".." in bead_id:
         raise RuntimeError(f"implementation worktree path refused: {bead_id!r} is not a plain Bead ID; "
                            "use the ID `bd show` prints, or signal blocked")
     safe_id = re.sub(r"[^a-z0-9-]", "-", bead_id.lower())
@@ -2401,8 +2404,6 @@ def bead_context_facts(bead_id):
                         sessions=sessions, runs=runs, develop_ref=develop,
                         runs_source=str(TEST_STATE.relative_to(ORCHESTRATOR_HOME) / "runs.jsonl"))
 
-BEAD_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-
 def bead_context_cmd(args):
     """`nogg bead context <id>`: print the brief; exit 3 when Beads is unreachable.
     Reads `bd show`, the checkout and the state files only; it never writes."""
@@ -2413,7 +2414,7 @@ def bead_context_cmd(args):
         return bead_context_hook(args)
     if not args.bead_id:
         raise RuntimeError("bead context: name a Bead ID, or use --hook claude|codex|pi inside a session")
-    if not BEAD_ID_RE.fullmatch(args.bead_id):
+    if not is_bead_id(args.bead_id):
         raise RuntimeError(f"bead context: {args.bead_id!r} is not a Bead ID")
     module = bead_context_module()
     brief = module.build(bead_context_facts(args.bead_id), full=args.full)
@@ -2445,7 +2446,7 @@ def bead_context_hook(args):
         bead = module.session_bead(session_records(orchestrator_sessions_dir()), name)
         if bead is None:
             return
-        if not BEAD_ID_RE.fullmatch(bead):
+        if not is_bead_id(bead):
             raise RuntimeError(f"the record of session {name} names {bead!r}, not a Bead ID")
         with _evidence_budget(time.monotonic() + module.HOOK_TIMEOUT_SECONDS):
             text = module.hook_text(module.build(bead_context_facts(bead)), args.section)
@@ -2763,7 +2764,7 @@ def bead_checks_pr(bead_id, issue, holders):
 
 def bead_checks_cmd(args):
     """`nogg bead checks <id> [--json]`: read-only; exit 3 when Beads is unreachable."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", args.bead_id):
+    if not is_bead_id(args.bead_id):
         raise RuntimeError(f"bead checks: {args.bead_id!r} is not a Bead ID")
     module = bead_checks_module()
     issue, bd_error = bead_context_show(args.bead_id)
@@ -2831,7 +2832,7 @@ def bead_handoff_cmd(args):
     holds the Bead, proven by process ancestry, or the operator outside any session writes it; the
     note goes to `bd update --append-notes` as one argument, never through a shell."""
     bead_id = args.bead_id
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", bead_id):
+    if not is_bead_id(bead_id):
         raise RuntimeError(f"bead handoff: {bead_id!r} is not a Bead ID")
     module = bead_handoff_module()
     try:

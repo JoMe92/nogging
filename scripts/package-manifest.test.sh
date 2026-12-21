@@ -73,6 +73,7 @@ for (const [module, what] of [['scripts/lib/ceremony_cli.py', 'the ceremony comm
                                ['scripts/lib/console_watch_diff.py', 'the live watch comparison'],
                                ['scripts/lib/console_watch_sources.py', 'the live watch input reads'],
                                ['scripts/lib/console_ids.py', 'the Console API identifiers'],
+                               ['scripts/lib/bead_id.py', 'the CLI Bead id rule'],
                                ['scripts/lib/console_chat_time.py', 'the chat source-time rule'],
                                ['scripts/lib/console_chat_unread.py', 'the chat unread reader'],
                                ['scripts/lib/console_chat_source.py', 'the chat transcript lookup'],
