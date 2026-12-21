@@ -192,21 +192,19 @@ function browser({ prompt = () => null, confirm = () => true } = {}) {
   };
 }
 
-test('A drop asks first', async () => {
+test('A drop is one step: its reason, then one ticket.move to closed, with no prompt or confirmation', async () => {
   const ticket = human('SPEC-ab12');
   const drop = cardControls(ticket, [ticket]).find((control) => control.id === 'drop');
-  const noReason = browser({ prompt: () => null });
-  assert.deepEqual(await runControl(ticket, drop, noReason), { state: 'cancelled' });
-  const declined = browser({ prompt: () => 'Done elsewhere.', confirm: () => false });
-  assert.deepEqual(await runControl(ticket, drop, declined), { state: 'cancelled' });
-  const empty = browser({ prompt: () => '   ' });
-  assert.equal((await runControl(ticket, drop, empty)).code, 'bad_field');
-  for (const deps of [noReason, declined, empty]) assert.deepEqual(deps.posts, [], 'nothing is posted');
-  const sent = browser({ prompt: () => 'Done elsewhere.' });
-  await runControl(ticket, drop, sent);
+  const never = { prompt: () => { throw new Error('no prompt'); }, confirm: () => { throw new Error('no confirm'); } };
+  for (const reason of [undefined, '', '   ']) {
+    const empty = browser(never);
+    assert.equal((await runControl(ticket, { ...drop, fields: { ...drop.fields, reason } }, empty)).code, 'bad_field');
+    assert.deepEqual(empty.posts, [], 'an empty reason posts nothing');
+  }
+  const sent = browser(never);
+  await runControl(ticket, { ...drop, fields: { ...drop.fields, reason: 'Done elsewhere.' } }, sent);
   assert.deepEqual(sent.posts.map((p) => [p.url, p.body]), [['/api/v1/actions/ticket.move',
     { to: 'closed', reason: 'Done elsewhere.', ticket: 'SPEC-ab12', idempotency_key: KEY }]]);
-  assert.deepEqual(sent.confirmations, ['Ticket schließen: SPEC-ab12\n\nTitle of SPEC-ab12\nGrund: Done elsewhere.\nDas Ticket wird geschlossen. Mit „Wieder öffnen“ in der Spalte Geschlossen kommt es zurück.\n\nJetzt ausführen?']);
 });
 
 test('other controls run on one press without a dialog', async () => {
