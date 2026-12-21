@@ -85,8 +85,10 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
       const kept = list.slice(0, max);
       for (const message of list.slice(max)) byCursor.delete(message.cursor);
       ordered = null;
+      // TASK-HS5-001: a gap above the dropped messages joins the new one, so it still runs to the newest.
+      const end = Math.max(list.at(-1).cursor, ...gaps.map((gap) => gap.before));
       gaps = gaps.filter((gap) => gap.after < kept.at(-1).cursor);
-      addGap(kept.at(-1).cursor, list.at(-1).cursor);
+      addGap(kept.at(-1).cursor, end);
     } else {
       const dropped = list.slice(0, list.length - max);
       for (const message of dropped) byCursor.delete(message.cursor);
@@ -132,6 +134,18 @@ export function createChatHistory({ max = MAX_RETAINED_MESSAGES, safeText = (tex
       merge(data?.messages, (at) => at > range.after && at <= range.before);
       gaps = gaps.filter((gap) => gap !== range);
       if (next !== null && next > range.after) addGap(range.after, next);
+      trim('newer');
+    },
+    /** TASK-HS5-001: the latest snapshot joins the loaded messages without moving any read state;
+     * everything between them and the snapshot's `older` boundary stays (or becomes) a gap. */
+    latest(data) {
+      const floor = whole(data?.older) ? data.older : null;
+      const below = sorted().filter((m) => floor === null || m.cursor <= floor).at(-1)?.cursor ?? older ?? 0;
+      gaps = gaps.map((gap) => ({ after: gap.after, before: floor === null ? gap.after : Math.min(gap.before, floor) }))
+        .filter((gap) => gap.before > gap.after);
+      merge(data?.messages, (at) => floor === null || at > floor);
+      if (floor !== null) addGap(below, floor);
+      if (whole(data?.cursor) && data.cursor > (cursor ?? 0)) cursor = data.cursor;
       trim('newer');
     },
     get messages() { return sorted(); },

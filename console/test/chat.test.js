@@ -5048,3 +5048,82 @@ test('TASK-HS4-004: the open conversation title shows how many others hold unrea
   mark.stop();
   marks.stop();
 });
+
+// --- TASK-HS5-001: the newest message stays reachable however far the reader paged ---------------
+
+/** The cursors between the older boundary and the newest known one that are neither loaded nor inside a gap. */
+function unaccounted(panel, newest) {
+  const loaded = new Set(panel.messages.map((m) => m.cursor));
+  const holes = [];
+  for (let at = (panel.older ?? 0) + 10; at <= newest; at += 10) {
+    if (!loaded.has(at) && !panel.gaps.some((gap) => gap.after < at && at <= gap.before)) holes.push(at);
+  }
+  return holes;
+}
+
+test('TASK-HS5-001: paging far up then a live message leaves one missing range to the newest, filled without a hole', async () => {
+  const source = fakeTranscript(3000);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, loadPage: async (before) => source.page(before) });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 20; i += 1) assert.equal(await panel.loadOlder(), true);
+  const before = source.all.at(-1).cursor;
+  source.add(1);
+  panel.apply(source.events(panel.requestCursor));
+  const gaps = panel.gaps;
+  assert.equal(gaps.length, 1, 'one missing range');
+  assert.equal(gaps[0].after, panel.messages.filter((m) => m.cursor < gaps[0].before).at(-1).cursor);
+  assert.equal(gaps[0].before, before, 'it runs to the newest message before the live one');
+  assert.equal(findAll(panel.node, hasCls('chat-gap')).length, 1);
+  assert.deepEqual(unaccounted(panel, source.all.at(-1).cursor), []);
+  while (panel.gaps.length) {
+    assert.equal(await panel.fillGap(panel.gaps[0]), true);
+    assert.deepEqual(unaccounted(panel, source.all.at(-1).cursor), [], 'every fill leaves no position unaccounted for');
+  }
+  assert.equal(panel.messages.at(-1).cursor, source.all.at(-1).cursor);
+});
+
+test('TASK-HS5-001: Zur neuesten Nachricht after deep paging reads the latest snapshot; the read cursor stays', async () => {
+  const source = fakeTranscript(3000);
+  const latestReads = [];
+  const reads = [];
+  const panel = createChatPanel({ identity: source.identity, readCursor: 15000, onRead: (cursor) => reads.push(cursor),
+    loadPage: async (before) => source.page(before), loadLatest: async () => { latestReads.push(1); return source.snapshot(); } });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 20; i += 1) await panel.loadOlder();
+  const cursor = panel.cursor;
+  const lastLoaded = panel.messages.at(-1).cursor;
+  assert.ok(lastLoaded < source.all.at(-1).cursor);
+  assert.equal(await panel.jumpLatest(), true);
+  assert.equal(latestReads.length, 1);
+  assert.equal(panel.messages.at(-1).cursor, source.all.at(-1).cursor, 'the newest message is shown at the end');
+  assert.equal(panel.cursor, cursor, 'the read cursor is unchanged');
+  assert.equal(reads.at(-1) ?? cursor, cursor);
+  assert.deepEqual(unaccounted(panel, source.all.at(-1).cursor), [], 'the range between stays marked missing');
+  assert.ok(panel.gaps.some((gap) => gap.after === lastLoaded || gap.after < lastLoaded + 10));
+});
+
+test('TASK-HS5-001: a failed latest read keeps the loaded messages and shows the history error with its retry', async () => {
+  const source = fakeTranscript(3000);
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, loadPage: async (before) => source.page(before),
+    loadLatest: async () => { throw new Error('cannot read'); } });
+  panel.apply(source.snapshot());
+  for (let i = 0; i < 20; i += 1) await panel.loadOlder();
+  const kept = panel.messages.map((m) => m.cursor);
+  const gaps = panel.gaps;
+  assert.equal(await panel.jumpLatest(), false);
+  assert.deepEqual(panel.messages.map((m) => m.cursor), kept);
+  assert.deepEqual(panel.gaps, gaps);
+  assert.ok(textOf(panel.node).includes('cannot read'), 'the history error is shown');
+  assert.equal(findAll(panel.node, hasCls('chat-gap')).length, 1, 'its retry stays');
+});
+
+test('TASK-HS5-001: in a short conversation Zur neuesten Nachricht moves to the end and reads nothing', async () => {
+  const source = fakeTranscript(30);
+  let latestReads = 0;
+  const panel = createChatPanel({ identity: source.identity, readCursor: null, loadPage: async (before) => source.page(before),
+    loadLatest: async () => { latestReads += 1; return source.snapshot(); } });
+  panel.apply(source.snapshot());
+  assert.equal(await panel.jumpLatest(), true);
+  assert.equal(latestReads, 0);
+  assert.equal(panel.messages.at(-1).cursor, source.all.at(-1).cursor);
+});

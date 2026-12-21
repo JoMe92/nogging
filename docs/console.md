@@ -1229,7 +1229,13 @@ read back page by page; Mark latest as read and phone follow stop at the start
 of a gap, so a missing page is never marked read. If recovery cannot complete,
 the gap stays visible with Load missing messages and an unavailable notice
 with Retry. The browser keeps at most 1000 messages; older or newer ones that
-leave it stay loadable from the same controls.
+leave it stay loadable from the same controls. However far you page up, the
+newest messages that left the browser form one missing range that runs to the
+newest message, so no position is left unmarked. **Zur neuesten Nachricht** and
+the new-message pill then re-read the latest snapshot and show its newest message
+at the end; the read cursor does not move, and any range between the loaded
+messages and the snapshot stays marked missing. If that read fails, the loaded
+messages stay and the history error with its retry is shown.
 
 Each message is a text-only bubble: your messages sit on one side, the agent's
 on the other, and each bubble names its sender and the short time the transcript
