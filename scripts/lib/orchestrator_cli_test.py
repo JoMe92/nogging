@@ -43,3 +43,20 @@ class HappierTests(unittest.TestCase):
             problem = nogg.happier_version_problem()
             self.assertTrue(problem)
             self.assertEqual(problem, cli.happier_version_problem(nogg.WORKTREE_HOST))
+
+    def test_failed_lookup_keeps_captured_identities(self):
+        captured = {'pid': 42, 'start': '123'}
+        rec = {'name': 'test', 'happier_process_identities': [captured, captured]}
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)), \
+                mock.patch.object(subprocess, 'run', side_effect=FileNotFoundError):
+            self.assertEqual(nogg.happier_owned_identities(rec), [(42, '123')])
+            self.assertEqual(nogg.happier_remotes(), cli.happier_remotes(nogg.WORKTREE_HOST))
+            for result in (nogg.happier_attribute(rec), cli.happier_attribute(nogg.WORKTREE_HOST, rec)):
+                self.assertEqual(result['happier_lookup'], 'failed')
+                self.assertEqual(result['happier_lookup_code'], 'happier-not-runnable')
+                self.assertEqual(result['happier_process_identities'], [captured])
+                self.assertNotIn('happier_session_id', result)
+
+
+if __name__ == '__main__':
+    unittest.main()
