@@ -42,7 +42,7 @@ import { chatHref } from '../chat-choices.js';
 import { clearComments, clearsComments, commentRef, loadComments, quoteComments, storageKey } from '../diff-comments.js';
 import { attachWorkRecord } from '../ticket-work-record.js';
 import {
-  chainProgress, createSendBackKeys, rejectSendBackConfirmation, rejectThenSendBack, reworkIds, sendBackConfirmation,
+  createSendBackKeys, rejectNow, reworkIds, sendBackConfirmation,
   sendBackOffer, sendBackProgress,
 } from '../ticket-sendback.js';
 
@@ -881,24 +881,20 @@ registerView('ticket', {
       const [board, routing] = await Promise.all([readJson('/api/v1/tickets'), readJson('/api/v1/routing')]);
       return [board.body?.data ?? null, routing.body?.data ?? null];
     };
-    // "Reject" asks no destination: one confirmation, then the reject alone; the page then offers
-    // "Back to planner" and "Back to Leads", each with its own confirmation. A retry of the same
-    // note reuses the reject's idempotency key.
+    // "Reject" asks no destination and no dialog (console-simplify-stage-2): the note and the one
+    // button are the decision, so it posts the reject at once; the page then offers "Back to
+    // planner" and "Back to Leads", each with its own confirmation. A retry of the same note reuses
+    // the reject's idempotency key, and a reject that did not go through keeps the note on screen.
     const reject = async (note, event) => {
-      const destination = 'later';
       if (acting || closed || !shown) return;
       acting = true;
       if (event?.target) setBusy(event.target, true);
-      let ended = { reject: networkError(), sendBack: null };
+      let ended = networkError();
       try {
-        const confirmation = rejectSendBackConfirmation(shown, note, destination, null, null);
         const fields = rejectFields(note);
-        // The send-back's round is the one this reject adds.
-        const next = { ...shown, review: { rounds: [...(shown.review?.rounds ?? []), { verdict: 'rejected' }] } };
-        ended = await rejectThenSendBack({ ticket: id, note, destination, key: rejectKeys.keyFor(fields),
-          sendBackKey: () => sendBackKeys.keyFor(next, destination), confirmation }, browserDeps(), runAction, (step, action) => {
-            if (!closed) actionStatus.textContent = step === 'reject' ? reviewProgress(action) : sendBackProgress(action);
-          });
+        ended = await rejectNow({ ticket: id, fields, key: rejectKeys.keyFor(fields) }, browserDeps(), runAction, (action) => {
+          if (!closed) actionStatus.textContent = reviewProgress(action);
+        });
       } catch {
         // ended stays the network error
       } finally {
@@ -906,11 +902,10 @@ registerView('ticket', {
         if (event?.target) setBusy(event.target, false);
       }
       if (closed) return;
-      if (ended.reject.state === 'done') rejectKeys.done();
-      if (clearsComments(ended.reject)) clearComments(commentsKey(shown));
-      if (ended.sendBack) sendBackKeys.ended(ended.sendBack);
-      actionStatus.textContent = chainProgress(ended);
-      if (ended.reject.state !== 'cancelled') load();
+      if (ended.state === 'done') rejectKeys.done();
+      if (clearsComments(ended)) clearComments(commentsKey(shown));
+      actionStatus.textContent = reviewProgress(ended);
+      if (ended.state === 'done') load();
     };
     // "Back to planner" / "Back to Leads" at stage `rejected`: confirm with the send-back's lines,
     // run `ticket.plan` (a revision planner) or `ticket.rework`, then read again.

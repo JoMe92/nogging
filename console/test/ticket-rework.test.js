@@ -19,7 +19,7 @@ import { reworkHandler, reworkMessage } from '../server/actions/rework.js';
 import { confirmationText } from '../web/actions.js';
 import { readyUnheld, releaseOffer } from '../web/ticket-release.js';
 import {
-  DESTINATIONS, canSendBack, chainProgress, createSendBackKeys, pendingRework, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
+  DESTINATIONS, canSendBack, chainProgress, createSendBackKeys, pendingRework, rejectNow, rejectSendBackConfirmation, rejectThenSendBack, reworkIds,
   sendBackConfirmation, sendBackLines, sendBackOffer, sendBackProgress,
 } from '../web/ticket-sendback.js';
 
@@ -396,5 +396,45 @@ test('the send-back confirmation asks in German on a German page and in English 
       confirmation: { title: 'Send back', lines: ['T-1'], locale } }, deps, async () => assert.fail('nothing is sent'));
     assert.deepEqual(result, { reject: { state: 'cancelled' }, sendBack: null });
     assert.equal(asked[0], `Send back\n\nT-1\n\n${ask}`);
+  }
+});
+
+// TASK-CS2-001: the ticket page's reject asks no browser dialog; the send-backs and accept still ask.
+test('the page reject posts one ticket.reject with the note and no confirm call', async () => {
+  const { seen, run } = chainDeps({ 'ticket.reject': { state: 'done' } });
+  const deps = { confirm: () => { throw new Error('no confirm expected'); } };
+  const progress = [];
+  const ended = await rejectNow({ ticket: 'SPEC-ab12', fields: { note: 'Wrong colour' }, key: KEY }, deps, run, (a) => progress.push(a.state));
+  assert.deepEqual(seen, [{ name: 'ticket.reject', ticket: 'SPEC-ab12', fields: { note: 'Wrong colour' }, key: KEY, confirm: false }]);
+  assert.deepEqual(ended, { state: 'done' });
+  assert.deepEqual(progress, ['running']);
+});
+
+test('the same reject note reuses its idempotency key; an empty note posts nothing', async () => {
+  const { createKeys } = await import('../web/ticket-create.js');
+  let n = 0;
+  const keys = createKeys(() => `k${++n}`);
+  assert.equal(keys.keyFor({ note: 'x' }), keys.keyFor({ note: 'x' }), 'an unchanged note keeps its key');
+  assert.notEqual(keys.keyFor({ note: 'y' }), 'k1');
+  const pressed = [];
+  const section = reviewSection(ticket('review'), { onReject: (note) => pressed.push(note) });
+  const [reject] = find(section, (node) => node.tag === 'button' && node.attrs['data-action'] === 'ticket.reject');
+  assert.equal(reject.disabled, true, 'an empty note disables the button');
+  reject.fire('click', {});
+  assert.deepEqual(pressed, [], 'nothing is posted');
+});
+
+test('a send-back still asks and posts nothing before the answer', async () => {
+  for (const destination of ['planner', 'leads']) {
+    const { seen, run, deps } = chainDeps({}, false);
+    const asked = sendBackConfirmation(destination, ticket('rejected'), board(), routing);
+    const { runAction } = await import('../web/actions.js');
+    const posted = [];
+    const ended = await runAction({ name: asked.name, ticket: 'SPEC-ab12', key: KEY, title: asked.title, lines: asked.lines },
+      { ...deps, post: async (...a) => { posted.push(a); return {}; }, fetch: async (...a) => { posted.push(a); return {}; } });
+    assert.equal(ended.state, 'cancelled', destination);
+    assert.equal(seen.filter(Array.isArray).length, 1, 'one confirmation');
+    assert.deepEqual(posted, [], 'nothing posted');
+    void run;
   }
 });
