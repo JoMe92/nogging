@@ -4,7 +4,7 @@
 // planning session. The page has no control that acknowledges, closes or edits a discovery: its
 // only controls are the two filters. Every string from an answer goes in as text (dom.js).
 import { el } from '../dom.js';
-import { chip, emptyState, errorState, field, loadingState, notice, panel, select, table, time } from '../components.js';
+import { chip, emptyState, readFailedState, field, loadingState, notice, panel, select, table, time } from '../components.js';
 import {
   DEFAULT_FILTERS, NOTHING_MATCHES, NO_CHANGE, TRIAGE_TEXT, discoveryRows, filterOptions, pruneFilters,
   summaryText, unavailableText,
@@ -47,10 +47,10 @@ export function discoveriesNodes(state, nowMs, chosen = DEFAULT_FILTERS, onFilte
   const reply = state.reply;
   if (!reply?.data) {
     if (!state.loaded) return [loadingState({ title: message('discoveries.loading'), hint: 'nogg api discoveries' })];
-    return [errorState({
+    return [readFailedState({
       title: message('discoveries.unavailable'),
       text: `${state.failure ?? message('discoveries.readFailure')}. ${message('discoveries.retry')}`,
-      hint: 'nogg api discoveries',
+      hint: 'nogg api discoveries', loggedOut: state.loggedOut, onRetry: state.retry,
     })];
   }
   const data = reply.data;

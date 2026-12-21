@@ -62,7 +62,7 @@ registerView('delivery', {
     const [feed, nodes] = PRESENT[known.page];
     stops.push(feed.subscribe((state) => {
       clear(present);
-      present.append(...nodes(state, Date.now()));
+      present.append(...nodes({ ...state, retry: () => feed.refresh() }, Date.now()));
     }));
     feed.start();
     stops.push(() => feed.stop());

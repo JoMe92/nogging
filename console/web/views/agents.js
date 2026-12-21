@@ -15,7 +15,7 @@ import { readJson } from '../ticket-read.js';
 import { createViewPoller } from '../view-poller.js';
 import { el, clear } from '../dom.js';
 import {
-  badge, button, card as cardBox, chip, emptyState, errorState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
+  badge, button, card as cardBox, chip, emptyState, readFailedState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
 } from '../components.js';
 import {
   countText, formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, loopRows,
@@ -68,7 +68,7 @@ function unmanaged(list) {
       const harness = harnessBadge(agent.harness);
       return cardBox({ class: 'session-card' },
         el('div', { class: 'card-head' },
-          el('span', { class: 'card-name' }, agent.working_directory ?? '(unknown directory)'),
+          el('span', { class: 'card-name' }, agent.working_directory ?? message('agents.unknownDirectory')),
           chip({ kind: 'agent', value: harness.key, text: harness.label })),
         el('p', { class: 'card-status' }, chip({ kind: 'status', value: knownStatus(agent.status), text: statusMessage(agent.status) })),
         agent.terminal_title ? el('p', { class: 'card-facts' }, agent.terminal_title) : null);
@@ -87,11 +87,10 @@ export function freshness(answer, nowMs) {
 /** The whole Agents page for one answer of /api/v1/sessions. */
 export function agentsNodes(answer, nowMs, onRetry = null) {
   if (answer.error && !answer.data) {
-    return [errorState({
+    return [readFailedState({
       title: message('work.sessionListError'),
       text: message('agents.errorRetry', { error: answer.error.message }),
-      hint: 'nogg api sessions',
-      action: onRetry ? { onClick: onRetry } : undefined,
+      hint: 'nogg api sessions', loggedOut: answer.error.code === 'login', onRetry,
     })];
   }
   const nodes = [statusRow([

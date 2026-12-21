@@ -229,6 +229,25 @@ export const loadingState = ({ title = message('common.loading'), text = message
 /** A read that failed; announced at once. */
 export const errorState = (state) => stateBlock('error', state, { role: 'alert' });
 
+/** The host command that gives a fresh login link; shown only inside the collapsed detail. */
+export const LOGIN_COMMAND = 'nogg console login';
+
+/**
+ * A read that failed, with its way out (TASK-CS2-014): a refused login shows "Zur Anmeldung" and
+ * the host command in the collapsed detail, and promises no retry (the reads have stopped); any
+ * other failure offers "Erneut versuchen" when the page can read again.
+ * @param {{title: string, text: string, hint?: string, loggedOut?: boolean, onRetry?: (() => unknown) | null}} state
+ */
+export function readFailedState({ title, text, hint, loggedOut = false, onRetry = null }) {
+  if (loggedOut) {
+    return errorState({
+      title: message('state.loginTitle'), text: message('state.loginText'), hint: LOGIN_COMMAND,
+      action: { href: '#/login', label: message('chat.loginAction') },
+    });
+  }
+  return errorState({ title, text, hint, action: onRetry ? { onClick: onRetry } : undefined });
+}
+
 export const FRESHNESS_STATES = Object.freeze(['fresh', 'stale', 'old', 'unknown']);
 export const PRIORITIES = Object.freeze(['high', 'medium', 'low']);
 
