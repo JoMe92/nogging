@@ -60,6 +60,13 @@ end, read when the situation calls for one. The block is tool-neutral;
    marked `owned by session <name>` alone.
 
 
+### Working without a Nogging session
+
+End with a final message in `nogg bead return` format (Commits, Tests, Open points,
+PR) and a pushed pull request or named committed branch instead of `session signal`.
+Keep Bead evidence notes and `progress:` breadcrumbs. Only the planning lock's owner
+writes `openspec/`; execution agents never write it, including with shell commands.
+
 ### The write boundary
 
 `openspec/` is read-only for every execution agent and writable only during a

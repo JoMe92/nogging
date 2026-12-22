@@ -111,12 +111,16 @@ specialist's plan-relevant finding as a discovery, and adds a `Co-authored-by: <
 name> <specialist persona email>` trailer (roster: the `personas` key of `.nogging/config.json`) to
 a commit that incorporates its delegated work. Dispatch is per tool (*Tool notes*).
 
+## Working without a Nogging session
+
+End with a final message in `nogg bead return` format (Commits, Tests, Open points, PR)
+and a pushed pull request or named committed branch instead of `session signal`. Keep
+Bead evidence notes and `progress:` breadcrumbs. Only the planning lock's owner writes
+`openspec/`; execution agents never write it, including with shell commands.
+
 ## Supervised sessions
 
-Lead Agent and specialist sessions that Nogging starts run inside a named session on the delivery
-host (tmux by default, or herdr), tracked by a durable record under `.nogging/state/sessions/` and
-an append-only log; see `docs/operating-model.md`. `session launch` routes by the routing file,
-`--agent` pins; the `restricted` / `trusted` levels are tool-neutral.
+For session records, routing and supervision see `docs/operating-model.md`.
 
 If you are running inside such a session:
 

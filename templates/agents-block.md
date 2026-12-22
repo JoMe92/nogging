@@ -55,6 +55,13 @@ are confined to *Tool notes* at the end.
    `./scripts/nogg session signal done "branch <name> committed, not pushed"`,
    and never tries to push or open a pull request.
 
+### Working without a Nogging session
+
+End with a final message in `nogg bead return` format (Commits, Tests, Open points,
+PR) and a pushed pull request or named committed branch instead of `session signal`.
+Keep Bead evidence notes and `progress:` breadcrumbs. Only the planning lock's owner
+writes `openspec/`; execution agents never write it, including with shell commands.
+
 ### The write boundary
 
 `openspec/` is read-only for every execution agent and writable only during a
