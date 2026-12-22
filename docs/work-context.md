@@ -142,9 +142,9 @@ request counts only for a head that is pushed (or whose push state is unknown): 
 come from a note, and an unpushed head is in no pull request. For a restricted session, which
 cannot push, "committed, not pushed" is complete.
 
-**Human decision**, read only: the newest verdict of the ticket that links the Bead's change
-(`nogg ticket accept` or `reject`) and whether the change's newest acceptance report carries a
-`Signed-off-by:` value. Nothing here decides or writes either.
+**Human decision**, read only: whether the newest acceptance report of the Bead's change
+(`docs/acceptance/<date>-<change>.md`) carries a `Signed-off-by:` value. Nothing here decides or
+writes it. Since Nogging 4.0 the view reads no ticket verdict.
 
 **Diagnostics.** The time since the claim (the Bead's `started_at`), the Bead's tokens from the
 token store when this host has one, and **repeated failure**: a stage whose last three runs all

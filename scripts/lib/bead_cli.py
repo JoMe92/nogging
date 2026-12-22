@@ -384,21 +384,6 @@ def bead_checks_acceptance(h, change):
     import acceptance_report
     return acceptance_report.newest_report(h.ORCHESTRATOR_HOME, change)
 
-def bead_checks_ticket(h, change):
-    """(ticket id, verdict, at) of the human ticket that links `change`, newest verdict; Nones
-    when none links it or Beads does not answer."""
-    import console_api_tickets as tickets
-    try:
-        rows = h._ticket_bd_json("list", "--label", f"{tickets.LINK_PREFIX}{change}", "--status", "all", "--limit", "0")
-    except Exception:
-        return None, None, None
-    linked = sorted((row for row in rows if tickets.kind_of(row) == "ticket" and tickets.link_of(row) == change),
-                    key=lambda row: str(row.get("created_at") or ""))
-    if not linked:
-        return None, None, None
-    latest = tickets.latest_review(linked[-1]) or {}
-    return str(h.issue_id(linked[-1])), latest.get("verdict"), latest.get("at")
-
 def bead_checks_tokens(h, bead_id):
     """({total, output}, None) from the token store, or (None, why not)."""
     try:
@@ -472,10 +457,8 @@ def bead_checks_cmd(h, args):
     except (OSError, ValueError):
         runs = []
     change, _task = bead_checks_task(h, issue, h.ROOT)
-    ticket, verdict, verdict_at = bead_checks_ticket(h, change) if change else (None, None, None)
     report, signed = bead_checks_acceptance(h, change)
-    decision = module.Decision(change=change, ticket=ticket, verdict=verdict, verdict_at=verdict_at,
-                               report=report, signed=signed)
+    decision = module.Decision(change=change, report=report, signed=signed)
     view = bead_checks_view(h, args.bead_id, issue, runs, sessions, decision=decision,
                             pr=bead_checks_pr(h, args.bead_id, issue, bead_checks_holders(h, args.bead_id, sessions)),
                             tokens=bead_checks_tokens(h, args.bead_id))

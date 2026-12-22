@@ -221,12 +221,9 @@
             },
             "decision": {
               "change": "board-filters",
-              "ticket": "SPEC-ab12",
-              "verdict": null,
-              "verdict_at": null,
               "acceptance_report": null,
               "acceptance_signed": null,
-              "reason": "ticket SPEC-ab12: no verdict yet; no acceptance report for change board-filters",
+              "reason": "no acceptance report for change board-filters",
               "read_only": true
             },
             "diagnostics": {
@@ -317,12 +314,9 @@
             },
             "decision": {
               "change": "board-filters",
-              "ticket": "SPEC-ab12",
-              "verdict": null,
-              "verdict_at": null,
               "acceptance_report": null,
               "acceptance_signed": null,
-              "reason": "ticket SPEC-ab12: no verdict yet; no acceptance report for change board-filters",
+              "reason": "no acceptance report for change board-filters",
               "read_only": true
             },
             "diagnostics": {
@@ -390,12 +384,9 @@
             },
             "decision": {
               "change": "board-filters",
-              "ticket": "SPEC-ab12",
-              "verdict": null,
-              "verdict_at": null,
               "acceptance_report": null,
               "acceptance_signed": null,
-              "reason": "ticket SPEC-ab12: no verdict yet; no acceptance report for change board-filters",
+              "reason": "no acceptance report for change board-filters",
               "read_only": true
             },
             "diagnostics": {

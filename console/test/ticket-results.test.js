@@ -101,7 +101,7 @@ test('the ticket shows proven, stale and missing with the reasons of the API', (
   assert.deepEqual(stages[1].files, ['console/web/board.js']);
   assert.equal(rows[0].checks.handoff.label, 'Hand-off complete');
   assert.equal(rows[1].checks.handoff.reason, 'branch feat/board-filter-labels has uncommitted changes');
-  assert.match(rows[2].checks.decision, /no verdict yet/);
+  assert.match(rows[2].checks.decision, /no acceptance report for change/);
 
   const nodes = all(resultsSection(example));
   const reasons = nodes.filter((n) => n.attrs.class === 'result-check-reason').map((n) => n.children[0].text);

@@ -2306,7 +2306,7 @@ def bead_context_facts(bead_id):
         report, signed = bead_checks_acceptance(change)
         checks = checks_module.summary_lines(bead_checks_view(
             bead_id, issue, runs, sessions, tokens=(None, "not read for the brief"),
-            decision=checks_module.Decision(change=change, report=report, signed=signed, ticket_read=False)))
+            decision=checks_module.Decision(change=change, report=report, signed=signed)))
     except Exception:   # a broken check view leaves the section's plain run lines; never a failed brief
         checks = None
     return module.Facts(bead_id, ROOT, issue=issue, bd_error=bd_error, change=change, task=task, checks=checks,

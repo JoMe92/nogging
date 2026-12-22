@@ -145,15 +145,23 @@ class HandoffAndDecision(unittest.TestCase):
         self.assertFalse(c.handoff_block(c.Handoff())["complete"])
 
     def test_the_human_decision_is_read_and_kept_apart(self):
-        block = c.decision_block(c.Decision(change="x", ticket="SPEC-tk", verdict="accepted", verdict_at="2026-12-01",
-                                            report="docs/acceptance/2026-12-01-x.md", signed=False))
-        self.assertEqual(block["reason"], "ticket SPEC-tk: accepted at 2026-12-01; docs/acceptance/2026-12-01-x.md: not signed")
-        self.assertTrue(block["read_only"])
-        self.assertIn("no ticket links change x", c.decision_block(c.Decision(change="x"))["reason"])
-        self.assertIn("verdict is not read here", c.decision_block(c.Decision(change="x", ticket_read=False))["reason"])
-        view = c.build(facts([run()], handoff=c.Handoff(), decision=c.Decision(change="x", ticket="SPEC-tk",
-                                                                               verdict="accepted")))
-        self.assertEqual(stage(view, "commit")["status"], "proven", "a verdict changes no technical check")
+        block = c.decision_block(c.Decision(change="x", report="docs/acceptance/2026-12-01-x.md", signed=False))
+        self.assertEqual(block, {"change": "x", "acceptance_report": "docs/acceptance/2026-12-01-x.md",
+                                 "acceptance_signed": False, "reason": "docs/acceptance/2026-12-01-x.md: not signed",
+                                 "read_only": True})
+        self.assertEqual(c.decision_block(c.Decision(change="x", report="r.md", signed=True))["reason"], "r.md: signed")
+        self.assertEqual(c.decision_block(c.Decision(change="x"))["reason"], "no acceptance report for change x")
+        self.assertIn("maps to no change", c.decision_block(c.Decision())["reason"])
+        view = c.build(facts([run()], handoff=c.Handoff(), decision=c.Decision(change="x", report="r.md", signed=True)))
+        self.assertEqual(stage(view, "commit")["status"], "proven", "a signature changes no technical check")
+
+    def test_the_check_view_has_no_ticket_line(self):
+        view = c.build(facts([run()], decision=c.Decision(change="x")))
+        self.assertFalse({"ticket", "verdict", "verdict_at"} & set(view["decision"]))
+        text = c.render_text(view) + "\n".join(c.summary_lines(view))
+        self.assertNotIn("ticket", text.lower())
+        self.assertNotIn("verdict", text.lower())
+        self.assertIn("Human decision (read only): no acceptance report for change x", text)
 
 
 class Diagnostics(unittest.TestCase):

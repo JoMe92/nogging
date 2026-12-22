@@ -1414,9 +1414,6 @@
               "additionalProperties": false,
               "required": [
                 "change",
-                "ticket",
-                "verdict",
-                "verdict_at",
                 "acceptance_report",
                 "acceptance_signed",
                 "reason",
@@ -1424,25 +1421,6 @@
               ],
               "properties": {
                 "change": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "ticket": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "verdict": {
-                  "enum": [
-                    "accepted",
-                    "rejected",
-                    null
-                  ]
-                },
-                "verdict_at": {
                   "type": [
                     "string",
                     "null"

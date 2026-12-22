@@ -83,7 +83,7 @@ CONSOLE_CHECKS_BUDGET = 6   # seconds for every Bead's worktree state of one tic
 
 def console_ticket_checks(h):
     """The `checks` of each result entry (agent-work-context Decision 7): `nogg bead checks`'s view
-    from the ticket's own Beads records, its verdict and the PR entry already read. The run and
+    from the ticket's own Beads records and the PR entry already read. The run and
     session records and the acceptance report are read once; the token store is not read, and
     every worktree state shares one deadline, so the ticket stays inside the Console's limit."""
     try:
@@ -107,8 +107,7 @@ def console_ticket_checks(h):
         if change not in acceptance:
             acceptance[change] = h.bead_checks_acceptance(change)
         report, signed = acceptance[change]
-        decision = module.Decision(change=change, ticket=known.get("ticket"), verdict=known.get("verdict"),
-                                   verdict_at=known.get("at"), report=report, signed=signed)
+        decision = module.Decision(change=change, report=report, signed=signed)
         return h.bead_checks_view(item["bead_id"], item.get("record"), facts()["runs"], facts()["sessions"], pr=pr,
                                 decision=decision, tokens=(None, "not read for the ticket page"), deadline=deadline)
     return checks

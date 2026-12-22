@@ -3,7 +3,7 @@
 Three blocks, kept apart: **technical** (per `nogg test` stage, the newest run for the Bead read
 against the Bead's current worktree state: `proven`, `stale`, `failed`, `missing` or `unknown`),
 **hand-off** (branch, committed, pushed, pull request, CI) and the **human decision** (the
-ticket's accept or reject and the change's acceptance signature, read only). Diagnostics: the time
+change's acceptance signature, read only). Diagnostics: the time
 since the claim, the Bead's tokens and "repeated failure".
 
 Pure: every fact is passed in (`Facts`), the content comparison between two states included
@@ -49,15 +49,10 @@ class Handoff:
 
 @dataclass
 class Decision:
-    """The human decision, as read: the ticket that links the Bead's change and its newest
-    verdict, and the change's newest acceptance report."""
+    """The human decision, as read: the change's newest acceptance report and its signature."""
     change: str | None = None
-    ticket: str | None = None
-    verdict: str | None = None          # accepted | rejected | None
-    verdict_at: str | None = None
     report: str | None = None
     signed: bool | None = None
-    ticket_read: bool = True            # False where the caller did not look the ticket up
 
 
 @dataclass
@@ -239,22 +234,14 @@ def handoff_block(h: Handoff) -> dict:
 
 def decision_block(d: Decision) -> dict:
     """The human decision as read. Nothing here decides or writes it."""
-    if not d.ticket_read:
-        ticket = "the ticket's verdict is not read here (nogg bead checks reads it)"
-    elif d.ticket is None:
-        ticket = f"no ticket links change {d.change}" if d.change else "the Bead maps to no change"
-    elif d.verdict in ("accepted", "rejected"):
-        ticket = f"ticket {d.ticket}: {d.verdict}" + (f" at {d.verdict_at}" if d.verdict_at else "")
+    if d.report is not None:
+        reason = f"{d.report}: {'signed' if d.signed else 'not signed'}"
+    elif d.change:
+        reason = f"no acceptance report for change {d.change}"
     else:
-        ticket = f"ticket {d.ticket}: no verdict yet"
-    if d.report is None:
-        acceptance = f"no acceptance report for change {d.change}" if d.change else "no acceptance report"
-    else:
-        acceptance = f"{d.report}: {'signed' if d.signed else 'not signed'}"
-    return {"change": d.change, "ticket": d.ticket,
-            "verdict": d.verdict if d.verdict in ("accepted", "rejected") else None, "verdict_at": d.verdict_at,
-            "acceptance_report": d.report, "acceptance_signed": bool(d.signed) if d.report else None,
-            "reason": f"{ticket}; {acceptance}", "read_only": True}
+        reason = "the Bead maps to no change, so no acceptance report"
+    return {"change": d.change, "acceptance_report": d.report,
+            "acceptance_signed": bool(d.signed) if d.report else None, "reason": reason, "read_only": True}
 
 
 # ---- diagnostics and the whole view -------------------------------------------------------
