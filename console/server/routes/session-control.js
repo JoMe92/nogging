@@ -10,11 +10,8 @@
 // state directory, the CSRF token, the Origin, the enrolled device, then the body with its explicit
 // confirmation. The action runner writes the start and the result audit lines; the action is polled
 // at GET /api/v1/actions/<id> like any other.
-import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { actionsFor, secretsFor } from './actions.js';
-import { identityOf } from './planner.js';
-import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
-import { createOwners } from '../planner/owner.js';
+import { ownerOf } from '../owner-gate.js';
+import { actionsFor } from './actions.js';
 import { parseActionBody, sessionHash } from '../actions.js';
 import { sourcesOf } from '../tickets-source.js';
 import { planningListed } from './routing.js';
@@ -51,22 +48,12 @@ export default {
     if (typeof ctx.deps.stateDir !== 'string' || !ctx.deps.stateDir) {
       return refuse(503, 'actions_unavailable', 'this Console was started without its state directory');
     }
-    if (!csrfMatches(secretsFor(ctx.deps)?.current() ?? null, ctx.session?.id, ctx.req.headers[CSRF_HEADER])) {
-      return refuse(403, 'csrf_required', 'an action needs this session\'s X-Nogg-Csrf token');
-    }
-    const origin = ctx.req.headers.origin;
-    const own = `${ctx.secureCookie ? 'https:' : 'http:'}//${ctx.req.headers.host}`;
-    if (typeof origin !== 'string' || origin !== own) return refuse(403, 'wrong_origin', 'an action needs a request from this Console\'s own origin');
-    let identity;
-    try {
-      const owners = createOwners(openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root }), { now: ctx.deps.now ?? Date.now });
-      const found = identityOf(owners, ctx.req.headers.cookie);
-      identity = found.ambiguous ? null : found.identity;
-    } catch (error) {
-      if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
-      return refuse(503, 'actions_unavailable', 'the enrolled devices cannot be read');
-    }
-    if (!identity) return refuse(403, 'owner_required', 'only an enrolled device starts or stops a session; enrol or pair this device first');
+    const identity = ownerOf(ctx, refuse, {
+      need: 'an action',
+      only: 'only an enrolled device starts or stops a session; enrol or pair this device first',
+      unavailable: 'actions_unavailable',
+    });
+    if (!identity) return undefined;
     const runner = actionsFor(ctx.deps);
     if (!runner) return refuse(503, 'actions_unavailable', 'this Console cannot run actions');
     const { name } = ctx.params;

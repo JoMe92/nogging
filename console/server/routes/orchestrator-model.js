@@ -11,11 +11,7 @@
 // reaches nogg only inside the single-use grant. One audit line records the old and the new choice and
 // the outcome.
 import { randomBytes } from 'node:crypto';
-import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { secretsFor } from './actions.js';
-import { identityOf } from './planner.js';
-import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
-import { createOwners } from '../planner/owner.js';
+import { ownerOf } from '../owner-gate.js';
 import { parseActionBody, sessionHash } from '../actions.js';
 import { appendModelAudit, orchestratorModelHandler } from '../actions/orchestrator-model.js';
 import { deviceHash } from '../chat-send.js';
@@ -68,22 +64,12 @@ export default {
     if (typeof ctx.deps.stateDir !== 'string' || !ctx.deps.stateDir) {
       return refuse(503, 'model_unavailable', 'this Console was started without its state directory');
     }
-    if (!csrfMatches(secretsFor(ctx.deps)?.current() ?? null, ctx.session?.id, ctx.req.headers[CSRF_HEADER])) {
-      return refuse(403, 'csrf_required', 'a model switch needs this session\'s X-Nogg-Csrf token');
-    }
-    const origin = ctx.req.headers.origin;
-    const own = `${ctx.secureCookie ? 'https:' : 'http:'}//${ctx.req.headers.host}`;
-    if (typeof origin !== 'string' || origin !== own) return refuse(403, 'wrong_origin', 'a model switch needs a request from this Console\'s own origin');
-    let identity;
-    try {
-      const owners = createOwners(openPlannerState({ stateDir: ctx.deps.stateDir, root: ctx.deps.root }), { now: ctx.deps.now ?? Date.now });
-      const found = identityOf(owners, ctx.req.headers.cookie);
-      identity = found.ambiguous ? null : found.identity;
-    } catch (error) {
-      if (error instanceof PlannerUnavailable) return refuse(503, error.code, error.message);
-      return refuse(503, 'model_unavailable', 'the enrolled devices cannot be read');
-    }
-    if (!identity) return refuse(403, 'owner_required', 'only an enrolled device switches the orchestrator model');
+    const identity = ownerOf(ctx, refuse, {
+      need: 'a model switch',
+      only: 'only an enrolled device switches the orchestrator model',
+      unavailable: 'model_unavailable',
+    });
+    if (!identity) return undefined;
     const request = parseActionBody(ctx.body, 'orchestrator.model');
     if (!request.ok) return refuse(request.status ?? 400, request.code, request.message);
     const state = partsOf(ctx.deps);
