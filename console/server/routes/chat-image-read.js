@@ -7,8 +7,7 @@
 // The last three fail alike with 404 not_found, so the answer never tells whether an id exists. No
 // audit or log line holds an id.
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { secretsFor } from './actions.js';
-import { identityOf } from './planner.js';
+import { identityOf, secretsFor } from '../owner-identity.js';
 import { openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { deviceHash } from '../chat-images.js';
