@@ -26,6 +26,16 @@ write the user cache directory for compiled code.
 - **WHEN** `nogg api version` runs twice with `NOGG_SESSION_AUTHORITY=restricted`
 - **THEN** the second call loads `scripts/nogg` from an entry in the repository's Git common directory instead of compiling it, and prints the same output
 
+#### Scenario: The operator reuses compiled code
+
+- **WHEN** `nogg api version` runs twice with no session authority variable set
+- **THEN** each call compiles `scripts/nogg` from source, loads and writes no entry in the repository's Git common directory, and prints the same output
+
+#### Scenario: A worktree reuses the main checkout's entry
+
+- **WHEN** a linked worktree holds a byte-identical `scripts/nogg`, the main checkout has run it once with `NOGG_SESSION_AUTHORITY=restricted`, and the worktree's first call also runs restricted
+- **THEN** the worktree's first call loads the entry the main checkout wrote
+
 #### Scenario: The operator compiles from source
 
 - **WHEN** `nogg api version` runs with no session authority variable set and the Git directory holds a valid entry for the running source
@@ -53,6 +63,11 @@ run SHALL compile from source.
 - **WHEN** a test of a run calls `nogg` with `NOGG_SESSION_AUTHORITY=restricted` and the run's directory is private
 - **THEN** the call reads and writes entries only in the run's directory
 
+#### Scenario: One compile per source for the run
+
+- **WHEN** several tests of one run copy the same `scripts/nogg` into temporary repositories and call it with `NOGG_SESSION_AUTHORITY=restricted`
+- **THEN** that source is compiled once for the run
+
 #### Scenario: An operator-level caller of the run
 
 - **WHEN** a test of a run calls `nogg` with no session authority variable set
@@ -78,6 +93,11 @@ from the working tree, and none SHALL write one.
 
 - **WHEN** the Git directory's cache holds an entry, keyed on the exact digest of the running `scripts/nogg`, whose code prints a marker, and the sandbox broker, the commit checks, the session launcher, the Claude write guard and the Antigravity guard run as a restricted caller
 - **THEN** none of them prints the marker, and each decides as it does without the entry
+
+#### Scenario: The Claude write guard is fast after one call
+
+- **WHEN** a repository has run `nogg` once and the Claude write guard then runs in a new worktree of it
+- **THEN** the guard loads neither `scripts/nogg` nor an entry from the Git directory's cache, compiles only the module that holds its decision from source, and decides as before
 
 #### Scenario: A planted compiled module is ignored
 
