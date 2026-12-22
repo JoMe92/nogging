@@ -14,7 +14,7 @@
 
 ## 4. The freshness parts
 
-- [ ] TASK-AIU-004 [standard] [~20 loc: below the range, no behaviour change] `formatFreshness` returns the parts of its line and the Settings and usage pages use them instead of splitting the text on a separator; every line reads as before; design Decision 4. Tests: small, red first, in `console/test/freshness.test.js`. Check: that file, `settings-queue-pages.test.js`, `cockpit.test.js`, `agents-page.test.js`, `overview.test.js`, `messages.test.js`.
+- [x] TASK-AIU-004 [standard] [~20 loc: below the range, no behaviour change] `formatFreshness` returns the parts of its line and the Settings and usage pages use them instead of splitting the text on a separator; every line reads as before; design Decision 4. Tests: small, red first, in `console/test/freshness.test.js`. Check: that file, `settings-queue-pages.test.js`, `cockpit.test.js`, `agents-page.test.js`, `overview.test.js`, `messages.test.js`.
 
 ## Dependencies
 

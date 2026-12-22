@@ -148,7 +148,8 @@ export function formatFreshness(reply, nowMs, { updated, notRead, stale, failure
   const age = formatAge(reply?.fetched_at, nowMs);
   const read = age ? message(updated, { what, age: relativeAgeText(age) }) : message(notRead, { what });
   const failed = Boolean(reply?.stale || failure);
-  return { text: failed ? `${read} · ${message(stale, { what })}` : read, stale: failed };
+  const parts = failed ? [read, message(stale, { what })] : [read];
+  return { text: parts.join(' · '), stale: failed, parts };
 }
 
 /** The reset time of a usage limit, as `HH:MM` of the browser's clock; "" when unknown. */
