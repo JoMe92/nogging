@@ -87,6 +87,17 @@ grep -Fxq 'https://raw.githubusercontent.com/gastownhall/beads/v1.2.2/scripts/in
 grep -Fxq -- "-C $tmp config core.hooksPath $tmp/.beads/hooks" "$tmp/git-call"
 echo 'ok   - remote bootstrap uses the tagged bd installer'
 
+if grep -q 'warning:' "$tmp/err"; then
+  echo 'FAIL - matching versions should not warn' >&2
+  exit 1
+fi
+BD_FOUND=1.3.0 remote
+[[ $(<"$tmp/err") == 'nogging: warning: bd 1.3.0 installed, the compatibility baseline is 1.2.2' ]]
+DOLT_FOUND=2.3.10 remote
+[[ $(<"$tmp/err") == 'nogging: warning: dolt 2.3.10 installed, the compatibility baseline is 2.3.1' ]]
+[[ $(wc -l < "$tmp/urls") -eq 2 ]]
+echo 'ok   - version drift warns once per mismatched tool and bootstrap continues'
+
 if [[ $fail -ne 0 ]]; then
   echo "session-start-cloud-bootstrap checks failed" >&2
   exit 1

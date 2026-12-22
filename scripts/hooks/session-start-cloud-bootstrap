@@ -35,6 +35,18 @@ if ! command -v bd >/dev/null 2>&1; then
   curl -fsSL "https://raw.githubusercontent.com/gastownhall/beads/v${bd_version}/scripts/install.sh" | bash
 fi
 
+# Both tools print '<tool> version <release>' before any build details.
+check_version() {
+  local tool=$1 pinned=$2 output found
+  output=$("$tool" version)
+  read -r _ _ found _ <<< "$output"
+  if [[ $found != "$pinned" ]]; then
+    echo "nogging: warning: $tool $found installed, the compatibility baseline is $pinned" >&2
+  fi
+}
+check_version bd "$bd_version"
+check_version dolt "$dolt_version"
+
 # Matches the Beads integration's own convention (docs/architecture.md,
 # "core.hooksPath points Git at .beads/hooks in this repository").
 git -C "$root" config core.hooksPath "$root/.beads/hooks"

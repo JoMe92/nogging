@@ -466,9 +466,10 @@ Claude Code tool notes.
 A fresh cloud container also starts from whatever the repository clone
 carries, with no locally-configured `core.hooksPath` and no initialized Beads
 database. `init` ships `scripts/hooks/session-start-cloud-bootstrap` — guarded
-to a no-op outside `CLAUDE_CODE_REMOTE=true` — that installs the pinned
-`bd`/Dolt versions from [`docs/nogging/compatibility.md`](compatibility.md),
-activates `core.hooksPath`, and runs `bd bootstrap`. It is **not** wired into
+to a no-op outside `CLAUDE_CODE_REMOTE=true` — that installs missing `bd` and Dolt
+using tagged installers, activates `core.hooksPath`, and runs `bd bootstrap`.
+If either installed version differs from the [compatibility baseline](compatibility.md),
+the hook warns on stderr and continues. It is **not** wired into
 `.claude/settings.json` by default: a `SessionStart` hook runs real setup work
 with real time cost on every session start, so a repository that uses cloud
 sessions opts in deliberately by adding it to the `SessionStart` array:
