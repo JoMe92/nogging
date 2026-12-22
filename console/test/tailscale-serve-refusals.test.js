@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import {
   readRecord, RECORD_SCHEMA, ServiceRefused, unitName, writeRecord,
 } from '../server/service.js';
-import { serveMapping, tailscaleEnable } from '../server/tailscale-serve.js';
+import {
+  serveMapping, tailscaleDisable, tailscaleEnable, tailscaleStatus,
+} from '../server/tailscale-serve.js';
 
 const host = 'console.tailnet.ts.net';
 const authority = `${host}:8443`;
@@ -100,4 +102,96 @@ test('enable translates a thrown CLI error into an unavailable refusal before se
   ]);
   assert.deepEqual(output, []);
   assert.deepEqual(readRecord(ctx.stateDir), local);
+});
+
+const configured = { ...local, serveHost: host };
+const readServe = ['tailscale', 'serve', 'status', '--json'];
+const readFunnel = ['tailscale', 'funnel', 'status'];
+const removeRoot = ['tailscale', 'serve', '--https=8443', '--set-path=/', 'off'];
+
+// A valid HTTPS root keeps the Funnel answer as the only variable in status.
+function mappedConsole(t, funnelText) {
+  const { ctx, calls, output } = fixture(t, configured);
+  const replies = new Map([
+    ['serve status --json', JSON.stringify({ TCP, Web })],
+    ['funnel status', funnelText],
+    ['serve --https=8443 --set-path=/ off', ''],
+  ]);
+  ctx.tailscale = async args => {
+    calls.push(['tailscale', ...args]);
+    const stdout = replies.get(args.join(' '));
+    if (stdout === undefined) throw new Error('unexpected Tailscale command');
+    return { status: 0, stdout, stderr: '' };
+  };
+  return { ctx, calls, output };
+}
+
+for (const [description, answer] of [
+  ['empty response', ''],
+  ['unrecognized exposure marker', `https://${authority} (unknown)`],
+]) {
+  test(`status treats an unreadable Funnel ${description} as public`, async t => {
+    const { ctx, calls, output } = mappedConsole(t, answer);
+    assert.deepEqual(await tailscaleStatus({}, ctx), {
+      enabled: false,
+      publicFunnel: true,
+      host,
+    });
+    assert.deepEqual(output, [
+      `Console Tailscale Serve: cannot parse Funnel status for ${authority}; exposure state is unknown.`,
+    ]);
+    assert.deepEqual(calls, [readServe, readFunnel]);
+    assert.deepEqual(readRecord(ctx.stateDir), configured);
+  });
+}
+
+test('status verifies the same HTTPS root when Funnel explicitly reports tailnet only', async t => {
+  const { ctx, calls, output } = mappedConsole(t, `https://${authority} (tailnet only)`);
+  assert.deepEqual(await tailscaleStatus({}, ctx), {
+    enabled: true,
+    publicFunnel: false,
+    host,
+    target,
+  });
+  assert.match(output.join('\n'), /verified HTTPS .*tailnet only/);
+  assert.deepEqual(calls, [readServe, readFunnel]);
+  assert.deepEqual(readRecord(ctx.stateDir), configured);
+});
+
+for (const [description, record] of [
+  ['no service record', null],
+  ['a local service but no recorded Serve host', local],
+]) {
+  test(`disable removes nothing with ${description}`, async t => {
+    const { ctx, calls, output } = fixture(t, record);
+    assert.equal(await tailscaleDisable({}, ctx), false);
+    assert.deepEqual(output, [
+      'Tailscale Serve for the Console is not enabled; nothing to remove.',
+    ]);
+    assert.deepEqual(calls, []);
+    assert.deepEqual(readRecord(ctx.stateDir), record);
+  });
+}
+
+test('disable reports a failed restart after removing only the recorded root', async t => {
+  const { ctx, calls, output } = mappedConsole(t);
+  const unit = unitName(ctx.root);
+  ctx.systemctl = async args => {
+    calls.push(['systemctl', ...args]);
+    assert.deepEqual(readRecord(ctx.stateDir), local);
+    return { status: 1, stdout: '', stderr: 'unit failed\n' };
+  };
+
+  await assert.rejects(tailscaleDisable({}, ctx), {
+    constructor: ServiceRefused,
+    message: `the Console Serve mapping was removed, but systemctl --user restart ${unit} failed: unit failed`,
+  });
+  assert.deepEqual(calls, [readServe, removeRoot, ['systemctl', 'restart', unit]]);
+  assert.deepEqual(output, []);
+  assert.deepEqual(readRecord(ctx.stateDir), local);
+
+  // A retry after partial success must not remove a replacement mapping.
+  assert.equal(await tailscaleDisable({}, ctx), false);
+  assert.deepEqual(calls, [readServe, removeRoot, ['systemctl', 'restart', unit]]);
+  assert.match(output.join('\n'), /nothing to remove/);
 });
