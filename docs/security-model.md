@@ -394,6 +394,15 @@ session or a thread is refused, so an owner is never ambiguous. A thread or
 terminal lock also records its checkout and host, and `plan-begin` refuses the
 main checkout for these owners: planning runs in a linked worktree.
 
+**The install writer.** One commit is exempt from the planning lock: the first scaffold
+commit of a fresh `init`. `NOGGING_WRITER=install` and a `Nogging-Writer: install` trailer
+pass the hooks and `scripts/check-openspec-writes` only if the commit adds exactly
+`openspec/config.yaml` and/or `openspec/project.md` (regular files) and `HEAD` holds no path
+under `openspec/`. `nogg writer-check install` verifies this against the index and `HEAD`; it
+refuses a modification, a deletion, any other path and every later commit, so it grants
+nothing once `openspec/` exists. `--no-verify` is not part of the flow
+([installation](installation.md#the-first-install-commit)).
+
 The Claude guard and the Antigravity guard (both through
 `scripts/lib/openspec_guard.py`), the Pi guard and `writer-check` admit by the
 same table, after the earlier rules: an execution role is refused, the
@@ -728,7 +737,7 @@ load, the Claude guard blocks with its boundary message and the Antigravity
 guard denies.
 
 The three commit checks do not compile `scripts/nogg` either. For their plain
-form (`writer-check planning|sync`, `task-tick-check`, `fast-lane-check
+form (`writer-check planning|sync|install`, `task-tick-check`, `fast-lane-check
 <bead>`), the launcher runs the check from its own module beside it:
 `scripts/lib/writer_check.py`, `task_tick.py` or `fast_lane.py`, with
 `plan_records.py`, `openspec_guard.py`, `ceremony.py` and `writer_authority.py`

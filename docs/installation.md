@@ -226,7 +226,8 @@ installer's; only the stable shapes are described here.
    `Nogging is installed but not ready: <gap>; <gap>`. Each gap gets one
    `fix:` line.
 4. **Next steps** — a numbered list. After `init`: resolve any gaps, run
-   `./scripts/nogg doctor`, then start your first plan with `/plan` in Claude
+   `./scripts/nogg doctor`, commit the scaffold through the
+   [install writer](#the-first-install-commit), then start your first plan with `/plan` in Claude
    Code or `./scripts/nogg worktree plan <planning-id> <description>`. After
    `update`: review each `.nogging-new` file, then check the installation.
    After `remove`: disable the units, review the shared entries left behind,
@@ -236,6 +237,25 @@ installer's; only the stable shapes are described here.
 `npx github:JoMe92/nogging#<tag> doctor` runs the installed
 `./scripts/nogg doctor`, prints its report unchanged, then the same verdict
 and next steps, and exits with doctor's status.
+
+## The first install commit
+
+`init` scaffolds `openspec/config.yaml` and `openspec/project.md`, and `openspec/` is
+read-only for every commit but a planning, sync or task-tick one. A fresh repository
+has none of those, so its first commit would be refused. Commit the scaffold with the
+`install` writer; `--no-verify` is never needed:
+
+```bash
+git add openspec
+NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" -m "Nogging-Writer: install"
+```
+
+The `pre-commit` hook runs `./scripts/nogg writer-check install`, and the commit-msg hook
+and `scripts/check-openspec-writes` accept the `Nogging-Writer: install` trailer, only for a
+commit that **adds** `openspec/config.yaml` and/or `openspec/project.md` as regular files
+while `HEAD` holds nothing under `openspec/`. Every modification, deletion, other `openspec/`
+path and any commit after `openspec/` exists is refused with the index untouched, so the
+boundary is no weaker afterwards. A Bead is not needed for this one commit.
 
 ## After `init`
 

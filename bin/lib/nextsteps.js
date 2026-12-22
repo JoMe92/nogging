@@ -12,6 +12,11 @@ const { spawnSync } = require('child_process');
 const { buildTable } = require('./preflight');
 
 const TRACKER_GAP = 'uninitialized tracker (run `bd init`)';
+// The very first commit of a fresh install holds the openspec/ scaffold; only the `install` writer
+// passes the hooks for it, and only while HEAD has no openspec/ (docs/installation.md, no --no-verify).
+const INSTALL_COMMIT_ITEM = 'Commit the scaffold through the hooks (first commit only, never `--no-verify`): ' +
+  '`git add openspec && NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" ' +
+  '-m "Nogging-Writer: install"`';
 const PLAN_COMMAND = './scripts/nogg worktree plan <planning-id> <description>';
 const DEFAULT_PROBE_TIMEOUT_MS = 3000;
 
@@ -174,6 +179,7 @@ function nextStepItems(ctx, command, gaps = [], env = process.env) {
   if (command === 'init') {
     resolve();
     required.push(doctorItem);
+    required.push(INSTALL_COMMIT_ITEM);
     required.push(
       `Start your first plan: \`/plan\` in Claude Code, or \`${PLAN_COMMAND}\`. ` +
         `Quick Guide: ${quickGuide(ctx.version)}`,

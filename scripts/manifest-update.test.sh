@@ -392,6 +392,14 @@ try {
       assert.match(items[0].text, /\.\/scripts\/nogg dashboard service disable/);
     }
   });
+
+  check('Init next steps name the install writer for the first scaffold commit, update and remove do not', () => {
+    const nextsteps = require(path.join(root, 'bin/lib/nextsteps'));
+    const ctx = { slug: 'consumer', units: [], version: 'next', review: [], nightlyWorktree: null };
+    const text = (command) => nextsteps.nextStepItems(ctx, command, [], process.env).map((i) => i.text).join('\n');
+    assert.match(text('init'), /NOGGING_WRITER=install git commit[^\n]*Nogging-Writer: install/);
+    for (const command of ['update', 'remove']) assert.doesNotMatch(text(command), /NOGGING_WRITER=install/);
+  });
 } finally {
   fs.rmSync(work, { recursive: true, force: true });
 }
