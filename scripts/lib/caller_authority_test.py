@@ -175,6 +175,26 @@ class HostOperatorTests(unittest.TestCase):
         self.write_lock()
         self.assertEqual(nogg.require_host_operator(self.store, 'pause'), 'operator')
 
+    def test_foreign_owned_private_lock_cannot_vouch_for_caller(self):
+        path = self.write_lock()
+        with mock.patch.object(os, 'getuid', return_value=path.stat().st_uid + 1):
+            self.assert_namespace_refusal()
+
+    def test_dead_lock_holder_cannot_vouch_for_caller(self):
+        self.write_lock()
+        nogg.process_start.return_value = None
+        self.assert_namespace_refusal()
+
+    def test_unreadable_lock_cannot_vouch_for_caller(self):
+        path = self.write_lock(mode=0o000)
+        # Privileged runners can read mode 0000. Force the same failure there.
+        if os.access(path, os.R_OK):
+            with mock.patch.object(Path, 'read_text', side_effect=PermissionError) as read:
+                self.assert_namespace_refusal()
+                read.assert_called_once_with()
+        else:
+            self.assert_namespace_refusal()
+
     def test_group_writable_lock_cannot_vouch_for_caller(self):
         self.write_lock(mode=0o620)
         self.assert_namespace_refusal()
