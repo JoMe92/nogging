@@ -24,6 +24,19 @@ T3_PARTS = (".t3", "worktrees")
 ORIGINS = ("t3", "git")
 
 
+def thread_origin():
+    """`t3` when `T3CODE_THREAD_ID` is set and not blank, else None."""
+    return "t3" if os.environ.get("T3CODE_THREAD_ID", "").strip() else None
+
+
+def adopt_origin(path):
+    """The origin an adoption records: `t3` for a path under `.t3/worktrees/` or when the shell is
+    in a T3 thread (a T3 with another base directory keeps worktrees elsewhere; a wrong `t3` only
+    keeps a directory, a wrong `git` deletes T3's), else `git`. Only adopt asks this: cleanup and
+    recover use the recorded origin or the path, never the caller's environment."""
+    return thread_origin() or worktree_origin(path)
+
+
 def worktree_origin(path):
     """`t3` when `path` lies under a `.t3/worktrees/` directory, else `git`."""
     for candidate in {Path(path), Path(os.path.realpath(path))}:
@@ -191,7 +204,7 @@ def adopt_worktree(h, path=None, plan=None, bead_id=None, keep_branch=False):
     # so two adoptions of the same directory under different names cannot both pass.
     with cli.reservation_lock(h, state_dir / "adopt.json"):
         toplevel, current = inspect_checkout(h, path or os.getcwd())
-        origin = worktree_origin(toplevel)
+        origin = adopt_origin(toplevel)
         if os.path.realpath(toplevel) in recorded_paths(h):
             raise RuntimeError(f"worktree adopt refused: {toplevel} already has a worktree record; "
                                "see './scripts/nogg recover'")

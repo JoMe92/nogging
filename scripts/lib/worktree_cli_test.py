@@ -74,12 +74,29 @@ class AdoptTest(unittest.TestCase):
             raise RuntimeError(f"{label} must be a non-empty kebab-case value")
         return value
 
+    @patch.dict(os.environ)
     def test_origin_is_t3_only_under_a_t3_worktrees_directory(self):
+        os.environ.pop("T3CODE_THREAD_ID", None)
         self.assertEqual(worktree_adopt.worktree_origin("/home/u/.t3/worktrees/repo/t3-1"), "t3")
         for path in ("/home/u/src/repo-plan", "/home/u/.t3/repo", "/home/u/t3/worktrees/repo",
                      "/home/u/.t3/worktrees"):
             with self.subTest(path=path):
                 self.assertEqual(worktree_adopt.worktree_origin(path), "git")
+
+    def test_adoption_origin_is_t3_when_the_thread_variable_is_set(self):
+        other = "/home/u/t3home/worktrees/repo/t3-1"   # a T3 with another base directory
+        with patch.dict(os.environ, {"T3CODE_THREAD_ID": "thread-1"}):
+            self.assertEqual(worktree_adopt.adopt_origin(other), "t3")
+            self.assertEqual(worktree_adopt.adopt_origin("/home/u/src/repo-plan"), "t3")
+            # cleanup and recover read the path only, whatever the caller's environment says
+            self.assertEqual(worktree_adopt.worktree_origin(other), "git")
+        for value in ("", "   "):
+            with self.subTest(value=value), patch.dict(os.environ, {"T3CODE_THREAD_ID": value}):
+                self.assertEqual(worktree_adopt.adopt_origin(other), "git")
+        with patch.dict(os.environ):
+            os.environ.pop("T3CODE_THREAD_ID", None)
+            self.assertEqual(worktree_adopt.adopt_origin(other), "git")
+            self.assertEqual(worktree_adopt.adopt_origin("/home/u/.t3/worktrees/repo/t3-1"), "t3")
 
     def test_planning_branch_from_the_planning_id(self):
         h = self.host()

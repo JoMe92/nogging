@@ -27,6 +27,12 @@ In the linked worktree, adopt it before work:
 ./scripts/nogg plan-begin
 ```
 
+Adopt records the origin `t3` when the path lies under `/.t3/worktrees/` or
+`T3CODE_THREAD_ID` is set and not blank, so a T3 with another base directory
+(`<base>/worktrees/`) is never cleaned up by `worktree cleanup`; otherwise the
+origin is `git` and cleanup removes the directory. Cleanup reads the recorded origin,
+not `T3CODE_THREAD_ID`, so running it in a thread never keeps a `git` worktree.
+
 A Nogging session owns the lock if present; otherwise the T3 thread identified
 by `T3CODE_THREAD_ID` owns it. If the provider's shell does not supply that
 variable, use a terminal owner instead: `./scripts/nogg plan-begin --owner
