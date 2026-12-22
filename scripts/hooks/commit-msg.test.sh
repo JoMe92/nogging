@@ -37,6 +37,9 @@ run fail "placeholder [bead-XXX] rejected"     -                        "feat: h
 run fail "empty [] rejected"                   -                        "feat: harden commit-msg hook []"
 run pass "planning exemption accepted"         NOGGING_WRITER=planning "docs: revise openspec change"
 run pass "sync exemption accepted"             NOGGING_WRITER=sync     "chore(sync): mirror Beads execution evidence"
+run pass "install exemption accepted"          NOGGING_WRITER=install  "chore(install): scaffold openspec"
+run fail "install writer still needs Conventional Commit" NOGGING_WRITER=install "scaffold openspec"
+run fail "a bogus writer is no exemption"      NOGGING_WRITER=bogus    "chore(install): scaffold openspec"
 run fail "non-conventional subject rejected"   -                        "harden commit-msg hook [SPEC-gjw]"
 run fail "planning writer still needs Conventional Commit" NOGGING_WRITER=planning "revise openspec change"
 

@@ -149,5 +149,49 @@ git merge -q --no-ff --no-commit side
 printf 'merge edit\n' > openspec/changes/a/spec.md
 git add openspec/changes/a/spec.md; git commit -qm 'merge side'
 pass 'merge commit is skipped'
+# The install writer (t3-foundation, Decision 8): the first scaffold commit only.
+git init -q -b main "$work/fresh"
+cd "$work/fresh"
+git config user.name test
+git config user.email test@example.com
+printf 'code\n' > code.py; git add .; git commit -qm 'chore: seed [SPEC-seed]'
+git branch base
+reset_case
+install_msg=(-m 'chore(install): scaffold openspec' -m 'Nogging-Writer: install')
+mkdir openspec; printf 'schema: x\n' > openspec/config.yaml; printf '# P\n' > openspec/project.md
+git add -A; git commit -q "${install_msg[@]}"
+pass 'install trailer passes for both scaffold additions'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md
+git add -A; git commit -q "${install_msg[@]}"
+pass 'install trailer passes for one scaffold addition'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md; printf 'x\n' > openspec/other.md
+git add -A; git commit -q "${install_msg[@]}"
+reject 'install trailer on a third openspec path fails'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md
+git add -A; git commit -qm 'chore(install): scaffold openspec [SPEC-abc]'
+reject 'scaffold addition without the install trailer fails'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md
+git add -A; git commit -qm 'chore(install): scaffold openspec' -m 'Nogging-Writer: install extra'
+reject 'malformed install line fails'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md; ln -s project.md openspec/config.yaml
+git add -A; git commit -q "${install_msg[@]}"
+reject 'install trailer on a symlink fails'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md
+git add -A; git commit -q "${install_msg[@]}"
+printf '# Q\n' > openspec/project.md
+git add -A; git commit -qm 'chore(install): again' -m 'Nogging-Writer: install'
+reject 'install trailer on a later modification fails'
+reset_case
+mkdir openspec; printf '# P\n' > openspec/project.md
+git add -A; git commit -qm 'chore: scaffold [SPEC-abc]' -m 'Nogging-Writer: planning'
+printf 'schema: x\n' > openspec/config.yaml
+git add -A; git commit -q "${install_msg[@]}"
+reject 'install trailer once the parent holds openspec/ fails'
 if "$check_script" missing-ref >"$work/out" 2>&1; then echo 'FAIL: invalid base'; exit 1; else code=$?; fi
 [[ $code -eq 2 ]]; echo 'ok - invalid base is an error'

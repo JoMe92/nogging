@@ -34,6 +34,9 @@ fi
 # / `Nogging-Writer: sync` trailer in the message body, so CI — which sees
 # only the pushed commit object — applies the same rule. The Conventional
 # subject requirement above is unconditional and applies to writer commits too.
+# `install` is the first scaffold commit of a fresh `init`, made before any Bead
+# exists; pre-commit and scripts/check-openspec-writes admit it only for the two
+# scaffold files added onto a parent without openspec/ (t3-foundation, Decision 8).
 #
 # The legacy `SpecForge-Writer:` trailer (also SPECFORGE_WRITER) is accepted
 # too: commits made before the Nogging rename are immutable history, and a PR
@@ -52,9 +55,9 @@ if [[ "$message" == "chore(deps"* ]] && [[ "$body" =~ $dependabot_trailer ]]; th
 fi
 
 writer="${NOGGING_WRITER:-${SPECFORGE_WRITER:-}}"
-trailer='(^|'$'\n'')[Nn]ogging-[Ww]riter:[[:space:]]*(planning|sync)[[:space:]]*($|'$'\n'')'
+trailer='(^|'$'\n'')[Nn]ogging-[Ww]riter:[[:space:]]*(planning|sync|install)[[:space:]]*($|'$'\n'')'
 legacy_trailer='(^|'$'\n'')[Ss]pec[Ff]orge-[Ww]riter:[[:space:]]*(planning|sync)[[:space:]]*($|'$'\n'')'
-if [[ "$writer" != "planning" && "$writer" != "sync" ]] \
+if [[ "$writer" != "planning" && "$writer" != "sync" && "$writer" != "install" ]] \
     && ! [[ "$body" =~ $trailer ]] && ! [[ "$body" =~ $legacy_trailer ]]; then
   bead_token='\[([A-Za-z][A-Za-z0-9]*-[0-9a-z]+)\]'
   if [[ "$message" =~ $bead_token ]]; then
