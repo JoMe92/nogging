@@ -9,6 +9,13 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.68.0] - 2026-12-22
+
+### Fixed
+
+- Bootstrap now downloads the nvm, Dolt and `bd` installers in full before running them. If a download fails, bootstrap stops and names the affected tool. (ABS-001)
+- Bootstrap now fetches the Beads installer from the same release tag as the pinned `bd` binary instead of the `main` branch. (ABS-002)
+
 ## [3.67.0] - 2026-12-22
 
 ### Changed
