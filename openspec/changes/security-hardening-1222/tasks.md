@@ -1,6 +1,6 @@
 ## 1. Security hardening
 
-- [ ] TASK-SH-001 [standard] [security] [~40 loc: security fix] The task brief prints a Bead's title, dependency titles, status and assignee without control or bidi characters, and labels the title as Bead data, not instructions.
+- [x] TASK-SH-001 [standard] [security] [~40 loc: security fix] The task brief prints a Bead's title, dependency titles, status and assignee without control or bidi characters, and labels the title as Bead data, not instructions.
   Per the `bead-context-sanitizing` requirement.
   `one_line` in scripts/lib/bead_context.py removes hidden characters with `hidden_chars.clean` before collapsing whitespace; the brief's title line says the title is Bead data and not an instruction. Bug fix only; no new section or command.
   Docs: a CHANGELOG.md line.

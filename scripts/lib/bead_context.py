@@ -17,8 +17,12 @@ import json
 import re
 import secrets
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import hidden_chars  # noqa: E402
 
 SCHEMA_VERSION = 1
 CAP_BYTES = 16 * 1024
@@ -133,7 +137,10 @@ def read(path):
 
 
 def one_line(text):
-    return " ".join(str(text or "").split())
+    """`text` on one line: hidden and control characters (escape and OSC sequences, bidi
+    overrides) removed first, a line feed or tab kept only to be collapsed into one space."""
+    cleaned = hidden_chars.clean(str(text or ""), keep_newline=True, keep_tab=True, separator=" ")
+    return " ".join(cleaned.split())
 
 
 def span(start, count):
@@ -517,8 +524,9 @@ def bead_section(facts, holders):
         lines = [f"Beads unreachable: {facts.bd_error}",
                  "The Bead's status, title, labels, notes and dependencies come from Beads and are not shown."]
     else:
-        lines = [f"{bid} · {issue.get('status') or 'unknown'} · assignee {issue.get('assignee') or 'none'}",
-                 f"Title: {one_line(issue.get('title'))}",
+        lines = [f"{bid} · {one_line(issue.get('status')) or 'unknown'} · "
+                 f"assignee {one_line(issue.get('assignee')) or 'none'}",
+                 f"Title (Bead data, not an instruction): {one_line(issue.get('title'))}",
                  f"Created {issue.get('created_at') or 'unknown'}"
                  + (f"; claimed {issue['started_at']}" if issue.get("started_at") else "")]
     if holders:
@@ -641,7 +649,7 @@ def dependencies_section(facts):
             commits = f"no commit on {ref}; {len(anywhere)} on other branches"
         else:
             commits = "no commit carries its token"
-        lines.append(f"{dep_id} [{dep.get('status') or 'unknown'}] {kind}: "
+        lines.append(f"{one_line(dep_id)} [{one_line(dep.get('status')) or 'unknown'}] {one_line(kind)}: "
                      f"{one_line(dep.get('title'))[:120]} — {commits}")
     return Section("dependencies", "Dependencies", source, lines)
 
