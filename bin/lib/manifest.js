@@ -96,6 +96,7 @@ module.exports = {
     'scripts/lib/console_send_cli.py',
     'scripts/lib/worktree_cli.py',
     'scripts/lib/worktree_adopt.py',
+    'scripts/lib/t3_setup.py',
     'scripts/lib/doctor_cli.py',
     'scripts/lib/recover_cli.py',
     'scripts/lib/console_sources_cli.py',

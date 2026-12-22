@@ -277,8 +277,37 @@ function readTemplate(ctx, rel) {
   return fs.readFileSync(path.join(ctx.pkgRoot, rel), 'utf8');
 }
 
+function mergeT3(ctx) {
+  const rel = 't3.json';
+  const template = readTemplate(ctx, 'templates/t3/t3.json');
+  const raw = fsops.readTarget(rel, ctx);
+  if (raw == null) {
+    fsops.writeFile(rel, template, ctx);
+    return;
+  }
+  let data;
+  try { data = JSON.parse(raw); } catch (_) {
+    ctx.warnings.push('t3.json is invalid JSON; fix it and run `nogg update` to install the setup script.');
+    return;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data) ||
+      (data.scripts !== undefined && !Array.isArray(data.scripts))) {
+    ctx.warnings.push('t3.json must be an object with a scripts array; fix it and run `nogg update`.');
+    return;
+  }
+  const entry = JSON.parse(template).scripts[0];
+  const scripts = data.scripts || [];
+  const first = scripts.findIndex(script => script?.name === entry.name);
+  const next = scripts.filter(script => script?.name !== entry.name);
+  next.splice(first < 0 ? next.length : first, 0, entry);
+  if (JSON.stringify(scripts) === JSON.stringify(next)) return;
+  data.scripts = next;
+  fsops.writeFile(rel, JSON.stringify(data, null, 2) + '\n', ctx);
+}
+
 function applyMerges(ctx) {
   ctx.log.setClass('merge');
+  mergeT3(ctx);
   mergeClaudeSettings(ctx);
   mergeCodex(ctx);
   mergeAntigravity(ctx);
@@ -291,6 +320,7 @@ function applyMerges(ctx) {
 }
 
 module.exports = {
+  mergeT3,
   mergeAntigravity,
   GUARD_MARKER,
   GUARD_ENTRY,

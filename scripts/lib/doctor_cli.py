@@ -720,6 +720,39 @@ def openspec_write_diagnostics(h):
     return warnings, notes
 
 
+def t3_diagnostics(h):
+    """Report the optional T3 executable and project setup, without failing doctor."""
+    notes = []
+    if not h.tool_on_path("t3"):
+        notes.append("t3 not on PATH (optional; tested version 0.1.17)")
+    else:
+        try:
+            result = subprocess.run(["t3", "--version"], cwd=h.ROOT, capture_output=True,
+                                    text=True, timeout=5)
+            output = (result.stdout or result.stderr).strip()
+            version = re.search(r"\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b", output)
+            if result.returncode == 0 and version:
+                notes.append(f"t3 version {version.group()} (tested version 0.1.17)")
+            else:
+                notes.append(f"t3 on PATH; version unavailable (tested version 0.1.17; exit {result.returncode})")
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            notes.append(f"t3 on PATH; version check unavailable ({exc}; tested version 0.1.17)")
+    try:
+        config = json.loads((h.ROOT / "t3.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        notes.append("t3.json missing; run update to install Nogging worktree setup")
+    except (OSError, ValueError, UnicodeError):
+        notes.append("t3.json invalid or unreadable; fix it and run update for Nogging worktree setup")
+    else:
+        scripts = config.get("scripts") if isinstance(config, dict) else None
+        if isinstance(scripts, list) and any(isinstance(s, dict) and s.get("name") == "Nogging worktree setup"
+                                             for s in scripts):
+            notes.append("t3.json: Nogging worktree setup present")
+        else:
+            notes.append("t3.json: Nogging worktree setup missing; run update")
+    return notes
+
+
 def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
@@ -835,6 +868,7 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
              "compatibility baseline: Node 22+, Python 3.9-3.13, "
              "Git 2.30+, Bash 4.4+, OpenSpec 1.11.x, Beads 1.2.x, Dolt 2.3.x "
              "(docs/nogging/compatibility.md)"]
+    notes.extend(t3_diagnostics(h))
     notes.extend(routing_notes)
     notes.extend(testing_trend_notes(h))
     notes.extend(loop_notes)

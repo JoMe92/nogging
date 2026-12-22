@@ -14608,6 +14608,8 @@ def main():
     va = sub.add_parser("validate")
     va.add_argument("change", nargs="?", default=None,
                     help="validate only what decides whether this live change can be materialized and worked")
+    t3 = sub.add_parser("t3", help="T3 worktree integration")
+    t3.add_subparsers(dest="t3_command", required=True).add_parser("setup", help="check a new linked worktree")
     dp = sub.add_parser("doctor")
     dp.add_argument("--recover", action="store_true",
                     help="also run the interrupted-run checks and fail if any need attention")
@@ -14853,6 +14855,8 @@ def main():
         sys.exit(2)
     if args.command == "api" and (args.cursor is not None or args.before is not None or args.message is not None) and args.verb != "chat":
         sys.exit(2)
+    if args.command == "t3":
+        sys.exit(_lib_import("t3_setup").setup(ROOT))
     if args.command == "credential-helper":
         credential_helper(args.slug, args.operation)
     elif args.command == "token-usage":

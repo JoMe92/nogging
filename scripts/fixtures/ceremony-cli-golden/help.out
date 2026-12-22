@@ -1,8 +1,8 @@
 usage: nogg [-h]
-            {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume} ...
+            {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,t3,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume} ...
 
 positional arguments:
-  {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume}
+  {credential-helper,repo-state,token-usage,console,dashboard,api,bead,evidence,planner,roadmap,ticket,usage,validate,t3,doctor,audit,recover,sync,discoveries,plan-begin,plan-end,materialize,task-done,task-tick-check,writer-check,task-sizing,ceremony,fast-lane-check,triage,quick,lite,run-quiet,test,session-hooks,codex-prompts-link,pi-ext,models,route,worktree,pr,orchestrator,session,loop,pause,resume}
     credential-helper   mint an in-memory GitHub App credential for Git
     repo-state          print canonical repository state without writes
     token-usage         local token consumption accounting (no cost or quota percent)
@@ -17,6 +17,7 @@ positional arguments:
     roadmap             the order of work on the Roadmap: recorded conflicts between changes
     ticket              Console ticket writes: the operator or a single-use Console grant
     usage               inspect read-only local quota observations
+    t3                  T3 worktree integration
     task-done           tick the closed Bead's mapped tasks.md line (Lead close protocol)
     task-tick-check     pre-commit: allow only the verified task-done checkbox among staged
                         openspec/ changes

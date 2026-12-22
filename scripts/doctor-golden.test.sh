@@ -159,6 +159,26 @@ for cmd in doctor validate audit recover; do
   done
 done
 
+# T3 is optional and its project configuration is advisory.
+cat >"$work/bin/t3" <<'EOF'
+#!/bin/sh
+echo 't3 0.1.17'
+EOF
+chmod +x "$work/bin/t3"
+printf '%s\n' '{"scripts":[{"name":"build"}]}' >"$work/g/repo/t3.json"
+run_cmd "$work/g/repo" "$work/bin" t3missing doctor
+grep -q '^NOTE  t3.*0.1.17.*tested' "$work/t3missing.out" && ok 'doctor reports T3 version' || bad 'doctor misses T3 version'
+grep -q '^NOTE  t3.json.*Nogging worktree setup.*update' "$work/t3missing.out" && ok 'doctor reports missing T3 setup' || bad 'doctor misses missing T3 setup'
+printf '%s\n' '{broken' >"$work/g/repo/t3.json"
+run_cmd "$work/g/repo" "$work/bin" t3invalid doctor
+grep -q '^NOTE  t3.json.*\(invalid\|parse\).*update' "$work/t3invalid.out" && ok 'doctor reports invalid T3 JSON' || bad 'doctor misses invalid T3 JSON'
+printf '%s\n' '{"scripts":[{"name":"Nogging worktree setup"}]}' >"$work/g/repo/t3.json"
+run_cmd "$work/g/repo" "$work/bin" t3present doctor
+grep -q '^NOTE  t3.json.*Nogging worktree setup.*present' "$work/t3present.out" && ok 'doctor reports T3 setup present' || bad 'doctor misses T3 setup present'
+printf '%s\n' '#!/bin/sh' 'echo t3 0.2.0' >"$work/bin/t3"
+run_cmd "$work/g/repo" "$work/bin" t3other doctor
+grep -q '^NOTE  t3.*0.2.0.*tested.*0.1.17' "$work/t3other.out" && ok 'doctor compares T3 version' || bad 'doctor misses T3 baseline comparison'
+
 # One read per source and call: the tracker list once per command, Pi's login
 # state once per provider per `doctor`.
 for cmd in doctor validate audit recover; do
