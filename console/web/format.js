@@ -143,6 +143,14 @@ export function formatAge(iso, nowMs) {
   return `${Math.floor(hours / 24)} d`;
 }
 
+/** Last good read and refresh status. `what` names the source in source-specific messages. */
+export function formatFreshness(reply, nowMs, { updated, notRead, stale, failure, what }) {
+  const age = formatAge(reply?.fetched_at, nowMs);
+  const read = age ? message(updated, { what, age: relativeAgeText(age) }) : message(notRead, { what });
+  const failed = Boolean(reply?.stale || failure);
+  return { text: failed ? `${read} · ${message(stale, { what })}` : read, stale: failed };
+}
+
 /** The reset time of a usage limit, as `HH:MM` of the browser's clock; "" when unknown. */
 export function formatReset(iso) {
   const at = Date.parse(iso ?? '');

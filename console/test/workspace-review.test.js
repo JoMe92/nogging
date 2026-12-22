@@ -207,7 +207,8 @@ test('TASK-CST-002: every card action is ticket.accept or ticket.reject and its 
   assert.deepEqual(requests[0].fields, acceptFields());
   assert.deepEqual(requests[1].fields, rejectFields('Notiz'));
   // The ticket page builds its bodies with the same builders.
-  const page = readFileSync(new URL('../web/views/ticket.js', import.meta.url), 'utf8');
+  const page = ['ticket.js', 'ticket-release-review.js']
+    .map((file) => readFileSync(new URL(`../web/views/${file}`, import.meta.url), 'utf8')).join('\n');
   assert.match(page, /acceptConfirmation\(shown\), acceptFields\(\)/);
   assert.match(page, /const fields = rejectFields\(note\);/);
   for (const request of requests) {

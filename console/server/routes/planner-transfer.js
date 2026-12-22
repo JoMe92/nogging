@@ -9,7 +9,7 @@
 //   POST /api/v1/planner/drafts/<id>/transfer/<receipt>/retry   {}   retry that receipt
 import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { secretsFor } from './actions.js';
+import { identityOf, secretsFor } from '../owner-identity.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
@@ -17,7 +17,6 @@ import { createPlanArtifacts } from '../planner/artifacts.js';
 import { createInterviews } from '../planner/interview.js';
 import { preparePreview } from '../planner/prepare.js';
 import { NEW_TARGET, TICKET_TARGET, createTransfers } from '../planner/transfer.js';
-import { identityOf } from './planner.js';
 
 const ROUTE = /^\/api\/v1\/planner\/drafts\/([0-9a-f]{32})\/transfer(?:\/([0-9a-f]{32})\/retry)?$/;
 

@@ -1,8 +1,7 @@
 import { CSRF_HEADER, csrfMatches } from './csrf.js';
 import { createOwners } from './planner/owner.js';
 import { PlannerUnavailable, openPlannerState } from './planner/store.js';
-import { secretsFor } from './routes/actions.js';
-import { identityOf } from './routes/planner.js';
+import { identityOf, secretsFor } from './owner-identity.js';
 
 /** Return the enrolled identity or answer once and return null. Check the request before opening state. */
 export function ownerOf(ctx, refuse, { need, only, unavailable }) {

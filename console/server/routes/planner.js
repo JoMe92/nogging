@@ -33,8 +33,8 @@ import { join } from 'node:path';
 import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { createFailureLimiter } from '../login-codes.js';
-import { secretsFor } from './actions.js';
-import { OPAQUE_ID, PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
+import { identityOf, ownerCookies, secretsFor } from '../owner-identity.js';
+import { PLANNER_DIR, PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { OwnerRefused, PAIR_TTL_MS, createOwners, displayCode } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { WaitingRefused, createWaiting } from '../planner/waiting.js';
@@ -52,7 +52,9 @@ export const PREFIX = '/api/v1/planner/';
 export const OWNER_COOKIE_PREFIX = 'nogg-owner-';
 export const OWNER_COOKIE_PATH = '/api/v1/planner';
 export const OWNER_COOKIE_TTL_S = 400 * 24 * 60 * 60;
-const OWNER_COOKIE = /^nogg-owner-([0-9]{1,5})$/;
+
+// Compatibility for chat-voice and pi-search.
+export { identityOf, ownerCookies };
 /** How often one login may enrol, one login may fail a pairing code, and one owner may make a code. */
 export const RATES = Object.freeze({
   enrol: { max: 3, globalMax: 30, windowMs: 60 * 60_000 },
@@ -306,34 +308,6 @@ export default {
     }
   },
 };
-
-/** Every owner cookie of a request, whatever port it was named for: `[name, value]` pairs, at most 8. */
-export function ownerCookies(header) {
-  if (typeof header !== 'string') return [];
-  const found = [];
-  for (const pair of header.split(';')) {
-    const at = pair.indexOf('=');
-    const name = at > 0 ? pair.slice(0, at).trim() : '';
-    if (OWNER_COOKIE.test(name)) found.push([name, pair.slice(at + 1).trim()]);
-  }
-  return found.slice(0, 8);
-}
-
-/**
- * The identity the request's owner cookies stand for. Keys of the same owner (one device's cookie
- * under an old and a new port name) are one identity; keys of two owners are ambiguous, never a
- * choice, so a cookie planted by another page on the same host cannot switch the owner silently.
- */
-export function identityOf(owners, header) {
-  let chosen = null;
-  for (const [name, value] of ownerCookies(header)) {
-    const identity = owners.identify(value);
-    if (!identity || !OPAQUE_ID.test(identity.owner)) continue;
-    if (chosen && chosen.identity.owner !== identity.owner) return { ambiguous: true, identity: null };
-    if (!chosen) chosen = { identity, name, key: value };
-  }
-  return chosen ?? { identity: null };
-}
 
 /** The Set-Cookie value that removes a cookie of another port's name. */
 function forgetCookie(name, secure = false) {

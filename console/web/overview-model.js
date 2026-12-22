@@ -4,9 +4,9 @@
 // health from health-model.js; this file adds no read of its own and starts nothing. Every row
 // links to a concrete next step (a ticket, the roadmap or the pull request) and every string from
 // an answer stays text in the view.
-import { formatAge } from './format.js';
+import { formatFreshness } from './format.js';
 import { ticketHref, mergedRows } from './cockpit-model.js';
-import { message as t, relativeAgeText } from './messages.js';
+import { message as t } from './messages.js';
 
 /** How often the Overview asks the Console for the roadmap; the server answers from one refresher. */
 export const ROADMAP_POLL_MS = 60_000;
@@ -20,10 +20,9 @@ const plural = (n, key) => t(n === 1 ? `${key}.one` : `${key}.many`, { n });
 
 /** "Updated 40 s ago", "Not read yet", or the last good age with the failure marked. */
 export function freshnessLine(reply, nowMs, { what, failure } = {}) {
-  const age = formatAge(reply?.fetched_at, nowMs);
-  const parts = [age ? t('ovm.read', { what, age: relativeAgeText(age) }) : t('ovm.notRead', { what })];
-  if (reply?.stale || failure) parts.push(t('ovm.refreshFailed'));
-  return { text: parts.join(' · '), stale: Boolean(reply?.stale || failure) };
+  return formatFreshness(reply, nowMs, {
+    updated: 'ovm.read', notRead: 'ovm.notRead', stale: 'ovm.refreshFailed', what, failure,
+  });
 }
 
 const changesOf = (data) => asArray(data?.changes).filter((change) => change && typeof change === 'object' && typeof change.name === 'string');

@@ -12,12 +12,11 @@
 //   POST /api/v1/planner/drafts/<id>/interview/revise     {question, choice | text | reopen, reason?, supersede?, version}
 import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { secretsFor } from './actions.js';
+import { identityOf, secretsFor } from '../owner-identity.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { DraftRefused, createDrafts } from '../planner/drafts.js';
 import { InterviewRefused, createInterviews } from '../planner/interview.js';
-import { identityOf } from './planner.js';
 
 const ROUTE = /^\/api\/v1\/planner\/drafts\/([0-9a-f]{32})\/interview(?:\/(mode|language|ask|answer|skip|revise))?$/;
 const ACTIONS = { mode: 'setMode', language: 'setLanguage', ask: 'ask', answer: 'answer', skip: 'skip', revise: 'revise' };

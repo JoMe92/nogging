@@ -12,7 +12,7 @@ branch and an `origin` remote: worktrees are allocated from a freshly fetched
 
 ```bash
 cd /path/to/your-repo
-npx github:JoMe92/nogging#v3.65.0 init --no-systemd
+npx github:JoMe92/nogging#v3.66.0 init --no-systemd
 ```
 
 `--no-systemd` skips the systemd units; leave it off only after reviewing the
@@ -28,7 +28,7 @@ provisions the whole stack — pinned to the versions in the
 [compatibility matrix](compatibility.md) — and then runs `init` for you:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.65.0/scripts/bootstrap | bash
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.66.0/scripts/bootstrap | bash
 ```
 
 Always pin a tagged release in that URL, never `main`/`develop`, for the same
@@ -44,7 +44,7 @@ Download the script first, then run it, to get a guided, Nogging-styled
 terminal wizard instead:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.65.0/scripts/bootstrap -o bootstrap
+curl -fsSL https://raw.githubusercontent.com/JoMe92/nogging/v3.66.0/scripts/bootstrap -o bootstrap
 bash bootstrap
 ```
 
@@ -466,9 +466,10 @@ Claude Code tool notes.
 A fresh cloud container also starts from whatever the repository clone
 carries, with no locally-configured `core.hooksPath` and no initialized Beads
 database. `init` ships `scripts/hooks/session-start-cloud-bootstrap` — guarded
-to a no-op outside `CLAUDE_CODE_REMOTE=true` — that installs the pinned
-`bd`/Dolt versions from [`docs/nogging/compatibility.md`](compatibility.md),
-activates `core.hooksPath`, and runs `bd bootstrap`. It is **not** wired into
+to a no-op outside `CLAUDE_CODE_REMOTE=true` — that installs missing `bd` and Dolt
+using tagged installers, activates `core.hooksPath`, and runs `bd bootstrap`.
+If either installed version differs from the [compatibility baseline](compatibility.md),
+the hook warns on stderr and continues. It is **not** wired into
 `.claude/settings.json` by default: a `SessionStart` hook runs real setup work
 with real time cost on every session start, so a repository that uses cloud
 sessions opts in deliberately by adding it to the `SessionStart` array:

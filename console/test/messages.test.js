@@ -377,7 +377,7 @@ test('TASK-CS2-005: every action outcome line and the ticket page fallbacks exis
 });
 
 test('TASK-CS2-005: the ticket page and the Board hold no hardcoded English fallback', () => {
-  for (const file of ['views/ticket.js', 'views/board.js']) {
+  for (const file of ['views/ticket.js', 'views/ticket-plan-results.js', 'views/ticket-release-review.js', 'views/board.js']) {
     const source = readFileSync(join(CONSOLE_DIR, 'web', file), 'utf8');
     assert.doesNotMatch(source, /'\(no title\)'|', a Lead holds it'/, file);
   }

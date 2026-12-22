@@ -9,6 +9,18 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.66.0] - 2026-12-22
+
+### Changed
+
+- Console routes now share one source for owner identity and secrets. Separate modules handle ticket plans, results, release and review. (AKB-001, AKB-005, AKB-006)
+- New browser tests cover page loading and cleanup, Queue drag handling, notification CSRF checks and image processing failures. (AKB-003, AKB-004)
+
+### Fixed
+
+- Console Settings now shows relative ages using the same formatting as other panels. (AKB-002)
+- Cloud sessions fetch the Beads installer from a pinned tag. Version mismatches and failed version checks for `bd` or Dolt warn without stopping startup. (AKB-007)
+
 ## [3.65.0] - 2026-12-22
 
 ### Changed
