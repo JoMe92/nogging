@@ -85,6 +85,34 @@ with tempfile.TemporaryDirectory(prefix="doctor-ci-") as temp:
 
     baseline = doctor()
     base_code = baseline.returncode
+    assert "NOTE  no workflow runs check-openspec-writes" in baseline.stdout, baseline.stdout
+    assert ".nogging/templates/ci/nogging-openspec.yml" in baseline.stdout, baseline.stdout
+
+    # Exercise tracked and untracked changes in separate worktrees, including spaces.
+    (repo / "openspec").mkdir()
+    (repo / "openspec/tracked.md").write_text("original\n")
+    git("add", "openspec/tracked.md")
+    git("commit", "-qm", "tracked fixture")
+    other = temp_dir / "other worktree"
+    third = temp_dir / "third worktree"
+    git("worktree", "add", "--detach", str(other))
+    git("worktree", "add", "--detach", str(third))
+    (repo / "openspec/tracked.md").write_text("planner edit\n")
+    (other / "openspec/tracked.md").write_text("stray edit\n")
+    (third / "openspec/new file.md").write_text("untracked\n")
+    locks = repo / ".nogging/locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    (locks / "planning.lock").write_text(json.dumps({"checkout": str(repo)}))
+    res = doctor()
+    stray = [line for line in res.stdout.splitlines() if line.startswith("WARN  uncommitted openspec/")]
+    assert len(stray) == 2 and any(str(other) in line for line in stray), stray
+    assert any(str(third) in line for line in stray), stray
+    assert all(str(repo) not in line for line in stray), stray
+    assert res.returncode == base_code
+    (locks / "planning.lock").unlink()
+    res = doctor()
+    assert any(str(repo) in line for line in res.stdout.splitlines()
+               if line.startswith("WARN  uncommitted openspec/")), res.stdout
 
     # No CI configured: a NOTE naming the nightly fallback, no WARN, no gh at all.
     reset()
@@ -96,7 +124,9 @@ with tempfile.TemporaryDirectory(prefix="doctor-ci-") as temp:
 
     # A workflow exists on a GitHub remote.
     (repo / ".github/workflows").mkdir(parents=True)
-    (repo / ".github/workflows/ci.yml").write_text("name: ci\non: push\n")
+    (repo / ".github/workflows/ci.yml").write_text("name: ci\non: push\n# check-openspec-writes\n")
+    res = doctor()
+    assert "no workflow runs check-openspec-writes" not in res.stdout, res.stdout
 
     git("remote", "add", "origin", "https://github.com/example/example.git")
 

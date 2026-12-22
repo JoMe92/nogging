@@ -2,6 +2,41 @@
 set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 check_script="$root/scripts/check-openspec-writes"
+# Exercise classification in process, without a Git repository per case.
+python3 - "$check_script" <<'PY'
+import importlib.machinery
+import importlib.util
+import sys
+loader = importlib.machinery.SourceFileLoader('check_openspec_writes', sys.argv[1])
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(module)
+row = b'- [ ] TASK-EXAMPLE-001 description\n'
+ticked = row.replace(b'[ ]', b'[x]')
+cases = [
+    ('one tick', row, ticked, True),
+    ('changed text', row, ticked.replace(b'description', b'other'), False),
+    ('added row', row, ticked + row, False),
+    ('two ticks', row * 2, ticked * 2, False),
+    ('generic checkbox', b'- [ ] prose\n', b'- [x] prose\n', False),
+    ('fake task id', b'- [ ] TASK-fake example\n', b'- [x] TASK-fake example\n', False),
+    ('id suffix', row.replace(b'001 ', b'001x '), ticked.replace(b'001 ', b'001x '), False),
+    ('backtick fence', b'```md\n' + row + b'```\n', b'```md\n' + ticked + b'```\n', False),
+    ('tilde fence', b'~~~~\n' + row + b'~~~\n', b'~~~~\n' + ticked + b'~~~\n', False),
+    ('closed fence', b'```\nexample\n```\n' + row, b'```\nexample\n```\n' + ticked, True),
+    ('CRLF', row.replace(b'\n', b'\r\n'), ticked.replace(b'\n', b'\r\n'), True),
+]
+for name, old, new, expected in cases:
+    assert module.tick_rows(old, new) == expected, name
+metadata = b':100644 100644 old new M'
+changes = [(metadata, b'openspec/changes/a/tasks.md')]
+module.git = lambda *args: {b'old': row, b'new': ticked}[args[-1]]
+for subject, expected in [(b'feat: done [SPEC-abc]', True), (b'feat: [BEAD-XXX]', False),
+                          (b'feat: [1SPEC-abc]', False), (b'feat: [SPEC-a.b]', False),
+                          (b'feat: [spec-a1]', True), (b'feat: [SPEC-abc-def]', False)]:
+    assert module.is_tick(changes, subject) == expected, subject
+assert not module.is_tick(changes * 2, b'feat: [SPEC-abc]')
+print('ok - in-process classifier cases')
+PY
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
@@ -10,7 +45,7 @@ cd "$work/repo"
 git config user.name test
 git config user.email test@example.com
 mkdir -p openspec/changes/a
-printf '%s\n' '- [ ] TASK-one first' '- [ ] TASK-two second' > openspec/changes/a/tasks.md
+printf '%s\n' '- [ ] TASK-EXAMPLE-001 first' '- [ ] TASK-EXAMPLE-002 second' > openspec/changes/a/tasks.md
 printf 'original\n' > openspec/changes/a/spec.md
 git add .; git commit -qm base
 git branch base
@@ -18,7 +53,7 @@ reset_case() { git checkout -q -f -B work base; git clean -qfd; }
 commit_all() { git add -A; git commit -qm "$@"; }
 pass() { if ! "$check_script" base >"$work/out" 2>&1; then printf 'FAIL: %s\n' "$1"; /bin/cat "$work/out"; exit 1; fi; echo "ok - $1"; }
 reject() { if "$check_script" base >"$work/out" 2>&1; then echo "FAIL: $1"; exit 1; fi; echo "ok - $1"; }
-tick() { python3 -c 'from pathlib import Path; p=Path("openspec/changes/a/tasks.md"); p.write_text(p.read_text().replace("- [ ] TASK-one", "- [x] TASK-one"))'; }
+tick() { python3 -c 'from pathlib import Path; p=Path("openspec/changes/a/tasks.md"); p.write_text(p.read_text().replace("- [ ] TASK-EXAMPLE-001", "- [x] TASK-EXAMPLE-001"))'; }
 
 # Shell writes are checked even if they did not pass through a file-tool guard.
 printf 'changed\n' > openspec/changes/a/spec.md
@@ -52,7 +87,7 @@ commit_all 'feat: done [SPEC-abc]'; reject 'tick plus another OpenSpec file fail
 reset_case
 tick; commit_all 'feat: done'; reject 'tick without bead token fails'
 reset_case
-tick; python3 -c 'from pathlib import Path; p=Path("openspec/changes/a/tasks.md"); p.write_text(p.read_text().replace("- [ ] TASK-two", "- [x] TASK-two"))'
+tick; python3 -c 'from pathlib import Path; p=Path("openspec/changes/a/tasks.md"); p.write_text(p.read_text().replace("- [ ] TASK-EXAMPLE-002", "- [x] TASK-EXAMPLE-002"))'
 commit_all 'feat: done [SPEC-abc]'; reject 'two ticks fail'
 reset_case
 printf 'unicode\n' > 'openspec/changes/a/é.md'

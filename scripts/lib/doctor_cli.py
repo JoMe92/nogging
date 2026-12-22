@@ -670,6 +670,50 @@ def git_hooks_diagnostics(h, root=None):
                 data = data[size + 1:]
     return classify_git_hooks(h, layout, str(hooks_dir), installed, reference, committed)
 
+def openspec_write_diagnostics(h):
+    """Advisory worktree and workflow checks; a lock exempts only its checkout."""
+    warnings, notes = [], []
+    checkout = None
+    try:
+        record = json.loads((h.planning_locks() / "planning.lock").read_text())
+        if isinstance(record, dict) and isinstance(record.get("checkout"), str) and record["checkout"]:
+            checkout = Path(record["checkout"]).resolve()
+    except (OSError, ValueError):
+        pass
+    try:
+        result = subprocess.run(["git", "-C", str(h.ROOT), "worktree", "list", "--porcelain", "-z"],
+                                capture_output=True, check=True)
+        for field in result.stdout.split(b"\0"):
+            if not field.startswith(b"worktree "):
+                continue
+            worktree = Path(os.fsdecode(field[len(b"worktree "):]))
+            if checkout is not None and worktree.resolve() == checkout:
+                continue
+            try:
+                status = subprocess.run(["git", "-C", str(worktree), "status", "--porcelain=v1", "-z",
+                                         "--untracked-files=all", "--", "openspec/"],
+                                        capture_output=True, check=True)
+            except (OSError, subprocess.CalledProcessError) as exc:
+                notes.append(f"OpenSpec worktree check unavailable for {worktree}: {exc}")
+                continue
+            if status.stdout:
+                warnings.append(f"uncommitted openspec/ changes in worktree {worktree}")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        notes.append(f"OpenSpec worktree check unavailable: {exc}")
+    workflows = h.ROOT / ".github/workflows"
+    found = False
+    try:
+        for path in workflows.rglob("*"):
+            if path.is_file() and b"check-openspec-writes" in path.read_bytes():
+                found = True
+                break
+    except OSError as exc:
+        notes.append(f"OpenSpec workflow check unavailable: {exc}")
+    if not found:
+        notes.append("no workflow runs check-openspec-writes; see .nogging/templates/ci/nogging-openspec.yml")
+    return warnings, notes
+
+
 def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_format=False):
     # A fresh install starts with the OpenSpec write boundary closed. Bootstrap
     # the sentinel once, only when nothing has toggled the boundary yet (no
@@ -773,6 +817,8 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
     except Exception as exc:
         hook_warnings, hook_notes = [], [f"git hooks: check unavailable: {exc}"]
     warnings.extend(hook_warnings)
+    openspec_warnings, openspec_notes = openspec_write_diagnostics(h)
+    warnings.extend(openspec_warnings)
     for name, ok in checks: print(f"{'OK' if ok else 'FAIL'}  {name}")
     # Warnings are advisory (a committed-but-open Bead and the like): shown
     # distinctly from FAIL, and they never change doctor's exit code.
@@ -798,6 +844,7 @@ def doctor(h, audit=False, with_recover=False, with_sandbox=False, refuse_task_f
         notes.append(f"worktree integrity check unavailable: {exc}")
     notes.extend(artifact_notes)
     notes.extend(hook_notes)
+    notes.extend(openspec_notes)
     if ci_line and ci_line[0] == "NOTE":
         notes.append(ci_line[1])
     notes.extend(nightly_notes)

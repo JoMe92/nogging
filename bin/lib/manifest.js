@@ -177,6 +177,7 @@ module.exports = {
     'scripts/worktree-workflow.test.sh',
     'scripts/check-branch-name',
     'scripts/check-test-integrity',
+    'scripts/check-openspec-writes',
     'scripts/hooks/commit-msg',
     'scripts/hooks/pre-commit',
     'scripts/hooks/pre-push',
@@ -199,6 +200,7 @@ module.exports = {
 
   // Directories copied verbatim (recursive).
   verbatimDirs: [
+    { from: 'templates/ci', to: '.nogging/templates/ci' },
     { from: '.agents/skills', to: '.agents/skills' },
     { from: 'templates/antigravity/skills', to: '.agents/skills' },
     // The Claude Code payload: specialist definitions and repository-scoped
@@ -305,6 +307,7 @@ module.exports = {
     'scripts/test',
     'scripts/check-branch-name',
     'scripts/check-test-integrity',
+    'scripts/check-openspec-writes',
     'scripts/hooks/commit-msg',
     'scripts/hooks/pre-commit',
     'scripts/hooks/pre-push',

@@ -67,6 +67,8 @@ jobs:
             fi
           done < <(git rev-list --no-merges "origin/${GITHUB_BASE_REF}..HEAD")
           exit "$status"
+      - name: OpenSpec writes are deliberate
+        run: scripts/check-openspec-writes "origin/${GITHUB_BASE_REF}"
       - name: Removed or weakened tests carry a Test-Integrity trailer
         run: scripts/check-test-integrity "origin/${GITHUB_BASE_REF}" --enforce
       # Advisory: a finding is not caused by the change under review, and the

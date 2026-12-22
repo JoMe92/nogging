@@ -10,29 +10,48 @@ def git(*args):
     return subprocess.check_output([b"git", *args], stderr=subprocess.PIPE)
 
 
+def tick_rows(old, new):
+    """Accept exactly one task row tick outside Markdown fenced code blocks."""
+    old = old.splitlines(keepends=True)
+    new = new.splitlines(keepends=True)
+    if len(old) != len(new):
+        return False
+    fence = None
+    ticks = 0
+    for before, after in zip(old, new):
+        # Also recognise fences nested in lists or block quotes; err on the
+        # side of rejecting a tick when the surrounding Markdown is ambiguous.
+        marker = re.match(rb"^[ \t>]*(`{3,}|~{3,})(.*)$", before.rstrip(b"\r\n"))
+        if marker:
+            run, rest = marker.groups()
+            if fence is None and (run[:1] != b"`" or b"`" not in rest):
+                fence = (run[:1], len(run))
+            elif fence and run[:1] == fence[0] and len(run) >= fence[1] and not rest.strip():
+                fence = None
+        if before == after:
+            continue
+        match = re.fullmatch(
+            rb"([ \t]*- \[) (\][ \t]+TASK-[A-Z0-9]+(?:-[A-Z0-9]+)*-[0-9]+(?=[ \t\r\n]|\Z).*)",
+            before, re.DOTALL)
+        if fence or not match or after != match.group(1) + b"x" + match.group(2):
+            return False
+        ticks += 1
+    return ticks == 1
+
+
 def is_tick(changes, subject):
     # Only a single, ordinary tasks.md modification can qualify. Compare the
     # complete blobs, not a patch whose context or rename detection can hide edits.
-    if len(changes) != 1 or not re.search(rb"\[[A-Za-z0-9][A-Za-z0-9_.]*-[A-Za-z0-9][A-Za-z0-9_.-]*\]", subject):
+    if len(changes) != 1 or not re.search(rb"\[[A-Za-z][A-Za-z0-9]*-[0-9a-z]+\]", subject):
         return False
     metadata, path = changes[0]
     old_mode, new_mode, old_oid, new_oid, status = metadata[1:].split()
     if (not path.startswith(b"openspec/") or path.split(b"/")[-1] != b"tasks.md"
             or status != b"M" or old_mode != new_mode or old_mode not in (b"100644", b"100755")):
         return False
-    old = git(b"cat-file", b"blob", old_oid).splitlines(keepends=True)
-    new = git(b"cat-file", b"blob", new_oid).splitlines(keepends=True)
-    if len(old) != len(new):
-        return False
-    ticks = 0
-    for before, after in zip(old, new):
-        if before == after:
-            continue
-        match = re.fullmatch(rb"([ \t]*- \[) (\][ \t]+\S.*)", before, re.DOTALL)
-        if not match or after != match.group(1) + b"x" + match.group(2):
-            return False
-        ticks += 1
-    return ticks == 1
+    old = git(b"cat-file", b"blob", old_oid)
+    new = git(b"cat-file", b"blob", new_oid)
+    return tick_rows(old, new)
 
 
 def main():
