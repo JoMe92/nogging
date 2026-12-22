@@ -26,6 +26,60 @@ class ConsoleSourcesTest(unittest.TestCase):
             cls.cli = SourceFileLoader('nogg_console_sources_test', str(HERE.parent / 'nogg')).load_module()
         cls.host = cls.cli.WORKTREE_HOST
 
+    def test_classifier_delegates_with_one_query_per_answer(self):
+        record = {'name': 'worker', 'state': 'idle'}
+        detail = {'state': 'running', 'source': 'live'}
+        for classify in (self.cli.console_session_classifier(), sources.console_session_classifier(self.host)):
+            with patch.object(self.cli, 'tmux_sessions', return_value={'worker'}) as query, \
+                    patch.object(self.cli, 'classify_session_detail', return_value=detail) as inspect:
+                self.assertEqual(classify(record), detail)
+                self.assertEqual(classify(record), detail)
+                query.assert_called_once_with()
+                inspect.assert_called_with(record, {'worker'})
+                inspect.side_effect = RuntimeError('bad record')
+                self.assertEqual(classify(record), {'state': 'idle', 'source': 'record'})
+
+    def test_plan_commit_delegate_checks_develop_before_log(self):
+        sha = 'a' * 40
+        for lookup in (self.cli.console_ticket_plan_commit,
+                       lambda name: sources.console_ticket_plan_commit(self.host, name)):
+            with patch.object(subprocess, 'run') as run:
+                self.assertIsNone(lookup('../invalid'))
+                run.assert_not_called()
+                run.return_value = subprocess.CompletedProcess([], 1)
+                self.assertIsNone(lookup('some-change'))
+                self.assertEqual(run.call_count, 1)
+                self.assertEqual(run.call_args.args[0][-1], 'develop:openspec/changes/some-change/tasks.md')
+                run.return_value = subprocess.CompletedProcess([], 0, sha + '\n')
+                self.assertEqual(lookup('some-change'), sha)
+                self.assertEqual(run.call_args.args[0][-3:], ['develop', '--', 'openspec/changes/some-change'])
+                self.assertEqual(run.call_args.kwargs['env']['GIT_OPTIONAL_LOCKS'], '0')
+                run.return_value.stdout = 'invalid'
+                self.assertIsNone(lookup('some-change'))
+
+    def test_ticket_sources_read_only_and_silent_bd_is_unavailable(self):
+        import console_api_tickets as tickets
+        from types import SimpleNamespace
+        args = SimpleNamespace(session_entry=str), [], SimpleNamespace(scrub_secrets=str), object()
+        with patch.dict(self.cli.CFG, beads_command='bd --quiet'), patch.object(self.cli, 'secret_values', return_value=[]):
+            for src in (self.cli.console_ticket_sources(*args), sources.console_ticket_sources(self.host, *args)):
+                with patch.object(subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '[]')) as run:
+                    self.assertEqual(src.beads(), [])
+                    self.assertEqual(src.ready(), [])
+                    self.assertEqual(src.ticket_comments('SPEC-abc'), [])
+                    for call in run.call_args_list:
+                        self.assertEqual(call.args[0][:4], ['bd', '--quiet', '--readonly', '--sandbox'])
+                        self.assertEqual(call.kwargs['cwd'], self.host.ORCHESTRATOR_HOME)
+                        self.assertEqual(call.kwargs['env']['BEADS_DOLT_AUTO_START'], '0')
+                        self.assertEqual(call.kwargs['env']['DOLT_DISABLE_EVENT_FLUSH'], '1')
+                        self.assertEqual(call.kwargs['stdin'], subprocess.DEVNULL)
+                    run.return_value.stdout = ''
+                    with self.assertRaises(tickets.BeadsUnavailable):
+                        tickets.build_graph(src.beads(), src.ready())
+                    run.return_value.returncode = 1
+                    with self.assertRaises(tickets.BeadsUnavailable):
+                        src.beads()
+
     def test_cache_delegate_tracks_checkout(self):
         args = evidence, object(), 'github.com'
         with patch.dict(os.environ, XDG_CACHE_HOME=str(self.root)):
