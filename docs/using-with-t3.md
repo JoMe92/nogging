@@ -6,7 +6,7 @@ The same OpenSpec, Beads and Git boundaries apply. This integration is based on 
 
 ## Install and set up
 
-Install Nogging in the repository as described in [Installation](installation.md),
+Install Nogging in the repository as described in the Installation guide of the Nogging package (`docs/installation.md`),
 then run `./scripts/nogg doctor`. `init` and `update` create or refresh the
 Nogging worktree setup entry in `t3.json`, preserving other entries. An invalid
 file is reported and left untouched. The entry is `./scripts/nogg t3 setup`, run
