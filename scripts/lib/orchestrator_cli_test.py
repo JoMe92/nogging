@@ -117,14 +117,37 @@ class StartTests(unittest.TestCase):
 
 
 class ConversationTests(unittest.TestCase):
-    def test_foreign_transcript_does_not_verify_identity(self):
-        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, 'home', return_value=Path(home)):
-            transcript = cli.claude_transcript_path('/other', 'exact')
+    conversation_id = 'abcdef01-0000-4000-8000-000000000001'
+
+    def test_only_canonical_ids_reach_conversation_storage(self):
+        cid = self.conversation_id
+        host = nogg.WORKTREE_HOST
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(Path, 'home', return_value=Path(home)), \
+                mock.patch.object(nogg, 'codex_home', return_value=Path(home)):
+            transcript = cli.claude_transcript_path('/main', cid)
             transcript.parent.mkdir(parents=True)
             transcript.write_text('{}\n')
-            rec = {'working_dir': '/main', 'claude_session_id': 'exact'}
+            rollout = Path(home) / 'sessions/2026/12/01' / f'rollout-test-{cid}.jsonl'
+            rollout.parent.mkdir(parents=True)
+            payload = dict(id=cid, cwd='/main', timestamp='2026-12-01T00:00:00Z')
+            rollout.write_text(json.dumps(dict(type='session_meta', payload=payload)))
+            for agent in ('claude', 'codex'):
+                self.assertEqual(cli.orchestrator_conversation(host, agent, cid, '/main').status, 'present')
+                for invalid in ('*', '**', '../x', '', cid.upper(), 42):
+                    with self.subTest(agent=agent, invalid=invalid):
+                        result = cli.orchestrator_conversation(host, agent, invalid, '/main')
+                        self.assertEqual(result.status, 'corrupt')
+                        self.assertEqual(result.detail, f'{invalid} is not a UUID')
+
+    def test_foreign_transcript_does_not_verify_identity(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, 'home', return_value=Path(home)):
+            transcript = cli.claude_transcript_path('/other', self.conversation_id)
+            transcript.parent.mkdir(parents=True)
+            transcript.write_text('{}\n')
+            rec = {'working_dir': '/main', 'claude_session_id': self.conversation_id}
             self.assertEqual(cli.orchestrator_conversation(
-                nogg.WORKTREE_HOST, 'claude', 'exact', '/main').status, 'foreign')
+                nogg.WORKTREE_HOST, 'claude', self.conversation_id, '/main').status, 'foreign')
             self.assertFalse(nogg.orchestrator_claude_verified(rec))
             self.assertEqual(nogg.orchestrator_claude_verified(rec),
                              cli.orchestrator_claude_verified(nogg.WORKTREE_HOST, rec))

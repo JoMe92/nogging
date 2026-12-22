@@ -690,6 +690,8 @@ def orchestrator_conversation(host, agent, conversation_id, workdir):
     resume an unrelated one (SPEC-nfz8), and a resume of an ID the runtime never
     wrote, which would exit at once and crash-loop the unit, is refused first."""
     module = host.orchestrator_recovery_module()
+    if not module._valid_id(conversation_id):
+        return module.Conversation("corrupt", f"{conversation_id} is not a UUID")
     if agent == "claude":
         path = claude_transcript_path(workdir, conversation_id)
         if path.is_file():
