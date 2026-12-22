@@ -9,6 +9,17 @@ and GitHub Releases for that history.
 
 ## [Unreleased]
 
+## [3.69.0] - 2026-12-22
+
+### Fixed
+
+- If verification fails after `nogg worktree rebase --continue`, Nogging now reports the failure and records `verification-failed` instead of crashing. Each journal update replaces the file atomically. (ARD-001)
+
+### Changed
+
+- Console ticket, diff, work-record and plan routes now share the same bounded read helper. Their responses are unchanged. (ARD-002)
+- Added regression tests for Tailscale Serve safety checks and for Console routes when required state or services are unavailable. (ARD-003, ARD-004)
+
 ## [3.68.0] - 2026-12-22
 
 ### Fixed
