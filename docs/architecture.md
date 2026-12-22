@@ -100,7 +100,9 @@ only when its command runs, so every other command compiles less:
 `scripts/lib/doctor_cli.py` (`doctor`, `audit` and `validate`'s report, with
 the host diagnostics only the doctor runs), `scripts/lib/recover_cli.py`
 (`recover` and the read-only interrupted-run scan shared with `doctor --recover`),
-`scripts/lib/console_sources_cli.py` (Console pull request, ticket result and automation readers),
+`scripts/lib/console_sources_cli.py` (the session classifier and the Console pull request,
+ticket, release, roadmap and automation readers), `scripts/lib/evidence_roadmap_cli.py`
+(`evidence add`, `roadmap conflict` and the locked plan writes shared with `ticket`),
 `scripts/lib/ticket_cli.py`
 (`ticket`: its board, plan and release verbs, with the one live-Lead rule and
 the Lead launch and kickoff that release, rework and settings share),
@@ -108,8 +110,7 @@ the Lead launch and kickoff that release, rework and settings share),
 and the Planner and Lead image copies), `scripts/lib/discoveries_cli.py`
 (`discoveries` and the acknowledgement ledger, whose rules it keeps) and `scripts/lib/api_cli.py`
 (`api`: its verb dispatcher and the reads only it reaches; the caller facts,
-evidence, roadmap and ticket set-up, the version data and the one
-session classifier of the ticket, attention and health reads stay in
+evidence root and version data stay in
 `scripts/nogg`) and `scripts/lib/console_planner_cli.py` (`planner`:
 `capabilities`, `turn`, `source` and `web-search`, with the Planner host
 builders and login probes), `scripts/lib/token_usage_cli.py` (the `token-usage`
