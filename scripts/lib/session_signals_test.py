@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import tempfile
+import sys
 import time
 import unittest
 from contextlib import contextmanager
@@ -9,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 MODULE = Path(__file__).with_name("session_signals.py")
+sys.path.insert(0, str(MODULE.parent))   # session_signals reads the pull request grammar beside it
 spec = importlib.util.spec_from_file_location("session_signals", MODULE)
 sig = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sig)
@@ -611,9 +613,9 @@ class ReplacementTests(unittest.TestCase):
         self.assertEqual(["unpushed"], sig.without_unpushed(["unpushed"], False))
         self.assertIsNone(sig.without_unpushed(None, True))
 
-    def test_the_grammar_is_the_console_evidence_grammar(self):
-        source = MODULE.with_name("console_api_evidence.py").read_text()
-        self.assertIn(f're.compile(r"{sig.PR_REF.pattern}")', source)
+    def test_the_grammar_is_the_one_pull_request_grammar(self):
+        import pull_request
+        self.assertIs(sig.PR_REF, pull_request.PR_REF)
 
 
 if __name__ == "__main__":

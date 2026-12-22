@@ -450,9 +450,9 @@ def bead_checks_view(h, bead_id, issue, runs, sessions, *, pr=None, decision=Non
         decision=decision or module.Decision(change=change)))
 
 def bead_checks_pr(h, bead_id, issue, holders):
-    """The Bead's pull request as `nogg api` reports it: its number from the newest Lead's `done`
-    signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
-    import console_api_evidence as results
+    """The Bead's pull request (scripts/lib/pull_request.py): its number from the newest Lead's
+    `done` signal or the notes, its state and CI from one cached `gh pr view`. None when none is named."""
+    import pull_request
     signal = None
     if holders:
         try:
@@ -460,12 +460,14 @@ def bead_checks_pr(h, bead_id, issue, holders):
             signal = signals.current_signal(signals.read_events(h.session_events_path(holders[0]["name"])))
         except Exception:
             signal = None
-    number = results.pr_number(signal, (issue or {}).get("notes"))
+    number = pull_request.pr_number(signal, (issue or {}).get("notes"))
     if not number:
         return None
-    host = results.pr_host(os.environ.get("GH_HOST"))
+    host = pull_request.pr_host(os.environ.get("GH_HOST"))
     now_fn = lambda: dt.datetime.now(dt.timezone.utc)
-    return results.fetch_pr(number, h.console_gh_pr_view, h.console_pr_cache(results, now_fn, host), results.GH_BUDGET, host)
+    gh = lambda pr, timeout: pull_request.gh_pr_view(h.ORCHESTRATOR_HOME, pr, timeout, h.tool_on_path)
+    return pull_request.fetch_pr(number, gh, pull_request.cache_for(h.ORCHESTRATOR_HOME, now_fn, host),
+                                 pull_request.GH_BUDGET, host)
 
 def bead_checks_cmd(h, args):
     """`nogg bead checks <id> [--json]`: read-only; exit 3 when Beads is unreachable."""

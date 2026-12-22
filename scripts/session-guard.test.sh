@@ -231,7 +231,7 @@ expect "a branch tracking origin/develop again is insufficient proof" unpushed "
 # --- from a linked worktree: NOGGING_ROOT is unset in a real session, so the script's
 #     own copy resolves ROOT to the worktree, whose store is empty ---------------------
 mkdir -p "$wt/scripts/lib" "$wt/.nogging"
-cp "$nogg" "$here/nogg_usage.py" "$wt/scripts/"; cp "$here"/lib/session_*.py "$wt/scripts/lib/"
+cp "$nogg" "$here/nogg_usage.py" "$wt/scripts/"; cp "$here"/lib/session_*.py "$here/lib/pull_request.py" "$wt/scripts/lib/"
 cp "$root/.nogging/config.json" "$wt/.nogging/config.json"
 write_record s-linked claude '"bead_id": "SPEC-abc"'
 append s-linked turn_start

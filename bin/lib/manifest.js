@@ -108,6 +108,7 @@ module.exports = {
     'scripts/lib/bead_cli.py',
     'scripts/lib/bead_writes.py',
     'scripts/lib/bead_checks.py',
+    'scripts/lib/pull_request.py',
     'scripts/lib/bead_handoff.py',
     'scripts/lib/writer_authority.py',
     'scripts/lib/dashboard_cache.py',

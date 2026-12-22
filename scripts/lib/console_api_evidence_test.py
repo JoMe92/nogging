@@ -66,12 +66,6 @@ class ResultsTests(unittest.TestCase):
         items = ([ev.check_summary("s.md", summary)] if summary else []) + [ev.check_screenshot("x.png", s) for s in shots]
         ev.store(self.root, bead, items, NOW, criteria=criteria)
 
-    def test_the_pr_number_from_a_signal_and_from_notes(self):
-        done = {"event": "done", "excerpt": "PR #482 open"}
-        self.assertEqual(results.pr_number(done, "PR #100 earlier"), 482)
-        self.assertEqual(results.pr_number({"event": "blocked", "excerpt": "PR #9"}, "first PR #100, then PR #101"), 101)
-        self.assertEqual(results.pr_number(None, "no number here, nor PR #abc"), None)
-
     def test_the_pr_and_ci_state_are_shown(self):
         self.store("SPEC-a1", summary=b"Done; mail someone@example.org", shots=[PNG])
         data = results.results_data([{"bead_id": "SPEC-a1", "notes": "",
@@ -85,60 +79,10 @@ class ResultsTests(unittest.TestCase):
         self.assertEqual([n for n, _ in self.gh_calls], [482])
         self.assertLessEqual(self.gh_calls[0][1], results.GH_TIMEOUT)
 
-    def test_ci_states(self):
-        run = lambda **kw: {"__typename": "CheckRun", **kw}
-        cases = [([], "none"), (None, "unknown"),
-                 ([run(status="COMPLETED", conclusion="FAILURE")], "failing"),
-                 ([run(status="IN_PROGRESS", conclusion="")], "pending"),
-                 ([{"state": "PENDING"}, run(status="COMPLETED", conclusion="SUCCESS")], "pending"),
-                 ([run(status="COMPLETED", conclusion="SKIPPED"), {"state": "SUCCESS"}], "passing"),
-                 ([{"state": "ERROR"}], "failing")]
-        for rollup, expected in cases:
-            self.assertEqual(results.ci_state(rollup), expected, rollup)
-        self.assertEqual(results.pr_state({"state": "OPEN", "isDraft": True}), "draft")
-        self.assertEqual(results.pr_state({"state": "MERGED"}), "merged")
-
     def test_no_gh_still_shows_the_pr_number(self):
         self.gh_answer = FileNotFoundError("gh")
         data = results.results_data([{"bead_id": "SPEC-a1", "notes": "PR #482 open", "signal": None}], self.sources())
         self.assertEqual(data["beads"][0]["pr"], {"number": 482, "url": None, "state": "unknown", "ci": "unknown"})
-
-    def test_a_non_https_url_is_dropped(self):
-        for url in ("http://github.com/x/pull/1", "javascript:alert(1)", "https://", "https://a b/c",
-                    "https://user:pw@host/x", 'https://host/"onmouseover=x', None, 5):
-            self.gh_answer = {**GH_ANSWER, "url": url}
-            self.assertIsNone(results.fetch_pr(1, self.gh, None, 10)["url"], url)
-
-    def test_a_pr_link_is_pinned_to_its_host_and_number(self):
-        good = "https://github.com/example/project/pull/482"
-        self.assertEqual(results.safe_url(good, 482), good)
-        for url in ("https://github.com/example/project/pull/483", "https://evil.example/example/project/pull/482",
-                    "https://github.com.evil.example/o/r/pull/482", "https://github.com:444/o/r/pull/482",
-                    "https://github.com/o/r/pull/482?x=1", "https://github.com/o/r/issues/482", "https://github.com/login"):
-            self.assertIsNone(results.safe_url(url, 482), url)
-        self.assertEqual(results.pr_host("git.corp.example"), "git.corp.example")
-        for configured in (None, "", "not a host", "https://git.corp.example", "a/b"):
-            self.assertEqual(results.pr_host(configured), "github.com", configured)
-        enterprise = "https://git.corp.example/o/r/pull/7"
-        self.assertEqual(results.safe_url(enterprise, 7, "git.corp.example"), enterprise)
-        self.assertIsNone(results.safe_url(enterprise, 7))
-
-    def test_the_cache_is_used_only_in_private_directories(self):
-        folder = self.base / "cache-root" / "console-pr" / "key"
-        folder.parent.mkdir(parents=True, mode=0o755)
-        results.fetch_pr(1, self.gh, results.PrCache(folder, now=self.clock), 10)
-        self.assertEqual([oct(p.stat().st_mode & 0o777) for p in (folder.parent, folder)], ["0o700", "0o700"])
-        # A cache directory that is a link is not used: gh is asked every time, nothing is written there.
-        other = self.base / "other"
-        other.mkdir(mode=0o700)
-        linked = self.base / "linked-root" / "console-pr"
-        linked.mkdir(parents=True, mode=0o700)
-        (linked / "key").symlink_to(other)
-        cache = results.PrCache(linked / "key", now=self.clock)
-        results.fetch_pr(1, self.gh, cache, 10)
-        results.fetch_pr(1, self.gh, cache, 10)
-        self.assertEqual(len(self.gh_calls), 3)
-        self.assertEqual(list(other.iterdir()), [])
 
     def test_the_cache_lasts_120_seconds(self):
         source = self.sources()
