@@ -397,9 +397,12 @@ main checkout for these owners: planning runs in a linked worktree.
 **The install writer.** One commit is exempt from the planning lock: the first scaffold
 commit of a fresh `init`. `NOGGING_WRITER=install` and a `Nogging-Writer: install` trailer
 pass the hooks and `scripts/check-openspec-writes` only if the commit adds exactly
-`openspec/config.yaml` and/or `openspec/project.md` (regular files) and `HEAD` holds no path
-under `openspec/`. `nogg writer-check install` verifies this against the index and `HEAD`; it
-refuses a modification, a deletion, any other path and every later commit, so it grants
+`openspec/config.yaml` and/or `openspec/project.md` (regular files) and no ref's history has
+ever held a path under `openspec/` (an orphan or older branch of an established repository
+gets nothing). `nogg writer-check install` verifies this against the index, `HEAD` and every
+ref, and fails closed on a `HEAD` it cannot read (unborn means only a branch that does not
+exist); `scripts/check-openspec-writes` also requires the range's base tree to hold no
+`openspec/`. It refuses a modification, a deletion, any other path and every later commit, so it grants
 nothing once `openspec/` exists. `--no-verify` is not part of the flow
 ([installation](installation.md#the-first-install-commit)).
 

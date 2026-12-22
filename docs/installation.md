@@ -253,9 +253,11 @@ NOGGING_WRITER=install git commit -m "chore(install): scaffold openspec" -m "Nog
 The `pre-commit` hook runs `./scripts/nogg writer-check install`, and the commit-msg hook
 and `scripts/check-openspec-writes` accept the `Nogging-Writer: install` trailer, only for a
 commit that **adds** `openspec/config.yaml` and/or `openspec/project.md` as regular files
-while `HEAD` holds nothing under `openspec/`. Every modification, deletion, other `openspec/`
-path and any commit after `openspec/` exists is refused with the index untouched, so the
-boundary is no weaker afterwards. A Bead is not needed for this one commit.
+in a repository whose history has never held `openspec/` (on any ref); an existing project
+with history but no `openspec/` qualifies, an orphan or older branch of an established
+repository does not. Every modification, deletion, other `openspec/` path and any commit
+after `openspec/` exists is refused with the index untouched, and so is a `HEAD` the hook
+cannot read, so the boundary is no weaker afterwards. A Bead is not needed for this one commit.
 
 ## After `init`
 
