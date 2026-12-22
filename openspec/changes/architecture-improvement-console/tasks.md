@@ -7,7 +7,7 @@
 
 ## 2. Dead code and the message table
 
-- [ ] TASK-ACN-003 [standard] [~50 loc: deletion of a dead module, below the range] The unused running strip module, its page tag, its only test and its six catalog entries are removed; design Decision 3. Tests: none new (deleted code and its own test; Test-Integrity trailer and a discovery note). Check: `console/test/chat.test.js`, `console/test/contract.test.js`, `console/test/messages.test.js`.
+- [x] TASK-ACN-003 [standard] [~50 loc: deletion of a dead module, below the range] The unused running strip module, its page tag, its only test and its six catalog entries are removed; design Decision 3. Tests: none new (deleted code and its own test; Test-Integrity trailer and a discovery note). Check: `console/test/chat.test.js`, `console/test/contract.test.js`, `console/test/messages.test.js`.
 - [ ] TASK-ACN-004 [standard] [~20 loc: bug fix, below the range] The Evidence tab names the usage events it knows (prints work.knownFrom now), the pending-requests table has its Bead header (prints settings.bead), and three hints stop naming a lost Refresh button; design Decision 4. Tests: small, red first, in messages.test.js. Check: `console/test/messages.test.js`, `console/test/ticket-view.test.js`, `console/test/settings-request.test.js`.
 - [ ] TASK-ACN-005 [standard] [~100 loc: deletion of unused catalog entries, below the range] About 100 catalog entries no source builds or reads leave both languages after the scan is repeated; old Inbox and Reviews entries stay; design Decision 5. Tests: none new (existing parity and no-stray-text tests). Check: `console/test/messages.test.js`, `console/test/quick-capture.test.js`, `console/test/chat.test.js`, `console/test/dashboard.test.js`.
 
