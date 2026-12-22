@@ -730,9 +730,9 @@ def t3_diagnostics(h):
             result = subprocess.run(["t3", "--version"], cwd=h.ROOT, capture_output=True,
                                     text=True, timeout=5)
             output = (result.stdout or result.stderr).strip()
-            version = re.search(r"\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b", output)
+            version = re.search(r"(?<![\w.])v?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)\b", output)
             if result.returncode == 0 and version:
-                notes.append(f"t3 version {version.group()} (tested version 0.1.17)")
+                notes.append(f"t3 version {version.group(1)} (tested version 0.1.17)")
             else:
                 notes.append(f"t3 on PATH; version unavailable (tested version 0.1.17; exit {result.returncode})")
         except (OSError, subprocess.TimeoutExpired) as exc:
