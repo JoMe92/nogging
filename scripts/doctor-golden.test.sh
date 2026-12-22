@@ -175,6 +175,7 @@ grep -q '^NOTE  t3.json.*\(invalid\|parse\).*update' "$work/t3invalid.out" && ok
 printf '%s\n' '{"scripts":[{"name":"Nogging worktree setup"}]}' >"$work/g/repo/t3.json"
 run_cmd "$work/g/repo" "$work/bin" t3present doctor
 grep -q '^NOTE  t3.json.*Nogging worktree setup.*present' "$work/t3present.out" && ok 'doctor reports T3 setup present' || bad 'doctor misses T3 setup present'
+grep -q '^NOTE  t3.json.*Nogging worktree setup present in the file; T3 runs it only after "Import from t3.json" in the project settings$' "$work/t3present.out" && ok 'doctor states the T3 import step' || bad 'doctor misses the T3 import step'
 printf '%s\n' '#!/bin/sh' 'echo t3 0.2.0' >"$work/bin/t3"
 run_cmd "$work/g/repo" "$work/bin" t3other doctor
 grep -q '^NOTE  t3.*0.2.0.*tested.*0.1.17' "$work/t3other.out" && ok 'doctor compares T3 version' || bad 'doctor misses T3 baseline comparison'

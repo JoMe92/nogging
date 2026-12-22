@@ -228,7 +228,10 @@ installer's; only the stable shapes are described here.
 4. **Next steps** — a numbered list. After `init`: resolve any gaps, run
    `./scripts/nogg doctor`, commit the scaffold through the
    [install writer](#the-first-install-commit), then start your first plan with `/plan` in Claude
-   Code or `./scripts/nogg worktree plan <planning-id> <description>`. After
+   Code or `./scripts/nogg worktree plan <planning-id> <description>`. When
+   the repository holds `t3.json`, one more step names "Import from t3.json" in the T3
+   project settings (one time) and the by-hand `./scripts/nogg t3 setup` until then; see
+   [Nogging with T3](using-with-t3.md). After
    `update`: review each `.nogging-new` file, then check the installation.
    After `remove`: disable the units, review the shared entries left behind,
    commit. Optional steps, such as enabling the sync timer, are marked

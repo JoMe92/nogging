@@ -747,7 +747,8 @@ def t3_diagnostics(h):
         scripts = config.get("scripts") if isinstance(config, dict) else None
         if isinstance(scripts, list) and any(isinstance(s, dict) and s.get("name") == "Nogging worktree setup"
                                              for s in scripts):
-            notes.append("t3.json: Nogging worktree setup present")
+            notes.append('t3.json: Nogging worktree setup present in the file; T3 runs it only after '
+                         '"Import from t3.json" in the project settings')
         else:
             notes.append("t3.json: Nogging worktree setup missing; run update")
     return notes
