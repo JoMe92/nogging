@@ -4,7 +4,7 @@
 // server.js has checked the Host, the Origin (required on a POST), the JSON content type, the
 // body size and the session before this handler runs. Here the CSRF token is checked first,
 // then the name, then the body; nothing starts on any refusal.
-import { createSecretSource } from '../secret.js';
+import { secretsFor } from '../owner-identity.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
 import { SWEEP_INTERVAL_MS, sweepGrants } from '../grants.js';
 import {
@@ -32,15 +32,9 @@ export const OWNER_ACTIONS = Object.freeze(['session.start', 'session.stop']);
 
 const PREFIX = '/api/v1/actions/';
 const runners = new WeakMap();
-const secretSources = new WeakMap();
 
-/** The secret source of a Console's state directory, made once per server. */
-export function secretsFor(deps) {
-  if (deps.secrets) return deps.secrets;
-  if (typeof deps.stateDir !== 'string' || !deps.stateDir) return null;
-  if (!secretSources.has(deps)) secretSources.set(deps, createSecretSource(deps.stateDir));
-  return secretSources.get(deps);
-}
+// Compatibility for chat-voice and pi-search.
+export { secretsFor };
 
 /** The action runner of one server: `deps.actions` when a test hands one in, else the real one. */
 export function actionsFor(deps) {

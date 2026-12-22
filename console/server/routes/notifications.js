@@ -11,8 +11,7 @@
 //        and the Orchestrator replies this device's last push announced, counts only
 import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { secretsFor } from './actions.js';
-import { identityOf } from './planner.js';
+import { identityOf, secretsFor } from '../owner-identity.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { sourcesOf } from '../tickets-source.js';

@@ -2,14 +2,13 @@
 // Every write is CSRF protected and names the current plan version.
 import { optionalJsonObject } from '../body-doc.js';
 import { CSRF_HEADER, csrfMatches } from '../csrf.js';
-import { secretsFor } from './actions.js';
+import { identityOf, secretsFor } from '../owner-identity.js';
 import { PlannerUnavailable, openPlannerState } from '../planner/store.js';
 import { createOwners } from '../planner/owner.js';
 import { createDrafts } from '../planner/drafts.js';
 import { ArtifactRefused, createPlanArtifacts } from '../planner/artifacts.js';
 import * as conversation from '../planner/conversation-route.js';
 import * as context from '../planner/context-route.js';
-import { identityOf } from './planner.js';
 
 const ROUTE = /^\/api\/v1\/planner\/drafts\/([0-9a-f]{32})\/plan(?:\/(edit|suggest|accept|reject|comment|restore|compare))?$/;
 export const artifactRoute = (pathname) => {

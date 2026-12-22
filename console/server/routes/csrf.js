@@ -2,7 +2,7 @@
 // Decision 4). The token is derived from the session id and the current secret, so it needs no
 // storage and a rotation kills it.
 import { csrfToken } from '../csrf.js';
-import { secretsFor } from './actions.js';
+import { secretsFor } from '../owner-identity.js';
 
 export default {
   name: 'csrf',
