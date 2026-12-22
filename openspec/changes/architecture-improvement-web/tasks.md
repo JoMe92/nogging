@@ -2,7 +2,7 @@
 
 ## 1. The server owns the owner identity
 
-- [ ] TASK-AKB-001 [standard] [security] [~110 loc: moved code, below the range] `owner-gate.js` and the routes take the secret source and owner identity from one server module, not from `routes/actions.js` and `routes/planner.js`; `chat-voice.js` and `pi-search.js` stay unedited (re-exports); design Decision 1. Tests: small (cookies: one, two ports, ambiguous, cut at eight) in new owner-identity.test.js. Check: `owner-identity.test.js`, `owner-gate.test.js`, `chat-send.test.js`, `planner-owner.test.js` in `console/test`.
+- [ ] TASK-AKB-001 [standard] [security] [~110 loc: moved code, below the range] `owner-gate.js` and the routes take the secret source and owner identity from one server module, not from other routes; `chat-voice.js` and `pi-search.js` stay unedited (re-exports); design Decision 1. Tests: small (cookies: one, two ports, ambiguous, cut at eight) in new owner-identity.test.js. Check: `owner-identity.test.js`, `owner-gate.test.js`, `planner-owner.test.js` in `console/test`.
 
 ## 2. One freshness line
 
