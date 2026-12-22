@@ -676,8 +676,9 @@ repair.
 ## recover
 
 **Purpose.** Read-only scan for an interrupted run: Beads left in progress,
-branches ahead of the base branch, worktrees nobody owns. It exits non-zero
-when a decision is needed.
+branches ahead of the base branch, worktrees nobody owns. It lists adopted
+worktrees, and each linked worktree without a record as a NOTE with the
+`worktree adopt` command. It exits non-zero when a decision is needed.
 
 **Common forms.**
 
@@ -1197,10 +1198,32 @@ refuses the fast-lane branch while `ceremony.mode` is `always-full`.
 
 **Used by.** A Lead Agent, before it writes any code.
 
+### worktree adopt
+
+Record a linked worktree that T3 or `git worktree add` created as a planning
+(`--plan`) or implementation (`--bead`, a claimed Bead) worktree, with the origin
+`t3` or `git`, the persona identity and the conventional branch name. It refuses
+the main checkout, another repository, a bare repository and a path that
+already has a record.
+
+```bash
+./scripts/nogg worktree adopt [<path>] --plan <planning-id> <description> [--keep-branch]
+./scripts/nogg worktree adopt [<path>] --bead <bead-id> [--keep-branch]
+```
+
+`--keep-branch` keeps a non-conforming branch and prints the push refspec to
+the conventional name instead of renaming; a branch that already tracks an
+upstream or exists on `origin` is always kept that way.
+
+**Used by.** A planner or Lead working in a T3 thread or a worktree it created
+itself. See [Worktree workflow](worktree-workflow.md#worktrees-created-by-t3-or-plain-git).
+
 ### worktree cleanup
 
 Retire one clean worktree whose branch is integrated into `develop`. It refuses
-a dirty or unintegrated one.
+a dirty or unintegrated one. For an adopted worktree of origin `t3` it retires
+the record and an unused branch and keeps the directory, which T3 removes with
+the thread.
 
 ```bash
 ./scripts/nogg worktree cleanup <record>

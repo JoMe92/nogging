@@ -16,6 +16,10 @@ remote `develop`:
 scripts/nogg worktree plan <planning-id> <description>
 ```
 
+In a T3 thread or a worktree from `git worktree add` (created from `develop`),
+adopt it with `worktree adopt --plan` instead (see
+[Worktrees created by T3 or plain Git](#worktrees-created-by-t3-or-plain-git)).
+
 Change into the printed path, run `plan-begin` (in a plain terminal,
 `plan-begin --owner <label>`; a session or a T3 thread owns the lock without
 it), author and validate OpenSpec,
@@ -65,6 +69,43 @@ itself; without that grant the agent leaves the merge to the user.
 
 After user-directed integration, `worktree cleanup <record.json>` removes only
 the exact clean worktree whose branch is contained in `develop`.
+
+## Worktrees created by T3 or plain Git
+
+A worktree that a T3 thread or `git worktree add` created can serve as a
+planning or implementation worktree once it is adopted:
+
+```bash
+scripts/nogg worktree adopt [<path>] --plan <planning-id> <description>
+scripts/nogg worktree adopt [<path>] --bead <bead-id>     # a Bead you have claimed
+```
+
+`<path>` defaults to the current directory. Adopt records the worktree in the
+main checkout's `.nogging/state/worktrees/`, with the origin `t3` when its path
+lies under `/.t3/worktrees/` and `git` otherwise, and sets the planner or lead
+commit identity, as `worktree plan` or `worktree implement` would. It renames a
+branch that does not follow the convention to `plan/<planning-id>/<description>`
+or the Bead's task branch (`feat/task-<area>-<number>`; a fast-lane Bead takes
+`fix/fast-<bead-id>`, an unmapped one `chore/<bead-id>`). A T3 thread follows
+its worktree after the rename. With `--keep-branch`, or when the branch already
+tracks an upstream or exists on `origin`, the branch stays and adopt prints
+`git push origin HEAD:<conventional>` instead. Adopt refuses the main checkout,
+a worktree of another repository, a bare repository, a path Git does not list
+as a worktree, a detached or protected branch, an existing conventional branch
+and a path that already has a record.
+
+After adoption `plan-begin`, `plan-end`, `task-done` and the pre-commit tick
+check work there as in a worktree Nogging allocated. `recover` lists each
+adopted worktree, and lists a linked worktree without a record as a NOTE with
+its branch and the adopt command.
+
+`worktree cleanup <record>` keeps its refusals for a dirty or unintegrated
+worktree. For the origin `git` it is the normal cleanup. For the origin `t3` it
+retires the record and deletes the branch only when no worktree has it checked
+out; it never removes a directory under `.t3/worktrees/`, because T3 manages it
+and removes it with the thread (T3 0.1.17 does that only through its worktree
+cleanup settings, never on archive alone). When T3 already removed the
+directory, cleanup retires the record once the branch is integrated or gone.
 
 ## Review changes
 
