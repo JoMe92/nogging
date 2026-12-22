@@ -15,7 +15,7 @@
 
 ## 4. The ticket page in three files
 
-- [ ] TASK-AKB-005 [standard] [~205 loc: moved code, no new logic, above the range] The helper, plan and results sections of the ticket page move to `console/web/views/ticket-plan-results.js`; `views/ticket.js` re-exports their names and the page is unchanged; design Decision 5. Tests: none new (moved code; two source-reading tests repointed). Check: `ticket-plan.test.js`, `ticket-results.test.js`, `ticket-view.test.js`, `messages.test.js`, `contract.test.js` in `console/test`.
+- [x] TASK-AKB-005 [standard] [~205 loc: moved code, no new logic, above the range] The helper, plan and results sections of the ticket page move to `console/web/views/ticket-plan-results.js`; `views/ticket.js` re-exports their names and the page is unchanged; design Decision 5. Tests: none new (moved code; two source-reading tests repointed). Check: `ticket-plan.test.js`, `ticket-results.test.js`, `ticket-view.test.js`, `messages.test.js`, `contract.test.js` in `console/test`.
 - [ ] TASK-AKB-006 [standard] [~170 loc: moved code, no new logic] The release section, comments key and review section move to `console/web/views/ticket-release-review.js`; `views/ticket.js` re-exports their names and the page is unchanged; design Decision 5. Tests: none new (moved code; two source-reading tests repointed). Check: `ticket-release.test.js`, `ticket-review.test.js`, `diff-comments.test.js`, `workspace-review.test.js`, `contract.test.js` in `console/test`.
 
 ## 5. The cloud bootstrap hook
