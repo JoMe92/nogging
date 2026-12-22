@@ -21,7 +21,7 @@ positional arguments:
     task-done           tick the closed Bead's mapped tasks.md line (Lead close protocol)
     task-tick-check     pre-commit: allow only the verified task-done checkbox among staged
                         openspec/ changes
-    writer-check        pre-commit: verify the live planning or sync authority behind a
+    writer-check        pre-commit: verify the planning, sync or first-install authority behind a
                         NOGGING_WRITER claim
     task-sizing         print the configured Bead and commit line ranges (task_sizing)
     ceremony            print the ceremony mode in effect and its limits (ceremony)
