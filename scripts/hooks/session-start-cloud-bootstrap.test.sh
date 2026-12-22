@@ -64,7 +64,12 @@ STUB
 cat >"$tmp/bd" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-  version) echo "bd version ${BD_FOUND:-1.2.2} (build)" ;;
+  version)
+    if [[ ${BD_VERSION_FAIL:-} == true ]]; then
+      echo 'probe failed' >&2
+      exit 1
+    fi
+    echo "bd version ${BD_FOUND:-1.2.2} (build)" ;;
   bootstrap) echo bootstrapped ;;
   *) exit 1 ;;
 esac
@@ -97,6 +102,10 @@ DOLT_FOUND=2.3.10 remote
 [[ $(<"$tmp/err") == 'nogging: warning: dolt 2.3.10 installed, the compatibility baseline is 2.3.1' ]]
 [[ $(wc -l < "$tmp/urls") -eq 2 ]]
 echo 'ok   - version drift warns once per mismatched tool and bootstrap continues'
+
+BD_VERSION_FAIL=true remote
+[[ $(<"$tmp/err") == 'nogging: warning: bd unknown installed, the compatibility baseline is 1.2.2' ]]
+echo 'ok   - a failed version probe warns and bootstrap continues'
 
 if [[ $fail -ne 0 ]]; then
   echo "session-start-cloud-bootstrap checks failed" >&2
