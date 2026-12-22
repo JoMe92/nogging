@@ -5,10 +5,20 @@ call instead of the whole CLI (architecture-improvements-8 Decision 1). It impor
 standard library and reads no path at import time: a function that needs the repository root
 takes it from its caller.
 """
-import datetime as dt, json, os, socket, subprocess
+import datetime as dt, json, os, re, socket, subprocess
 from pathlib import Path
 
 SESSION_ACTIVE_STATES = {"starting", "running", "idle"}
+# The planning lock's owner kinds (t3-foundation Decision 1), in plan-begin's resolution order.
+OWNER_KINDS = ("session", "t3-thread", "terminal")
+OWNER_LABEL = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+OWNER_LABEL_MAX = 64
+# A T3 thread id plan-begin records: no control character reaches a refusal, recover or doctor.
+THREAD_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+# The lock timestamp the Pi guard accepts too (extended ISO 8601 with a zone), ASCII digits only.
+LOCK_CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})")
+OWNER_WAYS = ("run it inside a Nogging planning session (NOGG_SESSION_NAME), inside a T3 thread "
+              "(T3CODE_THREAD_ID), or name a terminal owner with --owner <label>")
 
 _CANONICAL_STATE = {}
 def _worktrees_signature(common_dir):
@@ -188,42 +198,183 @@ def planning_session_context(root, require_workdir=False):
         raise RuntimeError("plan-begin must run in its owning session's dedicated planning worktree")
     return context
 
-def openspec_tool_decision(cwd, target, root=None):
-    """Shared early tool signal; the execution OS fence remains authoritative. The protection
-    check resolves the worktrees afresh: a moved worktree is never missed by a cache. `root` is
-    the caller's repository root for the planning-session context; it defaults to `cwd`."""
+INCONSISTENT_SESSION_LOCK = ("the planning lock names no owner it can prove (its owner_kind contradicts its "
+                             "session); run plan-end, then plan-begin")
+
+def owner_label_valid(label):
+    """A terminal owner label: kebab-case, at most 64 characters."""
+    return (isinstance(label, str) and 0 < len(label) <= OWNER_LABEL_MAX
+            and OWNER_LABEL.fullmatch(label) is not None)
+
+def thread_id_valid(value):
+    """A T3 thread id plan-begin accepts: [A-Za-z0-9._:-], 1 to 128 characters."""
+    return isinstance(value, str) and THREAD_ID.fullmatch(value) is not None
+
+def lock_record_malformed(record):
+    """Why a planning lock record is malformed, or None: the pid, host and created_at checks the
+    Pi guard applies to every lock, so both guards refuse the same records."""
+    if not isinstance(record, dict):
+        return "it is not an object"
+    pid = record.get("pid")
+    if type(pid) is not int or pid <= 0:
+        return "it names no valid pid"
+    host = record.get("host")
+    if not isinstance(host, str) or not host.strip():
+        return "it names no host"
+    created = record.get("created_at")
+    if not isinstance(created, str) or LOCK_CREATED_AT.fullmatch(created) is None:
+        return "its created_at is not an extended ISO 8601 time with a zone"
+    return None
+
+def caller_owner(env=None):
+    """Who the caller claims to be, as (kind, id): the Nogging session, else the T3 thread,
+    else the terminal (id None). An environment value is a claim, not proof (Decision 1)."""
+    env = os.environ if env is None else env
+    if env.get("NOGG_SESSION_NAME"):
+        return "session", env["NOGG_SESSION_NAME"]
+    thread = (env.get("T3CODE_THREAD_ID") or "").strip()
+    if thread:
+        return "t3-thread", thread
+    return "terminal", None
+
+def lock_owner(record):
+    """The planning lock's owner as (kind, id), or None for a lock that names no owner (a
+    legacy lock) or names one inconsistently. A lock an older plan-begin took for a session
+    names its session only, and stays a session lock."""
+    if not isinstance(record, dict):
+        return None
+    kind, owner, session = record.get("owner_kind"), record.get("owner_id"), record.get("session_name")
+    if kind is None:
+        return ("session", session) if isinstance(session, str) and session else None
+    if kind == "session":
+        return ("session", session) if isinstance(session, str) and session and owner in (None, session) else None
+    if kind in ("t3-thread", "terminal") and not session and isinstance(owner, str) and owner.strip():
+        return kind, owner
+    return None
+
+def owner_text(owner):
+    """`t3-thread A` / `terminal jonas` / `session S`, or `no owner`."""
+    return f"{owner[0]} {owner[1]}" if owner else "no owner"
+
+def _inside(target, directory):
+    try:
+        scope = Path(directory).resolve()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        return False
+    return target == scope or target.is_relative_to(scope)
+
+def owner_refusal(record, target, env=None):
+    """Why the owner table refuses a caller outside a session for this lock and target, or None.
+    Only a T3-thread or terminal lock admits such a caller, on the lock's host, inside the
+    checkout the lock opened. The caller's role, the sentinel and staleness are checked first."""
+    owner = lock_owner(record)
+    if owner is None:
+        return ("the planning lock names no owner (an older plan-begin took it); "
+                "run plan-end, then plan-begin")
+    checkout = record.get("checkout")
+    where = f" in {checkout}" if isinstance(checkout, str) else ""
+    held = f"the planning lock is held by {owner_text(owner)}{where}"
+    if owner[0] == "session":
+        return f"{held}; only that session writes openspec/"
+    if caller_owner(env) != (owner[0], owner[1] if owner[0] == "t3-thread" else None):
+        return f"{held}; only its owner writes openspec/"
+    if record.get("host") != socket.gethostname():
+        return f"{held} on host {record.get('host')}, not this host"
+    if not isinstance(checkout, str) or not checkout:
+        return f"{held}, but the lock names no checkout; run plan-end, then plan-begin"
+    if not _inside(Path(target), Path(checkout) / "openspec"):
+        return f"{held}; its owner writes only that checkout's openspec/"
+    return None
+
+def caller_owns_lock(record, env=None, label=None, checkout=None):
+    """Whether the caller may end or re-take this T3-thread or terminal lock on this host. A thread
+    is its thread id; a terminal caller also restates the owner's label (`label`) or stands in the
+    checkout the lock opened (`checkout`), so one terminal never ends another's lock by accident."""
+    owner = lock_owner(record)
+    if owner is None or owner[0] == "session" or record.get("host") != socket.gethostname():
+        return False
+    if caller_owner(env) != (owner[0], owner[1] if owner[0] == "t3-thread" else None):
+        return False
+    if owner[0] == "t3-thread":
+        return True
+    return label == owner[1] or (checkout is not None and isinstance(record.get("checkout"), str)
+                                 and _inside(Path(checkout).resolve(), record["checkout"]))
+
+def release_command(record, fresh, env=None, checkout=None):
+    """The plan-end command that applies to the caller (standing in `checkout`) for this lock."""
+    owner = lock_owner(record)
+    if owner is None:
+        return "nogg plan-end, then nogg plan-begin"
+    if owner[0] == "session":
+        if caller_owner(env) == owner:
+            return "nogg plan-end"
+        if fresh:
+            return f"its session runs nogg plan-end (or nogg session stop {owner[1]})"
+        return f"nogg session stop {owner[1]}, or nogg plan-end --force once it has exited"
+    if caller_owns_lock(record, env, checkout=checkout):
+        return "nogg plan-end"
+    if owner[0] == "terminal" and caller_owner(env)[0] == "terminal" and fresh:
+        return f"nogg plan-end in {record.get('checkout')}, or nogg plan-end --owner {owner[1]}"
+    if fresh:
+        return (f"its owner {owner_text(owner)} runs nogg plan-end; anyone else may run "
+                "nogg plan-end --force only once the lock is stale")
+    return "nogg plan-end --force"
+
+def openspec_tool_verdict(cwd, target, root=None):
+    """Shared early tool signal as (protected, allowed, reason); the execution OS fence remains
+    authoritative. The protection check resolves the worktrees afresh: a moved worktree is never
+    missed by a cache. `root` is the caller's repository root for the planning-session context;
+    it defaults to `cwd`. Order: execution role, sentinel, lock freshness, then the owner table."""
     state = _canonical_repository_state(Path(cwd).resolve())
     target = (Path(cwd) / target).resolve()
     protected = any(target == (Path(root) / 'openspec').resolve()
                     or target.is_relative_to((Path(root) / 'openspec').resolve())
                     for root in state['checkout_roots'])
     if not protected:
-        return False, True
+        return False, True, None
     role = os.environ.get('NOGG_SESSION_ROLE')
     if role and role != 'planning':
-        return True, False
+        return True, False, f"a {role} session never writes openspec/"
     if any(path.exists() or path.is_symlink() for path in
            [Path(state['locks_dir']) / 'openspec.readonly', Path(cwd) / '.nogging/locks/openspec.readonly']):
-        return True, False
+        return True, False, "the read-only sentinel closes openspec/ (no planning lock is open)"
     try:
         config = json.loads(Path(state['config_path']).read_text())
         ttl = config.get('planning_lock_ttl_seconds', 7200)
         if type(ttl) not in (int, float) or not 0 < ttl < float('inf'):
-            return True, False
+            return True, False, "the planning lock lifetime is not configured validly"
         record = json.loads((Path(state['locks_dir']) / 'planning.lock').read_text())
+        malformed = lock_record_malformed(record)
+        if malformed:
+            return True, False, f"the planning lock is malformed ({malformed})"
         then = dt.datetime.fromisoformat(record['created_at'].replace('Z', '+00:00'))
         age = (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
         if not 0 <= age < ttl:
-            return True, False
+            return True, False, "the planning lock is stale and confers nothing"
         if record.get('session_name') or os.environ.get('NOGG_SESSION_NAME'):
+            if record.get('session_name') and (lock_owner(record) or ("",))[0] != "session":
+                return True, False, INCONSISTENT_SESSION_LOCK
             context = planning_session_context(cwd if root is None else root)
             own_scope = (Path(state['checkout_root']) / 'openspec').resolve()
-            return True, bool(planning_lock_owned(record, context) and planning_lock_live(record)
-                              and context.get('working_dir') == state['checkout_root']
-                              and (target == own_scope or target.is_relative_to(own_scope)))
-        return True, True
-    except (ValueError, OSError, TypeError, KeyError, RuntimeError):
-        return True, False
+            allowed = bool(planning_lock_owned(record, context) and planning_lock_live(record)
+                           and context.get('working_dir') == state['checkout_root']
+                           and (target == own_scope or target.is_relative_to(own_scope)))
+            if allowed:
+                return True, True, None
+            owner = lock_owner(record)
+            only = "only its owning session writes there" if owner and owner[0] == "session" else \
+                "only its owner writes openspec/"
+            return True, False, f"the planning lock is held by {owner_text(owner)} in {record.get('checkout')}; {only}"
+        reason = owner_refusal(record, target)
+        return True, reason is None, reason
+    except FileNotFoundError:
+        return True, False, "no planning lock is open"
+    except (ValueError, OSError, TypeError, KeyError, RuntimeError) as exc:
+        return True, False, f"the planning ownership cannot be established ({exc})"
+
+def openspec_tool_decision(cwd, target, root=None):
+    """(protected, allowed) of `openspec_tool_verdict`."""
+    return openspec_tool_verdict(cwd, target, root)[:2]
 
 def planning_lock_owned(record, context):
     return bool(context and record.get("session_name") and all(

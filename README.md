@@ -119,13 +119,13 @@ The manual sequence is the same flow, with both ids in kebab-case:
 ```bash
 ./scripts/nogg worktree plan <planning-id> <description>
 cd <printed planning worktree path>
-./scripts/nogg plan-begin
+./scripts/nogg plan-begin --owner <label>   # a plain terminal names its owner; a session or T3 thread needs no --owner
 # Author the OpenSpec change: stable TASK-... IDs in tasks.md, each task a vertical slice tagged [~N loc].
 ./scripts/nogg validate <change-name>
 NOGGING_WRITER=planning git commit -m "docs(openspec): <summary>"  # commit as the planning writer before materialize
 ./scripts/nogg materialize <change-name>
 bd dep add <blocked-id> <blocker-id>   # wire the dependencies explicitly
-./scripts/nogg plan-end   # from the planning worktree, in the owning session
+./scripts/nogg plan-end   # from the planning worktree, as the lock's owner
 cd <main checkout>
 ./scripts/nogg worktree cleanup <record>   # last command, surviving canonical checkout
 # If cleanup refuses: ./scripts/nogg session stop <name>, then

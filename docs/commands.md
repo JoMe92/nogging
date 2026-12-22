@@ -745,15 +745,19 @@ seen them and combines with no other option.
 ## plan-begin
 
 **Purpose.** Take the planning lock, which makes `openspec/` writable for the
-Planning Agent only.
+lock's owner only: the Nogging session, else the T3 thread
+(`T3CODE_THREAD_ID`), else the terminal owner named with `--owner`.
 
 **Common forms.**
 
 ```bash
-./scripts/nogg plan-begin
+./scripts/nogg plan-begin                  # in a planning session or a T3 thread
+./scripts/nogg plan-begin --owner <label>  # in a plain terminal
 ```
 
-**Used by.** The Planning Agent. `--force` is a last resort for a stale lock.
+**Used by.** The Planning Agent. A T3-thread or terminal owner plans in a
+linked worktree; the main checkout is refused. `--force` is a last resort for
+a stale lock and never ends another owner's fresh lock.
 
 **Read more.** [Operating model](operating-model.md) and
 [Worktree workflow](worktree-workflow.md).
@@ -769,7 +773,11 @@ Always run it before the planning worktree is retired.
 ./scripts/nogg plan-end
 ```
 
-**Used by.** The Planning Agent, from the planning worktree.
+**Used by.** The Planning Agent, from the planning worktree. Only the lock's
+owner ends a fresh lock (a terminal owner from the lock's checkout, or
+elsewhere with `--owner <label>`); anyone else may run `plan-end --force` only
+once a T3-thread or terminal lock is stale. `recover` names the owner and the
+release command.
 
 **Read more.** [Operating model](operating-model.md) and
 [Worktree workflow](worktree-workflow.md).

@@ -29,6 +29,9 @@ case "${1:-}" in
 esac
 nogg="$here/nogg"
 repo_root="$(cd "$here/.." && pwd)"
+# A planning lock's owner comes from the caller (t3-foundation Decision 1): these
+# scenarios plan as a terminal owner, never as an inherited T3 thread.
+unset T3CODE_THREAD_ID
 work=$(mktemp -d)
 trap 'rm -f "$out"; rm -rf "$work"' EXIT
 out=$(mktemp)
@@ -774,7 +777,8 @@ before="$(cat "$sentinel")"
 [[ "$(cat "$sentinel")" == "$before" ]] \
   && echo "ok   - twb-bootstrap: a second doctor run does not rewrite the sentinel" \
   || { echo "FAIL - twb-bootstrap: doctor rewrote an existing sentinel"; fail=1; }
-if ! "$nogg" plan-begin >"$out" 2>&1; then
+git -C "$root" worktree add -q --detach "$root-plan"
+if ! NOGGING_ROOT="$root-plan" "$nogg" plan-begin --owner twb >"$out" 2>&1; then
   echo "FAIL - twb-bootstrap: plan-begin setup failed"
   cat "$out"
   fail=1
@@ -786,7 +790,7 @@ else
   [[ ! -e "$sentinel" ]] \
     && echo "ok   - twb-bootstrap: doctor does not re-close the boundary while planning is active" \
     || { echo "FAIL - twb-bootstrap: doctor recreated the sentinel during a planning session"; fail=1; }
-  "$nogg" plan-end >/dev/null 2>&1
+  NOGGING_ROOT="$root-plan" "$nogg" plan-end >/dev/null 2>&1
   [[ -f "$sentinel" ]] \
     && echo "ok   - twb-bootstrap: plan-end closes the boundary again" \
     || { echo "FAIL - twb-bootstrap: plan-end did not write the sentinel"; fail=1; }
@@ -865,9 +869,9 @@ root="$work/twb-guard"; make_root "$root"
 export NOGGING_ROOT="$root"
 export BD_FIXTURE="$work/twb-guard-beads.json"; printf '[]\n' >"$BD_FIXTURE"
 mkdir -p "$root/.nogging/locks"
-run_guard() { # run_guard <file_path> ; sets $grc
+run_guard() { # run_guard <file_path> [<checkout>] ; sets $grc
   printf '{"tool_input":{"file_path":"%s"}}' "$1" \
-    | CLAUDE_PROJECT_DIR="$root" "$guard" >"$work/twb-guard.err" 2>&1
+    | CLAUDE_PROJECT_DIR="${2:-$root}" "$guard" >"$work/twb-guard.err" 2>&1
   grc=$?
 }
 
@@ -887,17 +891,21 @@ run_guard "scripts/whatever.sh" || true; [[ "$grc" -eq 0 ]] \
   && echo "ok   - twb-guard: a write outside openspec/ is never touched" \
   || { echo "FAIL - twb-guard: guard blocked a non-openspec write (rc=$grc)"; fail=1; }
 
-if ! "$nogg" plan-begin >"$out" 2>&1; then
+git -C "$root" worktree add -q --detach "$root-plan"
+if ! NOGGING_ROOT="$root-plan" "$nogg" plan-begin --owner twb >"$out" 2>&1; then
   echo "FAIL - twb-guard: plan-begin setup failed"
   cat "$out"
   fail=1
 else
-  run_guard "openspec/changes/demo/spec.md" || true; [[ "$grc" -eq 0 ]] \
+  run_guard "openspec/changes/demo/spec.md" "$root-plan" || true; [[ "$grc" -eq 0 ]] \
     && echo "ok   - twb-guard: guard allows an openspec/ write during a fresh planning session" \
     || { echo "FAIL - twb-guard: guard blocked during planning (rc=$grc)"; cat "$work/twb-guard.err"; fail=1; }
-
-  "$nogg" plan-end >/dev/null 2>&1              # boundary closed again
   run_guard "openspec/changes/demo/spec.md" || true; [[ "$grc" -eq 2 ]] \
+    && echo "ok   - twb-guard: the owner writes only the checkout its lock opened" \
+    || { echo "FAIL - twb-guard: guard allowed the main checkout under a linked worktree's lock (rc=$grc)"; fail=1; }
+
+  NOGGING_ROOT="$root-plan" "$nogg" plan-end >/dev/null 2>&1   # boundary closed again
+  run_guard "openspec/changes/demo/spec.md" "$root-plan" || true; [[ "$grc" -eq 2 ]] \
     && echo "ok   - twb-guard: plan-end re-closes the boundary for the guard" \
     || { echo "FAIL - twb-guard: guard still allowed after plan-end (rc=$grc)"; fail=1; }
 fi

@@ -35,7 +35,8 @@ by lane as *Ceremony lanes* below says, before anything else.
    the shared checkout or reuse another agent's worktree.
 
 2. **Acquire the planning lock.** From that planning worktree, run
-   `scripts/nogg plan-begin`. This
+   `scripts/nogg plan-begin` (outside a Nogging session and a T3 thread, name
+   yourself the terminal owner: `scripts/nogg plan-begin --owner <label>`). This
    opens the OpenSpec write boundary for this session (it removes the
    `.nogging/locks/openspec.readonly` sentinel and takes
    `.nogging/locks/planning.lock`). Under Pi the boundary is enforced by the

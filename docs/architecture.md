@@ -510,7 +510,7 @@ to an execution agent of any tool. Three parts:
   the Claude guard, its imports included, blocks with the boundary message.
 
 `scripts/nogg doctor` reports the boundary: `openspec write boundary: OPEN
-(planning session active, lock age Ns)` / `LOCKED` / `LOCKED (stale planning
+(planning lock held, lock age Ns; owner …)` / `LOCKED` / `LOCKED (stale planning
 lock present — run plan-end --force)`.
 
 **2. `pre-commit` (result invariant, Git).**

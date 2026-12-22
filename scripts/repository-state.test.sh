@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix="nogg shared state ") as directory:
             pass
         else:
             raise AssertionError("unsupported layout accepted")
-    env = os.environ.copy()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("T3CODE_")}
     env["NOGGING_ROOT"] = str(linked)
     nogg = str(source / "scripts/nogg")
     probe = ('from importlib.machinery import SourceFileLoader; import sys; '
@@ -67,12 +67,12 @@ with tempfile.TemporaryDirectory(prefix="nogg shared state ") as directory:
              'assert str(m.LOCKS)==sys.argv[2]+"/.nogging/locks"; '
              'assert str(m.planning_locks())==sys.argv[3]+"/.nogging/locks"')
     subprocess.run([sys.executable, "-c", probe, nogg, str(linked), str(main)], env=env, check=True)
-    subprocess.run([nogg, "plan-begin"], env=env, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([nogg, "plan-begin", "--owner", "fixture"], env=env, stdout=subprocess.DEVNULL, check=True)
     assert (main / ".nogging/locks/planning.lock").is_file()
     assert not (linked / ".nogging/locks").exists()
     second = env.copy()
     second["NOGGING_ROOT"] = str(main)
-    collision = subprocess.run([nogg, "plan-begin"], env=second, capture_output=True)
+    collision = subprocess.run([nogg, "plan-begin", "--owner", "fixture"], env=second, capture_output=True)
     assert collision.returncode != 0
     subprocess.run([nogg, "discoveries", "--ack", "SPEC-shared"], env=env,
                    stdout=subprocess.DEVNULL, check=True)

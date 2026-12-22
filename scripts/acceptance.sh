@@ -9,10 +9,12 @@
 #                                     round-trip and its idempotency)
 #
 # It creates a throwaway git repo, installs Nogging from this checkout
-# (node bin/cli.js init), opens a planning session, drops in the canned example
-# change (scripts/fixtures/acceptance/), validates, materializes, ends the
-# planning session, then on a change branch simulates the closure of the first
-# task's Bead, syncs twice, runs doctor/audit, and tears the repo down.
+# (node bin/cli.js init), opens a planning session in a linked planning worktree
+# as a named terminal owner, drops in the canned example change
+# (scripts/fixtures/acceptance/), commits it as the planning writer, validates,
+# materializes, ends the planning session and integrates the planning branch,
+# then on a change branch simulates the closure of the first task's Bead, syncs
+# twice, runs doctor/audit, and tears the repo down.
 #
 # Covered [M] runbook steps: 1 2 3 5 7 8 9 11 12 13 15 16.
 # The [A] steps (4 real-npx install, 6 authoring, 10 delegation, 14 discovery
@@ -22,6 +24,9 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/test-env.sh"
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# The run plans as a plain terminal: an inherited T3 thread id would make the
+# thread, not the terminal owner, the planning lock's owner.
+unset -v T3CODE_THREAD_ID
 
 mechanical=0
 case "${1:-}" in
@@ -147,33 +152,57 @@ fi
 # 5 [M] — open a planning session   (step 4 [A]: real npx install)
 # ===========================================================================
 step "[M] step 5: open a planning session"
-if ( cd "$target" && "$sf" plan-begin ) >"$work/plan-begin.out" 2>&1; then
+# Outside a Nogging session and a T3 thread the planner names itself the
+# terminal owner and plans in a linked worktree; the main checkout is refused.
+# Commit the install first (bookkeeping, so the boundary hooks are bypassed for
+# this one commit): a linked worktree needs a commit to branch from.
+git -C "$target" -c core.hooksPath=/dev/null add -A
+git -C "$target" -c core.hooksPath=/dev/null commit -q -m "chore: install Nogging"
+if ( cd "$target" && "$sf" plan-begin --owner acceptance ) >"$work/plan-begin-main.out" 2>&1; then
+  die "step 5: plan-begin in the main checkout was not refused"
+else
+  grep -q "refused in the main checkout" "$work/plan-begin-main.out" \
+    || die "step 5: the main-checkout refusal does not name the main checkout"
+fi
+plan="$work/plan"
+plan_branch="plan/acceptance/example"
+git -C "$target" worktree add -q -b "$plan_branch" "$plan"
+psf="$plan/scripts/nogg"
+if ( cd "$plan" && "$psf" plan-begin --owner acceptance ) >"$work/plan-begin.out" 2>&1; then
   grep -q "planning session lock acquired" "$work/plan-begin.out" \
     || die "step 5: plan-begin did not report the lock acquired"
+  grep -q '"owner_kind": "terminal"' "$target/.nogging/locks/planning.lock" \
+    || die "step 5: the planning lock does not name its terminal owner"
 else
   die "step 5: plan-begin exited non-zero"
+  cat "$work/plan-begin.out"
 fi
 
 # ===========================================================================
 # 7 [M] — drop in the canned example change  (step 6 [A]: authoring)
 # ===========================================================================
 step "[M] step 7: drop in the canned example change"
-mkdir -p "$target/openspec/changes"
-cp -R "$root/scripts/fixtures/acceptance" "$target/openspec/changes/acceptance-example"
+mkdir -p "$plan/openspec/changes"
+cp -R "$root/scripts/fixtures/acceptance" "$plan/openspec/changes/acceptance-example"
 for f in proposal.md design.md tasks.md specs/acceptance-example/spec.md; do
-  [[ -f "$target/openspec/changes/acceptance-example/$f" ]] || die "step 7: fixture missing $f"
+  [[ -f "$plan/openspec/changes/acceptance-example/$f" ]] || die "step 7: fixture missing $f"
 done
-# Commit the install + fixture so the tree is clean before sync. Bookkeeping
-# only, so the Nogging boundary hooks are bypassed for this one commit.
-git -C "$target" -c core.hooksPath=/dev/null add -A
-git -C "$target" -c core.hooksPath=/dev/null commit -q -m "chore: install Nogging and the acceptance fixture"
-note "fixture at openspec/changes/acceptance-example/"
+# Commit the fixture as the planning writer, through the boundary hooks: the
+# terminal owner's commit from the checkout its lock opened is admitted.
+git -C "$plan" add -- openspec/changes/acceptance-example
+if NOGGING_WRITER=planning git -C "$plan" commit -q -m "docs(openspec): add the acceptance example change" \
+    >"$work/plan-commit.out" 2>&1; then
+  note "fixture at openspec/changes/acceptance-example/, committed as the planning writer"
+else
+  die "step 7: the planning writer's commit was refused"
+  cat "$work/plan-commit.out"
+fi
 
 # ===========================================================================
 # 8 [M] — validate the change
 # ===========================================================================
 step "[M] step 8: validate the change"
-if ( cd "$target" && "$sf" validate ) >"$work/validate.out" 2>&1; then
+if ( cd "$plan" && "$psf" validate ) >"$work/validate.out" 2>&1; then
   grep -q '^FAIL' "$work/validate.out" && { die "step 8: validate reported FAIL lines"; cat "$work/validate.out"; } || true
 else
   die "step 8: validate exited non-zero"
@@ -184,7 +213,7 @@ fi
 # 9 [M] — materialize the example's Beads
 # ===========================================================================
 step "[M] step 9: materialize the example's Beads"
-if ( cd "$target" && "$sf" materialize acceptance-example ) >"$work/materialize.out" 2>&1; then
+if ( cd "$plan" && "$psf" materialize acceptance-example ) >"$work/materialize.out" 2>&1; then
   note "$(grep -c 'materialized ' "$work/materialize.out" || true) task(s) materialized"
 else
   die "step 9: materialize exited non-zero"
@@ -208,12 +237,17 @@ fi
 # execution / sync round-trip — matching the operating model, where execution
 # and the timer-driven sync run only after `plan-end`.
 step "[M] step 11: close the planning session"
-if ( cd "$target" && "$sf" plan-end ) >"$work/plan-end.out" 2>&1; then
+if ( cd "$plan" && "$psf" plan-end ) >"$work/plan-end.out" 2>&1; then
   grep -q "planning session lock released" "$work/plan-end.out" \
     || die "step 11: plan-end did not report the lock released"
 else
   die "step 11: plan-end exited non-zero"
+  cat "$work/plan-end.out"
 fi
+# Integrate the planning branch and retire its worktree (plan-end comes first).
+git -C "$target" merge -q --ff-only "$plan_branch" || die "step 11: the planning branch does not fast-forward"
+git -C "$target" worktree remove "$plan" || die "step 11: the planning worktree could not be retired"
+git -C "$target" branch -q -d "$plan_branch" || die "step 11: the integrated planning branch could not be deleted"
 
 # ===========================================================================
 # 12 [M] — simulate the closure and run the mechanical sync  (step 10 [A])

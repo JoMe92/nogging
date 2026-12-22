@@ -594,15 +594,19 @@ uses since Pi has no execpolicy-style file. `nogging-guard.ts`:
   `git push --force`/`-f`/`--force-with-lease`, `git reset --hard`,
   `git clean -f*`, `git filter-branch`;
 - denies a write or edit (`toolName === "write"`/`"edit"`) under `openspec/`
-  unless the role is exactly `planning`, the main checkout has a fresh valid
-  planning lock, and neither canonical nor legacy local closed sentinel exists.
+  unless the role is `planning` or unset, the main checkout has a fresh valid
+  planning lock whose owner is the caller (the owner table in
+  [Security model](security-model.md#the-planning-locks-owner): the session,
+  the T3 thread, or the terminal), and neither canonical nor legacy local
+  closed sentinel exists.
   Missing, malformed, unreadable or unsupported state denies authorization.
   The canonical config supplies `planning_lock_ttl_seconds` (default 7200).
   Execution roles stay read-only even while another planning session is open.
   Paths are normalized from the checkout root, including nested cwd, `..`,
-  absolute paths and existing symlinks. Standalone Pi defaults to execution;
-  an explicitly authorized manual planning process needs
-  `NOGG_SESSION_ROLE=planning` in addition to `plan-begin`;
+  absolute paths and existing symlinks. A Pi outside a session is a T3 thread
+  when T3 set `T3CODE_THREAD_ID`, else a terminal caller: it writes only under
+  the lock its own `plan-begin` (`--owner <label>` in a terminal) took, inside
+  that lock's checkout;
 - denies a write or edit into a Pi inbox (`*.pi-inbox`) or the session state
   (`.nogging/state/sessions/`, or the directory beside this session's own
   inbox), resolved through links, and a shell command that names an inbox or
@@ -930,8 +934,8 @@ The per-runtime notes that `AGENTS.md` points here for.
   `openspec/` writes are blocked by the project-local guard extension
   (`.pi/extensions/nogging-guard.ts`), which intercepts the `tool_call`
   event and rejects a write/edit under `openspec/` unless the
-  `.nogging/locks/openspec.readonly` sentinel is absent (a planning session
-  is active); `plan-begin` / `plan-end` toggle it. The same extension
+  `.nogging/locks/openspec.readonly` sentinel is absent and the fresh planning
+  lock names the caller as its owner; `plan-begin` / `plan-end` toggle it. The same extension
   enforces the Nogging command floor on the shell tool. A second extension,
   `.pi/extensions/nogging-lifecycle.ts`, loaded beside it in every supervised
   session, reports `agent_start`, `agent_settled`, prompts and shutdown through

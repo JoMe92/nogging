@@ -14,7 +14,8 @@ import datetime as dt, hashlib, json, os, socket, subprocess, sys
 from pathlib import Path
 
 import writer_authority
-from openspec_guard import (canonical_repository_state, planning_lock_live, planning_lock_owned,
+from openspec_guard import (INCONSISTENT_SESSION_LOCK, canonical_repository_state, lock_owner,
+                            lock_record_malformed, owner_refusal, planning_lock_live, planning_lock_owned,
                             planning_session_context, process_start)
 from plan_records import mapping
 from task_tick import (TASK_TICK_GIT, TaskTickRefusal, _TASK_TICK_HOOK_INDEX, _git_out, _now,
@@ -128,12 +129,17 @@ def _planning_writer_refusal(root):
         return "cannot read the planning lock; preserve and repair it"
     if not isinstance(record, dict):
         return "cannot read the planning lock; preserve and repair it"
+    malformed = lock_record_malformed(record)
+    if malformed:
+        return f"holds a malformed planning lock ({malformed}); preserve and repair it"
     if not _lock_age(record, config.get("planning_lock_ttl_seconds", 7200) if isinstance(config, dict) else None):
         return "holds only a stale planning lock (run plan-end, then plan-begin)"
     recorded = record.get("checkout")
     if recorded is not None and Path(str(recorded)).resolve() != checkout:
         return f"is in {checkout}, but the planning lock opened {recorded}"
     if record.get("session_name") or os.environ.get("NOGG_SESSION_NAME"):
+        if record.get("session_name") and (lock_owner(record) or ("",))[0] != "session":
+            return f"is refused: {INCONSISTENT_SESSION_LOCK}"
         try:
             context = planning_session_context(root)
         except RuntimeError as exc:
@@ -149,7 +155,9 @@ def _planning_writer_refusal(root):
         return "cannot prove a planning lock taken on another host"
     if recorded is None:
         return "holds a planning lock that names no checkout (an older plan-begin took it: run plan-end, then plan-begin here)"
-    return None
+    # The owner table (t3-foundation Decision 1): a T3-thread or terminal lock admits its owner only.
+    reason = owner_refusal(record, checkout / "openspec")
+    return f"is not the planning lock's owner here: {reason}" if reason else None
 
 
 def _closed_mappings(root, cfg):

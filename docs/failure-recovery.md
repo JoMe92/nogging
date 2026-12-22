@@ -564,8 +564,9 @@ host-side broker predates checkout-aware requests:
   session does not own; for `sync` no running `nogg sync` of this checkout
   recorded the staged evidence, or more than that evidence is staged.
 - **Recovery:** nothing was committed and the index is untouched. A planner
-  commits from the checkout where it ran `plan-begin`, inside its own planning
-  session; for `holds a planning lock that names no checkout` (a lock from
+  commits from the checkout where it ran `plan-begin`, as the lock's owner
+  (its session, its T3 thread, or the terminal that named itself with
+  `--owner`); for `holds a planning lock that names no checkout` (a lock from
   before this check) run `plan-end`, then `plan-begin` in the planning
   worktree. For a sync refusal, unstage what sync did not generate
   (`git restore --staged <path>`) and let the next sync run commit; never make

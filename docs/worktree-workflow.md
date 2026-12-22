@@ -16,11 +16,13 @@ remote `develop`:
 scripts/nogg worktree plan <planning-id> <description>
 ```
 
-Change into the printed path, run `plan-begin`, author and validate OpenSpec,
+Change into the printed path, run `plan-begin` (in a plain terminal,
+`plan-begin --owner <label>`; a session or a T3 thread owns the lock without
+it), author and validate OpenSpec,
 commit as the `planning` writer, materialize the Beads and wire their
 dependencies explicitly. Fast-forward the planning branch into `develop` and
 push `develop` before starting implementation. `plan-end` always precedes
-worktree retirement: run it from the planning worktree in the owning session,
+worktree retirement: run it from the planning worktree as the lock's owner,
 then, as the very last command, retire the worktree with `worktree cleanup`
 from the surviving canonical checkout. Cleanup accepts only a clean,
 integrated worktree:

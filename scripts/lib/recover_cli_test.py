@@ -160,6 +160,29 @@ class RecoverTest(unittest.TestCase):
             'missing', 'dirty', 'crashed session',
         ])
 
+    def test_recover_names_the_planning_lock_owner(self):
+        import datetime, socket
+        root = self.scan_fixture()
+        record = {'pid': os.getpid(), 'host': socket.gethostname(), 'owner_kind': 't3-thread', 'owner_id': 'A',
+                  'checkout': '/work/w', 'created_at': datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        (root / 'planning.lock').write_text(json.dumps(record))
+        with patch.dict(os.environ, T3CODE_THREAD_ID='B'):
+            sections, attention = self.cli.recover_scan()
+        lines = dict(sections)['Locks']
+        self.assertIn('planning.lock owner: t3-thread A, checkout /work/w; release: its owner t3-thread A runs '
+                      'nogg plan-end; anyone else may run nogg plan-end --force only once the lock is stale', lines)
+        self.assertEqual(attention, [])
+        with patch.dict(os.environ, T3CODE_THREAD_ID='A'):
+            sections, _ = self.cli.recover_scan()
+        self.assertIn('planning.lock owner: t3-thread A, checkout /work/w; release: nogg plan-end',
+                      dict(sections)['Locks'])
+        del record['owner_kind'], record['owner_id']
+        (root / 'planning.lock').write_text(json.dumps(record))
+        sections, attention = self.cli.recover_scan()
+        self.assertIn('planning.lock owner: none -, checkout /work/w; release: nogg plan-end, then nogg plan-begin',
+                      dict(sections)['Locks'])
+        self.assertIn('planning.lock names no owner (run plan-end, then plan-begin)', attention)
+
     def test_missing_module_named(self):
         original = self.cli._lib_import
 

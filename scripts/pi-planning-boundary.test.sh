@@ -20,6 +20,7 @@ const { openspecBoundaryOpen } = mod;
 const scratch = mkdtempSync(join(tmpdir(), "nogg Pi boundary "));
 const main = join(scratch, "main checkout"), linked = join(scratch, "linked checkout");
 const previousRole = process.env.NOGG_SESSION_ROLE;
+delete process.env.T3CODE_THREAD_ID;
 try {
   execFileSync("git", ["init", "-q", main]);
   mkdirSync(join(main, ".nogging"));
@@ -31,15 +32,23 @@ try {
   const locks = join(main, ".nogging/locks");
   mkdirSync(locks);
   const lockPath = join(locks, "planning.lock"), sentinel = join(locks, "openspec.readonly");
-  const fresh = () => ({ pid: process.pid, host: "fixture", created_at: new Date().toISOString() });
+  // A terminal owner's lock (t3-foundation Decision 1): a lock without an owner admits nobody.
+  const fresh = () => ({ pid: process.pid, host: hostname(), created_at: new Date().toISOString(),
+    owner_kind: "terminal", owner_id: "fixture", checkout: linked });
   const put = (record) => writeFileSync(lockPath, JSON.stringify(record));
   assert.equal(openspecBoundaryOpen(scratch, "planning"), false);
   assert.equal(openspecBoundaryOpen(linked, "planning"), false);
   put(fresh());
   assert.equal(openspecBoundaryOpen(linked, "planning"), true);
-  assert.equal(openspecBoundaryOpen(main, "planning"), true);
+  assert.equal(openspecBoundaryOpen(main, "planning"), false, "the owner writes only the checkout its lock opened");
+  put({ pid: process.pid, host: hostname(), created_at: new Date().toISOString(), checkout: linked });
+  assert.equal(openspecBoundaryOpen(linked, "planning"), false, "a lock without an owner admits nobody");
+  put(fresh());
   delete process.env.NOGG_SESSION_ROLE;
-  assert.equal(openspecBoundaryOpen(linked), false);
+  assert.equal(openspecBoundaryOpen(linked), true, "a terminal caller outside a session reaches the owner table");
+  process.env.T3CODE_THREAD_ID = "thread-a";
+  assert.equal(openspecBoundaryOpen(linked), false, "a terminal lock refuses a T3 thread");
+  delete process.env.T3CODE_THREAD_ID;
   for (const role of ["lead", "planner"]) {
     assert.equal(openspecBoundaryOpen(linked, role), false, role);
   }
@@ -122,7 +131,7 @@ try {
   const sessionName = "owned-planner", sessionPath = join(sessions, sessionName + ".json");
   const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
   const birth = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19];
-  const owned = { ...fresh(), host: hostname(), session_name: sessionName,
+  const owned = { ...fresh(), host: hostname(), owner_kind: "session", owner_id: sessionName, session_name: sessionName,
     session_root: main, pid_start: birth, working_dir: linked };
   const session = { name: sessionName, role: "planning", host: hostname(), state: "running",
     working_dir: linked, session_pid: process.pid, session_pid_start: birth };

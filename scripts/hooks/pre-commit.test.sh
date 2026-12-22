@@ -18,7 +18,7 @@ import tempfile
 
 source = Path(sys.argv[1])
 base_env = {k: v for k, v in os.environ.items()
-            if not k.startswith(("NOGG_", "HERDR_", "GIT_")) and k not in ("TMUX", "NOGGING_ROOT", "NOGGING_WRITER")}
+            if not k.startswith(("NOGG_", "HERDR_", "GIT_", "T3CODE_")) and k not in ("TMUX", "NOGGING_ROOT", "NOGGING_WRITER")}
 base_env.update({"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
                  "GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
                  "NOGG_SESSION_AGENT": "pi", "NOGG_SESSION_ROLE": "lead"})
@@ -160,7 +160,7 @@ for hooks in (False, True):
             planning_path = "openspec/changes/fix/planning.md"
             (checkout / planning_path).write_text("planned\n")
             git(checkout, "add", "--", planning_path)
-            opened = nogg(checkout, "plan-begin", env={"NOGG_SESSION_ROLE": ""})
+            opened = nogg(checkout, "plan-begin", "--owner", "fixture", env={"NOGG_SESSION_ROLE": ""})
             ok(opened.returncode == 0, f"{label}: fixture opens a planning boundary", opened.stderr)
             planning = git(checkout, "commit", "-qm", "docs(openspec): planning writer [SPEC-one]",
                            env={**base_env, "NOGGING_WRITER": "planning", "NOGG_SESSION_ROLE": ""}, check=False)
