@@ -206,6 +206,46 @@ sed -i 's|Check: scripts/test\. Branch|Check: scripts/session-dispatch.test.sh. 
   && ok "materialize creates every Bead once the Check: names suites" \
   || { bad "materialize still refused after the fix"; cat "$out"; }
 
+# --- 5. a wrapped task summary becomes the whole Bead title ----------------
+# t3-remove-console `beads-sync`: the indented lines that continue the summary join with
+# single spaces; tasks.md stays unchanged; a second run (the Bead exists) creates nothing.
+mkdir -p "$root/openspec/changes/wrap"
+cat >"$root/openspec/changes/wrap/tasks.md" <<'MD'
+# Tasks
+
+- [ ] TASK-WRP-001 [standard] [~40 loc] Add the
+  greeting command to the CLI.
+  Follow the `greeting` requirement.
+  Tests: small (a). Check: scripts/session-dispatch.test.sh.
+- [ ] TASK-WRP-002 [standard] One line only.
+  Follow the `other` requirement.
+  Tests: small (b). Check: scripts/session-dispatch.test.sh.
+MD
+before=$(cksum <"$root/openspec/changes/wrap/tasks.md")
+echo '[]' >"$BD_FIXTURE"
+: >"$BD_CREATE_LOG"
+"$nogg" materialize wrap >"$out" 2>&1 || { bad "materialize wrap errored"; cat "$out"; }
+grep -qF -- '--title TASK-WRP-001: [standard] [~40 loc] Add the greeting command to the CLI. --type' "$BD_CREATE_LOG" \
+  && ok "a summary wrapped over two lines gives the joined Bead title" \
+  || bad "wrapped title not joined: $(cat "$BD_CREATE_LOG")"
+grep -qF -- '--title TASK-WRP-002: [standard] One line only. --type' "$BD_CREATE_LOG" \
+  && ok "a one-line summary keeps its title" || bad "one-line title changed: $(cat "$BD_CREATE_LOG")"
+[[ "$(cksum <"$root/openspec/changes/wrap/tasks.md")" == "$before" ]] \
+  && ok "materialize leaves tasks.md unchanged" || bad "materialize changed tasks.md"
+cat >"$BD_FIXTURE" <<'JSON'
+[
+  {"id": "SPEC-w1", "status": "open", "title": "TASK-WRP-001: [standard] [~40 loc] Add the",
+   "labels": ["openspec:change:wrap", "openspec:task:TASK-WRP-001"]},
+  {"id": "SPEC-w2", "status": "open", "title": "TASK-WRP-002: [standard] One line only.",
+   "labels": ["openspec:change:wrap", "openspec:task:TASK-WRP-002"]}
+]
+JSON
+: >"$BD_CREATE_LOG"
+"$nogg" materialize wrap >"$out" 2>&1 || { bad "second materialize wrap errored"; cat "$out"; }
+[[ ! -s "$BD_CREATE_LOG" ]] \
+  && ok "a second run changes nothing: an existing Bead keeps its title" \
+  || bad "second run created Beads: $(cat "$BD_CREATE_LOG")"
+
 unset NOGGING_ROOT BD_FIXTURE BD_CREATE_LOG
 
 if [[ $fail -ne 0 ]]; then echo "materialize label-contract checks failed" >&2; exit 1; fi

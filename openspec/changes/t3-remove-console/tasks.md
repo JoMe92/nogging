@@ -14,7 +14,7 @@ host, and no test calls `tailscale`: use a temporary `HOME` and `XDG_CONFIG_HOME
 
 These three come from the discoveries on SPEC-loutv and run in parallel; their files do not overlap.
 
-- [ ] TASK-T3R-001 [standard] [~40 loc: bug fix, below the range on purpose] `nogg materialize` gives a task whose summary wraps over several lines the whole summary as its Bead title, and a one-line summary keeps today's title.
+- [x] TASK-T3R-001 [standard] [~40 loc: bug fix, below the range on purpose] `nogg materialize` gives a task whose summary wraps over several lines the whole summary as its Bead title, and a one-line summary keeps today's title.
   Follow the `beads-sync` requirement "A wrapped task summary becomes the whole Bead title". Join the indented lines that continue the task line until the summary's sentence ends, a blank line, a `Tests:` or `Check:` line or the next task; leave `tasks.md` and every already materialized Bead unchanged.
   Tests: small (title from a wrapped summary, a one-line summary followed by `Follow`, a summary that ends before `Tests:`), medium (temporary repository with a stub tracker: `materialize` of a change with a wrapped task creates the Bead with the joined title, and a second run changes nothing). Check: scripts/nogg-materialize.test.sh.
 

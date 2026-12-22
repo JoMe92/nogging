@@ -13,6 +13,32 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TASK_RE = re.compile(r"^- \[[ x]\] (TASK-[A-Z0-9-]+)\s+(.+)$", re.M)
+_FIELD_START_RE = re.compile(r"(Tests|Check):")
+
+
+def task_rows(text):
+    """`(task, title)` for every task row of a `tasks.md` text.
+
+    A summary that wraps continues on the indented lines after the task line; they join
+    with single spaces until the sentence ends (`.`, `!` or `?` at a line end), a blank
+    line, a `Tests:` or `Check:` field or the next task. A one-line summary is unchanged,
+    and the text itself is only read.
+    """
+    lines = text.split("\n")
+    rows = []
+    for at, line in enumerate(lines):
+        match = TASK_RE.match(line)
+        if not match: continue
+        task, title = match.group(1), match.group(2).rstrip()
+        parts = [title]
+        for nxt in lines[at + 1:]:
+            if parts[-1].endswith((".", "!", "?")): break
+            if not nxt.strip() or not nxt[0].isspace() or _FIELD_START_RE.match(nxt.lstrip()): break
+            parts.append(nxt.strip())
+        rows.append((task, " ".join(parts)))
+    return rows
+
+
 # `openspec archive <name>` moves a completed change to
 # `openspec/changes/archive/YYYY-MM-DD-<name>/`. This strips that date prefix
 # back to the original change name so an archived task still matches the
@@ -30,7 +56,7 @@ def task_map(root, include_archived=False):
     for change in changes(root):
         file = change / "tasks.md"
         if not file.exists(): continue
-        for task, title in TASK_RE.findall(file.read_text()):
+        for task, title in task_rows(file.read_text()):
             if task in found: duplicates.append(task)
             found[task] = {"change": change.name, "file": file, "title": title}
     if include_archived:
@@ -40,7 +66,7 @@ def task_map(root, include_archived=False):
                 file = change / "tasks.md"
                 if not file.exists(): continue
                 name = ARCHIVE_DATE_PREFIX_RE.sub("", change.name)
-                for task, title in TASK_RE.findall(file.read_text()):
+                for task, title in task_rows(file.read_text()):
                     # A live task with the same ID always wins; an archived
                     # same-ID pair is normal after archiving and is not a
                     # duplicate, so it never touches `duplicates`.
