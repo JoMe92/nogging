@@ -52,4 +52,26 @@ grep -q 'OpenSpec rebase conflict; aborted and restored' "$scratch/spec.out"
 [[ "$(git -C "$spec_tree" rev-parse HEAD)" == "$tip" ]]
 [[ -z "$(git -C "$spec_tree" status --porcelain)" ]]
 [[ ! -e "$root/.nogging/state/rebase/spec-case.json" ]]
+# Git can finish replay while an untracked file fails Nogging's clean-tree check.
+tree="$scratch/verify-lead"
+journal="$root/.nogging/state/rebase/verify-case.json"
+git -C "$root" worktree add -q -b fix/verify "$tree" origin/develop
+printf '{"path":"%s","branch":"fix/verify","kind":"implementation","state":"allocated"}\n' "$tree" >"$root/.nogging/state/worktrees/verify-case.json"
+printf 'local edit\n' >"$tree/code.txt"
+git -C "$tree" commit -qm 'fix: local edit [SPEC-demo]' -- code.txt
+tip=$(git -C "$tree" rev-parse HEAD)
+printf 'remote edit\n' >"$root/code.txt"
+git -C "$root" commit -qm 'fix: remote edit [SPEC-demo]' -- code.txt
+git -C "$root" push -q origin develop
+if run_rebase >"$scratch/verify.out" 2>&1; then echo 'expected conflict' >&2; exit 1; fi
+grep -q 'code rebase conflict paused' "$scratch/verify.out"
+printf 'resolved\n' >"$tree/code.txt"
+git -C "$tree" add code.txt
+touch "$tree/untracked"
+if run_rebase --continue >"$scratch/verify.out" 2>&1; then echo 'expected verification failure' >&2; exit 1; fi
+grep -F "post-rebase verification failed; inspect $journal and backup refs/nogg/rebase-backup/fix/verify/" "$scratch/verify.out" || { cat "$scratch/verify.out" >&2; exit 1; }
+grep -q '"phase": "verification-failed"' "$journal"
+backup=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["backup_ref"])' "$journal")
+grep -Fq "backup $backup" "$scratch/verify.out"
+[[ "$(git -C "$tree" rev-parse "$backup")" == "$tip" ]]
 echo 'worktree rebase conflict policy: ok'

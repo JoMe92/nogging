@@ -11,11 +11,25 @@ import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import worktree_cli
+
+
+class JournalTest(unittest.TestCase):
+    def test_failed_replace_preserves_previous_phase_and_removes_temp(self):
+        with tempfile.TemporaryDirectory() as directory:
+            journal = Path(directory) / "lead.json"
+            previous = b'{"phase":"paused"}\n'
+            journal.write_bytes(previous)
+            with patch("os.replace", side_effect=OSError("replace failed")):
+                with self.assertRaisesRegex(OSError, "replace failed"):
+                    worktree_cli._write_rebase_journal(journal, {"phase": "verification-failed"})
+            self.assertEqual(journal.read_bytes(), previous)
+            self.assertEqual(list(journal.parent.iterdir()), [journal])
 
 
 class ModuleTest(unittest.TestCase):
