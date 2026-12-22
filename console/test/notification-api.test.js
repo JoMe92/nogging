@@ -40,6 +40,19 @@ test('each notification change reads a fresh session token before posting JSON',
   }
 });
 
+for (const [status, body] of [[503, { error: 'busy' }], [200, {}], [200, { token: '' }], [200, { token: 42 }]]) {
+  test(`notification change stops on CSRF ${status} ${JSON.stringify(body)}`, async () => {
+    const calls = [];
+    const api = notificationApi(async (url) => {
+      calls.push(url);
+      return Response.json(body, { status });
+    });
+    const result = await api.post('subscribe', subscription);
+    assert.deepEqual(calls, ['/api/v1/csrf']);
+    assert.deepEqual(result, status === 503 ? { status, body } : null);
+  });
+}
+
 test('a failed CSRF read stops the write', async () => {
   const calls = [];
   const offline = new TypeError('offline');
