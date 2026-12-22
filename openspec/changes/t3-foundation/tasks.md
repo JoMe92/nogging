@@ -39,7 +39,7 @@ Use synthetic thread ids, owners and repositories in tests.
 
 ## 6. Rules and docs
 
-- [ ] TASK-T3F-006 [standard] [~350 loc: documentation and instruction text, below the range on purpose] `AGENTS.md` and both shipped agent blocks tell an agent how to work and finish without a Nogging session, within the size budget, and "Nogging with T3" explains the whole flow from install to cleanup.
+- [x] TASK-T3F-006 [standard] [~350 loc: documentation and instruction text, below the range on purpose] `AGENTS.md` and both shipped agent blocks tell an agent how to work and finish without a Nogging session, within the size budget, and "Nogging with T3" explains the whole flow from install to cleanup.
   Follow the two added `agent-instructions` requirements, the `t3-integration` requirement "The docs explain Nogging with T3" and design Decision 6, describing the behaviour the earlier tasks delivered. Name that T3 skips the setup script for a worktree an agent creates below Full access, so the page tells that agent to run `./scripts/nogg t3 setup` by hand in the new worktree. Add the section "Working without a Nogging session" to `AGENTS.md`, `templates/agents-block.md` and `templates/agents-block-lean.md`; move session-specific detail from `AGENTS.md` to `docs/operating-model.md` behind a one-line pointer so the budget holds, keeping hard rules 1 to 6. Write `docs/using-with-t3.md`, add it to the docs site navigation, link it from `README.md` and `docs/guides.md`, and add a CHANGELOG.md line.
   Tests: none (documentation and instruction text; the existing budget, docs-site and runtime-guidance checks cover it). Check: scripts/instruction-budget.test.sh, scripts/docs-site.test.sh, scripts/runtime-guidance-docs.test.sh.
 
