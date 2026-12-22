@@ -1462,6 +1462,7 @@ export function openspecWriteVerdict(cwd: string, target?: string, role = proces
 		const owner = lockOwner(lock);
 		const held = `the planning lock is held by ${owner ? owner.join(" ") : "no owner"} in ${lock.checkout ?? "an unnamed checkout"}`;
 		if (typeof lock.session_name === "string" ? lock.session_name.length > 0 : Boolean(lock.session_name)) {
+			if (!owner || owner[0] !== "session") return no("the planning lock names no owner it can prove (its owner_kind contradicts its session); run plan-end, then plan-begin");
 			const refused = no(`${held}; only its owning session writes there`);
 			if (lock.session_name !== env.NOGG_SESSION_NAME
 				|| lock.session_root !== resolve(env.NOGG_SESSION_ROOT ?? state.main_checkout)

@@ -231,6 +231,34 @@ class OwnerTableTest(unittest.TestCase):
         self.assertFalse(self.decide({"T3CODE_THREAD_ID": "A"})[0])
         self.assertIn("another host", self.writer_refusal({"T3CODE_THREAD_ID": "A"}))
 
+    def test_inconsistent_session_lock_admits_nobody(self):
+        env = {"NOGG_SESSION_NAME": "s", "NOGG_SESSION_ROLE": "planning", "NOGG_SESSION_ROOT": str(self.fx.main)}
+        context = self.fx.session("s", self.w)
+        self.fx.lock(checkout=str(self.w), owner_kind="session", owner_id="s", **context)
+        self.assertEqual(self.decide(env), (True, None))
+        self.assertIsNone(self.writer_refusal(env))
+        for contradiction in ({"owner_kind": "t3-thread", "owner_id": "A"}, {"owner_kind": "session", "owner_id": "other"},
+                              {"owner_kind": "terminal", "owner_id": "jonas"}, {"owner_kind": "pirate"}):
+            self.fx.lock(checkout=str(self.w), **context, **contradiction)
+            allowed, reason = self.decide(env)
+            self.assertFalse(allowed, contradiction)
+            self.assertIn("names no owner", reason)
+            self.assertIn("names no owner", self.writer_refusal(env), contradiction)
+
+    def test_malformed_lock_admits_nobody(self):
+        basic = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        for label, change in (("missing pid", {"pid": None}), ("zero pid", {"pid": 0}), ("bool pid", {"pid": True}),
+                              ("blank host", {"host": " "}), ("basic-format timestamp", {"created_at": basic})):
+            self.owned("t3-thread", "A")
+            record = json.loads((self.fx.locks / "planning.lock").read_text())
+            record.update(change)
+            record = {k: v for k, v in record.items() if v is not None}
+            (self.fx.locks / "planning.lock").write_text(json.dumps(record))
+            allowed, reason = self.decide({"T3CODE_THREAD_ID": "A"})
+            self.assertFalse(allowed, label)
+            self.assertIn("malformed", reason, label)
+            self.assertIn("malformed", self.writer_refusal({"T3CODE_THREAD_ID": "A"}), label)
+
     def test_owner_helpers(self):
         g = self.guard
         self.assertEqual(g.caller_owner({"NOGG_SESSION_NAME": "s", "T3CODE_THREAD_ID": "A"}), ("session", "s"))

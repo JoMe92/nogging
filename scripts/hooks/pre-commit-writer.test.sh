@@ -140,7 +140,8 @@ with tempfile.TemporaryDirectory(prefix="nogg writer ") as tmp:
             ("a stale planning lock", {"created_at": "2020-01-01T00:00:00+00:00"}, "stale planning lock"),
             ("a lock an older plan-begin took", {"checkout": None}, "names no checkout"),
             ("a lock taken on another host", {"host": "elsewhere.invalid"}, "another host"),
-            ("a lock naming a supervised owner", {"session_name": "sf-plan-gone"}, "is not the planning session that owns")):
+            ("a lock naming a supervised owner", {"session_name": "sf-plan-gone", "owner_kind": "session",
+                                                   "owner_id": "sf-plan-gone"}, "is not the planning session that owns")):
         lock_path.write_text(json.dumps({k: v for k, v in {**record, **change}.items() if v is not None}))
         attempt(plan, desc, phrase, planning)
     lock_path.write_text("{not json")

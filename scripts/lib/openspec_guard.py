@@ -13,6 +13,10 @@ SESSION_ACTIVE_STATES = {"starting", "running", "idle"}
 OWNER_KINDS = ("session", "t3-thread", "terminal")
 OWNER_LABEL = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 OWNER_LABEL_MAX = 64
+# A T3 thread id plan-begin records: no control character reaches a refusal, recover or doctor.
+THREAD_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+# The lock timestamp the Pi guard accepts too (extended ISO 8601 with a zone), ASCII digits only.
+LOCK_CREATED_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})")
 OWNER_WAYS = ("run it inside a Nogging planning session (NOGG_SESSION_NAME), inside a T3 thread "
               "(T3CODE_THREAD_ID), or name a terminal owner with --owner <label>")
 
@@ -194,10 +198,33 @@ def planning_session_context(root, require_workdir=False):
         raise RuntimeError("plan-begin must run in its owning session's dedicated planning worktree")
     return context
 
+INCONSISTENT_SESSION_LOCK = ("the planning lock names no owner it can prove (its owner_kind contradicts its "
+                             "session); run plan-end, then plan-begin")
+
 def owner_label_valid(label):
     """A terminal owner label: kebab-case, at most 64 characters."""
     return (isinstance(label, str) and 0 < len(label) <= OWNER_LABEL_MAX
             and OWNER_LABEL.fullmatch(label) is not None)
+
+def thread_id_valid(value):
+    """A T3 thread id plan-begin accepts: [A-Za-z0-9._:-], 1 to 128 characters."""
+    return isinstance(value, str) and THREAD_ID.fullmatch(value) is not None
+
+def lock_record_malformed(record):
+    """Why a planning lock record is malformed, or None: the pid, host and created_at checks the
+    Pi guard applies to every lock, so both guards refuse the same records."""
+    if not isinstance(record, dict):
+        return "it is not an object"
+    pid = record.get("pid")
+    if type(pid) is not int or pid <= 0:
+        return "it names no valid pid"
+    host = record.get("host")
+    if not isinstance(host, str) or not host.strip():
+        return "it names no host"
+    created = record.get("created_at")
+    if not isinstance(created, str) or LOCK_CREATED_AT.fullmatch(created) is None:
+        return "its created_at is not an extended ISO 8601 time with a zone"
+    return None
 
 def caller_owner(env=None):
     """Who the caller claims to be, as (kind, id): the Nogging session, else the T3 thread,
@@ -317,11 +344,16 @@ def openspec_tool_verdict(cwd, target, root=None):
         if type(ttl) not in (int, float) or not 0 < ttl < float('inf'):
             return True, False, "the planning lock lifetime is not configured validly"
         record = json.loads((Path(state['locks_dir']) / 'planning.lock').read_text())
+        malformed = lock_record_malformed(record)
+        if malformed:
+            return True, False, f"the planning lock is malformed ({malformed})"
         then = dt.datetime.fromisoformat(record['created_at'].replace('Z', '+00:00'))
         age = (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
         if not 0 <= age < ttl:
             return True, False, "the planning lock is stale and confers nothing"
         if record.get('session_name') or os.environ.get('NOGG_SESSION_NAME'):
+            if record.get('session_name') and (lock_owner(record) or ("",))[0] != "session":
+                return True, False, INCONSISTENT_SESSION_LOCK
             context = planning_session_context(cwd if root is None else root)
             own_scope = (Path(state['checkout_root']) / 'openspec').resolve()
             allowed = bool(planning_lock_owned(record, context) and planning_lock_live(record)

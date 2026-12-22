@@ -140,7 +140,8 @@ with tempfile.TemporaryDirectory(prefix="nogg commit checks ") as tmp:
     for name, change in (("planning-stale-lock", {"created_at": "2020-01-01T00:00:00+00:00"}),
                          ("planning-foreign-host", {"host": "elsewhere.invalid"}),
                          ("planning-foreign-checkout", {"checkout": str(work / "elsewhere")}),
-                         ("planning-foreign-session", {"session_name": "sf-plan-gone"}),
+                         ("planning-foreign-session", {"session_name": "sf-plan-gone", "owner_kind": "session",
+                                                       "owner_id": "sf-plan-gone"}),
                          ("planning-no-checkout", {"checkout": None})):
         lock.write_text(json.dumps({k: v for k, v in {**live, **change}.items() if v is not None}))
         check(name, work, nogg(main, "writer-check", "planning"))

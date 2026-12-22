@@ -688,7 +688,7 @@ parity="$work/pi-owner-parity.mjs"
 cat > "$parity" <<'NODE'
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -707,6 +707,15 @@ const lockPath = join(main, ".nogging/locks/planning.lock"), sentinel = join(mai
 const lock = (extra = {}) => ({ pid: process.pid, host: hostname(), created_at: new Date().toISOString(),
   checkout: w, owner_kind: "t3-thread", owner_id: "A", ...extra });
 const thread = (id) => ({ T3CODE_THREAD_ID: id });
+// A live planning session "s" (this process) working in w.
+const stat = readFileSync(`/proc/${process.pid}/stat`, "utf8");
+const birth = stat.slice(stat.lastIndexOf(")") + 2).trim().split(/\s+/)[19];
+mkdirSync(join(main, ".nogging/state/sessions"), { recursive: true });
+writeFileSync(join(main, ".nogging/state/sessions/s.json"), JSON.stringify({ name: "s", role: "planning", state: "running",
+  host: hostname(), working_dir: w, session_pid: process.pid, session_pid_start: birth }));
+const session = (extra = {}) => lock({ owner_kind: "session", owner_id: "s", session_name: "s", session_root: main,
+  pid_start: birth, ...extra });
+const sessionEnv = { NOGG_SESSION_NAME: "s", NOGG_SESSION_ROLE: "planning", NOGG_SESSION_ROOT: main };
 const rows = [
   ["the owning thread", lock(), thread("A"), w, true],
   ["another thread", lock(), thread("B"), w, false],
@@ -723,6 +732,12 @@ const rows = [
   ["a terminal lock, thread caller", lock({ owner_kind: "terminal", owner_id: "jonas" }), thread("A"), w, false],
   ["a terminal lock, blank thread id", lock({ owner_kind: "terminal", owner_id: "jonas" }), thread("  "), w, true],
   ["a terminal lock, session caller", lock({ owner_kind: "terminal", owner_id: "jonas" }), { NOGG_SESSION_NAME: "s", NOGG_SESSION_ROLE: "planning" }, w, false],
+  ["a thread lock without a pid", lock({ pid: undefined }), thread("A"), w, false],
+  ["a thread lock with a basic-format timestamp", lock({ created_at: new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+/, "") }), thread("A"), w, false],
+  ["a session lock, its session", session(), sessionEnv, w, true],
+  ["a session lock naming a thread owner", session({ owner_kind: "t3-thread", owner_id: "A" }), sessionEnv, w, false],
+  ["a session lock naming another session owner", session({ owner_id: "other" }), sessionEnv, w, false],
+  ["a session lock naming a terminal owner", session({ owner_kind: "terminal", owner_id: "jonas" }), sessionEnv, w, false],
 ];
 const python = `
 import json, os, sys, types
