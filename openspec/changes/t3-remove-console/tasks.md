@@ -18,7 +18,7 @@ These three come from the discoveries on SPEC-loutv and run in parallel; their f
   Follow the `beads-sync` requirement "A wrapped task summary becomes the whole Bead title". Join the indented lines that continue the task line until the summary's sentence ends, a blank line, a `Tests:` or `Check:` line or the next task; leave `tasks.md` and every already materialized Bead unchanged.
   Tests: small (title from a wrapped summary, a one-line summary followed by `Follow`, a summary that ends before `Tests:`), medium (temporary repository with a stub tracker: `materialize` of a change with a wrapped task creates the Bead with the joined title, and a second run changes nothing). Check: scripts/nogg-materialize.test.sh.
 
-- [ ] TASK-T3R-002 [standard] [~30 loc: bug fix, below the range on purpose] `init` and `update` install the T3 guide as `docs/nogging/using-with-t3.md` beside the other agent guides, and a test fails when a `docs/using-with-*.md` page is not shipped.
+- [x] TASK-T3R-002 [standard] [~30 loc: bug fix, below the range on purpose] `init` and `update` install the T3 guide as `docs/nogging/using-with-t3.md` beside the other agent guides, and a test fails when a `docs/using-with-*.md` page is not shipped.
   Follow the `installer` requirement "Every agent guide ships with the reference docs". Add the page to the reference docs in `bin/lib/manifest.js` and to the `package.json` files list.
   Tests: small (every `docs/using-with-*.md` page of the package has a reference-docs entry), medium (`init` in a temporary repository writes `docs/nogging/using-with-t3.md` equal to the package's page). Check: scripts/package-manifest.test.sh, scripts/manifest-update.test.sh.
 
