@@ -18,7 +18,7 @@ import {
   badge, button, card as cardBox, chip, emptyState, readFailedState, loadingState, notice, pageHeading, setBusy, statusRow, table, toolbar,
 } from '../components.js';
 import {
-  countText, formatAge, groupSessions, harnessBadge, isEmpty, knownStatus, loopRows,
+  countText, formatAge, formatFreshness, groupSessions, harnessBadge, isEmpty, knownStatus, loopRows,
 } from '../format.js';
 import { agentRow } from '../agent-sheet.js';
 
@@ -77,11 +77,13 @@ function unmanaged(list) {
 
 /** The freshness line: when the data was read or confirmed, and whether the last refresh failed. */
 export function freshness(answer, nowMs) {
-  const age = formatAge(answer.fetched_at, nowMs);
-  if (answer.live) return message('agents.liveFresh', { age: age === 'now' || age === '' ? message('common.now') : relativeAgeText(age) });
-  const parts = [age ? message('work.updated', { age: relativeAgeText(age) }) : message('work.notRead')];
-  if (answer.stale) parts.push(message('agents.stale'));
-  return parts.join(' · ');
+  if (answer.live) {
+    const age = formatAge(answer.fetched_at, nowMs);
+    return message('agents.liveFresh', { age: relativeAgeText(age || 'now') });
+  }
+  return formatFreshness(answer, nowMs, {
+    updated: 'work.updated', notRead: 'work.notRead', stale: 'agents.stale',
+  }).text;
 }
 
 /** The whole Agents page for one answer of /api/v1/sessions. */

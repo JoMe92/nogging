@@ -15,7 +15,7 @@ import {
   statusRow, submenu as submenuNav, tab, table as dsTable, toolbar,
 } from '../components.js';
 import { modelAvailability } from '../activity-model.js';
-import { formatAge, harnessBadge, sessionHref } from '../format.js';
+import { formatFreshness, harnessBadge, sessionHref } from '../format.js';
 import { capabilityLines, gapText } from '../capabilities-model.js';
 import { readJson } from '../ticket-read.js';
 import { createViewPoller } from '../view-poller.js';
@@ -277,13 +277,14 @@ export function settingsNodes(page, answer, nowMs, board = null, onRetry = null)
       hint: 'nogg api routing', loggedOut: answer.error.code === 'login', onRetry,
     })];
   }
-  const age = formatAge(answer.fetched_at, nowMs);
+  const { text, stale } = formatFreshness(answer, nowMs, {
+    updated: 'settings.updated', notRead: 'settings.notRead', stale: 'settings.stale',
+  });
   const body = page === 'routing' ? routingPage(answer.data) : page === 'defaults' ? defaultsPage(answer.data, board) : modelsPage(answer.data);
   return [statusRow([
-    age ? message('settings.updated', { age: age === 'now' ? message('common.now') : age }) : message('settings.notRead'),
-    answer.stale ? message('settings.stale') : null,
+    ...text.split(' · '),
     message('settings.readsEvery', { seconds: POLL_MS / 1000 }),
-  ], { stale: Boolean(answer.stale) }), ...[body].flat()];
+  ], { stale }), ...[body].flat()];
 }
 
 let stopPolling = null;
