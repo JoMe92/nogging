@@ -237,7 +237,9 @@ with tempfile.TemporaryDirectory(prefix="nogg adopt ") as tmp:
        "a gone t3 worktree's record and integrated branch are retired", retired.stdout + retired.stderr)
 
     # SPEC-xi3pq: a T3 with another base directory. Under <base>/worktrees/ the origin is t3 only
-    # while T3CODE_THREAD_ID is set (cleanup keeps the directory); without it the origin is git.
+    # when adopted with T3CODE_THREAD_ID set (cleanup keeps the directory); without it the origin
+    # is git. Cleanup always runs with the variable set: it uses the record, never the environment,
+    # so a git record's directory is still removed from inside a T3 thread.
     thread_env = {"T3CODE_THREAD_ID": "thread-adopt"}
     for tag, env, origin in (("var", thread_env, "t3"), ("novar", {"T3CODE_THREAD_ID": ""}, "git")):
         other = work / f"t3home-{tag}/worktrees/main/t3-0003"
@@ -249,7 +251,7 @@ with tempfile.TemporaryDirectory(prefix="nogg adopt ") as tmp:
         record = json.loads((main / ".nogging/state/worktrees" / name).read_text())
         ok(record["origin"] == origin, f"origin is {origin} for the base-directory worktree ({tag})", str(record))
         git(main, "merge", "-q", "--no-verify", "--ff-only", f"plan/t3o{tag}/other")
-        cleaned = nogg(main, "worktree", "cleanup", name, env=env)
+        cleaned = nogg(main, "worktree", "cleanup", name, env=thread_env)
         ok(cleaned.returncode == 0 and name not in records(main),
            f"cleanup retires the record ({tag})", cleaned.stdout + cleaned.stderr)
         ok(other.is_dir() == (origin == "t3"),
