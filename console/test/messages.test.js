@@ -16,6 +16,16 @@ test('message lookup defaults to German, falls back to English, and interpolates
   assert.match(message('chat.noOrchestrator', {}, 'en'), /No Orchestration Agent conversation is recorded/);
 });
 
+test('Work record hints describe automatic reads without a Refresh control', () => {
+  for (const locale of ['de', 'en']) {
+    for (const key of ['record.partial', 'record.tokenBusy', 'record.failedHint']) {
+      const hint = message(key, {}, locale);
+      assert.doesNotMatch(hint, /Refresh|Aktualisieren/i, `${locale}: ${key}`);
+      assert.match(hint, locale === 'de' ? /von selbst/ : /automatically/);
+    }
+  }
+});
+
 test('dynamic status codes resolve to plain localized words', () => {
   assert.equal(statusMessage('blocked'), 'Blockiert');
   assert.equal(statusMessage('needs_input'), 'Eingabe nötig');
