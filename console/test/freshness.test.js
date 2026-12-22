@@ -18,7 +18,7 @@ for (const [reply, text] of [
   [{}, 'Noch nicht gelesen'],
 ]) {
   test(`freshness: ${text}`, () => {
-    assert.deepEqual(formatFreshness(reply, now, keys), { text, stale: false });
+    assert.deepEqual(formatFreshness(reply, now, keys), { text, stale: false, parts: [text] });
   });
 }
 
@@ -29,6 +29,7 @@ for (const source of ['stale reply', 'failed read']) {
     assert.deepEqual(formatFreshness(reply, now, { ...keys, failure }), {
       text: 'Aktualisiert: vor 5 min · Die letzte Aktualisierung ist fehlgeschlagen; der letzte gültige Stand wird angezeigt',
       stale: true,
+      parts: ['Aktualisiert: vor 5 min', 'Die letzte Aktualisierung ist fehlgeschlagen; der letzte gültige Stand wird angezeigt'],
     });
   });
 }
