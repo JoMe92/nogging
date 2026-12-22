@@ -2,7 +2,7 @@
 // and notes as pre-wrapped text, its dependencies, dependents, parent and children linked to
 // their own detail, and the plan (Decision 7): the planner sessions with their live status, the
 // linked change and its tasks, and "Hand to planner" at the stages `none` and `planner-ended`.
-// It reads /api/v1/tickets/<id> on arrival, when Refresh is pressed and when an action ends,
+// It reads /api/v1/tickets/<id> on arrival, on each poll and when an action ends,
 // and never again on its own. The release part (Decision 8) offers "Release plan" at
 // `plan-review` and "Start next ready tasks (N)" afterwards, and shows per Bead of the change its
 // status, Lead session and live status; that panel follows the live session stream (live.js), so

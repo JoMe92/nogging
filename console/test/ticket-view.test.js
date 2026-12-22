@@ -425,7 +425,7 @@ test('each block says why it is empty and shows no list', () => {
   assert.doesNotMatch(text, /\b0\b/, 'empty never reads as zero');
   const partial = workRecord.workRecordNodes({ data: { ...record, commits: { ...record.commits, state: 'partial', counted: 1200, total: 3400 } } });
   assert.match(allText(partial), /Bisher 1,200 von 3,400 Commits gezählt/);
-  assert.match(allText(workRecord.workRecordNodes({ failure: 'The Console did not answer.' })), /um es noch einmal zu versuchen/);
+  assert.match(allText(workRecord.workRecordNodes({ failure: 'The Console did not answer.' })), /Die Seite versucht es von selbst noch einmal/);
 });
 
 test('the fifth parallel work-record read is told to try again', async () => {
