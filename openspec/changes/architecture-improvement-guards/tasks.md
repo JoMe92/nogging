@@ -10,7 +10,7 @@
 
 ## 3. A conversation ID that is not a UUID never reaches a glob
 
-- [ ] TASK-AIB-003 [standard] [security] [~15 loc: below the range, one security fix] The conversation lookup treats an ID that is not a canonical UUID as corrupt before it builds a path or glob; a UUID is looked up as today; see design Decision 3. Tests: small (pattern, parent-directory, empty, upper-case and non-string IDs are corrupt; the real UUID is present). Check: `scripts/lib/orchestrator_cli_test.py`, `scripts/lib/orchestrator_recovery_test.py`.
+- [x] TASK-AIB-003 [standard] [security] [~15 loc: below the range, one security fix] The conversation lookup treats an ID that is not a canonical UUID as corrupt before it builds a path or glob; a UUID is looked up as today; see design Decision 3. Tests: small (pattern, parent-directory, empty, upper-case and non-string IDs are corrupt; the real UUID is present). Check: `scripts/lib/orchestrator_cli_test.py`, `scripts/lib/orchestrator_recovery_test.py`.
 
 ## Dependencies
 
