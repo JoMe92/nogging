@@ -2,7 +2,7 @@
 
 ## 1. The cloud bootstrap installers
 
-- [ ] TASK-AIU-001 [standard] [security] [~20 loc: below the range, one installer fix] The cloud bootstrap hook downloads the Dolt and `bd` installers to a temporary file and runs one only after `curl` succeeded; a failed or cut download runs nothing, names the tool on stderr and stops the hook; design Decision 1. Tests: medium (stub curl, a download cut half way, no network), red first, in `scripts/hooks/session-start-cloud-bootstrap.test.sh`. Check: that file.
+- [x] TASK-AIU-001 [standard] [security] [~20 loc: below the range, one installer fix] The cloud bootstrap hook downloads the Dolt and `bd` installers to a temporary file and runs one only after `curl` succeeded; a failed or cut download runs nothing, names the tool on stderr and stops the hook; design Decision 1. Tests: medium (stub curl, a download cut half way, no network), red first, in `scripts/hooks/session-start-cloud-bootstrap.test.sh`. Check: that file.
 
 ## 2. A write needs a token
 

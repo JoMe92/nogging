@@ -43,7 +43,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export tmp
 mkdir "$tmp/bin"
-for cmd in bash ln; do
+export TMPDIR="$tmp/downloads"
+mkdir "$TMPDIR"
+for cmd in bash ln mktemp rm; do
   ln -s "$(command -v "$cmd")" "$tmp/bin/$cmd"
 done
 cat >"$tmp/bin/curl" <<'STUB'
@@ -55,6 +57,12 @@ case "$url" in
   */dolthub/dolt/*) tool=dolt ;;
   *) exit 1 ;;
 esac
+# Keep stdout as the fallback to expose streaming a partial script.
+if [[ $2 == -o ]]; then exec >"$3"; fi
+if [[ ${CUT:-} == "$tool" ]]; then
+  echo ': > "$tmp/ran-partial"'
+  exit 18
+fi
 echo "ln -s '$tmp/$tool' '$tmp/bin/$tool'"
 STUB
 cat >"$tmp/bin/git" <<'STUB'
@@ -81,12 +89,31 @@ echo "dolt version ${DOLT_FOUND:-2.3.1}"
 STUB
 chmod +x "$tmp/bin/"{curl,git} "$tmp/"{bd,dolt}
 
-remote() {
+run_hook() {
   PATH="$tmp/bin" CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$tmp" \
     "$script" >"$tmp/out" 2>"$tmp/err"
+}
+for tool in dolt bd; do
+  if CUT="$tool" run_hook; then
+    echo "FAIL - accepted a truncated $tool installer"
+    exit 1
+  fi
+  if [[ -e $tmp/ran-partial ]]; then
+    echo "FAIL - executed a truncated $tool installer"
+    exit 1
+  fi
+  grep -Fxq "nogging: could not download the $tool installer" "$tmp/err"
+  [[ ! -e $tmp/git-call && ! -s $tmp/out && -z $(ls -A "$TMPDIR") ]]
+  echo "ok   - cut $tool download stops bootstrap and cleans up"
+done
+# The second failure case installed dolt; start the success case fresh.
+rm "$tmp/bin/dolt" "$tmp/urls"
+remote() {
+  run_hook
   grep -Fxq bootstrapped "$tmp/out"
 }
 remote
+[[ -z $(ls -A "$TMPDIR") ]]
 grep -Fxq 'https://raw.githubusercontent.com/gastownhall/beads/v1.2.2/scripts/install.sh' "$tmp/urls"
 [[ $(wc -l < "$tmp/urls") -eq 2 ]]
 grep -Fxq -- "-C $tmp config core.hooksPath $tmp/.beads/hooks" "$tmp/git-call"
