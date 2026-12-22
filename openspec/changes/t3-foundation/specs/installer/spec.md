@@ -41,12 +41,38 @@ Dolt server, write no file, and print the next command for a planner and a Lead.
 - **WHEN** `nogg t3 setup` succeeds
 - **THEN** it prints the `worktree adopt --plan` and `worktree adopt --bead` commands and writes no file
 
+### Requirement: The T3 setup script needs a one-time import and the flow does not depend on it
+
+T3 0.1.17 runs the `t3.json` setup script only after a person uses "Import from t3.json"
+in the project's settings in T3, once per project. Nogging SHALL state this step in
+`init`'s next steps, in `doctor` and in `docs/using-with-t3.md`, and SHALL NOT write T3's
+data to perform it. Every Nogging step SHALL stay safe when the import was never done:
+the planning, adopt and Lead commands run their own checks, and the docs tell an agent
+to run `./scripts/nogg t3 setup` by hand in a new worktree.
+
+#### Scenario: init names the import step
+
+- **WHEN** `init` finishes in a repository that now holds `t3.json`
+- **THEN** its next steps name "Import from t3.json" in the T3 project settings as a one-time step, and say that `./scripts/nogg t3 setup` is run by hand until then
+
+#### Scenario: Nothing is written to T3
+
+- **WHEN** `init`, `update`, `doctor` or `nogg t3 setup` runs
+- **THEN** no file under T3's own data directory is read or written
+
 ### Requirement: doctor reports T3
 
 `doctor` SHALL report whether `t3` is on `PATH` with its version against the tested
-version, and whether `t3.json` parses and carries the setup script.
+version, and whether `t3.json` parses and carries the setup script. When it carries the
+script, the line SHALL say that T3 runs it only after "Import from t3.json" in the
+project settings.
 
 #### Scenario: doctor reports a missing setup script
 
 - **WHEN** `t3` is on `PATH` and `t3.json` lacks the setup script
 - **THEN** `doctor` prints the `t3` version and a NOTE naming the missing script and `update`
+
+#### Scenario: doctor states the import step
+
+- **WHEN** `t3.json` carries the setup script
+- **THEN** the `doctor` line names the script as present in the file and says T3 runs it only after "Import from t3.json" in the project settings

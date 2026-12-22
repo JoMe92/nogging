@@ -93,3 +93,33 @@ uncommitted `openspec/` changes, and SHALL note when no workflow under
 
 - **WHEN** no file under `.github/workflows/` names `check-openspec-writes`
 - **THEN** `doctor` prints a NOTE naming the installed template
+
+### Requirement: A fresh install can be committed through the hooks
+
+The `pre-commit` hook and the history check SHALL accept the installer's first scaffold
+commit when it carries the `install` writer: `NOGGING_WRITER=install` at commit time and a
+`Nogging-Writer: install` trailer. `writer-check install` SHALL verify that `HEAD` holds no
+path under `openspec/` and that every staged `openspec/` change adds `openspec/config.yaml`
+or `openspec/project.md`. `docs/installation.md` SHALL document the command; `--no-verify`
+is never needed.
+
+#### Scenario: The first install commit passes
+
+- **WHEN** `init` has just scaffolded `openspec/config.yaml` and `openspec/project.md` in a repository whose `HEAD` has no `openspec/`
+- **AND** the install commit carries `NOGGING_WRITER=install` and the `Nogging-Writer: install` trailer
+- **THEN** the hook and `scripts/check-openspec-writes` accept it
+
+### Requirement: The install writer admits nothing else
+
+`writer-check install` SHALL refuse a modification, a deletion, any other path and any
+commit once `openspec/` exists in `HEAD`, leaving the index untouched.
+
+#### Scenario: The install writer cannot touch an existing openspec
+
+- **WHEN** `HEAD` already holds a path under `openspec/`, or the staged change modifies, deletes or adds any other `openspec/` path
+- **THEN** `writer-check install` refuses, the commit fails and the index is untouched
+
+#### Scenario: The install writer is not the planning writer
+
+- **WHEN** a commit claims `install` without a verified scaffold-only addition
+- **THEN** it is refused as any unauthorised `openspec/` change is
