@@ -328,6 +328,44 @@ class HappierTests(unittest.TestCase):
             path.write_text('{')
             self.assertIn('evidence cannot be read', nogg.orchestrator_unreconciled_stop())
 
+    def test_partial_stop_replaces_evidence_atomically(self):
+        previous = b'{"reasons":["earlier stop"]}\n'
+        identities = [{'pid': 42, 'start': '123'}]
+        rec = {'name': 'local', 'happier_session_id': 'remote',
+               'happier_process_identities': identities}
+        answer = mock.Mock(ok=True, data={'stopped': True, 'session': {'id': 'remote', 'active': False}})
+        replace = os.replace
+
+        def observe(source, target):
+            self.assertEqual(Path(target), path)
+            self.assertEqual(path.read_bytes(), previous)
+            replace(source, target)
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(nogg, 'ORCHESTRATOR_HOME', Path(home)), \
+                mock.patch.object(cli, 'happier_call', return_value=answer), \
+                mock.patch.object(nogg, 'live_process_start', return_value='123'), \
+                mock.patch.object(nogg, 'now', return_value='today'), \
+                mock.patch.object(cli.time, 'monotonic', side_effect=[0, 1000, 1000, 2000] * 2), \
+                mock.patch.object(cli.os, 'kill'):
+            path = cli.orchestrator_stop_evidence_path(nogg.WORKTREE_HOST)
+            path.parent.mkdir(parents=True)
+            path.write_bytes(previous)
+            with mock.patch.object(os, 'replace', side_effect=OSError('rename failed')), \
+                    self.assertRaisesRegex(OSError, 'rename failed'):
+                cli.happier_stop(nogg.WORKTREE_HOST, rec, lambda: None)
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
+            with mock.patch.object(os, 'replace', side_effect=observe) as rename, \
+                    self.assertRaisesRegex(RuntimeError, 'partial, not verified'):
+                cli.happier_stop(nogg.WORKTREE_HOST, rec, lambda: None)
+            rename.assert_called_once()
+            self.assertEqual(json.loads(path.read_bytes()), {
+                'at': 'today', 'outcome': 'partial', 'session_name': 'local',
+                'reasons': ['owned process(es) still run: 42 (started 123)'],
+                'remote_session_id': 'remote', 'remote_stop': 'stopped',
+                'remote_after': 'inactive', 'identities': identities})
+
     def test_preflight_refuses_before_remote_lookup(self):
         with mock.patch.object(cli, 'happier_version_problem', return_value='unsupported'), \
                 mock.patch.object(cli, 'happier_remotes') as lookup:
