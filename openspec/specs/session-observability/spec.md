@@ -284,6 +284,11 @@ duplicate a confirmed or ambiguously accepted instruction.
 
 Session nudge SHALL refuse non-running sessions. With --message it SHALL deliberately replace actual pending input and submit the supplied text with bounded verification. Without --message it SHALL resend only positively identified actual input; placeholder suggestions and ambiguous pane text SHALL never be executed and SHALL produce a no-op or request for an explicit message.
 
+For an agent whose composer Nogging can classify (Claude, Codex when its message is typed into the pane, and Antigravity), the replacement SHALL hold on both session backends, including for pending input that wraps over several rows:
+
+- Before typing, nudge SHALL clear the pending input with a bounded sequence of clearing keys and SHALL confirm from the screen that the composer is empty or shows only a placeholder. If it cannot confirm this, it SHALL fail without typing or submitting anything.
+- After typing, nudge SHALL submit only when the composer holds exactly the supplied message, ignoring whitespace from wrapping. A composer that holds the message merged with other text SHALL never be submitted and SHALL never be reported as nudged; nudge SHALL clear it and fail.
+
 #### Scenario: Placeholder-only prompt
 
 - **WHEN** an idle pane displays only a suggested next instruction and nudge has no message
@@ -318,6 +323,23 @@ Session nudge SHALL refuse non-running sessions. With --message it SHALL deliber
 
 - **WHEN** nudge targets a non-running session
 - **THEN** it refuses without sending input
+
+#### Scenario: Wrapped pending input is replaced completely
+
+- **WHEN** nudge receives --message for a Claude session on tmux or on herdr
+- **AND** the composer holds actual pending input wrapped over two or more rows
+- **THEN** every row of the pending input is cleared before the message is typed
+- **AND** exactly the supplied message is submitted and verified
+
+#### Scenario: Merged text is never submitted
+
+- **WHEN** after typing, the composer holds the supplied message together with leftover input
+- **THEN** no Enter is sent, the command does not report the session as nudged, and it exits non-zero
+
+#### Scenario: Input that cannot be cleared is left untouched
+
+- **WHEN** the bounded clearing sequence cannot bring the composer to empty or placeholder
+- **THEN** the command exits non-zero, and no message text is typed and nothing is submitted
 
 ### Requirement: `send --verify` detects an unsubmitted Claude message, not only Codex
 
@@ -741,3 +763,61 @@ The Pi lifecycle extension SHALL give each `session emit` call 20 seconds before
 
 - **WHEN** a fake `scripts/nogg` never exits
 - **THEN** the call is killed at its timeout, later events still append in order, and shutdown is delayed by no more than the drain bound
+
+### Requirement: A hook writes the same event on either path
+
+A lifecycle event that `session emit` records SHALL be the same line,
+apart from its timestamp, whether the launcher's hook path or the full
+CLI writes it, in the same events file: the session's own record's
+canonical store when that record exists there, else the checkout's
+store. Both paths SHALL rotate a file at its cap, set aside a link or
+other non-regular file and never follow it, and SHALL refuse a call
+outside a supervised session with the same message and exit code.
+
+#### Scenario: Same line on both paths
+
+- **WHEN** a Pi session's `turn_end` hook input is written once through the hook path and once through the full CLI
+- **THEN** both lines are equal apart from the timestamp, and both are in the session's own events file
+
+#### Scenario: A linked events file
+
+- **WHEN** the session's events file is a symbolic link
+- **THEN** the hook path sets it aside and writes a new regular file, never the link's target
+
+### Requirement: One secret-redaction rule
+
+The secret-name patterns, the names that hold no credential, the
+`name=value` scrubber and the secret environment values SHALL be defined
+once, in one library module, and used by `scripts/nogg`, the loop
+configuration and the hook path. Their output SHALL be unchanged.
+
+#### Scenario: A secret in hook input
+
+- **WHEN** hook input holds a secret environment variable's value and a `TOKEN=` assignment
+- **THEN** both are redacted in the event line, on either path
+
+#### Scenario: The loop configuration
+
+- **WHEN** a loop prompt holds a secret-named assignment
+- **THEN** the loop configuration refuses it as before, using the shared rule
+
+### Requirement: A session event is written only for a session-shaped name
+
+`session emit`, `session signal` and `session completion-check` SHALL
+refuse a `NOGG_SESSION_NAME` that does not match the session name shape
+(a lower-case letter or digit, then up to 200 lower-case letters, digits,
+`_` or `-`), with a message naming the rule and the exit code of an unset
+name, before they read their input or write anything. The hook path SHALL
+leave such a name to the full CLI. Every name a session launch makes
+SHALL still be accepted.
+
+#### Scenario: A name that leaves the session store
+
+- **WHEN** a hook runs `session emit turn_start` with `NOGG_SESSION_NAME` set to `../../x` or to an absolute path
+- **THEN** the command fails as it does for an unset name, with a message naming the rule
+- **AND** no file is created or changed outside the sessions directory
+
+#### Scenario: A launched session's name
+
+- **WHEN** `NOGG_SESSION_NAME` is `sf-lead-spec-abc-20261216t120000-0a1b`
+- **THEN** the event is appended to that session's events file as before

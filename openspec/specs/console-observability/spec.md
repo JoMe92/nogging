@@ -404,3 +404,201 @@ the orchestrator, and its "Orchestrator fragen" SHALL only prefill the orchestra
 - **WHEN** the owner taps "Orchestrator fragen" on a review card for PR 77
 - **THEN** the orchestrator conversation opens with a composer prefilled to ask for merging PR 77
 - **AND** no message is sent and no action is posted
+
+### Requirement: The Console server and every Console script use the one hidden-character rule
+
+Every Console server module and Console script that cleans or refuses
+hidden characters in owner-facing, audited or agent-bound text SHALL take
+them from the one Console module of the hidden-character rule (Unicode
+`Cc`, `Cf`, `Zl`, `Zp`). Each place SHALL keep its own line-feed, tab,
+replace-or-refuse and length choices, SHALL treat a format character as it
+treats a control character, and MAY refuse more than the rule but never
+less.
+
+#### Scenario: A format character in a planner's artifact
+
+- **WHEN** a planner artifact, an interview answer, a draft, a transfer brief or planner context holds U+202E, U+200B, U+FEFF or the tag character U+E0041
+- **THEN** the Console server removes or replaces it as that place removes a control character, and none of them reaches the owner's screen or the agent
+
+#### Scenario: An audit line
+
+- **WHEN** a value written to the Console's audit log holds a format character
+- **THEN** the audit line holds it replaced as a control character is replaced
+
+#### Scenario: A refusing script still refuses
+
+- **WHEN** a ticket title, a reject note or a Board reason typed in the Console holds a format character or a line separator
+- **THEN** the Console refuses it before sending, as it refuses a control character
+
+#### Scenario: A stricter place stays stricter
+
+- **WHEN** a public search query holds a private-use character
+- **THEN** it is refused as before
+
+#### Scenario: Ordinary text is unchanged
+
+- **WHEN** the Console server and scripts handle text that holds no hidden character
+- **THEN** their answers and refusals equal those before this change
+
+#### Scenario: One definition in the Console
+
+- **WHEN** the Console server modules and Console scripts that clean owner-facing or agent-bound text are inspected
+- **THEN** none of them defines its own set of control or format characters, apart from the listed places that clean no such text
+
+### Requirement: The ticket review text loses separators with other hidden characters
+
+Where the ticket review module removes hidden characters from text it
+returns, it SHALL remove them through the shared Python rule, line and
+paragraph separators included.
+
+#### Scenario: A separator in a review excerpt
+
+- **WHEN** a review text the module returns holds U+2028, U+2029 or U+200B
+- **THEN** none of them is in the returned text
+
+### Requirement: Usage reads load only their window
+
+`nogg api usage` and `nogg token-usage report` SHALL load only the usage facts
+inside the requested window, together with every revision of those facts and
+the segment, lifecycle and attribution facts they join to. Their results SHALL
+equal those of a full store scan. A read that exceeds its bound SHALL still
+degrade only the tokens section.
+
+#### Scenario: Facts outside the window are not loaded
+
+- **WHEN** the store holds usage facts from before the 7-day window and from inside it
+- **THEN** `nogg api usage` loads none of the older usage facts
+- **AND** its day and 7-day totals equal those computed from a full scan
+
+#### Scenario: Revisions inside the window
+
+- **WHEN** a usage fact inside the window has two revisions
+- **THEN** the report counts only the latest revision, as a full scan does
+
+#### Scenario: The bound still degrades one section
+
+- **WHEN** the store read exceeds its bound
+- **THEN** the Usage verb answers with the quota section and marks the tokens section unavailable
+
+### Requirement: Ticket and roadmap reads keep their output while their model is reorganized
+
+The `tickets`, `ticket` and `roadmap` API verbs SHALL produce byte-identical
+JSON for the same Beads, changes and clock after their read model is split
+into modules. The Roadmap read SHALL determine each open change's last
+planning time from one history pass over `openspec/changes`, with the same
+value per change as a separate history query would give. Within one call it
+SHALL reuse an answer it has already computed for whether a change is on
+develop and for its plan commit.
+
+#### Scenario: Golden output survives the split
+
+- **WHEN** the ticket detail moves into its own module
+- **THEN** the golden output of `tickets`, `roadmap` and `ticket` for every fixture Bead is unchanged
+
+#### Scenario: One history pass for all changes
+
+- **WHEN** the repository has several open changes
+- **THEN** one Roadmap call starts a single history process for their planning times
+- **AND** each change's planning time equals the time of the newest commit that touched its folder
+
+#### Scenario: A change without history
+
+- **WHEN** an open change's folder has no commit yet
+- **THEN** its planning time is empty, as before
+
+### Requirement: A read computes its shared inputs once and keeps its output
+
+Within one `nogg` call, the session records of a directory, the list of
+secret environment values and the canonical repository state SHALL each be
+computed once and reused while their sources are unchanged, including changes
+the call makes itself. Every `nogg api` verb SHALL give byte-identical output
+apart from its generation time, and the secret scrubber SHALL return identical
+text for every input. `nogg api version` SHALL NOT read session records.
+
+#### Scenario: Console output is unchanged
+
+- **WHEN** `nogg api sessions`, `health`, `graph`, `discoveries`, `attention`, `tickets`, `roadmap` and `ticket` run on the same fixtures with a fixed clock before and after the change
+- **THEN** their JSON is byte-identical, including text that holds every known secret shape, a private key block, a `name=value` secret and an address
+
+#### Scenario: The scrubber is unchanged on any text
+
+- **WHEN** the old and the new secret scrubber run on generated text and on real-shaped notes
+- **THEN** they return identical strings
+
+#### Scenario: A record written during the call is seen
+
+- **WHEN** a call writes a session record and later lists the records of the same directory
+- **THEN** the later listing includes the new state of that record
+
+#### Scenario: A secret set during the call is still redacted
+
+- **WHEN** a call adds a secret-named environment variable after it has already redacted text
+- **THEN** text redacted afterwards has that variable's value replaced
+
+#### Scenario: The version read leaves session records alone
+
+- **WHEN** `nogg api version` runs
+- **THEN** it opens no file in the session store
+
+### Requirement: The live session stream reads liveness once per rebuild
+
+`nogg api watch` SHALL read the liveness of all sessions once at the start
+of each rebuild of its sessions data (the first snapshot, a full rebuild
+and a rebuild after a record or events file changed) and SHALL classify
+every session of that rebuild against that one set. Its snapshot and change
+events SHALL equal, for the same session records and the same backend
+answers, those it emitted before this change.
+
+#### Scenario: One liveness read per rebuild
+
+- **WHEN** the stream builds its first snapshot over a store whose listed sessions are several open and several recently ended sessions
+- **THEN** the session records and the session backends are read for liveness once for that snapshot, not once per listed session
+
+#### Scenario: A rebuild after a change reads liveness once
+
+- **WHEN** the events files of two running sessions change and the stream rebuilds
+- **THEN** liveness is read once for that rebuild and only those two sessions are classified again
+
+#### Scenario: Same events as before
+
+- **WHEN** the stream runs over a fixed store and fixed tmux and herdr answers
+- **THEN** its snapshot and change events equal those of the stream before this change
+
+#### Scenario: A session that ends between rebuilds
+
+- **WHEN** a running session ends after a rebuild has read liveness
+- **THEN** the next rebuild shows it as ended
+
+### Requirement: Owner-facing text is cleaned by one hidden-character rule
+
+Every place that cleans or refuses hidden characters in text the Console
+shows the Product Owner, or sends to an agent, SHALL take them from one
+rule: every character of Unicode category `Cc`, `Cf`, `Zl` or `Zp`, held in
+one Python module and one Console module. Each place SHALL keep its own
+line-feed, tab, replace-or-refuse and length choices, and the `nogg` side
+SHALL clean again what a Console script cleaned.
+
+#### Scenario: Format characters the old sets missed
+
+- **WHEN** a Bead title, a Bead note, a session excerpt, a plan document, a diff line or a chat transcript holds U+00AD, U+180E, U+2060, U+FEFF, U+FFF9 or the tag character U+E0041
+- **THEN** none of them appears in the text the `nogg api` verbs answer
+
+#### Scenario: Line feeds are kept where they were kept
+
+- **WHEN** a multi-line passage is quoted into a "Neue Idee" prefill or a chat message keeps its lines today
+- **THEN** its line feeds survive, carriage returns are normalised as today, and every other hidden character is removed
+
+#### Scenario: A refusing path still refuses
+
+- **WHEN** a chat message sent from the Console holds a format character
+- **THEN** the send is refused as before
+
+#### Scenario: Ordinary text is unchanged
+
+- **WHEN** the read verbs answer over the fixtures of their existing golden tests
+- **THEN** the answers equal the golden files
+
+#### Scenario: One definition
+
+- **WHEN** the Python modules and Console scripts that clean owner-facing text are inspected
+- **THEN** none of them defines its own set of hidden characters; each uses the shared rule

@@ -11,12 +11,29 @@ Defines traceable branch names and commit evidence that connect implementation a
 The project SHALL define a branch-naming convention in which a working branch is
 named `<type>/<slug>`, where `<type>` is a Conventional Commit type or `plan`.
 A branch that advances an OpenSpec change SHALL use that change's
-`openspec/changes/<slug>/` directory name as its `<slug>`. Work not scoped to a
+`openspec/changes/<slug>/` directory name as its `<slug>` or the task form below. Work not scoped to a
 single change SHALL use `chore/<topic>` or `plan/<topic>` with a free topic
 slug. Planning branches MAY instead use the hierarchical form
 `plan/<planning-id>/<description>`, where both path segments are non-empty
 kebab-case slugs; this form identifies an isolated planning run and its subject.
 The branches `main` and `develop` SHALL be exempt.
+
+An implementation branch MAY use `<type>/task-<area>-<number>-<description>`
+when the normalised task identifier matches exactly one live or archived
+OpenSpec task row, with the original number width and a nonempty kebab-case
+description. Existing free chore topics, planning, fast and protected branches
+retain their own rules. A new task-scoped worktree SHALL require a matching
+live Bead mapping. CI and pre-push SHALL use only repository evidence.
+
+#### Scenario: A task branch survives its change being archived
+
+- **WHEN** `feat/task-gar-003-request-layer` refers to the unique TASK-GAR-003 row
+- **THEN** the same branch is accepted from a live or archived change
+
+#### Scenario: A task branch has no unique mapping
+
+- **WHEN** the task ID is absent, duplicated or only a prefix of an existing task
+- **THEN** the task-specific branch fails the convention
 
 #### Scenario: Change branch matches a change directory
 
@@ -127,26 +144,35 @@ subject SHALL remain mandatory for a writer commit.
 
 ### Requirement: Local pre-push check mirrors the branch convention
 
-`scripts/install-hooks` SHALL install a `pre-push` hook that rejects a push from
-a branch whose name does not satisfy the branch-naming convention, with the
-same message CI uses. Where `core.hooksPath` diverts Git away from `.git/hooks`,
-this hook is advisory and CI remains authoritative.
+Nogging SHALL install its `pre-push` branch check in the active Git hook
+directory. When that directory is `.beads/hooks`, installation SHALL preserve
+and run any existing Beads `pre-push` behavior before the Nogging check. A
+refusal from either hook SHALL block the push. A custom configured hook path
+remains untouched and is reported as unsupported by the installer.
 
 #### Scenario: Bad branch name blocks push
 
-- **WHEN** `git push` runs from a branch that violates the convention
-- **AND** `.git/hooks` is active
-- **THEN** the push is blocked with an actionable message
+- **WHEN** `core.hooksPath` resolves to `.beads/hooks`
+- **AND** a push starts from a branch that violates the naming convention
+- **THEN** Nogging's pre-push check blocks the push
+- **AND** an existing Beads pre-push hook has run once
 
 #### Scenario: Conforming branch pushes
 
-- **WHEN** `git push` runs from a branch that satisfies the convention
-- **THEN** the pre-push hook allows the push
+- **WHEN** a push starts from a branch that satisfies the naming convention
+- **AND** `core.hooksPath` resolves to `.beads/hooks`
+- **THEN** Nogging's pre-push check allows the push
 
 #### Scenario: Hook is installed by install-hooks
 
-- **WHEN** `scripts/install-hooks` runs
-- **THEN** a `pre-push` hook is present in `.git/hooks`
+- **WHEN** `scripts/install-hooks` runs with `.beads/hooks` as the active
+  directory
+- **THEN** Nogging's pre-push check is present in the active hook chain
+
+#### Scenario: Existing Beads pre-push refusal is preserved
+
+- **WHEN** an existing Beads pre-push hook returns nonzero
+- **THEN** the push is blocked before Nogging's check runs
 
 ### Requirement: Cloud sessions are instructed to push the worktree branch, not their assigned branch
 

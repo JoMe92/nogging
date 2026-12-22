@@ -97,3 +97,56 @@ interfere with edits to paths outside `openspec/`.
 
 - **WHEN** an `Edit` or `Write` targets a path outside `openspec/`
 - **THEN** the hook does not block the tool call regardless of the planning lock
+
+### Requirement: Planning-writer checks run when Beads configures Git hooks
+
+When Git's `core.hooksPath` resolves to the repository's `.beads/hooks`, the
+installed active `pre-commit` hook SHALL run Beads' existing pre-commit behavior
+and Nogging's planning-writer authorization check. The Nogging check SHALL
+refuse a staged OpenSpec change unless the current checkout and session hold
+valid planning authority. An unsupported custom hook path SHALL be left
+unchanged and reported by the installer.
+
+#### Scenario: Execution commit cannot use the Beads hook path to edit OpenSpec
+
+- **WHEN** an execution session stages an OpenSpec edit and attempts a commit
+- **AND** Git uses `.beads/hooks`
+- **THEN** the active pre-commit hook refuses the commit
+- **AND** the Beads pre-commit hook has run once
+
+#### Scenario: Authorized planning commit remains allowed
+
+- **WHEN** the planning session stages an approved OpenSpec change under its
+  valid planning lock
+- **AND** Git uses `.beads/hooks`
+- **THEN** the active pre-commit hook allows the planning-writer check to pass
+
+### Requirement: The tool guards run isolated and fail closed
+
+The Claude write guard and the Antigravity guard SHALL start Python
+isolated from the working directory, `PYTHONPATH` and the user site
+directory, and SHALL write no compiled file. Every statement of the Claude
+write guard, its imports included, SHALL run so that any failure ends in
+the blocking exit status with the boundary message. A shipped Antigravity
+hook configuration SHALL start its guard the same way, and an installed
+repository SHALL receive that configuration through `update`.
+
+#### Scenario: A planted module in the working directory
+
+- **WHEN** a `json.py` that exits 0 is in the working directory and an `Edit` targets a path under `openspec/` without this session's planning lock
+- **THEN** the Claude write guard blocks the call with its boundary message
+
+#### Scenario: A failing module on PYTHONPATH
+
+- **WHEN** `PYTHONPATH` names a directory whose `json.py` raises on import and an `Edit` targets a path under `openspec/` without this session's planning lock
+- **THEN** the Claude write guard exits with the blocking status, not with 1
+
+#### Scenario: The Antigravity guard ignores PYTHONPATH
+
+- **WHEN** `PYTHONPATH` names a directory with a module that shadows one the Antigravity guard imports and a tool call targets a path under `openspec/`
+- **THEN** the guard denies the call as it would without that directory
+
+#### Scenario: Honest decisions are unchanged
+
+- **WHEN** the guards run over their existing allow and deny matrix
+- **THEN** every decision, message and exit status equals the one before this change

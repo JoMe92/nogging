@@ -300,3 +300,117 @@ finding SHALL make the stage fail. This repository SHALL set `enforce`.
 
 - **WHEN** a consumer with no `testing` block deletes a test and runs `nogg test bead`
 - **THEN** the finding prints and the exit code is the stage's own
+
+### Requirement: Every staged run names its failed suites
+
+`scripts/test` SHALL be able to write a result file naming each suite it ran,
+its seconds and whether it failed. This repository's `changed`, `commit` and
+`bead` stages and the shipped default stages SHALL pass that file to
+`nogg test`, so each run record holds the failed suite names and the slowest
+suites. `nogg test report` SHALL list the most often failing suites of its
+window. A malformed result file SHALL NOT change a run's exit code or status.
+
+#### Scenario: A failing suite is named
+
+- **WHEN** a `changed` run fails because one of its two suites fails
+- **THEN** the run record names that suite as failed and lists both suites with their seconds
+
+#### Scenario: The report ranks failing suites
+
+- **WHEN** one suite failed in three runs of the window and another in one run
+- **THEN** `nogg test report` lists the first suite above the second, with counts 3 and 1 and the last failure time of each
+
+#### Scenario: A broken result file
+
+- **WHEN** the result file is truncated
+- **THEN** the run keeps its exit code and status, and its record carries no suite detail
+
+#### Scenario: A passing run
+
+- **WHEN** every suite passes
+- **THEN** the record has no failed names and still lists the slowest suites
+
+### Requirement: A changed Console test file runs alone
+
+When `scripts/test --only` is given Console test files
+(`console/test/<name>.test.js`), it SHALL run only those files, each at most
+once, through the Console runner. A changed Console helper, stub or fixture
+under `console/test/`, or the runner `scripts/console.test.sh` itself, SHALL
+still run the whole Console suite. The runner's skips for a missing or too old
+Node.js, its exit code and its result lines SHALL stay as they are.
+
+#### Scenario: One changed test file runs only that file
+
+- **WHEN** `scripts/test --only console/test/ticket-board.test.js` runs
+- **THEN** only that file's tests run, and the result names the one file
+
+#### Scenario: A helper change still runs the whole suite
+
+- **WHEN** a file under `console/test/helpers/` is among the changed paths
+- **THEN** every Console test file runs once, as before
+
+#### Scenario: A failing named file fails the run
+
+- **WHEN** one of two named Console test files fails
+- **THEN** the run exits non-zero and the failed-suite record names the Console suite as it does today
+
+#### Scenario: Node.js missing still skips
+
+- **WHEN** `node` is not installed and a Console test file is named
+- **THEN** the run prints the existing skip line and exits 0
+
+### Requirement: Every Python unit test file runs in the full run
+
+In the Nogging repository, the full run of `scripts/test` (the full stage and
+CI) SHALL run every `*_test.py` file under `scripts/` exactly once, whether or
+not a shell suite names it. A shell suite SHALL NOT also run a Python test file
+that the runner runs. Timings and failed-suite records SHALL name each Python
+test file as its own suite.
+
+#### Scenario: A Python test file no suite names still runs
+
+- **WHEN** the full run of `scripts/test` runs in the Nogging repository and a `scripts/lib/*_test.py` file is named by no shell suite
+- **THEN** that file runs once and its result counts toward the run's exit code
+
+#### Scenario: A named file runs only once
+
+- **WHEN** a Python test file used to be run by a shell suite as well
+- **THEN** the full run runs it exactly once, and the timings name the Python file as its own suite
+
+#### Scenario: A failing Python test file fails the run
+
+- **WHEN** one Python test file fails in the full run
+- **THEN** the run exits non-zero, and the failed-suite record names that file
+
+### Requirement: An installed repository collects the same tests
+
+The runner SHALL collect Python test files only in a repository it positively
+recognises as the Nogging repository; a missing installed manifest alone SHALL
+NOT count. In any other repository, the full run of `scripts/test` SHALL collect
+the same tests as before, and SHALL NOT run that repository's `*_test.py` files.
+
+#### Scenario: An installed repository is unchanged
+
+- **WHEN** the full run of `scripts/test` runs in a repository Nogging was installed into, which holds its own `scripts/foo_test.py`
+- **THEN** it collects the same tests as before this change, and `scripts/foo_test.py` does not run
+
+#### Scenario: A repository without its manifest is unchanged
+
+- **WHEN** a repository Nogging was installed into has lost its installed manifest and holds its own `scripts/foo_test.py`
+- **THEN** the full run does not run `scripts/foo_test.py`
+
+### Requirement: Python test files leave the checkout and the launcher cache alone
+
+The runner SHALL start each Python test file, in a full run and under `--only`,
+so that it writes no bytecode into the checkout and leaves the CLI launcher's
+cache on for the `nogg` processes that the test starts.
+
+#### Scenario: No bytecode in the checkout
+
+- **WHEN** the full run or `--only` runs Python test files
+- **THEN** no `__pycache__` directory appears under `scripts/`
+
+#### Scenario: Child calls keep the launcher cache
+
+- **WHEN** a Python test file run by the runner starts `nogg` twice with the same source
+- **THEN** the second call loads the compiled entry that the first call wrote

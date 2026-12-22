@@ -91,6 +91,12 @@ registered worktree of the same repository. Otherwise it SHALL refuse and
 tick nothing. A refused or malformed request SHALL never fall back to another
 checkout, such as the session's launch checkout.
 
+The command SHALL send exactly one request, carrying the requesting
+checkout, to the broker. When a broker that predates checkout-aware requests
+rejects it, the command SHALL report that the session must be relaunched and
+exit non-zero. It SHALL NOT send a second request without the checkout, and
+it SHALL tick nothing.
+
 #### Scenario: A closed Bead's task line ticks without waiting for the timer
 
 - **WHEN** a Bead mapped to a live change's task is closed
@@ -119,3 +125,10 @@ checkout, such as the session's launch checkout.
 
 - **WHEN** the broker receives a tick request naming a path that is not a registered worktree of the repository
 - **THEN** it refuses with a message naming the problem and ticks nothing in any checkout
+
+#### Scenario: A pre-update broker leads to a relaunch, not a retry
+
+- **WHEN** the immediate-tick command runs in a session whose broker predates checkout-aware requests
+- **AND** that broker rejects the request because it carries the checkout
+- **THEN** the command exits non-zero and says that the session must be relaunched
+- **AND** it sends no second request and ticks nothing in any checkout

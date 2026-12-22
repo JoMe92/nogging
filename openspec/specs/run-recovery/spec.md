@@ -240,3 +240,139 @@ delete the journal or the ref.
 - **WHEN** the engine crashed after writing its journal and before git changed
   anything
 - **THEN** `recover` names the branch and the backup ref and exits non-zero
+
+### Requirement: doctor and recover read each source once per call
+
+Within one call, `doctor`, `validate`, `audit` and `recover` SHALL list the
+tracker once, read Pi's login state, the orchestrator status and the Bead
+owners once, and enumerate the session records once. A caller's change to
+its copy of a record SHALL NOT reach another caller. Nothing SHALL be cached
+across calls. Output and exit codes SHALL stay as before.
+
+#### Scenario: Output is unchanged
+
+- **WHEN** `doctor`, `validate`, `audit` and `recover` run in a temporary repository with several changes, stub tracker, stub Pi and stub session records, before and after this change
+- **THEN** each prints the same bytes and exits with the same code
+
+#### Scenario: One tracker list and one Pi login read
+
+- **WHEN** `doctor` runs with a stub tracker and a stub Pi that count their calls
+- **THEN** the tracker list is called once and Pi's login state is read once
+
+#### Scenario: A shared record copy stays private
+
+- **WHEN** one check changes its copy of a session record during a `doctor` call
+- **THEN** a later check in the same call reads the record as it is on disk
+
+### Requirement: Per-change checks use a fixed number of git processes
+
+`recover`'s check for materialized but uncommitted changes and the read of the
+task map at a reference SHALL each start a fixed number of `git` processes,
+whatever the number of changes, and SHALL report the same findings as before.
+
+#### Scenario: The number of git processes does not grow with changes
+
+- **WHEN** `recover` runs in temporary repositories with 3 and with 30 changes that have mapped Beads
+- **THEN** both runs start the same number of `git` processes for those two checks
+
+#### Scenario: Findings are kept
+
+- **WHEN** one change with mapped Beads has a dirty `tasks.md` and another was never committed
+- **THEN** `recover` reports both as materialized but uncommitted, as before
+
+### Requirement: doctor and recover read worktree integrity once per call
+
+`doctor` and `recover` SHALL classify the integrity of each recorded
+implementation worktree at most once per call; inside `doctor`, the
+`recover` section SHALL reuse the result of that one read. They SHALL
+resolve the upstream tree once per repository per call and SHALL decide a
+worktree whose status lists no path is clean without further Git
+processes. Their output lines, their order and the exit code SHALL stay as
+before.
+
+#### Scenario: doctor classifies each worktree once
+
+- **WHEN** `doctor` runs in a main checkout with several implementation worktrees
+- **THEN** each worktree's status is read once in that call and the upstream tree is resolved once
+
+#### Scenario: The findings are unchanged
+
+- **WHEN** one recorded worktree is half-applied, one mixed, one dirty and the rest clean
+- **THEN** `doctor` and `recover` report the half-applied and the mixed worktree with the same lines and hints as before, and nothing for the others
+
+#### Scenario: Golden output is unchanged
+
+- **WHEN** `doctor` runs against the fixtures of its golden snapshots and `recover` against its fixtures
+- **THEN** their output and exit codes equal those before this change
+
+### Requirement: The installer-leftover scan skips runtime state
+
+The scan for installer leftovers (`*.nogging-new` and `*.orig` files) SHALL
+not descend into `.nogging/state`. It SHALL find the same leftovers
+everywhere else.
+
+#### Scenario: Runtime state is not walked
+
+- **WHEN** `.nogging/state` holds many session files and one file named `x.orig`
+- **THEN** the scan does not read that directory and does not report that file
+
+#### Scenario: Leftovers elsewhere are still found
+
+- **WHEN** `scripts/nogg.nogging-new` and `docs/a.md.orig` exist
+- **THEN** `doctor` reports both as before
+
+### Requirement: doctor and recover decode the session store once per call
+
+`doctor` and `recover` SHALL decode the session store at most once per call
+and SHALL give each caller within that call its own copy of the records,
+so a change one caller makes reaches no other.
+
+#### Scenario: One decode per doctor call
+
+- **WHEN** `doctor` runs over a store with several session records
+- **THEN** each record file is read and decoded at most once in that call
+
+#### Scenario: Callers stay isolated
+
+- **WHEN** one caller within a `doctor` call changes a field of a record it received
+- **THEN** a later caller in the same call receives the record as stored
+
+### Requirement: Archive readiness classifies each Bead once per call
+
+The list of changes ready to archive, which `doctor` and the Console's
+release page show, SHALL classify each Bead's mapping once per call, not
+once per live change. The changes it lists, the completion reason of a
+scoped completion check and `doctor`'s output SHALL stay as before.
+
+#### Scenario: Same changes, one classification per Bead
+
+- **WHEN** a tracker with several live changes, closed and open mapped Beads, follow-ups, a Bead with conflicting labels and a blocking dependency is read for archive readiness
+- **THEN** the list of ready changes equals the list before this change, and each Bead's mapping is classified once
+
+#### Scenario: doctor output is unchanged
+
+- **WHEN** `doctor` runs against the fixtures of its golden snapshots
+- **THEN** its output and exit code equal the snapshots
+
+### Requirement: The commit check walks history only for a change missing from HEAD
+
+`doctor` and `recover` SHALL treat a live change whose directory is in
+`HEAD`'s tree as committed without walking history. They SHALL walk history
+only for live changes whose directory is not in `HEAD`, stopping once all of
+those are found. A change that was never committed SHALL still be reported
+as before.
+
+#### Scenario: Every change is in HEAD
+
+- **WHEN** every live change directory is in `HEAD` and `recover` runs
+- **THEN** no history walk runs and no change is reported as never committed
+
+#### Scenario: A change that was never committed
+
+- **WHEN** one live change directory is untracked and the others are in `HEAD`
+- **THEN** `recover` reports that change as materialized but never committed, as before
+
+#### Scenario: A change removed from HEAD but in history
+
+- **WHEN** a live change directory is in the working tree, was committed earlier and was deleted from `HEAD`
+- **THEN** the history walk finds it and it is not reported as never committed
