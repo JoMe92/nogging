@@ -14,7 +14,7 @@
   Tests: medium (stub `curl` serving local fixture installers, no network): "A matching installer runs", "A changed installer is refused" for each tool in both scripts, the refused file never executes.
   Check: scripts/hooks/session-start-cloud-bootstrap.test.sh; scripts/bootstrap-installers.test.sh. Branch fix/security-installer-digests.
 
-- [ ] TASK-SH-003 [standard] [security] [~15 loc: security fix] `npm audit` reports no high-severity finding on the dev dependency tree and `openspec validate` still works.
+- [x] TASK-SH-003 [standard] [security] [~15 loc: security fix] `npm audit` reports no high-severity finding on the dev dependency tree and `openspec validate` still works.
   Per the `dev-dependency-audit` requirement and design Decision 3.
   package.json `overrides` pins `tar` to `^8.1.5`; package-lock.json is refreshed with npm; evidence is a clean `npm audit` and a passing `openspec validate <existing change> --strict --no-interactive`. Record the override's removal condition in the Bead note.
   Docs: a CHANGELOG.md line.
