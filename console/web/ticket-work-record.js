@@ -118,7 +118,7 @@ export function tokensBlock(tokens) {
   const rows = Object.entries(tokens.tokens).map(([name, value]) => [plainText(name.replace(/_/g, ' '), 60), `${number(value)}${tokens.unknown ? ' +?' : ''}`]);
   return block(title, [
     sourceLine(tokens, t('record.tokenStore')),
-    el('p', null, t(count(tokens.events) === 1 ? 'work.knownFromOne' : 'work.knownFrom', { count: number(tokens.events), unknown: tokens.unknown ? t('record.someUnknown') : '' })),
+    el('p', null, t(count(tokens.events) === 1 ? 'record.knownFromOne' : 'record.knownFrom', { count: number(tokens.events), unknown: tokens.unknown ? t('record.someUnknown') : '' })),
     table({ caption: t('record.knownTokens'), head: [t('record.counter'), t('record.known')], rows, rowHeader: true }),
   ]);
 }

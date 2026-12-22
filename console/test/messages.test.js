@@ -120,7 +120,14 @@ test("every route's loaded, empty, stale and error fixtures render no Console-ow
   const refused = await plannerClient(async () => ({ status: 409, json: async () => ({ error: { code: 'turn_running', message: 'busy' } }) }))
     .context('a'.repeat(32));
 
+  const { commitsBlock, tokensBlock } = await import('../web/ticket-work-record.js');
+  const { pendingSection } = await import('../web/views/settings.js');
+  const usage = (events) => tokensBlock({ state: 'fresh', usage: 'known', events, tokens: { input: 10 }, unknown: false });
   const renders = {
+    'ticket usage': [usage(1), usage(3)],
+    'ticket partial': commitsBlock({ state: 'partial', counted: 1, total: 2 }),
+    'ticket stale': tokensBlock({ state: 'stale' }),
+    'settings pending': pendingSection([{ id: session.bead_id }]),
     'agents loaded': agentsNodes(agents.loaded, NOW), 'agents empty': agentsNodes(agents.empty, NOW),
     'agents stale': agentsNodes(agents.stale, NOW), 'agents error': agentsNodes(agents.error, NOW),
     'development loaded': developmentNodes(read(roadmap), NOW), 'development empty': developmentNodes(read({ changes: [] }), NOW),
@@ -162,6 +169,7 @@ test("every route's loaded, empty, stale and error fixtures render no Console-ow
     for (const root of [nodes].flat()) {
       walk(root, (node) => {
         if (node.tag !== '#text' || !node.text) return;
+        if (route.startsWith('ticket ') && ['input', 'fresh', 'partial', 'stale'].includes(node.text)) return; // Work record data
         let rest = node.text;
         for (const pattern of dataPatterns) rest = rest.replace(pattern, ' ');
         for (const english of englishOnly) if (rest.includes(english)) strays.push(`${route}: English "${english}"`);
