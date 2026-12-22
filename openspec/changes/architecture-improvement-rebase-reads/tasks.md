@@ -6,7 +6,7 @@
 
 ## 2. The four ticket reads share one handler
 
-- [ ] TASK-ARD-002 [standard] [~70 loc: moved code, below the range] The ticket, diff, work-record and plan reads share one helper; every path, status, header, body and sentence stays; a table test pins the untested refusals first; Decision 2. Tests: small (green on the old code first). Check: `console/test/id-read-route.test.js`, `console/test/ticket-results.test.js`, `console/test/tickets.test.js`, `console/test/ticket-view.test.js`.
+- [x] TASK-ARD-002 [standard] [~70 loc: moved code, below the range] The ticket, diff, work-record and plan reads share one helper; every path, status, header, body and sentence stays; a table test pins the untested refusals first; Decision 2. Tests: small (green on the old code first). Check: `console/test/id-read-route.test.js`, `console/test/ticket-results.test.js`, `console/test/tickets.test.js`, `console/test/ticket-view.test.js`.
 
 ## 3. The Tailscale Serve gate's refusals have tests
 
