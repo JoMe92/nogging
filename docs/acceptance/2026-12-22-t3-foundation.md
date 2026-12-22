@@ -62,6 +62,13 @@ no canonical planning lock of this repository and no Orchestration Agent.
   so `t3` treats the host server as not running. The Lead therefore started its own T3
   0.1.17 server with a scratch `--base-dir`. That non-default directory caused the failure
   in step 22.
+- This run took place before the Product Owner set the limits for this test, and it does not
+  meet them. The limits require the running T3 server; this run used its own server. The
+  scratch repository pushed to a local bare `origin`. While diagnosing, the Lead read
+  `~/.t3/userdata/settings.json`, `boot-service.log` and `server-runtime.json`, and listed
+  the file names in `secrets/` without reading their contents. It changed no T3 setting.
+  A rerun on the running server is still open: from this session, `t3 thread list` answers
+  "No running T3 Code server uses /home/jome/.t3".
 - The install commit used `git commit --no-verify`, because the hooks refuse the `openspec/`
   files that `init` creates (discovery).
 - The Codex provider hit its usage limit, so all threads ran on `claudeAgent`.
