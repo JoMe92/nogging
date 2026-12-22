@@ -312,7 +312,7 @@ Full index, grouped by concepts / using Nogging / releasing and maintaining:
 Start with [Installation](docs/installation.md), the [operating model](docs/operating-model.md),
 [Running work in sessions](docs/running-work-in-sessions.md) and the
 [Security and threat model](docs/security-model.md). Agent guides:
-[Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md),
+[Codex](docs/using-with-codex.md), [Pi](docs/using-with-pi.md), [T3](docs/using-with-t3.md),
 [Antigravity (experimental)](docs/using-with-antigravity.md). Also:
 [How Nogging compares](docs/comparison.md), [FAQ](docs/faq.md),
 [Architecture](docs/architecture.md), [Failure recovery](docs/failure-recovery.md),

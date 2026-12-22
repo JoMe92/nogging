@@ -111,28 +111,19 @@ specialist's plan-relevant finding as a discovery, and adds a `Co-authored-by: <
 name> <specialist persona email>` trailer (roster: the `personas` key of `.nogging/config.json`) to
 a commit that incorporates its delegated work. Dispatch is per tool (*Tool notes*).
 
+## Working without a Nogging session
+
+End with a final message in `nogg bead return` format (Commits, Tests, Open points, PR)
+and a pushed pull request or named committed branch instead of `session signal`. Keep
+Bead evidence notes and `progress:` breadcrumbs. Only the planning lock's owner writes
+`openspec/`; execution agents never write it, including with shell commands.
+
 ## Supervised sessions
 
-Lead Agent and specialist sessions that Nogging starts run inside a named session on the delivery
-host (tmux by default, or herdr), tracked by a durable record under `.nogging/state/sessions/` and
-an append-only log; see `docs/operating-model.md`. `session launch` routes by the routing file,
-`--agent` pins; the `restricted` / `trusted` levels are tool-neutral.
+For session records, routing and supervision see `docs/operating-model.md`.
 
-If you are running inside such a session:
-
-- Being launched is not permission to start a Bead. Do not run `bd ready` and self-assign work;
-  claim only the Bead the operator names, only when they direct it in this session.
-- You have a restricted authority level (no `git push`, no remote Dolt sync, no destructive shell).
-  Do not work around it.
-- Never echo a credential or token value and never pass one on a command line.
-
-A session the operator launches with `--full-access` (the `trusted` profile + the `autonomous`
-prompt) *is* authorised to commit, push its branch, and fast-forward-merge to `develop` — but only
-for the single named change it was started for. Every other hard rule still holds: no `openspec/`
-edits, no touching another change's Beads, discoveries recorded, commit-and-note before closing a
-Bead. A short command floor (`rm -rf`, `sudo`, `dd`, `mkfs`, `shutdown`, `reboot`, fork bomb) is
-denied under every profile and every agent — with the **single exception** of the Orchestration
-Agent (below).
+Claim only work explicitly authorized for the session; obey its authority level and command floor.
+Never echo credentials or pass them on a command line.
 
 ## The Orchestration Agent
 
